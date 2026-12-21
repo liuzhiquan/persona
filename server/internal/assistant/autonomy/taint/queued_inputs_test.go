@@ -159,19 +159,21 @@ func TestWordsSentAgainAreAnsweredInTheOrderTheyWent(t *testing.T) {
 }
 
 // The owner's words with no third-party content end the marks of the running turn, but not a message's that may not
-// have run: one still in the line, or one a turn's start took while the list shows an input queued, which that turn's
-// end gives back to the line for the message's own turn. want: the conversation is tainted right after the owner
-// spoke, and in the turn after.
+// have run: one still in the line, or one a turn's start took while the list shows an input queued or while the node
+// reports the conversation's turns and none named that turn's, which that turn's end gives back to the line for the
+// message's own turn. want: the conversation is tainted right after the owner spoke, and in the turn after.
 func TestTheOwnersWordsKeepTheMarkOfAMessageThatMayNotHaveRun(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		queue int  // the input the list shows queued while the turn that took the mark runs
-		taken bool // the owner speaks after a turn's start took the mark, not while it waits in the line
-		want  [2]bool
+		name   string
+		queue  int  // the input the list shows queued while the turn that took the mark runs
+		taken  bool // the owner speaks after a turn's start took the mark, not while it waits in the line
+		report bool // the node reports the conversation's turns, none naming the message's
+		want   [2]bool
 	}{
-		{"waiting_in_the_line", 1, false, [2]bool{true, true}},
-		{"taken_while_the_list_shows_an_input_queued", 1, true, [2]bool{true, true}},
-		{"taken_by_the_turn_that_runs_it", 0, true, [2]bool{false, false}},
+		{"waiting_in_the_line", 1, false, false, [2]bool{true, true}},
+		{"taken_while_the_list_shows_an_input_queued", 1, true, false, [2]bool{true, true}},
+		{"taken_while_the_node_reports_turns_none_naming_it", 0, true, true, [2]bool{true, true}},
+		{"taken_by_the_turn_that_runs_it", 0, true, false, [2]bool{false, false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
@@ -179,6 +181,9 @@ func TestTheOwnersWordsKeepTheMarkOfAMessageThatMayNotHaveRun(t *testing.T) {
 			tr.NoteExternalDataTurnListed("srv", "s1", true)
 			tr.NoteSendTurn("srv", "s1", "q-1", prompts.RenderUntrustedQuotedContent("untrusted"), false, now)
 			tr.NoteExternalDataQueue("srv", "s1", proto.StatusWorking, 1)
+			if tc.report { // the turn running ahead of the message, which opened with the owner's earlier words
+				tr.NoteNodeTurnJSON("srv", json.RawMessage(`{"session_id":"s1","client_msg_id":"owner-0","process":"p1","turn":1}`))
+			}
 			if tc.taken {
 				tr.ClearExternalDataTurnOnTurnEnded("srv", "s1")
 				tr.NoteExternalDataTurnListed("srv", "s1", true)
