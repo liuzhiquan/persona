@@ -427,6 +427,12 @@ def voice_lint_values():
         yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
 
 
+def assistant_timeline():
+    """Every source entry's placement eligibility and stable anchor (#37328)."""
+    for where, c in domain_cases("assistant-timeline"):
+        yield "TimelineEntryMeta", f"{where}.input.meta", c["input"]["meta"]
+
+
 def ui_placements():
     for c in cases("ui-placements/wire.json"):
         for side, members in (
@@ -441,6 +447,7 @@ def ui_placements():
 
 
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+           "assistant-timeline.schema.json": assistant_timeline,
            "capabilities-catalog.schema.json": capabilities_catalogs,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,

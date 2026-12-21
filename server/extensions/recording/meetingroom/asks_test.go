@@ -78,7 +78,7 @@ func TestAskCapacityAndBusy(t *testing.T) {
 	id := "77777777-7777-4777-8777-777777777777"
 	ch1 := make(chan struct{})
 	ch2 := make(chan struct{})
-	b.running[id] = map[chan struct{}]struct{}{ch1: {}, ch2: {}}
+	b.running[makeAskRunKey("", id)] = map[chan struct{}]struct{}{ch1: {}, ch2: {}}
 	if b.runningCount(id) != 2 {
 		t.Fatal("running count")
 	}

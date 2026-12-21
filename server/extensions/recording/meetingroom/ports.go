@@ -35,6 +35,25 @@ type Docs interface {
 	Speakers(ctx context.Context, req docwriter.SpeakersRequest) (*docwriter.SpeakersOutcome, error)
 }
 
+// terminalDocs is the optional authoritative completion read used before a
+// grace-period stop answer. *docwriter.Service satisfies it.
+type terminalDocs interface {
+	RecordingTerminal(ctx context.Context, id string) (*docwriter.TerminalState, error)
+}
+
+// followupDocs persists and recovers the meeting follow-up conversation.
+// *docwriter.Service satisfies it; test doubles may implement it to exercise
+// restart recovery.
+type followupDocs interface {
+	ReadMeetingFollowup(ctx context.Context, id string) (*docwriter.MeetingFollowup, error)
+	WriteMeetingFollowup(ctx context.Context, id string, f *docwriter.MeetingFollowup) (*docwriter.WriteOutcome, error)
+}
+
+var (
+	_ terminalDocs = (*docwriter.Service)(nil)
+	_ followupDocs = (*docwriter.Service)(nil)
+)
+
 // Summaries triggers the post-meeting minutes path. *summarywriter.Service
 // satisfies it directly.
 type Summaries interface {

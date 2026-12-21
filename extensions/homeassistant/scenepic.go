@@ -345,7 +345,7 @@ func renderScenePNG(comp wire.Component, width int) ([]byte, error) {
 }
 
 var (
-	keyLightDir  = vec3{0.38, -0.52, 0.76}.norm()
+	keyDir       = vec3{0.38, -0.52, 0.76}.norm()
 	fillLightDir = vec3{-0.60, 0.35, 0.72}.norm()
 )
 
@@ -355,7 +355,7 @@ func shadeVertex(p, n vec3, base [3]float64, mat string, lights []pointLight) [3
 		// Slightly calmer daylight base when lamps are on so lit rooms visibly glow warm.
 		ambient, keyGain, fillGain = 0.48, 0.27, 0.09
 	}
-	k := max(0, n.dot(keyLightDir))
+	k := max(0, n.dot(keyDir))
 	f := max(0, n.dot(fillLightDir))
 	hemi := ambient + 0.05*n.z
 	ground := 0.96 + 0.04*min(max(p.z/1.2, 0), 1)

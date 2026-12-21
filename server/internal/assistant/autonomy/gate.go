@@ -138,9 +138,6 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if ix.Kind != proto.IxPermission {
 		return denyGate("not_permission_card")
 	}
-	if proto.InternalMaintenanceApproval(ix) {
-		return denyGate("internal_maintenance_approval")
-	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
@@ -171,7 +168,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 			}
 			return allowGate(assistantwire.AutonomousActionPersonaSettings, "extension."+id, "runtime_patch")
 		}
-		return evaluatePersonaSettingsCard(ix)
+		return evaluatePersonaSettingsCard(ix, !caller.Allowed())
 	case "schedule_followup":
 		return allowGate(assistantwire.AutonomousActionScheduleFollowup, extractScheduleTarget(ix.ToolInput), "autonomous_schedule_followup")
 	case "schedule_routine":
@@ -217,9 +214,6 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	if ix.Kind != proto.IxPermission {
 		return denyGate("not_permission_card")
 	}
-	if proto.InternalMaintenanceApproval(ix) {
-		return denyGate("internal_maintenance_approval")
-	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
@@ -240,7 +234,7 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 		return denyGate("missing_tool_name")
 	}
 	if inner == settings.ToolName {
-		return evaluatePersonaSettingsCard(ix)
+		return evaluatePersonaSettingsCard(ix, !caller.Allowed())
 	}
 	if inner == "schedule_routine" {
 		return evaluateScheduleRoutineCard(ix, defaultRoutineCommandRisk)
@@ -299,7 +293,7 @@ func denyRoutineCommandRisk(risk string) string {
 	}
 }
 
-func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
+func evaluatePersonaSettingsCard(ix proto.Interaction, tainted bool) GateDecision {
 	trimmed := bytes.TrimSpace(ix.ToolInput)
 	if len(trimmed) == 0 {
 		return denyGate("missing_settings_payload")
@@ -330,13 +324,12 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 		}
 		action := strings.ToLower(strings.TrimSpace(it.Action))
 		if action != "get" && action != "list" {
-			if _, ok := settings.DirectionPromptID(strings.ToLower(key)); ok {
-				return "", "direction_prompt_owner_approval_required"
+			if tainted {
+				if _, ok := settings.DirectionPromptID(strings.ToLower(key)); ok {
+					return "", "direction_prompt_owner_approval_required"
+				}
 			}
-			switch settings.BatchConflictGroup(strings.ToLower(key)) {
-			case settings.DeliveryGateKey:
-				return "", "delivery_gate_owner_approval_required"
-			case settings.ParkWatchAutoApproveKey:
+			if settings.BatchConflictGroup(strings.ToLower(key)) == settings.ParkWatchAutoApproveKey {
 				return "", "park_watch_auto_approve_owner_approval_required"
 			}
 		}
@@ -434,9 +427,6 @@ func EvaluateAgentCard(
 	if ix.Kind != proto.IxPermission && ix.Kind != proto.IxPlan {
 		return denyGate("not_agent_permission_or_plan")
 	}
-	if proto.InternalMaintenanceApproval(ix) {
-		return denyGate("internal_maintenance_approval")
-	}
 	if isPhysicalSecretOrForm(ix) {
 		return denyGate("physical_secret_or_form")
 	}
@@ -463,7 +453,7 @@ func EvaluateAgentCard(
 	inner := canonicalInnerTool(ix.ToolName)
 	switch inner {
 	case settings.ToolName:
-		return evaluatePersonaSettingsCard(ix)
+		return evaluatePersonaSettingsCard(ix, !caller.Allowed())
 	case "schedule_routine":
 		return evaluateScheduleRoutineCard(ix, defaultRoutineCommandRisk)
 	}

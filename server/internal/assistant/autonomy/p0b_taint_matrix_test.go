@@ -44,7 +44,7 @@ func TestP0B2DTaintMatrixAndStructuredChecks(t *testing.T) {
 		Summary:   "Complete done item",
 		ToolInput: json.RawMessage(`{"id":"todo_1"}`),
 	}
-	if dec := EvaluateTodoManage(taintedMain, todoComplete, "todo_1", noPrivacy, func(string) (bool, bool) { return false, false }); !dec.Allowed() {
+	if dec := EvaluateTodoManage(taintedMain, todoComplete, "todo_1", noPrivacy, func(string) (bool, bool, bool) { return false, false, false }); !dec.Allowed() {
 		t.Fatalf("tainted main should allow reversible todo_complete, denied: %s", dec.Reason())
 	}
 
@@ -66,7 +66,7 @@ func TestP0B2DTaintMatrixAndStructuredChecks(t *testing.T) {
 		ToolName:  "todo_delete",
 		ToolInput: json.RawMessage(`{"id":"todo_1"}`),
 	}
-	if dec := EvaluateTodoManage(taintedMain, todoDelete, "todo_1", noPrivacy, func(string) (bool, bool) { return false, false }); dec.Allowed() {
+	if dec := EvaluateTodoManage(taintedMain, todoDelete, "todo_1", noPrivacy, func(string) (bool, bool, bool) { return false, false, false }); dec.Allowed() {
 		t.Fatal("redline: tainted caller must NOT allow irreversible todo_delete")
 	}
 	if dec := EvaluateAgentCard(taintedMain, localBash, false, yesPrivacy); dec.Allowed() {

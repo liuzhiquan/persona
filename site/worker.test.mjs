@@ -559,11 +559,12 @@ test("/extensions/catalog.json is the slim catalog, most downloaded first", asyn
 });
 
 test("every extension links to its source in the monorepo, and nowhere else", async () => {
+  const repo = "https://github.com/" + "nwverse/persona";
   edge();
   upstream(() => Response.json(index([
     entry("weather", "天气", {}, { homepage: undefined }),
     entry("github", "GitHub", {}, { homepage: "https://github.com/nwverse/persona-extensions/blob/main/extensions/github/README.md" }),
-    entry("monorepo", "Monorepo", {}, { homepage: "https://github.com/nwverse/persona/blob/main/extensions/monorepo/README.md" }),
+    entry("monorepo", "Monorepo", {}, { homepage: `${repo}/blob/main/extensions/monorepo/README.md` }),
     entry("evil", "Elsewhere", {}, { homepage: "https://example.com/extensions/evil" }),
   ])));
   const d = await (await catalog()).json();
@@ -571,8 +572,8 @@ test("every extension links to its source in the monorepo, and nowhere else", as
   assert.deepEqual(source, {
     weather: "https://github.com/nwverse/persona/tree/main/extensions/weather",
     github: "https://github.com/nwverse/persona/blob/main/extensions/github/README.md",
-    monorepo: "https://github.com/nwverse/persona/blob/main/extensions/monorepo/README.md",
-    evil: "https://github.com/nwverse/persona/tree/main/extensions/evil",
+    monorepo: `${repo}/blob/main/extensions/monorepo/README.md`,
+    evil: `${repo}/tree/main/extensions/evil`,
   });
 });
 

@@ -369,11 +369,16 @@ func (s *Component) backgroundOpenPlanIDs(ctx context.Context, machine, sid stri
 }
 
 func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params, handoff bool) (durablehistory.Page, error) {
-	if p.FoldBackground && len(p.PendingToolUseIDs) == 0 {
+	timeline := p.TimelineMeta || p.FoldClasses != ""
+	if timeline {
+		// Negotiated metadata and selected compression use the same additive authoritative union as durable history;
+		// a caller-supplied partial list cannot hide another live card.
+		p.PendingToolUseIDs = append(p.PendingToolUseIDs, s.backgroundPendingIDs(c.MachineID, c.SessionID)...)
+	} else if p.FoldBackground && len(p.PendingToolUseIDs) == 0 {
 		// O(1) live-card boundary from the manager fleet; absent injection keeps transcript-intrinsic boundaries.
 		p.PendingToolUseIDs = s.backgroundPendingIDs(c.MachineID, c.SessionID)
 	}
-	if p.FoldBackground {
+	if p.FoldBackground || timeline {
 		// Union the authoritative open-plan set so a caller-supplied list cannot hide a real awaiting plan; the fold
 		// deduplicates ids.
 		p.ActivePlanIDs = append(p.ActivePlanIDs, s.backgroundOpenPlanIDs(ctx, c.MachineID, c.SessionID)...)
@@ -395,7 +400,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 		}
 	}
 	limit := logicalPageLimit(p)
-	if p.FoldBackground && p.Turns > 0 && p.After == nil && p.Through == nil {
+	if (p.FoldBackground || p.FoldClasses != "") && p.Turns > 0 && p.After == nil && p.Through == nil {
 		// Background compression spends one slot per round, so the cross-segment raw budget matches the shared
 		// bounded scan cap instead of the 2000-row output limit.
 		limit = transcript.BackgroundRawScanLimit
@@ -461,7 +466,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 		}
 		if p.Turns > 0 && !forward {
 			params["turns"] = min(p.Turns, 10)
-			if p.FoldBackground {
+			if p.FoldBackground || p.FoldClasses != "" {
 				// Cross-segment background folding needs the wider raw scan at each physical source; the fold
 				// itself is built only after segments are combined below.
 				params["turn_raw_limit"] = transcript.BackgroundRawScanLimit
@@ -681,7 +686,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 		page.More = page.MoreAfter
 		page.MoreAfter = false
 	}
-	page.Items = durablehistory.FinalizeItems(page.Items, p)
+	page = durablehistory.FinalizePage(page, p)
 	if err := s.CheckRead(ctx, st, c); err != nil {
 		return page, err
 	}

@@ -2,29 +2,53 @@
 
 MOCK_PLAN_UNVERIFIED=1 (with MOCK_TASKS=1): the open plan in the main conversation (plan_mock_3) is one task to start
 with Full access through a shell wrapper of Claude Code (launcher cc-wrap) on the MacBook's herdr. Its permission preview
-(POST /api/v1/task-plans/{id}/permission-preview) says unverified, owner_confirmable: the target resolved, nothing proves
-what agent cc-wrap runs; the card then offers "I confirm — start with Full access". permission-start starts it only with
-confirm_unverified naming that row and the preview's revision, else 409 permission_preview_changed.
-MOCK_PLAN_UNVERIFIED=plain: the same row without owner_confirmable, as a hub from before it shows it (no button).
+(POST /api/v1/task-plans/{id}/permission-preview) says unverified because of agent_unknown, owner_confirmable: the
+target resolved, nothing proves what agent cc-wrap runs; the card then offers "I confirm — start with Full access".
+permission-start starts it only with confirm_unverified naming that row and the preview's revision, else 409
+permission_preview_changed.
+MOCK_PLAN_UNVERIFIED=plain: the same row without owner_confirmable or unverified_cause, as a hub from before them shows
+it (no button, the generic sentence).
+MOCK_PLAN_UNVERIFIED=causes: the open plan is three tasks, each unverified for another unverified_cause, none of them
+confirmable: agent_unknown (a launcher whose agent can't be named), computer_offline (the Mac Studio is not
+connected), target_unresolved (no folder settled yet); the card says why each can't start and what to do.
 """
 import os
 
-HELP = ("MOCK_PLAN_UNVERIFIED=1|plain  (with MOCK_TASKS=1) the open plan's one task (Full access, a Claude Code wrapper on "
-        "herdr) previews as unverified; 1: owner_confirmable, the card offers the owner's own confirmation; plain: without it")
+HELP = ("MOCK_PLAN_UNVERIFIED=1|plain|causes  (with MOCK_TASKS=1) the open plan's tasks preview as unverified; 1: one "
+        "Full access task through a Claude Code wrapper, owner_confirmable; plain: the same without owner_confirmable "
+        "or unverified_cause; causes: three tasks, one per unverified_cause, none confirmable")
 
 MODE = os.environ.get("MOCK_PLAN_UNVERIFIED", "")
 PLAN = "plan_mock_3"
 REVISION = "mock-unverified-1"
 
+# causes: each task with the row its preview returns (made-up computers, folders and launchers only)
+CAUSE_TASKS = [
+    (dict(title="清理旧的发布脚本", prompt="清理旧的发布脚本", why="发布脚本在 weather 仓库里，上次也是在 MacBook 上清的。",
+          machine="macbook", cwd="/Users/me/code/weather", launcher="ship-wrap", model="", permission="bypassPermissions"),
+     dict(requested="bypassPermissions", unverified_cause="agent_unknown", machine="macbook",
+          workspace="/Users/me/code/weather", launcher="ship-wrap", host="herdr", agent="")),
+    (dict(title="博客图片改成懒加载", prompt="博客的图片改成懒加载。", why="博客在 Mac Studio 上。", machine="studio",
+          cwd="/Users/me/code/blog", launcher="", model="", permission="acceptEdits"),
+     dict(requested="", unverified_cause="computer_offline", machine="studio", workspace="", launcher="", agent="")),
+    (dict(title="整理下载文件夹", prompt="把下载文件夹按类型整理好。", why="下载文件夹在 MacBook 上。", machine="macbook",
+          cwd="", launcher="", model="", permission="acceptEdits"),
+     dict(requested="", unverified_cause="target_unresolved", machine="macbook", workspace="", launcher="", agent="")),
+]
+
 
 def register(d):
     d.help(HELP)
-    if MODE not in ("1", "plain") or PLAN not in d.hub.TASK_PLANS:
+    if MODE not in ("1", "plain", "causes") or PLAN not in d.hub.TASK_PLANS:
         return
     hub = d.hub
     task = hub.TASK_PLANS[PLAN]["tasks"][0]
-    task.update(title="清理旧的发布脚本", prompt="清理旧的发布脚本", why="发布脚本在 weather 仓库里，上次也是在 MacBook 上清的。",
-                machine="macbook", cwd="/Users/me/code/weather", launcher="cc-wrap", model="", permission="bypassPermissions")
+    cause_tasks = [dict(task, **t) for t, _ in CAUSE_TASKS]
+    if MODE == "causes":
+        hub.TASK_PLANS[PLAN]["tasks"] = list(cause_tasks)
+    else:
+        task.update(title="清理旧的发布脚本", prompt="清理旧的发布脚本", why="发布脚本在 weather 仓库里，上次也是在 MacBook 上清的。",
+                    machine="macbook", cwd="/Users/me/code/weather", launcher="cc-wrap", model="", permission="bypassPermissions")
     d.feature("permissions.task-plan-preview")
 
     def row():
@@ -32,7 +56,7 @@ def register(d):
              "revision": REVISION, "allowed_modes": [], "machine": "macbook", "workspace": task["cwd"], "launcher": "cc-wrap",
              "host": "herdr", "agent": "claude", "model": ""}
         if MODE == "1":
-            r["owner_confirmable"] = True
+            r.update(owner_confirmable=True, unverified_cause="agent_unknown")
         return r
 
     # The shared log records successful starts only. Count legacy attempts even if they return 409.
@@ -51,7 +75,7 @@ def register(d):
     def reset(multi=False):
         nonlocal legacy_attempts
         legacy_attempts = 0
-        tasks = [task]
+        tasks = list(cause_tasks) if MODE == "causes" else [task]
         if multi:
             tasks.append(hub._ptask("Check the release notes", False, "Review the release checklist."))
         hub.TASK_PLANS[PLAN].update(state="open", tasks=tasks)
@@ -66,6 +90,10 @@ def register(d):
         h.send_json({"ok": True})
 
     def review():
+        if MODE == "causes":
+            rows = [dict({"effective": "", "source": "device", "reason": "unverified", "revision": "mock-cause-%d" % i,
+                          "allowed_modes": [], "model": ""}, **r) for i, (_, r) in enumerate(CAUSE_TASKS)]
+            return {"permissions": rows, "ready_count": 0, "blocked_count": len(rows)}
         rows = [row()]
         if len(hub.TASK_PLANS[PLAN]["tasks"]) == 2:
             rows.append({"requested": "acceptEdits", "effective": "acceptEdits", "source": "launcher",
@@ -96,4 +124,3 @@ def register(d):
     d.route("POST", r"/api/v1/task-plans/%s/permission-preview" % PLAN, preview)
     d.route("POST", r"/api/v1/task-plans/%s/start" % PLAN, observe_legacy_start)
     d.route("POST", r"/api/v1/task-plans/%s/permission-start" % PLAN, start)
-

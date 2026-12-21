@@ -44,7 +44,7 @@ func (s *Service) handleFeed(w http.ResponseWriter, r *http.Request, id string) 
 	if !s.checkAuth(w, r) {
 		return
 	}
-	if s.quiesce.Load() {
+	if s.Quiescing() {
 		writeError(w, http.StatusServiceUnavailable, codeQuiescing, "capture is draining")
 		return
 	}
@@ -85,11 +85,16 @@ func (s *Service) handleFeed(w http.ResponseWriter, r *http.Request, id string) 
 	// is appended at N rather than at zero. Keeping the sample offset separate
 	// avoids a seconds→samples round trip after feedResumePosition divides by
 	// audioRate; the Core readLoop rounds ev.From*AudioRate to the same N.
-	resumePos, from := s.feedResumePosition(id)
+	resumePos, from, gaps, err := s.feedReadyState(ctx, id)
+	if err != nil {
+		// No ready frame is sent when durable coverage cannot be confirmed.
+		_ = f.writeJSONFrame(feedEvent{Type: "error", Code: codeUnavailable, Fatal: true})
+		_ = conn.Close(websocket.StatusInternalError, codeUnavailable)
+		return
+	}
 	f.mu.Lock()
 	f.pos = resumePos
 	f.mu.Unlock()
-	gaps := s.feedGaps(id, from)
 	if gaps == nil {
 		gaps = [][2]float64{}
 	}
@@ -184,6 +189,16 @@ func (f *feedConn) handleEnd(frame feedFrame) bool {
 	f.ended = true
 	f.mu.Unlock()
 
+	if err := f.s.persistLiveProjectionAtEnd(f.ctx, f.id); err != nil {
+		code := codeUnavailable
+		if we, ok := asWireError(err); ok {
+			code = we.Code()
+		}
+		_ = f.writeEvent(feedEvent{Type: "error", Code: code, Fatal: true})
+		_ = f.conn.Close(websocket.StatusInternalError, code)
+		return false
+	}
+
 	// Flush only lines this feed has not already streamed (broadcast lines
 	// advance lineCursor), so End never duplicates an earlier line.
 	f.mu.Lock()
@@ -248,6 +263,8 @@ func (s *Service) acceptFeedAudio(f *feedConn, pcm []byte) bool {
 	f.pos += int64(len(pcm) / 2)
 	pos := f.pos
 	f.mu.Unlock()
+	s.bumpAudioPos(f.id, pos)
+	s.writeLiveAudio(f.ctx, f.id, pcm)
 	_ = f.writeEvent(feedEvent{Type: "ack", At: float64(pos) / audioRate})
 	return true
 }
@@ -306,36 +323,16 @@ func (s *Service) hasActiveFeed(id string) bool {
 	return false
 }
 
-// feedResumePosition returns the next sample offset for id and its seconds
-// representation for the ready frame. Both AudioStore.confirmedTo and
-// recordingState.audioPos are sample counts at audioRate.
-func (s *Service) feedResumePosition(id string) (int64, float64) {
-	var pos int64
-	if s.audio == nil {
-		s.recMu.RLock()
-		if st := s.recs[id]; st != nil {
-			pos = st.audioPos
-		}
-		s.recMu.RUnlock()
-	} else if st, err := s.audio.State(context.Background(), id); err == nil {
-		pos = st.confirmedTo
+// feedReadyState durably confirms and returns the next sample offset, its
+// seconds representation and known gaps. Like the phone path, a real store is
+// synced before ready and any state/sync error fails closed instead of
+// resuming at zero. Without a store the in-memory projection is authoritative.
+func (s *Service) feedReadyState(ctx context.Context, id string) (int64, float64, [][2]float64, error) {
+	pos, gapPairs, err := s.audioResume(ctx, id)
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	return pos, float64(pos) / audioRate
-}
-
-func (s *Service) feedGaps(id string, from float64) [][2]float64 {
-	if s.audio == nil {
-		return [][2]float64{}
-	}
-	st, err := s.audio.State(context.Background(), id)
-	if err != nil || len(st.gaps) == 0 {
-		return [][2]float64{}
-	}
-	out := make([][2]float64, 0, len(st.gaps))
-	for _, g := range st.gaps {
-		out = append(out, [2]float64{float64(g[0]) / audioRate, float64(g[1]) / audioRate})
-	}
-	return out
+	return pos, float64(pos) / audioRate, gapPairs, nil
 }
 
 func (s *Service) feedNext(id string) int {

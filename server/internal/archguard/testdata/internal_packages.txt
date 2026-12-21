@@ -606,6 +606,7 @@ internal/testhome legacy
 internal/testkit legacy
 internal/textfmt legacy
 internal/textlang legacy
+internal/timelinewire core-capability domain-neutral read-only timeline display metadata contract and server-decided hard-lock eligibility shared by transcript, feed, fresh-session and mode-change projections (issue-37328)
 internal/tmux legacy
 internal/todocli legacy
 internal/tokenuse legacy

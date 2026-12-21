@@ -35,68 +35,105 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	// Persist and publish under one per-recording lock. A delayed older PUT
+	// cannot publish over a newer accepted state, and a failed/stale commit
+	// leaves the current projection untouched.
+	unlock := s.lockRecording(id)
+	defer unlock()
+
 	now := time.Now().UTC()
-	s.recMu.Lock()
-	st := s.getLocked(id, true, now)
-	if req.Title != "" {
-		st.title = req.Title
+	s.recMu.RLock()
+	cur := s.recs[id]
+	wasStopped := cur != nil && cur.stopped
+	var priorEnded time.Time
+	if cur != nil {
+		priorEnded = cur.endedAt
 	}
-	if !req.StartedAt.IsZero() {
-		st.startedAt = req.StartedAt.UTC()
-	}
-	if st.stopped {
-		// A hub stop is terminal. Mirror the Core stoppedUpload rule: a late
-		// recorder upload cannot mark the recording incomplete or erase its
-		// end timestamp. Normalize req too, because persistPut stores it after
-		// the projection lock is released.
-		st.complete = true
+	s.recMu.RUnlock()
+
+	if wasStopped {
+		// A hub stop is terminal. Mirror the Core stoppedUpload rule before
+		// persistence: a late recorder upload cannot mark the recording
+		// incomplete or erase its end timestamp.
 		req.Complete = true
-		if req.EndedAt != nil {
-			st.endedAt = req.EndedAt.UTC()
-		} else if !st.endedAt.IsZero() {
-			endedAt := st.endedAt
+		if req.EndedAt == nil && !priorEnded.IsZero() {
+			endedAt := priorEnded
 			req.EndedAt = &endedAt
 		}
-	} else {
-		// Every non-stopped PUT is a whole-state upload: a nil ended_at clears
-		// a previous end so a re-invited/retrying session becomes active again.
-		if req.EndedAt != nil {
-			st.endedAt = req.EndedAt.UTC()
-		} else {
-			st.endedAt = time.Time{}
-		}
-		st.complete = req.Complete
 	}
-	st.duration = req.Duration
-	st.attendance = req.Attendance
-	if req.Capture != nil {
-		st.capture = *req.Capture
-		if st.capture.Kind == "" {
-			st.capture.Kind = string(KindLark)
-		}
-		st.owner = req.Capture.Owner
-		st.cardMessageID = req.Capture.CardMessageID
-		st.cardChatID = req.Capture.CardChatID
-	}
-	if req.Room != nil {
-		st.attendance = req.Room.Attendance
-		st.room = &roomViewWire{State: "ready"}
-	}
-	if len(req.Segments) > 0 {
-		st.live = append(st.live, toLiveSegments(req.Segments)...)
-		st.liveNext = len(st.live)
-	}
-	st.updatedAt = now
-	rec := *st
-	s.recMu.Unlock()
 
-	// Persist through the doc writer when wired. A missing writer is allowed in
-	// pure-projection/test deployments; the runtime wiring always injects it.
 	out, perr := s.persistPut(r.Context(), id, req)
 	if perr != nil {
 		writeWireError(w, perr)
 		return
 	}
+	stale := out != nil && out.Status == docwriter.StatusStale
+
+	s.recMu.Lock()
+	st := s.getLocked(id, true, now)
+	if stale {
+		// The revision guard rejected the whole upload. Do not publish any of
+		// its title/end/complete/live fields. The authoritative outcome can
+		// still prove that the recording is stopped or complete, which must
+		// remove it from the active projection.
+		if out.Stopped {
+			st.stopped = true
+		}
+		if out.Complete {
+			st.complete = true
+		}
+		st.updatedAt = now
+	} else {
+		if req.Title != "" {
+			st.title = req.Title
+		}
+		if !req.StartedAt.IsZero() {
+			st.startedAt = req.StartedAt.UTC()
+		}
+		if wasStopped || (out != nil && out.Stopped) {
+			st.stopped = true
+			st.complete = true
+			if req.EndedAt != nil {
+				st.endedAt = req.EndedAt.UTC()
+			} else if st.endedAt.IsZero() && !priorEnded.IsZero() {
+				st.endedAt = priorEnded
+			}
+		} else {
+			// Every non-stopped PUT is a whole-state upload: a nil ended_at
+			// clears a previous end so a re-invited session becomes active.
+			if req.EndedAt != nil {
+				st.endedAt = req.EndedAt.UTC()
+			} else {
+				st.endedAt = time.Time{}
+			}
+			st.complete = req.Complete
+		}
+		if out != nil && out.Complete {
+			st.complete = true
+		}
+		st.duration = req.Duration
+		st.attendance = req.Attendance
+		if req.Capture != nil {
+			st.capture = *req.Capture
+			if st.capture.Kind == "" {
+				st.capture.Kind = string(KindLark)
+			}
+			st.owner = req.Capture.Owner
+			st.cardMessageID = req.Capture.CardMessageID
+			st.cardChatID = req.Capture.CardChatID
+		}
+		if req.Room != nil {
+			st.attendance = req.Room.Attendance
+			st.room = &roomViewWire{State: "ready"}
+		}
+		if len(req.Segments) > 0 {
+			st.live = append(st.live, toLiveSegments(req.Segments)...)
+			st.liveNext = len(st.live)
+		}
+		st.updatedAt = now
+	}
+	rec := *st
+	s.recMu.Unlock()
 
 	resp := putResponse{
 		Status:        "stored",

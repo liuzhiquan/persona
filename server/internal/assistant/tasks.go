@@ -1034,11 +1034,6 @@ func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *Tas
 	return it
 }
 
-func withoutEmbeddedPlan(it FeedItem) FeedItem {
-	it.Body = planproposal.WithoutEmbeddedPlan(it.Body)
-	return it
-}
-
 // feedItems is a conversation's items after since, oldest first (with the message cards sent after since: the client
 // has them, not that they went out), without the plans they name: for readers that look only at the items.
 func (s *Service) feedItems(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
@@ -1652,7 +1647,7 @@ func (s *Service) taskRoutes() {
 		for i, item := range items {
 			if plan := plans[item.Ref]; item.Kind == feedPlan && plan != nil {
 				if planRefsOnly && plan.Conversation == item.Conversation {
-					items[i] = withoutEmbeddedPlan(item)
+					items[i] = feed.WithoutEmbeddedPlan(item)
 				} else {
 					items[i] = s.presentFeedItem(ctx, item, plan)
 				}
@@ -1669,6 +1664,9 @@ func (s *Service) taskRoutes() {
 			cards = slices.DeleteFunc(cards, func(c TaskCard) bool { return !shown(c) })
 		}
 		out := map[string]any{"items": items, "plans": plans, "task_cards": cards}
+		if query.Get(feed.TimelineMetaQuery) == "1" {
+			out["timeline_entries"] = feed.TimelineEntries(items, plans, cards)
+		}
 		if tray, known := s.fleet.live.trays.Of(wireids.ConversationID(id)); known && !ext {
 			out["tray"] = tray // the conversation's tray as the last live round sorted it (#25810)
 		}

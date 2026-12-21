@@ -62,7 +62,8 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 			msg:     msg,
 		}
 	}
-	if err := checkTTSContentType(resp); err != nil {
+	expectWAV, err := checkTTSContentType(resp)
+	if err != nil {
 		return err
 	}
 
@@ -71,6 +72,34 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 	var head []byte
 	var carry byte
 	hasCarry := false
+
+	resolveHeader := func(data []byte) ([]byte, error) {
+		off, wavRate, status := inspectWAVHeader(data)
+		switch status {
+		case wavHeaderReady:
+			if wavRate >= minTTSSampleRate && wavRate <= maxTTSSampleRate {
+				rate = wavRate
+			}
+			return data[off:], nil
+		case wavHeaderUnsupported:
+			return nil, &failure{
+				service: serviceTTS,
+				kind:    failFailed,
+				status:  resp.StatusCode,
+				msg:     "unsupported WAV audio format (expected mono 16-bit PCM)",
+			}
+		default:
+			if expectWAV {
+				return nil, &failure{
+					service: serviceTTS,
+					kind:    failFailed,
+					status:  resp.StatusCode,
+					msg:     "invalid WAV response (expected mono 16-bit PCM)",
+				}
+			}
+			return data, nil
+		}
+	}
 
 	emit := func(chunk []byte) error {
 		if len(chunk) == 0 {
@@ -101,20 +130,22 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 			part := buf[:n]
 			if !headerChecked {
 				head = append(head, part...)
-				off, wavRate, status := inspectWAVHeader(head)
-				if status == wavHeaderNeedMore && readErr == nil && len(head) < maxWAVHeaderBytes {
-					continue
+				_, _, status := inspectWAVHeader(head)
+				if status == wavHeaderNeedMore && len(head) < maxWAVHeaderBytes {
+					if readErr == nil {
+						continue
+					}
+					if readErr != io.EOF {
+						return &failure{service: serviceTTS, kind: failNetwork, err: readErr}
+					}
 				}
 				headerChecked = true
-				if status == wavHeaderReady {
-					if wavRate >= minTTSSampleRate && wavRate <= maxTTSSampleRate {
-						rate = wavRate
-					}
-					part = head[off:]
-				} else {
-					part = head
-				}
+				resolved, err := resolveHeader(head)
 				head = nil
+				if err != nil {
+					return err
+				}
+				part = resolved
 			}
 			if err := emit(part); err != nil {
 				return err
@@ -123,12 +154,10 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 		if readErr != nil {
 			if readErr == io.EOF {
 				if !headerChecked && len(head) > 0 {
-					part := head
-					if off, wavRate, ok := parseWAVHeader(head); ok {
-						if wavRate >= minTTSSampleRate && wavRate <= maxTTSSampleRate {
-							rate = wavRate
-						}
-						part = head[off:]
+					part, err := resolveHeader(head)
+					head = nil
+					if err != nil {
+						return err
 					}
 					if err := emit(part); err != nil {
 						return err
@@ -141,10 +170,10 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 	}
 }
 
-func checkTTSContentType(resp *http.Response) error {
+func checkTTSContentType(resp *http.Response) (bool, error) {
 	raw := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if raw == "" {
-		return nil
+		return false, nil
 	}
 	mediaType, _, err := mime.ParseMediaType(raw)
 	if err != nil {
@@ -152,9 +181,10 @@ func checkTTSContentType(resp *http.Response) error {
 	}
 	switch mediaType {
 	case "", "audio/pcm", "audio/l16", "audio/raw",
-		"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave",
 		"application/octet-stream", "binary/octet-stream":
-		return nil
+		return false, nil
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		return true, nil
 	}
 	if strings.HasPrefix(mediaType, "text/") ||
 		mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
@@ -164,9 +194,9 @@ func checkTTSContentType(resp *http.Response) error {
 		if msg == "" {
 			msg = fmt.Sprintf("unexpected content-type %q", mediaType)
 		}
-		return &failure{service: serviceTTS, kind: kind, status: resp.StatusCode, msg: msg}
+		return false, &failure{service: serviceTTS, kind: kind, status: resp.StatusCode, msg: msg}
 	}
-	return &failure{
+	return false, &failure{
 		service: serviceTTS,
 		kind:    failFailed,
 		status:  resp.StatusCode,

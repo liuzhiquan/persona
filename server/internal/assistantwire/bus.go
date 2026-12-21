@@ -113,6 +113,9 @@ const (
 	CapabilityAssistantNewSegment = "assistant_new_segment"
 	// CapabilityAssistantDirectionClear promises the direction clear action and history boundary.
 	CapabilityAssistantDirectionClear = "assistant_direction_clear"
+	// CapabilityAssistantTimelineV1 promises optional, source-authoritative timeline display metadata on negotiated
+	// history, feed, segment and mode-change reads. It does not change legacy responses or layout ownership.
+	CapabilityAssistantTimelineV1 = "assistant_timeline_v1"
 	// CapabilityDirectionSessions: the manager files sessions under a direction and reads one direction
 	// (PUT /api/v1/assistant/sessions/{mid}/{sid}/direction, GET /api/v1/assistant/directions/{id}, and the tree's
 	// additive sessions; #11391). The hub lists direction_sessions only while the default manager names it.

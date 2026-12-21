@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/timelinewire"
 )
 
 // BackgroundRawScanLimit is the internal cap on raw items a background-folded turn page scans before it safely
@@ -419,19 +420,25 @@ func isApprovalToolName(name string) bool {
 	return strings.Contains(canonical, "approval") || strings.Contains(canonical, "decision")
 }
 
-// roundHasHardBoundary implements the fail-visible hard boundaries that never fold: terminal errors/interrupts/
-// refusals, urgent calls, owner-quoted pushes, user-visible tool outcomes (notify_user/task_review/ask_escalate),
-// user-visible supervision finishes, active pending cards and open task plans, and an unpaired tool call (a live
-// turn). Pairing is scoped to this round: a result elsewhere on the page cannot satisfy a call (#37329). A prose
-// conclusion or an autonomous acceptance closeout is deliberately not a boundary under Plan A (#36137).
+// roundHasHardBoundary implements the fail-visible hard boundaries that never fold. The detailed facts are shared
+// with the timeline projection so a meta record can never claim movable for a round the fold keeps raw.
 func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bool {
+	return roundBoundaryFacts(group, pending, plans).Blocked()
+}
+
+// roundBoundaryFacts is the single source of round safety for both folding and timeline metadata. It preserves the
+// historical first-boundary order while recording why the round is locked.
+func roundBoundaryFacts(group []proto.Item, pending, plans map[string]bool) timelinewire.SafetyFacts {
+	var facts timelinewire.SafetyFacts
 	for _, it := range group {
 		if it.Kind == proto.KindFold {
 			// An already-compressed placeholder is an opaque barrier: never nest it or refold it.
-			return true
+			facts.Incomplete = true
+			continue
 		}
 		if it.Kind == proto.KindToolUse && it.ToolUseID != "" && pairedResult(group, it.ToolUseID) == nil {
-			return true
+			facts.Incomplete = true
+			continue
 		}
 	}
 	silentFinishIdx := -1
@@ -440,26 +447,32 @@ func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bo
 	}
 	for i, it := range group {
 		if it.ModelRefusal != nil {
-			return true
+			facts.FailureOrAlert = true
+			continue
 		}
 		if terminalInterruptOrAPIError(it) {
 			if silentFinishIdx >= 0 && i > silentFinishIdx && silentFinishTailNoiseItem(it) {
 				continue
 			}
-			return true
+			facts.FailureOrAlert = true
+			continue
 		}
 		if it.SupervisionUser || it.Fold != nil && it.Fold.SupervisionUser {
-			return true
+			facts.OwnerContent = true
+			continue
 		}
 		if pending != nil && it.ToolUseID != "" && pending[it.ToolUseID] {
-			return true
+			facts.Pending = true
+			continue
 		}
 		if it.Kind == proto.KindToolUse {
 			if isUrgentCallTool(it.ToolName) {
-				return true
+				facts.FailureOrAlert = true
+				continue
 			}
 			if toolInputCarriesOwnerQuote(it) {
-				return true
+				facts.OwnerContent = true
+				continue
 			}
 			name, input := supervisionToolCall(it)
 			result := pairedResult(group, it.ToolUseID)
@@ -469,17 +482,21 @@ func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bo
 					Visibility string `json:"visibility"`
 				}
 				if json.Unmarshal(input, &args) == nil && args.Visibility == "user" {
-					return true
+					facts.OwnerContent = true
+					continue
 				}
 				if result != nil && supervisionFinishVisibility(*result) == "user" {
-					return true
+					facts.OwnerContent = true
+					continue
 				}
 			}
-			if ownerFacingToolOutcome(it, name, input, result) {
-				return true
+			if reason := ownerFacingToolLock(it, name, input, result); reason != "" {
+				setLockReason(&facts, reason)
+				continue
 			}
 			if foldToolBareName(it) == "task_plan" && openTaskPlanReceipt(group, it, plans) {
-				return true
+				facts.Pending = true
+				continue
 			}
 		}
 	}
@@ -487,7 +504,23 @@ func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bo
 	// including a substantive acceptance closeout or dispatch summary. A prose conclusion therefore never splits a
 	// fold run; the genuine hard boundaries above (owner signals, live cards/plans, owner-facing tools, terminal
 	// errors) are the only things that keep a round visible.
-	return false
+	return facts
+}
+
+// setLockReason records a precise wire reason in the fact set used by Decide.
+func setLockReason(facts *timelinewire.SafetyFacts, reason timelinewire.TimelineLockReason) {
+	switch reason {
+	case timelinewire.TimelineLockReasonOwnerContent:
+		facts.OwnerContent = true
+	case timelinewire.TimelineLockReasonPending:
+		facts.Pending = true
+	case timelinewire.TimelineLockReasonFailureOrAlert:
+		facts.FailureOrAlert = true
+	case timelinewire.TimelineLockReasonUnconfirmed:
+		facts.Unconfirmed = true
+	default:
+		facts.Incomplete = true
+	}
 }
 
 // ownerFacingToolOutcome mirrors web roundSignal's owner-visible tool outcomes for the supervision tools. A successful
@@ -495,22 +528,31 @@ func roundHasHardBoundary(group []proto.Item, pending, plans map[string]bool) bo
 // ask_escalate ({"background":true}) is not owner-facing. Missing or incomplete receipts for reviews, questions,
 // escalations, plans and approval/decision calls fail closed before the ordinary error-result skip (#37329).
 func ownerFacingToolOutcome(use proto.Item, name string, input json.RawMessage, result *proto.Item) bool {
+	return ownerFacingToolLock(use, name, input, result) != ""
+}
+
+// ownerFacingToolLock is ownerFacingToolOutcome with the precise reason the timeline projection exposes. A missing
+// or clipped action receipt is incomplete evidence, not a successful settlement.
+func ownerFacingToolLock(use proto.Item, name string, input json.RawMessage, result *proto.Item) timelinewire.TimelineLockReason {
 	if requiresCompleteActionReceipt(use, name) && !completeActionReceipt(use, result) {
-		return true
+		return timelinewire.TimelineLockReasonUnknown
 	}
 	if result == nil || result.IsError {
-		return false
+		return ""
 	}
 	switch name {
 	case "notify_user":
-		return !backgroundNewsNotice(input)
+		if !backgroundNewsNotice(input) {
+			return timelinewire.TimelineLockReasonPending
+		}
 	case "task_review":
-		return taskReviewIsOwnerFacing(input, result)
+		return taskReviewOwnerFacingReason(input, result)
 	case "ask_escalate":
-		return !internalAskEscalateResult(*result)
-	default:
-		return false
+		if !internalAskEscalateResult(*result) {
+			return timelinewire.TimelineLockReasonPending
+		}
 	}
+	return ""
 }
 
 // requiresCompleteActionReceipt reports calls whose result must prove the owner action actually settled. Plain tool
@@ -564,30 +606,41 @@ func backgroundNewsNotice(input json.RawMessage) bool {
 // prose conclusion and no background:true marker) is background activity and folds. Missing/truncated/non-JSON
 // arguments and every unknown or future verdict fail closed rather than risking hiding an owner request (#37329).
 func taskReviewIsOwnerFacing(input json.RawMessage, result *proto.Item) bool {
+	return taskReviewOwnerFacingReason(input, result) != ""
+}
+
+// taskReviewOwnerFacingReason preserves the fail-closed verdict rule and distinguishes a known owner decision from
+// an unrecognized or incomplete verdict.
+func taskReviewOwnerFacingReason(input json.RawMessage, result *proto.Item) timelinewire.TimelineLockReason {
 	var review struct {
 		Verdict   string `json:"verdict"`
 		UserCheck bool   `json:"user_check"`
 	}
 	// Missing, truncated or non-JSON arguments leave the verdict unknown; fail closed instead of folding it.
 	if json.Unmarshal(input, &review) != nil {
-		return true
+		return timelinewire.TimelineLockReasonUnknown
 	}
 	switch review.Verdict {
 	case "needs_user":
-		return true
+		return timelinewire.TimelineLockReasonPending
 	case "accepted":
 		// Autonomous acceptance (the routine Chinese closeout included) folds unless the call explicitly asks the
 		// owner to confirm. The receipt's background marker is deliberately not required here: Plan A treats every
 		// settled non-user round as foldable by default.
-		return review.UserCheck
+		if review.UserCheck {
+			return timelinewire.TimelineLockReasonPending
+		}
 	case "parked", "rework":
 		// The server may have converted a postponement/rework into an owner decision (a postponement consent ask,
 		// a user-waiting receipt, or an owner_action JSON receipt). Those signals keep the round visible.
-		return result != nil && taskReviewEscalatedToOwner(*result)
+		if result != nil && taskReviewEscalatedToOwner(*result) {
+			return timelinewire.TimelineLockReasonPending
+		}
 	default:
 		// An empty, renamed or future verdict is not proven settled and owner-independent.
-		return true
+		return timelinewire.TimelineLockReasonUnknown
 	}
+	return ""
 }
 
 // openTaskPlanReceipt reports whether a task_plan call's paired receipt names a plan still in the active open set.

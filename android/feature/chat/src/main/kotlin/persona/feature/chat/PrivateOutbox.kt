@@ -6,14 +6,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -21,9 +22,13 @@ import persona.core.contracts.Session
 import persona.core.contracts.api.ChatActions
 import persona.core.contracts.api.OutboxCommand
 import persona.core.contracts.api.OutboxView
+import persona.core.designsystem.ContentTokens
 import persona.core.designsystem.JButton
+import persona.core.designsystem.JDialog
 import persona.core.designsystem.JSwitchRow
 import persona.core.designsystem.JTextButton
+import persona.core.designsystem.JTextField
+import persona.core.designsystem.Tokens
 
 // The lab composer has no normal-send callback, uploads, draft sync or automatic replay.
 @Composable
@@ -98,10 +103,10 @@ private fun BoundOutbox(session: Session, actions: ChatActions, shared: MutableS
         cancelId = null
         discarding = false
     }
-    val touch = Modifier.heightIn(min = 48.dp)
+    val touch = Modifier.heightIn(min = Tokens.MinTouch.android)
     val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
 
-    Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = Tokens.Size.box300).verticalScroll(rememberScrollState()).padding(horizontal = Tokens.Space.m)) {
         // Only a PC-bound chat in an explicitly enabled lab build has a mode preference.
         if (current?.bound == true) {
             JSwitchRow(
@@ -152,8 +157,8 @@ private fun BoundOutbox(session: Session, actions: ChatActions, shared: MutableS
                 }
             }
             // After status recovery the draft is editable. Keep its ID until acknowledged.
-            OutlinedTextField(draft, { draft = it }, modifier = Modifier.fillMaxWidth(), enabled = ready, maxLines = 4,
-                label = { Text(stringResource(R.string.focus_draft)) })
+            JTextField(draft, { draft = it }, modifier = Modifier.fillMaxWidth(), label = stringResource(R.string.focus_draft),
+                maxLines = 4, enabled = ready)
             JButton(stringResource(R.string.focus_save), onClick = ::send,
                 enabled = ready && !current.full && draft.isNotBlank(), modifier = touch.fillMaxWidth())
         }
@@ -176,11 +181,13 @@ private fun BoundOutbox(session: Session, actions: ChatActions, shared: MutableS
             }
             dismiss()
         }
-        AlertDialog(
-            onDismissRequest = ::dismiss,
-            text = { Text(warning) },
-            confirmButton = { JButton(stringResource(label), onClick = ::confirm, enabled = ready, modifier = touch) },
-            dismissButton = { JTextButton(stringResource(android.R.string.cancel), onClick = ::dismiss, modifier = touch) },
+        JDialog(
+            onDismiss = ::dismiss,
+            title = stringResource(R.string.focus_mode),
+            text = warning,
+            confirm = stringResource(label) to ::confirm,
+            dismiss = stringResource(android.R.string.cancel) to ::dismiss,
+            confirmEnabled = ready,
         )
     }
     return current?.enabled != false || failed || busy || draft.isNotEmpty()
@@ -191,19 +198,19 @@ private fun BoundOutbox(session: Session, actions: ChatActions, shared: MutableS
 internal fun PrivateTranscript(view: OutboxView, modifier: Modifier = Modifier) {
     if (!view.enabled || !view.bound) return
     val turns = view.rows.filter { it.state == "consumed" && !it.body.isNullOrBlank() }
-    LazyColumn(modifier, reverseLayout = true, contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(modifier, reverseLayout = true, contentPadding = PaddingValues(Tokens.Space.l),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
         items(turns.asReversed(), key = { it.id }) { row ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(Modifier.align(Alignment.End).widthIn(max = 320.dp),
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ContentTokens.rowGap)) {
+                Surface(Modifier.align(Alignment.End).widthIn(max = Tokens.Size.box300),
                     shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(row.body.orEmpty(), Modifier.padding(12.dp))
+                        Text(row.body.orEmpty(), Modifier.padding(Tokens.Space.m))
                     }
                 }
                 row.reply?.takeIf { it.isNotBlank() }?.let { text ->
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(text, Modifier.padding(horizontal = 4.dp))
+                        Text(text, Modifier.padding(horizontal = Tokens.Space.xs))
                     }
                 }
             }

@@ -2325,6 +2325,8 @@ Formulas / diagrams (`MarkdownRenderer`, `docs/apple/ios.md` ("Math and diagrams
 
 - **Content-rule `url-filter` does not support |**: `^(about|data):` fails whole-list compilation, silently through `try?`, falling back to Cannot isolate networking. Use one `ignore-previous-rules` per protocol.
 - **`loadHTMLString(_, baseURL: nil)` uses `applewebdata://…`, not about:**: about-only rules / navigation checks block the page itself. Supply `about:blank` `baseURL` and allow both protocols.
+- **A page loaded at about:blank cannot run a script that builds it (2026-12-22, #38241)**: with scripts on, `fetch("data.json")`, `img.src = "shots/a.png"` and a module's relative `import` resolve against `about:blank` and never reach the computer, and `localStorage` throws (an opaque origin), so a page that builds its tables from a JSON file beside it stays empty while the top line says scripts and network are on. Inlining what the markup names (`HTMLResources`) cannot cover what a script asks for at run time. The file preview now loads the page from its own `WKURLSchemeHandler` address (`persona-page://file/<path>`), which gives it an origin and answers relative reads from the page's folder; a `data:` module script would break its own relative imports, so module scripts are not inlined. Answer a `WKURLSchemeTask` only while it is still open: after `stop` it must not be answered.
+- **Switches kept on a page's model reset with it**: Refresh and reopening build a new `FileViewerModel`, so the scripts / network choice went back to off; a choice the user makes for a file belongs in a store keyed by the file (`HTMLPreviewChoices`), read when the file loads.
 
 ## Token / key fields trigger Save Password? despite oneTimeCode (2026-11-04, #1512)
 

@@ -83,7 +83,7 @@ func (s *Service) handleAudioWS(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
-	if s.quiesce.Load() {
+	if s.Quiescing() {
 		writeError(w, http.StatusServiceUnavailable, codeQuiescing, "capture is draining")
 		return
 	}
@@ -122,7 +122,14 @@ func (s *Service) handleAudioWS(w http.ResponseWriter, r *http.Request) {
 		started = true
 	}
 
-	fromSamples, gaps := s.audioResume(id)
+	fromSamples, gaps, err := s.audioResume(ctx, id)
+	if err != nil {
+		// Never advertise offset 0 when the durable state could not be read or
+		// synchronized: that would let the phone overwrite/skip unconfirmed
+		// coverage. Fail the socket closed before ready instead.
+		s.audioWriteFailed(peer, err)
+		return
+	}
 	fromSec := float64(fromSamples) / audioRate
 	next := s.audioLiveNext(id)
 	ready := audioReadyWire{From: fromSec, Gaps: gaps, Next: next, Type: "ready"}
@@ -160,11 +167,14 @@ func (s *Service) handleAudioWS(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			writeMu.Unlock()
+			// The append and sync succeeded, so this exact range is durable.
+			// Publish the new offset only after both calls succeed and ack the
+			// confirmed end, never an optimistic pre-write position.
 			pos += int64(len(raw) / 2)
+			at = float64(pos) / audioRate
 			s.bumpAudioPos(id, pos)
-			// Periodic/intermediate ack at the frame timestamp; the terminal
-			// end ack is the exact golden frame.
+			s.writeLiveAudio(ctx, id, raw)
+			writeMu.Unlock()
 			_ = peer.writeJSON(audioAckWire{At: at, Type: "ack"})
 			continue
 		}
@@ -196,7 +206,13 @@ func (s *Service) handleAudioWS(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			s.markAudioEnd(id, at)
+			// Settle the live draft but deliberately do not MarkFinal here:
+			// gap backfill must remain possible until the authoritative final
+			// pass/meeting phase calls FinalizeAudio.
+			if err := s.settleAudioEnd(ctx, id, at); err != nil {
+				s.audioWriteFailed(peer, err)
+				return
+			}
 			if err := peer.writeJSON(audioAckWire{At: at, Type: "ack"}); err != nil {
 				_ = conn.CloseNow()
 				return
@@ -254,7 +270,13 @@ func indexByte(s string, c byte) int {
 	return -1
 }
 
-func (s *Service) audioResume(id string) (int64, [][2]float64) {
+// audioResume returns the durable resume offset and known gaps. With a real
+// store it first synchronizes pending appends: the returned state then refers
+// to ranges confirmed by a successful sync, not merely bytes handed to Append.
+// A state/sync error is returned to the caller; it is never collapsed to offset
+// zero. Without a store (pure projection tests) the in-memory position is the
+// only available truth.
+func (s *Service) audioResume(ctx context.Context, id string) (int64, [][2]float64, error) {
 	if s.audio == nil {
 		s.recMu.RLock()
 		pos := int64(0)
@@ -262,17 +284,17 @@ func (s *Service) audioResume(id string) (int64, [][2]float64) {
 			pos = st.audioPos
 		}
 		s.recMu.RUnlock()
-		return pos, [][2]float64{}
+		return pos, [][2]float64{}, nil
 	}
-	st, err := s.audio.State(context.Background(), id)
+	st, err := s.audio.Sync(ctx, id)
 	if err != nil {
-		return 0, [][2]float64{}
+		return 0, nil, err
 	}
 	gaps := make([][2]float64, 0, len(st.gaps))
 	for _, g := range st.gaps {
 		gaps = append(gaps, [2]float64{float64(g[0]) / audioRate, float64(g[1]) / audioRate})
 	}
-	return st.confirmedTo, gaps
+	return st.confirmedTo, gaps, nil
 }
 
 func (s *Service) audioLiveNext(id string) int {
@@ -300,13 +322,21 @@ func (s *Service) applyAudioControl(id string, f audioFrame) {
 	s.recMu.Unlock()
 }
 
-func (s *Service) markAudioEnd(id string, at float64) {
+// settleAudioEnd persists the current live draft and records the phone's end
+// position. It intentionally does not finalize audio: later gap backfill and
+// reconnects remain writable until FinalizeAudio runs after the authoritative
+// final pass.
+func (s *Service) settleAudioEnd(ctx context.Context, id string, at float64) error {
+	unlock := s.lockRecording(id)
+	defer unlock()
+	if err := s.persistLiveProjection(ctx, id); err != nil {
+		return err
+	}
 	s.recMu.Lock()
 	st := s.getLocked(id, true, time.Now().UTC())
 	st.audioPos = int64(math.Round(at * audioRate))
 	st.stopped = true
+	st.updatedAt = time.Now().UTC()
 	s.recMu.Unlock()
-	if s.audio != nil {
-		_ = s.audio.MarkFinal(context.Background(), id)
-	}
+	return nil
 }

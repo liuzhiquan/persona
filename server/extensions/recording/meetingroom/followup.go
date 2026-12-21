@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 )
 
@@ -238,6 +239,25 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 	opID := FollowupOpID(in.MessageID)
 	want := FollowupSessionID(in.MeetingID)
 	rec := s.followups.Get(in.MeetingID)
+	if rec == nil {
+		// Restart recovery: memory is empty, but meeting.json may still carry a
+		// pending creation or the settled conversation coordinates.
+		if fd := s.followupDocsPort(); fd != nil {
+			persisted, err := fd.ReadMeetingFollowup(ctx, in.MeetingID)
+			if err != nil {
+				return followupResult{}, err
+			}
+			if persisted != nil {
+				rec = &followupState{
+					Machine: persisted.MachineID,
+					Session: persisted.SessionID,
+					Pending: persisted.Pending,
+					OpID:    persisted.OpID,
+				}
+				s.followups.Set(in.MeetingID, rec)
+			}
+		}
+	}
 
 	// A creation a restart (or a failed StartAgent call) left pending must be
 	// checked against the real conversation before success is reported or the
@@ -264,6 +284,9 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 				session = rec.Session
 			}
 			rec = &followupState{Machine: machine, Session: session, OpID: makingOp}
+			if err := s.persistFollowup(ctx, in.MeetingID, rec); err != nil {
+				return followupResult{}, err
+			}
 			s.followups.Set(in.MeetingID, rec)
 			if makingOp == opID {
 				// The call that made it repeated: its seed and words went with
@@ -273,6 +296,9 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 			// A different call adopts the found conversation and sends below.
 		} else if makingOp != opID {
 			// The different making call may start afresh under the same id.
+			if err := s.persistFollowup(ctx, in.MeetingID, nil); err != nil {
+				return followupResult{}, err
+			}
 			s.followups.Set(in.MeetingID, nil)
 			rec = nil
 		}
@@ -303,7 +329,14 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 	if machine == "" {
 		machine = "" // host maps to MissingAssistantMachine
 	}
-	s.followups.Set(in.MeetingID, &followupState{Machine: machine, Session: want, Pending: true, OpID: opID})
+	pending := &followupState{Machine: machine, Session: want, Pending: true, OpID: opID}
+	// Persist the intended creation before contacting the node. A crash after
+	// this point is reconciled by reading the pending record and looking the
+	// target conversation up before any retry.
+	if err := s.persistFollowup(ctx, in.MeetingID, pending); err != nil {
+		return followupResult{}, err
+	}
+	s.followups.Set(in.MeetingID, pending)
 	seed := FollowupSeed(in)
 	res, err := s.agents.StartAgent(ctx, startRequest{
 		Main:         true,
@@ -324,6 +357,40 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 	if actualMachine == "" {
 		actualMachine = machine
 	}
-	s.followups.Set(in.MeetingID, &followupState{Machine: actualMachine, Session: session, Pending: false, OpID: opID})
+	made := &followupState{Machine: actualMachine, Session: session, Pending: false, OpID: opID}
+	if err := s.persistFollowup(ctx, in.MeetingID, made); err != nil {
+		// The session may exist even though the settled record was not stored.
+		// Keep the pending coordinates so the next call verifies instead of
+		// starting a duplicate.
+		s.followups.Set(in.MeetingID, &followupState{Machine: actualMachine, Session: session, Pending: true, OpID: opID})
+		return followupResult{}, err
+	}
+	s.followups.Set(in.MeetingID, made)
 	return followupResult{Machine: actualMachine, Session: session, Created: true}, nil
+}
+
+func (s *Service) followupDocsPort() followupDocs {
+	if s.docs == nil {
+		return nil
+	}
+	fd, _ := s.docs.(followupDocs)
+	return fd
+}
+
+func (s *Service) persistFollowup(ctx context.Context, meetingID string, st *followupState) error {
+	fd := s.followupDocsPort()
+	if fd == nil {
+		return nil
+	}
+	var persisted *docwriter.MeetingFollowup
+	if st != nil {
+		persisted = &docwriter.MeetingFollowup{
+			MachineID: st.Machine,
+			SessionID: st.Session,
+			Pending:   st.Pending,
+			OpID:      st.OpID,
+		}
+	}
+	_, err := fd.WriteMeetingFollowup(ctx, meetingID, persisted)
+	return err
 }

@@ -66,6 +66,18 @@ func TestLogicalBackgroundFoldKeepsAnchorsAcrossSegments(t *testing.T) {
 			t.Fatalf("fold anchors overlap or go backwards: %v", got)
 		}
 	}
+	if len(page.TimelineEntries) != 0 {
+		t.Fatalf("legacy fold returned timeline metadata: %+v", page.TimelineEntries)
+	}
+	page, err = component.Page(t.Context(), st, conv, durablehistory.Params{FoldBackground: true, TimelineMeta: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.TimelineEntries) != 2 || page.TimelineEntries[0].Anchor.Seq != 1 ||
+		page.TimelineEntries[0].Anchor.ThroughSeq != 3 || page.TimelineEntries[1].Anchor.Seq != 4 ||
+		page.TimelineEntries[1].Anchor.ThroughSeq != 6 {
+		t.Fatalf("cross-segment timeline entries = %+v", page.TimelineEntries)
+	}
 }
 
 // TestLogicalBackgroundFoldStartsAfterClearFloor pins the clear boundary: once the pre-clear segment is excluded, the
@@ -87,7 +99,7 @@ func TestLogicalBackgroundFoldStartsAfterClearFloor(t *testing.T) {
 	stored := *conv
 	st := &narrowLogicalStore{conv: &stored}
 	component := New(host, nil)
-	page, err := component.Page(t.Context(), st, conv, durablehistory.Params{FoldBackground: true})
+	page, err := component.Page(t.Context(), st, conv, durablehistory.Params{FoldClasses: "patrol_followup"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +110,10 @@ func TestLogicalBackgroundFoldStartsAfterClearFloor(t *testing.T) {
 	}
 	if page.ClearFloorSeq == nil || *page.ClearFloorSeq != floor {
 		t.Fatalf("clear floor = %v, want %d", page.ClearFloorSeq, floor)
+	}
+	if len(page.TimelineEntries) != 1 || page.TimelineEntries[0].Anchor.Seq != 4 ||
+		page.TimelineEntries[0].Anchor.ThroughSeq != 6 {
+		t.Fatalf("post-clear timeline entries = %+v", page.TimelineEntries)
 	}
 }
 

@@ -128,7 +128,7 @@ func TestDispatchInitialReviewCandidates(t *testing.T) {
 			if stale := Initial(base, old, p, nil); !stale.Locked || len(stale.Routes) != 0 {
 				t.Fatal("stale route configuration was accepted")
 			}
-			raw, err := json.Marshal(Proposal{1, q.Key, q.Revision, q.Policy, "route", "seed", "code_review"})
+			raw, err := json.Marshal(Proposal{Schema: 1, Key: q.Key, Revision: q.Revision, Policy: q.Policy, Action: "route", Route: "seed", Reason: "code_review"})
 			if err != nil {
 				t.Fatal(err)
 			}

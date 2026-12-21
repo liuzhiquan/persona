@@ -1096,6 +1096,7 @@ go server/internal/testkit core
 go server/internal/testkit/fakeexe core
 go server/internal/textfmt core
 go server/internal/textlang core
+go server/internal/timelinewire core
 go server/internal/tmux core
 go server/internal/todocli core
 go server/internal/tokenuse core
@@ -1115,6 +1116,8 @@ go server/internal/update/updatetest core
 go server/internal/updatelayers core
 go server/internal/upgrade core
 go server/internal/upgrade/cutovertrace core
+go server/internal/usageattrib core
+go server/internal/usageattribwire core
 go server/internal/usagemeter core
 go server/internal/usagemeter/local core
 go server/internal/usagesource core

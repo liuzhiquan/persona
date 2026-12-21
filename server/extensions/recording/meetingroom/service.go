@@ -115,6 +115,7 @@ type Service struct {
 	guard     *meetingGuard
 	handoffs  *handoffBook
 	followups *followupBook
+	ends      *endBook
 	coalescer *eventCoalescer
 }
 
@@ -142,6 +143,7 @@ func New(opts ...Option) *Service {
 		guard:            newMeetingGuard(),
 		handoffs:         newHandoffBook(),
 		followups:        newFollowupBook(),
+		ends:             newEndBook(),
 		coalescer:        newEventCoalescer(cfg.clock),
 	}
 	return s

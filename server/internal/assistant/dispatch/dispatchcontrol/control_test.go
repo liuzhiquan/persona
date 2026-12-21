@@ -33,7 +33,7 @@ func TestDispatchLiveGuards(t *testing.T) {
 			s := q
 			s.Signal, s.Failures, s.Confirmed = tc.signal, tc.count, tc.confirmed
 			s = WithActionKey(s)
-			raw, _ := json.Marshal(Proposal{1, s.Key, s.Revision, s.Policy, tc.action, tc.route, "reason"})
+			raw, _ := json.Marshal(Proposal{Schema: 1, Key: s.Key, Revision: s.Revision, Policy: s.Policy, Action: tc.action, Route: tc.route, Reason: "reason"})
 			for _, mode := range []string{"off", "shadow", "live"} {
 				gate := g
 				gate.Mode = mode
@@ -54,15 +54,15 @@ func TestDispatchLiveGuards(t *testing.T) {
 }
 
 func TestDispatchReceiptAndLease(t *testing.T) {
-	r := Receipt{"id", "m", "high"}
-	for in, want := range map[Receipt]string{r: "matched", {"id", "m", ""}: "unknown", {"other", "m", "high"}: "unknown", {"id", "n", "high"}: "mismatch", {"id", "m", "low"}: "mismatch"} {
+	r := Receipt{Request: "id", Model: "m", Effort: "high"}
+	for in, want := range map[Receipt]string{r: "matched", {Request: "id", Model: "m", Effort: ""}: "unknown", {Request: "other", Model: "m", Effort: "high"}: "unknown", {Request: "id", Model: "n", Effort: "high"}: "mismatch", {Request: "id", Model: "m", Effort: "low"}: "mismatch"} {
 		if Match(r, in) != want {
 			t.Fatal(in)
 		}
 	}
 	n := 2
 	s := WithActionKey(Snapshot{Todo: "t", Revision: "r", Attempt: "a", Requirements: "q", Policy: "v1", Phase: "execution", Kind: "review", Routes: []string{"a", "b"}, Current: "a", Trigger: "x", Failure: "f", Signal: "quality", Failures: &n})
-	b, _ := json.Marshal(Proposal{1, s.Key, "r", "v1", "handoff", "b", "next"})
+	b, _ := json.Marshal(Proposal{Schema: 1, Key: s.Key, Revision: "r", Policy: "v1", Action: "handoff", Route: "b", Reason: "next"})
 	g := Gate{Mode: "live", Handoff: true, Escalation: true, Authorized: true, Budget: true, SafePoint: true, Lease: "epoch", RequirementsAck: "q"}
 	for _, change := range []func(*Gate){func(v *Gate) { v.RequirementsAck = "old" }, func(v *Gate) { v.SafePoint = false }, func(v *Gate) { v.Lease = "" }, func(v *Gate) { v.Handoff = false }, func(v *Gate) { v.Escalation = false }, func(v *Gate) { v.Authorized = false }, func(v *Gate) { v.Budget = false }} {
 		bad := g
@@ -81,7 +81,7 @@ func TestDispatchExclusiveExecution(t *testing.T) {
 	n := 2
 	s := WithActionKey(Snapshot{Todo: "t", Revision: "r", Attempt: "a", Requirements: "q", Policy: "v1", Phase: "execution", Kind: "complex_plan", Routes: []string{"first", "second"}, Current: "first", Trigger: "x", Failure: "f", Signal: "quality", Failures: &n})
 	raw := func(s Snapshot) []byte {
-		b, _ := json.Marshal(Proposal{1, s.Key, "r", "v1", "handoff", "second", "next"})
+		b, _ := json.Marshal(Proposal{Schema: 1, Key: s.Key, Revision: "r", Policy: "v1", Action: "handoff", Route: "second", Reason: "next"})
 		return b
 	}
 	g := Gate{Mode: "live", Handoff: true, Escalation: true, Authorized: true, Budget: true, SafePoint: true, Lease: "old", RequirementsAck: "q"}
@@ -127,7 +127,7 @@ func TestDispatchStallObservationNeverIntervenes(t *testing.T) {
 			if action == "route" {
 				route = "base"
 			}
-			raw, _ := json.Marshal(Proposal{1, q.Key, "r", "v1", action, route, "observation"})
+			raw, _ := json.Marshal(Proposal{Schema: 1, Key: q.Key, Revision: "r", Policy: "v1", Action: action, Route: route, Reason: "observation"})
 			for _, mode := range []string{"off", "shadow", "live"} {
 				g := Gate{Mode: mode, Lease: "owner", RequirementsAck: "q", SafePoint: true, Authorized: true, Budget: true, Handoff: true, Route: true, Wait: true, Escalation: true}
 				_, err := Apply(t.Context(), q, raw, g, func(context.Context, Snapshot, Proposal, Gate, string) error {

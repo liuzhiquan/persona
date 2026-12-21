@@ -2,6 +2,7 @@ package meetingroom
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
@@ -18,6 +19,35 @@ type stopOutcome struct {
 
 // StopOutcome is the exported alias.
 type StopOutcome = stopOutcome
+
+// endSideEffects makes room cleanup and post-meeting triggers at-most-once
+// per recording even when a completion upload races the grace timer and both
+// call EndMeeting.
+type endSideEffects struct {
+	mu      sync.Mutex
+	cleaned bool
+	event   bool
+	minutes bool
+	titles  bool
+}
+
+type endBook struct {
+	mu   sync.Mutex
+	byID map[string]*endSideEffects
+}
+
+func newEndBook() *endBook { return &endBook{byID: map[string]*endSideEffects{}} }
+
+func (b *endBook) forID(id string) *endSideEffects {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.byID[id]
+	if st == nil {
+		st = &endSideEffects{}
+		b.byID[id] = st
+	}
+	return st
+}
 
 // StopMeeting ends a meeting room. It ports stopMeeting/hubEnd's extension-
 // side sequence with the expensive host actions behind ports:
@@ -43,6 +73,18 @@ func (s *Service) StopMeeting(ctx context.Context, id string, opts StopOptions) 
 	at := s.now()
 	if opts.At != nil {
 		at = *opts.At
+	}
+
+	// Persisted completion wins over the in-memory grace marker: the recorder
+	// may have completed its upload while the stop frame was in flight. Check
+	// this before reporting "stopping" or sending another frame.
+	closed, err := s.recordingClosed(ctx, id)
+	if err != nil {
+		return stopOutcome{}, err
+	}
+	if closed {
+		s.rooms.bindings.ClearEnding(id)
+		return s.EndMeeting(ctx, id, opts)
 	}
 
 	if r := s.rooms.bindings.Get(id); r != nil && !r.EndingAt.IsZero() {
@@ -111,31 +153,55 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 	}
 	changed := out == nil || out.Changed
 
-	if err := s.dropRoomLocal(ctx, id); err != nil {
-		return stopOutcome{}, err
-	}
-	if !changed {
-		// The recorder's own complete upload won the race (or this is an
-		// idempotent re-stop): do not re-arm minutes or title work.
-		return stopOutcome{State: StopEnded, Changed: false, Stopped: true}, nil
-	}
+	side := s.ends.forID(id)
+	side.mu.Lock()
+	defer side.mu.Unlock()
 
-	s.guard.MarkStopped()
-	s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
+	if !side.cleaned {
+		if err := s.dropRoomLocal(ctx, id); err != nil {
+			return stopOutcome{}, err
+		}
+		side.cleaned = true
+	}
+	if changed && !side.event {
+		s.guard.MarkStopped()
+		s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
+		side.event = true
+	}
 
 	minutes := false
-	if opts.TriggerMinutes && s.summaries != nil {
+	if opts.TriggerMinutes && s.summaries != nil && !side.minutes {
 		if _, err := s.summaries.AskMinutesSilent(ctx, id, true); err == nil {
+			side.minutes = true
 			minutes = true
 		}
 	}
 	titles := false
-	if opts.TriggerTitles && s.titles != nil {
+	if opts.TriggerTitles && s.titles != nil && !side.titles {
 		if _, err := s.titles.TitleRecordings(ctx, 1); err == nil {
+			side.titles = true
 			titles = true
 		}
 	}
-	return stopOutcome{State: StopEnded, Changed: true, Stopped: true, Minutes: minutes, Titles: titles}, nil
+	return stopOutcome{State: StopEnded, Changed: changed, Stopped: true, Minutes: minutes, Titles: titles}, nil
+}
+
+// recordingClosed reports the authoritative persisted terminal state. Docks
+// that only implement the original two-method Docs seam keep the old in-memory
+// behavior; the real docwriter always supplies this reader.
+func (s *Service) recordingClosed(ctx context.Context, id string) (bool, error) {
+	reader, ok := s.docs.(terminalDocs)
+	if !ok {
+		return false, nil
+	}
+	st, err := reader.RecordingTerminal(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if st == nil {
+		return false, nil
+	}
+	return st.Complete || !st.EndedAt.IsZero() || st.Stopped, nil
 }
 
 func (s *Service) dropRoomLocal(ctx context.Context, id string) error {

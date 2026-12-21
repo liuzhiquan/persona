@@ -97,6 +97,16 @@ func WithAudioStore(store AudioStore) Option {
 	return func(c *config) { c.audio = store }
 }
 
+// WithAudioClient adapts the real audioport client to the narrow AudioStore
+// seam. C5c uses this instead of depending on host internals.
+func WithAudioClient(client *audioport.Client) Option {
+	return func(c *config) {
+		if client != nil {
+			c.audio = newAudioStore(client)
+		}
+	}
+}
+
 // WithDocWriter injects the document writer.
 func WithDocWriter(w DocWriter) Option {
 	return func(c *config) { c.docs = w }
@@ -105,6 +115,16 @@ func WithDocWriter(w DocWriter) Option {
 // WithTranscriber injects the transcription seam.
 func WithTranscriber(t Transcriber) Option {
 	return func(c *config) { c.transcriber = t }
+}
+
+// WithTranscriptionClient adapts the real transcribeport client to the narrow
+// Transcriber seam.
+func WithTranscriptionClient(client *transcribeport.Client) Option {
+	return func(c *config) {
+		if client != nil {
+			c.transcriber = newTranscriber(client)
+		}
+	}
 }
 
 // WithCaptionAskHandler enables the optional ask-from-captions capability.

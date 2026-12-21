@@ -30,13 +30,30 @@ type LiveTranscriber struct {
 	degraded bool
 	problem  string
 
+	// done is closed by the read pump when it exits, making the run drainable.
+	done     chan struct{}
+	doneOnce sync.Once
+
 	// live is the ordered transcript segments for this session.
 	live []liveSegment
 }
 
-// Start opens the upstream session and begins the read pump. It returns once
-// the start frame has been sent; the pump runs until Close or ctx cancel.
+// StartLiveTranscription returns the recording's shared live run, creating it
+// only when no usable run exists. Phone and Lark audio entry points therefore
+// cannot dial duplicate providers for the same recording, and a reconnect
+// reuses the run while its upstream session is alive. Creation is serialized
+// per recording.
 func (s *Service) StartLiveTranscription(ctx context.Context, id string) (*LiveTranscriber, error) {
+	unlock := s.lockRecording("transcribe:" + id)
+	defer unlock()
+
+	s.liveMu.Lock()
+	if lt := s.liveRuns[id]; lt != nil && lt.usable() {
+		s.liveMu.Unlock()
+		return lt, nil
+	}
+	s.liveMu.Unlock()
+
 	if s.transcriber == nil {
 		return nil, newWireError(501, codeCapabilityDisabled, "transcription is not configured")
 	}
@@ -44,15 +61,100 @@ func (s *Service) StartLiveTranscription(ctx context.Context, id string) (*LiveT
 	if err != nil {
 		return nil, wrapWireError(502, codeUnavailable, "transcription dial failed", err)
 	}
-	lt := &LiveTranscriber{s: s, id: id, session: sess}
+	lt := &LiveTranscriber{s: s, id: id, session: sess, done: make(chan struct{})}
 	start := wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive, Language: ""}
 	if err := sess.Send(ctx, start); err != nil {
 		_ = sess.Close()
 		return nil, wrapWireError(502, codeUnavailable, "transcription start failed", err)
 	}
 	lt.started = true
+
+	s.liveMu.Lock()
+	if old := s.liveRuns[id]; old != nil && old.usable() {
+		// Another creator won despite the per-id lock only if a stale entry was
+		// replaced concurrently; keep the first healthy run and close ours.
+		s.liveMu.Unlock()
+		_ = sess.Close()
+		return old, nil
+	}
+	s.liveRuns[id] = lt
+	s.liveMu.Unlock()
+
 	go lt.readLoop(context.Background())
 	return lt, nil
+}
+
+// usable reports whether the run can accept more audio. A run whose upstream
+// broke is replaced on the next connection rather than reused forever.
+func (lt *LiveTranscriber) usable() bool {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	return !lt.closed && !lt.degraded && lt.session != nil
+}
+
+// writeLiveAudio forwards one durably stored PCM frame to the shared run.
+// Transcription is an enhancement: a provider failure degrades the live view
+// but never turns an already durable audio append into a failed upload.
+func (s *Service) writeLiveAudio(ctx context.Context, id string, pcm []byte) {
+	if s.transcriber == nil || len(pcm) == 0 {
+		return
+	}
+	lt, err := s.StartLiveTranscription(ctx, id)
+	if err != nil {
+		return
+	}
+	if err := lt.WriteAudio(ctx, pcm); err != nil {
+		lt.markDegraded("session_dropped")
+	}
+}
+
+// CloseLiveTranscription closes and removes one recording's shared run and
+// waits for its read pump to exit or ctx to end. It is safe when no run exists.
+func (s *Service) CloseLiveTranscription(ctx context.Context, id string) error {
+	s.liveMu.Lock()
+	lt := s.liveRuns[id]
+	delete(s.liveRuns, id)
+	s.liveMu.Unlock()
+	if lt == nil {
+		return nil
+	}
+	if err := lt.Close(); err != nil {
+		return err
+	}
+	return lt.waitDone(ctx)
+}
+
+// closeAllLiveTranscriptions drains every shared run after the audio admits
+// have reached zero.
+func (s *Service) closeAllLiveTranscriptions(ctx context.Context) error {
+	s.liveMu.Lock()
+	runs := make([]*LiveTranscriber, 0, len(s.liveRuns))
+	for id, lt := range s.liveRuns {
+		delete(s.liveRuns, id)
+		runs = append(runs, lt)
+	}
+	s.liveMu.Unlock()
+	for _, lt := range runs {
+		if err := lt.Close(); err != nil {
+			return err
+		}
+		if err := lt.waitDone(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (lt *LiveTranscriber) waitDone(ctx context.Context) error {
+	if lt.done == nil {
+		return nil
+	}
+	select {
+	case <-lt.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // WriteAudio sends one PCM frame to the upstream session.
@@ -68,10 +170,11 @@ func (lt *LiveTranscriber) WriteAudio(ctx context.Context, pcm []byte) error {
 // Close ends the upstream session. It is idempotent.
 func (lt *LiveTranscriber) Close() error {
 	lt.mu.Lock()
+	already := lt.closed
 	lt.closed = true
 	sess := lt.session
 	lt.mu.Unlock()
-	if sess != nil {
+	if sess != nil && !already {
 		return sess.Close()
 	}
 	return nil
@@ -92,6 +195,9 @@ func (lt *LiveTranscriber) Problem() string {
 }
 
 func (lt *LiveTranscriber) readLoop(ctx context.Context) {
+	if lt.done != nil {
+		defer lt.doneOnce.Do(func() { close(lt.done) })
+	}
 	for {
 		lt.mu.Lock()
 		sess := lt.session
@@ -178,13 +284,30 @@ func liveSegmentFromFrame(frame wire.TranscriptionFrame) liveSegment {
 	return sg
 }
 
-// appendLiveLine appends one recognized line to the projection and advances
-// the positional next cursor.
+// appendLiveLine persists one recognized line and then appends it to the
+// projection and advances the positional next cursor. The per-recording lock
+// keeps this write ordered with HTTP live appends and PUT segments.
 func (s *Service) appendLiveLine(id string, sg liveSegment) {
+	unlock := s.lockRecording(id)
+	defer unlock()
+
+	s.recMu.RLock()
+	var next []liveSegment
+	if st := s.recs[id]; st != nil {
+		next = append([]liveSegment(nil), st.live...)
+	}
+	next = append(next, sg)
+	s.recMu.RUnlock()
+
+	if err := s.saveLiveProjection(context.Background(), id, next); err != nil {
+		s.broadcast(id, feedEvent{Type: "problem", Code: "live_persist_failed"})
+		return
+	}
+
 	s.recMu.Lock()
 	st := s.getLocked(id, true, time.Now().UTC())
-	st.live = append(st.live, sg)
-	st.liveNext = len(st.live)
+	st.live = next
+	st.liveNext = len(next)
 	st.updatedAt = time.Now().UTC()
 	s.recMu.Unlock()
 }

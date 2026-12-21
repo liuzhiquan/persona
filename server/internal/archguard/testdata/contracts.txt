@@ -27,6 +27,7 @@ internal/assistant/dispatch/dispatchwaitwire
 internal/assistant/spaceanchor/anchorwire
 internal/assistant/todo/timeline/timelinewire
 internal/assistantwire
+internal/timelinewire
 internal/bgjobwire
 internal/hooks/hookwire
 internal/buswire
