@@ -321,3 +321,210 @@ func TestSpeakAndProbeRejectNonPCMTTSContentTypes(t *testing.T) {
 		}
 	})
 }
+
+func buildTestWAV(audioFormat, channels uint16, rate uint32, bitsPerSample uint16, payload []byte) []byte {
+	blockAlign := channels * (bitsPerSample / 8)
+	byteRate := rate * uint32(blockAlign)
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(36+len(payload)))
+	buf.WriteString("WAVE")
+	buf.WriteString("fmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&buf, binary.LittleEndian, audioFormat)
+	_ = binary.Write(&buf, binary.LittleEndian, channels)
+	_ = binary.Write(&buf, binary.LittleEndian, rate)
+	_ = binary.Write(&buf, binary.LittleEndian, byteRate)
+	_ = binary.Write(&buf, binary.LittleEndian, blockAlign)
+	_ = binary.Write(&buf, binary.LittleEndian, bitsPerSample)
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(len(payload)))
+	buf.Write(payload)
+	return buf.Bytes()
+}
+
+func buildExtensibleTestWAV(channels uint16, rate uint32, bitsPerSample, validBits uint16, subFormat [16]byte, payload []byte) []byte {
+	blockAlign := channels * (bitsPerSample / 8)
+	byteRate := rate * uint32(blockAlign)
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(4+8+40+8+len(payload)))
+	buf.WriteString("WAVE")
+	buf.WriteString("fmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(40))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(wavFormatExtensible))
+	_ = binary.Write(&buf, binary.LittleEndian, channels)
+	_ = binary.Write(&buf, binary.LittleEndian, rate)
+	_ = binary.Write(&buf, binary.LittleEndian, byteRate)
+	_ = binary.Write(&buf, binary.LittleEndian, blockAlign)
+	_ = binary.Write(&buf, binary.LittleEndian, bitsPerSample)
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(22)) // cbSize
+	_ = binary.Write(&buf, binary.LittleEndian, validBits)
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(4)) // dwChannelMask: front center
+	buf.Write(subFormat[:])
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(len(payload)))
+	buf.Write(payload)
+	return buf.Bytes()
+}
+
+func TestInspectWAVHeaderValidatesFormatChannelsAndBitDepth(t *testing.T) {
+	rawPCM := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+	t.Run("accepts WAVE_FORMAT_EXTENSIBLE mono PCM16", func(t *testing.T) {
+		wav := buildExtensibleTestWAV(1, 24000, 16, 16, ksDataFormatSubtypePCM, rawPCM)
+		off, rate, status := inspectWAVHeader(wav)
+		if status != wavHeaderReady || rate != 24000 || !bytes.Equal(wav[off:], rawPCM) {
+			t.Fatalf("got (%d, %d, %d), want ready at 24000 Hz", off, rate, status)
+		}
+		// Streaming partial extensible fmt chunk waits for more bytes.
+		_, _, partial := inspectWAVHeader(wav[:40])
+		if partial != wavHeaderNeedMore {
+			t.Fatalf("partial extensible fmt status=%d, want wavHeaderNeedMore", partial)
+		}
+	})
+
+	ieeeFloatGUID := [16]byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}
+	var dataBeforeFmt bytes.Buffer
+	dataBeforeFmt.WriteString("RIFF")
+	_ = binary.Write(&dataBeforeFmt, binary.LittleEndian, uint32(12+len(rawPCM)))
+	dataBeforeFmt.WriteString("WAVE")
+	dataBeforeFmt.WriteString("data")
+	_ = binary.Write(&dataBeforeFmt, binary.LittleEndian, uint32(len(rawPCM)))
+	dataBeforeFmt.Write(rawPCM)
+
+	var shortFmt bytes.Buffer
+	shortFmt.WriteString("RIFF")
+	_ = binary.Write(&shortFmt, binary.LittleEndian, uint32(28))
+	shortFmt.WriteString("WAVE")
+	shortFmt.WriteString("fmt ")
+	_ = binary.Write(&shortFmt, binary.LittleEndian, uint32(8))
+	shortFmt.Write(make([]byte, 8))
+	shortFmt.WriteString("data")
+	_ = binary.Write(&shortFmt, binary.LittleEndian, uint32(4))
+	shortFmt.Write(make([]byte, 4))
+
+	for _, tc := range []struct {
+		name string
+		wav  []byte
+	}{
+		{"float32 wav", buildTestWAV(3, 1, 24000, 32, make([]byte, 16))},
+		{"stereo pcm16 wav", buildTestWAV(1, 2, 24000, 16, make([]byte, 16))},
+		{"mono pcm24 wav", buildTestWAV(1, 1, 24000, 24, make([]byte, 12))},
+		{"mono pcm8 wav", buildTestWAV(1, 1, 16000, 8, make([]byte, 8))},
+		{"alaw compressed wav", buildTestWAV(6, 1, 8000, 8, make([]byte, 8))},
+		{"extensible float subtype", buildExtensibleTestWAV(1, 24000, 16, 16, ieeeFloatGUID, rawPCM)},
+		{"extensible stereo pcm16", buildExtensibleTestWAV(2, 24000, 16, 16, ksDataFormatSubtypePCM, rawPCM)},
+		{"extensible mismatched valid bits", buildExtensibleTestWAV(1, 24000, 16, 12, ksDataFormatSubtypePCM, rawPCM)},
+		{"data before fmt", dataBeforeFmt.Bytes()},
+		{"truncated fmt chunk", shortFmt.Bytes()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, status := inspectWAVHeader(tc.wav)
+			if status != wavHeaderUnsupported {
+				t.Fatalf("status=%d, want wavHeaderUnsupported", status)
+			}
+		})
+	}
+}
+
+func TestSpeakAndProbeRejectUnsupportedOrMalformedWAV(t *testing.T) {
+	rawPCM := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	floatWAV := buildTestWAV(3, 1, 24000, 32, make([]byte, 32))
+	stereoWAV := buildTestWAV(1, 2, 24000, 16, make([]byte, 32))
+	truncatedWAV := encodeWAV(rawPCM)[:24]
+
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{"float32 audio/wav", "audio/wav", floatWAV},
+		{"stereo audio/wav", "audio/wav", stereoWAV},
+		{"float32 octet-stream", "application/octet-stream", floatWAV},
+		{"non-wav body declared audio/wav", "audio/wav", []byte{1, 2, 3, 4, 5, 6, 7, 8}},
+		{"non-wav body declared audio/x-wav", "audio/x-wav", []byte("not a wav header")},
+		{"non-wav body declared audio/wave", "audio/wave", []byte("not a wav header")},
+		{"non-wav body declared audio/vnd.wave", "audio/vnd.wave", []byte("not a wav header")},
+		{"truncated header declared audio/wav", "audio/wav", truncatedWAV},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(tc.body)
+			}))
+			defer srv.Close()
+
+			// Direct synthesize must fail with failFailed and never invoke onPCM.
+			called := false
+			err := synthesize(t.Context(), srv.Client(), srv.URL+"/v1/audio/speech", "sk-test", "tts-1", "alloy", "Hi", nil, 24000, func(_ int, _ []byte) error {
+				called = true
+				return nil
+			})
+			if err == nil || kindOf(err) != failFailed {
+				t.Fatalf("synthesize err=%v, want failFailed", err)
+			}
+			if called {
+				t.Fatalf("onPCM must not be called for unsupported or malformed WAV")
+			}
+
+			form := settingsForm{TTSURL: srv.URL + "/v1/audio/speech"}
+			pl := newPlugin(form, "sk-test", "en", nil)
+			rec := httptest.NewRecorder()
+			pl.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/openai/speak", bytes.NewBufferString(`{"text":"Hi"}`)))
+			var errBody map[string]string
+			_ = json.Unmarshal(rec.Body.Bytes(), &errBody)
+			if rec.Code != http.StatusBadGateway || errBody["code"] != "upstream_failed" {
+				t.Fatalf("speak got (%d, %q), want (502, upstream_failed)", rec.Code, errBody["code"])
+			}
+
+			checkPl := newPlugin(settingsForm{}, "", "en", nil)
+			res := checkPl.checkSettings(t.Context(), form, "sk-test", srv.Client())
+			if res.Ok {
+				t.Fatalf("checkSettings falsely passed for %s: %+v", tc.name, res)
+			}
+		})
+	}
+
+	t.Run("streamed truncated header declared audio/wav fails on EOF", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "audio/wav")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(truncatedWAV[:12])
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			_, _ = w.Write(truncatedWAV[12:])
+		}))
+		defer srv.Close()
+
+		called := false
+		err := synthesize(t.Context(), srv.Client(), srv.URL+"/v1/audio/speech", "", "tts-1", "alloy", "Hi", nil, 24000, func(_ int, _ []byte) error {
+			called = true
+			return nil
+		})
+		if err == nil || kindOf(err) != failFailed {
+			t.Fatalf("synthesize err=%v, want failFailed", err)
+		}
+		if called {
+			t.Fatalf("onPCM must not be called for streamed truncated WAV")
+		}
+	})
+
+	t.Run("extensible mono pcm16 audio/wav streams cleanly", func(t *testing.T) {
+		wav := buildExtensibleTestWAV(1, 22050, 16, 16, ksDataFormatSubtypePCM, rawPCM)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		}))
+		defer srv.Close()
+
+		pl := newPlugin(settingsForm{TTSURL: srv.URL + "/v1/audio/speech"}, "", "en", nil)
+		rec := httptest.NewRecorder()
+		pl.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/openai/speak", bytes.NewBufferString(`{"text":"Hi"}`)))
+		if rec.Code != http.StatusOK || rec.Header().Get(headerAudioRate) != "22050" || !bytes.Equal(rec.Body.Bytes(), rawPCM) {
+			t.Fatalf("extensible speak got (%d, rate=%q, body=%x), want (200, 22050, %x)", rec.Code, rec.Header().Get(headerAudioRate), rec.Body.Bytes(), rawPCM)
+		}
+	})
+}

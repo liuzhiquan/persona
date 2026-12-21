@@ -2739,7 +2739,9 @@ request: the phone, the web; not the watch, pairing tokens or extension tokens; 
 - **Answers**: `200 {"enabled": true}` forwarded (or nothing in it to forward); `200 {"enabled": false}` no backend
   is configured (stop sending until a hello has the feature again); `422` the backend refused it for good (any 4xx
   but 429; never passed on as a 401 or 403, which an app would take for its own credentials), so drop it; `429` from
-  the backend passes on with its `Retry-After` and `X-Sentry-Rate-Limits`; `502` only when it was not forwarded (the
+  the backend passes on with its `Retry-After` and `X-Sentry-Rate-Limits`; `413` only for a body over the limit, so
+  drop it; `408` for a body that did not arrive whole (cut short, a connection that dropped; `499` when the app had
+  left), so an app may send it again (#38076); `502` only when it was not forwarded (the
   backend could not be reached or answered 5xx), so an app may keep it and try again. A 2xx never means "not
   forwarded" and a 5xx never means "forwarded". Nothing is kept or retried by the server.
 - **What apps put in**: the same rule as error reports: no user content, no device ids, account, hub address or

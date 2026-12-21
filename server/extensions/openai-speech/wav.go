@@ -1,6 +1,9 @@
 package openaispeech
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 const (
 	sampleRate        = 16000
@@ -12,7 +15,23 @@ const (
 	wavHeaderNotWAV = iota
 	wavHeaderNeedMore
 	wavHeaderReady
+	wavHeaderUnsupported
 )
+
+const (
+	wavFormatPCM        = 1
+	wavFormatExtensible = 0xFFFE
+)
+
+// ksDataFormatSubtypePCM is the KSDATAFORMAT_SUBTYPE_PCM GUID
+// (00000001-0000-0010-8000-00aa00389b71) used by WAVE_FORMAT_EXTENSIBLE.
+var ksDataFormatSubtypePCM = [16]byte{
+	0x01, 0x00, 0x00, 0x00,
+	0x00, 0x00,
+	0x10, 0x00,
+	0x80, 0x00,
+	0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+}
 
 func samplesToSec(n int64) float64 { return float64(n) / sampleRate }
 
@@ -40,7 +59,8 @@ func encodeWAV(pcm []byte) []byte {
 }
 
 // inspectWAVHeader examines the prefix of a stream to determine whether it is a
-// RIFF/WAVE header, still needs more bytes to reach the "data" chunk, or is not WAV.
+// valid mono 16-bit PCM RIFF/WAVE header, an unsupported WAV format, still needs
+// more bytes to reach the "data" chunk, or is not WAV.
 func inspectWAVHeader(buf []byte) (dataOffset int, rate int, status int) {
 	if len(buf) < 4 {
 		if string(buf) != "RIFF"[:len(buf)] {
@@ -61,6 +81,7 @@ func inspectWAVHeader(buf []byte) (dataOffset int, rate int, status int) {
 		return 0, 0, wavHeaderNotWAV
 	}
 
+	sawFmt := false
 	pos := 12
 	for {
 		if pos+8 > maxWAVHeaderBytes {
@@ -73,16 +94,50 @@ func inspectWAVHeader(buf []byte) (dataOffset int, rate int, status int) {
 		size := uint64(binary.LittleEndian.Uint32(buf[pos+4 : pos+8]))
 		pos += 8
 		if id == "data" {
+			if !sawFmt {
+				return 0, 0, wavHeaderUnsupported
+			}
 			return pos, rate, wavHeaderReady
 		}
-		if id == "fmt " && size >= 16 {
+		if id == "fmt " {
+			if size < 16 {
+				return 0, 0, wavHeaderUnsupported
+			}
 			if pos+16 > maxWAVHeaderBytes {
 				return 0, 0, wavHeaderNotWAV
 			}
 			if pos+16 > len(buf) {
 				return 0, 0, wavHeaderNeedMore
 			}
-			rate = int(binary.LittleEndian.Uint32(buf[pos+4 : pos+8]))
+			audioFormat := binary.LittleEndian.Uint16(buf[pos : pos+2])
+			channels := binary.LittleEndian.Uint16(buf[pos+2 : pos+4])
+			wavRate := int(binary.LittleEndian.Uint32(buf[pos+4 : pos+8]))
+			bitsPerSample := binary.LittleEndian.Uint16(buf[pos+14 : pos+16])
+			if channels != 1 || bitsPerSample != 16 {
+				return 0, 0, wavHeaderUnsupported
+			}
+			switch audioFormat {
+			case wavFormatPCM:
+			case wavFormatExtensible:
+				if size < 40 {
+					return 0, 0, wavHeaderUnsupported
+				}
+				if pos+40 > maxWAVHeaderBytes {
+					return 0, 0, wavHeaderNotWAV
+				}
+				if pos+40 > len(buf) {
+					return 0, 0, wavHeaderNeedMore
+				}
+				cbSize := binary.LittleEndian.Uint16(buf[pos+16 : pos+18])
+				validBits := binary.LittleEndian.Uint16(buf[pos+18 : pos+20])
+				if cbSize < 22 || (validBits != 0 && validBits != 16) || !bytes.Equal(buf[pos+24:pos+40], ksDataFormatSubtypePCM[:]) {
+					return 0, 0, wavHeaderUnsupported
+				}
+			default:
+				return 0, 0, wavHeaderUnsupported
+			}
+			rate = wavRate
+			sawFmt = true
 		}
 		step := size + (size & 1) // RIFF chunks are word-aligned
 		if step > uint64(maxWAVHeaderBytes-pos) {
