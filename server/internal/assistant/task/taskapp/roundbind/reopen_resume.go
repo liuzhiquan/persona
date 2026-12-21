@@ -112,20 +112,26 @@ func IsIdleCompactionListEdge(items []proto.Item, at time.Time, hasTurn bool, tu
 }
 
 // ClassifyUnconfirmedEnd determines whether a transcript read after an unconfirmed idle-compaction
-// list edge proves an in-flight turn (UnconfirmedStillOpen), a newly completed real turn
-// (UnconfirmedRealTurn), or genuine idle compaction with no new work (UnconfirmedIdleCompaction).
+// list edge proves an in-flight turn (UnconfirmedStillOpen), genuine idle compaction with a
+// positive trailing compaction notice after the already-settled closed turn
+// (UnconfirmedIdleCompaction), or a newly completed / unconfirmable turn (UnconfirmedRealTurn)
+// that must fall back to normal settlement and judging.
 func ClassifyUnconfirmedEnd(suppressedKey, endKey string, closed, awaitingAnswer, matchesLedger bool, items []proto.Item) int {
 	if awaitingAnswer || transcript.HasOpenTurn(items) {
 		return UnconfirmedStillOpen
 	}
-	if closed {
-		isNew := !matchesLedger
-		if suppressedKey != "" && endKey != "" {
-			isNew = endKey != suppressedKey
-		}
-		if isNew {
-			return UnconfirmedRealTurn
-		}
+	if !closed {
+		return UnconfirmedRealTurn
+	}
+	isNew := !matchesLedger
+	if suppressedKey != "" && endKey != "" {
+		isNew = endKey != suppressedKey
+	}
+	if isNew {
+		return UnconfirmedRealTurn
+	}
+	if key, _, ok := transcript.CompactionTailNoticeAt(items); !ok || (endKey != "" && key != endKey) {
+		return UnconfirmedRealTurn
 	}
 	return UnconfirmedIdleCompaction
 }
@@ -213,12 +219,11 @@ func LastSendAfterReview(followedUpAt *time.Time, lastReviewAt time.Time, extra 
 
 // CheckCoversResumed reports whether a persisted TodoCheck already judged the round marked by
 // resumedAt (both check.at and check.work_since are at or after resumedAt at microsecond storage
-// precision). Verdict "done" always covers the round; verdict "not_done" also covers it once the
-// task's delivery PRs have merged (deliveryMerged true), so a stale pre-merge not_done check cannot
-// leave an archived/stopped round refused forever.
-func CheckCoversResumed(resumedAt *time.Time, checkVerdict string, checkAt, checkWorkSince time.Time, deliveryMerged ...bool) bool {
-	merged := len(deliveryMerged) > 0 && deliveryMerged[0]
-	if resumedAt == nil || (checkVerdict != "done" && !(checkVerdict == "not_done" && merged)) || checkAt.IsZero() || checkWorkSince.IsZero() {
+// precision). Verdict "done" always covers the round; verdict "not_done" also covers it when the
+// caller confirms a stale pre-merge check whose delivery PRs subsequently merged (deliveryMerged),
+// so an archived/stopped round cannot stay refused forever.
+func CheckCoversResumed(resumedAt *time.Time, checkVerdict string, checkAt, checkWorkSince time.Time, deliveryMerged bool) bool {
+	if resumedAt == nil || (checkVerdict != "done" && !(checkVerdict == "not_done" && deliveryMerged)) || checkAt.IsZero() || checkWorkSince.IsZero() {
 		return false
 	}
 	mark := resumedAt.UTC().Truncate(time.Microsecond)
@@ -228,8 +233,8 @@ func CheckCoversResumed(resumedAt *time.Time, checkVerdict string, checkAt, chec
 
 // CheckCoversAt is CheckCoversResumed returning (true, checkAt) when covered and (false, zero)
 // otherwise.
-func CheckCoversAt(resumedAt *time.Time, hasCheck bool, checkVerdict string, checkAt, checkWorkSince time.Time, deliveryMerged ...bool) (bool, time.Time) {
-	if hasCheck && CheckCoversResumed(resumedAt, checkVerdict, checkAt, checkWorkSince, deliveryMerged...) {
+func CheckCoversAt(resumedAt *time.Time, hasCheck bool, checkVerdict string, checkAt, checkWorkSince time.Time, deliveryMerged bool) (bool, time.Time) {
+	if hasCheck && CheckCoversResumed(resumedAt, checkVerdict, checkAt, checkWorkSince, deliveryMerged) {
 		return true, checkAt
 	}
 	return false, time.Time{}
@@ -897,4 +902,88 @@ func ReconcileStoppedResumed(resumedAt time.Time, progKind string, progAt time.T
 		return
 	}
 	recover()
+}
+
+// OpenRowCached reports whether a cached open-row observation is still fresh under the
+// weak/strong TTL, and whether an expired cache entry should be pruned.
+func OpenRowCached(ok, sameLook, weak bool, at, now time.Time, weakTTL, strongTTL time.Duration) (cached, expired bool) {
+	if !ok || !sameLook {
+		return false, false
+	}
+	ttl := strongTTL
+	if weak {
+		ttl = weakTTL
+	}
+	if at.IsZero() || now.Before(at.Add(ttl)) {
+		return true, false
+	}
+	return false, true
+}
+
+// ReconcileUnlistedResumed decides how task_review(accepted) reconciles a stopped resumed task
+// whose active agents are all unlisted on reachable nodes:
+//   - An unreadable transcript does not block finish (the deadlock fix).
+//   - Any readable transcript with an unanswered prompt, open turn, interrupted turn, or
+//     failed/deferred ledger entry refuses (neither finish nor judge).
+//   - Any readable transcript with a closed unjudged turn not covered by checkAt (!checkCovers,
+//     endAt > checkAt, or work no longer current) invokes the newest such agent's judge callback
+//     so the new round is settled and judged before acceptance.
+//   - Only when every unlisted active agent is unreadable, empty, covered by checkAt, or already
+//     judged on the ledger does finish() run.
+func ReconcileUnlistedResumed(
+	count int,
+	checkCovers bool,
+	checkAt time.Time,
+	workCurrent bool,
+	stopped func() bool,
+	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	finish func(),
+) {
+	var judgeFn func()
+	var judgeEnd time.Time
+	for i := 0; i < count; i++ {
+		if stopped != nil && stopped() {
+			return
+		}
+		read, closed, endAt, awaitingAnswer, interrupted, items, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked, fn := inspect(i)
+		if stopped != nil && stopped() {
+			return
+		}
+		if !read {
+			continue
+		}
+		if awaitingAnswer || transcript.HasOpenTurn(items) {
+			return
+		}
+		if !closed {
+			continue
+		}
+		if checkCovers && !endAt.After(checkAt) && workCurrent {
+			continue
+		}
+		if interrupted {
+			return
+		}
+		if matchesLedger {
+			if !ledgerDone || ledgerBlocked {
+				return
+			}
+			if ledgerJudged {
+				continue
+			}
+		}
+		if judgeFn == nil || endAt.After(judgeEnd) {
+			judgeFn, judgeEnd = fn, endAt
+		}
+	}
+	if stopped != nil && stopped() {
+		return
+	}
+	if judgeFn != nil {
+		judgeFn()
+		return
+	}
+	if finish != nil {
+		finish()
+	}
 }

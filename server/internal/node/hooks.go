@@ -31,7 +31,6 @@ import (
 type hookInput = hookwire.Input
 
 var errNodeGone = hooks.ErrDisconnected
-var questionInteraction = hooks.QuestionInteraction
 
 // handleHook returns the JSON Claude Code should read from the hook's stdout, or nil to let the TUI decide;
 // errNodeGone when this node lost the hub before the phone answered.
@@ -315,7 +314,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		return n.larkGateWithEdit(ctx, in, ix)
 
 	case in.HookEventName == "PreToolUse" && in.ToolName == "AskUserQuestion":
-		if !questionInteraction(in, &ix) {
+		if !hooks.QuestionInteraction(in, &ix) {
 			return nil, nil
 		}
 		// Answers are keyed by question text: refuse alike-worded questions instead of silently dropping one answer.
@@ -382,7 +381,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		}), nil
 
 	case in.HookEventName == "PermissionRequest" && in.ToolName == "AskUserQuestion":
-		if !questionInteraction(in, &ix) {
+		if !hooks.QuestionInteraction(in, &ix) {
 			return nil, nil
 		}
 		if proto.HasDuplicateQuestionText(ix.Questions) {

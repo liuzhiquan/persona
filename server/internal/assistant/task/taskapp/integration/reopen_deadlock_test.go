@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,16 +27,20 @@ type reopenDeadlockHub struct {
 	*settleIntegrationHub
 	startMu         sync.Mutex
 	nextSess        int
+	failItems       bool
 	onDeviceCall    func(context.Context, assistant.DeviceCall)
 	afterDeviceCall func(assistant.DeviceCall)
 }
 
 func (h *reopenDeadlockHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
 	h.startMu.Lock()
-	hook, after := h.onDeviceCall, h.afterDeviceCall
+	hook, after, failItems := h.onDeviceCall, h.afterDeviceCall, h.failItems
 	h.startMu.Unlock()
 	if hook != nil {
 		hook(ctx, p)
+	}
+	if failItems && p.Method == assistantwire.DeviceSessionItems {
+		return nil, errors.New("session.items: transcript unavailable")
 	}
 	if p.Method == "sessions.exists" {
 		var args struct {
@@ -1516,17 +1521,26 @@ func (d *reopenDeadlockDevices) CallNode(ctx context.Context, id, method string,
 // the delivery PRs later merged (delivery.state = merged at T0+31m), and the only worker session
 // is stopped and archived (no open turn, no pending input). task_review(accepted) must not be
 // refused forever with "its agent started a new round of work that has not been judged yet", while
-// a genuinely new open turn after the check must still keep accept refused.
+// a genuinely new open turn or a new closed round after the check must still refuse or be judged
+// before acceptance (for both listed and unlisted workers whose transcript is readable).
 func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		listed   bool
-		openTurn bool
-		wantErr  bool
+		name           string
+		listed         bool
+		unreadable     bool
+		newClosedAfter bool
+		openTurn       bool
+		checkAfterMrg  bool
+		wantErr        bool
+		wantJudged     bool
 	}{
-		{"archived_row_listed", true, false, false},
-		{"archived_row_unlisted", false, false, false},
-		{"open_turn_after_not_done_still_refused", true, true, true},
+		{"archived_row_listed", true, false, false, false, false, false, false},
+		{"archived_row_unlisted", false, false, false, false, false, false, false},
+		{"archived_row_unlisted_unreadable_transcript", false, true, false, false, false, false, false},
+		{"archived_row_unlisted_new_round_after_check", false, false, true, false, false, false, true},
+		{"archived_row_unlisted_open_round_after_check", false, false, false, true, false, true, false},
+		{"open_turn_after_not_done_still_refused", true, false, false, true, false, true, false},
+		{"not_done_after_merge_not_stale_coverage", false, false, false, false, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, hub, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"PRs merged"}`)
@@ -1535,10 +1549,13 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 			t0 := time.Now().UTC().Add(-24 * time.Hour)
 			checkAt := t0.Add(11 * time.Minute)
 			mergedAt := t0.Add(31 * time.Minute)
+			if tc.checkAfterMrg {
+				checkAt = t0.Add(45 * time.Minute)
+			}
 			followedAt := t0.Add(time.Second)
 
 			// Seed exact production DB state: supervision.resumed_at = T0 (follow-up sent),
-			// check.verdict = not_done at T0+11m with work_since = T0, delivery.state = merged at T0+31m.
+			// check.verdict = not_done at checkAt with work_since = T0, delivery.state = merged at mergedAt.
 			rows, err := database.ListTodoSupervision(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -1574,12 +1591,18 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 
 			// Restart cleanly so in-memory working/receipted maps are empty (24h later).
 			s.Close()
-			hub2 := &reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"PRs merged"}`)}
+			hub2 := &reopenDeadlockHub{
+				settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"PRs merged"}`),
+				failItems:            tc.unreadable,
+			}
 			hub2.setSessions("server", proto.Session{
 				SessionID: "main0001", MachineID: "server", Assistant: true,
 				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
 			})
 			items := closedClaudeItems(t0.Add(10*time.Minute), "turn-followup", "Opened PRs #42 and #43, waiting for merge.")
+			if tc.newClosedAfter {
+				items = append(items, closedClaudeItems(mergedAt.Add(5*time.Minute), "turn-post", "Fixed post-merge regression in #44.")...)
+			}
 			if tc.openTurn {
 				items = append(items, proto.Item{ID: "u-after", Role: "user", Kind: proto.KindText, Text: "Post-merge follow-up", TS: mergedAt.Add(time.Minute)})
 			}
@@ -1604,17 +1627,22 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 			})
 			t.Cleanup(s2.Close)
 
+			beforeJudge := hub2.judgeCalls.Load()
 			res, err := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
 				"todo_id": todoID, "verdict": "accepted", "note": "Delivery PRs merged and verified", "checks": acceptChecks(),
 			})
+			judged := hub2.judgeCalls.Load() - beforeJudge
 			if tc.wantErr {
 				if err == nil || !strings.Contains(err.Error(), "new round of work") {
-					t.Fatalf("expected refusal while open turn exists after not_done check, got res=%q err=%v", res, err)
+					t.Fatalf("expected refusal, got res=%q err=%v judged=%d", res, err, judged)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("task_review(accepted) refused after not_done + merged delivery + archived worker: %v (%s)", err, res)
+				t.Fatalf("task_review(accepted) refused: %v (%s)", err, res)
+			}
+			if tc.wantJudged && judged == 0 {
+				t.Fatalf("expected post-check round to be judged before acceptance, got judged=0")
 			}
 			final := readReopenTodo(t, s2, todoID)
 			if final.DoneAt == nil || final.Supervision == nil || final.Supervision.State != "accepted" {
@@ -1623,4 +1651,127 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 			_ = hub
 		})
 	}
+}
+
+// Verifies that an unlisted active worker with a readable transcript containing a new closed round
+// after a covering done check (with no delivery record) must have that new round judged before
+// task_review(accepted) can succeed, and stays refused if the judge cannot complete.
+func TestDoneCheckUnlistedWorkerNewRoundAfterCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		judgeFail bool
+		wantErr   bool
+	}{
+		{"judges_new_round_then_accepts", false, false},
+		{"judge_failure_keeps_accept_refused", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Done"}`)
+			ctx := t.Context()
+
+			t0 := time.Now().UTC().Add(-24 * time.Hour)
+			checkAt := t0.Add(11 * time.Minute)
+			followedAt := t0.Add(time.Second)
+
+			rows, err := database.ListTodoSupervision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.TodoID == todoID {
+					r.State = "pending_review"
+					r.ResumedAt = &t0
+					r.FollowedUpAt = &followedAt
+					r.UpdatedAt = checkAt
+					if err := database.PutTodoSupervision(ctx, r); err != nil {
+						t.Fatalf("seed supervision: %v", err)
+					}
+				}
+			}
+			if err := database.PutSetting(ctx, db.TodoStagesKey, map[string]any{
+				todoID: map[string]any{
+					"stage": "review",
+					"check": map[string]any{"verdict": "done", "reason": "Earlier round done", "at": checkAt, "work_since": t0},
+				},
+			}); err != nil {
+				t.Fatalf("seed todo_stages: %v", err)
+			}
+
+			s.Close()
+			hub2 := &reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"Post-check round done"}`)}
+			if tc.judgeFail {
+				hub2.setJudge("", true)
+			}
+			hub2.setSessions("server", proto.Session{
+				SessionID: "main0001", MachineID: "server", Assistant: true,
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
+			})
+			items := append(
+				closedClaudeItems(t0.Add(10*time.Minute), "turn-1", "Earlier round done."),
+				closedClaudeItems(checkAt.Add(25*time.Minute), "turn-2", "Post-check round finished.")...,
+			)
+			hub2.setItems(sid, items...)
+			hub2.setSessions("box")
+			devs2 := &reopenDeadlockDevices{
+				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
+				hub2:                     hub2,
+			}
+			s2 := assistant.New(assistant.Options{
+				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
+			})
+			t.Cleanup(s2.Close)
+
+			beforeJudge := hub2.judgeCalls.Load()
+			res, err := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
+				"todo_id": todoID, "verdict": "accepted", "note": "Verified", "checks": acceptChecks(),
+			})
+			judged := hub2.judgeCalls.Load() - beforeJudge
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected refusal when judge fails on unlisted post-check round, got res=%q judged=%d", res, judged)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected accept after judging unlisted post-check round: %v (%s)", err, res)
+			}
+			if judged == 0 {
+				t.Fatalf("accepted unlisted worker post-check round without judging it")
+			}
+		})
+	}
+}
+
+// Verifies that list-only working -> done edges with a readable but empty transcript are never
+// misclassified as idle compaction: the new reply must be settled and judged.
+func TestListOnlyEmptyTranscriptRoundIsJudged(t *testing.T) {
+	s, hub, _, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"needs_user","reason":"Choose deployment strategy"}`)
+	canary := newFleetDrainCanary(t, s, hub, todoID)
+	hub.setItems(sid) // readable empty transcript
+
+	t0 := time.Now().UTC().Add(time.Second)
+	work1 := setBoxSession(s, hub, sid, proto.StatusWorking, proto.StateWorking, 11, t0, nil)
+	canary.drain(t, s, hub, work1)
+	done1 := boxSession(sid, proto.StatusDone, proto.StateUnread, 12, t0.Add(time.Second), nil)
+	done1.LastText = "Option A (canary) or Option B (full rollout)?"
+	setBoxSessions(s, hub, done1)
+	waitUntil(t, "round 1 judged needs_user", func() bool {
+		cur := readReopenTodo(t, s, todoID)
+		return hub.judgeCalls.Load() >= 1 && cur.Check != nil && cur.Check.Verdict == "needs_user"
+	})
+
+	// Round 2: list-only working -> done with a new reply and readable empty transcript.
+	before := hub.judgeCalls.Load()
+	hub.setJudge(`{"verdict":"done","reason":"Deployed via option A"}`, false)
+	t1 := t0.Add(2 * time.Second)
+	work2 := setBoxSession(s, hub, sid, proto.StatusWorking, proto.StateWorking, 13, t1, nil)
+	canary.drain(t, s, hub, work2)
+	done2 := boxSession(sid, proto.StatusDone, proto.StateUnread, 14, t1.Add(time.Second), nil)
+	done2.LastText = "Deployed via option A and verified."
+	setBoxSessions(s, hub, done2)
+
+	waitUntil(t, "round 2 settled and judged pending_review", func() bool {
+		cur := readReopenTodo(t, s, todoID)
+		return hub.judgeCalls.Load() > before && cur.Supervision != nil && cur.Supervision.State == "pending_review"
+	})
 }

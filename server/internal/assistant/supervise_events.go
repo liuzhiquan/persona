@@ -211,13 +211,16 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		var closed, reviewHeld bool
 		v, _, uerr := s.updateSupervisionGuarded(ctx, t.ID, nil, func(v *Supervision) bool {
-			if reviewHeld = v.parking() != nil && v.parking().Evidence != nil && v.parking().Evidence.Kind == "watch"; reviewHeld {
+			if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+				reviewHeld = true
 				return false
 			}
 			if closed = s.closedSince(t.ID, work) || reviewClosedSince(v, work); closed {
 				return false // accepted or cancelled meanwhile: with the ledger's lock, so no review is undone
 			}
-			if reviewHeld = taskapp.OwnerDecisionHeld(v.State) || v.Waits != nil && (v.Waits.InteractionID != "" || taskapp.PendingOwnerQuestion(t.ID, s.pendingQuestions())); reviewHeld {
+			if taskapp.OwnerDecisionHeld(v.State) || v.Waits != nil &&
+				(v.Waits.InteractionID != "" || taskapp.PendingOwnerQuestion(t.ID, s.pendingQuestions())) {
+				reviewHeld = true
 				return false // An owner check may have started while evaluating review eligibility.
 			}
 			if unavailReason != "" {
@@ -410,19 +413,15 @@ func taskWorkingSince(s *Service, id string) time.Time {
 	s.tasks.mu.Lock()
 	at := s.tasks.working[id]
 	s.tasks.mu.Unlock()
-	if at.IsZero() {
-		return time.Now()
-	}
-	return at
+	return cmp.Or(at, time.Now())
 }
 
 // resumeRoundView reads the latest turn-ledger round for the stale-accept rule (#33827).
 func (s *Service) resumeRoundView(id string) (work time.Time, closed, judged bool) {
-	e, ok := s.turnOf(context.Background(), id)
-	if !ok {
-		return time.Time{}, false, false
+	if e, ok := s.turnOf(context.Background(), id); ok {
+		return e.Work, e.State == turnDone || e.State == turnInterrupted, e.Judged != nil
 	}
-	return e.Work, e.State == turnDone || e.State == turnInterrupted, e.Judged != nil
+	return time.Time{}, false, false
 }
 
 // checkStaleAccept is the stale-accept guard for task_review(accepted). The authoritative

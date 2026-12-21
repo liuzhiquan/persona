@@ -525,7 +525,7 @@ func TestClaudeQuestionKeepsOptionPreviews(t *testing.T) {
 		"options": []any{map[string]any{"label": "Show it", "description": "Parent shows done", "preview": mockup},
 			map[string]any{"label": "Keep it"}}}}})
 	var ix proto.Interaction
-	if !questionInteraction(hookInput{ToolName: "AskUserQuestion", ToolInput: input}, &ix) {
+	if !hooks.QuestionInteraction(hookInput{ToolName: "AskUserQuestion", ToolInput: input}, &ix) {
 		t.Fatal("not a question")
 	}
 	opts := ix.Questions[0].Options

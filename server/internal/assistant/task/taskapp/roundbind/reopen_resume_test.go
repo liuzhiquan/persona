@@ -118,14 +118,27 @@ func TestIsIdleCompactionListEdge(t *testing.T) {
 func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	openItems := []proto.Item{{ID: "u3", Role: "user", Kind: proto.KindText, Text: "new prompt", TS: now}}
+	compactItems := []proto.Item{
+		{ID: "u2", Role: "user", Kind: proto.KindText, Text: "work", TS: now.Add(-2 * time.Minute)},
+		{ID: "a2", Role: "assistant", Kind: proto.KindText, Text: "done", TS: now.Add(-time.Minute)},
+		{ID: "turn-2", Role: "system", Kind: "turn_duration", TS: now.Add(-time.Minute)},
+		{ID: "cb", Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, Compact: &proto.Compact{Trigger: "auto"}, TS: now},
+	}
 	if got := ClassifyUnconfirmedEnd("turn-2", "turn-2", false, false, true, openItems); got != UnconfirmedStillOpen {
 		t.Fatalf("open turn = %d, want UnconfirmedStillOpen", got)
 	}
 	if got := ClassifyUnconfirmedEnd("turn-2", "turn-3", true, false, false, nil); got != UnconfirmedRealTurn {
 		t.Fatalf("new closed turn = %d, want UnconfirmedRealTurn", got)
 	}
-	if got := ClassifyUnconfirmedEnd("turn-2", "turn-2", true, false, true, nil); got != UnconfirmedIdleCompaction {
-		t.Fatalf("same closed turn = %d, want UnconfirmedIdleCompaction", got)
+	// Empty transcript or closed turn without a positive compaction notice cannot confirm idle compaction.
+	if got := ClassifyUnconfirmedEnd("", "", false, false, false, nil); got != UnconfirmedRealTurn {
+		t.Fatalf("empty transcript = %d, want UnconfirmedRealTurn", got)
+	}
+	if got := ClassifyUnconfirmedEnd("turn-2", "turn-2", true, false, true, nil); got != UnconfirmedRealTurn {
+		t.Fatalf("closed turn without compaction notice = %d, want UnconfirmedRealTurn", got)
+	}
+	if got := ClassifyUnconfirmedEnd("turn-2", "turn-2", true, false, true, compactItems); got != UnconfirmedIdleCompaction {
+		t.Fatalf("same closed turn with compaction notice = %d, want UnconfirmedIdleCompaction", got)
 	}
 
 	idleRow := proto.Session{SessionID: "s1", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: now}
@@ -143,10 +156,25 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 		func(proto.Session) { settledNew = true }, func() { cleared = true }) || !settledNew || cleared {
 		t.Fatalf("new closed turn: settledNew=%v cleared=%v", settledNew, cleared)
 	}
-	// Same closed turn with no open items confirms idle and clears mark.
+	// Empty readable transcript cannot confirm idle compaction: invokes onNewTurn and does not clear.
+	settledEmpty := false
+	if ConfirmUnconfirmedIdle("", true, true, []proto.Session{idleRow}, nil,
+		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, true, nil
+		},
+		func(proto.Session) { settledEmpty = true }, func() { cleared = true }) || !settledEmpty || cleared {
+		t.Fatalf("empty transcript confirm: settledEmpty=%v cleared=%v", settledEmpty, cleared)
+	}
+	// SettleUnconfirmedEnd on empty readable transcript falls back to UnconfirmedMissedStart instead of clearing.
+	if res, _, ok := SettleUnconfirmedEnd("", false, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, true, nil
+	}, func() { cleared = true }); !ok || res != UnconfirmedMissedStart || cleared {
+		t.Fatalf("empty transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
+	}
+	// Same closed turn with positive compaction notice confirms idle and clears mark.
 	if !ConfirmUnconfirmedIdle("turn-2", true, true, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "turn-2", true, false, true, false, true, nil
+			return "turn-2", true, false, true, false, true, compactItems
 		},
 		nil, func() { cleared = true }) || !cleared {
 		t.Fatalf("genuine idle compaction: cleared=%v", cleared)
@@ -186,13 +214,13 @@ func TestCanReconcileStoppedResumedAndLastSendAfterReview(t *testing.T) {
 		t.Fatal("unheard start without post-resumed send should allow reconciliation")
 	}
 	// CheckCoversResumed verifies verdict=="done" (or verdict=="not_done" once delivery merged) and both checkAt & workSince >= resumedAt.
-	if !CheckCoversResumed(&resumed, "done", doneAt, resumed) {
+	if !CheckCoversResumed(&resumed, "done", doneAt, resumed, false) {
 		t.Fatal("CheckCoversResumed must accept done check covering resumed_at")
 	}
 	if !CheckCoversResumed(&resumed, "not_done", doneAt, resumed, true) {
 		t.Fatal("CheckCoversResumed must accept not_done check covering resumed_at once delivery merged")
 	}
-	if CheckCoversResumed(&resumed, "done", doneAt, t0) || CheckCoversResumed(&resumed, "not_done", doneAt, resumed) || CheckCoversResumed(&resumed, "unsure", doneAt, resumed, true) {
+	if CheckCoversResumed(&resumed, "done", doneAt, t0, false) || CheckCoversResumed(&resumed, "not_done", doneAt, resumed, false) || CheckCoversResumed(&resumed, "unsure", doneAt, resumed, true) {
 		t.Fatal("CheckCoversResumed must reject pre-resumed work_since, unmerged not_done, or unsure verdict")
 	}
 
@@ -603,5 +631,59 @@ func TestCheckStaleAccept(t *testing.T) {
 		return nil
 	}, func() { reconciled = true }); err != nil || !reconciled || calls != 2 {
 		t.Fatalf("resumed reconciled: err=%v reconciled=%v calls=%d", err, reconciled, calls)
+	}
+}
+
+func TestReconcileUnlistedResumed(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	checkAt := t0.Add(11 * time.Minute)
+	beforeCheck := t0.Add(10 * time.Minute)
+	afterCheck := t0.Add(36 * time.Minute)
+	openItems := []proto.Item{{ID: "u-post", Role: "user", Kind: proto.KindText, Text: "follow up", TS: afterCheck}}
+
+	// Unreadable transcript preserves deadlock-fix finish path.
+	finished, judged := false, -1
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if !finished || judged != -1 {
+		t.Fatalf("unreadable transcript: finished=%v judged=%d", finished, judged)
+	}
+
+	// Readable transcript covered by checkAt (endAt <= checkAt): finishes.
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, true, beforeCheck, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if !finished || judged != -1 {
+		t.Fatalf("covered closed round: finished=%v judged=%d", finished, judged)
+	}
+
+	// Readable transcript with closed round AFTER checkAt: judges instead of finishing.
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, true, afterCheck, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if finished || judged != 0 {
+		t.Fatalf("closed round after checkAt: finished=%v judged=%d", finished, judged)
+	}
+
+	// Readable transcript with unanswered prompt / open turn: refuses (neither finish nor judge).
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, false, time.Time{}, true, false, openItems, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if finished || judged != -1 {
+		t.Fatalf("open round: finished=%v judged=%d", finished, judged)
+	}
+
+	// Stopped service writes nothing.
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, true, checkAt, true, func() bool { return true }, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		t.Fatal("stopped service must not inspect transcripts")
+		return false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if finished || judged != -1 {
+		t.Fatalf("stopped service: finished=%v judged=%d", finished, judged)
 	}
 }

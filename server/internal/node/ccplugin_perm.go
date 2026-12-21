@@ -334,7 +334,7 @@ func (n *Node) askCCPluginPermission(ctx context.Context, claude claudeProc, in 
 		}, false
 
 	case askTool:
-		if !questionInteraction(in, &ix) {
+		if !hooks.QuestionInteraction(in, &ix) {
 			return nil, false
 		}
 		if proto.HasDuplicateQuestionText(ix.Questions) {
