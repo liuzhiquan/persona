@@ -542,6 +542,8 @@ function buttonsOnNotifications(): boolean {
  */
 export function postNotification(n: { title: string; body: string; tag: string; url: string; icon?: string; ix?: string; created_at?: string; review?: boolean; silent?: boolean }, open: () => void): void {
   if (!systemNotifyActive()) return;
+  const gen = bumpTagGeneration(n.tag);
+  tagClosed.delete(n.tag);
   if (typeof window !== "undefined" && !(n.ix && buttonsOnNotifications()) && window.personaDesktop?.notify({ title: n.title, body: n.body, tag: n.tag, route: n.url, silent: n.silent, ix: n.review ? undefined : n.ix })) return;
   if (n.ix && buttonsOnNotifications()) {
     // Chrome doesn't let the worker's notification replace the page's under the same tag: take the page's back first
@@ -549,15 +551,25 @@ export function postNotification(n: { title: string; body: string; tag: string; 
     const approve = n.review ? { action: "open", title: t("approval-impact.review") } : { action: "allow", title: t("chat-interactions.allow") };
     const actions = [approve, { action: "deny", title: t("chat-interactions.deny") }];
     navigator.serviceWorker.ready
-      .then((reg) => reg.showNotification(n.title, { body: n.body, tag: n.tag, icon: n.icon, silent: n.silent, data: { url: n.url, ix: n.ix, ...(n.created_at ? { created_at: n.created_at } : {}) }, actions } as NotificationOptions))
-      .catch(() => postNotification({ ...n, ix: undefined, created_at: undefined }, open));
+      .then((reg) => {
+        if (tagGeneration.get(n.tag) !== gen) return;
+        return Promise.resolve(
+          reg.showNotification(n.title, { body: n.body, tag: n.tag, icon: n.icon, silent: n.silent, data: { url: n.url, ix: n.ix, ...(n.created_at ? { created_at: n.created_at } : {}) }, actions } as NotificationOptions),
+        ).then(() => {
+          reapStaleWorkerNotification(n.tag, gen);
+        });
+      })
+      .catch(() => {
+        if (tagGeneration.get(n.tag) !== gen) return;
+        postNotification({ ...n, ix: undefined, created_at: undefined }, open);
+      });
     return;
   }
   try {
     const note = new Notification(n.title, { body: n.body, tag: n.tag, icon: n.icon, silent: n.silent });
     posted.set(n.tag, note);
     // nor the page's the worker's (one with buttons, from an earlier permission card of this agent)
-    closeWorkerNotifications(n.tag);
+    closeWorkerNotifications(n.tag, gen);
     note.onclick = () => {
       window.focus();
       open();
@@ -569,7 +581,14 @@ export function postNotification(n: { title: string; body: string; tag: string; 
   } catch {
     navigator.serviceWorker
       ?.getRegistration()
-      .then((reg) => reg?.showNotification(n.title, { body: n.body, tag: n.tag, icon: n.icon, silent: n.silent, data: { url: n.url } }))
+      .then((reg) => {
+        if (tagGeneration.get(n.tag) !== gen || !reg) return;
+        return Promise.resolve(
+          reg.showNotification(n.title, { body: n.body, tag: n.tag, icon: n.icon, silent: n.silent, data: { url: n.url } }),
+        ).then(() => {
+          reapStaleWorkerNotification(n.tag, gen);
+        });
+      })
       .catch(() => {});
   }
 }
@@ -577,21 +596,45 @@ export function postNotification(n: { title: string; body: string; tag: string; 
 /** The notifications this page made itself, by tag: what closeNotification takes back. */
 const posted = new Map<string, Notification>();
 
+/** Per-tag monotonic generation advanced on post, close, and dismiss to fence async service-worker continuations. */
+const tagGeneration = new Map<string, number>();
+
+/** Tags whose latest operation was closeNotification or dismissNotification. */
+const tagClosed = new Set<string>();
+
+function bumpTagGeneration(tag: string): number {
+  const next = (tagGeneration.get(tag) ?? 0) + 1;
+  tagGeneration.set(tag, next);
+  return next;
+}
+
+function reapStaleWorkerNotification(tag: string, gen: number): void {
+  const current = tagGeneration.get(tag);
+  if (current === undefined || current === gen) return;
+  if (tagClosed.has(tag) || posted.has(tag)) {
+    closeWorkerNotifications(tag, current);
+  }
+}
+
 /**
  * Takes back the notification for `tag` once its event is over (answered or seen, here or elsewhere, #3458): the one
  * this page made, and one the service worker shows for it. Does nothing where there are no notifications.
  */
 export function closeNotification(tag: string): void {
+  const gen = bumpTagGeneration(tag);
+  tagClosed.add(tag);
   // its event is over: the next one for the same agent and kind may post at once, not after NOTIFIED_WINDOW_MS
   releaseClaim(tag);
   closePageNotification(tag);
-  closeWorkerNotifications(tag);
+  closeWorkerNotifications(tag, gen);
 }
 
 /** Closes this page's notification for `tag` and the worker's, keeping the tabs' claim on it (another tab may hold it). */
 export function dismissNotification(tag: string): void {
+  const gen = bumpTagGeneration(tag);
+  tagClosed.add(tag);
   closePageNotification(tag);
-  closeWorkerNotifications(tag);
+  closeWorkerNotifications(tag, gen);
 }
 
 function closePageNotification(tag: string): void {
@@ -606,11 +649,17 @@ function closePageNotification(tag: string): void {
   }
 }
 
-function closeWorkerNotifications(tag: string): void {
+function closeWorkerNotifications(tag: string, gen: number): void {
   if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
   navigator.serviceWorker
     .getRegistration()
-    .then((reg) => reg?.getNotifications({ tag }))
-    .then((list) => list?.forEach((n) => n.close()))
+    .then((reg) => {
+      if (tagGeneration.get(tag) !== gen) return undefined;
+      return reg?.getNotifications({ tag });
+    })
+    .then((list) => {
+      if (tagGeneration.get(tag) !== gen) return;
+      list?.forEach((n) => n.close());
+    })
     .catch(() => {});
 }

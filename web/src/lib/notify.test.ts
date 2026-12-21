@@ -268,3 +268,223 @@ describe("quiet hours (#5806)", () => {
     expect(normalize({}).quiet).toBeUndefined();
   });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushPromises() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+}
+
+describe("fencing async service-worker notifications (#37727)", () => {
+  const base = { title: "Agent needs approval", body: "go test ./...", tag: "m/a#needs", url: "/s/m/a" };
+
+  function setupButtonsEnv(opts: {
+    ready: Promise<{ showNotification: ReturnType<typeof vi.fn>; getNotifications?: ReturnType<typeof vi.fn> }>;
+    getRegistration?: () => Promise<{ showNotification: ReturnType<typeof vi.fn>; getNotifications: ReturnType<typeof vi.fn> }>;
+  }) {
+    const pageMade: string[] = [];
+    class FakeNote {
+      static permission = "granted";
+      static maxActions = 2;
+      onclick: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(public title: string) {
+        pageMade.push(title);
+      }
+      close() {}
+    }
+    vi.stubGlobal("Notification", FakeNote);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "persona.systemNotify" ? "1" : null), setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        controller: {},
+        ready: opts.ready,
+        getRegistration: opts.getRegistration ?? (async () => ({ showNotification: vi.fn(async () => {}), getNotifications: vi.fn(async () => []) })),
+      },
+    });
+    return { pageMade };
+  }
+
+  it("skips showNotification when closeNotification or dismissNotification runs before serviceWorker.ready resolves", async () => {
+    for (const action of ["close", "dismiss"] as const) {
+      const ready = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+      const showNotification = vi.fn(async () => {});
+      setupButtonsEnv({ ready: ready.promise });
+      try {
+        const { postNotification, closeNotification, dismissNotification } = await import("./notify");
+        postNotification({ ...base, ix: "p1" }, () => {});
+        if (action === "close") closeNotification(base.tag);
+        else dismissNotification(base.tag);
+        ready.resolve({ showNotification });
+        await flushPromises();
+        expect(showNotification).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it("skips catch fallback when closeNotification or dismissNotification runs before serviceWorker.ready rejects", async () => {
+    for (const action of ["close", "dismiss"] as const) {
+      const ready = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+      const { pageMade } = setupButtonsEnv({ ready: ready.promise });
+      try {
+        const { postNotification, closeNotification, dismissNotification } = await import("./notify");
+        postNotification({ ...base, ix: "p1" }, () => {});
+        if (action === "close") closeNotification(base.tag);
+        else dismissNotification(base.tag);
+        ready.reject(new Error("sw failed"));
+        await flushPromises();
+        expect(pageMade).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it("still falls back to a plain page notification when serviceWorker.ready rejects without intervening close", async () => {
+    const ready = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+    const { pageMade } = setupButtonsEnv({ ready: ready.promise });
+    try {
+      const { postNotification } = await import("./notify");
+      postNotification({ ...base, ix: "p1" }, () => {});
+      ready.reject(new Error("sw failed"));
+      await flushPromises();
+      expect(pageMade).toEqual([base.title]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("skips superseded serviceWorker.ready resolution and rejection when a newer postNotification arrives for the same tag", async () => {
+    const ready1 = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+    const show1 = vi.fn(async () => {});
+    const { pageMade } = setupButtonsEnv({ ready: ready1.promise });
+    try {
+      const { postNotification } = await import("./notify");
+      postNotification({ ...base, title: "Old card", ix: "p1" }, () => {});
+      postNotification({ ...base, title: "Newer plain notice" }, () => {});
+      ready1.resolve({ showNotification: show1 });
+      await flushPromises();
+      expect(show1).not.toHaveBeenCalled();
+      expect(pageMade).toEqual(["Newer plain notice"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const ready2 = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+    const { pageMade: pageMade2 } = setupButtonsEnv({ ready: ready2.promise });
+    try {
+      const { postNotification } = await import("./notify");
+      postNotification({ ...base, title: "Old failing card", ix: "p1" }, () => {});
+      postNotification({ ...base, title: "Newer plain notice" }, () => {});
+      ready2.reject(new Error("old sw failed"));
+      await flushPromises();
+      expect(pageMade2).toEqual(["Newer plain notice"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reaps a worker notification when closeNotification runs while showNotification is in flight", async () => {
+    const showDone = deferred<void>();
+    const closed: string[] = [];
+    const shown: Array<{ tag: string; close: () => void }> = [];
+    const showNotification = vi.fn((_title: string, opts: { tag: string }) => {
+      return showDone.promise.then(() => {
+        shown.push({ tag: opts.tag, close: () => closed.push(opts.tag) });
+      });
+    });
+    const getNotifications = vi.fn(async ({ tag }: { tag: string }) => shown.filter((x) => x.tag === tag));
+    const reg = { showNotification, getNotifications };
+    setupButtonsEnv({
+      ready: Promise.resolve(reg),
+      getRegistration: async () => reg,
+    });
+    try {
+      const { postNotification, closeNotification } = await import("./notify");
+      postNotification({ ...base, ix: "p1" }, () => {});
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      closeNotification(base.tag);
+      showDone.resolve();
+      await flushPromises();
+      expect(closed).toEqual([base.tag]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("skips getRegistration fallback showNotification after closeNotification, dismissNotification, or superseding post", async () => {
+    for (const action of ["close", "dismiss", "supersede"] as const) {
+      const regDeferred = deferred<{ showNotification: ReturnType<typeof vi.fn>; getNotifications: ReturnType<typeof vi.fn> }>();
+      const showNotification = vi.fn(async () => {});
+      const getNotifications = vi.fn(async () => []);
+      class ThrowingNote {
+        static permission = "granted";
+        constructor() {
+          throw new TypeError("Illegal constructor");
+        }
+      }
+      vi.stubGlobal("Notification", ThrowingNote);
+      vi.stubGlobal("matchMedia", () => ({ matches: false }));
+      vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "persona.systemNotify" ? "1" : null), setItem: () => {}, removeItem: () => {} });
+      let callCount = 0;
+      vi.stubGlobal("navigator", {
+        serviceWorker: {
+          getRegistration: () => {
+            callCount++;
+            if (callCount === 1) return regDeferred.promise;
+            return Promise.resolve({ showNotification, getNotifications });
+          },
+        },
+      });
+      try {
+        const { postNotification, closeNotification, dismissNotification } = await import("./notify");
+        postNotification({ ...base, title: "First" }, () => {});
+        if (action === "close") closeNotification(base.tag);
+        else if (action === "dismiss") dismissNotification(base.tag);
+        else postNotification({ ...base, title: "Second" }, () => {});
+        regDeferred.resolve({ showNotification, getNotifications });
+        await flushPromises();
+        if (action === "supersede") {
+          expect(showNotification).toHaveBeenCalledTimes(1);
+          expect(showNotification).toHaveBeenCalledWith("Second", expect.objectContaining({ tag: base.tag }));
+        } else {
+          expect(showNotification).not.toHaveBeenCalled();
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it("does not cancel an in-flight notification when a different tag is closed", async () => {
+    const ready = deferred<{ showNotification: ReturnType<typeof vi.fn> }>();
+    const showNotification = vi.fn(async () => {});
+    setupButtonsEnv({ ready: ready.promise });
+    try {
+      const { postNotification, closeNotification } = await import("./notify");
+      postNotification({ ...base, ix: "p1" }, () => {});
+      closeNotification("m/other#needs");
+      ready.resolve({ showNotification });
+      await flushPromises();
+      expect(showNotification).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
