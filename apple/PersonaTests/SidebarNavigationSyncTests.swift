@@ -315,6 +315,51 @@ import Testing
         #expect(!editor.pages.contains { $0.id == inbox })
     }
 
+    /// Meetings is offered with its library (`RecordingModule.showsLibrary`: a current grant, or meetings to read) or
+    /// while a recording runs (#15214, #28869). Starred and Terminal keep their own checks (`starred_messages`,
+    /// `pane_home_space`), and the editable catalog's pages do not change.
+    @Test func meetingsFollowsTheLibraryAndTheRecorderAndNothingElseChanges() {
+        func places(showsLibrary: Bool, runs: Bool = false) -> SidebarPlaceAvailability {
+            SidebarPlaceAvailability(showsLibrary: showsLibrary, recordingRuns: runs)
+        }
+        let off = places(showsLibrary: false)
+        #expect(!off.offers("recordings"))
+        #expect(places(showsLibrary: false, runs: true).offers("recordings"), "a running recording keeps its way back")
+        #expect(places(showsLibrary: true).offers("recordings"), "a grant, or meetings to read")
+        #expect(SidebarPlaceAvailability.allOffered == places(showsLibrary: true))
+        for key in ["starred", "terminal", "published-pages", "inbox", "routines", "kb", "machines"] {
+            #expect(off.offers(key), "\(key) keeps its own check")
+        }
+
+        // What the app reads: the library's own rule (a current grant, or meetings to read) and the recorder.
+        #expect(SidebarPlaceAvailability.current
+            == places(showsLibrary: RecordingModule.showsLibrary, runs: RecordingCapture.shared.state != .idle))
+
+        // The editable catalog has no Meetings page: Starred still follows only its own flag there.
+        func catalog(starred: Bool) -> [SidebarNavigationCatalog.PageItem] {
+            SidebarNavigationCatalog.availablePages(hasMessages: false, hasStarred: starred, hasTodos: true, todosSplit: false,
+                                                    hasPersonalTodos: false, hasHealth: false, extensionPages: [])
+        }
+        let pages = catalog(starred: true)
+        #expect(pages.contains { $0.id == SidebarNavigationCatalog.starred })
+        #expect(!catalog(starred: false).contains { $0.id == SidebarNavigationCatalog.starred })
+        #expect(!pages.contains { $0.id.rawValue == "recordings" })
+
+        // Edit Pages' hidden list: an omitted Meetings is listed only while the hub offers it; Terminal stays as it was.
+        let inbox = SidebarNavigationCatalog.inbox
+        let recordings = NavigationPageID(rawValue: "recordings")
+        let terminal = NavigationPageID(rawValue: "terminal")
+        let omitted: Set<NavigationPageID> = [inbox, recordings, terminal]
+        let offered = SidebarNavigationCatalog.EditorPages(pages, arrangement: NavigationArrangement(), omitted: omitted)
+        #expect(offered.hidden.map(\.id) == [inbox, recordings, terminal])
+        #expect(SidebarNavigationCatalog.EditorPages(pages, arrangement: NavigationArrangement(), omitted: omitted,
+                                                     places: places(showsLibrary: true)).hidden.map(\.id) == [inbox, recordings, terminal])
+        let notOffered = SidebarNavigationCatalog.EditorPages(pages, arrangement: NavigationArrangement(), omitted: omitted,
+                                                              places: off)
+        #expect(notOffered.hidden.map(\.id) == [inbox, terminal])
+        #expect(notOffered.pages.map(\.id) == offered.pages.map(\.id))
+    }
+
     @Test func explicitHiddenWinsOverShownAndDefaults() {
         let arrangement = NavigationArrangement(
             order: [SidebarNavigationCatalog.routines, SidebarNavigationCatalog.inbox, SidebarNavigationCatalog.todos],

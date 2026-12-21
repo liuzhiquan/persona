@@ -171,6 +171,14 @@ before the tree is read) the rows are plain. No leaders means no Directions head
   `MOCK_DIRECTION_SESSIONS=1`); the opt-in outside-direction mock's real row interactions and sidebar / To-dos / Agents
   captures are in `OutsideDirectionsUITests` (`MOCK_OUTSIDE_DIRECTIONS=1`).
 
+## What the hub decides
+
+Recent lists as many ordinary chats as the hub's `core/navigation.sidebar-conversations` placement limit allows, as on the
+web: five when the limit is unset, every chat for 0 (`AssistantSidebarGroups.recentLimit(placement:)`); the attention
+limit stays five (#28606). Meetings shows while the current hub grants recording, while there are meetings to read
+(`RecordingModule.showsLibrary`), or while a recording runs; Edit Pages' hidden list reads the same answer
+(`SidebarPlaceAvailability`, #15214).
+
 ## Checks
 
 | Test | Guards |

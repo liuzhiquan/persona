@@ -111,12 +111,15 @@ enum SidebarNavigationCatalog {
 
         init() {}
 
-        init(_ available: [PageItem], arrangement: NavigationArrangement, omitted: Set<NavigationPageID>) {
+        /// `places`: what this hub offers of the fixed places; one it does not offer is not listed, so it cannot be
+        /// shown again from here while the hub cannot serve it (its omission stays saved as it is).
+        init(_ available: [PageItem], arrangement: NavigationArrangement, omitted: Set<NavigationPageID>,
+             places: SidebarPlaceAvailability = .allOffered) {
             for page in SidebarNavigationCatalog.orderedCatalog(available, using: arrangement) {
                 if omitted.contains(page.id) { hidden.append(page) } else { pages.append(page) }
             }
             // These shortcuts can be omitted on another client even though they have no drag handle here.
-            for id in omitted.sorted(by: { $0.rawValue < $1.rawValue }) {
+            for id in omitted.sorted(by: { $0.rawValue < $1.rawValue }) where places.offers(id.rawValue) {
                 let title: String
                 let symbol: String
                 switch id.rawValue {
@@ -208,6 +211,38 @@ enum SidebarNavigationCatalog {
             ))
         }
         return items
+    }
+}
+
+/// Which of the sidebar's fixed places (the rows outside `SidebarNavigationCatalog.availablePages`) this hub offers,
+/// whatever the user chose to show: the sidebar's rows and Edit Pages' hidden list read this one answer. The user's own
+/// choice is `SidebarNavigationCatalog.showsEntry`; a place shows when both allow it.
+nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
+    /// Meetings (`recordings`): while its library shows (`RecordingModule.showsLibrary`: the current hub grants recording,
+    /// or there are meetings to read), and while a recording runs, so the way back to it, where it is stopped and saved,
+    /// never goes away under it, even when the hub's connection drops during a first recording.
+    let meetings: Bool
+
+    init(showsLibrary: Bool, recordingRuns: Bool) {
+        meetings = showsLibrary || recordingRuns
+    }
+
+    /// Every fixed place offered.
+    static let allOffered = SidebarPlaceAvailability(showsLibrary: true, recordingRuns: false)
+
+    /// What the hub the app follows offers now. Observed through the module registry, the recordings library and
+    /// the recorder, so a sidebar that reads it draws again when one of them changes the answer.
+    @MainActor static var current: SidebarPlaceAvailability {
+        SidebarPlaceAvailability(showsLibrary: RecordingModule.showsLibrary, recordingRuns: RecordingCapture.shared.state != .idle)
+    }
+
+    /// Whether the fixed place with this key (a sidebar route name or a navigation page key) is offered. A key this does
+    /// not decide (Starred, Terminal and the rest, which have their own capability checks) is offered.
+    func offers(_ key: String) -> Bool {
+        switch key {
+        case "recordings": meetings
+        default: true
+        }
     }
 }
 

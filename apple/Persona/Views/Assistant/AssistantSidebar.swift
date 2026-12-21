@@ -1750,6 +1750,15 @@ extension AssistantSidebar {
     }
     #endif
 
+    /// Whether this hub offers a fixed place at all (`SidebarPlaceAvailability`); `showsEntry` is the user's own choice.
+    private func offersPlace(_ key: String) -> Bool {
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
+        SidebarPlaceAvailability.current.offers(key)
+        #else
+        true
+        #endif
+    }
+
     /// Fixed rows and the compact drawer live outside the editable page catalog.
     private func showsEntry(_ key: String) -> Bool {
         #if os(iOS) && canImport(PersonaNavigationSchedules)
@@ -1800,10 +1809,11 @@ extension AssistantSidebar {
 
     /// First among the places: Meetings (#8731; Recordings before), a place like the rows under it, so a tap opens the page
     /// and its Start Meeting starts one (#5517: as Record, the tap recorded at once). While something records, the row says
-    /// what (`MeetingWords.running`) and opens it.
+    /// what (`MeetingWords.running`) and opens it. Not there while the hub grants no recording, there are no
+    /// meetings to read (`RecordingModule.showsLibrary`) and nothing records (`SidebarPlaceAvailability`).
     @ViewBuilder private var meetingRow: some View {
         #if os(iOS)
-        if let openRecordingsPage, showsEntry("recordings"), RecordingModule.showsLibrary {
+        if let openRecordingsPage, offersPlace("recordings"), showsEntry("recordings") {
             action(MeetingWords.running ?? MeetingWords.place,
                    Theme.Icon.meeting, id: "sidebar-meeting-recording", place: .recordings, run: openRecordingsPage)
         }
@@ -3124,8 +3134,17 @@ nonisolated enum AssistantSidebarGroups {
         }
     }
 
-    /// How many conversations the sidebar's Recent lists (#4873); the rest are in All Chats.
-    static let recentLimit = 5
+    /// How many conversations the sidebar's Recent lists (#4873) while the hub's `core/navigation.sidebar-conversations`
+    /// placement sets no limit; the rest are in All Chats.
+    static let defaultRecentLimit = 5
+
+    /// Recent's places for the region's placement `limit` (#28869), as the web reads it (`projectSidebarConversations`):
+    /// none set, or one the hub should never send (below 0), keeps `defaultRecentLimit`; 0 lists every ordinary chat;
+    /// any other number is the count. The attention limit is not part of it (#28606).
+    static func recentLimit(placement: Int?) -> Int {
+        guard let placement, placement >= 0 else { return defaultRecentLimit }
+        return placement == 0 ? Int.max : placement
+    }
 
     /// How many chats waiting on you, running or unread show together before a row folds the rest (#28606). Not measured
     /// from anyone's chats: 8 was picked first, then set to the most that still leaves Recent's first other chat on the
@@ -3163,10 +3182,12 @@ nonisolated enum AssistantSidebarGroups {
         enum FoldPlace: Equatable { case waiting, recent }
     }
 
+    /// `recentLimit`: Recent's places for the other chats (`recentLimit(placement:)`); `limit`: the attention limit.
     /// `open`: the rows past the limit are shown too (a tap on the fold row).
     static func sections(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?,
                          tasks: AssistantTaskChats = .none, withTasks: Bool = false, order: [String] = [],
-                         limit: Int = attentionLimit, open: Bool = false, runningConversationHomes: Set<String> = [],
+                         recentLimit: Int = defaultRecentLimit, limit: Int = attentionLimit, open: Bool = false,
+                         runningConversationHomes: Set<String> = [],
                          needsYouConversationHomes: Set<String> = []) -> Sections {
         let listed = ordered(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks,
                              withTasks: withTasks, order: order)
@@ -3205,8 +3226,9 @@ nonisolated enum AssistantSidebarGroups {
     /// by time; Recent is the first `recentLimit` of that that neither waits on you, works nor is unread (#28606: those
     /// are `sections`' own), as on the web.
     static func recent(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?, tasks: AssistantTaskChats = .none,
-                       withTasks: Bool = false, order: [String] = []) -> [Session] {
-        sections(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks, withTasks: withTasks, order: order).recent
+                       withTasks: Bool = false, order: [String] = [], recentLimit: Int = defaultRecentLimit) -> [Session] {
+        sections(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks, withTasks: withTasks,
+                 order: order, recentLimit: recentLimit).recent
     }
 
     /// Recent's list before any limit: the chats `recent` describes, in the user's order, then by time.
@@ -3234,7 +3256,8 @@ nonisolated enum AssistantSidebarGroups {
     }
 
     /// `all`: the open conversations the sidebar shows; `tasks`: the scheduled tasks' chats it knows (`AssistantTaskChatsStore`);
-    /// `open`: the rows past the attention limit are shown too (Forward To lists them in their place).
+    /// `open`: the rows past the attention limit are shown too (Forward To lists them in their place). Recent's places
+    /// follow the hub's `core/navigation.sidebar-conversations` placement limit (`recentLimit(placement:)`).
     @MainActor static func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool) -> Chats {
         let main = model.assistantMain
         let background = model.assistantConfig?.backgroundSupervisor
@@ -3252,8 +3275,9 @@ nonisolated enum AssistantSidebarGroups {
                                      background: background, orthogonal: orthogonal)
         let shownPinnedIDs = pinnedRows.map(\.sessionID)
         let excludedLeaders = orthogonal ? [] : model.assistantLeaders
+        let recentPlaces = recentLimit(placement: model.hub?.sidebarShellPlacements.sidebar?.limit)
         let drawn = Self.sections(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
-                                  withTasks: model.recentTaskChats, order: model.conversationOrder, open: open,
+                                  withTasks: model.recentTaskChats, order: model.conversationOrder, recentLimit: recentPlaces, open: open,
                                   runningConversationHomes: running, needsYouConversationHomes: needsYou)
         let shown = Set((drawn.waiting + drawn.recent).map(\.sessionID))
         let list = ordered(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,

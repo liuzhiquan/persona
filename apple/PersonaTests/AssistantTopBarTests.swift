@@ -24,7 +24,7 @@ struct AssistantTopBarTests {
                                                        limit: 1, runningConversationHomes: [active.sessionID, pinned.sessionID, waiting.sessionID])
         #expect(expanded.recent.map(\.key) == classic.recent.map(\.key) + [active.key])
         #expect(expanded.waiting.map(\.key) == [waiting.key])
-        #expect(classic.recent.count == AssistantSidebarGroups.recentLimit)
+        #expect(classic.recent.count == AssistantSidebarGroups.defaultRecentLimit)
     }
 
     @Test func conversationHomeKeepsOneShortcutAndOmitsRepeatedAgents() {
@@ -394,7 +394,57 @@ struct AssistantTopBarTests {
         let list = AssistantSidebarGroups.ordered(all, leaders: ["c1"], main: main, background: nil, order: ["c6"])
         #expect(list.map(\.sessionID) == ["c6", "c0", "c2", "c3", "c4", "c5", "c7"], "the user's order first, then the newest; no main, no direction")
         #expect(AssistantSidebarGroups.recent(all, leaders: ["c1"], main: main, background: nil, order: ["c6"]).map(\.key)
-                == list.prefix(AssistantSidebarGroups.recentLimit).map(\.key))
+                == list.prefix(AssistantSidebarGroups.defaultRecentLimit).map(\.key))
+    }
+
+    /// Recent's places follow the hub's `core/navigation.sidebar-conversations` placement limit (#28869), as the web
+    /// reads it: none set keeps five, Compact Focus' 3 lists three, 0 lists every ordinary chat. Waiting, running and
+    /// unread chats still take none of those places, and the attention limit stays the fixed five (#28606).
+    @Test func recentFollowsThePlacementLimitAndTheAttentionLimitStays() throws {
+        #expect(AssistantSidebarGroups.defaultRecentLimit == 5)
+        #expect(AssistantSidebarGroups.recentLimit(placement: nil) == AssistantSidebarGroups.defaultRecentLimit)
+        #expect(AssistantSidebarGroups.recentLimit(placement: 3) == 3)
+        #expect(AssistantSidebarGroups.recentLimit(placement: 12) == 12)
+        #expect(AssistantSidebarGroups.recentLimit(placement: 0) == Int.max, "0 means no limit, as on the web")
+        #expect(AssistantSidebarGroups.recentLimit(placement: -1) == AssistantSidebarGroups.defaultRecentLimit)
+        #expect(AssistantSidebarGroups.attentionLimit == 5)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func s(_ id: String, _ minutesAgo: Double, _ state: String = "idle") throws -> Session {
+            var x = try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject: [
+                "session_id": id, "machine_id": "hub", "status": state == "working" ? "working" : "idle", "state": state,
+                "title": id, "assistant": true, "origin": "user"
+            ]))
+            x.updatedAt = now.addingTimeInterval(-minutesAgo * 60)
+            return x
+        }
+        let main = try s("main", 0)
+        // six waiting, running or unread chats (one more than the attention limit) between eight plain ones
+        let all = [main, try s("r1", 1, "working"), try s("p1", 2), try s("w1", 3, "needs_you"), try s("u1", 4, "unread"),
+                   try s("p2", 5), try s("r2", 6, "working"), try s("p3", 7), try s("w2", 8, "needs_you"), try s("p4", 9),
+                   try s("u2", 10, "unread"), try s("p5", 11), try s("p6", 12), try s("p7", 13), try s("p8", 14)]
+        let ids = { (rows: [Session]) in rows.map(\.sessionID) }
+        func plan(_ placement: Int?) -> AssistantSidebarGroups.Sections {
+            AssistantSidebarGroups.sections(all, leaders: [], main: main.key, background: nil,
+                                            recentLimit: AssistantSidebarGroups.recentLimit(placement: placement))
+        }
+
+        let unset = plan(nil)
+        #expect(ids(unset.recent) == ["r1", "p1", "u1", "p2", "r2", "p3", "p4", "p5"])
+        #expect(unset == AssistantSidebarGroups.sections(all, leaders: [], main: main.key, background: nil),
+                "no placement limit draws what the sidebar drew before")
+        #expect(ids(plan(3).recent) == ["r1", "p1", "u1", "p2", "r2", "p3"], "Compact Focus: three plain chats")
+        #expect(ids(plan(0).recent) == ["r1", "p1", "u1", "p2", "r2", "p3", "p4", "p5", "p6", "p7", "p8"])
+        #expect(ids(AssistantSidebarGroups.recent(all, leaders: [], main: main.key, background: nil, recentLimit: 3))
+                == ids(plan(3).recent))
+
+        // whatever Recent's places, the attention limit folds the same sixth chat at the end of Recent
+        for placement in [nil, 3, 0] as [Int?] {
+            let p = plan(placement)
+            #expect(ids(p.waiting) == ["w1", "w2"], "placement \(String(describing: placement))")
+            #expect(p.folded == [.unread: 1] && p.foldAt == .recent, "placement \(String(describing: placement))")
+            #expect(!ids(p.recent).contains("u2"), "placement \(String(describing: placement))")
+        }
     }
 
     /// Waiting for You and Recent (#28606, as on the web): the waiting chats above Recent; the running and unread ones

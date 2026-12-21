@@ -20,6 +20,7 @@ struct SidebarPagesSettingsView: View {
         let available: [SidebarNavigationCatalog.PageItem]
         let arrangement: NavigationArrangement
         let omitted: Set<NavigationPageID>
+        let places: SidebarPlaceAvailability
     }
 
     private var availablePages: [SidebarNavigationCatalog.PageItem] {
@@ -51,8 +52,8 @@ struct SidebarPagesSettingsView: View {
             fixedDestinationsSection
         }
         .onChange(of: EditorInput(available: availablePages, arrangement: snapshot.arrangement,
-                                  omitted: snapshot.sidebarOmitted), initial: true) { _, input in
-            sections = .init(input.available, arrangement: input.arrangement, omitted: input.omitted)
+                                  omitted: snapshot.sidebarOmitted, places: .current), initial: true) { _, input in
+            sections = .init(input.available, arrangement: input.arrangement, omitted: input.omitted, places: input.places)
         }
         .themedGroupedPage()
         .environment(\.editMode, .constant(canEdit ? .active : .inactive))
