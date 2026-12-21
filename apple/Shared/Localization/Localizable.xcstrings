@@ -1,6 +1,29 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Continuing to download “%@” from %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuing to download “%1$@” from %2$lld%%"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」のダウンロードを %2$lld%% から再開しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %2$lld%% 继续下载「%1$@」"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Redirect URI": {
       "localizations": {
         "en": {
@@ -16370,6 +16393,29 @@
           }
         }
       }
+    },
+    "%lld%% downloaded · Tap to resume": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld%% downloaded · Tap to resume"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld%% ダウンロード済み・タップで再開"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已下载 %lld%% · 轻点继续"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "%lld%% left": {
       "localizations": {
@@ -87717,6 +87763,29 @@
       },
       "extractionState": "manual"
     },
+    "Downloading %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード中 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载 %@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Downloading %lld%%": {
       "localizations": {
         "en": {
@@ -87735,6 +87804,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下载 %1$lld%%"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Downloading %lld%% · %@ left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading %1$lld%% · %2$@ left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード中 %1$lld%%・残り %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载 %1$lld%% · 还剩 %2$@"
           }
         }
       },
@@ -139020,6 +139112,29 @@
         }
       }
     },
+    "The download stopped at %@ of %@. Try again to continue from there.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download stopped at %1$@ of %2$@. Try again to continue from there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードは %1$@ / %2$@ で止まりました。もう一度試すと、そこから続けます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载停在了 %1$@ / %2$@。再试一次会从这里接着下。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The layout changed. Review the latest setting and try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -188458,6 +188573,29 @@
           }
         }
       }
+    },
+    "Resume download": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume download"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードを再開"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续下载"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Resume writers": {
       "localizations": {
@@ -330048,6 +330186,167 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法在 %@ 上确认所选权限。"
+          }
+        }
+      }
+    },
+    "Persona can’t tell which Agent the launcher “%@” runs, so it can’t check this permission for you. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona can’t tell which Agent the launcher “%@” runs, so it can’t check this permission for you."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランチャー「%@」がどの Agent を実行するか Persona では判別できないため、この権限を確認できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 认不出启动器「%@」会运行哪个 Agent，没法替你核对权限。"
+          }
+        }
+      }
+    },
+    "Persona can’t tell which Agent this task’s launcher runs, so it can’t check this permission for you. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona can’t tell which Agent this task’s launcher runs, so it can’t check this permission for you."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタスクのランチャーがどの Agent を実行するか Persona では判別できないため、この権限を確認できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 认不出这项任务的启动器会运行哪个 Agent，没法替你核对权限。"
+          }
+        }
+      }
+    },
+    "Ask Persona to switch to a launcher it recognizes, such as Claude Code or Codex, or tap “%@” to pick another computer. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Persona to switch to a launcher it recognizes, such as Claude Code or Codex, or tap “%@” to pick another computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code や Codex など判別できるランチャーに切り替えるよう Persona に頼むか、「%@」で別のコンピュータを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以跟 Persona 说换成 Claude Code 或 Codex 这类认得出的启动器，或者点「%@」换一台电脑。"
+          }
+        }
+      }
+    },
+    "%@ isn’t connected right now. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn’t connected right now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ は今つながっていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 现在没连上。"
+          }
+        }
+      }
+    },
+    "Start it once the computer is back, or tap “%@” to pick another one. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start it once the computer is back, or tap “%@” to pick another one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "つながってから開始するか、「%@」で別のコンピュータを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等它连上后再开，或者点「%@」换一台电脑。"
+          }
+        }
+      }
+    },
+    "Persona couldn’t settle ahead of time the computer, folder or launcher this task needs. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona couldn’t settle ahead of time the computer, folder or launcher this task needs."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタスクに必要なコンピュータ・フォルダ・ランチャーを、Persona が事前に決められませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 没法提前定下这项任务要用的电脑、文件夹或启动器。"
+          }
+        }
+      }
+    },
+    "Tap “%@” to pick a computer, or tell Persona what to change. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap “%@” to pick a computer, or tell Persona what to change."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」でコンピュータを選ぶか、どう変えるかを Persona に伝えてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点「%@」选好电脑，或者跟 Persona 说要怎么调整。"
           }
         }
       }

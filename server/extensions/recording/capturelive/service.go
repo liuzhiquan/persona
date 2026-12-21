@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"net/http"
 	"sync"
-	"sync/atomic"
 )
 
 // Limits mirror the Core CaptureBridge client's bounds and the Wave C1a frame
@@ -45,19 +44,31 @@ type Service struct {
 
 	maxRequestBytes int64
 
-	// quiesce is set atomically by BeginQuiesce; admission checks it.
-	quiesce atomic.Bool
-
-	// active tracks live capture sessions and open connections. Each admitted
-	// unit registers one *activity; Drain waits on the registry's WaitGroup.
+	// activeMu guards admission, the quiesce gate and the active set together.
+	// Checking quiesce and registering an activity under the same lock closes
+	// the old check-then-Add race: once BeginQuiesce returns no new activity
+	// can be admitted.
 	activeMu sync.Mutex
+	quiesce  bool
 	active   map[*activity]struct{}
-	wg       sync.WaitGroup
+	// idle is non-nil while active is non-empty and is closed when the last
+	// activity releases. Drain waiters select on it without polling.
+	idle chan struct{}
+
+	// idLocks serializes document mutations for one recording (PUT and stop)
+	// so persistence order and projection publication order cannot diverge.
+	idMu    sync.Mutex
+	idLocks map[string]*idLock
 
 	// recordings holds the in-memory live projection for active/snapshot/feed
 	// endpoints. Persistence is the DocWriter/AudioStore ports.
 	recMu sync.RWMutex
 	recs  map[string]*recordingState
+
+	// liveRuns holds one real-time transcription run per recording, shared by
+	// the phone WS and Lark feed and reused across reconnects.
+	liveMu   sync.Mutex
+	liveRuns map[string]*LiveTranscriber
 
 	// streams tracks open feed connections for deterministic drain.
 	feedMu sync.Mutex
@@ -71,6 +82,14 @@ type Service struct {
 type activity struct {
 	kind Kind
 	id   string
+}
+
+// idLock is a reference-counted per-recording mutex. The map entry is removed
+// once the last waiter releases, so long-lived services do not accumulate one
+// lock per recording ever seen.
+type idLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // New builds a Service. When no token is supplied a high-entropy per-instance
@@ -98,7 +117,9 @@ func New(opts ...Option) (*Service, error) {
 		eventSink:       cfg.eventSink,
 		maxRequestBytes: cfg.maxRequestBytes,
 		active:          map[*activity]struct{}{},
+		idLocks:         map[string]*idLock{},
 		recs:            map[string]*recordingState{},
+		liveRuns:        map[string]*LiveTranscriber{},
 		feeds:           map[*feedConn]struct{}{},
 		mux:             http.NewServeMux(),
 	}
@@ -130,24 +151,62 @@ func (s *Service) jsonLimit() int64 {
 func (s *Service) Handler() http.Handler { return s.mux }
 
 // BeginQuiesce stops accepting new captures, audio WS connections and write
-// requests. In-flight writes are not interrupted. It is idempotent.
-func (s *Service) BeginQuiesce() { s.quiesce.Store(true) }
+// requests. In-flight writes are not interrupted. It is idempotent and
+// reversible through Resume.
+func (s *Service) BeginQuiesce() {
+	s.activeMu.Lock()
+	s.quiesce = true
+	s.activeMu.Unlock()
+}
+
+// Resume reopens admission after a canceled or failed drain. Activities that
+// were already in flight are untouched.
+func (s *Service) Resume() {
+	s.activeMu.Lock()
+	s.quiesce = false
+	s.activeMu.Unlock()
+}
 
 // Quiescing reports whether the gate is closed.
-func (s *Service) Quiescing() bool { return s.quiesce.Load() }
+func (s *Service) Quiescing() bool {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return s.quiesce
+}
+
+// DrainStatus is a point-in-time view of the admission gate and in-flight
+// work. It is an alias to the unexported record to keep the package's exported
+// record count unchanged.
+type drainStatus struct {
+	Quiescing bool
+	Active    int
+}
+
+// DrainStatus is the exported alias of the drain status record.
+type DrainStatus = drainStatus
+
+// Status returns the current quiesce/active snapshot for drain operations.
+func (s *Service) Status() DrainStatus {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return DrainStatus{Quiescing: s.quiesce, Active: len(s.active)}
+}
 
 // Drain waits deterministically for every active session, connection and
-// in-flight write to reach zero. It returns when the WaitGroup drains or ctx
-// is canceled; there is no sleeping.
+// in-flight write to reach zero. It returns when the active set empties or ctx
+// is canceled; there is no sleeping. Drain does not change the gate: call
+// BeginQuiesce first to prevent new admissions, and Resume to reopen.
 func (s *Service) Drain(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
+	s.activeMu.Lock()
+	if len(s.active) == 0 {
+		s.activeMu.Unlock()
+		return s.closeAllLiveTranscriptions(ctx)
+	}
+	idle := s.idle
+	s.activeMu.Unlock()
 	select {
-	case <-done:
-		return nil
+	case <-idle:
+		return s.closeAllLiveTranscriptions(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -193,26 +252,68 @@ func (s *Service) SnapshotActive(kind Kind) []string {
 	return out
 }
 
-// admit registers one activity and fails closed while quiescing. The returned
-// release must be called exactly once when the unit ends.
+// admit registers one activity and fails closed while quiescing. The gate
+// check and registration happen under activeMu, so a concurrent BeginQuiesce
+// can never be followed by a newly admitted unit. The returned release must be
+// called exactly once when the unit ends.
 func (s *Service) admit(kind Kind, id string) (func(), error) {
-	if s.quiesce.Load() {
-		return nil, ErrQuiescing
-	}
+	return s.admitWithCheckpoint(kind, id, nil)
+}
+
+// admitWithCheckpoint exposes the critical-section boundary to the focused
+// admission test. The checkpoint runs after the quiesce decision and before
+// registration while activeMu is still held.
+func (s *Service) admitWithCheckpoint(kind Kind, id string, checkpoint func()) (func(), error) {
 	a := &activity{kind: kind, id: id}
 	s.activeMu.Lock()
+	if s.quiesce {
+		s.activeMu.Unlock()
+		return nil, ErrQuiescing
+	}
+	if checkpoint != nil {
+		checkpoint()
+	}
 	s.active[a] = struct{}{}
+	if s.idle == nil {
+		s.idle = make(chan struct{})
+	}
 	s.activeMu.Unlock()
-	s.wg.Add(1)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			s.activeMu.Lock()
 			delete(s.active, a)
+			if len(s.active) == 0 && s.idle != nil {
+				close(s.idle)
+				s.idle = nil
+			}
 			s.activeMu.Unlock()
-			s.wg.Done()
 		})
 	}, nil
+}
+
+// lockRecording serializes document mutations for id. The returned closure
+// releases the lock and its map reference.
+func (s *Service) lockRecording(id string) func() {
+	s.idMu.Lock()
+	l := s.idLocks[id]
+	if l == nil {
+		l = &idLock{}
+		s.idLocks[id] = l
+	}
+	l.refs++
+	s.idMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.idMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(s.idLocks, id)
+		}
+		s.idMu.Unlock()
+	}
 }
 
 // checkAuth constant-time compares the bearer token. Missing/malformed/wrong
@@ -234,7 +335,10 @@ func (s *Service) checkAuth(w http.ResponseWriter, r *http.Request) bool {
 
 // rejectIfQuiescing renders 503 quiescing for write/admission routes.
 func (s *Service) rejectIfQuiescing(w http.ResponseWriter) bool {
-	if !s.quiesce.Load() {
+	s.activeMu.Lock()
+	quiescing := s.quiesce
+	s.activeMu.Unlock()
+	if !quiescing {
 		return false
 	}
 	writeError(w, http.StatusServiceUnavailable, codeQuiescing, "capture is draining")

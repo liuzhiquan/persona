@@ -267,6 +267,12 @@ the fix and 448 KB after; the Assistant page went from 906 to 573 KB and a conve
   own brought the sidebar to 252, the shell to 498 and the session to 496 KB. The
   deepest path moves as one is cut (here to the composer's notes, then to `ChatLines.flatLines`): probe after each round.
 
+## The async `URLSession.download(for:delegate:)` never reports progress (2026-12-21, #37542)
+
+- **What happened**: every download of a file to the iPhone read its progress from the task delegate it gave the async `download(for:delegate:)` (`urlSession(_:downloadTask:didWriteData:…)`). The bar of a 300 MB video stood at its start until the whole file was there. A standalone 40 MB download with a Content-Length got 0 calls on the iOS 27.0 simulator and on macOS; the same delegate on a session's own `downloadTask(with:)` got 179.
+- **Rule**: the delegate passed to the async `download(for:delegate:)` is documented for life-cycle and authentication callbacks, and the download callbacks never reach it (measured; the other async methods were not). For progress, make the task yourself (`session.dataTask(with:)`, `task.delegate = …`, `resume()`: a task delegate set that way gets every `didReceive data`, and challenges still reach the session's delegate), or watch `countOfBytesReceived` of the task `urlSession(_:didCreateTask:)` hands you.
+- **Testing it**: a URLProtocol stub that calls `didFailWithError` right after `didLoad` loses those bytes before the delegate sees them; let it pause first, as a network would.
+
 ## A closure as a lock's whole state grows on every read (2026-11-22, #12624)
 
 A TestFlight iPhone with Developing Persona on crashed in the stack guard of a URLSession delegate-queue thread: ICU and
@@ -2319,6 +2325,8 @@ Formulas / diagrams (`MarkdownRenderer`, `docs/apple/ios.md` ("Math and diagrams
 
 - **Content-rule `url-filter` does not support |**: `^(about|data):` fails whole-list compilation, silently through `try?`, falling back to Cannot isolate networking. Use one `ignore-previous-rules` per protocol.
 - **`loadHTMLString(_, baseURL: nil)` uses `applewebdata://…`, not about:**: about-only rules / navigation checks block the page itself. Supply `about:blank` `baseURL` and allow both protocols.
+- **A page loaded at about:blank cannot run a script that builds it (2026-12-22, #38241)**: with scripts on, `fetch("data.json")`, `img.src = "shots/a.png"` and a module's relative `import` resolve against `about:blank` and never reach the computer, and `localStorage` throws (an opaque origin), so a page that builds its tables from a JSON file beside it stays empty while the top line says scripts and network are on. Inlining what the markup names (`HTMLResources`) cannot cover what a script asks for at run time. The file preview now loads the page from its own `WKURLSchemeHandler` address (`persona-page://file/<path>`), which gives it an origin and answers relative reads from the page's folder; a `data:` module script would break its own relative imports, so module scripts are not inlined. Answer a `WKURLSchemeTask` only while it is still open: after `stop` it must not be answered.
+- **Switches kept on a page's model reset with it**: Refresh and reopening build a new `FileViewerModel`, so the scripts / network choice went back to off; a choice the user makes for a file belongs in a store keyed by the file (`HTMLPreviewChoices`), read when the file loads.
 
 ## Token / key fields trigger Save Password? despite oneTimeCode (2026-11-04, #1512)
 

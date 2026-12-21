@@ -341,14 +341,22 @@ export function normalizeModels(rawList, defaultModel = '') {
     let providerID = typeof m.providerID === 'string' ? m.providerID.trim() : ''
     let rawId = rawModelId || rawItemId
     if (!providerID) {
-      const splitFromModel = splitModelId(rawId)
       const splitFromItem = splitModelId(rawItemId)
-      if (splitFromModel.providerID && splitFromModel.modelID) {
+      const splitFromModel = splitModelId(rawModelId)
+      if (rawModelId && rawItemId && splitFromModel.providerID &&
+          (rawModelId === `${splitFromModel.providerID}/${rawItemId}` || rawModelId === `${splitFromModel.providerID}:${rawItemId}`)) {
+        providerID = splitFromModel.providerID
+        rawId = rawItemId
+      } else if (splitFromItem.providerID && splitFromItem.modelID) {
+        providerID = splitFromItem.providerID
+        rawId = rawModelId
+          ? (rawModelId.startsWith(`${providerID}/`) || rawModelId.startsWith(`${providerID}:`)
+            ? rawModelId.slice(providerID.length + 1)
+            : rawModelId)
+          : splitFromItem.modelID
+      } else if (splitFromModel.providerID && splitFromModel.modelID) {
         providerID = splitFromModel.providerID
         rawId = splitFromModel.modelID
-      } else if (splitFromItem.providerID) {
-        providerID = splitFromItem.providerID
-        if (!rawModelId && splitFromItem.modelID) rawId = splitFromItem.modelID
       }
     } else if (rawId.startsWith(`${providerID}/`) || rawId.startsWith(`${providerID}:`)) {
       rawId = rawId.slice(providerID.length + 1)

@@ -93,19 +93,24 @@ func TestPageRangeInclusive(t *testing.T) {
 
 func TestPageRangeCapsAndReportsMore(t *testing.T) {
 	all := seqItems(RangeItemCap + 50)
-	pg := pageItems(all, PageParams{FromSeq: 1, ThroughSeq: int64(len(all))})
-	if !pg.More {
-		t.Fatal("expected more=true when the range exceeds the page cap")
-	}
-	if len(pg.Items) != RangeItemCap {
-		t.Fatalf("capped items = %d, want %d", len(pg.Items), RangeItemCap)
-	}
-	// to_seq must be the actual last returned seq, not the global end.
-	if pg.ToSeq != RangeItemCap {
-		t.Fatalf("to_seq = %d, want %d (actual window end)", pg.ToSeq, RangeItemCap)
-	}
-	if pg.ToSeq == int64(len(all)) {
-		t.Fatal("to_seq must not report the global end after truncation")
+	for _, through := range []int64{int64(len(all)), int64(len(all)) + 500} {
+		pg := pageItems(all, PageParams{FromSeq: 1, ThroughSeq: through})
+		if !pg.More {
+			t.Fatalf("through=%d: expected more=true when the range exceeds the page cap", through)
+		}
+		if len(pg.Items) != RangeItemCap {
+			t.Fatalf("through=%d: capped items = %d, want %d", through, len(pg.Items), RangeItemCap)
+		}
+		// to_seq must be the actual last returned seq, not the global end.
+		if pg.ToSeq != RangeItemCap {
+			t.Fatalf("through=%d: to_seq = %d, want %d (actual window end)", through, pg.ToSeq, RangeItemCap)
+		}
+		if pg.ToSeq == int64(len(all)) {
+			t.Fatalf("through=%d: to_seq must not report the global end after truncation", through)
+		}
+		if !pg.MoreAfter {
+			t.Fatalf("through=%d: more_after = false, want true when capped to_seq (%d) < tip (%d)", through, pg.ToSeq, len(all))
+		}
 	}
 }
 

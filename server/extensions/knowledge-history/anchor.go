@@ -1137,6 +1137,17 @@ func historyAnchorKind(a history.HistoryAnchor, need history.ReadPlan) (mine, ok
 	return false, false
 }
 
+func historyAnchorOwnerReacted(a history.HistoryAnchor) bool {
+	return a.Message != nil && historyOwnerReacted(*a.Message)
+}
+
+func effectiveMentionSpan(w historyWork) int {
+	if !w.need.Mentions || (w.chat.Bot && w.need.IgnoreBotSenders) {
+		return 0
+	}
+	return w.need.MentionContext
+}
+
 // addDroppedPositions merges newly excluded mention-only anchor positions into have, sorted and deduplicated.
 func addDroppedPositions(have, add []int64) []int64 {
 	if len(add) == 0 {
@@ -1174,23 +1185,38 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 			}
 		}
 	}
+	cut := e.CutoffFor(w.need.Days)
 	ignoreBotMentions := w.chat.Bot && w.need.IgnoreBotSenders
 	if ignoreBotMentions && st.Positions != nil {
-		// A resumed checkpoint can predate the bot filter.
+		// A resumed checkpoint can predate the bot filter; preserve positions still backed by an owner reaction.
+		var reactedPos map[int64]bool
+		if w.need.Mine {
+			for _, a := range chatAnchors {
+				if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !a.At.IsZero() && a.At.Before(cut) {
+					continue
+				}
+				if p, err := strconv.ParseInt(a.Position, 10, 64); err == nil && p >= 0 {
+					if reactedPos == nil {
+						reactedPos = map[int64]bool{}
+					}
+					reactedPos[p] = true
+				}
+			}
+		}
 		ps := st.Positions
 		n := len(ps.Anchors)
-		ps.Anchors = slices.DeleteFunc(ps.Anchors, func(a history.PositionAnchor) bool { return !a.Mine })
+		ps.Anchors = slices.DeleteFunc(ps.Anchors, func(a history.PositionAnchor) bool { return !a.Mine && !reactedPos[a.Pos] })
 		changed = len(ps.Anchors) != n
 	}
-	cut := e.CutoffFor(w.need.Days)
 	var hits []history.PositionAnchor
 	hitIdx := map[int64]int{}
 	for _, a := range chatAnchors {
 		if a.Chat != w.chat.ID {
 			continue
 		}
+		reacted := w.need.Mine && historyAnchorOwnerReacted(a)
 		mine, ok := historyAnchorKind(a, w.need)
-		if !ok || (!mine && ignoreBotMentions) || !a.At.IsZero() && a.At.Before(cut) {
+		if ((!ok || (!mine && ignoreBotMentions)) && !reacted) || !a.At.IsZero() && a.At.Before(cut) {
 			continue
 		}
 		p, err := strconv.ParseInt(a.Position, 10, 64)
@@ -1245,10 +1271,11 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		ps.Anchors = append(ps.Anchors, h)
 		anchorsChanged = true
 	}
+	mentionSpan := effectiveMentionSpan(w)
 	if anchorsChanged {
 		sort.Slice(ps.Anchors, func(i, j int) bool { return ps.Anchors[i].Pos < ps.Anchors[j].Pos })
 		changed = true
-		if ps.WindowsDone && hasUnreadWindow(ps.Have, historyWindows(ps.Anchors, w.need.Context, w.need.MentionContext)) {
+		if ps.WindowsDone && hasUnreadWindow(ps.Have, historyWindows(ps.Anchors, w.need.Context, mentionSpan)) {
 			ps.WindowsDone = false
 		}
 	}
@@ -1257,7 +1284,7 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		// anchor windows are covered (so an existing deferred checkpoint is not mutated before its resumed
 		// page call succeeds).
 		if !ps.WindowsDone && ps.Year == 0 && !ps.Probed &&
-			(psWasNil || !hasUnreadWindow(ps.Have, historyWindows(ps.Anchors, w.need.Context, w.need.MentionContext))) {
+			(psWasNil || !hasUnreadWindow(ps.Have, historyWindows(ps.Anchors, w.need.Context, mentionSpan))) {
 			fallback := slices.DeleteFunc(cache.uncovered(), func(y int) bool {
 				_, end := historyYearBounds(y, e.Zone())
 				return !end.After(cut)
@@ -1313,7 +1340,7 @@ func (d *historyDriver) personalStateReadyDuringSearch(e Assets, w historyWork, 
 	if nonNumeric || probe.Positions == nil || len(probe.Positions.Anchors) == 0 {
 		return false, nil
 	}
-	return hasUnreadWindow(probe.Positions.Have, historyWindows(probe.Positions.Anchors, w.need.Context, w.need.MentionContext)), nil
+	return hasUnreadWindow(probe.Positions.Have, historyWindows(probe.Positions.Anchors, w.need.Context, effectiveMentionSpan(w))), nil
 }
 
 func (d *historyDriver) personalReadyDuringSearch(e Assets, w historyWork, anchors *historyAnchorsCache) (bool, error) {
@@ -1560,7 +1587,7 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 	}
 	// The spans are the approved read plan's (the source's history view, resolved per the chat's filing source):
 	// mine context for owner anchors, mention context for mention-only anchors.
-	mineSpan, mentionSpan := w.need.Context, w.need.MentionContext
+	mineSpan, mentionSpan := w.need.Context, effectiveMentionSpan(w)
 	// The mention predicate is the Selection's single rule for this chat's history view — the same
 	// MentionOwns the backward AnchorFilter and WriteHistory's Evaluate use, so include_all and
 	// IgnoreBotSenders cannot diverge between the positional and backward paths. The search anchors
@@ -1792,30 +1819,36 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 	nearMention := map[string]bool{}
 	for i := range parsed {
 		p := pos[i]
-		if !slices.ContainsFunc(windows, func(w historyWindow) bool { return p >= w.lo && p <= w.hi }) {
+		inWindow := slices.ContainsFunc(windows, func(w historyWindow) bool { return p >= w.lo && p <= w.hi })
+		ownerReacted := w.need.Mine && historyOwnerReacted(parsed[i])
+		if !inWindow && !ownerReacted {
 			continue
 		}
 		if m := parsed[i]; !m.At.IsZero() && m.At.Before(cut) {
 			continue
 		}
-		// A mention the search found is one, should the page not say so itself. Who sent a message is the page's
-		// word alone: a hit that says neither mine nor mention is read around as the owner's, but its window (near)
-		// is all that gives it, never the owner as its sender.
-		if j := slices.IndexFunc(eligible, func(x history.PositionAnchor) bool { return x.Pos == p }); j >= 0 && !eligible[j].Mine && !parsed[i].Mine && !historyMention(parsed[i]) {
-			parsed[i].Mentioned = true
-		}
-		if slices.ContainsFunc(eligible, func(x history.PositionAnchor) bool {
-			return x.Mine && p >= x.Pos-int64(mineSpan) && p <= x.Pos+int64(mineSpan)
-		}) {
-			near[historyKey(parsed[i])] = true
-		}
-		if slices.ContainsFunc(eligible, func(x history.PositionAnchor) bool {
-			return !x.Mine && p >= x.Pos-int64(mentionSpan) && p <= x.Pos+int64(mentionSpan)
-		}) {
-			nearMention[historyKey(parsed[i])] = true
+		if inWindow {
+			// A mention the search found is one, should the page not say so itself. Who sent a message is the page's
+			// word alone: a hit that says neither mine nor mention is read around as the owner's, but its window (near)
+			// is all that gives it, never the owner as its sender.
+			if w.need.Mentions && !(w.chat.Bot && w.need.IgnoreBotSenders) {
+				if j := slices.IndexFunc(eligible, func(x history.PositionAnchor) bool { return x.Pos == p }); j >= 0 && !eligible[j].Mine && !parsed[i].Mine && !historyMention(parsed[i]) {
+					parsed[i].Mentioned = true
+				}
+			}
+			if slices.ContainsFunc(eligible, func(x history.PositionAnchor) bool {
+				return x.Mine && p >= x.Pos-int64(mineSpan) && p <= x.Pos+int64(mineSpan)
+			}) {
+				near[historyKey(parsed[i])] = true
+			}
+			if w.need.Mentions && !(w.chat.Bot && w.need.IgnoreBotSenders) && slices.ContainsFunc(eligible, func(x history.PositionAnchor) bool {
+				return !x.Mine && p >= x.Pos-int64(mentionSpan) && p <= x.Pos+int64(mentionSpan)
+			}) {
+				nearMention[historyKey(parsed[i])] = true
+			}
 		}
 		kept = append(kept, parsed[i])
-		if edges[p] {
+		if inWindow && edges[p] {
 			if ps.Edges == nil {
 				ps.Edges = map[int64]time.Time{}
 			}
@@ -1892,7 +1925,7 @@ func historyEdgeAt(ps *history.PositionState, w historyWindow, low bool) time.Ti
 // unreadableHits runs only after answered/outcome have ruled out errors,
 // pacing and any prior deferral. Permission belongs to this response alone.
 func (d *historyDriver) unreadableHits(ctx context.Context, e Assets, w historyWork, st *history.HistoryState, page history.HistoryPage) error {
-	if st.Positions == nil || len(st.Positions.Anchors) == 0 {
+	if st.Positions == nil || (len(st.Positions.Anchors) == 0 && !(w.need.Mine && len(st.Positions.Dropped) > 0)) {
 		return nil
 	}
 	if !page.CachedAnchorsAllowed || w.cache == nil || !w.cache.Done {
@@ -1901,6 +1934,12 @@ func (d *historyDriver) unreadableHits(ctx context.Context, e Assets, w historyW
 	known := make(map[int64]bool, len(st.Positions.Anchors))
 	for _, hit := range st.Positions.Anchors {
 		known[hit.Pos] = true
+	}
+	droppedKnown := make(map[int64]bool, len(st.Positions.Dropped))
+	if w.need.Mine {
+		for _, p := range st.Positions.Dropped {
+			droppedKnown[p] = true
+		}
 	}
 	cut := e.CutoffFor(w.need.Days)
 	rules := e.Selection().Anchors(d.source, w.chat.FiledAs)
@@ -1916,11 +1955,14 @@ func (d *historyDriver) unreadableHits(ctx context.Context, e Assets, w historyW
 			continue
 		}
 		p, err := strconv.ParseInt(a.Position, 10, 64)
-		if err != nil || !known[p] {
+		if err != nil || (!known[p] && !droppedKnown[p]) {
 			continue
 		}
 		m := anchorMessage(a)
 		reacted := w.need.Mine && historyOwnerReacted(m)
+		if !known[p] && !reacted {
+			continue
+		}
 		mine, ok := historyAnchorKind(a, w.need)
 		if !ok && !reacted {
 			continue
@@ -1970,21 +2012,48 @@ func historyOwnerReacted(m history.SourceMessage) bool {
 // Any previous deferral disables this fallback (answered/outcome).
 func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w historyWork, st *history.HistoryState) error {
 	ps := st.Positions
-	if ps == nil || len(ps.Anchors) == 0 {
+	if ps == nil || (len(ps.Anchors) == 0 && !(w.need.Mine && len(ps.Dropped) > 0)) {
 		return nil
 	}
 	positions := make(map[string]bool)
+	droppedOnly := make(map[string]bool)
 	var first, last time.Time
+	recordWindow := func(pos string, at time.Time) {
+		if at.IsZero() {
+			return
+		}
+		positions[pos] = true
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
 	for _, hit := range ps.Anchors {
-		if hit.At.IsZero() {
-			continue
+		recordWindow(strconv.FormatInt(hit.Pos, 10), hit.At)
+	}
+	if w.need.Mine && w.cache != nil && len(ps.Dropped) > 0 {
+		droppedSet := make(map[int64]bool, len(ps.Dropped))
+		for _, p := range ps.Dropped {
+			droppedSet[p] = true
 		}
-		positions[strconv.FormatInt(hit.Pos, 10)] = true
-		if first.IsZero() || hit.At.Before(first) {
-			first = hit.At
-		}
-		if hit.At.After(last) {
-			last = hit.At
+		if chatAnchors, err := w.cache.anchorsForChat(w.chat.ID); err == nil {
+			cut := e.CutoffFor(w.need.Days)
+			for _, a := range chatAnchors {
+				if a.Chat != w.chat.ID || !historyAnchorOwnerReacted(a) || !a.At.IsZero() && a.At.Before(cut) {
+					continue
+				}
+				p, err := strconv.ParseInt(a.Position, 10, 64)
+				if err != nil || !droppedSet[p] {
+					continue
+				}
+				key := strconv.FormatInt(p, 10)
+				if !positions[key] {
+					droppedOnly[key] = true
+				}
+				recordWindow(key, a.At)
+			}
 		}
 	}
 	if first.IsZero() {
@@ -2032,6 +2101,9 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 		}
 		m := anchorMessage(a)
 		reacted := w.need.Mine && historyOwnerReacted(m)
+		if droppedOnly[a.Position] && !reacted {
+			continue
+		}
 		mine, ok := historyAnchorKind(a, w.need)
 		if !ok && !reacted {
 			continue

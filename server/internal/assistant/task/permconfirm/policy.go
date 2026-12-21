@@ -73,13 +73,13 @@ func PermissionWorkspace(resolvedPath, resolvedMachine, taskMachine, cwd string,
 // Generic runtimes can degrade auto to bypass, and terminal Codex uses local config for modes
 // other than plan and bypass.
 func SupportsConfirmedMode(machineEngine string, launch assistantwire.ResolvedLaunchWire, fit models.StartAgent, mode string) bool {
-	if mode == "" || fit.Snapshot == "" || fit.Snapshot != fit.Agent || !fit.SupportsPermissionMode(mode) || fit.PermissionModes != 0 && !fit.PermissionModes.Has(mode) ||
-		proto.IsExternalLauncher(launch.LegacyLauncher) {
+	if mode == "" || fit.Snapshot == "" || fit.Snapshot != fit.Agent || !fit.SupportsPermissionMode(mode) || fit.PermissionModes != 0 && !fit.PermissionModes.Has(mode) {
 		return false
 	}
 	host := cmp.Or(launch.Host, machineEngine)
-	terminal := models.IsTerminalLauncherSource(fit.Source, fit.Agent) &&
-		(host == "" || host == proto.EngineHerdrBoth || proto.IsEngineHost(host) && !proto.RuntimeEngine(host))
+	isExternal := proto.IsExternalLauncher(launch.LegacyLauncher) || fit.Source == proto.ExternalLauncherSource
+	terminalHost := host == "" || host == proto.EngineHerdrBoth || proto.IsEngineHost(host) && !proto.RuntimeEngine(host)
+	terminal := (models.IsTerminalLauncherSource(fit.Source, fit.Agent) || isExternal) && terminalHost
 	if mode == proto.ModeBypass {
 		return terminal && (fit.Agent == "claude" || fit.Agent == "codex" || fit.Agent == "agy") ||
 			fit.Agent == "agy" && (host == proto.HostAgy || host == "companion")
@@ -324,7 +324,28 @@ func EvaluateResolvedPermission(
 	taskPermissionFn func() string,
 	agentManagedFn func() bool,
 ) {
-	if readonly || taskReadonly || r.Capability == "readonly" || r.LegacyMode == proto.ModePlan || dispatchcap.IsPlanCapability(taskCap) {
+	readonlyIntent := readonly || taskReadonly || r.Capability == "readonly" || r.LegacyMode == proto.ModePlan || dispatchcap.IsPlanCapability(taskCap)
+	if fit.Agent == "" || fit.Snapshot == "" {
+		// Nothing proves what agent the launcher runs, so no mode can be verified. The row stays unverified and names
+		// the mode the task explicitly asks for (its own, its workspace's or its role's), the one the owner may confirm
+		// (OwnerConfirmable), not a default guessed from the unproven agent; a read-only task's stays as it was.
+		if agentManagedFn() {
+			MarkAgentManaged(p)
+			return
+		}
+		if *p = Unverified(*p, CauseAgentUnknown); !readonlyIntent {
+			p.Requested = cmp.Or(taskPerm, dispatchcap.TaskWorkspaceMode(taskCap, r, callerPerm, false), r.ConfiguredLegacyMode())
+		}
+		// A mode no start would take reads unsupported, as on the verified path below, so the owner is never offered a
+		// confirmation that cannot launch: one above a workspace task's ceiling, one the launcher's agent does not take,
+		// or any on a continuation bound to an execution grant (its start needs a proven agent, ValidateExecutionStart).
+		if p.Requested != "" && !readonlyIntent && (overWorkspaceCeiling(p.Requested, taskCap, r) ||
+			fit.Agent != "" && !fit.SupportsPermissionMode(p.Requested) || execDecisionID != "") {
+			p.Reason, p.UnverifiedCause = "unsupported", ""
+		}
+		return
+	}
+	if readonlyIntent {
 		p.Effective, p.Source = proto.ModePlan, "explicit"
 		if requested != "" && requested != proto.ModePlan {
 			p.Reason = "readonly"
@@ -374,7 +395,7 @@ func EvaluateResolvedPermission(
 // UnverifiedPreview builds an unverified preview for a task whose target cannot be verified ahead of start.
 func UnverifiedPreview(title, prompt, machine, cwd string, workspace any, launcher, runDir, requested string, rolePipeline any) assistantwire.TaskPermissionPreview {
 	return assistantwire.TaskPermissionPreview{
-		Requested: requested, Reason: "unverified", Machine: machine,
+		Requested: requested, Reason: "unverified", UnverifiedCause: CauseTargetUnresolved, Machine: machine,
 		Launcher: launcher, Workspace: runDir, AllowedModes: []string{},
 		Revision: Revision([]any{title, prompt, machine, cwd, workspace, launcher, requested, rolePipeline}),
 	}
@@ -407,6 +428,11 @@ func BlockDependents(previews []assistantwire.TaskPermissionPreview, afters [][]
 		blocked = blocked[1:]
 		blockedCount++
 		readyCount--
+		// An unverified or owner-confirmable upstream row is not a hard-blocked invalid target;
+		// keep ready downstream tasks unblocked so confirming the upstream row starts the batch cleanly.
+		if previews[idx].Reason == "unverified" || previews[idx].OwnerConfirmable || OwnerConfirmable(previews[idx]) {
+			continue
+		}
 		for _, id := range []string{reservedIDs[idx], reuseIDs[idx]} {
 			if id == "" {
 				continue
@@ -504,11 +530,14 @@ func samePreviewSlice(a, b []assistantwire.TaskPermissionPreview) bool {
 	}
 	for i := range a {
 		pa, pb := a[i], b[i]
-		if len(pa.AllowedModes) == 0 && len(pb.AllowedModes) == 0 {
-			pa.AllowedModes, pb.AllowedModes = nil, nil
-		}
 		if ownerConfirms(pa, pb) {
 			pa.Source = pb.Source // the owner's confirmation marks the row it confirms, nothing else differs
+		}
+		// owner_confirmable and unverified_cause are the server's own notes on the row, derived from the rest of it: a
+		// client from before a note drops it when it sends the preview back, and ownerConfirms reads the fresh row only.
+		pa.OwnerConfirmable, pb.OwnerConfirmable, pa.UnverifiedCause, pb.UnverifiedCause = false, false, "", ""
+		if len(pa.AllowedModes) == 0 && len(pb.AllowedModes) == 0 {
+			pa.AllowedModes, pb.AllowedModes = nil, nil
 		}
 		if !reflect.DeepEqual(pa, pb) {
 			return false

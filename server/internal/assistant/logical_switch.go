@@ -160,7 +160,7 @@ func (s *Service) logicalSwitchRoutes() {
 			if r.URL.Query().Get("agy_fallback_status") == "1" && s.convswitch().AgyFallbackHandoffPending(ctx, machine, id, epoch) {
 				view["agy_fallback_handoff_pending"] = true
 			}
-			if err := s.autoFresh().AddSessionBoundaries(ctx, c, view); err != nil {
+			if err := s.autoFresh().AddSessionBoundariesNegotiated(ctx, c, view, r.URL.Query().Get("timeline_meta") == "1"); err != nil {
 				apierr.Call(w, err)
 				return
 			}

@@ -31,7 +31,7 @@ const (
 	GuardrailLevelUnknown           = "unknown"
 )
 
-// GuardrailsMost bounds the top-level guardrails a document may carry.
+// GuardrailsMost bounds each top-level guardrail list independently.
 const GuardrailsMost = 64
 
 // Guardrail is one pool-level reading of the source's protection policy. Its fields are unexported so a document can
@@ -39,6 +39,8 @@ const GuardrailsMost = 64
 type Guardrail struct {
 	id          string
 	provider    string
+	attached    bool
+	models      []string
 	mode        string
 	level       string
 	paused      []string
@@ -94,6 +96,20 @@ func (g Guardrail) ID() string { return g.id }
 
 // Provider is the provider the guardrail belongs to.
 func (g Guardrail) Provider() string { return g.provider }
+
+// ScopeKey distinguishes transitions within one pool even when both document lists use the same ID.
+func (g Guardrail) ScopeKey() string {
+	if g.attached {
+		return "pool"
+	}
+	if len(g.models) > 0 {
+		return "model:" + g.id
+	}
+	return "doc:" + g.id
+}
+
+// Models returns the globs of a model guardrail. Pool and provider rules have none.
+func (g Guardrail) Models() []string { return slices.Clone(g.models) }
 
 // Mode is GuardrailModeSoftTiered or GuardrailModeHardPool.
 func (g Guardrail) Mode() string { return g.mode }
@@ -220,6 +236,7 @@ func clonePercent(p *float64) *float64 {
 }
 
 func (g Guardrail) clone() Guardrail {
+	g.models = slices.Clone(g.models)
 	g.paused = slices.Clone(g.paused)
 	g.observed = clonePercent(g.observed)
 	g.maxObserved = clonePercent(g.maxObserved)
@@ -241,6 +258,21 @@ func cloneGuardrails(gs []Guardrail) []Guardrail {
 		out[i] = g.clone()
 	}
 	return out
+}
+
+func (q Query) poolGuardrail(p Pool) (Guardrail, bool) {
+	if g, ok := p.Guardrail(); ok {
+		return g, true
+	}
+	provider := strings.TrimSpace(p.provider)
+	if provider != "" && strings.TrimSpace(q.model) != "" {
+		for _, g := range q.modelGuardrails {
+			if strings.EqualFold(strings.TrimSpace(g.provider), provider) && len(g.models) > 0 && q.matches(g.models) {
+				return g.clone(), true
+			}
+		}
+	}
+	return matchingProviderGuardrail(q.docGuardrails, provider)
 }
 
 func matchingProviderGuardrail(gs []Guardrail, provider string) (Guardrail, bool) {

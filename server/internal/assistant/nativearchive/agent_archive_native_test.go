@@ -1303,3 +1303,68 @@ func TestNativeArchiveRunChecksRefusalClearedWithoutHoldingBookLock(t *testing.T
 		}
 	})
 }
+
+type refusalCheckHookHost struct {
+	*fakeHost
+	onPhysical func(machine, session string) (proto.Session, bool)
+}
+
+func (h *refusalCheckHookHost) PhysicalSession(machine, session string) (proto.Session, bool) {
+	if h.onPhysical != nil {
+		return h.onPhysical(machine, session)
+	}
+	return h.fakeHost.PhysicalSession(machine, session)
+}
+
+// A Listed wakeup carrying refusal-clearing evidence that arrives while nativeArchiveRun is running its
+// unlocked nativeArchiveRefusalCleared check against the older row must not be dropped when the worker exits.
+func TestNativeArchiveRunPreservesRefusalClearWakeupDuringUnlockedCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, h := newTest()
+		at := time.Now().UTC()
+		row := proto.Session{MachineID: "mac", SessionID: "s1", SourceKind: "runtime", UpdatedAt: at}
+		key := archiveread.RuntimeListID("mac", "s1")
+		h.list("mac", "s1", row)
+
+		var injected atomic.Bool
+		hookHost := &refusalCheckHookHost{fakeHost: h}
+		c = New(hookHost, c.book)
+		hookHost.onPhysical = func(machine, session string) (proto.Session, bool) {
+			oldRow, ok := h.PhysicalSession(machine, session)
+			rec, hasRec := record(c, key)
+			if hasRec && rec.Refusal != nil && injected.CompareAndSwap(false, true) {
+				// Simulate a new session list arriving and calling Listed("mac") while the worker
+				// has already read the stale row during its unlocked refusal check.
+				updated := row
+				updated.UpdatedAt = at.Add(time.Minute)
+				h.list("mac", "s1", updated)
+				c.Listed("mac")
+				return oldRow, ok
+			}
+			return oldRow, ok
+		}
+
+		var attempt atomic.Int32
+		h.answer = func(nodeCall) (any, error) {
+			if attempt.Add(1) == 1 {
+				return nil, &rpc.Error{Code: codeSessionNotFound, Message: "no such session"}
+			}
+			return map[string]any{"native": Done, "via": "runtime"}, nil
+		}
+
+		c.Wanted(row, true)
+		synctest.Wait()
+
+		if !injected.Load() {
+			t.Fatal("refusal-clear wakeup hook never fired during unlocked check")
+		}
+		calls, _, _ := h.got()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %+v, want 2 (initial refusal + retry from coalesced Listed wakeup)", calls)
+		}
+		rec, ok := record(c, key)
+		if !ok || rec.State != Done || !rec.Archived {
+			t.Fatalf("record = %+v (ok=%v), want Archived=true State=Done", rec, ok)
+		}
+	})
+}

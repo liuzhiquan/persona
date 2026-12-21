@@ -676,7 +676,8 @@ test('wave42b2_cards_approvals.json has 4-locale parity, zero collisions, and UI
   }
 
   // UI wiring & ArkTS guards across owned files
-  const cardsSrc = readEts('components/AssistantCards.ets');
+  const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantPlanCard.ets') +
+    '\n' + readEts('components/AssistantTrayPanel.ets') + '\n' + readEts('components/AssistantTaskBoard.ets');
   assert.match(cardsSrc, /foldRunningTaskIds\(/);
   assert.match(cardsSrc, /isFreshFinishedTodo\(/);
   assert.match(cardsSrc, /trayProgressStepsBody\(/);
@@ -686,7 +687,7 @@ test('wave42b2_cards_approvals.json has 4-locale parity, zero collisions, and UI
   assert.match(cardsSrc, /w42b2_ask_blocked_kept/);
   assert.match(cardsSrc, /w42b2_ask_blocked_resend/);
   assert.match(cardsSrc, /w42b2_plan_view_task/);
-  assert.doesNotMatch(cardsSrc, /this\.todoDecisionOptions\(todo\)\.slice\(0,\s*2\)/);
+  assert.doesNotMatch(cardsSrc, /(?:this\.)?todoDecisionOptions\(todo\)\.slice\(0,\s*2\)/);
   assert.doesNotMatch(cardsSrc, /ImageFit\.Cover/);
   assert.doesNotMatch(cardsSrc, /enlargedImagePixelMap/);
   assert.match(cardsSrc, /enlargedImageKey/);
@@ -724,6 +725,9 @@ test('wave42b2_cards_approvals.json has 4-locale parity, zero collisions, and UI
 
   for (const rel of [
     'components/AssistantCards.ets',
+    'components/AssistantPlanCard.ets',
+    'components/AssistantTrayPanel.ets',
+    'components/AssistantTaskBoard.ets',
     'components/AgentPendingCards.ets',
     'components/InteractionDecisionForm.ets',
     'components/PhoneAlarmsSettings.ets',

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -447,6 +448,137 @@ func TestAskMinutesSilentGuardsAndNonSilentPreservation(t *testing.T) {
 		}
 		if got := st.partBytes(kbdoc.DomainID(recID), kbdoc.DocMinutes); len(got) != 0 {
 			t.Fatalf("minutes.json written after mid-flight trim: %s", string(got))
+		}
+	})
+
+	t.Run("preserves push expectation when first automatic generation is pending", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			id    string
+			state string
+		}{
+			{name: "pending with zero counters", id: "00000000-0000-4000-8000-000000000076", state: "pending"},
+			{name: "unplanned first generation", id: "00000000-0000-4000-8000-000000000077", state: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				st := newFakeStore()
+				model := newFakeModel()
+				model.defaultForPurpose[sw.PurposeMeetingMinutes] = validMinutesAnswer
+				note := &fakeNotifier{}
+				svc := newTestService(t, st, model, note)
+				seedMeeting(t, st, tc.id, func(m map[string]any) {
+					if tc.state != "" {
+						m["minutes_state"] = tc.state
+					}
+					m["minutes_asks"] = float64(0)
+					m["minutes_quiet"] = float64(0)
+				})
+
+				res, err := svc.AskMinutesSilent(ctx, tc.id, true)
+				if err != nil {
+					t.Fatalf("AskMinutesSilent: %v", err)
+				}
+				if res.Quiet {
+					t.Fatalf("res.Quiet = true, want false when first automatic generation is pending")
+				}
+				if len(note.minutesWritten) != 1 {
+					t.Fatalf("OnMinutesWritten calls = %d, want 1", len(note.minutesWritten))
+				}
+			})
+		}
+	})
+
+	t.Run("overlapping quiet refreshes stay silent regardless of commit order", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			id          string
+			secondFirst bool
+		}{
+			{name: "first-armed commits first", id: "00000000-0000-4000-8000-000000000078", secondFirst: false},
+			{name: "second-armed commits first", id: "00000000-0000-4000-8000-000000000079", secondFirst: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				st := newFakeStore()
+				seedMeeting(t, st, tc.id, func(m map[string]any) {
+					m["minutes_state"] = "ready"
+					m["minutes_rev"] = float64(1)
+					m["minutes_version"] = float64(1)
+					m["minutes_asks"] = float64(1)
+				})
+
+				var callSeq atomic.Int32
+				aInModel := make(chan struct{})
+				bInModel := make(chan struct{})
+				releaseA := make(chan struct{})
+				releaseB := make(chan struct{})
+
+				hook := minutesHookModel{fn: func(ctx context.Context, purpose, system, user string, maxTokens int) ([]byte, error) {
+					switch callSeq.Add(1) {
+					case 1:
+						close(aInModel)
+						<-releaseA
+					case 2:
+						close(bInModel)
+						<-releaseB
+					}
+					return []byte(validMinutesAnswer), nil
+				}}
+				note := &fakeNotifier{}
+				svc := sw.New(st, hook,
+					sw.WithClock(func() time.Time { return fixedNow }),
+					sw.WithNotifier(sw.Notifier{OnMinutesWritten: note.onMinutesWritten}),
+				)
+
+				type outcome struct {
+					res *sw.MinutesResult
+					err error
+				}
+				resA := make(chan outcome, 1)
+				resB := make(chan outcome, 1)
+
+				go func() {
+					res, err := svc.AskMinutesSilent(ctx, tc.id, true)
+					resA <- outcome{res, err}
+				}()
+				<-aInModel
+
+				go func() {
+					res, err := svc.AskMinutesSilent(ctx, tc.id, true)
+					resB <- outcome{res, err}
+				}()
+				<-bInModel
+
+				var outA, outB outcome
+				if tc.secondFirst {
+					close(releaseB)
+					outB = <-resB
+					close(releaseA)
+					outA = <-resA
+				} else {
+					close(releaseA)
+					outA = <-resA
+					close(releaseB)
+					outB = <-resB
+				}
+
+				if outA.err != nil {
+					t.Fatalf("first silent refresh err = %v", outA.err)
+				}
+				if outB.err != nil {
+					t.Fatalf("second silent refresh err = %v", outB.err)
+				}
+				if !outA.res.Quiet || !outB.res.Quiet {
+					t.Fatalf("Quiet flags = (%v, %v), want (true, true)", outA.res.Quiet, outB.res.Quiet)
+				}
+				if len(note.minutesWritten) != 0 {
+					t.Fatalf("OnMinutesWritten calls = %d, want 0 for overlapping quiet refreshes", len(note.minutesWritten))
+				}
+				if quiet, _ := st.meta(kbdoc.DomainID(tc.id))["minutes_quiet"].(float64); quiet != 0 {
+					t.Fatalf("minutes_quiet after both settled = %v, want 0", quiet)
+				}
+			})
 		}
 	})
 }

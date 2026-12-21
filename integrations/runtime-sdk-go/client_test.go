@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -1818,6 +1819,131 @@ func TestClientPostHelloBurstDoesNotClobberHubOrKeepSessions(t *testing.T) {
 		}
 		if !reflect.DeepEqual(keptSessions, []string{"s-new-1", "s-new-2"}) {
 			t.Fatalf("round %d KeptSessions() = %v, want [s-new-1 s-new-2]", round, keptSessions)
+		}
+	}
+}
+
+func TestClientReResolvesDefaultSocketPathAcrossStartupAndRotation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	node1 := startFakeNode(t, fakeNodeOptions{})
+	node2 := startFakeNode(t, fakeNodeOptions{})
+	missingPath := filepath.Join(t.TempDir(), "missing-runtime.sock")
+
+	// Phase 1: runtime starts before personad publishes its endpoint.
+	t.Setenv("PERSONA_RUNTIME_SOCKET", missingPath)
+
+	firstDialSeen := make(chan string, 1)
+	allowFirstDialFail := make(chan struct{})
+	var firstOnce sync.Once
+
+	var dialedMu sync.Mutex
+	var dialedAddrs []string
+
+	client, err := NewClient(Config{
+		Runtime:   "dynamic-endpoint",
+		BaseRetry: 10 * time.Millisecond,
+		MaxRetry:  20 * time.Millisecond,
+		Dial: func(dialCtx context.Context, addr string) (net.Conn, error) {
+			dialedMu.Lock()
+			dialedAddrs = append(dialedAddrs, addr)
+			dialedMu.Unlock()
+			if addr == missingPath {
+				firstOnce.Do(func() {
+					firstDialSeen <- addr
+					<-allowFirstDialFail
+				})
+			}
+			return dialDefault(dialCtx, addr)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	select {
+	case addr := <-firstDialSeen:
+		if addr != missingPath {
+			close(allowFirstDialFail)
+			t.Fatalf("first dialed addr = %q, want %q", addr, missingPath)
+		}
+	case <-ctx.Done():
+		close(allowFirstDialFail)
+		t.Fatal("timed out waiting for initial dial attempt")
+	}
+
+	// Simulate personad publishing its endpoint after the runtime already started.
+	t.Setenv("PERSONA_RUNTIME_SOCKET", node1.socketPath)
+	close(allowFirstDialFail)
+
+	if _, err := client.WaitReady(ctx); err != nil {
+		dialedMu.Lock()
+		got := append([]string(nil), dialedAddrs...)
+		dialedMu.Unlock()
+		t.Fatalf("client never picked up published endpoint after startup: %v (dialed=%v)", err, got)
+	}
+
+	// Phase 2: simulate personad restarting with a rotated endpoint (as on Windows runtime.pipe).
+	t.Setenv("PERSONA_RUNTIME_SOCKET", node2.socketPath)
+	node1.Close()
+
+	select {
+	case <-node2.helloCh:
+	case <-ctx.Done():
+		dialedMu.Lock()
+		got := append([]string(nil), dialedAddrs...)
+		dialedMu.Unlock()
+		t.Fatalf("client never reconnected to rotated endpoint %q (dialed=%v)", node2.socketPath, got)
+	}
+}
+
+func TestClientExplicitSocketPathStaysFixed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	node1 := startFakeNode(t, fakeNodeOptions{})
+	node2 := startFakeNode(t, fakeNodeOptions{})
+	t.Setenv("PERSONA_RUNTIME_SOCKET", node2.socketPath)
+
+	var dialedMu sync.Mutex
+	var dialedAddrs []string
+
+	client, err := NewClient(Config{
+		Runtime:    "explicit-endpoint",
+		SocketPath: node1.socketPath,
+		BaseRetry:  10 * time.Millisecond,
+		MaxRetry:   20 * time.Millisecond,
+		Dial: func(dialCtx context.Context, addr string) (net.Conn, error) {
+			dialedMu.Lock()
+			dialedAddrs = append(dialedAddrs, addr)
+			dialedMu.Unlock()
+			return dialDefault(dialCtx, addr)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	dialedMu.Lock()
+	got := append([]string(nil), dialedAddrs...)
+	dialedMu.Unlock()
+	for _, addr := range got {
+		if addr != node1.socketPath {
+			t.Fatalf("explicit SocketPath dialed %q, want only %q", addr, node1.socketPath)
 		}
 	}
 }

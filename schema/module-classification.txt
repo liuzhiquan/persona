@@ -321,9 +321,15 @@ go server/internal/assistant/dictationsocket core
 go server/internal/assistant/directionidle core
 go server/internal/assistant/directionwake core
 go server/internal/assistant/dispatchcap core
+go server/internal/assistant/dispatch/dispatchcontrol core
+go server/internal/assistant/dispatch/dispatchcontrol/plancheck core
+go server/internal/assistant/dispatch/dispatchcontrol/waitcheck core
 go server/internal/assistant/dispatchguard core
 go server/internal/assistant/dispatchlimit core
 go server/internal/assistant/dispatchmatch core
+go server/internal/assistant/dispatch/dispatchwait core
+go server/internal/assistant/dispatch/dispatchwaitpg core
+go server/internal/assistant/dispatch/dispatchwaitwire core
 go server/internal/assistant/dispatchworkspace core
 go server/internal/assistant/dispatchworkspace/dispatchworkspaceadapt core
 go server/internal/assistant/donealert core
@@ -570,6 +576,7 @@ go server/internal/assistant/sessionreview core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
+go server/internal/assistant/settings/dispatchcatalog core
 go server/internal/assistant/settings/doneclose core
 go server/internal/assistant/settings/idlecompact core
 go server/internal/assistant/settings/integration core
@@ -1089,6 +1096,7 @@ go server/internal/testkit core
 go server/internal/testkit/fakeexe core
 go server/internal/textfmt core
 go server/internal/textlang core
+go server/internal/timelinewire core
 go server/internal/tmux core
 go server/internal/todocli core
 go server/internal/tokenuse core
@@ -1108,6 +1116,8 @@ go server/internal/update/updatetest core
 go server/internal/updatelayers core
 go server/internal/upgrade core
 go server/internal/upgrade/cutovertrace core
+go server/internal/usageattrib core
+go server/internal/usageattribwire core
 go server/internal/usagemeter core
 go server/internal/usagemeter/local core
 go server/internal/usagesource core

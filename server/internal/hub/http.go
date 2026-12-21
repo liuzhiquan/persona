@@ -694,14 +694,11 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	}
 	userInputs := q.Get("user_inputs") == "1"
 	metaOnly := q.Get("meta_only") == "1"
-	highlights := q.Get("highlights") == "1"
-	if userInputs {
-		params["user_inputs"] = true // the index carries positions and bounded excerpts
-		if metaOnly {
-			params["meta_only"] = true
-		}
-		if highlights {
-			params["highlights"] = true
+	if userInputs { // the index carries positions and bounded excerpts
+		for _, key := range [...]string{"user_inputs", "meta_only", "highlights"} {
+			if q.Get(key) == "1" {
+				params[key] = true
+			}
 		}
 	}
 	// An omitted or empty paging parameter differs from sequence zero on older runtimes.
@@ -716,10 +713,13 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	if q.Has("after_seq") { // what came after the app's newest item (background sync); has_more is meaningless here
 		params["after_seq"] = atoi(q.Get("after_seq"))
 	}
-	for _, key := range [...]string{"lazy_images", "fold_work", "fold_background"} {
+	for _, key := range [...]string{"lazy_images", "fold_work", "fold_background", "timeline_meta"} {
 		if q.Get(key) == "1" {
 			params[key] = true
 		}
+	}
+	if classes := q.Get("fold_classes"); classes != "" {
+		params["fold_classes"] = classes
 	}
 	if q.Has("through_seq") { // opening a fold: its lines, from_seq through through_seq
 		params["from_seq"], params["through_seq"] = atoi(q.Get("from_seq")), atoi(q.Get("through_seq"))

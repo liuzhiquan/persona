@@ -79,6 +79,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   const markdown = read('components/MarkdownText.ets');
   const conversation = read('components/Conversation.ets');
   const cards = read('components/AssistantCards.ets');
+  const tray = read('components/AssistantTrayPanel.ets');
   const welcome = read('components/AssistantWelcome.ets');
   const decisions = read('components/InteractionDecisionForm.ets');
   const tools = read('components/SessionTools.ets');
@@ -87,6 +88,9 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   for (const [name, src] of [
     ['Conversation.ets', conversation],
     ['AssistantCards.ets', cards],
+    ['AssistantTrayPanel.ets', tray],
+    ['AssistantTaskBoard.ets', read('components/AssistantTaskBoard.ets')],
+    ['AssistantPlanCard.ets', read('components/AssistantPlanCard.ets')],
     ['InteractionDecisionForm.ets', decisions]
   ]) {
     assert.doesNotMatch(src, /Image\(Symbols\.more\)/, `${name} must not render raw Image(Symbols.more)`);
@@ -131,7 +135,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.ok(dock.includes('PhoneStyle.cardElevation'));
   assert.ok(dock.includes('MotionTokens.pressScale'));
   assert.ok(dock.includes('Haptics.tap()'));
-  const trayList = cards.slice(cards.indexOf('@Builder trayList()'), cards.indexOf('private metric('));
+  const trayList = tray.slice(tray.indexOf('@Builder trayList()'), tray.indexOf('private trayEmptyText('));
   assert.ok(trayList.includes('BlurStyle.COMPONENT_THICK'));
   assert.ok(trayList.includes('PhoneStyle.floatingElevation'));
   assert.ok(trayList.includes('PhoneStyle.floatingBorder'));

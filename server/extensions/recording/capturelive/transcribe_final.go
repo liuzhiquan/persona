@@ -3,22 +3,31 @@ package capturelive
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 )
 
-// FinalTranscript runs the final pass over durable PCM ranges read from
-// AudioStore. It reads contiguous 1 MiB windows (the audioport ReadRange cap),
-// merges the pass windows with the live segments via livealgo.MergeFinal, and
-// returns the ordered final segments. It is cancellation- and quiesce-bound:
-// a canceled context or a quiescing service stops before the next window.
-//
-// The pass itself is represented by the injected FinalPassRunner so tests use
-// fakes; production wiring supplies a transcribeport replay session.
+// FinalPassRunner is the original replay seam: Run receives one contiguous
+// PCM window. New implementations should expose RunAt (or the offset-aware
+// Run signature below) so returned windows can be placed at their absolute
+// recording positions.
 type FinalPassRunner interface {
-	// Run reads the PCM at [from, from+len(pcm)) and returns the recognized
-	// final windows. Implementations own the upstream replay session.
 	Run(ctx context.Context, id string, pcm []byte) ([]livealgo.FinalWindow, error)
+}
+
+// AbsoluteFinalPassRunner receives the absolute sample offset of pcm within
+// the recording. fromSamples is measured at audioRate from sample zero, even
+// when earlier spans were holes.
+type AbsoluteFinalPassRunner interface {
+	RunAt(ctx context.Context, id string, fromSamples int64, pcm []byte) ([]livealgo.FinalWindow, error)
+}
+
+// offsetFinalPassRunner is the offset-aware Run signature. It is kept separate
+// from FinalPassRunner because Go has no overloaded methods; RunFinalPass
+// accepts either shape for source compatibility with existing replay wiring.
+type offsetFinalPassRunner interface {
+	Run(ctx context.Context, id string, fromSamples int64, pcm []byte) ([]livealgo.FinalWindow, error)
 }
 
 // FinalResult is the merged final transcript. It is an alias to the
@@ -32,30 +41,26 @@ type finalResult struct {
 	Windows  []livealgo.FinalWindow
 }
 
-// RunFinalPass streams all held PCM for id through the final runner and merges
-// the result with the live projection. The audio is never re-read from the
-// filesystem: every byte comes from the AudioStore port.
-func (s *Service) RunFinalPass(ctx context.Context, id string, runner FinalPassRunner) (*FinalResult, error) {
+// RunFinalPass streams every held PCM span for id through the final runner and
+// merges the result with the live projection. Span boundaries come from the
+// durable audio state, so a hole at zero or in the middle does not end the
+// pass: iteration jumps to the next held span and continues transcribing the
+// audio after the hole. Every offset passed to the runner is absolute.
+func (s *Service) RunFinalPass(ctx context.Context, id string, runner any) (*FinalResult, error) {
 	if runner == nil {
 		return nil, newWireError(501, codeCapabilityDisabled, "final pass runner is not configured")
 	}
-	if s.quiesce.Load() {
+	if s.Quiescing() {
 		return nil, ErrQuiescing
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	const windowBytes = int64(1 << 20)
 	var windows []livealgo.FinalWindow
 
-	for from := int64(0); ; {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if s.quiesce.Load() {
-			return nil, ErrQuiescing
-		}
-		if s.audio == nil {
-			break
-		}
-		r, err := s.audio.ReadRange(ctx, id, from, windowBytes)
+	if s.audio != nil {
+		state, err := s.audio.State(ctx, id)
 		if err != nil {
 			we, ok := asWireError(err)
 			if !ok {
@@ -63,17 +68,51 @@ func (s *Service) RunFinalPass(ctx context.Context, id string, runner FinalPassR
 			}
 			return nil, we
 		}
-		if len(r.pcm) > 0 {
-			win, err := runner.Run(ctx, id, r.pcm)
-			if err != nil {
-				return nil, err
+		spans := append([][2]int64(nil), state.spans...)
+		if len(spans) == 0 && state.confirmedTo > 0 {
+			// Narrow fakes and older hosts may expose only the held-to mark.
+			// Treat that as one span; ReadRange still stops at any real hole.
+			spans = [][2]int64{{0, state.confirmedTo}}
+		}
+		sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+
+		for _, span := range spans {
+			from := span[0]
+			end := span[1]
+			if from < 0 || end <= from {
+				continue
 			}
-			windows = append(windows, win...)
+			for from < end {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if s.Quiescing() {
+					return nil, ErrQuiescing
+				}
+				r, err := s.audio.ReadRange(ctx, id, from, windowBytes)
+				if err != nil {
+					we, ok := asWireError(err)
+					if !ok {
+						return nil, err
+					}
+					return nil, we
+				}
+				if len(r.pcm) > 0 {
+					win, err := runFinalPassPCM(ctx, runner, id, from, r.pcm)
+					if err != nil {
+						return nil, err
+					}
+					windows = append(windows, win...)
+				}
+				if r.eof || r.next <= from {
+					// No forward progress at this position. If this is a hole
+					// inside the advertised span, move on to the next span
+					// instead of aborting the whole recording.
+					break
+				}
+				from = r.next
+			}
 		}
-		if r.eof || r.next <= from {
-			break
-		}
-		from = r.next
 	}
 
 	s.recMu.RLock()
@@ -92,6 +131,22 @@ func (s *Service) RunFinalPass(ctx context.Context, id string, runner FinalPassR
 		merged = []livealgo.TranscriptSegment{}
 	}
 	return &FinalResult{Segments: merged, Timing: timing, Windows: windows}, nil
+}
+
+// runFinalPassPCM dispatches to the offset-aware runner shape when available.
+// The legacy three-argument Run remains supported for existing replay
+// implementations; it simply cannot place windows after a hole by itself.
+func runFinalPassPCM(ctx context.Context, runner any, id string, from int64, pcm []byte) ([]livealgo.FinalWindow, error) {
+	switch r := runner.(type) {
+	case AbsoluteFinalPassRunner:
+		return r.RunAt(ctx, id, from, pcm)
+	case offsetFinalPassRunner:
+		return r.Run(ctx, id, from, pcm)
+	case FinalPassRunner:
+		return r.Run(ctx, id, pcm)
+	default:
+		return nil, newWireError(501, codeCapabilityDisabled, "final pass runner has no supported Run method")
+	}
 }
 
 // FinalizeAudio marks the audio range final after a successful final pass. It

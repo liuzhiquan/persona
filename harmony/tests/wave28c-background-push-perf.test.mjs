@@ -1141,7 +1141,8 @@ test('Updated UI/store files have zero setDataSync, stable ForEach keys, Repeat 
   assert.ok(entrySrc.includes('TranscriptModel.snapshotPacker = packTranscriptSnapshot'));
   assert.ok(entrySrc.includes('nativeBackgroundContinuity.runWithSuspendDelay('));
   assert.ok(entrySrc.includes('nativeBackgroundContinuity.onTaskCancelled('));
-  assert.ok(entrySrc.includes('client.background(keepVoiceAlive)'));
+  assert.ok(entrySrc.includes('const preserveForVoicePermission = deviceFeatures.isRequestingVoicePermission()'));
+  assert.ok(entrySrc.includes('client.background(keepVoiceAlive || preserveForVoicePermission)'));
   assert.ok(entrySrc.includes('nativeNetResilience.start()'));
   assert.ok(entrySrc.includes('nativePushKit.initialize('));
   assert.ok(entrySrc.includes('onMemoryLevel('));

@@ -157,9 +157,6 @@ func NewClient(cfg Config) (*Client, error) {
 		instance = randomInstanceID()
 	}
 	socketPath := cfg.SocketPath
-	if socketPath == "" {
-		socketPath = DefaultSocketPath()
-	}
 	if strings.TrimSpace(cfg.RelayTicket) == "" {
 		cfg.RelayTicket = os.Getenv("PERSONA_RUNTIME_TICKET")
 	}
@@ -569,12 +566,13 @@ func (c *Client) runLoop(ctx context.Context) {
 			return
 		}
 
-		conn, err := c.dial(ctx, c.socketPath)
+		addr := c.resolveSocketPath()
+		conn, err := c.dial(ctx, addr)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			delay := c.nextBackoff(&retryDelay)
+			delay := c.nextBackoff(addr, &retryDelay)
 			if !sleepContext(ctx, delay) {
 				return
 			}
@@ -992,8 +990,15 @@ func (c *Client) missingRequiredFeatures(advertised []string) []string {
 	return missing
 }
 
-func (c *Client) nextBackoff(cur *time.Duration) time.Duration {
-	if socketExists(c.socketPath) {
+func (c *Client) resolveSocketPath() string {
+	if c.socketPath != "" {
+		return c.socketPath
+	}
+	return DefaultSocketPath()
+}
+
+func (c *Client) nextBackoff(addr string, cur *time.Duration) time.Duration {
+	if socketExists(addr) {
 		*cur = c.cfg.BaseRetry
 		return c.cfg.BaseRetry
 	}

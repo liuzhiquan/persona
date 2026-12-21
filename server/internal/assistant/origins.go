@@ -204,12 +204,36 @@ func (s *Service) originOf(ctx context.Context, id string) (o *convOrigin, known
 	return o, known
 }
 
+// Recheck only a missing entry on the first refusal. Never infer ordinary
+// access from titles, transcripts, or a backfill guess.
+func (s *Service) reconcileRelayOrigin(machine, id string) {
+	st, b := s.store(), &s.origins
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if st == nil || !b.loaded || machine == "" || id == "" || b.m[id] != nil || b.checked[id] {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.runCtx(), 5*time.Second)
+	defer cancel()
+	var saved map[string]*convOrigin
+	if ok, err := st.Setting(ctx, originsKey, &saved); !ok || err != nil {
+		return
+	}
+	if o := saved[id]; o.inboxOn(machine, s.sameMachine) && o.By == originByStart {
+		b.m[id] = o
+	}
+}
+
 // inboxOrigin reads the supervisor-eligibility fact from the origin book. known is false only when the book cannot be
 // read: a successful read without a record is non-Inbox and keeps ordinary-side behavior while asynchronous backfill
 // catches up.
 func (s *Service) inboxOrigin(ctx context.Context, machine, id string) (inbox, known bool) {
 	o, known := s.originOf(ctx, id)
-	return o != nil && o.Origin == OriginInbox && (o.MachineID == "" || s.sameMachine(machine, o.MachineID)), known
+	return o.inboxOn(machine, s.sameMachine), known
+}
+
+func (o *convOrigin) inboxOn(machine string, sameMachine func(string, string) bool) bool {
+	return o != nil && o.Origin == OriginInbox && (o.MachineID == "" || sameMachine(machine, o.MachineID))
 }
 
 // originMachine returns the computer recorded when conversation id was opened, or "" if unknown.
@@ -248,13 +272,11 @@ func (s *Service) conversationOriginOf(ctx context.Context, machine, id string) 
 	if id == "" {
 		return "", "", "", "", false, nil
 	}
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
+	o, known := s.originOf(ctx, id)
+	if !known {
 		return "", "", "", "", false, errors.New("conversation origins unavailable")
 	}
-	if o := b.m[id]; o != nil && (machine == "" || o.MachineID == "" || s.sameMachine(machine, o.MachineID)) {
+	if o != nil && (machine == "" || o.MachineID == "" || s.sameMachine(machine, o.MachineID)) {
 		return o.Origin, o.Ref, o.Ext, o.MachineID, true, nil
 	}
 	return "", "", "", "", false, nil

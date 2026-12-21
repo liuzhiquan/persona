@@ -427,6 +427,12 @@ def voice_lint_values():
         yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
 
 
+def assistant_timeline():
+    """Every source entry's placement eligibility and stable anchor (#37328)."""
+    for where, c in domain_cases("assistant-timeline"):
+        yield "TimelineEntryMeta", f"{where}.input.meta", c["input"]["meta"]
+
+
 def ui_placements():
     for c in cases("ui-placements/wire.json"):
         for side, members in (
@@ -441,6 +447,7 @@ def ui_placements():
 
 
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
+           "assistant-timeline.schema.json": assistant_timeline,
            "capabilities-catalog.schema.json": capabilities_catalogs,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,
@@ -610,6 +617,10 @@ def scan_handwritten(schemas, read, tracked):
 
     copies, decoders = set(), set()
     for rel in tracked:
+        # Standalone marketplace extensions under top-level extensions/ are independent Go/TS modules
+        # that cannot import server/internal/* packages and maintain their own generated wire copies.
+        if rel.startswith("extensions/"):
+            continue
         _, dot, suffix = rel.rpartition(".")
         language = LANGUAGE_BY_SUFFIX.get(dot + suffix)
         if rel in generated or language not in declarations:
@@ -796,6 +807,7 @@ class WireSchema(unittest.TestCase):
         schemas = {"ids.schema.json": {"x-out": {"go": "server/internal/wireids/ids_gen.go"}, "$defs": {"InteractionID": {}}}}
         files = {
             "server/internal/archguard/testdata/domainrules/planted/internal/assistantwire/wire.go": "type InteractionID string\n",
+            "extensions/voice/internal/assistantwire/wire_gen.go": "type InteractionID string\n",
             "server/internal/assistantwire/wire.go": "type InteractionID string\n",
         }
         copies, _ = scan_handwritten(schemas, files.__getitem__, sorted(files))

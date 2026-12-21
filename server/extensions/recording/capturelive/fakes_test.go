@@ -2,6 +2,7 @@ package capturelive
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ type fakeAudio struct {
 	appendErr error
 	syncErr   error
 	readErr   error
+	stateErr  error
 	finalErr  error
 }
 
@@ -59,14 +61,14 @@ func (f *fakeAudio) Append(_ context.Context, id string, from int64, pcm []byte)
 	return f.stateLocked(id), nil
 }
 
-func (f *fakeAudio) Sync(context.Context, string) (audioState, error) {
+func (f *fakeAudio) Sync(_ context.Context, id string) (audioState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.syncs++
 	if f.syncErr != nil {
 		return audioState{}, f.syncErr
 	}
-	return f.stateLocked(""), nil
+	return f.stateLocked(id), nil
 }
 
 func (f *fakeAudio) ReadRange(_ context.Context, id string, from, maxBytes int64) (audioRange, error) {
@@ -76,33 +78,47 @@ func (f *fakeAudio) ReadRange(_ context.Context, id string, from, maxBytes int64
 	if f.readErr != nil {
 		return audioRange{}, f.readErr
 	}
-	var buf []byte
-	var next int64 = from
-	eof := true
-	for off, pcm := range f.data[id] {
-		if off < from {
-			continue
+	chunks := f.data[id]
+	offsets := make([]int64, 0, len(chunks))
+	for off := range chunks {
+		offsets = append(offsets, off)
+	}
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+
+	// Read only the contiguous chunk chain beginning at from. A hole returns
+	// no progress, matching the host AudioReadRange contract.
+	at := from
+	want := maxBytes / 2
+	var pcm []byte
+	for read := int64(0); read < want; {
+		var found int64 = -1
+		for _, off := range offsets {
+			end := off + int64(len(chunks[off])/2)
+			if off <= at && at < end {
+				found = off
+				break
+			}
 		}
-		if int64(len(buf))+int64(len(pcm)) > maxBytes && len(buf) > 0 {
-			eof = false
+		if found < 0 {
 			break
 		}
-		buf = append(buf, pcm...)
-		next = off + int64(len(pcm)/2)
-		eof = false
-		if int64(len(buf)) >= maxBytes {
-			break
-		}
+		chunk := chunks[found]
+		chunkEnd := found + int64(len(chunk)/2)
+		k := min(want-read, chunkEnd-at)
+		start := (at - found) * 2
+		pcm = append(pcm, chunk[start:start+k*2]...)
+		read += k
+		at += k
 	}
-	if len(buf) == 0 {
-		return audioRange{pcm: nil, from: from, next: from, eof: true}, nil
-	}
-	return audioRange{pcm: buf, from: from, next: next, eof: eof}, nil
+	return audioRange{pcm: pcm, from: from, next: at, eof: at >= f.heldToLocked(id)}, nil
 }
 
 func (f *fakeAudio) State(_ context.Context, id string) (audioState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		return audioState{}, f.stateErr
+	}
 	return f.stateLocked(id), nil
 }
 
@@ -117,14 +133,54 @@ func (f *fakeAudio) MarkFinal(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeAudio) stateLocked(id string) audioState {
-	var confirmed int64
+func (f *fakeAudio) heldToLocked(id string) int64 {
+	var heldTo int64
 	for off, pcm := range f.data[id] {
-		if end := off + int64(len(pcm)/2); end > confirmed {
-			confirmed = end
+		if end := off + int64(len(pcm)/2); end > heldTo {
+			heldTo = end
 		}
 	}
-	return audioState{confirmedTo: confirmed, final: f.final[id]}
+	return heldTo
+}
+
+func (f *fakeAudio) stateLocked(id string) audioState {
+	chunks := f.data[id]
+	offsets := make([]int64, 0, len(chunks))
+	for off := range chunks {
+		offsets = append(offsets, off)
+	}
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+
+	var spans [][2]int64
+	for _, off := range offsets {
+		end := off + int64(len(chunks[off])/2)
+		if end <= off {
+			continue
+		}
+		if len(spans) > 0 && off <= spans[len(spans)-1][1] {
+			if end > spans[len(spans)-1][1] {
+				spans[len(spans)-1][1] = end
+			}
+			continue
+		}
+		spans = append(spans, [2]int64{off, end})
+	}
+	var gaps [][2]int64
+	cursor := int64(0)
+	for _, span := range spans {
+		if span[0] > cursor {
+			gaps = append(gaps, [2]int64{cursor, span[0]})
+		}
+		if span[1] > cursor {
+			cursor = span[1]
+		}
+	}
+	return audioState{
+		spans:       spans,
+		gaps:        gaps,
+		confirmedTo: f.heldToLocked(id),
+		final:       f.final[id],
+	}
 }
 
 func (f *fakeAudio) lenBytes(id string) int {
@@ -158,21 +214,118 @@ type fakeDocs struct {
 	putErr    error
 	artErr    error
 	out       *docwriter.WriteOutcome
+	stops     []docwriter.StopRequest
+	stopErr   error
+	stopOut   *docwriter.WriteOutcome
+
+	attendance map[string]string
+	pageTokens map[string]string
+	cards      map[string][2]string
+	live       map[string][]docwriter.Segment
+	cmdErr     error
+	// putHook, when set, overrides the default outcome after the request has
+	// been recorded. Tests use it for stale verdicts and channel barriers.
+	putHook func(docwriter.PutRecordingRequest) (*docwriter.WriteOutcome, error)
 }
 
 func newFakeDocs() *fakeDocs { return &fakeDocs{} }
 
 func (d *fakeDocs) PutRecording(_ context.Context, req docwriter.PutRecordingRequest) (*docwriter.WriteOutcome, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.putErr != nil {
-		return nil, d.putErr
-	}
+	putErr := d.putErr
+	hook := d.putHook
+	out := d.out
 	d.puts = append(d.puts, req)
-	if d.out != nil {
-		return d.out, nil
+	d.mu.Unlock()
+	if putErr != nil {
+		return nil, putErr
+	}
+	if hook != nil {
+		return hook(req)
+	}
+	if out != nil {
+		return out, nil
 	}
 	return &docwriter.WriteOutcome{Status: "stored", Revision: 1, Changed: true, Next: req.Upload.Next}, nil
+}
+
+func (d *fakeDocs) Stop(_ context.Context, req docwriter.StopRequest) (*docwriter.WriteOutcome, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stops = append(d.stops, req)
+	if d.stopErr != nil {
+		return nil, d.stopErr
+	}
+	if d.stopOut != nil {
+		return d.stopOut, nil
+	}
+	for _, put := range d.puts {
+		if put.ID == req.ID {
+			return &docwriter.WriteOutcome{
+				Status: docwriter.StatusStored, Changed: true, Stopped: true, Complete: true,
+			}, nil
+		}
+	}
+	return nil, docwriter.ErrNotFound
+}
+
+func (d *fakeDocs) SetAttendance(_ context.Context, id, attendance string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cmdErr != nil {
+		return d.cmdErr
+	}
+	if d.attendance == nil {
+		d.attendance = map[string]string{}
+	}
+	d.attendance[id] = attendance
+	return nil
+}
+
+func (d *fakeDocs) UpdateCapturePageToken(_ context.Context, id, pageToken string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cmdErr != nil {
+		return d.cmdErr
+	}
+	if d.pageTokens == nil {
+		d.pageTokens = map[string]string{}
+	}
+	d.pageTokens[id] = pageToken
+	return nil
+}
+
+func (d *fakeDocs) UpdateCaptureCard(_ context.Context, id, messageID, chatID string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cmdErr != nil {
+		return d.cmdErr
+	}
+	if d.cards == nil {
+		d.cards = map[string][2]string{}
+	}
+	cur := d.cards[id]
+	if messageID != "" {
+		cur[0] = messageID
+	}
+	if chatID != "" {
+		cur[1] = chatID
+	}
+	d.cards[id] = cur
+	return nil
+}
+
+func (d *fakeDocs) SaveLiveProjection(_ context.Context, id string, segs []docwriter.Segment) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cmdErr != nil {
+		return d.cmdErr
+	}
+	if d.live == nil {
+		d.live = map[string][]docwriter.Segment{}
+	}
+	d.live[id] = append([]docwriter.Segment(nil), segs...)
+	return nil
 }
 
 func (d *fakeDocs) AddArtifact(_ context.Context, id string, in docwriter.ArtifactInput) (*docwriter.ArtifactOutcome, error) {

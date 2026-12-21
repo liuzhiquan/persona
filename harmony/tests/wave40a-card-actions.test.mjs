@@ -478,6 +478,9 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
     'components/InteractionDecisionForm.ets',
     'components/AgentPendingCards.ets',
     'components/AssistantCards.ets',
+    'components/AssistantPlanCard.ets',
+    'components/AssistantTrayPanel.ets',
+    'components/AssistantTaskBoard.ets',
     'components/AssistantBriefCard.ets',
     'models/AssistantFeed.ets',
     'components/ShellNeedsYou.ets',
@@ -599,7 +602,7 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
   assert.doesNotMatch(pendingCardsSrc, /@Param\s+inTray/);
   assert.doesNotMatch(pendingCardsSrc, /putDecisionAsideLater|dismissTodoDecision/);
 
-  const cardsSrc = readEts('components/AssistantCards.ets');
+  const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantTrayPanel.ets');
   assert.match(cardsSrc, /card_action_all_tasks/);
   assert.match(cardsSrc, /card_action_put_it_aside/);
   assert.match(cardsSrc, /card_action_answer_another_way/);

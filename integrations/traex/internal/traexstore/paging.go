@@ -147,7 +147,7 @@ func pageRange(all []runtimesdk.SessionItem, from, through, n int64) Page {
 		FromSeq:   fromSpan,
 		More:      more,
 		HasMore:   hasMore,
-		MoreAfter: through < n,
+		MoreAfter: to < n,
 	}
 }
 

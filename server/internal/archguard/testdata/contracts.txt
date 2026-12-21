@@ -23,9 +23,11 @@ internal/agentexec/termhost/orcahost/orcawire
 internal/agentviewwire
 internal/aiwire
 internal/assistant/askround/askroundwire
+internal/assistant/dispatch/dispatchwaitwire
 internal/assistant/spaceanchor/anchorwire
 internal/assistant/todo/timeline/timelinewire
 internal/assistantwire
+internal/timelinewire
 internal/bgjobwire
 internal/hooks/hookwire
 internal/buswire
@@ -63,6 +65,7 @@ internal/repositorywire
 internal/rpc
 internal/sessionhistory/historywire
 internal/sessionhost
+internal/usageattribwire
 internal/wireids
 github.com/nwverse/persona/sdk/go/history
 github.com/nwverse/persona/sdk/go/kbdoc

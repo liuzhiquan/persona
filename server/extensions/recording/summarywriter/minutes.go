@@ -161,11 +161,16 @@ func (s *Service) armMinutesAsk(ctx context.Context, did kbdoc.DomainID) error {
 	return err
 }
 
+func quietMinutes(m *Meta) bool {
+	return m.MinutesQuiet > 0 && m.MinutesQuiet == m.MinutesAsks
+}
+
 // armMinutesQuiet arms a photo/material-triggered quiet regeneration without
 // downgrading an already-pending non-silent request.
 func (s *Service) armMinutesQuiet(ctx context.Context, did kbdoc.DomainID) error {
 	_, err := s.commitMeta(ctx, did, func(m *Meta) {
-		pendingNonSilent := m.MinutesState == statePending && m.MinutesQuiet != m.MinutesAsks
+		pendingFirst := m.MinutesState == "" && m.MinutesVersion == 0 && m.MinutesRev == 0
+		pendingNonSilent := (m.MinutesState == statePending || pendingFirst) && !quietMinutes(m)
 		m.MinutesRev = 0
 		clearMinutesFailures(m)
 		m.MinutesAsks++
@@ -364,7 +369,9 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	doc.Markdown = built.Markdown
 
 	modelTitle := built.ModelTitle
-	effectiveQuiet := quiet
+	startAsks := m.MinutesAsks
+	startedQuiet := quiet && quietMinutes(m)
+	effectiveQuiet := startedQuiet
 	_, err = s.commit(ctx, "", func(attempt int) (kbdoc.Commit, error) {
 		cur, curRev, exists, rerr := s.loadMeta(ctx, did)
 		if rerr != nil {
@@ -376,7 +383,8 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		if cur.Trimmed() {
 			return kbdoc.Commit{}, ErrTranscriptExpired
 		}
-		effectiveQuiet = quiet && cur.MinutesQuiet > 0 && cur.MinutesQuiet == cur.MinutesAsks
+		alreadySettled := cur.MinutesState == stateReady && cur.MinutesRev >= cur.Revision
+		effectiveQuiet = startedQuiet && cur.Revision == m.Revision && (quietMinutes(cur) || (cur.MinutesAsks > startAsks && alreadySettled))
 		// A CAS retry may follow a concurrent minutes write: never reuse a
 		// version that already exists.
 		nextVersion := max(version, cur.MinutesVersion+1)
@@ -390,7 +398,9 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		cur.MinutesRev = cur.Revision
 		cur.MinutesState = stateReady
 		clearMinutesFailures(cur)
-		cur.MinutesQuiet = 0
+		if cur.MinutesAsks == startAsks || !quietMinutes(cur) {
+			cur.MinutesQuiet = 0
+		}
 		if modelTitle != "" && cur.AITitleFrom != "summary" && cur.AITitleFrom != "minutes" {
 			cur.AITitle, cur.AITitleFrom = modelTitle, "minutes"
 		}

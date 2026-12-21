@@ -614,6 +614,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			Machine                      string                `json:"machine"`
 			SessionID                    string                `json:"session_id"`
 			Text                         string                `json:"text"`
+			ReplyWake                    json.RawMessage       `json:"reply_wake"`
 			Effort                       string                `json:"effort"`
 			Message                      json.RawMessage       `json:"message"`
 			InboxItem                    string                `json:"inbox_item"`
@@ -637,6 +638,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", fmt.Errorf("arguments: %w", err)
+		}
+		replyWake, err := agentwait.ParseReplyWake(a.ReplyWake)
+		if err != nil {
+			return "", err
 		}
 		if a.Effort, err = agentwait.ValidateEffortValue(a.Effort); err != nil {
 			return "", err
@@ -715,6 +720,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		var handoff *preparedHandoff
 		if a.Handoff != nil {
+			if replyWake.Mode() != agentwait.ReplyWakeImmediate {
+				return "", errors.New("reply_wake deferred or none is not supported with handoff")
+			}
 			if a.Task != nil || a.Resume || c.Status == proto.StatusOffline || stoppedAgent(c) || exitText(a.Text) {
 				return "", fmt.Errorf("a handoff needs an existing running Agent and a work message")
 			}
@@ -1102,8 +1110,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return receipt, err
 			}
 			out, observed := s.waitAgentReplyWithOutcome(ctx, receipt, inputID, wait, fixedWaitTarget(am.ID, c.SessionID))
-			if handoff == nil && self != "" && shouldTrackAgentSendWake(a.Text, len(atts), observed) {
-				s.trackAgentSendReplyWait(sendCtx, self, am.ID, c, sentAt, inputID)
+			if handoff == nil && self != "" && agentwait.ShouldTrackReplyWake(exitText(a.Text), len(atts), observed) {
+				s.trackAgentSendReplyWaitWithPolicy(sendCtx, self, am.ID, c, sentAt, replyWake, inputID)
 			} else if self != "" {
 				s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
 			}

@@ -30,6 +30,7 @@ type AskSource = askSource
 // zero exported-record counts.
 type liveAsk struct {
 	ID           string
+	RecordingID  string
 	Question     string
 	QuestionNorm string
 	State        AskState
@@ -63,34 +64,52 @@ type AskAttempt = askAttempt
 
 // askRequest is a parsed POST .../ask command.
 type askRequest struct {
-	ID       string
-	Question string
-	At       *float64
-	LiveNext *int
-	Spoken   bool
-	Captions bool
+	ID          string
+	RecordingID string
+	Question    string
+	At          *float64
+	LiveNext    *int
+	Spoken      bool
+	Captions    bool
 }
 
 // AskRequest is the exported alias.
 type AskRequest = askRequest
+
+// askRunKey scopes an in-flight answer to its meeting. The same client/ask UUID
+// may be used independently by two recordings.
+type askRunKey struct {
+	recordingID string
+	askID       string
+}
+
+func makeAskRunKey(recordingID, askID string) askRunKey {
+	return askRunKey{recordingID: recordingID, askID: strings.ToLower(askID)}
+}
 
 // askBook holds the meeting's asks and the in-process in-flight channels,
 // porting meetingAsks and askStart's idempotency/capacity gates.
 type askBook struct {
 	mu      sync.Mutex
 	asks    []*liveAsk
-	running map[string]map[chan struct{}]struct{}
-	dedup   *questionDedup
-	window  time.Duration
-	now     func() time.Time
+	running map[askRunKey]map[chan struct{}]struct{}
+	// active counts in-flight answers per recording; runnerKey lets finish
+	// release the right count without trusting the question id alone.
+	active    map[string]int
+	runnerKey map[chan struct{}]askRunKey
+	dedup     *questionDedup
+	window    time.Duration
+	now       func() time.Time
 }
 
 func newAskBook() *askBook {
 	return &askBook{
-		running: map[string]map[chan struct{}]struct{}{},
-		dedup:   newQuestionDedup(AskDedupWindow),
-		window:  AskDedupWindow,
-		now:     time.Now,
+		running:   map[askRunKey]map[chan struct{}]struct{}{},
+		active:    map[string]int{},
+		runnerKey: map[chan struct{}]askRunKey{},
+		dedup:     newQuestionDedup(AskDedupWindow),
+		window:    AskDedupWindow,
+		now:       time.Now,
 	}
 }
 
@@ -130,6 +149,7 @@ func ParseAsk(req askRequest) (*liveAsk, error) {
 	}
 	return &liveAsk{
 		ID:           id,
+		RecordingID:  strings.TrimSpace(req.RecordingID),
 		Question:     q,
 		QuestionNorm: normalizeQuestion(q),
 		State:        AskPending,
@@ -154,7 +174,7 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 
 	var retryOf *liveAsk
 	for _, a := range b.asks {
-		if !strings.EqualFold(a.ID, in.ID) {
+		if a.RecordingID != in.RecordingID || !strings.EqualFold(a.ID, in.ID) {
 			continue
 		}
 		if !sameAskShape(a, in) {
@@ -170,7 +190,7 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 			retryOf = a
 			break
 		}
-		if runners := b.running[a.ID]; len(runners) > 0 {
+		if runners := b.running[makeAskRunKey(a.RecordingID, a.ID)]; len(runners) > 0 {
 			for ch := range runners {
 				return a, ch, false, nil
 			}
@@ -178,17 +198,25 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 		return a, nil, false, nil
 	}
 
-	if len(b.asks) >= maxAsks && retryOf == nil {
+	// Both limits are per meeting, not service-wide. The busy check counts
+	// every in-flight answer for this recording, including questions with a
+	// different id from the new one.
+	recordingID := in.RecordingID
+	if retryOf != nil {
+		recordingID = retryOf.RecordingID
+	}
+	if b.askCountLocked(recordingID) >= maxAsks && retryOf == nil {
 		return nil, nil, false, ErrAsksFull
 	}
-	if len(b.running[in.ID]) >= maxAsksAnswering {
+	if b.runningForRecordingLocked(recordingID) >= maxAsksAnswering {
 		return nil, nil, false, ErrAskBusy
 	}
-	if retryOf == nil && b.dedup.blocked(in.QuestionNorm, now) {
+	dedupKey := askDedupKey(recordingID, in.QuestionNorm)
+	if retryOf == nil && b.dedup.blocked(dedupKey, now) {
 		// An identical question inside the cooldown: reuse the latest ask
 		// instead of starting a duplicate model answer.
-		if id := b.dedup.latestID(in.QuestionNorm); id != "" {
-			if latest := b.findLocked(id); latest != nil {
+		if id := b.dedup.latestID(dedupKey); id != "" {
+			if latest := b.findLocked(id, recordingID); latest != nil {
 				return latest, nil, false, nil
 			}
 		}
@@ -201,12 +229,48 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 		b.asks = append(b.asks, in)
 	}
 	ch := make(chan struct{})
-	if b.running[in.ID] == nil {
-		b.running[in.ID] = map[chan struct{}]struct{}{}
+	key := makeAskRunKey(in.RecordingID, in.ID)
+	if b.running[key] == nil {
+		b.running[key] = map[chan struct{}]struct{}{}
 	}
-	b.running[in.ID][ch] = struct{}{}
-	b.dedup.note(in.QuestionNorm, in.ID, now)
+	b.running[key][ch] = struct{}{}
+	b.active[in.RecordingID]++
+	b.runnerKey[ch] = key
+	b.dedup.note(dedupKey, in.ID, now)
 	return in, ch, created, nil
+}
+
+// askDedupKey keeps identical-question cooldowns independent per recording.
+func askDedupKey(recordingID, questionNorm string) string {
+	return recordingID + "\x00" + questionNorm
+}
+
+// askCountLocked counts one recording's stored asks; caller holds b.mu.
+func (b *askBook) askCountLocked(recordingID string) int {
+	n := 0
+	for _, a := range b.asks {
+		if a.RecordingID == recordingID {
+			n++
+		}
+	}
+	return n
+}
+
+// runningForRecordingLocked counts this recording's in-flight answers. The
+// active counter is authoritative for runners started here; scanning the
+// per-ask map also covers book entries seeded by hosts/tests. Caller holds b.mu.
+func (b *askBook) runningForRecordingLocked(recordingID string) int {
+	n := b.active[recordingID]
+	fromRunners := 0
+	for key, runners := range b.running {
+		if key.recordingID == recordingID {
+			fromRunners += len(runners)
+		}
+	}
+	if fromRunners > n {
+		return fromRunners
+	}
+	return n
 }
 
 // sameAskShape compares the idempotency fields the Core asks compare.
@@ -223,25 +287,45 @@ func sameAskShape(a, b *liveAsk) bool {
 	return a.Spoken == b.Spoken && a.Captions == b.Captions
 }
 
-// finish removes the runner channel only when it is the current one and closes
-// the done channel.
+// finish removes the runner channel. The channel itself records its exact
+// (recording, ask) key, so an ask UUID reused in another meeting can never
+// release the other meeting's capacity. The id argument is checked when
+// non-empty for callers that still have it.
 func (b *askBook) finish(id string, done chan struct{}) {
+	b.finishFor("", id, done)
+}
+
+// finishFor is the recording-scoped form of finish.
+func (b *askBook) finishFor(recordingID, id string, done chan struct{}) {
 	b.mu.Lock()
-	if runners := b.running[id]; runners != nil {
+	key, tracked := b.runnerKey[done]
+	if !tracked || (recordingID != "" && key.recordingID != recordingID) || (id != "" && !strings.EqualFold(key.askID, id)) {
+		b.mu.Unlock()
+		return
+	}
+	if runners := b.running[key]; runners != nil {
 		if _, ok := runners[done]; ok {
 			delete(runners, done)
+			if b.active[key.recordingID] > 0 {
+				b.active[key.recordingID]--
+			}
 			if len(runners) == 0 {
-				delete(b.running, id)
+				delete(b.running, key)
 			}
 		}
 	}
+	delete(b.runnerKey, done)
 	b.mu.Unlock()
 	close(done)
 }
 
-// findLocked returns an ask by id; caller holds b.mu.
-func (b *askBook) findLocked(id string) *liveAsk {
+// findLocked returns an ask by id, optionally scoped to a recording; caller
+// holds b.mu.
+func (b *askBook) findLocked(id string, recordingID ...string) *liveAsk {
 	for _, a := range b.asks {
+		if len(recordingID) > 0 && a.RecordingID != recordingID[0] {
+			continue
+		}
 		if strings.EqualFold(a.ID, id) {
 			return a
 		}
@@ -249,11 +333,40 @@ func (b *askBook) findLocked(id string) *liveAsk {
 	return nil
 }
 
-// get returns an ask by id.
+// get returns an ask by id only when that UUID is unique across recordings.
+// Callers that know the recording must use getFor; an ambiguous bare id fails
+// closed instead of returning another meeting's ask.
 func (b *askBook) get(id string) *liveAsk {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.findLocked(id)
+	recordingID, ok := b.uniqueRecordingLocked(id)
+	if !ok {
+		return nil
+	}
+	return b.findLocked(id, recordingID)
+}
+
+// getFor returns an ask scoped to one recording.
+func (b *askBook) getFor(recordingID, id string) *liveAsk {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.findLocked(id, recordingID)
+}
+
+func (b *askBook) uniqueRecordingLocked(id string) (string, bool) {
+	recordingID := ""
+	found := false
+	for _, a := range b.asks {
+		if !strings.EqualFold(a.ID, id) {
+			continue
+		}
+		if found && a.RecordingID != recordingID {
+			return "", false
+		}
+		recordingID = a.RecordingID
+		found = true
+	}
+	return recordingID, found
 }
 
 // list returns a copy of the asks in log order.
@@ -265,13 +378,28 @@ func (b *askBook) list() []*liveAsk {
 	return out
 }
 
-// settle marks an ask answered. It returns false when the ask is no longer
-// pending (the write-back guard in the Core uses index + state + AskedAt).
+// answer settles an ask by bare id only when it is unique across recordings.
+// New callers must use answerFor so a repeated UUID in another meeting cannot
+// settle the wrong question.
 func (b *askBook) answer(id, answer string, sources []askSource, at time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	recordingID, ok := b.uniqueRecordingLocked(id)
+	return ok && b.answerForLocked(recordingID, id, answer, sources, at)
+}
+
+// answerFor marks one recording's ask answered. It returns false when the ask
+// is missing or no longer pending (the write-back guard in the Core uses
+// index + state + AskedAt).
+func (b *askBook) answerFor(recordingID, id, answer string, sources []askSource, at time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.answerForLocked(recordingID, id, answer, sources, at)
+}
+
+func (b *askBook) answerForLocked(recordingID, id, answer string, sources []askSource, at time.Time) bool {
 	for _, a := range b.asks {
-		if !strings.EqualFold(a.ID, id) || a.State != AskPending {
+		if a.RecordingID != recordingID || !strings.EqualFold(a.ID, id) || a.State != AskPending {
 			continue
 		}
 		a.State = AskAnswered
@@ -286,12 +414,24 @@ func (b *askBook) answer(id, answer string, sources []askSource, at time.Time) b
 	return false
 }
 
-// fail marks an ask failed with the stable reason.
+// fail marks an ask failed by bare id only when it is unique across recordings.
 func (b *askBook) fail(id, reason string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	recordingID, ok := b.uniqueRecordingLocked(id)
+	return ok && b.failForLocked(recordingID, id, reason)
+}
+
+// failFor marks one recording's ask failed with the stable reason.
+func (b *askBook) failFor(recordingID, id, reason string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failForLocked(recordingID, id, reason)
+}
+
+func (b *askBook) failForLocked(recordingID, id, reason string) bool {
 	for _, a := range b.asks {
-		if !strings.EqualFold(a.ID, id) || a.State != AskPending {
+		if a.RecordingID != recordingID || !strings.EqualFold(a.ID, id) || a.State != AskPending {
 			continue
 		}
 		a.State = AskFailed
@@ -301,11 +441,23 @@ func (b *askBook) fail(id, reason string) bool {
 	return false
 }
 
-// runningCount reports the number of in-flight runners for id (test/guard).
-func (b *askBook) runningCount(id string) int {
+// runningCount reports the number of in-flight runners for a recording (test/
+// guard). The fallback keeps the old ask-id-keyed test book readable.
+func (b *askBook) runningCount(recordingID string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.running[id])
+	n := b.runningForRecordingLocked(recordingID)
+	if n > 0 {
+		return n
+	}
+	// Compatibility for callers that historically passed an ask id. Production
+	// capacity checks use runningForRecordingLocked with the recording id.
+	for key, runners := range b.running {
+		if strings.EqualFold(key.askID, recordingID) {
+			n += len(runners)
+		}
+	}
+	return n
 }
 
 // questionDedup is a small fingerprint+cooldown table.

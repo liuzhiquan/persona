@@ -116,6 +116,7 @@ type Book struct {
 	// intents are archives / restores asked for before the records are read (they win over what was read).
 	intents map[string]agentNativeArchive
 	running map[string]chan struct{} // session key → closed when its worker ends
+	kicked  map[string]bool          // session key → a wakeup coalesced while a worker was already running
 	wishes  uint64
 }
 
@@ -227,6 +228,10 @@ func (c *Component) nativeArchiveKick(key string) {
 		b.running = map[string]chan struct{}{}
 	}
 	if b.running[key] != nil {
+		if b.kicked == nil {
+			b.kicked = map[string]bool{}
+		}
+		b.kicked[key] = true
 		b.mu.Unlock()
 		return
 	}
@@ -265,12 +270,14 @@ func (c *Component) nativeArchiveRun(key string, done chan struct{}) {
 			if !ok {
 				rec = b.records[key]
 			}
+			kicked := b.kicked[key]
+			delete(b.kicked, key)
 			if !rec.sameWishIdentity(ran) && (rec.guardDirty || (rec.State == Pending && rec.At.IsZero())) {
 				b.mu.Unlock()
 				rerun = true
 				break
 			}
-			if rec.Refusal != nil && rec.Refusal != ran.Refusal && rec.Refusal != checkedRefusal {
+			if rec.Refusal != nil && (rec.Refusal != ran.Refusal && rec.Refusal != checkedRefusal || kicked) {
 				b.mu.Unlock()
 				if c.nativeArchiveRefusalCleared(rec) {
 					rerun = true
@@ -280,6 +287,7 @@ func (c *Component) nativeArchiveRun(key string, done chan struct{}) {
 				continue
 			}
 			delete(b.running, key)
+			delete(b.kicked, key)
 			b.mu.Unlock()
 			close(done)
 			return

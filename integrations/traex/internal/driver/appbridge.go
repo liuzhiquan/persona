@@ -2,8 +2,10 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/integrations/codex-sdk-go/appserver"
@@ -163,9 +165,25 @@ func (d *Driver) handleAppEvent(method string, p *appserver.EventParams) {
 			return
 		}
 		_ = d.rt.PushSessionDelta(sid, p.Delta)
+	case appserver.NotifyItemStarted:
+		if p.Item == nil || p.Item.ID == "" || !isFileChangeItemType(p.Item.Type) {
+			return
+		}
+		var paths []string
+		for _, ch := range p.Item.Changes {
+			if path := strings.TrimSpace(ch.Path); path != "" {
+				paths = append(paths, path)
+			}
+		}
+		if len(paths) > 0 {
+			d.recordPendingFileChanges(p.ThreadID, p.Item.ID, paths)
+		}
 	case appserver.NotifyItemCompleted:
 		if p.Item == nil {
 			return
+		}
+		if p.Item.ID != "" {
+			d.clearPendingFileChanges(p.ThreadID, p.Item.ID)
 		}
 		if p.Item.Type != "" && p.Item.Type != "agentMessage" {
 			return
@@ -187,6 +205,9 @@ func (d *Driver) handleAppEvent(method string, p *appserver.EventParams) {
 		}
 		d.emitLiveItem(sid, item)
 	case appserver.NotifyTurnCompleted:
+		if p.ThreadID != "" {
+			d.clearThreadPendingFileChanges(p.ThreadID)
+		}
 		turnID := eventTurnID(p)
 		// Resolve the interrupt settlement before emitting the boundary.
 		d.turns.complete(turnID)
@@ -206,6 +227,69 @@ func (d *Driver) handleAppEvent(method string, p *appserver.EventParams) {
 			})
 		}
 	}
+}
+
+func isFileChangeItemType(typ string) bool {
+	switch typ {
+	case "fileChange", "FileChange", "file_change":
+		return true
+	}
+	return false
+}
+
+func (d *Driver) recordPendingFileChanges(threadID, itemID string, paths []string) {
+	if itemID == "" || len(paths) == 0 {
+		return
+	}
+	cp := append([]string(nil), paths...)
+	d.mu.Lock()
+	if d.pendingFiles == nil {
+		d.pendingFiles = map[pendingFileKey][]string{}
+	}
+	d.pendingFiles[pendingFileKey{threadID: threadID, itemID: itemID}] = cp
+	d.mu.Unlock()
+}
+
+func (d *Driver) pendingFileChanges(threadID, itemID string) []string {
+	if itemID == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if paths, ok := d.pendingFiles[pendingFileKey{threadID: threadID, itemID: itemID}]; ok {
+		return append([]string(nil), paths...)
+	}
+	if threadID != "" {
+		if paths, ok := d.pendingFiles[pendingFileKey{itemID: itemID}]; ok {
+			return append([]string(nil), paths...)
+		}
+	}
+	return nil
+}
+
+func (d *Driver) clearPendingFileChanges(threadID, itemID string) {
+	if itemID == "" {
+		return
+	}
+	d.mu.Lock()
+	delete(d.pendingFiles, pendingFileKey{threadID: threadID, itemID: itemID})
+	if threadID != "" {
+		delete(d.pendingFiles, pendingFileKey{itemID: itemID})
+	}
+	d.mu.Unlock()
+}
+
+func (d *Driver) clearThreadPendingFileChanges(threadID string) {
+	if threadID == "" {
+		return
+	}
+	d.mu.Lock()
+	for k := range d.pendingFiles {
+		if k.threadID == threadID {
+			delete(d.pendingFiles, k)
+		}
+	}
+	d.mu.Unlock()
 }
 
 func eventTurnID(p *appserver.EventParams) string {
@@ -319,18 +403,91 @@ func (d *Driver) emitLiveItem(sid string, item runtimesdk.SessionItem) {
 
 // handleApproval is the strict fail-closed approval bridge. With no Approver
 // configured it returns an error, which the app-server client sends as a JSON-RPC
-// error; it never auto-allows. With an Approver it maps the decision to the
-// explicit app-server decision object. A rejected/timeout decision returns an
-// explicit decline result.
+// error; it never auto-allows. With an Approver it dispatches by app-server
+// request method so permissions, user-input, elicitation, and legacy requests
+// receive their required wire shapes.
 func (d *Driver) handleApproval(ctx context.Context, req *appserver.ServerRequest, p *appserver.ApprovalRequest) (any, error) {
 	d.approverMu.RLock()
 	approver := d.approver
+	useNode := d.useNodeApproval
 	d.approverMu.RUnlock()
 	if approver == nil {
 		return nil, errors.New("traex: no approval handler configured; failing closed")
 	}
+	if p == nil {
+		p = &appserver.ApprovalRequest{}
+	}
+	method := ""
+	if req != nil {
+		method = req.Method
+	}
 	sid := p.ThreadID
-	decision, reason, err := approver(ctx, sid, p)
+	approve := func() (ApprovalDecision, string, error) {
+		if useNode {
+			return d.nodeApproverForMethod(ctx, sid, method, p)
+		}
+		return approver(ctx, sid, p)
+	}
+
+	switch method {
+	case appserver.RequestUserInput:
+		if useNode {
+			return d.nodeUserInput(ctx, sid, p), nil
+		}
+		_, _, _ = approver(ctx, sid, p)
+		return appserver.NewUserInputAnswer(nil), nil
+
+	case appserver.RequestPermissions:
+		decision, _, err := approve()
+		if err != nil {
+			return denyPermissionsReply(), nil
+		}
+		switch decision {
+		case DecisionAccept:
+			return permissionsReply{Permissions: grantedPermissions(p.Permissions), Scope: "turn"}, nil
+		case DecisionAcceptSession:
+			return permissionsReply{Permissions: grantedPermissions(p.Permissions), Scope: "session"}, nil
+		default:
+			return denyPermissionsReply(), nil
+		}
+
+	case requestElicitationMethod:
+		if p.Meta.Kind != "mcp_tool_call" {
+			return elicitationReply{Action: "decline"}, nil
+		}
+		decision, _, err := approve()
+		if err != nil {
+			return elicitationReply{Action: "decline"}, nil
+		}
+		switch decision {
+		case DecisionAccept, DecisionAcceptSession:
+			return elicitationReply{Action: "accept", Content: json.RawMessage(`{}`)}, nil
+		case DecisionCancel:
+			return elicitationReply{Action: "cancel"}, nil
+		default:
+			return elicitationReply{Action: "decline"}, nil
+		}
+
+	case appserver.RequestExecCommandApproval, appserver.RequestApplyPatchApproval:
+		decision, reason, err := approve()
+		if err != nil {
+			return legacyDecline("approval unavailable: " + err.Error()), nil
+		}
+		switch decision {
+		case DecisionAccept:
+			return appserver.LegacyApproved(), nil
+		case DecisionAcceptSession:
+			return appserver.ApprovalDecision{Decision: map[string]any{"decision": appserver.DecisionApprovedForSession}}, nil
+		case DecisionCancel:
+			return appserver.LegacyAbort(), nil
+		case DecisionDecline:
+			return legacyDecline(reason), nil
+		default:
+			return legacyDecline(fmt.Sprintf("unknown decision %d", decision)), nil
+		}
+	}
+
+	decision, reason, err := approve()
 	if err != nil {
 		// Transport/timeout failure: explicit decline, never allow.
 		return appserver.Decline("approval unavailable: " + err.Error()), nil

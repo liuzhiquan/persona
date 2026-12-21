@@ -2070,7 +2070,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
   /** The thinking options of an agent's model ([] when Paseo has not said). */
   function thinkingOptions(agent) {
     const list = modelsOf(agent.provider)
-    const m = list.find((x) => x?.id === agent.model) ?? list.find((x) => x?.isDefault)
+    const m = (agent.model ? list.find((x) => x?.id === agent.model || (x?.aliases ?? []).includes(agent.model)) : undefined) ?? list.find((x) => x?.isDefault)
     return (m?.thinkingOptions ?? []).map((t) => t?.id).filter(Boolean)
   }
 
@@ -2092,24 +2092,21 @@ export function createPaseoBridge(deps = {}, options = {}) {
       if (known.length && !known.some((m) => m.id === model || (m.aliases ?? []).includes(model))) {
         throw new RpcError(`Paseo's ${agent.provider} has no model ${model}. Nothing was changed.`, 'bad_request')
       }
-      const res = await paseo.request('set_agent_model_request', { agentId: agent.id, modelId: model })
-      if (res?.accepted === false) throw new RpcError(`Paseo did not switch the model: ${res.error ?? 'no reason given'}`, 'rejected')
     }
     const mode = params.permission_mode
+    let modeAction
     if (mode) {
       const root = agentRoot(agent, roots)
       const modeId = paseoMode(root, mode) ?? (root === 'codex' && mode === 'default' ? ownMode(agent) : undefined)
       const autoAccept = autoAcceptOf(agent) !== undefined || AUTO_ACCEPT_ROOTS.has(root)
       if (!modeId && autoAccept && (mode === 'bypassPermissions' || mode === 'default')) {
-        const res = await paseo.request('set_agent_feature_request', { agentId: agent.id, featureId: AUTO_ACCEPT, value: mode === 'bypassPermissions' })
-        if (res?.accepted === false) throw new RpcError(`Paseo 没有换模式：${res.error ?? '原因不明'}`, 'rejected')
+        modeAction = { type: 'feature', value: mode === 'bypassPermissions' }
       } else {
         if (!modeId) throw new RpcError('这个 Agent 没有这个权限模式', 'unsupported')
         if ((agent.availableModes ?? []).length && !agent.availableModes.some((m) => m?.id === modeId)) {
           throw new RpcError(`Paseo 里这个 Agent 没有「${mode}」模式`, 'bad_request')
         }
-        const res = await paseo.request('set_agent_mode_request', { agentId: agent.id, modeId })
-        if (res?.accepted === false) throw new RpcError(`Paseo 没有换模式：${res.error ?? '原因不明'}`, 'rejected')
+        modeAction = { type: 'mode', modeId }
       }
     }
     const effort = params.effort
@@ -2118,6 +2115,19 @@ export function createPaseoBridge(deps = {}, options = {}) {
       if (!EFFORTS.includes(effort) || (opts.length && !opts.includes(effort))) {
         throw new RpcError(`${model || agent.model || '这个模型'} 没有「${effort}」这一档思考强度`, 'bad_request')
       }
+    }
+    if (model) {
+      const res = await paseo.request('set_agent_model_request', { agentId: agent.id, modelId: model })
+      if (res?.accepted === false) throw new RpcError(`Paseo did not switch the model: ${res.error ?? 'no reason given'}`, 'rejected')
+    }
+    if (modeAction?.type === 'feature') {
+      const res = await paseo.request('set_agent_feature_request', { agentId: agent.id, featureId: AUTO_ACCEPT, value: modeAction.value })
+      if (res?.accepted === false) throw new RpcError(`Paseo 没有换模式：${res.error ?? '原因不明'}`, 'rejected')
+    } else if (modeAction?.type === 'mode') {
+      const res = await paseo.request('set_agent_mode_request', { agentId: agent.id, modeId: modeAction.modeId })
+      if (res?.accepted === false) throw new RpcError(`Paseo 没有换模式：${res.error ?? '原因不明'}`, 'rejected')
+    }
+    if (effort) {
       const res = await paseo.request('set_agent_thinking_request', { agentId: agent.id, thinkingOptionId: effort })
       if (res?.accepted === false) throw new RpcError(`Paseo 没有换思考强度：${res.error ?? '原因不明'}`, 'rejected')
     }

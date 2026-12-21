@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"strconv"
 	"strings"
 )
 
@@ -107,6 +108,46 @@ func isNonEmptyJSONError(raw json.RawMessage) bool {
 		!bytes.Equal(t, []byte("{}"))
 }
 
+func parseHTTPCode(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var n int
+	if json.Unmarshal(raw, &n) == nil && n >= 400 && n <= 599 {
+		return n
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && n >= 400 && n <= 599 {
+			return n
+		}
+	}
+	return 0
+}
+
+func errorBodyStatus(obj map[string]json.RawMessage, fallback int) int {
+	if errRaw, ok := obj["error"]; ok {
+		var nested struct {
+			Code   json.RawMessage `json:"code"`
+			Status json.RawMessage `json:"status"`
+		}
+		if json.Unmarshal(errRaw, &nested) == nil {
+			if code := parseHTTPCode(nested.Code); code != 0 {
+				return code
+			}
+			if code := parseHTTPCode(nested.Status); code != 0 {
+				return code
+			}
+		}
+	}
+	for _, field := range []string{"code", "status"} {
+		if code := parseHTTPCode(obj[field]); code != 0 {
+			return code
+		}
+	}
+	return fallback
+}
+
 func parseSTTResponse(raw []byte, statusCode int, chunkStart, chunkDur float64) (sttResult, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -120,26 +161,28 @@ func parseSTTResponse(raw []byte, statusCode int, chunkStart, chunkDur float64) 
 		return sttResult{}, &failure{service: serviceASR, kind: failFailed, status: statusCode, msg: "unexpected null transcription response"}
 	}
 	if errRaw, hasErr := obj["error"]; hasErr && isNonEmptyJSONError(errRaw) {
+		effStatus := errorBodyStatus(obj, statusCode)
 		msg := readErrorMessage(bytes.NewReader(trimmed))
 		if msg == "" {
 			msg = cut(string(bytes.TrimSpace(errRaw)), 200)
 		}
 		return sttResult{}, &failure{
 			service: serviceASR,
-			kind:    classifyHTTP(statusCode, msg),
-			status:  statusCode,
+			kind:    classifyHTTP(effStatus, msg),
+			status:  effStatus,
 			msg:     msg,
 		}
 	}
 	if _, hasText := obj["text"]; !hasText {
+		effStatus := errorBodyStatus(obj, statusCode)
 		msg := readErrorMessage(bytes.NewReader(trimmed))
 		if msg == "" {
 			msg = "unexpected JSON response without transcription text"
 		}
 		return sttResult{}, &failure{
 			service: serviceASR,
-			kind:    classifyHTTP(statusCode, msg),
-			status:  statusCode,
+			kind:    classifyHTTP(effStatus, msg),
+			status:  effStatus,
 			msg:     msg,
 		}
 	}

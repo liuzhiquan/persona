@@ -497,5 +497,29 @@ test('normalizeModels splits colon- and slash-qualified IDs without duplicating 
   assert.equal(res.windows.get('ollama\0llama3:8b'), 8192)
 })
 
+test('normalizeModels prefers qualified item id over splitting bare colon/slash modelID', () => {
+  const res = normalizeModels([
+    { id: 'ollama/llama3:8b', modelID: 'llama3:8b', name: 'Llama 3 8B', limit: { context: 8192 } },
+    { id: 'openrouter/anthropic/claude-x', modelID: 'anthropic/claude-x', name: 'Claude X', limit: { context: 200000 } },
+    { id: 'ollama:qwen2.5:14b', modelID: 'qwen2.5:14b', name: 'Qwen 2.5 14B', limit: { context: 32768 } },
+    { id: 'llama3.2:3b', modelID: 'ollama/llama3.2:3b', name: 'Llama 3.2 3B', limit: { context: 8192 } },
+  ], 'ollama/llama3:8b')
+
+  assert.deepEqual(res.models.map((m) => m.id), [
+    'ollama/llama3:8b',
+    'openrouter/anthropic/claude-x',
+    'ollama/qwen2.5:14b',
+    'ollama/llama3.2:3b',
+  ])
+  assert.equal(res.models[0].default, true)
+  assert.equal(res.defaultModel, 'ollama/llama3:8b')
+  assert.equal(res.windows.get('ollama\0llama3:8b'), 8192)
+  assert.equal(res.windows.get('llama3:8b'), 8192)
+  assert.equal(res.windows.get('openrouter\0anthropic/claude-x'), 200000)
+  assert.equal(res.windows.get('anthropic/claude-x'), 200000)
+  assert.equal(res.windows.get('ollama\0qwen2.5:14b'), 32768)
+  assert.equal(res.windows.get('ollama\0llama3.2:3b'), 8192)
+})
+
 
 
