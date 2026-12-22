@@ -140,9 +140,9 @@ export default function SidebarDirectionContents({ node, mode, agentSessions, sh
   const row = { keyPrefix: `d:${node.id}:`, reg, hover, go };
   return <>
     {todos.map((td) => mode === "conversation" && td.sessions.length === 1 && td.todoId ? (
-      <ConversationAgentRow key={td.key} session={td.sessions[0]} todo={{ id: td.todoId, title: td.name }} needsYou={td.taskState === "needs_you"} {...row} />
+      <ConversationAgentRow key={td.key} session={td.sessions[0]} todo={{ id: td.todoId, title: td.name }} needsYou={td.taskState === "needs_you"} standaloneTodo {...row} />
     ) : (
-      <TreeTodoRows key={td.key} td={td} alignDirectionEnd={mode === "pinned"} activeKey="" onNavigate={onNavigate} {...row} />
+      <TreeTodoRows key={td.key} td={td} alignDirectionEnd={mode === "pinned"} standaloneTodo activeKey="" onNavigate={onNavigate} {...row} />
     ))}
     {direct.map(({ key, session }) => <ConversationAgentRow key={key} session={session} {...row} />)}
     {showDetailLink && <SidebarDirectionFiled directionId={node.id} hasTasks={todos.length > 0} showDirectionDetails={showDirectionDetails} sessions={visibleSessions} agentSessions={agentSessions} reg={reg} hover={hover} go={go} />}

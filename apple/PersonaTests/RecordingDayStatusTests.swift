@@ -156,6 +156,18 @@ private nonisolated final class Touched: @unchecked Sendable {
 
     /// Nothing records before the user agreed (docs/assistant/day-recap.md「Retention and privacy」): turning the switch
     /// on asks first, and the start goes only once they agree.
+    @Test func disablingWhileConsentIsOpenAllowsOnlyStop() {
+        var allowed = true
+        var sent: [String] = []
+        let control = RecordingDaySwitch(allowsRecording: { allowed }, send: { sent.append($0) },
+                                         agreed: { false }, agree: { Issue.record("unexpected consent") })
+        control.set(true)
+        allowed = false
+        control.consentAnswered(agreed: true)
+        control.set(false)
+        #expect(sent == [RecordingDayContract.Command.stop])
+    }
+
     @Test func aStartBeforeTheConsentAsksFirstAndGoesOnAgree() {
         let probe = SwitchProbe(consented: false)
         let control = probe.make()

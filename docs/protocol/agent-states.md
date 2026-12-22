@@ -545,7 +545,7 @@ working, and an error counts with the others, as the iPhone draws its spaces. Ch
 
 The manager tells each computer's spaces in order with its list (`fleet.sessions`' `spaces`, each with a key), and
 the hub orders the spaces of all the computers a page covers by those keys, compared byte by byte
-(`server/internal/hub/sessions_space_order.go`): it merges the managers' order and decides nothing of it.
+(`server/internal/hub/sessions_list.go`): it merges the managers' order and decides nothing of it.
 
 The iPhone and iPad draw By Project's spaces in it (#19276, `docs/apple/ios.md` "Information architecture"); with an older hub
 they keep the rule above, worked out on the rows they hold.

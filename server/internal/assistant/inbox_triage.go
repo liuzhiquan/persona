@@ -343,6 +343,31 @@ func (b *inboxBook) ruleTier(it *InboxItem) string {
 		it.Kind, it.Lark != nil && it.Lark.AtMe, docNotice, momentNotice, it.Mail != nil && it.Mail.Direct)
 }
 
+// A routing decision names a recipient. The source rules still decide the
+// provisional tier while that recipient checks whether the owner needs to act.
+func (b *inboxBook) screenExternalInbox(it *InboxItem, now time.Time) {
+	tier := b.ruleTier(it)
+	switch {
+	case it.Urgent || it.ownerOK():
+		tier = TierAction
+	case tier == "" || tier == TierNoise:
+		tier = TierFYI
+	}
+	it.Tier = tier
+	if tier == TierAction {
+		b.explainExternalAction(it)
+	}
+	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking, Since: &now}
+}
+
+func (b *inboxBook) explainExternalAction(it *InboxItem) {
+	if strings.TrimSpace(it.Reason) == "" {
+		it.Reason = clip(oneLine(firstNonEmpty(strings.TrimSpace(it.Summary), strings.TrimSpace(it.Preview),
+			strings.TrimSpace(it.Title), inboxcontext.TierWord(b.userLang(), TierAction))), 160)
+	}
+	b.sanitizeExternalCommandTitle(it, it.Reason)
+}
+
 // triagePromptItem separates the newest message from the older conversation
 // context the triage model sees. The larkcli DM path keeps its established
 // bare-preview boundary (#9124, pinned by goldens); other connector chat items

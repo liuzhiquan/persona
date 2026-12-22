@@ -41,19 +41,38 @@ struct HealthPlacePage: View {
                 resend: { if let m = failed { hand(SpaceStartAsk(text: m.text, images: m.images, space: Session.healthSpace, resending: m)) } },
                 delete: { deleteFailedStart(failed, in: model) }))
         } else {
-            // The health module went off while its page was open (Settings, or another device's change).
-            EmptyStateView(symbol: Theme.Icon.health, title: String(localized: "Health"),
-                           message: String(localized: "Health is switched off."))
+            HealthConversationHistory()
         }
     }
 
     /// Hands the first message to the Assistant page and goes there, leaving More at its cards: the conversation comes
     /// up where every new one does.
     private func hand(_ ask: SpaceStartAsk) {
-        guard let shell else { return }
+        guard model.loadsHealth, let shell else { return }
         shell.leaveMoreToRoot()
         shell.select(0, animated: false)
         shell.startInSpace(ask)
+    }
+}
+
+/// No fetch, composer or editing actions. Use only the current group's visible, non-archived sessions.
+struct HealthConversationHistory: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(model.healthConversations) { session in
+                    ConversationHistoryRow(session: session) { model.openAssistantConversation($0) }
+                        .themedRow()
+                        .accessibilityIdentifier("health-conversation")
+                }
+            } header: {
+                Text("Health is switched off.")
+            }
+        }
+        .themedPage()
+        .navigationTitle("Health")
     }
 }
 

@@ -132,11 +132,11 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	if r.Replay {
 		for _, src := range r.Sources {
 			for _, thing := range src.Things {
-				for _, it := range b.items {
+				b.each(func(it *InboxItem) {
 					if it.open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.holdsLast(thing.Last) {
 						batch.only[it.ID] = true
 					}
-				}
+				})
 			}
 		}
 	}
@@ -487,14 +487,18 @@ func (h inboxRunHost) Logf(f string, a ...any) { h.s.logf(f, a...) }
 func (h inboxRunHost) ApplyRound(ctx context.Context, r assistantwire.InboxRound) error {
 	return h.s.InboxCollected(ctx, r)
 }
-func (h inboxRunHost) Exists(source, thread, last string) bool {
-	h.s.inbox.mu.Lock()
-	defer h.s.inbox.mu.Unlock()
-	return h.s.inbox.items[connectorInboxItemID(source, thread, last)] != nil
-}
-func (h inboxRunHost) Done(ctx context.Context, id string) error {
-	_, err := h.s.setInboxDone(ctx, id, true, false)
-	return err
+func (h inboxRunHost) Existing(ctx context.Context, ids []string) (map[string]bool, error) {
+	if err := h.s.inboxReady(ctx); err != nil {
+		return nil, err
+	}
+	b := &h.s.inbox
+	found := make(map[string]bool, len(ids))
+	b.mu.Lock()
+	for _, id := range ids {
+		found[id] = b.has(id)
+	}
+	b.mu.Unlock()
+	return inboxrun.IncludeHistory(ctx, h.s.inboxDB(), found)
 }
 
 func (s *Service) inboxRunSettings() []ownSetting {

@@ -32,7 +32,7 @@ func TestSessionRowEndClearsLiveText(t *testing.T) {
 					clients[name] = c
 				}
 				if mode == "list" {
-					h.listCache.machines = map[string]bool{}
+					h.listCache.Enable()
 				}
 				rows := []proto.Session{{SessionID: "chat", Status: "working"}, {SessionID: "other", Status: "working"}}
 				h.broadcastSessions(m, rows)

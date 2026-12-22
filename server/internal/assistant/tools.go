@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundscan"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
@@ -2679,7 +2680,7 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		} else if ix.Kind == proto.IxScreen {
 			what = "终端对话框等你处理"
 			if safeScreenDialog(ix) {
-				what = "终端对话框：" + terminalQuestionText(ix) // i18n-ignore: agents_list output for the model
+				what = "终端对话框：" + ownercard.TerminalQuestionText(ix) // i18n-ignore: agents_list output for the model
 			}
 		}
 		source := [2]string{ix.MachineID, ix.SessionID}

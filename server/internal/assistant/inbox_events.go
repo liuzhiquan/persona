@@ -256,6 +256,7 @@ func (b *inboxBook) noteReceived(it *InboxItem, prev inboxSeen, messages []Inbox
 	}
 	// followMerged consumes this per-round fact before the next collection. Unlike a timestamp comparison with the
 	// survivor, it proves that this member itself advanced even when its source event is older than the survivor's.
+	it.invalidateExternalReview()
 	it.receivedInCollection = true
 	b.captureExternalInbox(it, sourceEvent)
 	fresh := prev.last == "" && len(it.Chain) == 0
@@ -397,7 +398,10 @@ func (it *InboxItem) status() string {
 	if it.Handling != nil {
 		handState = it.Handling.State
 	}
-	return inboxcontext.ItemStatus(it.open(), it.Tier, it.Suggestion != nil, sugKind, it.Handling != nil, handState, it.Urgent)
+	// Ordinary reply waits keep their section. A supervisor follow-up must
+	// leave an urgent request visible even without a processing conversation.
+	urgent := it.Urgent && (handState != HandlingWaiting || it.hasExternalReviewHistory())
+	return inboxcontext.ItemStatus(it.open(), it.Tier, it.Suggestion != nil, sugKind, it.Handling != nil, handState, urgent)
 }
 
 // handled protects active work and pending decisions when filing or applying rules.

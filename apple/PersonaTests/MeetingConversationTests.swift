@@ -246,7 +246,7 @@ import PersonaWire
             return #"{"id":"x","revision":\#(revision),"status":"stored","attendance":"participant"\#(room)}"#
         }
         let client = hub.client
-        let sync = RecordingSync(library: lib, api: { client })
+        let sync = RecordingSync(library: lib, api: { client }, recording: { .on })
         sync.onRoom = { id, room, mark in heard.rooms.append(Heard.Room(id: id, room: room, privateMark: mark)) }
         sync.onAttendanceStored = { heard.stored.append($0) }
 
@@ -579,7 +579,7 @@ import PersonaWire
             return #"{"id":"x","revision":\#(revision),"status":"stored","attendance":"off"}"#
         }
         let client = hub.client
-        let sync = RecordingSync(library: lib, api: { client })
+        let sync = RecordingSync(library: lib, api: { client }, recording: { .on })
         await sync.syncNow()
         let stopped = try #require(lib.entry(e.id))
         #expect(sync.roomMissing.contains(e.id))

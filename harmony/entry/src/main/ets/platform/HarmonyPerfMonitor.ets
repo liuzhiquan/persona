@@ -3,8 +3,12 @@ import { FrameCallback, UIContext, window } from '@kit.ArkUI';
 import { taskpool } from '@kit.ArkTS';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { hidebug, hiAppEvent } from '@kit.PerformanceAnalysisKit';
-import { FrameJankTracker, MemoryWatermarkTracker, StartupTtiTracker } from '../core/PerfTelemetry';
-import type { MemorySample, PerfDiagnosticsSnapshot } from '../core/PerfTelemetry';
+import {
+  FrameJankTracker, MemoryWatermarkTracker, StartupTtiTracker, evaluateColdStartBudget, formatPerfProfilingReport
+} from '../core/PerfTelemetry';
+import type {
+  ChatSwitchDriftReport, MemorySample, PerfDiagnosticsSnapshot, ScrollFrameBenchSummary
+} from '../core/PerfTelemetry';
 import { resolveMemoryPressureTier } from '../core/RuntimeMemoryBudget';
 import { NativeMemoryOptimizer, nativeMemoryOptimizer } from './NativeMemoryOptimizer';
 import type { MemoryTrimReport } from './NativeMemoryOptimizer';
@@ -18,6 +22,8 @@ export interface PerfMonitorBackend {
   readMemory: (atMs: number) => MemorySample;
   readPssKb?: () => Promise<number | undefined>;
   startFrames?: (listener: FrameListener) => Stop | undefined;
+  // A headless backend can supply the render boundary. The device always needs a WindowStage.
+  postResumeFrame?: (callback: FrameCallback) => void;
   watchEvents?: (listener: EventListener) => Stop | undefined;
 }
 
@@ -215,23 +221,27 @@ export class HarmonyPerfMonitor {
   }
 
   onModelReady(stage?: window.WindowStage): void {
-    if (!this.created || !this.contentLoaded || !stage) return;
+    if (!this.created || !this.contentLoaded) return;
+    if (!stage && (!this.resumed || !this.backend.postResumeFrame)) return;
     this.ready = true;
-    try { this.afterRender(stage.getMainWindowSync().getUIContext(), true); } catch (_) {}
+    try { this.afterRender(stage?.getMainWindowSync().getUIContext(), true); } catch (_) {}
   }
 
-  private afterRender(context: UIContext, ready: boolean): boolean {
+  private afterRender(context: UIContext | undefined, ready: boolean): boolean {
     if (this.resumed && !this.foreground) return false;
     const epoch = this.epoch;
     const generation = this.contentGeneration;
     try {
-      context.postFrameCallback(new AfterRender((): void => {
+      const callback = new AfterRender((): void => {
         if (!this.created || epoch !== this.epoch || generation !== this.contentGeneration) return;
         this.markFirstPaint();
         if (!ready) return;
         this.markInteractive();
         if (this.resumed) this.startup.markWarmInteractive(this.nowMs());
-      }));
+      });
+      if (context) context.postFrameCallback(callback);
+      else if (this.resumed && this.backend.postResumeFrame) this.backend.postResumeFrame(callback);
+      else return false;
       return true;
     } catch (_) { return false; }
   }
@@ -254,10 +264,10 @@ export class HarmonyPerfMonitor {
     const epoch = this.epoch;
     // Only a fresh ArkUI render can finish a resume. If registration fails,
     // abandon this measurement rather than accepting a later display tick.
-    if (this.resumed && stage) {
+    if (this.resumed && (stage || this.backend.postResumeFrame)) {
       this.startup.markForeground(this.nowMs());
       let installed = false;
-      try { installed = this.afterRender(stage.getMainWindowSync().getUIContext(), this.ready); } catch (_) {}
+      try { installed = this.afterRender(stage?.getMainWindowSync().getUIContext(), this.ready); } catch (_) {}
       if (!installed) this.startup.markBackground();
     }
     try {
@@ -338,6 +348,14 @@ export class HarmonyPerfMonitor {
   }
 
   exportDiagnosticsJson(): string { return JSON.stringify(this.snapshot()); }
+
+  // Benchmarks are supplied at export time, never retained or mixed into live cadence.
+  exportProfilingDiagnostic(scroll?: ScrollFrameBenchSummary, memory?: ChatSwitchDriftReport): string {
+    const startup = this.startup.snapshot();
+    const budget = evaluateColdStartBudget(startup.cold?.ttiMs ?? -1, startup.warm?.ttiMs ?? -1,
+      startup.cold_budget_ms, startup.warm_budget_ms);
+    return formatPerfProfilingReport(budget, scroll, memory);
+  }
 
   get activeHandleCount(): number {
     return Number(this.timer !== undefined) + Number(!!this.stopFrames) +

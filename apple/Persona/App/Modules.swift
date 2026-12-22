@@ -161,7 +161,7 @@ enum HubModuleMemory {
     static func remember(hello features: Set<String>, group: String, in defaults: UserDefaults = .standard) -> Bool {
         guard !features.isEmpty else { return false }
         let heard = HubModules(hello: features)
-        guard heard != remembered(group, in: defaults) else { return false }
+        guard heard.published != remembered(group, in: defaults).published else { return false }
         if let stored = heard.stored { defaults.set(stored, forKey: key(group)) } else { defaults.removeObject(forKey: key(group)) }
         return true
     }

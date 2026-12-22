@@ -77,6 +77,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	if method == "deprecationNotice" {
 		return
 	}
+	c.startup.Observe(method, params)
 	n, p := c.p.ownerOr(c.n), c.p
 	var ev struct {
 		ThreadID string `json:"threadId"`

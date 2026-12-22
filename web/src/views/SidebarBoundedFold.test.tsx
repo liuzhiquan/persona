@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { loadPages } from "../lib/lazy-page";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -101,6 +102,7 @@ const foldAllRow = async () => {
   return [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')].find((r) => r.textContent === "全部折叠" || r.textContent === "全部展开") ?? null;
 };
 
+beforeAll(loadPages); // the paged list is a chunk of its own (views/agents/paged-list.ts)
 beforeEach(() => {
   localStorage.clear();
   writeSidebarDerivedNav(false);

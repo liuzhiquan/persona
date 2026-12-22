@@ -335,8 +335,14 @@ struct HealthRecordsTests {
         let previous = HealthDataLock.isProtectedDataAvailable
         HealthDataLock.isProtectedDataAvailable = { false }
         defer { HealthDataLock.isProtectedDataAvailable = previous }
-        let watcher = HealthSampleWatcher(store: FakeSampleStore(), defaults: defaults, registersObservers: false)
+        var loaded = true
+        let watcher = HealthSampleWatcher(store: FakeSampleStore(), defaults: defaults, registersObservers: false,
+                                          isLoaded: { loaded })
         #expect(await watcher.set(["heart_rate", "step_count", "heart_rate"], stop: false) == ["heart_rate", "step_count"])
+        loaded = false
+        watcher.start()
+        #expect(await watcher.set(["heart_rate"], stop: true) == ["heart_rate", "step_count"])
+        loaded = true
         #expect(await watcher.set(["heart_rate"], stop: true) == ["step_count"])
         let many = HealthCatalog.readable(kind: .quantity).map(\.name)
         #expect(await watcher.set(many, stop: false).count == HealthSampleWatcher.maximumTypes)

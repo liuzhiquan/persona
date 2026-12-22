@@ -7,11 +7,12 @@
 // jsdom lays nothing out: this checks the box every heading's row takes and the token behind it;
 // web/e2e/sidebar-heading-spacing.mjs measures the gaps in Chrome. iOS did the same in #10561 (SidebarHeadingBox).
 import { readFileSync } from "node:fs";
+import { loadPages } from "../lib/lazy-page";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -90,6 +91,7 @@ const foldAll = async (titles: string[], folded: boolean) => {
   await flush();
 };
 
+beforeAll(loadPages); // the paged list is a chunk of its own (views/agents/paged-list.ts)
 beforeEach(() => {
   localStorage.clear();
   writeSidebarDerivedNav(false);

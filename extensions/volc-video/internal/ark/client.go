@@ -215,7 +215,16 @@ func New(baseURL, key string, httpClient *http.Client) (*Client, error) {
 		return nil, errors.New("ark: no API key")
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 20 * time.Second}
+		httpClient = &http.Client{
+			Timeout: 20 * time.Second,
+			// A redirect is not followed: Go would send the API key on to another origin.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	} else if httpClient.CheckRedirect == nil {
+		// The caller's client is copied, not changed, so sharing one client between runs is safe.
+		guarded := *httpClient
+		guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &guarded
 	}
 	return &Client{base: base, key: strings.TrimSpace(key), http: httpClient}, nil
 }

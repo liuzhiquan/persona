@@ -37,7 +37,10 @@ export function segment(value: string): string { return encodeURIComponent(value
 
 /** Adapt a personal module item to the wide to-do vocabulary the ResourceRow consumers read. */
 function personalItemRowWide(item: Record<string, Object>, manager: string): Record<string, Object> {
-  const out: Record<string, Object> = { ...item };
+  const out: Record<string, Object> = {};
+  for (const key of Object.keys(item)) {
+    if (key !== '__proto__') out[key] = item[key];
+  }
   if (!Wire.text(out, 'manager')) out['manager'] = manager;
   if (!Wire.text(out, 'item_type')) out['item_type'] = 'personal';
   if (!Wire.text(out, 'status')) out['status'] = Wire.bool(out, 'done_at') ? 'done' : 'open';
@@ -46,8 +49,12 @@ function personalItemRowWide(item: Record<string, Object>, manager: string): Rec
 
 /** Fill empty fields of a Core row from a same-id personal row without overwriting Core values. */
 function mergeDirectoryRichRow(base: Record<string, Object>, incoming: Record<string, Object>): Record<string, Object> {
-  const out: Record<string, Object> = { ...base };
+  const out: Record<string, Object> = {};
+  for (const key of Object.keys(base)) {
+    if (key !== '__proto__') out[key] = base[key];
+  }
   for (const key of Object.keys(incoming)) {
+    if (key === '__proto__') continue;
     const value = incoming[key];
     if (value === undefined || value === null || value === '') continue;
     const current = out[key];

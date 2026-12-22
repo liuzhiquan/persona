@@ -241,6 +241,7 @@ internal/assistant/outboundscan legacy
 internal/assistant/outboundtext legacy
 internal/assistant/outboundvoice legacy
 internal/assistant/overviewdigest legacy
+internal/assistant/overviewoutline core-capability direction question outline for the Overview (store-backed tree, explicit read state, owner-editable summarization prompt); proposed in issue-38708, pending Core owner approval in its PR
 internal/assistant/ownconfig legacy
 internal/assistant/owndb legacy
 internal/assistant/ownercard legacy

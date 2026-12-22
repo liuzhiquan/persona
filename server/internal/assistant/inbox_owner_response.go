@@ -107,6 +107,10 @@ func (b *inboxBook) keepOwnerResponse(it *InboxItem, r *connectorwire.OwnerRespo
 	}
 	b.roundWrite(it)
 	it.OwnerResponse = &keep
+	if it.externallyRouted() && it.ownerOK() {
+		it.Tier = TierAction
+		b.explainExternalAction(it)
+	}
 	b.settleAgain(it)
 	return true
 }

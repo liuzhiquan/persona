@@ -100,6 +100,22 @@ struct HealthModelTests {
         #expect(lists.health.map(\.sessionID) == ["h"])
     }
 
+    @Test func healthHistoryRemainsReadableButNotWritableWithoutAGrant() throws {
+        let hub = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic"))
+        model.handle(.hello(HubHello(features: ["modules"])), group: "")
+        #expect(!model.showsHealthDestination)
+        let session = Self.session("history", updated: 1)
+        model.handle(.sessions(machineID: "m", [session, Self.session("hidden", archived: true, updated: 2)]), group: "")
+        model.landPendingSessions()
+        #expect(model.showsHealthDestination && !model.loadsHealth)
+        #expect(model.healthConversations.map(\.key) == [session.key])
+        #expect(!model.allowSend(session.key))
+        #expect(!model.canDeleteAssistantConversation(session))
+    }
+
     @Test func aNewConversationOpensInTheSpace() async throws {
         let hub = FakeHub()
         hub.on("POST", "/api/v1/assistant/conversations") { req in

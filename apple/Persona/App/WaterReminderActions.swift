@@ -45,7 +45,14 @@ nonisolated enum WaterReminderActions {
 
     static func run(_ request: Request, group: String) async {
         do {
-            let api = try await Task.detached { try HubStore.client(group: group) }.value
+            let (api, credential) = try await Task.detached {
+                let api = try HubStore.client(group: group)
+                guard let credential = ExtensionSurfaceStore.shared.read().groups[group]?.credential,
+                      credential.serverConfig == api.config else { throw ExtensionSurfaceCapabilitiesUnknown() }
+                return (api, credential)
+            }.value
+            let features = try await ExtensionSurfaceClient(credential: credential).features()
+            guard features.loadsHealth else { throw LogWaterFailure(message: String(localized: "Health is switched off.")) }
             guard let toast = try await WaterReminderDelivery.shared.send(request, api: api) else { return }
             await LogWaterRefresh.run(group: group)
             await show(toast, id: request.reminder)

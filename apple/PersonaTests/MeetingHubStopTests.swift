@@ -100,7 +100,7 @@ struct MeetingHubStopTests {
             return Data(#"{"id":"x","revision":\#(revision),"status":"stored"\#(stop)}"#.utf8)
         }
         let client = hub.client
-        let sync = RecordingSync(library: lib, api: { client })
+        let sync = RecordingSync(library: lib, api: { client }, recording: { .on })
         var stopped: [UUID] = []
         sync.onHubStopped = { stopped.append($0) }
         await sync.syncNow()

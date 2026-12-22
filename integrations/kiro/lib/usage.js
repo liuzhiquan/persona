@@ -60,17 +60,46 @@ function monthly(entry, cycleReset) {
   return { label, window_minutes: minutes, used_percent: clamp(used), resets_at: reset.toISOString() }
 }
 
-function allowance(entry, now) {
-  if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) return undefined
-  if (!finite(entry.total) || entry.total <= 0 || !finite(entry.used) || !finite(entry.daysUntilExpiry)) return undefined
-  const days = Math.floor(entry.daysUntilExpiry)
-  const label = fitLabel(entry.name.trim(), String(entry.total))
-  const minutes = Math.max(1, days) * 1_440
-  if (!label || !Number.isSafeInteger(minutes)) return undefined
-  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  const reset = new Date(start + days * DAY_MS)
-  if (!Number.isFinite(reset.getTime())) return undefined
-  return { label, window_minutes: minutes, used_percent: clamp((entry.used / entry.total) * 100), resets_at: reset.toISOString() }
+// Kiro may grant several bonuses that expire on the same day; the hub deduplicates windows by
+// length, so entries sharing a window length become one window with their totals added.
+// Entries group by the clamped day count that also sets window_minutes: a negative
+// daysUntilExpiry has already expired and is skipped, while 0..1 day and 1..2 days both fall
+// into the same 1-day (1440 minute) window. Each entry's used amount is clamped to
+// [0, total] before summing so one malformed entry cannot skew the group's percentage.
+function allowances(data, now) {
+  const groups = new Map()
+  for (const key of ['bonusCredits', 'addOnCredits']) {
+    for (const entry of Array.isArray(data[key]) ? data[key] : []) {
+      if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue
+      if (!finite(entry.total) || entry.total <= 0 || !finite(entry.used) || !finite(entry.daysUntilExpiry)) continue
+      if (entry.daysUntilExpiry < 0) continue
+      const days = Math.max(1, Math.floor(entry.daysUntilExpiry))
+      const minutes = days * 1_440
+      if (!Number.isSafeInteger(minutes)) continue
+      const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+      const reset = new Date(start + days * DAY_MS)
+      if (!Number.isFinite(reset.getTime())) continue
+      const used = Math.min(entry.total, Math.max(0, entry.used))
+      const group = groups.get(days)
+      if (group) {
+        group.used += used
+        group.total += entry.total
+        group.count++
+      } else {
+        groups.set(days, { name: entry.name.trim(), minutes, reset, used, total: entry.total, count: 1 })
+      }
+    }
+  }
+  const windows = []
+  for (const group of groups.values()) {
+    const label = fitLabel(group.count > 1 ? 'Bonus' : group.name, String(group.total))
+    if (!label) continue
+    windows.push({
+      label, window_minutes: group.minutes,
+      used_percent: clamp((group.used / group.total) * 100), resets_at: group.reset.toISOString(),
+    })
+  }
+  return windows
 }
 
 /**
@@ -85,17 +114,25 @@ export function usageReport(data, now = new Date()) {
   const plan = planName && Buffer.byteLength(planName) <= 128 ? planName : undefined
   const windows = []
   const add = (window) => {
-    if (window) windows.push(window)
+    if (window && windows.length < MAX_WINDOWS) windows.push(window)
     return windows.length >= MAX_WINDOWS
   }
+  const monthlyWindows = []
   for (const entry of Array.isArray(data.usageBreakdowns) ? data.usageBreakdowns : []) {
-    if (add(monthly(entry, data.billingCycleReset))) break
+    const window = monthly(entry, data.billingCycleReset)
+    if (window) monthlyWindows.push(window)
   }
-  for (const key of ['bonusCredits', 'addOnCredits']) {
-    for (const entry of Array.isArray(data[key]) ? data[key] : []) {
-      if (add(allowance(entry, at))) break
+  const allowanceWindows = allowances(data, at)
+  // A full monthly window would hide the allowances the account can still spend.
+  const hasUnusedAllowance = allowanceWindows.some((window) => window.used_percent < 100)
+  for (const window of monthlyWindows) {
+    if (hasUnusedAllowance && window.used_percent >= 100) continue
+    if (add(window)) break
+  }
+  if (windows.length < MAX_WINDOWS) {
+    for (const window of allowanceWindows) {
+      if (add(window)) break
     }
-    if (windows.length >= MAX_WINDOWS) break
   }
   return {
     provider: 'kiro', name: plan || 'Kiro', ...(plan ? { plan } : {}),

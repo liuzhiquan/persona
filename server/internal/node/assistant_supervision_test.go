@@ -545,7 +545,7 @@ func TestFakeSupervisionCodexServer(t *testing.T) {
 			continue
 		}
 		_, _ = log.Write(append(append([]byte(nil), scan.Bytes()...), '\n'))
-		var result any = map[string]any{}
+		var result any = map[string]any{"data": []any{map[string]any{"name": "persona", "tools": map[string]any{"kb_search": 1, "kb_get": 1, "decisions_query": 1}}}}
 		switch m.Method {
 		case "initialize":
 			result = map[string]any{"codexHome": os.Getenv("CODEX_HOME")}

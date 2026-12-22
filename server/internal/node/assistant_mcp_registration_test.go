@@ -172,7 +172,7 @@ func TestAssistantCodexThreadConfig(t *testing.T) {
 					want[prefix+"args"] = []any{"mcp"}
 					want[prefix+"env"] = map[string]any{"PERSONA_ASSISTANT": "1", "PERSONA_HOME": n.dir, "PERSONA_SESSION_ID": conn.key}
 					want[prefix+"tool_timeout_sec"] = float64(86400)
-					want[prefix+"startup_timeout_sec"] = float64(30)
+					want[prefix+"startup_timeout_sec"] = float64(60)
 				}
 				if !reflect.DeepEqual(got.Config, want) {
 					t.Fatalf("%s config = %#v, want %#v", method, got.Config, want)

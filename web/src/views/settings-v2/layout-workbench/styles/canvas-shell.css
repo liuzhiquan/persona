@@ -1135,6 +1135,36 @@
   transition: outline-color 120ms ease, box-shadow 120ms ease;
 }
 
+.uil-governed-zone [data-ui-placement][data-preview-row-display-btn] {
+  border-radius: var(--radius-chip);
+}
+
+.uil-governed-zone [data-ui-placement][data-preview-conv-create-btn] {
+  border-radius: 5px;
+}
+
+.uil-governed-zone .uil-preview-row-display-btn {
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  /* Match [data-sidebar-column] --ink-2 contrast on --canvas without duplicating raw hex literals. */
+  color: color-mix(in srgb, var(--ink) 38%, var(--ink-2));
+}
+
+.dark .uil-governed-zone .uil-preview-row-display-btn {
+  background: var(--field);
+  color: color-mix(in srgb, var(--ink) 45%, var(--ink-2));
+}
+
+.uil-governed-zone .uil-preview-row-display-btn:hover {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+.uil-governed-zone .uil-preview-conv-create-btn {
+  border-radius: 5px;
+}
+
 .uil-governed-zone [data-ui-placement]:hover:not([data-ui-focused="true"]):not([data-ui-placement] [data-ui-placement]) {
   outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
   outline-offset: -1px;

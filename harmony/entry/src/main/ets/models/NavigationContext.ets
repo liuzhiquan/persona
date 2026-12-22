@@ -6,7 +6,10 @@ export class NavigationContext {
   row: ResourceRow = new ResourceRow();
   scoped: boolean = false;
   static rowFrom(value: string): ResourceRow {
-    const data = Wire.parse(value), row = new ResourceRow(Wire.text(data, 'id'), Wire.text(data, 'title'), Wire.text(data, 'kind'));
+    if (!value || !value.trimStart().startsWith('{')) return new ResourceRow();
+    let data: Record<string, Object> = {};
+    try { data = Wire.parse(value); } catch (_) { return new ResourceRow(); }
+    const row = new ResourceRow(Wire.text(data, 'id'), Wire.text(data, 'title'), Wire.text(data, 'kind'));
     row.group = Wire.text(data, 'group'); row.manager = Wire.text(data, 'manager'); row.machine = Wire.text(data, 'machine'); row.session = Wire.text(data, 'session');
     row.state = Wire.text(data, 'state'); row.raw = Wire.text(data, 'raw', '{}'); row.path = Wire.text(data, 'path'); row.detail = Wire.text(data, 'detail'); return row;
   }

@@ -194,6 +194,7 @@ func TestInboxStatus(t *testing.T) {
 		{"urgent looking", InboxItem{Tier: TierAction, Urgent: true, Handling: &InboxHandling{State: HandlingLooking}}, StatusAction},
 		{"agent", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingAgent}}, StatusWorking},
 		{"waiting", InboxItem{Tier: TierAction, Urgent: true, Handling: &InboxHandling{State: HandlingWaiting}}, StatusWorking},
+		{"urgent supervisor follow", InboxItem{Tier: TierAction, Urgent: true, Last: "one", ExternalRouteOf: "one", ExternalAsked: "event", Handling: &InboxHandling{State: HandlingWaiting}}, StatusAction},
 		{"failed", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingFailed}}, StatusAction},
 		{"suggestion", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingDone}, Suggestion: &InboxSuggestion{Kind: SuggestReply}}, StatusAction},
 		{"conclusion", InboxItem{Tier: TierFYI, Handling: &InboxHandling{State: HandlingDone}, Suggestion: &InboxSuggestion{Kind: SuggestConclusion}}, StatusFYI},

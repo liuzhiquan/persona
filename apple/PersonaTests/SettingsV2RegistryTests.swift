@@ -142,7 +142,7 @@ struct SettingsV2RegistryTests {
         let meetings = try #require(SettingsCatalog.entries.first { $0.id == "meetings" })
         let health = try #require(SettingsCatalog.entries.first { $0.id == "health" })
         for (features, showsModules) in [
-            (["file_upload"], true),
+            (["file_upload"], false),
             (["modules"], false),
             (["modules", "module.recording", "module.health", "inbox_sources", "extension_manager"], true)
         ] {

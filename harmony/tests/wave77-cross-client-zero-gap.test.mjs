@@ -976,14 +976,17 @@ test('BackgroundSeenStore preserves nanoseconds, per-session isolation, prototyp
 // 3. long-picture-slices (#35106 / #35218 / #35244) — geometry, budget & runtime
 // ---------------------------------------------------------------------------
 test('LongImageSlices matches Web/Android protocol constants, geometry, stepping, prefix & notes', async () => {
-  assert.equal(LONG_IMAGE_RATIO, 2);
+  assert.equal(LONG_IMAGE_RATIO, 2.5);
   assert.equal(LONG_IMAGE_SLICE_OVERLAP, 48);
   assert.equal(LONG_IMAGE_MIN_SHORT_SIDE, 720);
 
   // Thresholds
   assert.equal(shouldSliceLongImage(1080, 8400, 1600), true);
   assert.equal(shouldSliceLongImage(8400, 1080, 1600), true);
-  assert.equal(shouldSliceLongImage(1080, 2160, 1600), false, 'exact 2:1 must not slice');
+  assert.equal(shouldSliceLongImage(1080, 2700, 1440), false, 'exact 2.5:1 tall stays whole');
+  assert.equal(shouldSliceLongImage(1080, 2701, 1440), true);
+  assert.equal(shouldSliceLongImage(3240, 1080, 1600), false, 'exact 3:1 wide stays whole');
+  assert.equal(shouldSliceLongImage(3241, 1080, 1600), true);
   assert.equal(shouldSliceLongImage(400, 1000, 1600), false, 'already within maxSide must not slice');
   assert.equal(estimateLongImageSliceCount(1080, 8400, 1600), 6);
 

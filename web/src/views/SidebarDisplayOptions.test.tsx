@@ -39,6 +39,7 @@ import { refresh, reset } from "../lib/store";
 import { href } from "../lib/router";
 import type { Machine, Session } from "../lib/types";
 import { Toasts } from "../ui/atoms";
+import { Icon } from "../ui/icons";
 import { Sidebar, SidebarRail, useNavPages } from "./shell/navigation/Sidebar";
 import { SidebarNavVisibilityGroup } from "./settings/SidebarNavVisibility";
 
@@ -317,6 +318,25 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     const trigger = () => host.querySelector<HTMLButtonElement>("[data-sidebar-row-display-btn]")!;
     // a ⌄ on a filled square, so the heading's fold chevron stays hidden until the row is hovered
     expect(trigger().className).toContain("bg-field");
+    expect(trigger().className).toContain("bg-hover");
+    expect(trigger().className).toContain("border-line-strong");
+    expect(trigger().className).toContain("size-5");
+    expect(trigger().className).toContain("pointer-coarse:size-7");
+    expect(trigger().className).toContain("rounded-chip");
+    expect(trigger().className).toContain("touch-hit");
+
+    // chevron glyph matches sibling SectionAdd's 12px icon scale for crisp centering
+    const refBox = document.createElement("div");
+    const refRoot = createRoot(refBox);
+    act(() => refRoot.render(<Icon name="chevron" size={12} stroke={2} />));
+    const expectedSvg = refBox.querySelector("svg")!;
+    const actualSvg = trigger().querySelector("svg")!;
+    expect(actualSvg.innerHTML).toBe(expectedSvg.innerHTML);
+    expect(actualSvg.getAttribute("width")).toBe("12");
+    expect(actualSvg.getAttribute("height")).toBe("12");
+    expect(actualSvg.getAttribute("stroke-width")).toBe("2");
+    act(() => refRoot.unmount());
+
     const heading = trigger().closest(".group\\/sec")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
     expect(heading.querySelector("svg")!.getAttribute("class")).toContain("opacity-0");
     // folded, the chevron is the only way to see the section opens again: always drawn

@@ -126,7 +126,7 @@ import PersonaWire
             return Data(#"{"id":"x","revision":\#(revision),"status":"stored","attendance":"participant"\#(room)}"#.utf8)
         }
         let client = hub.client
-        let sync = RecordingSync(library: lib, api: { client })
+        let sync = RecordingSync(library: lib, api: { client }, recording: { .on })
         sync.onSegments = { told.ids.append($0) }
 
         await sync.syncNow()

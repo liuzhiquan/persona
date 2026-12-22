@@ -100,21 +100,43 @@ struct SettingsRegistryTests {
         model.connectOnly(ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic"))
         let meetings = try #require(SettingsCatalog.entries.first { $0.id == "meetings" })
         let health = try #require(SettingsCatalog.entries.first { $0.id == "health" })
-        // No hello yet, and an older hub without the modules marker, keep today's entries.
-        #expect(meetings.shows(in: model) && health.shows(in: model))
-        for (features, expected) in [
-            (["modules", "module.recording", "module.health"], true),
-            (["modules"], false),
-            (["file_upload"], true),
+        #expect(!meetings.shows(in: model) && !health.shows(in: model))
+        for (features, records, healthy) in [
+            (["file_upload"], false, false),
+            (["module.health", "module.recording"], false, false),
+            (["modules"], false, false),
+            (["modules", "module.recording"], true, false),
+            (["modules", "module.health"], false, true),
+            (["modules", "module.recording", "module.health"], true, true),
+            ([], false, false),
+            (["modules", "module.recording", "module.health"], true, true),
+            (["modules"], false, false),
         ] {
             model.handle(.hello(HubHello(features: features)), group: "")
-            #expect(meetings.shows(in: model) == expected)
-            #expect(health.shows(in: model) == expected)
-            #expect(SettingsCatalog.rows(.advanced, in: .assistant, model).contains { $0.id == "meetings" } == expected)
-            #expect(SettingsCatalog.rows(.advanced, in: .device, model).contains { $0.id == "health" } == expected)
-            #expect(SettingsCatalog.search(meetings.title, for: model).contains { $0.id == "meetings" } == expected)
-            #expect(SettingsCatalog.search(health.title, for: model).contains { $0.id == "health" } == expected)
+            #expect(meetings.shows(in: model) == records)
+            #expect(health.shows(in: model) == healthy)
+            #expect(model.loadsHealth == healthy)
+            #expect(SettingsCatalog.rows(.advanced, in: .assistant, model).contains { $0.id == "meetings" } == records)
+            #expect(SettingsCatalog.rows(.advanced, in: .device, model).contains { $0.id == "health" } == healthy)
+            #expect(SettingsCatalog.search(meetings.title, for: model).contains { $0.id == "meetings" } == records)
+            #expect(SettingsCatalog.search(health.title, for: model).contains { $0.id == "health" } == healthy)
         }
+    }
+
+    @Test func aDisconnectedHubCannotReuseItsLastGrant() throws {
+        let hub = FakeHub()
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic"))
+        let link = try #require(model.hub)
+        let hello = HubHello(features: ["modules", "module.recording", "module.health", "file_upload"])
+        link.received(hello)
+        #expect(model.loadsHealth)
+        link.live.disconnect()
+        #expect(!model.loadsHealth && link.currentFeatures.isEmpty)
+        #expect(link.features.contains("file_upload"))
+        link.received(hello)
+        #expect(model.loadsHealth && link.currentFeatures.contains("module.recording"))
     }
 
     /// In demo mode no hub is paired: its connection, version and assistants are left out; Avatar and Devices & Pairing stay.

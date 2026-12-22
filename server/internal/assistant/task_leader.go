@@ -842,6 +842,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if t.DoneAt != nil && (a.Verdict == reviewRework || a.Verdict == reviewNeedsUser) {
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new worker for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
 	}
+	var stillStopped func() bool
 	reviewFallback := codereview.BudgetLimits(s.reviewConfig(ctx)).MaxDuration
 	if a.Verdict == reviewAccepted {
 		if t.Supervision != nil && t.Supervision.AutoReview != nil {
@@ -849,8 +850,10 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				return "", err
 			}
 		}
-		if err := checkStaleAccept(ctx, s, &t, a.Verdict, true); err != nil {
-			return "", err
+		var staleErr error
+		stillStopped, staleErr = checkStaleAccept(ctx, s, &t, a.Verdict, true)
+		if staleErr != nil {
+			return "", staleErr
 		}
 		if err := deliveryHoldAcceptError(t, "", false, false, true, a.Note, a.Reason); err != nil {
 			return "", err
@@ -948,7 +951,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				return false
 			}
 		}
-		if verdict == reviewAccepted && v.ResumedAt != nil {
+		if verdict == reviewAccepted && v.ResumedAt != nil && (stillStopped == nil || !stillStopped()) {
 			// Re-read under the serialized write boundary's completionMu (#33827 P1).
 			resumedErr = s.staleAcceptRefusalAtWork(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt)
 			if resumedErr != nil {
@@ -1004,10 +1007,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		return "", autoReviewErr
 	}
 	if resumedErr != nil {
-		if cur, ok := s.todoNow(t.ID); ok {
-			t = cur
-		}
-		return "", taskapp.ResumedWorkErrorWithDetail(t.ID, s.resumedAcceptWaitDetail(ctx, t))
+		return "", s.resumedAcceptError(ctx, t)
 	}
 	if criteriaErr != nil {
 		return "", criteriaErr

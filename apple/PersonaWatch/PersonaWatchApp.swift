@@ -212,7 +212,13 @@ final class WatchModel {
         }
         WatchSync.shared.onMinutes = { [weak self] m in self?.minutes = m }
         // The phone's word on its hub's recording module changed (#15214): the Record complication draws it.
+        RecordingCapture.shared.allowsRecording = { PhoneRecordingAllowance.stored().offersWrites }
         WatchSync.shared.onRecordingAllowance = {
+            let capture = RecordingCapture.shared
+            if !PhoneRecordingAllowance.stored().offersWrites {
+                if capture.allDay { WatchAllDay.shared.stopForToday() }
+                else if capture.state != .idle { capture.stop() }
+            }
             WidgetCenter.shared.reloadTimelines(ofKind: PhoneRecordingAllowance.recordWidgetKind)
         }
         WatchSync.shared.onSummary = { [weak self] s in
@@ -1149,7 +1155,7 @@ struct WatchPairView: View {
     @State private var allDay = WatchAllDay.shared
     /// The phone's `recordingDay`: absent from a phone that doesn't take day recordings, 0 until its user agrees.
     @AppStorage(WatchSync.phoneDayKey) private var phoneDay: Int?
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means off.
     @AppStorage(WatchSync.phoneRecordingKey) private var phoneRecording: String?
 
     var body: some View {

@@ -21,6 +21,7 @@ Decline incorrect, unreasonable, or low-return requests and record the evidence 
 
 对事实有误、不合理或投入产出不佳的要求，不予执行，并在任务中记录依据。合理的要求如果涉及新增需求、修改设计、超出范围、对外回复或额外授权，同样先不动工。执行 Agent 将评估交给督办者，由督办者以 `needs_user` 向所有者提请决策，等待批准。
 {{end}}
-<external_update>
+{{if .ProcessingTurn}}Screen this update for the owner. Check for duplicate work before proposing a to-do. Use `inbox_suggest` with `item` {{quote .Item}} and `processing_turn` {{quote .ProcessingTurn}}. Include a short summary in the owner's language. Conclude with `done` only for resolved work or `fyi` for information. For urgent requests, unanswered asks or an owner's OK reaction, leave an actionable suggestion or recap. OK means the owner intends to follow up.
+{{end}}<external_update>
 {"text":{{quote .Summary}}{{with .URL}},"url":{{quote .}}{{end}}}
 </external_update>

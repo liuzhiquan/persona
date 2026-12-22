@@ -18,6 +18,7 @@ import { DirectionNotes, directionNotesDeps } from "../settings/DirectionNotes";
 import { MemoryDreams } from "../settings/MemoryDreams";
 import { MemoryQualityControls } from "../settings/MemoryQualityControls";
 import { Group, Row, RowFailed, settingsFieldClass, SettingsHint, Switch } from "../settings/SettingsParts";
+import { SETTINGS_TOC_REVEAL_EVENT } from "../settings/SettingsToc";
 
 const STANDING_MEMORY_BYTES = [4096, 8192, 16384] as const;
 
@@ -71,10 +72,10 @@ function MemoryPageInner({
   const [standingBusy, setStandingBusy] = useState(false);
   const [lessonsBusy, setLessonsBusy] = useState(false);
   const [qualityVersion, setQualityVersion] = useState(0);
-  const [curationSaveFailed, setCurationSaveFailed] = useState(false);
   const [dreamActivity, setDreamActivity] = useState(false);
   const [notesSaves] = useState(() => aboutMeSaves(manager, owner));
   const mountedRef = useRef(true);
+  const curationGroupRef = useRef<HTMLSpanElement>(null);
   const dreamingBusyRef = useRef(false);
   const standingBusyRef = useRef(false);
   const lessonsBusyRef = useRef(false);
@@ -140,11 +141,16 @@ function MemoryPageInner({
     };
   }, [loadProfile, loadMemory]);
 
+  const revealCurationSaveFailure = () => {
+    curationGroupRef.current
+      ?.closest<HTMLElement>('[data-settings-group="memory-dreaming"]')
+      ?.dispatchEvent(new Event(SETTINGS_TOC_REVEAL_EVENT));
+  };
+
   const setMemoryDreaming = async (on: boolean) => {
     if (dreamingBusyRef.current || !mountedRef.current) return;
     dreamingBusyRef.current = true;
     const prev = info?.memory_dreaming;
-    setCurationSaveFailed(false);
     setDreamingBusy(true);
     setInfo((cur) => (cur ? { ...cur, memory_dreaming: on } : cur));
     try {
@@ -157,7 +163,7 @@ function MemoryPageInner({
       void refreshAssistant().catch(() => {});
     } catch (e) {
       if (!mountedRef.current) return;
-      setCurationSaveFailed(true);
+      revealCurationSaveFailure();
       setInfo((cur) => (cur ? { ...cur, memory_dreaming: prev ?? !on } : cur));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
@@ -169,7 +175,6 @@ function MemoryPageInner({
   const setStandingBytes = async (bytes: number) => {
     if (standingBusyRef.current || !mountedRef.current) return;
     standingBusyRef.current = true;
-    setCurationSaveFailed(false);
     setStandingBusy(true);
     try {
       const r = await scopedApi<MemoryProfileState>("/assistant", {
@@ -184,7 +189,7 @@ function MemoryPageInner({
       void refreshAssistant().catch(() => {});
     } catch (e) {
       if (!mountedRef.current) return;
-      setCurationSaveFailed(true);
+      revealCurationSaveFailure();
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       standingBusyRef.current = false;
@@ -196,7 +201,6 @@ function MemoryPageInner({
     if (lessonsBusyRef.current || !mountedRef.current) return;
     lessonsBusyRef.current = true;
     const prev = info?.task_lessons;
-    setCurationSaveFailed(false);
     setLessonsBusy(true);
     setInfo((cur) => (cur ? { ...cur, task_lessons: on } : cur));
     try {
@@ -209,7 +213,7 @@ function MemoryPageInner({
       void refreshAssistant().catch(() => {});
     } catch (e) {
       if (!mountedRef.current) return;
-      setCurationSaveFailed(true);
+      revealCurationSaveFailure();
       setInfo((cur) => (cur ? { ...cur, task_lessons: prev ?? !on } : cur));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
@@ -300,8 +304,9 @@ function MemoryPageInner({
           anchor="memory-dreaming"
           title={t("settings-v2.section_memory_curation")}
           collapsible
-          reveal={dreamActivity || curationSaveFailed}
+          reveal={dreamActivity}
         >
+          <span ref={curationGroupRef} hidden />
           {typeof info.memory_dreaming === "boolean" && (
             <>
               <Row

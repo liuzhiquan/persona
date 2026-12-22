@@ -90,10 +90,12 @@ type InboxItem struct {
 	// ExternalPath names the source object and its parents in lookup order.
 	ExternalPath []assistantwire.ExternalRef `json:"external_path,omitempty"`
 	// ExternalRouteOf is the Inbox version which belongs to scoped routing.
-	ExternalAsked    string `json:"external_asked,omitempty"`
-	ExternalRouteOf  string `json:"external_route_of,omitempty"`
-	externalMoves    []assistantwire.ExternalInboxEvent
-	externalChecking bool
+	ExternalAsked     string               `json:"external_asked,omitempty"`
+	ExternalRouteOf   string               `json:"external_route_of,omitempty"`
+	ExternalReview    *InboxExternalReview `json:"external_review,omitempty"`
+	ExternalReviewGen uint64               `json:"external_review_gen,omitempty"`
+	externalMoves     []assistantwire.ExternalInboxEvent
+	externalChecking  bool
 	// lastText is the newest message's full text (InboxThing.LastText, cleaned) for that message's external Inbox event,
 	// lastTextOf the Last it belongs to; noteReceived drops both, so they are never stored or listed.
 	lastText, lastTextOf string
@@ -355,6 +357,7 @@ func (it *InboxItem) listed() InboxItem {
 		c.Connector = &connector
 	}
 	c.ExternalPath = slices.Clone(it.ExternalPath)
+	c.ExternalReview, c.ExternalReviewGen = nil, 0
 	c.ExternalAsked, c.ExternalRouteOf, c.externalMoves, c.externalChecking = "", "", nil, false
 	c.ChainSeq, c.SuggestSeq = 0, 0
 	c.ReplyApproval = nil
@@ -477,12 +480,16 @@ func (it *InboxItem) arrivedAfter(asOf time.Time) bool {
 }
 
 func (it *InboxItem) done(at time.Time, by string) {
+	if it.DoneAt == nil {
+		it.invalidateExternalReview()
+	}
 	t := at
 	it.DoneAt, it.DoneBy = &t, by
 }
 
 func (it *InboxItem) reopen() {
 	if it.DoneAt != nil {
+		it.invalidateExternalReview()
 		it.retireTurn(true)
 	}
 	it.DoneAt, it.DoneBy = nil, ""

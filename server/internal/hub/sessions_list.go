@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionlist"
+	"github.com/nwverse/persona/server/internal/sessionsearch"
 )
 
 // The sessions_list feature vocabulary and its wire comments live in sessioncache/features.go. The root keeps the
@@ -68,31 +69,21 @@ func (h *Hub) sessionsManagerFeatures() []string {
 	return nil
 }
 
-// runtimeList is a transport cache of the manager's already-decorated rows. It
-// does not derive agent state or store business data. sessionsMu orders updates
-// with legacy list pushes, while the index serves readers independently.
-type runtimeList struct {
-	once     sync.Once
-	index    sessionlist.Index
-	machines map[string]bool // guarded by sessionsMu
-	// unaligned: machines whose last pass had a row not encoded under an id of its own (indexSessionsLocked); guarded
-	// by sessionsMu.
-	unaligned map[string]bool
-	// crossFold tracks parentMachine -> childMachines carrying cross-machine folded rows; the pure map/reconcile
-	// core is sessioncache.CrossFoldBook, guarded by sessionsMu.
-	crossFold sessioncache.CrossFoldBook
-}
+// runtimeList is the hub root's name for the opt-in index book. The transport index holds the managers'
+// already-decorated rows and derives no agent state or business data; sessionsMu orders updates with legacy list
+// pushes, while the index serves readers independently.
+type runtimeList = sessioncache.IndexState
 
 func (h *Hub) sessionListIndex() *sessionlist.Index {
-	h.listCache.once.Do(func() {
+	h.listCache.Init(func() {
 		h.sessionsMu.Lock()
 		defer h.sessionsMu.Unlock()
-		h.listCache.machines = map[string]bool{}
+		h.listCache.Reset()
 		for _, m := range h.machinesNow() {
 			h.indexKeptLocked(m)
 		}
 	})
-	return &h.listCache.index
+	return h.listCache.TransportIndex()
 }
 
 // indexSessionsLocked consumes the same encoded whole rows used by the legacy
@@ -119,29 +110,22 @@ func (h *Hub) indexKeptLocked(m *Machine) {
 // planning (alignment, fold counts, root resolution, IndexedRow projection) lives in sessioncache.PlanIndexPass; this
 // keeps the alignment/cross-fold state, the parent-machine shown lookup and the index replacement.
 func (h *Hub) indexStampedLocked(mid string, list []proto.Session, stamp bool, manager string, encoded []sentSession) {
-	if h.listCache.machines == nil {
+	reuse, ready := h.listCache.BeginPass(mid)
+	if !ready {
 		return // no paginated reader yet; legacy users pay no indexing overhead
 	}
-	reuse := !h.listCache.unaligned[mid]
 	parents := shownSessions{}
 	plan := sessioncache.PlanIndexPass(sessioncache.IndexPass{
 		Mid: mid, List: list, Encoded: encoded, Stamp: stamp, Manager: manager, AllowReuse: reuse,
 		ReuseItems: func(ids []string) []sessionlist.Item {
-			return h.listCache.index.Items(ids) // what each row was indexed as, to compare
+			return h.listCache.TransportIndex().Items(ids) // what each row was indexed as, to compare
 		},
 		ParentShown: func(pm, sid string) bool { return parents.lists(h, pm, sid) },
 	})
-	if plan.Aligned {
-		delete(h.listCache.unaligned, mid)
-	} else {
-		if h.listCache.unaligned == nil {
-			h.listCache.unaligned = map[string]bool{}
-		}
-		h.listCache.unaligned[mid] = true
-	}
-	h.listCache.index.ReplaceOwned(mid, plan.Manager, plan.Items)
-	h.listCache.machines[mid] = true
-	if len(plan.CrossParents) > 0 || len(h.listCache.crossFold.Parents()) > 0 {
+	h.listCache.NoteAlignment(mid, plan.Aligned)
+	h.listCache.TransportIndex().ReplaceOwned(mid, plan.Manager, plan.Items)
+	h.listCache.MarkIndexed(mid)
+	if len(plan.CrossParents) > 0 || h.listCache.HasCrossFolds() {
 		h.updateCrossFoldedLocked(mid, plan.CrossParents)
 		h.reindexCrossDependentsLocked(mid)
 	}
@@ -180,27 +164,17 @@ func (p *shownSessions) lists(h *Hub, mid, sid string) bool {
 // updateCrossFoldedLocked tracks which parent machines child machine mid references across machine boundaries.
 // Caller holds h.sessionsMu.
 func (h *Hub) updateCrossFoldedLocked(childMid string, parentMachines map[string]bool) {
-	h.listCache.crossFold.Update(childMid, parentMachines)
+	h.listCache.UpdateCrossFold(childMid, parentMachines)
 }
 
 // reindexCrossDependentsLocked refreshes machines whose rows fold under sessions on parentMid.
 // Caller holds h.sessionsMu.
 func (h *Hub) reindexCrossDependentsLocked(parentMid string) {
-	book := &h.listCache.crossFold
-	if book.Reindexing {
-		return
-	}
-	mids := book.Dependents(parentMid, func(mid string) bool { return h.listCache.machines[mid] })
-	if len(mids) == 0 {
-		return
-	}
-	book.Reindexing = true
-	defer func() { book.Reindexing = false }()
-	for _, childMid := range mids {
+	h.listCache.ReindexCrossDependents(parentMid, func(childMid string) {
 		if m := h.localMachine(childMid); m != nil {
 			h.indexKeptLocked(m)
 		}
-	}
+	})
 }
 
 // sessionsManager is the manager GET /api/v1/sessions is asked for with ?manager=<id> (featureSessionsManager): only
@@ -244,13 +218,11 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 	// Paged Agents clients use agents_only, a folded summary, or a complete
 	// list with space order. Keep ordinary inventory and explicit background
 	// queries canonical. Bind this choice to the cursor and the count cache.
-	opts.ProjectUnread = !restrictedAgentData(r) && opts.Search == "" && opts.Under == "" &&
-		opts.BackgroundUnread == "" && !r.URL.Query().Has("session_id") &&
-		(opts.AgentsOnly || opts.Roots && opts.Summary || withSpaceOrder)
+	opts.ProjectUnread = sessioncache.ProjectPageUnread(restrictedAgentData(r), opts, r.URL.Query().Has("session_id"), withSpaceOrder)
 	opts.Manager = manager
 	opts.NoPrivate = h.spacesHidden(r) // external Agent clients cannot see a space's conversations, but the user's own extension (#13246)
 	if values, lookup := r.URL.Query()["session_id"]; lookup {
-		if len(values) != 1 || values[0] == "" || opts.Machine == "" || opts.Since != "" || opts.Cursor != "" {
+		if !sessioncache.ValidExactLookup(values, opts) {
 			sessionListErr(w, errors.New("exact session lookup requires one nonempty session_id and machine_id, without since or cursor"))
 			return
 		}
@@ -402,7 +374,7 @@ func (h *Hub) countsWithHeld(index *sessionlist.Index, opts sessionlist.Options,
 func (h *Hub) pruneSessionListMachines() bool {
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
-	if h.listCache.machines == nil {
+	if !h.listCache.Enabled() {
 		return false
 	}
 	present := map[string]bool{}
@@ -410,15 +382,13 @@ func (h *Hub) pruneSessionListMachines() bool {
 		present[m.cfg.ID] = true
 	}
 	changed := false
-	for mid := range h.listCache.machines {
+	for _, mid := range h.listCache.MachineIDs() {
 		if !present[mid] {
-			h.listCache.index.RemoveSource(mid)
-			delete(h.listCache.machines, mid)
-			delete(h.listCache.unaligned, mid)
-			if len(h.listCache.crossFold.Parents()) > 0 {
+			h.listCache.DropMachine(mid)
+			if h.listCache.HasCrossFolds() {
 				h.updateCrossFoldedLocked(mid, nil)
 				h.reindexCrossDependentsLocked(mid)
-				h.listCache.crossFold.RemoveMachine(mid)
+				h.listCache.RemoveCrossFold(mid)
 			}
 			changed = true
 		}
@@ -432,12 +402,12 @@ func (h *Hub) pruneSessionListMachines() bool {
 func (h *Hub) reindexSessions(m *Machine) {
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
-	if !h.listCache.machines[m.cfg.ID] {
+	if !h.listCache.Indexed(m.cfg.ID) {
 		return // no paginated reader yet, or the machine was pruned
 	}
-	before := h.listCache.index.Revision()
+	before := h.listCache.TransportIndex().Revision()
 	h.indexKeptLocked(m)
-	revision := h.listCache.index.Revision()
+	revision := h.listCache.TransportIndex().Revision()
 	if revision == before {
 		return
 	}
@@ -467,7 +437,7 @@ type listHint struct{ plain, detailed []byte }
 // after before up to revision, the ["<machine>","<session>"] tuples a page's `remove` holds. A change made by
 // another pass in between is in it too, which only makes an app read once more.
 func (h *Hub) sessionListHint(before, revision string) listHint {
-	ids, ok := h.listCache.index.Changed(before, revision, sessionListChangedMax)
+	ids, ok := h.listCache.TransportIndex().Changed(before, revision, sessionListChangedMax)
 	plain, detailed := sessioncache.ListHintBytes(revision, before, ids, ok)
 	return listHint{plain: plain, detailed: detailed}
 }
@@ -483,7 +453,7 @@ func (hint listHint) send(c *client) {
 }
 
 func (h *Hub) broadcastSessionListNotice() {
-	revision := h.listCache.index.Revision()
+	revision := h.listCache.TransportIndex().Revision()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
@@ -494,14 +464,7 @@ func (h *Hub) broadcastSessionListNotice() {
 }
 
 func sessionListErr(w http.ResponseWriter, err error) {
-	code, status := "invalid_query", http.StatusBadRequest
-	var typed *sessionlist.Error
-	if errors.As(err, &typed) {
-		code = typed.Code
-		if code == "cursor_expired" || code == "revision_expired" {
-			status = http.StatusConflict
-		}
-	}
+	code, status := sessioncache.ListErrorVerdict(err)
 	writeErrCode(w, status, code, i18n.Err("session-list."+code))
 }
 
@@ -509,4 +472,103 @@ func sessionListErr(w http.ResponseWriter, err error) {
 // page/revision is authoritative; this event only wakes a delta/count request.
 func (h *Hub) sessionListNotice(c *client) {
 	c.sendJSON(proto.NewSessionsListEvent(h.sessionListIndex().Revision()))
+}
+
+// The Agents list's space order (with_space_order=1, featureSessionsSpaceOrder; docs/protocol/agent-states.md "Space
+// order"): each manager orders its computers' spaces by the iPhone's rule (assistant/spaceorder) and tells them with
+// each computer's list (assistantwire.FleetSessions.Spaces), each with a key. The hub keeps every computer's last, and
+// a page that asks gets the spaces of the computers it covers ordered by those keys, byte by byte: it merges the
+// managers' order across computers and managers, and decides nothing of it (docs/server/architecture.md "The hub is
+// only a communication center"). The pure merge/order and query parsing live in sessioncache.
+
+// Root aliases keep the wire DTO and the root white-box tests on the old names.
+type spaceRef = sessioncache.SpaceRef
+type spaceOrderedPage = sessioncache.SpaceOrderedPage
+
+// spaceOrderAsked says whether a page read asks for the space order: with_space_order once, 1 or true; 0, false and
+// no key are no; the key repeated or another value is invalid_query.
+func spaceOrderAsked(q url.Values) (bool, error) {
+	return sessioncache.ParseSpaceOrderAsked(q)
+} // keepSpaces keeps machine's spaces as its manager told them with its list, and says whether they changed.
+func (h *Hub) keepSpaces(machine string, spaces []assistantwire.FleetSpace) bool {
+	f := &h.reported
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	changed := !slices.Equal(f.spaces[machine], spaces)
+	if f.spaces == nil {
+		f.spaces = map[string][]assistantwire.FleetSpace{}
+	}
+	f.spaces[machine] = spaces // none from an older manager, or when nothing there runs
+	return changed
+}
+
+// listRevision is the paged list's revision now.
+func (h *Hub) listRevision() string {
+	h.sessionsMu.Lock()
+	defer h.sessionsMu.Unlock()
+	return h.listCache.TransportIndex().Revision()
+}
+
+// spaceOrderHint tells the list-mode apps that the space order changed while no row did: a sessions_list hint with
+// "space_order": true, which an app that reads the order reads again on even at a revision it holds (a pin moves
+// spaces without changing a row). An app that does not read the order holds the revision and reads nothing. A change
+// that also changes rows needs none: its own hint, of a new revision, has the order read again.
+func (h *Hub) spaceOrderHint() {
+	hint := sessioncache.SpaceOrderHintBytes(h.listRevision())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.listMode {
+			c.queue(hint)
+		}
+	}
+}
+
+// spaceOrder is the Agents list's spaces on the computers a page covers (its machine_id, its manager, an extension
+// token's own computers when they are not all of them: limited), in the order of the keys their managers told; a
+// computer the hub no longer has is none of them. Never nil.
+func (h *Hub) spaceOrder(opts sessionlist.Options, own []string, limited bool) []spaceRef {
+	var all []sessioncache.ToldSpace
+	f := &h.reported
+	f.mu.Lock()
+	for mid, spaces := range f.spaces {
+		for _, sp := range spaces {
+			all = append(all, sessioncache.ToldSpace{Machine: mid, Space: sp})
+		}
+	}
+	f.mu.Unlock()
+	covered := map[string]bool{}
+	covers := func(mid string) bool {
+		c, ok := covered[mid]
+		if !ok {
+			c = h.localMachine(mid) != nil && (opts.Machine == "" || mid == opts.Machine) &&
+				(opts.Manager == "" || h.machineOwner(mid) == opts.Manager) && (!limited || slices.Contains(own, mid))
+			covered[mid] = c
+		}
+		return c
+	}
+	return sessioncache.OrderSpaces(all, covers)
+}
+
+const featureSessionsSearch = "sessions_search"
+
+// runtimeSearchContext hands the pure index the authoritative complete display
+// catalogs it already serves. Continuations do not read mutable pin/name context.
+func (h *Hub) runtimeSearchContext(r *http.Request, opts sessionlist.Options) (*sessionlist.SearchContext, error) {
+	ctx := &sessionlist.SearchContext{Document: sessionsearch.Document, MachineNames: map[string]string{}, Pinned: map[string]bool{}, Errors: map[string]bool{}, Now: time.Now()}
+	if opts.IncludeArchived {
+		ctx.ArchivedItems = h.archivedSearchItems(opts.Manager, opts.AllowedMachines)
+	}
+	machines := h.machineList()
+	ctx.MachineNames = sessioncache.SearchMachineNames(machines)
+	var pins Pins
+	if sessionlist.SearchNeedsPins(opts.Search) && h.store != nil {
+		if _, err := h.store.Setting(r.Context(), "pins", &pins); err != nil {
+			return nil, err
+		}
+	}
+	// Session IDs can contain slashes: the pure mapper matches complete machine prefixes.
+	ctx.Pinned = sessioncache.SearchPinnedIDs(pins.Sessions, machines)
+	ctx.Errors = sessioncache.SearchErrorIDs(h.pendingInteractions())
+	return ctx, nil
 }

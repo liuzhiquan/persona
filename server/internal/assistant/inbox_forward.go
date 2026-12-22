@@ -875,7 +875,7 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 		}
 	}
 	for _, it := range b.items {
-		if it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() {
+		if it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() || it.commandFYI() {
 			continue
 		}
 		if isSelfAuthoredInboxItem(it, owner, ownEmails) {
@@ -957,7 +957,7 @@ type todoForwardDelivery struct {
 func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, snap InboxItem, m todoForwardMatch) {
 	b := &s.inbox
 	b.mu.Lock()
-	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.externallyRouted() &&
+	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.externallyRouted() && !it.commandFYI() &&
 		(snap.nowKey() != NowDoneMuted || m.wait && it.nowKey() == NowDoneMuted)
 	b.mu.Unlock()
 	if !stillLegacy {

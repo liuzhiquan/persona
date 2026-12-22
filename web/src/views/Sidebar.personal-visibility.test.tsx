@@ -2,13 +2,14 @@
 // Exercise the mounted entry through the real REST client and both list stores, including cold and live updates.
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
 });
 import { initI18n, t } from "../i18n";
 import { agentsChanged, refreshAgentSessions, resetAgents, setAgentListMode, type AgentSession, type AgentSourceStatus } from "../lib/agents";
+import { loadPages } from "../lib/lazy-page";
 import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
 import { getState, reset } from "../lib/store";
 import { PersonalAgents } from "./shell/navigation/SidebarRows";
@@ -27,6 +28,7 @@ const hidden = () => expect(host.innerHTML).toBe("");
 const shown = () => expect(host.textContent).toContain(t("sidebar.personal_agents"));
 const update = async () => { await act(async () => agentsChanged([])); await flush(); };
 
+beforeAll(loadPages); // the paged list is a chunk of its own (views/agents/paged-list.ts)
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();

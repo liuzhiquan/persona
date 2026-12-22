@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/node/computerport"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 )
 
 // cuaGateStub is the root-side stand-in for the computer-use module's CuaGateBridge. The gate's own verdict logic

@@ -1,3 +1,4 @@
+import { nativeSheetInset } from '../platform/NativeInsets';
 import { Symbols } from '../design/Symbols';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { Tokens } from '../design/Tokens';
@@ -21,7 +22,7 @@ function boardMark(row: TaskTrayRow) {
 @Builder
 export function boardRowContent(row: TaskTrayRow, environment: NativeEnvironment,
   time: () => NeedsYouTimePart, tint: (tone: NeedsYouTimeTone) => ResourceColor) {
-  Row({space:12}) {
+  Row({ space: Tokens.spaceM }) {
     boardMark(row)
     Column({space:2}) {
       Text(row.title).fontColor(Colors.ink)
@@ -29,14 +30,15 @@ export function boardRowContent(row: TaskTrayRow, environment: NativeEnvironment
         .minFontScale(Tokens.typeMinScale('bodyUi'))
         .maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-      Row({space:5}) {
+      Row({ space: Tokens.spaceXs }) {
         if (row.kind==='agent') SymbolGlyph(Symbols.agents).fontSize('13vp').fontColor([Colors.secondary])
         Text(row.note).fontColor(Colors.secondary)
           .fontSize(Tokens.typeSize('caption', environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-      }.constraintSize({minHeight:14})
+          .layoutWeight(1)
+      }.width('100%').constraintSize({ minHeight: Tokens.spaceL })
       if (time().text) {
         Text(time().text)
           .fontSize(Tokens.typeSize('label', environment.isCompactSlab))
@@ -48,8 +50,9 @@ export function boardRowContent(row: TaskTrayRow, environment: NativeEnvironment
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-    SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary])
-  }.width('100%').padding({left:20,right:20,top:14,bottom:14}).constraintSize({minHeight:row.note ? 67.5 : 66})
+    SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
+      .width(Tokens.spaceL).flexShrink(0).accessibilityLevel('no')
+  }.width('100%').alignItems(VerticalAlign.Center).padding({left:20,right:20,top:14,bottom:14}).constraintSize({minHeight:row.note ? 67.5 : 66})
 }
 
 @ComponentV2
@@ -57,9 +60,15 @@ export struct AssistantTaskBoard {
   @Require @Param boardRows: TaskTrayRow[];
   @Param boardBucketFilter: string = '';
   @Local environment: NativeEnvironment = nativeEnvironment;
+  @Local private bottomInsetVp: number = 0;
   @Event timeKey: (row: TaskTrayRow) => string = (_row: TaskTrayRow): string => '';
   @BuilderParam closeButton: () => void;
   @BuilderParam rowButton: (bucket: string, row: TaskTrayRow) => void;
+
+  @Monitor('environment.safeBottomPx')
+  private measureBottomInset(): void {
+    this.bottomInsetVp = nativeSheetInset(this.getUIContext(), 'tasks-board', this.environment.safeBottomPx);
+  }
 
   private boardSectionTitle(bucket: string): string {
     return tr(bucket==='needs' ? 'needs_you' : bucket==='working' ? 'working' : bucket==='failed' ? 'tray_did_not_start' :
@@ -123,10 +132,11 @@ export struct AssistantTaskBoard {
                 }.width('100%').alignItems(HorizontalAlign.Start)
               }
             },(bucket:string) => bucket)
-          }.width('100%').padding({left:16,right:16,bottom:24})
+          }.width('100%').padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.spaceXl + this.bottomInsetVp })
         }.layoutWeight(1).width('100%').align(Alignment.Top)
       }
     }.width('100%').height('100%').backgroundColor(Colors.sheetBackground).id('tasks-board')
+      .onAreaChange((): void => { this.measureBottomInset(); })
   }
 
   build() {

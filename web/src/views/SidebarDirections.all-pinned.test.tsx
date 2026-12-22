@@ -320,7 +320,9 @@ describe("Controlled SidebarDirectionsSection and pure sidebar direction helpers
     const toggle = host.querySelector<HTMLButtonElement>('[data-direction="dir-1"] button[aria-expanded]')!;
     await act(async () => { toggle.click(); });
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect(host.querySelector('a[href="/todos?id=todo-1"]')?.textContent).toContain("Synthetic task");
+    const todoLink = host.querySelector<HTMLAnchorElement>('a[href^="/todos?id=todo-1"]');
+    expect(todoLink?.getAttribute("href")).toBe("/todos?id=todo-1&standalone=1");
+    expect(todoLink?.textContent).toContain("Synthetic task");
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

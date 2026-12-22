@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import type { PermissionDiff, PermissionDiffLine, PermissionDiffLineKind } from '../core/PermissionDiff';
 import { PERMISSION_DIFF_MAX_LINES, permissionDiffTotals } from '../core/PermissionDiff';
 import { Colors } from '../design/Colors';
@@ -11,11 +12,28 @@ export struct PermissionDiffView {
   @Require @Param diff: PermissionDiff;
   @Param requestKey: string = '';
   @Local private expanded: boolean = false;
+  @Local private viewport: number = 0;
+  private readonly codeScroller: Scroller = new Scroller();
   @Local private env: NativeEnvironment = nativeEnvironment;
+
+  // Measure intrinsic text, not the stretched rows: a smaller diff or font
+  // must be able to shrink the scroll extent again.
+  @Computed get contentWidth(): number {
+    const ui = this.getUIContext();
+    const measure = ui.getMeasureUtils();
+    const fontSize = Tokens.cappedFontVp('codeBlock', this.env.fontScale, this.env.isCompactSlab);
+    let widest = 0;
+    for (const line of this.visibleLines()) {
+      const pixels = measure.measureText({ textContent: this.lineText(line), fontFamily: 'monospace', fontSize: fontSize });
+      widest = Math.max(widest, pixels);
+    }
+    return Math.min(36000, Math.ceil(ui.px2vp(widest)) + 2 * Tokens.spaceS);
+  }
 
   @Monitor('requestKey')
   resetDiffState(): void {
     this.expanded = false;
+    this.codeScroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
   private allLines(short: boolean): PermissionDiffLine[] {
@@ -123,21 +141,25 @@ export struct PermissionDiffView {
       }.width('100%')
 
       Column() {
-        ForEach(this.visibleLines(), (line: PermissionDiffLine, index: number) => {
-          Row() {
-            Text(this.lineText(line))
-              .fontFamily('monospace')
-              .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('codeBlock'))
-              .maxFontScale(Tokens.typeMaxScale('codeBlock'))
-              .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.env.fontScale, this.env.isCompactSlab))
-              .fontColor(this.lineInk(line.kind))
-              .width('100%')
-              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-          }
-          .width('100%')
-          .backgroundColor(this.lineFill(line.kind))
-        }, (line: PermissionDiffLine, index: number) => String(index) + ':' + line.kind + ':' + line.text)
+        Scroll(this.codeScroller) {
+          Column() {
+            ForEach(this.visibleLines(), (line: PermissionDiffLine, index: number) => {
+              Text(this.lineText(line))
+                .fontFamily('monospace')
+                .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('codeBlock'))
+                .maxFontScale(Tokens.typeMaxScale('codeBlock'))
+                .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(this.lineInk(line.kind))
+                .width('100%')
+                .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
+                .backgroundColor(this.lineFill(line.kind))
+            }, (line: PermissionDiffLine, index: number) => String(index) + ':' + line.kind + ':' + line.text)
+          }.width(Math.max(this.viewport, this.contentWidth)).alignItems(HorizontalAlign.Start)
+        }
+        .width('100%').align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(Tokens.spaceL) })
+        .onAreaChange((_before: Area, area: Area): void => { this.viewport = Number(area.width); })
 
         if (!this.expanded && this.totalShortLines() > PERMISSION_DIFF_MAX_LINES) {
           Button(tr('perm_diff_show_all').replace('{count}', String(this.totalFullLines())), {

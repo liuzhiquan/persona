@@ -198,7 +198,7 @@ func (s *Service) saveInboxPrepared(ctx context.Context, changed []*InboxItem, p
 	return s.saveInboxRows(ctx, changed, nil, prepare, finish, nil, false, nil)
 }
 
-func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool), merge map[string]InboxItem, replay bool, receipt *inboxreconcile.WriteReceipt) map[string]bool {
+func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool), merge map[string]InboxItem, replay bool, receipt *inboxreconcile.WriteReceipt, guard ...*inboxWrite) map[string]bool {
 	visible := len(changed)
 	changed = append(changed, silent...)
 	b := &s.inbox
@@ -226,6 +226,7 @@ func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxIte
 	b.forgetListed(changed)
 	rows := make([]db.InboxRow, 0, len(changed))
 	events := map[string][]assistantwire.ExternalInboxEvent{}
+	var reservations inboxreconcile.ReviewReceipts
 	now := time.Now()
 	for i, it := range changed {
 		if current := b.items[it.ID]; current != it {
@@ -245,6 +246,12 @@ func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxIte
 		}
 		if i < visible && !it.externalChecking && len(it.externalMoves) != 0 {
 			events[it.ID] = slices.Clone(it.externalMoves)
+			if r := row.ExternalReview; r != nil && r.SessionID == "" {
+				alt := *row
+				alt.invalidateExternalReview()
+				data, _ := json.Marshal(&alt)
+				reservations.Reserve(r.EventKey, db.InboxRow{ID: alt.ID, Data: data, UpdatedAt: alt.UpdatedAt, DoneAt: alt.DoneAt})
+			}
 		}
 		if done := b.closing.Decision(it); done != nil && row.DoneAt == it.DoneAt && row.MergedInto == it.MergedInto {
 			decisions[it] = done
@@ -269,7 +276,17 @@ func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxIte
 	var failed map[string]bool
 	if st := s.inboxDB(); st != nil {
 		routing, _ := st.(externalInboxStore)
-		failed = inboxreconcile.PutRows(ctx, st, routing, source, post, s.logf, rollback, rows, events, now)
+		if store, ok := st.(inboxreconcile.ReviewStore); ok && len(guard) == 1 && guard[0].review != nil {
+			w := guard[0]
+			failed, w.superseded = inboxreconcile.PutReview(ctx, store, rows[0], &w.prev, func(prior *InboxItem) []byte {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				b.stored(prior)
+				return itemState(prior)
+			}, s.logf)
+		} else {
+			failed = inboxreconcile.PutRows(ctx, st, reservations.Writer(routing), source, post, s.logf, rollback, rows, events, now)
+		}
 		receipt.Confirm(failed[rows[0].ID])
 	}
 	var plans []inboxautoagent.HardBrakeTarget
@@ -285,6 +302,10 @@ func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxIte
 		}, func(id string) bool { return b.items[id] == nil || b.items[id].open() })
 		for _, it := range changed {
 			if sent := events[it.ID]; len(sent) > 0 && !failed[it.ID] {
+				if reservations.Duplicate(it.ID, it.ExternalReview) {
+					it.invalidateExternalReview()
+					b.touched(it.ID)
+				}
 				it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
 					return slices.ContainsFunc(sent, func(saved assistantwire.ExternalInboxEvent) bool { return e.Key == saved.Key })
 				})

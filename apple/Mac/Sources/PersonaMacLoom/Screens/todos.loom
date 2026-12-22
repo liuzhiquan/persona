@@ -19,15 +19,72 @@ func open(t) = t.done_at == nil || t.done_at == ""
 func shown() = filter(todos, t => showDone || open(t))
 func due(t) = t.due_date ?? t.due_at ?? ""
 func asTask(t) = [...t, "domain": "task", "notes_preview": t.notes_preview ?? "", "manager": t.manager ?? ""]
-func asPersonal(t) = [...t, "domain": "personal", "notes_preview": t.notes_preview ?? t.notes ?? "", "manager": t.manager ?? ""]
-func personalRows(taskRows, items) = map(filter(items, t => t.schedule_only != true && !contains(map(taskRows, x => x.id), t.id)), t => asPersonal(t))
+func asPersonal(t, manager) = [...t, "domain": "personal", "notes_preview": t.notes_preview ?? t.notes ?? "", "manager": manager]
+func freshPersonal(existing, items) = filter(items, t => t.schedule_only != true && !contains(map(existing, x => x.id), t.id))
+func taskPath(cursor) = cursor == "" ? "/api/v1/tasks?include=owner_rows" : "/api/v1/tasks?include=owner_rows&cursor=\(qv(cursor))"
+
+// Core Tasks are paged: follow next_cursor with the same include=owner_rows query condition, bounded to 50 pages and
+// rejecting a repeated cursor so a malformed Hub cannot loop forever. The native request boundary verifies the
+// owner-row honoring header and falls back to the complete legacy /api/v1/todos ledger when an older Hub ignores it.
+async func loadTasks() {
+    var rows = []
+    var cursor = ""
+    var more = true
+    var seen = []
+    for page in range(50) {
+        if more {
+            let r = await hub.get(taskPath(cursor))
+            rows = rows + map(r?.tasks ?? [], t => asTask(t))
+            let next = r?.next_cursor ?? ""
+            if next == "" || contains(seen, next) {
+                more = false
+            } else {
+                seen = seen + [next]
+                cursor = next
+            }
+        }
+    }
+    return rows
+}
+
+// Personal To-dos live in every roster Manager whose module.personal-todos is enabled. Read each Manager's list (the
+// default Manager without a Manager header, the others with their id), stamp the Manager on every row so writes route
+// back to it, drop schedule-only rows and deduplicate ids across Core and the Managers already read.
+async func loadPersonal(taskRows) {
+    var personal = []
+    var managers = []
+    try {
+        let roster = await hub.get("/api/v1/managers")
+        managers = roster?.managers ?? []
+    } catch _ {
+        managers = []
+    }
+    let declared = filter(managers, m => m.module_features != nil)
+    if count(declared) == 0 {
+        let p = await hub.get("/api/v1/modules/personal-todos/items")
+        return map(freshPersonal(taskRows, p?.items ?? []), t => asPersonal(t, ""))
+    }
+    let stamp = count(managers) > 1
+    let enabled = filter(declared, m => contains(m.module_features ?? [], "module.personal-todos"))
+    for m in enabled {
+        let id = m.id ?? ""
+        var p = nil
+        if m.default == true {
+            p = await hub.get("/api/v1/modules/personal-todos/items")
+        } else {
+            p = await hub.get("/api/v1/modules/personal-todos/items", id)
+        }
+        let fresh = freshPersonal(taskRows + personal, p?.items ?? [])
+        personal = personal + map(fresh, t => asPersonal(t, stamp ? id : ""))
+    }
+    return personal
+}
 
 on appear() {
     try {
-        let r = await hub.get("/api/v1/tasks")
-        let taskRows = map(r?.tasks ?? [], t => asTask(t))
-        let p = await hub.get("/api/v1/modules/personal-todos/items")
-        todos = taskRows + personalRows(taskRows, p?.items ?? [])
+        let taskRows = await loadTasks()
+        let personal = await loadPersonal(taskRows)
+        todos = taskRows + personal
         error = ""
     } catch err {
         error = str(err)

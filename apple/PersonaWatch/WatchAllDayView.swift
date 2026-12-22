@@ -11,7 +11,7 @@ struct WatchAllDayView: View {
     @AppStorage(WatchSync.phoneDayKey) private var phoneDay: Int?
     /// Absent until the phone says; only a phone that says its hub can't write the recap shows the line.
     @AppStorage(WatchSync.phoneDayHubKey) private var phoneDayHub = true
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means off.
     @AppStorage(WatchSync.phoneRecordingKey) private var phoneRecording: String?
     /// Erasing waits for its confirmation: it can't be undone, and it reaches the iPhone and Knowledge too.
     @State private var erasing = false
@@ -73,7 +73,7 @@ struct WatchAllDayView: View {
     /// before (it stopped by itself).
     @ViewBuilder private func waiting(_ access: AllDayAlertPolicy.Access) -> some View {
         if access == .moduleOff { WatchRecordingOffLine() } else { WatchAllDayConsentLine(access: access) }
-        if allDay.dayOpen { erase }
+        if access != .moduleOff, allDay.dayOpen { erase }
         if allDay.state == .stopped { stop }
     }
 
@@ -88,18 +88,18 @@ struct WatchAllDayView: View {
                     .buttonStyle(.borderedProminent)
                     .recordingPrimaryGesture()
                     .accessibilityIdentifier("watch-allday-start")
-                if allDay.dayOpen { erase }
+                if offers.erases, allDay.dayOpen { erase }
             case .recording:
                 actions(recording: true, offers: offers)
                 stop
             case .paused, .interrupted:
-                resume
+                if offers.starts { resume }
                 actions(recording: false, offers: offers)
                 stop
             case .stopped:
                 // No capture runs to mark a meeting in; what it recorded can still be erased.
-                resume
-                if allDay.dayOpen { erase }
+                if offers.starts { resume }
+                if offers.erases, allDay.dayOpen { erase }
                 stop
             }
         }
@@ -107,7 +107,7 @@ struct WatchAllDayView: View {
 
     /// Icon-only, each named for VoiceOver. Pause and Bookmark only while recording: a paused day has no audio to
     /// mark; a meeting mark and erasing the last 10 minutes still make sense.
-    /// With the hub's recording module off (`offers.marks` false) the two marks go; Pause and erasing stay.
+    /// While the module is off, neither marking nor erasing is available.
     private func actions(recording: Bool, offers: WatchRecordingOffers) -> some View {
         VStack(spacing: Theme.Space.s) {
             if recording {
@@ -127,10 +127,12 @@ struct WatchAllDayView: View {
                     }
                     .accessibilityIdentifier("watch-allday-meeting")
                 }
-                Button { erasing = true } label: {
-                    Label("Erase last 10 minutes", systemImage: Theme.Icon.delete).labelStyle(.iconOnly)
+                if offers.erases {
+                    Button { erasing = true } label: {
+                        Label("Erase last 10 minutes", systemImage: Theme.Icon.delete).labelStyle(.iconOnly)
+                    }
+                    .accessibilityIdentifier("watch-allday-erase-recent")
                 }
-                .accessibilityIdentifier("watch-allday-erase-recent")
             }
         }
     }
@@ -194,7 +196,7 @@ struct WatchAllDayCard: View {
     @State private var allDay = WatchAllDay.shared
     /// The phone's `recordingDay`: absent from a phone that doesn't take day recordings, 0 until its user agrees.
     @AppStorage(WatchSync.phoneDayKey) private var phoneDay: Int?
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means off.
     @AppStorage(WatchSync.phoneRecordingKey) private var phoneRecording: String?
 
     var body: some View {

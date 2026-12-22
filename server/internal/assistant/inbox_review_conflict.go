@@ -89,8 +89,7 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	b.mu.Lock()
 	b.externalCapture = s.externalInboxDB() != nil
 	b.batch = newInboxBatch()
-	// This hub-generated, already-tiered activity is admitted immediately even
-	// when the forge connector is an extension. Never strand it in batch.items.
+	// This already-tiered activity skips model admission, including on an extension.
 	b.batch.only = map[string]bool{}
 	changed := b.applyConnector(source, name, []connector.InboxThing{thing}, thing.At)
 	// Keep the ordinary mute and rollback rules, scoped to this new activity.
@@ -103,6 +102,7 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	// this finishes, externalChecking deliberately excludes legacy forwarding.
 	s.prepareExternalInbox(ctx, changed)
 	b.mu.Lock()
+	changed, _ = b.sortBatch(b.batch, changed, thing.At)
 	b.settleRound()
 	writes := b.roundSaved(changed)
 	b.batch = nil

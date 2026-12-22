@@ -85,17 +85,20 @@ public struct ModuleDescriptor: Hashable, Sendable {
     public let slots: Set<ModuleSlot>
     /// The Settings and deep-link slots can present stored records while the hub has the module off.
     public let keepsHistory: Bool
+    /// Opt-in modules need a positive flag from this connection, not a cache or a legacy default.
+    public let requiresLiveHello: Bool
 
-    public init(id: ModuleID, feature: String? = nil, slots: Set<ModuleSlot>, keepsHistory: Bool = false) {
+    public init(id: ModuleID, feature: String? = nil, slots: Set<ModuleSlot>, keepsHistory: Bool = false, requiresLiveHello: Bool = false) {
         self.id = id
         self.feature = feature
         self.slots = slots
         self.keepsHistory = keepsHistory
+        self.requiresLiveHello = requiresLiveHello
     }
 
     /// A module the hub can turn off: its feature is `module.<id>` (`HubModules`).
-    public init(id: ModuleID, hubGated: Bool, slots: Set<ModuleSlot>, keepsHistory: Bool = false) {
-        self.init(id: id, feature: hubGated ? Self.hubFeature(for: id) : nil, slots: slots, keepsHistory: keepsHistory)
+    public init(id: ModuleID, hubGated: Bool, slots: Set<ModuleSlot>, keepsHistory: Bool = false, requiresLiveHello: Bool = false) {
+        self.init(id: id, feature: hubGated ? Self.hubFeature(for: id) : nil, slots: slots, keepsHistory: keepsHistory, requiresLiveHello: requiresLiveHello)
     }
 
     /// The hub feature flag of module `id`: `module.<id>`.

@@ -126,3 +126,10 @@ describe("the Terminal page (/shell)", () => {
     expect(routeAfterSwitch({ name: "shell" })).toBeNull();
   });
 });
+
+describe("standalone task routeAfterSwitch", () => {
+  it("drops id and standalone when switching assistants from a standalone task", () => {
+    expect(routeAfterSwitch({ name: "todos", id: "t-ask", standalone: true })).toEqual({ name: "todos" });
+    expect(routeAfterSwitch({ name: "tasks", id: "t-ask", standalone: true })).toEqual({ name: "tasks" });
+  });
+});

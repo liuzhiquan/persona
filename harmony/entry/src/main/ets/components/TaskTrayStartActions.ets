@@ -1,3 +1,5 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { scaledControlMinHeight } from '../core/VisualAccessibilityAudit';
 import { Colors } from '../design/Colors';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
@@ -37,18 +39,27 @@ export struct TaskTrayStartActions {
   }
   @Builder action(key:string,label:string) {
     Button(label,{type:ButtonType.Capsule}).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
-      .constraintSize({minHeight:30}).padding({left:10,right:10}).backgroundColor(key==='remove' ? Colors.control : Colors.link)
-      .responseRegion({ x: 0, y: -7, width: '100%', height: Tokens.controlBar })
-      .fontColor(key==='remove' ? Colors.ink : Color.White).enabled(this.recovery.canAct(key==='remove'?'remove':'retry'))
+      .constraintSize({ minHeight: scaledControlMinHeight(Tokens.lineHeightCaption, nativeEnvironment.fontScale,
+        Tokens.spaceS, Tokens.touch), maxWidth: '100%' })
+      .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+      .backgroundColor(key==='remove' ? Colors.control : Colors.action)
+      .fontColor(key==='remove' ? Colors.ink : Colors.onAction).enabled(this.recovery.canAct(key==='remove'?'remove':'retry'))
       .onClick(()=>{if (key==='remove') this.remove();else this.recovery.act('retry',key==='retry-launcher'?this.recovery.alternative:'');})
       .id('action-tray.'+key)
   }
   build() {
-    if (this.recovery.id && this.recovery.state!=='starting' && this.recovery.state!=='gone') Column({space:6}) {
+    if (this.recovery.id && this.recovery.state!=='starting' && this.recovery.state!=='gone') Column({ space: Tokens.spaceS }) {
       if (this.recovery.question) TaskStartupQuestionCard({recovery:this.recovery,question:this.recovery.question!})
       if (this.recovery.alternative) this.action('retry-launcher',tr('task_recovery_instead').replace('{launcher}',this.recovery.alternative))
-      Row({space:6}) { this.action('retry',tr('retry')); this.action('remove',tr('remove')) }
+      Flex({
+        wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceS) }
+      }) {
+        this.action('retry',tr('retry'))
+        this.action('remove',tr('remove'))
+      }.width('100%')
       if (this.recovery.statusMessage() && !this.recovery.question) Text(tr(this.recovery.statusMessage())).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
-    }.width('100%').padding({left:36,right:12,bottom:6}).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding({ left: 36, right: Tokens.spaceM, bottom: Tokens.spaceS }).alignItems(HorizontalAlign.Start)
   }
 }

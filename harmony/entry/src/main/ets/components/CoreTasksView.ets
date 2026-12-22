@@ -1467,7 +1467,7 @@ export struct CoreTasksView {
   }
 
   @Builder taskRow(row: RepeatItem<TasksKernelItemSummary>) {
-    Row() {
+    Row({ space: Tokens.spaceS }) {
       Button({ type: ButtonType.Normal }) {
         Column({ space: Tokens.spaceXs }) {
           Row({ space: Tokens.spaceS }) {
@@ -1763,6 +1763,7 @@ export struct CoreTasksView {
             }
           }
         }
+        .contentEndOffset(Tokens.spaceXl)
         .cachedCount(this.model.listCachedCount('core_tasks', this.env.activePaneCount))
         .width('100%')
         .height('100%')

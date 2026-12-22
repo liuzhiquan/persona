@@ -6,6 +6,16 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
+// InboxExternalReview is stored with a source move and omitted from client lists. Before recipient resolution
+// the empty session holds the deadline but grants no write access.
+type InboxExternalReview struct {
+	SessionRef
+	EventKey     string    `json:"event_key"`
+	SourceCursor string    `json:"source_cursor"`
+	Generation   uint64    `json:"generation"`
+	DeadlineAt   time.Time `json:"deadline_at"`
+}
+
 // InboxConnector is an item's thread in a connector and how it is answered.
 type InboxConnector struct {
 	ReleaseEntity *connectorwire.ReleaseEntity `json:"release_entity,omitempty"`

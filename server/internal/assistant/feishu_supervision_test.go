@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -176,7 +177,7 @@ func TestLarkTerminalProtectedInput(t *testing.T) {
 		Question: "Which edition?", Detail: privateText,
 		Options: []screen.Option{{Key: "1", Label: "Pocket", Detail: privateText}, {Key: "2", Kind: screen.KindTypeSomething, Label: "Other", Text: privateText}},
 	}}
-	if !routable(ix) || strings.Contains(terminalQuestionText(ix), privateText) {
+	if !routable(ix) || strings.Contains(ownercard.TerminalQuestionText(ix), privateText) {
 		t.Fatal("only a choice's question and plain labels can go to its supervisor")
 	}
 	for name, change := range map[string]func(*proto.Interaction){
@@ -193,7 +194,7 @@ func TestLarkTerminalProtectedInput(t *testing.T) {
 		}
 	}
 	// A command approval, a warning and a countdown are the supervisor's to decide (#13752's rule for permissions);
-	// the plain-question wording (terminalQuestion) is for the ordinary choice only.
+	// the plain-question wording (ownercard.TerminalQuestion) is for the ordinary choice only.
 	for name, change := range map[string]func(*proto.Interaction){
 		"command":  func(v *proto.Interaction) { v.Dialog.Command = "example" },
 		"warning":  func(v *proto.Interaction) { v.Dialog.Warning = "warning" },
@@ -202,8 +203,8 @@ func TestLarkTerminalProtectedInput(t *testing.T) {
 		v, d := ix, *ix.Dialog
 		v.Dialog = &d
 		change(&v)
-		if !routable(v) || terminalQuestion(v) || userScreen(v) != "" {
-			t.Errorf("%s prompt: routable %v, ordinary %v, user's %q", name, routable(v), terminalQuestion(v), userScreen(v))
+		if !routable(v) || ownercard.TerminalQuestion(v) || userScreen(v) != "" {
+			t.Errorf("%s prompt: routable %v, ordinary %v, user's %q", name, routable(v), ownercard.TerminalQuestion(v), userScreen(v))
 		}
 	}
 	for _, fixture := range []string{"claude-2.1.322-bypass-confirm-160.txt", "claude-2.1.312-trust-162.txt"} {
@@ -213,7 +214,7 @@ func TestLarkTerminalProtectedInput(t *testing.T) {
 		}
 		ix.Dialog = screen.ParseDialog(string(plain))
 		// Held by the supervisor (never pushed on its own), but only the owner answers it: ask_escalate.
-		if ix.Dialog == nil || !routable(ix) || userScreen(ix) == "" || terminalQuestion(ix) {
+		if ix.Dialog == nil || !routable(ix) || userScreen(ix) == "" || ownercard.TerminalQuestion(ix) {
 			t.Errorf("%s permission should remain the owner's to answer", fixture)
 		}
 	}

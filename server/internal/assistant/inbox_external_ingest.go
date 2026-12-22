@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -11,24 +10,19 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 type externalInboxStore interface {
+	taskapp.ExternalSweepStore
 	ConfiguredExternalRefs(context.Context, []assistantwire.ExternalRef) ([]assistantwire.ExternalRef, error)
-	ExternalInboxCaptureRefs(context.Context, []assistantwire.ExternalRef) (scoped, watched []assistantwire.ExternalRef, err error)
+	taskapp.ExternalRouteReader
 	ClaimExternalWatchHit(context.Context, assistantwire.ExternalWatchID, string, time.Time) (assistantwire.ExternalWatch, bool, error)
 	ReleaseExternalWatchHit(context.Context, assistantwire.ExternalWatchID, string, time.Time) error
 	SaveExternalInboxItems(context.Context, []db.InboxRow, []assistantwire.ExternalInboxEvent, time.Time) error
 	ClaimLegacyExternalInbox(context.Context, []assistantwire.ExternalInboxEvent, string, time.Time) (bool, error)
-	ExternalRoutingConfiguration(context.Context, []assistantwire.ExternalRef) (assistantwire.ExternalRoutingConfiguration, error)
-	AcquireExternalInboxSweepLease(context.Context, string, time.Duration) (*db.ManagerBackgroundLease, error)
-	RenewExternalInboxSweepLease(context.Context, *db.ManagerBackgroundLease, time.Duration) error
-	ReleaseExternalInboxSweepLease(context.Context, *db.ManagerBackgroundLease) error
-	ReadyExternalInboxEvents(context.Context, time.Time, int) ([]assistantwire.ExternalInboxWork, error)
 	LoadExternalInboxItem(context.Context, assistantwire.ExternalInboxItemID) (json.RawMessage, error)
-	RecentExternalInboxOwners(context.Context, assistantwire.ExternalRef, string) ([]assistantwire.ExternalInboxDelivery, error)
-	SaveExternalInboxProgress(context.Context, string, time.Time, *assistantwire.ExternalInboxPlan, bool) error
 }
 
 func (s *Service) externalInboxDB() externalInboxStore {
@@ -42,7 +36,18 @@ func (it *InboxItem) externallyRouted() bool {
 	return it.Last != "" && (it.ExternalRouteOf == it.Last || it.externalChecking)
 }
 
+func (it *InboxItem) commandFYI() bool {
+	return it.Source == "command" && !it.Urgent && (it.Tier == TierFYI || it.Connector != nil && it.Connector.RuleTier == TierFYI)
+}
+
 func (b *inboxBook) captureExternalInbox(it *InboxItem, sourceEvent []string) {
+	if c := it.Connector; c != nil && c.Oncall != nil && c.Oncall.Severity == connectorwire.OncallSeverityP0 {
+		it.Urgent, it.Tier = true, TierAction
+		b.explainExternalAction(it)
+	}
+	if it.commandFYI() {
+		return // The command filter has already settled this record.
+	}
 	if !b.externalCapture || len(it.ExternalPath) == 0 || !it.open() || it.Read || it.Kind == "bot_handoff" {
 		return
 	}
@@ -150,7 +155,7 @@ func cleanExternalText(text string, limit int) string {
 	return clip(oneLine(strings.ReplaceAll(text, "\x00", "")), limit)
 }
 
-// prepareExternalInbox checks opt-in in one read per Inbox batch. The source
+// prepareExternalInbox checks opt-in in bulk before publishing the batch. The source
 // snapshot is held out of the old automatic paths while that decision is pending.
 func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem) {
 	store := s.externalInboxDB()
@@ -173,30 +178,11 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 	if len(refs) == 0 {
 		return
 	}
-	scopedRefs := map[assistantwire.ExternalRef]bool{}
-	watchedRefs := map[assistantwire.ExternalRef]bool{}
-	scopedFound, watchedFound, err := store.ExternalInboxCaptureRefs(ctx, slices.Collect(maps.Keys(refs)))
+	routes, err := taskapp.LoadExternalRoutes(ctx, store, refs)
 	if err != nil {
-		// Journal the events for revalidation when the store recovers.
 		s.logf("inbox: checking external source configuration: %v", err)
-		scopedRefs = refs
-	} else {
-		for _, ref := range scopedFound {
-			scopedRefs[ref] = true
-		}
-		for _, ref := range watchedFound {
-			watchedRefs[ref] = true
-		}
 	}
-	if len(scopedRefs) == 0 && len(watchedRefs) == 0 {
-		b.mu.Lock()
-		for _, it := range changed {
-			it.externalMoves, it.externalChecking = nil, false
-		}
-		b.mu.Unlock()
-		return
-	}
-
+	now := time.Now().UTC()
 	owner := s.hello(ctx).Owner
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -204,17 +190,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		if !it.externalChecking {
 			continue
 		}
-		kept := it.externalMoves[:0]
-		for _, event := range it.externalMoves {
-			inScoped := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] })
-			inWatched := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
-			if !inScoped && !inWatched {
-				continue
-			}
-			event.WatchOnly = event.WatchOnly || !inScoped
-			kept = append(kept, event)
-		}
-		it.externalMoves = kept
+		it.externalMoves = routes.Captured(it.externalMoves)
 		it.externalChecking = false
 		if len(it.externalMoves) == 0 {
 			continue
@@ -225,18 +201,25 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		}
 		if !it.open() {
 			it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
-				return !e.EntityState.IsTerminal() || !slices.ContainsFunc(e.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
+				return !e.EntityState.IsTerminal() || !routes.Watched(e.Path)
 			})
 			for i := range it.externalMoves {
 				it.externalMoves[i].WatchOnly = true
 			}
 			continue
 		}
-		if slices.ContainsFunc(it.ExternalPath, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] }) {
+		if routes.Scoped(it.ExternalPath) {
 			it.ExternalRouteOf = it.Last
-			if it.Tier == "" {
+			if err != nil || it.Urgent || it.ownerOK() {
+				it.TriagedAt = it.Last
+				it.Tier = TierAction
+			} else if it.Tier == "" {
 				it.Tier = TierFYI
 			}
+			if it.Tier == TierAction {
+				b.explainExternalAction(it)
+			}
+			b.prepareExternalReview(it, routes, now)
 		}
 	}
 }

@@ -298,14 +298,14 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         id: "core/navigation.conversation-display",
         titleKey: "settings-ui-layout.item_sidebar_row_display",
         descKey: "settings-ui-layout.item_sidebar_row_display_desc",
-        icon: "sliders",
+        icon: "chevron",
         defaultVisibility: "pinned",
       },
       {
         id: "core/navigation.conversation-create",
         titleKey: "settings-ui-layout.item_sidebar_new_chat",
         descKey: "settings-ui-layout.item_sidebar_new_chat_desc",
-        icon: "compose",
+        icon: "plus",
         defaultVisibility: "pinned",
       },
       {

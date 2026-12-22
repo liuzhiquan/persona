@@ -319,6 +319,9 @@ func evaluatePersonaSettingsCard(ix proto.Interaction, tainted bool) GateDecisio
 		if strings.EqualFold(key, settings.DiscoveredOptInKey) {
 			return "", "discovered_opt_in_owner_approval_required"
 		}
+		if strings.EqualFold(key, settings.LaunchersHiddenKey) {
+			return "", "launchers_hidden_owner_approval_required"
+		}
 		if strings.EqualFold(key, settings.CrossSpaceBorrowKey) {
 			return "", "cross_space_borrow_owner_approval_required"
 		}

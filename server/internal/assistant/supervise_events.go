@@ -416,19 +416,13 @@ func taskWorkingSince(s *Service, id string) time.Time {
 	return cmp.Or(at, time.Now())
 }
 
-// resumeRoundView reads the latest turn-ledger round for the stale-accept rule (#33827).
-func (s *Service) resumeRoundView(id string) (work time.Time, closed, judged bool) {
-	if e, ok := s.turnOf(context.Background(), id); ok {
-		return e.Work, e.State == turnDone || e.State == turnInterrupted, e.Judged != nil
-	}
-	return time.Time{}, false, false
-}
-
-// checkStaleAccept is the stale-accept guard for task_review(accepted). The authoritative
-// revalidation inside the serialized write boundary is staleAcceptRefusalAtWork.
-func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string, allowReconcile bool) error {
+// checkStaleAccept is the stale-accept guard for task_review(accepted). When allowReconcile is
+// true, stopped-round reconciliation runs first (judging any readable unjudged closed turn);
+// if the round is still unjudged afterwards, resumedReview (read-only offline history) acts as
+// fallback and returns stillStopped for revalidation at the serialized write boundary.
+func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string, allowReconcile bool) (func() bool, error) {
 	if verdict != reviewAccepted || tp.Supervision == nil || tp.DoneAt != nil {
-		return nil
+		return nil, nil
 	}
 	uKey, suppressed := unconfirmedStart(ctx, s, tp.ID, "", false, false)
 	active, activeDetail := false, ""
@@ -436,31 +430,64 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 		if suppressed && tp.Supervision.ResumedAt == nil {
 			return taskapp.ResumedWorkErrorWithDetail(tp.ID, cmp.Or(activeDetail, roundbind.UnconfirmedAcceptWaitDetail(nil)))
 		}
-		return taskapp.ResumedWorkErrorWithDetail(tp.ID, s.resumedAcceptWaitDetail(ctx, *tp))
+		return s.resumedAcceptError(ctx, *tp)
 	}
-	return roundbind.CheckStaleAccept(tp.Supervision.ResumedAt != nil, suppressed, allowReconcile, func() bool {
+	ledgerRefusal := func() error {
+		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil {
+			if s.staleAcceptRefusalAtWork(cur.ID, reviewAccepted, true, true, cur.Supervision.ResumedAt) != nil {
+				return detailErr()
+			}
+		}
+		return nil
+	}
+	err := roundbind.CheckStaleAccept(tp.Supervision.ResumedAt != nil, suppressed, allowReconcile, func() bool {
 		if !slices.ContainsFunc(tp.Agents, func(a TodoAgent) bool { return a.active() }) {
 			return false
 		}
 		raw := s.withPersonWait(s.taskAgents(ctx, *tp))
 		active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, currentTaskAgents(raw, supersededAgents(*tp, raw))))
 		return active
-	}, func() bool { return confirmUnconfirmedIdle(ctx, s, *tp, uKey) }, detailErr, func() error {
-		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil {
-			if work, closed, judged := s.resumeRoundView(cur.ID); !taskapp.ResumeMarkerSuperseded(cur.Supervision.ResumedAt, work, closed, judged, s.taskWorkCurrent(cur.ID, work)) {
-				return detailErr()
+	}, func() bool { return confirmUnconfirmedIdle(ctx, s, *tp, uKey) }, detailErr, ledgerRefusal, func() {
+		*tp = reconcileStoppedResumedForAccept(ctx, s, *tp)
+	})
+	if err == nil {
+		return nil, nil
+	}
+	if _, stillSuppressed := unconfirmedStart(ctx, s, tp.ID, "", false, false); stillSuppressed && tp.Supervision.ResumedAt == nil {
+		return nil, err
+	}
+	stillStopped, blocked := s.resumedReview(ctx, *tp)
+	if blocked {
+		return nil, err
+	}
+	if allowReconcile {
+		roundbind.RunRecovering(&s.tasks.turns.mu, &s.tasks.turns.recovering, tp.ID, func() bool { return s.tasks.turns.settling(tp.ID) }, s.tasks.turns.recover.Enter, s.tasks.turns.recover.Done, func() {
+			if raw, ok := s.taskAgentsReached(ctx, *tp); ok {
+				if gone := supersededAgents(*tp, raw); len(currentTaskAgents(raw, gone)) > 0 {
+					s.recoverUnjudgedResumed(ctx, *tp, currentTaskAgents(raw, gone), gone, false)
+				}
 			}
+		})
+		if cur, ok := s.todoNow(tp.ID); ok {
+			*tp = cur
 		}
-		return nil
-	}, func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp) })
+		if ledgerRefusal() == nil {
+			return nil, nil
+		}
+		stillStopped, blocked = s.resumedReview(ctx, *tp)
+		if blocked {
+			return nil, err
+		}
+	}
+	return stillStopped, nil
 }
-
 // staleAcceptRefusalAtWork revalidates the round ledger and work edge while the
 // caller holds completionMu (the same lock taskWorks takes before publishing a
 // new working edge), closing the snapshot-to-write TOCTOU (#33827 P1 review).
 func (s *Service) staleAcceptRefusalAtWork(id, verdict string, snap, now bool, at *time.Time) error {
-	work, closed, judged := s.resumeRoundView(id)
-	return taskapp.StaleAcceptRefusalWithRound(id, verdict, snap, now, at, work, closed, judged, s.taskWorkCurrent(id, work))
+	e, ok := s.turnOf(context.Background(), id)
+	closed := ok && (e.State == turnDone || e.State == turnInterrupted)
+	return taskapp.StaleAcceptRefusalWithRound(id, verdict, snap, now, at, e.Work, closed, e.Judged != nil, s.taskWorkCurrent(id, e.Work))
 }
 
 // supervisedWorking: one of supervised task t's agents started a turn: a review waiting is moot (the work goes on),

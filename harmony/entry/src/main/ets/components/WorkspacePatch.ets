@@ -3,22 +3,42 @@ import { Tokens } from '../design/Tokens';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { PatchLine, patchLines } from '../models/WorkspaceBrowser';
 
+@Builder
+export function patchScrollCue() {
+  Stack({ alignContent: Alignment.Center }) {
+    SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize('14vp').fontColor([Colors.secondary])
+  }
+  .width(Tokens.spaceXl).height('100%')
+  .linearGradient({ direction: GradientDirection.Right,
+    colors: [[Colors.codeCanvasTransparent, 0], [Colors.codeHunk, 1]] })
+  .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+}
+
 @ComponentV2
 export struct WorkspacePatch {
   @Require @Param patch:string;
   @Param fileOnly:boolean = false;
   @Param compact:boolean = false;
+  @Param showOverflowCue:boolean = true;
+  // A host that draws the cue itself sets showOverflowCue=false and observes the scroll extent.
+  @Event onPatchWidth?: (width: number) => void;
   @Local available:number = 320;
   @Computed get lines():PatchLine[] { return patchLines(this.patch, this.fileOnly); }
   @Computed get isCompact(): boolean { return this.compact || nativeEnvironment.isCompactSlab || Tokens.isCompactWidth(this.available); }
   private codeScale(): number {
     return Math.max(Tokens.typeMinScale('codeBlock'), Math.min(Tokens.typeMaxScale('inlineCode'), nativeEnvironment.fontScale || 1));
   }
-  @Computed get contentWidth():number {
-    const columns=this.lines.reduce((n:number,line:PatchLine) => Math.max(n,line.text.length),0);
+  @Computed get lineWidth(): number {
+    const columns = this.lines.reduce((n: number, line: PatchLine) => Math.max(n, line.text.length), 0);
     const scale = this.codeScale();
-    const width = this.compact ? (columns+15)*7.4*scale+12 : (columns*7.8+80)*scale;
-    return Math.max(this.available,Math.min(36000,width));
+    const width = this.compact ? (columns + 15) * 7.4 * scale + Tokens.spaceM : (columns * 7.8 + 80) * scale;
+    return Math.min(36000, Math.ceil(width));
+  }
+  @Computed get cueClearance(): number {
+    return this.available > 0 && this.lineWidth > this.available ? Tokens.spaceXl : 0;
+  }
+  @Computed get contentWidth(): number {
+    return Math.max(this.available, this.lineWidth + this.cueClearance);
   }
   private gutter(line:PatchLine):string {
     const sign=line.kind==='added' ? '+' : line.kind==='removed' ? '−' : ' ';
@@ -33,7 +53,7 @@ export struct WorkspacePatch {
     if (kind==='hunk') return this.compact ? Colors.codeHunk : Colors.control;
     return Color.Transparent;
   }
-  build() {
+  @Builder patchScroller() {
     Scroll() {
       List() {
         Repeat<PatchLine>(this.lines).each((entry:RepeatItem<PatchLine>) => {
@@ -58,12 +78,22 @@ export struct WorkspacePatch {
                 .lineHeight(Tokens.typeLineHeightVp('codeBlock', nativeEnvironment.fontScale, this.isCompact)).fontFamily('monospace')
                 .fontColor(entry.item.kind==='hunk' || entry.item.kind==='meta' ? Colors.secondary : Colors.ink)
                 .copyOption(CopyOptions.LocalDevice)
-            }.width('100%').constraintSize({minHeight:16*this.codeScale()}).alignItems(VerticalAlign.Top)
+            }.width(this.contentWidth).constraintSize({minHeight:16*this.codeScale()}).alignItems(VerticalAlign.Top)
+              .padding({ right: this.cueClearance })
               .backgroundColor(this.fill(entry.item.kind))
-          }
+          }.width(this.contentWidth)
         }).key((line:PatchLine,index:number) => String(index)+':'+line.kind+':'+line.oldLine+':'+line.newLine+':'+line.text).virtualScroll({totalCount:this.lines.length,reusable:false})
       }.width(this.contentWidth).height('100%').padding({top:this.compact ? 6 : 0,bottom:this.compact ? 6 : 0})
+        .onSizeChange((_: SizeOptions, size: SizeOptions): void => { this.onPatchWidth?.(Number(size.width)); })
     }.scrollable(ScrollDirection.Horizontal).width('100%').height('100%').align(Alignment.TopStart)
       .onAreaChange((_:Area,a:Area) => this.available=Number(a.width)).id('session.git.patch')
+  }
+  build() {
+    Stack({ alignContent: Alignment.End }) {
+      this.patchScroller()
+      if (this.showOverflowCue && this.cueClearance > 0) {
+        patchScrollCue()
+      }
+    }.width('100%').height('100%')
   }
 }

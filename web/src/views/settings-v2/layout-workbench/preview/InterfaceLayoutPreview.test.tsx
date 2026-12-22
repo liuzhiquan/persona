@@ -23,7 +23,10 @@ import {
   SIDEBAR_CONVERSATIONS_REGION, projectSidebarConversations, sidebarConversationsPlacementBinding,
 } from "../../../sidebar-placements";
 import { InterfaceLayoutPreview } from "../../InterfaceLayoutPreview";
-import type { WorkbenchScene } from "../../interface-layout-catalog";
+import { WORKBENCH_REGIONS, type WorkbenchScene } from "../../interface-layout-catalog";
+import { Icon } from "../../../../ui/icons";
+import { SidebarRowDisplayButton } from "../../../SidebarDisplayControls";
+import { SectionAddView } from "../../../SectionAdd";
 import { createWorkbenchProjection, withNavigationPreferences } from "../projection";
 import { PreviewSidebar } from "./PreviewSidebar";
 import { ChatScene } from "./scenes/ChatScene";
@@ -131,6 +134,127 @@ describe("sidebar conversation placement fidelity", () => {
     const placements = host.querySelectorAll<HTMLElement>("[data-ui-placement]");
     expect(Array.from(placements, (node) => node.dataset.uiPlacement!).filter((id) => orderedIds.has(id)))
       .toEqual([...runtime.actions, ...runtime.sectionOrder]);
+  });
+
+  it("matches real SidebarRowDisplayButton and SectionAdd icons/appearance and mirrors SidebarDerived in three-column variant", () => {
+    const convRegionCatalog = WORKBENCH_REGIONS.find((r) => r.id === SIDEBAR_CONVERSATIONS_REGION)!;
+    expect(convRegionCatalog.items.find((i) => i.id === display)?.icon).toBe("chevron");
+    expect(convRegionCatalog.items.find((i) => i.id === create)?.icon).toBe("plus");
+
+    const refBox = document.createElement("div");
+    const refRoot = createRoot(refBox);
+    act(() => refRoot.render(
+      <>
+        <SidebarRowDisplayButton placementId={display} />
+        <SectionAddView label={t("sidebar.new_chat")} placementId={create} />
+        <Icon name="chevron" size={12} stroke={2} />
+        <Icon name="plus" size={12} stroke={2} />
+      </>,
+    ));
+    const realDisplaySvg = refBox.querySelector<SVGSVGElement>("[data-sidebar-row-display-btn] svg")!;
+    const realCreateSvg = refBox.querySelector<SVGSVGElement>(`[data-ui-placement="${create}"] svg`)!;
+    const expectedDisplaySvg = {
+      markup: realDisplaySvg.innerHTML,
+      width: realDisplaySvg.getAttribute("width"),
+      height: realDisplaySvg.getAttribute("height"),
+      strokeWidth: realDisplaySvg.getAttribute("stroke-width"),
+    };
+    const expectedCreateSvg = {
+      markup: realCreateSvg.innerHTML,
+      width: realCreateSvg.getAttribute("width"),
+      height: realCreateSvg.getAttribute("height"),
+      strokeWidth: realCreateSvg.getAttribute("stroke-width"),
+    };
+    act(() => refRoot.unmount());
+
+    const regionsById = buildEmptyRegions();
+    const onSelectItem = vi.fn();
+    act(() => root.render(
+      <PreviewSidebar
+        assistantName="Persona"
+        regionsById={regionsById}
+        navArrangement={{ top: [], groups: [], more: [], ids: [], keys: [] }}
+        activeRegionId={SIDEBAR_CONVERSATIONS_REGION}
+        focusedItemId={display}
+        showHidden={false}
+        onSelectZone={vi.fn()}
+        onSelectItem={onSelectItem}
+      />,
+    ));
+
+    const previewDisplay = host.querySelector<HTMLElement>(`[data-ui-placement="${display}"]`)!;
+    const previewCreate = host.querySelector<HTMLElement>(`[data-ui-placement="${create}"]`)!;
+    expect(previewDisplay).not.toBeNull();
+    expect(previewCreate).not.toBeNull();
+    expect(previewDisplay.hasAttribute("data-preview-row-display-btn")).toBe(true);
+    expect(previewDisplay.getAttribute("data-ui-focused")).toBe("true");
+    const previewDisplayBtn = previewDisplay.querySelector<HTMLButtonElement>("button")!;
+    const previewCreateBtn = previewCreate.querySelector<HTMLButtonElement>("button")!;
+    expect(previewDisplayBtn.style.width).toBe("20px");
+    expect(previewDisplayBtn.style.height).toBe("20px");
+    expect(previewDisplayBtn.className).toContain("uil-preview-row-display-btn");
+    expect(previewDisplayBtn.className).toContain("rounded-chip");
+    expect(previewDisplayBtn.className).toContain("border-line-strong");
+    expect(previewDisplayBtn.className).toContain("bg-hover");
+    expect(previewDisplayBtn.className).toContain("dark:bg-field");
+    expect(previewCreateBtn.style.width).toBe("20px");
+    expect(previewCreateBtn.style.height).toBe("20px");
+    expect(previewCreateBtn.className).toContain("uil-preview-conv-create-btn");
+
+    const previewDisplaySvg = previewDisplayBtn.querySelector("svg")!;
+    const previewCreateSvg = previewCreateBtn.querySelector("svg")!;
+    expect({
+      markup: previewDisplaySvg.innerHTML,
+      width: previewDisplaySvg.getAttribute("width"),
+      height: previewDisplaySvg.getAttribute("height"),
+      strokeWidth: previewDisplaySvg.getAttribute("stroke-width"),
+    }).toEqual(expectedDisplaySvg);
+    expect({
+      markup: previewCreateSvg.innerHTML,
+      width: previewCreateSvg.getAttribute("width"),
+      height: previewCreateSvg.getAttribute("height"),
+      strokeWidth: previewCreateSvg.getAttribute("stroke-width"),
+    }).toEqual(expectedCreateSvg);
+
+    // Pure preview click selects the item without opening any runtime menu.
+    act(() => previewDisplay.click());
+    expect(onSelectItem).toHaveBeenCalledWith(SIDEBAR_CONVERSATIONS_REGION, display, previewDisplay);
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    act(() => previewCreate.click());
+    expect(onSelectItem).toHaveBeenCalledWith(SIDEBAR_CONVERSATIONS_REGION, create, previewCreate);
+
+    // Three-column variant mirrors SidebarDerived: main chat + right actions on one centered row, directly above 3-tab switcher.
+    const threeColRegions = new Map(regionsById);
+    threeColRegions.set(SIDEBAR_CONVERSATIONS_REGION, {
+      ...regionsById.get(SIDEBAR_CONVERSATIONS_REGION)!,
+      variant: "three-column",
+    });
+    onSelectItem.mockClear();
+    act(() => root.render(
+      <PreviewSidebar
+        assistantName="Persona"
+        regionsById={threeColRegions}
+        navArrangement={{ top: [], groups: [], more: [], ids: [], keys: [] }}
+        activeRegionId={SIDEBAR_CONVERSATIONS_REGION}
+        focusedItemId={null}
+        showHidden={false}
+        onSelectZone={vi.fn()}
+        onSelectItem={onSelectItem}
+      />,
+    ));
+
+    const threeColHeader = host.querySelector<HTMLElement>('[data-preview-three-column-header="true"]')!;
+    const threeColTabs = host.querySelector<HTMLElement>('[data-preview-three-column-tabs="true"]')!;
+    expect(threeColHeader).not.toBeNull();
+    expect(threeColHeader.className).toContain("items-center");
+    expect(threeColHeader.querySelector('[data-ui-placement="protected/sidebar.main-chat"]')).not.toBeNull();
+    expect(threeColHeader.querySelector(`[data-ui-placement="${display}"]`)).not.toBeNull();
+    expect(threeColHeader.querySelector(`[data-ui-placement="${create}"]`)).not.toBeNull();
+    expect(threeColHeader.nextElementSibling).toBe(threeColTabs);
+
+    const threeColDisplay = threeColHeader.querySelector<HTMLButtonElement>(`[data-ui-placement="${display}"]`)!;
+    act(() => threeColDisplay.click());
+    expect(onSelectItem).toHaveBeenCalledWith(SIDEBAR_CONVERSATIONS_REGION, display, threeColDisplay);
   });
 });
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
@@ -64,6 +65,7 @@ type codexConn struct {
 	serviceTierRevision uint64
 	models              map[string]codexModelEfforts
 	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
+	startup             mcpcatalog.CodexStartup
 }
 
 type codexReply struct {

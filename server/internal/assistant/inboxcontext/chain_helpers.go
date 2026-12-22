@@ -111,12 +111,10 @@ func ItemStatus(open bool, tier string, hasSuggestion bool, suggestKind string, 
 	}
 	if hasHandling && !hasSuggestion {
 		switch handlingState {
-		case "looking", "agent":
+		case "looking", "agent", "waiting":
 			if urgent {
 				return "action"
 			}
-			return "working"
-		case "waiting":
 			return "working"
 		case "failed":
 			return "action"

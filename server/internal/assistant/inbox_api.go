@@ -544,6 +544,7 @@ func (s *Service) InboxItemJSON(ctx context.Context, id string) (json.RawMessage
 	}
 	c := *it
 	c.LastAlias = ""
+	c.ExternalReview, c.ExternalReviewGen = nil, 0
 	raw, _ := json.Marshal(&c)
 	return raw, true
 }

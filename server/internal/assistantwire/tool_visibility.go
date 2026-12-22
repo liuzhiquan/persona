@@ -207,6 +207,8 @@ type MCPLocalToolsReply struct {
 	MCPToolsReply
 	Session        wireids.SessionID `json:"session"`
 	HideWorkSearch bool              `json:"hide_work_search,omitempty"`
+	// Space is true when the caller is a conversation in a Space: its list must carry the Space tools.
+	Space bool `json:"space,omitempty"`
 }
 
 type MCPDiscoveryFailure string

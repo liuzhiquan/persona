@@ -2199,6 +2199,11 @@ final class AppModel {
     /// The health space's open conversations the hub has pushed, newest first (Health; `HealthModel` adds the hub's list).
     var healthConversations: [Session] { assistantLists(for: hub?.group ?? "").health }
 
+    /// Reuse the same destination for history. Existing conversations never grant access to the composer.
+    var showsHealthDestination: Bool {
+        Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil || !healthConversations.isEmpty
+    }
+
     /// The domain spaces' open conversations the hub has pushed, newest first (`SpaceHomeModel` adds each space's list).
     var spaceConversations: [Session] { assistantLists(for: hub?.group ?? "").spaces }
 
@@ -3680,6 +3685,7 @@ final class AppModel {
     func features(_ group: String) -> Set<String> { link(group)?.features ?? [] }
     /// What the hub-level group's hub listed (hub-level pages: connectors, skills…).
     var hubFeatures: Set<String> { hub?.features ?? [] }
+    var loadsHealth: Bool { hub?.loadsHealth == true }
     /// The pictures a message may carry on `group`'s hub (nil: the hub-level one) to a session of `agent`: its hello's
     /// `image_limits` (#12973), the standard ones from a hub before them.
     func imageLimits(_ group: String? = nil, agent: String? = nil) -> ImageLimits {
@@ -4791,7 +4797,7 @@ final class AppModel {
             // EventKit is asked off the main thread (#1337); a newer registration (a switch turned meanwhile) wins.
             let eventKit = await CalendarAccess.statusesOffMain()
             guard phoneRegistrations[link.group] == mine else { return }
-            sendPhoneRegistration(link, tools: PhoneToolRegistry.enabledSpecs(eventKit: eventKit))
+            sendPhoneRegistration(link, tools: PhoneToolRegistry.enabledSpecs(eventKit: eventKit, healthLoaded: link.loadsHealth))
         }
     }
 
@@ -5185,6 +5191,7 @@ final class AppModel {
             #endif
             #endif
             let previousSurfaceCapabilities = extensionSurfaceCapabilities
+            let hadHealth = link(group)?.loadsHealth
             link(group)?.received(hello)
             #if os(iOS)
             if isHub { refreshSavedPromptPlacements(reconnect: true) }
@@ -5197,6 +5204,10 @@ final class AppModel {
             if isHub { RecordingModule.tellSurfaces() } // the watch, the widgets and the control follow the recording module too (#15214)
             #if os(iOS)
             if isHub {
+                HealthSampleWatcher.shared.start()
+                if loadsHealth, hadHealth != true {
+                    Task { await HealthSampleWatcher.shared.foreground() }
+                }
                 workoutReports.handleHello(model: self)
                 Task { await HealthIntakeSync.shared.refresh(model: self) }
             }
@@ -5252,9 +5263,13 @@ final class AppModel {
             }
             if isHub { flushErrorReports(group) } // the feature may have come or gone with this hello (#5621)
             if isHub, link(group)?.isDemo == false { learnedRecordingDay(hello) }
-            #if DEBUG && (os(iOS) || os(visionOS))
-            // Registered on connect, before this hello said whether the hub keeps the runtime CLI from the agents.
-            if RuntimeCLI.overHub, let link = link(group) { registerPhone(link) }
+            #if os(iOS) || os(visionOS)
+            // The first registration may precede hello. Revoke as well as add health tools on changes.
+            var refreshPhone = hadHealth != link(group)?.loadsHealth
+            #if DEBUG
+            refreshPhone = refreshPhone || RuntimeCLI.overHub
+            #endif
+            if refreshPhone, let link = link(group) { registerPhone(link) }
             #endif
             #if DEBUG
             // `-showDesktopSample YES|link|links|both`: a Mac signed in, Persona Link on one computer, Persona Link on two, or a Mac
@@ -5750,7 +5765,8 @@ final class AppModel {
             return
         }
         #endif
-        let (content, isError) = await PhoneToolRegistry.call(name: name, args: args, autonomous: autonomous) { [weak self] summary in
+        let (content, isError) = await PhoneToolRegistry.call(name: name, args: args, autonomous: autonomous,
+            healthLoaded: { self.link(group)?.loadsHealth == true }) { [weak self] summary in
             await self?.confirm(summary) ?? false
         }
         guard let data = try? JSON.encoder.encode(content), let arr = try? JSONSerialization.jsonObject(with: data) else { return }
@@ -6317,7 +6333,7 @@ final class AppModel {
     /// Check at dispatch time too: capabilities can change while a menu or outbox bubble is on screen.
     func allowSend(_ key: SessionKey, forMessage: Bool = false) -> Bool {
         guard let s = session(key) else { return false }
-        guard s.canSend else {
+        guard s.canSend, !s.isHealth || link(key.group)?.loadsHealth == true else {
             toast = Toast(s.sourceSubtitle ?? String(localized: "This session is view-only"), style: .error)
             return false
         }
@@ -7716,7 +7732,7 @@ final class AppModel {
         setCollaborationRolesManager(nil)
         directionsReadFor = []
         directionNames = [:]
-        ModuleState.shared.follow(hub?.group ?? "", features: hub?.features ?? []) // the modules this hub allows (#13849)
+        ModuleState.shared.follow(hub?.group ?? "", features: hub?.currentFeatures ?? []) // the modules this hub allows (#13849)
         RecordingModule.tellSurfaces()
         if let g = hub?.group {
             assistantConfig = heldAssistant(g)
@@ -7739,6 +7755,7 @@ final class AppModel {
         SavedPromptStore.shared.forget()
         #if os(iOS)
         LarkMeetingJoinModel.shared.syncHubState()
+        HealthSampleWatcher.shared.start()
         workoutReports.handleHubChanged(model: self)
         refreshSavedPromptPlacements()
         #endif
@@ -8229,6 +8246,7 @@ final class AppModel {
 
     /// Archives an assistant conversation or brings it back: shown at once, the hub's push confirms it.
     func archiveConversation(_ k: SessionKey, _ archived: Bool) async {
+        guard session(k)?.isHealth != true || link(k.group)?.loadsHealth == true else { return }
         guard !isDeletedConversation(k), !deletingConversations.contains(k), let api = api(k.group) else { return }
         guard !archived || k != assistantMain else { return } // the hub refuses the main one too
         edit(machine: k.machineRef) { s in if s.sessionID == k.sessionID { s.archived = archived } }
@@ -8268,6 +8286,7 @@ final class AppModel {
 
     func canDeleteAssistantConversation(_ row: Session) -> Bool {
         let key = row.key
+        guard !row.isHealth || link(key.group)?.loadsHealth == true else { return false }
         guard !deletingConversations.contains(key), !isDeletedConversation(key) else { return false }
         let defaultState = assistantByGroup[key.group]
         let owner = row.manager ?? assistantItemManagers[key]
@@ -8518,7 +8537,7 @@ extension AppModel {
     /// in the background, told to the watch (`recordingDayHub`, with the consent and `recordingDayKeepDays`), and the
     /// upload tries a day an older manager or a refusal stopped once more.
     func learnedRecordingDay(_ hello: HubHello) {
-        let offered = hello.features.contains(RecordingDayContract.feature)
+        let offered = RecordingModule.allowance.offersWrites && hello.features.contains(RecordingDayContract.feature)
         let changed = RecordingDayDefaults.offered([]) != offered
         RecordingDayDefaults.remember(offered: offered)
         RecordingDayPhoneCapabilities.shared.hubChanged(offered: offered)

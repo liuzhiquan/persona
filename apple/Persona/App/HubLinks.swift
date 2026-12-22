@@ -185,6 +185,18 @@ final class HubLink: Identifiable {
 
     /// The hub requests go to: the one the socket is on.
     var config: ServerConfig { live.currentConfig ?? fallback }
+
+    /// A new socket must supply its own grants, even when it reuses the same credential.
+    private var awaitingHello = true
+    var currentFeatures: Set<String> { !awaitingHello && surfaceCapabilitiesConfig == config ? features : [] }
+
+    func awaitModuleHello() -> Bool {
+        guard !awaitingHello else { return false }
+        awaitingHello = true
+        return true
+    }
+
+    var loadsHealth: Bool { currentFeatures.loadsHealth }
     var api: APIClient {
         var c = APIClient(config: config, group: group)
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
@@ -271,6 +283,7 @@ final class HubLink: Identifiable {
     }
 
     func received(_ hello: HubHello) {
+        awaitingHello = false
         self.hello = hello
         if surfaceCapabilitiesConfig != config { surfaceCapabilitiesConfig = config }
         let f = Set(hello.features)
@@ -767,10 +780,23 @@ extension AppModel {
         tally(.tried(group: group, [outcome], since: start))
     }
 
-    /// The group's socket changed state (`LiveConnection.onChange`): not connected any more, for Developing Persona's
-    /// tally. Nothing while the switch is off.
+    /// Any loss of the socket invalidates live grants, including a failed reconnect or a sign-out.
     func socketChanged(_ group: String) {
         guard let link = link(group), !link.isDemo, link.live.state != .connected else { return }
+        let expired = link.awaitModuleHello()
+        if expired, hub === link {
+            ModuleState.shared.follow(group, features: [])
+            // Do not discard an in-progress capture on a transient reconnect.
+            RecordingModule.tellSurfaces(awaitingHello: true)
+            #if os(iOS)
+            HealthSampleWatcher.shared.start()
+            workoutReports.handleHello(model: self)
+            #endif
+        }
+        if expired, !link.features.isDisjoint(with: ["module.health", "module.recording"]) {
+            syncExtensionSurfaces()
+            pushWatchConfigs()
+        }
         link.stopRouteRechecks()
         if DevProbe.listening { DevProbe.link(.disconnected(group: group)) }
     }
@@ -941,7 +967,9 @@ extension AppModel {
         Dictionary(uniqueKeysWithValues: registry.groups.compactMap { group in
             guard let primary = registry.primary(group), let link = link(group),
                   link.surfaceCapabilitiesConfig == primary.config else { return nil }
-            return (group, link.features.sorted())
+            // Other capabilities keep their offline behavior. Opt-in grants expire with the socket.
+            let grants: Set<String> = ["module.health", "module.recording"]
+            return (group, link.features.subtracting(grants.subtracting(link.currentFeatures)).sorted())
         })
     }
 

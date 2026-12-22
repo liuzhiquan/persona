@@ -24,7 +24,7 @@ func TestCodexAssistantConfig(t *testing.T) {
 	for _, server := range []string{"persona", "compatible"} {
 		prefix := "mcp_servers." + server + "."
 		want[prefix+"command"], want[prefix+"args"], want[prefix+"env"] = "/example/personad", []string{"mcp"}, env
-		want[prefix+"tool_timeout_sec"], want[prefix+"startup_timeout_sec"] = 86400, 30
+		want[prefix+"tool_timeout_sec"], want[prefix+"startup_timeout_sec"] = 86400, 60
 	}
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(config, want) {
 		t.Fatalf("assistant config = %#v, want %#v", got, want)

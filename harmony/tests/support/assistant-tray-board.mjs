@@ -91,7 +91,7 @@ export function harness(presentation = null) {
   };
   ui.needsTimeTint = helper(panel, 'needsTimeTint', { Colors: ui.Colors });
   const taskBoard = component(board, ['taskBoard', 'boardBucketsOrder', 'boardSectionTitle'], ui);
-  const tray = component(panel, ['trayList', 'trayEmptyText', 'taskRow', 'trayDetail', 'rowNote',
+  const tray = component(panel, ['trayHeader', 'trayList', 'trayEmptyText', 'taskRow', 'trayDetail', 'rowNote',
     'isTrayRowExpandableInPlace', 'trayTodoExpanded', 'todoIsDecisionInteractive', 'todoHasNeedsUserDecision',
     'trayTodoDecisionBody', 'decisionReceipt', 'decisionRoundSuffix', 'summarySnapshotKey', 'summaryStrip'], ui);
   Object.assign(tray, {

@@ -252,6 +252,170 @@ function nonnegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
+// A viewport step measures application work, not a DisplaySync or compositor frame.
+export interface ScrollFrameBenchSummary {
+  targetHz: number;
+  count: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  jankFrames: number;
+  jankRatio: number;
+  withinBudget: boolean;
+}
+
+function clampTargetHz(targetHz: number): number {
+  return Number.isFinite(targetHz) ? Math.min(240, Math.max(30, targetHz)) : 60;
+}
+
+function scrollStepBudgetMs(hz: number): number {
+  return 1000 / hz * 1.5;
+}
+
+export function summarizeScrollBench(frameDurationsMs: number[], targetHz: number = 60): ScrollFrameBenchSummary {
+  const hz = clampTargetHz(targetHz);
+  const threshold = scrollStepBudgetMs(hz);
+  const sorted: number[] = [];
+  let jankFrames = 0;
+  for (const ms of frameDurationsMs) {
+    if (!Number.isFinite(ms) || ms < 0) continue;
+    sorted.push(ms);
+    if (ms > threshold) jankFrames++;
+  }
+  sorted.sort((a: number, b: number): number => a - b);
+  const count = sorted.length;
+  // Nearest rank, as in FrameJankTracker. At least 95% must meet the step budget.
+  const p95Ms = count ? sorted[Math.ceil(count * 0.95) - 1] : 0;
+  const summary: ScrollFrameBenchSummary = {
+    targetHz: hz, count, p50Ms: count ? sorted[Math.ceil(count * 0.5) - 1] : 0, p95Ms,
+    p99Ms: count ? sorted[Math.ceil(count * 0.99) - 1] : 0, maxMs: count ? sorted[count - 1] : 0,
+    jankFrames, jankRatio: count ? jankFrames / count : 0, withinBudget: count > 0 && p95Ms <= threshold
+  };
+  return summary;
+}
+
+export interface ChatSwitchMemorySample {
+  vmHeapUsedKb: number;
+}
+
+export interface ChatSwitchDriftReport {
+  count: number;
+  baselineKb: number;
+  peakKb: number;
+  finalKb: number;
+  netGrowthKb: number;
+  postTrimRecoveryKb: number;
+  monotonicLeakStreak: number;
+  stable: boolean;
+}
+
+// Supply the post-trim reading last. Recovery is the observed drop from peak,
+// not a claim about how much memory the OS reclaimed because of the trim.
+export function evaluateChatSwitchMemoryDrift(samples: ChatSwitchMemorySample[], maxGrowthKb: number): ChatSwitchDriftReport {
+  let count = 0;
+  const baselineKb = samples.length ? nonnegative(samples[0].vmHeapUsedKb) : 0;
+  const finalKb = samples.length ? nonnegative(samples[samples.length - 1].vmHeapUsedKb) : 0;
+  let peakKb = 0;
+  let previousKb = 0;
+  let streak = 0;
+  let monotonicLeakStreak = 0;
+  for (const sample of samples) {
+    const used = sample.vmHeapUsedKb;
+    if (!Number.isFinite(used) || used <= 0) continue;
+    // Count observations, not transitions: an all-rising series spans count samples.
+    streak = used > previousKb ? streak + 1 : 1;
+    monotonicLeakStreak = Math.max(monotonicLeakStreak, streak);
+    peakKb = Math.max(peakKb, used);
+    previousKb = used;
+    count++;
+  }
+  // A dip before a missing post-trim reading is not evidence of recovery.
+  const complete = baselineKb > 0 && finalKb > 0 && count >= 2;
+  const netGrowthKb = complete ? finalKb - baselineKb : 0;
+  const report: ChatSwitchDriftReport = {
+    count, baselineKb, peakKb, finalKb, netGrowthKb,
+    postTrimRecoveryKb: complete ? peakKb - finalKb : 0, monotonicLeakStreak,
+    stable: complete && Number.isFinite(maxGrowthKb) && maxGrowthKb >= 0 &&
+      netGrowthKb <= maxGrowthKb && monotonicLeakStreak < count
+  };
+  return report;
+}
+
+export interface ColdStartBudgetReport {
+  coldMs: number;
+  warmMs: number;
+  coldBudgetMs: number;
+  warmBudgetMs: number;
+  coldWithinBudget: boolean;
+  warmWithinBudget: boolean;
+  withinBudget: boolean;
+}
+
+// Preserve missing measurements as -1 rather than reporting a successful zero-ms launch.
+function timingOrMissing(ms: number): number {
+  return Number.isFinite(ms) && ms >= 0 ? ms : -1;
+}
+
+export function evaluateColdStartBudget(coldMs: number, warmMs: number, coldBudgetMs: number = COLD_BUDGET_MS,
+  warmBudgetMs: number = WARM_BUDGET_MS): ColdStartBudgetReport {
+  const cold = timingOrMissing(coldMs);
+  const warm = timingOrMissing(warmMs);
+  const coldLimit = timingOrMissing(coldBudgetMs);
+  const warmLimit = timingOrMissing(warmBudgetMs);
+  const coldWithinBudget = cold >= 0 && cold <= coldLimit;
+  const warmWithinBudget = warm >= 0 && warm <= warmLimit;
+  const report: ColdStartBudgetReport = {
+    coldMs: cold, warmMs: warm, coldBudgetMs: coldLimit, warmBudgetMs: warmLimit,
+    coldWithinBudget, warmWithinBudget, withinBudget: coldWithinBudget && warmWithinBudget
+  };
+  return report;
+}
+
+interface ProfilingDiagnostic {
+  startup?: ColdStartBudgetReport;
+  scroll?: ScrollFrameBenchSummary;
+  memory?: ChatSwitchDriftReport;
+}
+
+// Rebuild from scalar fields only. Never stringify caller objects, extra keys or SDK payloads.
+export function formatPerfProfilingReport(startup?: ColdStartBudgetReport, scroll?: ScrollFrameBenchSummary,
+  memory?: ChatSwitchDriftReport): string {
+  const diagnostic: ProfilingDiagnostic = {};
+  if (startup) {
+    diagnostic.startup = evaluateColdStartBudget(startup.coldMs, startup.warmMs, startup.coldBudgetMs, startup.warmBudgetMs);
+  }
+  if (scroll) {
+    const targetHz = clampTargetHz(scroll.targetHz);
+    const count = Math.floor(nonnegative(scroll.count));
+    const p95Ms = timingOrMissing(scroll.p95Ms);
+    const summary: ScrollFrameBenchSummary = {
+      targetHz, count, p50Ms: nonnegative(scroll.p50Ms), p95Ms,
+      p99Ms: nonnegative(scroll.p99Ms), maxMs: nonnegative(scroll.maxMs),
+      jankFrames: Math.min(count, Math.floor(nonnegative(scroll.jankFrames))),
+      jankRatio: count > 0 ? Math.min(1, nonnegative(scroll.jankRatio)) : 0,
+      withinBudget: count > 0 && p95Ms >= 0 && p95Ms <= scrollStepBudgetMs(targetHz)
+    };
+    diagnostic.scroll = summary;
+  }
+  if (memory) {
+    const count = Math.floor(nonnegative(memory.count));
+    const baselineKb = nonnegative(memory.baselineKb);
+    const finalKb = nonnegative(memory.finalKb);
+    const monotonicLeakStreak = Math.min(count, Math.floor(nonnegative(memory.monotonicLeakStreak)));
+    // Net growth is a signed delta, not a counter. The caller's growth limit is not exported.
+    const drift: ChatSwitchDriftReport = {
+      count, baselineKb, peakKb: nonnegative(memory.peakKb), finalKb,
+      netGrowthKb: Number.isFinite(memory.netGrowthKb) ? memory.netGrowthKb : 0,
+      postTrimRecoveryKb: nonnegative(memory.postTrimRecoveryKb), monotonicLeakStreak,
+      stable: memory.stable === true && baselineKb > 0 && finalKb > 0 && count >= 2 &&
+        monotonicLeakStreak > 0 && monotonicLeakStreak < count && Number.isFinite(memory.netGrowthKb)
+    };
+    diagnostic.memory = drift;
+  }
+  return JSON.stringify(diagnostic);
+}
+
 export interface MemorySample {
   rssKb: number;
   pssKb?: number;

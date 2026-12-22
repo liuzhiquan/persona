@@ -100,9 +100,10 @@ enum PhoneToolRegistry {
     /// The tool definitions announced to the hub in `register_phone`; `eventKit`: calendar's and reminders'
     /// authorizations asked already (off the main thread, `CalendarAccess.statusesOffMain`). Each source is asked once.
     /// A source iOS hasn't asked about yet is offered when its first use asks (`PhoneDataSource.offered`, #7659).
-    static func enabledSpecs(eventKit: (events: PhoneAuthStatus, reminders: PhoneAuthStatus)? = nil) -> [ToolSpec] {
+    static func enabledSpecs(eventKit: (events: PhoneAuthStatus, reminders: PhoneAuthStatus)? = nil, healthLoaded: Bool = false) -> [ToolSpec] {
         var active: [PhoneDataSource: Bool] = [:]
         func usable(_ source: PhoneDataSource) -> Bool {
+            if source == .health && !healthLoaded { return false }
             if let known = active[source] { return known }
             let status = switch (source, eventKit) {
             case (.calendar, let ek?): ek.events
@@ -175,11 +176,14 @@ enum PhoneToolRegistry {
         name: String,
         args: JSONValue,
         autonomous: Bool = false,
+        healthLoaded: () -> Bool = { false },
         confirm: (String) async -> Bool
     ) async -> (content: [ToolContent], isError: Bool) {
         guard let tool = all.first(where: { $0.spec.name == name }) else {
             return ([.text("未知工具 / Unknown tool: \(name). 可用工具 / Available tools: \(enabledSpecs().map(\.name).joined(separator: ", ")).")], true) // i18n-ignore
         }
+        func permitted() -> Bool { tool.source != .health || healthLoaded() }
+        guard permitted() else { return ([.text(String(localized: "Health is switched off."))], true) }
         guard tool.source.isEnabled else {
             return ([.text("“\(tool.source.title)” 已在手机上关闭 / The \(tool.source.rawValue) data source is turned off on the phone. " // i18n-ignore
                 + "The user can enable it in Persona › Settings › Devices & Persona Server › This iPhone (设置 › 设备与 Persona 服务器 › 这台 iPhone).")], true) // i18n-ignore
@@ -193,12 +197,14 @@ enum PhoneToolRegistry {
             }
         }
         #if os(iOS)
-        // After the card: a write the user turned down never asks iOS.
+        // A grant may have expired while the confirmation card was open.
+        guard permitted() else { return ([.text(String(localized: "Health is switched off."))], true) }
         if let refusal = await askOnFirstUse(tool.source) {
             return ([.text(refusal)], true)
         }
         #endif
         do {
+            guard permitted() else { return ([.text(String(localized: "Health is switched off."))], true) }
             let content = try await tool.run(args)
             return (content.isEmpty ? [.text("完成 / Done.")] : content, false) // i18n-ignore
         } catch {

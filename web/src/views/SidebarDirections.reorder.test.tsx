@@ -249,7 +249,8 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
     expect(host.querySelector("[data-direction-dragging]")).toBeNull();
 
     // Dragging on an expanded sub-todo link never starts a direction drag.
-    const todoLink = host.querySelector<HTMLAnchorElement>('[data-direction="lead-a"] a[href="/todos?id=t-1"]')!;
+    const todoLink = host.querySelector<HTMLAnchorElement>('[data-direction="lead-a"] a[href^="/todos?id=t-1"]')!;
+    expect(todoLink?.getAttribute("href")).toBe("/todos?id=t-1&standalone=1");
     expect(todoLink).not.toBeNull();
     const itemB = host.querySelector<HTMLElement>('[data-direction-drag-item="lead-b"]')!;
     mockBox(itemB, 40, 40);

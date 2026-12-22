@@ -68,6 +68,9 @@ struct ChatView: View {
     /// The pin is bringing a header up to show what opened under it (`ChatPin.onRising`): no ↓ for that moment.
     @State private var pinRising = false
     @State private var showTerminal = false
+    /// The terminal a card's View Terminal brought up (this chat's or another session's card over the composer): held here,
+    /// so a card that is withdrawn or made again under it does not take it away (#38698).
+    @State private var cardTerminal = CardTerminalPresenter()
     /// The terminal comes up to resume a stopped Agent at once (Resume in Terminal, #5521): it shows the resume's progress
     /// and connects as soon as the Agent is up.
     @State private var resumeOnOpen = false
@@ -770,6 +773,7 @@ struct ChatView: View {
                                               set: { showTerminal = $0; if !$0 { resumeOnOpen = false } })) {
             TerminalCover(key: key, switchTo: switchTo, resumeOnOpen: resumeOnOpen).presentationBackground(.clear)
         }
+        .cardTerminalHost(cardTerminal)
         .stackSegment()
         .renameSessionAlert($renaming)
         // The presenters that each hold a binding to a session (rename, link to a todo, close, delete) got one more
@@ -6649,6 +6653,7 @@ struct ChatView: View {
             showTerminal = false
             resumeOnOpen = false // as its own dismissal does
         }
+        if cardTerminal.shown != nil { cardTerminal.close() }
     }
 
     private func appeared() {
@@ -8057,7 +8062,8 @@ struct Composer: View, Equatable {
     }
 
     private var allowsSend: Bool {
-        guard let session = model.session(key), session.canSend, offlineManager == nil else { return false }
+        guard let session = model.session(key), session.canSend, offlineManager == nil,
+              !session.isHealth || model.link(key.group)?.loadsHealth == true else { return false }
         return model.offlineAgent(session)?.canHold != false
     }
     /// The manager whose conversation this is, while a hub with several has it offline: nothing goes to it until it is

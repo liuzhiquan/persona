@@ -180,9 +180,12 @@ export class ShellRoutes {
     else if (!this.stack.size()) this.openMain();
   }
   private syncPhonePath():void {
-    this.phonePath = this.stack.getAllPathName().slice();
-    const param: Object = this.phonePath.length ? this.stack.getParamByIndex(this.phonePath.length-1) as Object : '';
-    this.phoneParam = typeof param === 'string' ? param : '';
+    const path = this.stack.getAllPathName().slice();
+    const param: Object = path.length ? this.stack.getParamByIndex(path.length-1) as Object : '';
+    const nextParam = typeof param === 'string' ? param : '';
+    if (this.phoneParam !== nextParam) this.phonePath = [];
+    this.phoneParam = nextParam;
+    this.phonePath = path;
   }
   @Computed get phoneTop():string { return this.phonePath[this.phonePath.length-1] || ''; }
   showAllChats(agents:boolean): void {

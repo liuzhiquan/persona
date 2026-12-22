@@ -13,7 +13,8 @@ struct ModulesTests {
     }
 
     @Test func theListRegistersWithoutProblems() {
-        let all = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { _ in true })
+        let all = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { _ in true },
+            hub: HubModules(hello: ["modules"] + Modules.builtIn.compactMap { $0.descriptor.feature }))
         #expect(all.problems.isEmpty)
         #expect(all.active.map(\.id) == ["glasses", "screen-share", "health", "voice", "weekly-review"])
         #expect(Modules.registry.problems.isEmpty)
@@ -118,10 +119,26 @@ struct ModulesTests {
     }
 
     @Test func healthOnServesItsPage() {
-        let on = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { $0.descriptor.id == "health" })
+        let on = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { $0.descriptor.id == "health" },
+            hub: HubModules(hello: ["modules", "module.health"]))
         #expect(on.problems.isEmpty)
         #expect(on.shellPages.map(\.id) == [SidebarRoute.healthPage])
         #expect(on.shellPage(id: SidebarRoute.healthPage)?.module == "health")
+    }
+
+    @Test func optedInModulesNeverInheritCachedGrants() {
+        withDefaults { d in
+            let state = ModuleState(group: "home", defaults: d, isEnabled: { $0.descriptor.id == "health" })
+            let both: Set<String> = ["modules", "module.health", "module.recording"]
+            state.heard(both, from: "home", isHub: true, defaults: d)
+            #expect(state.registry.isActive("health") && RecordingAllowance(hub: state.registry.hub).offersWrites)
+            let cold = ModuleState(group: "home", defaults: d, isEnabled: { $0.descriptor.id == "health" })
+            #expect(!cold.registry.isActive("health") && !RecordingAllowance(hub: cold.registry.hub).offersWrites)
+            state.heard([], from: "home", isHub: true, defaults: d)
+            #expect(!state.registry.isActive("health") && !RecordingAllowance(hub: state.registry.hub).offersWrites)
+            state.heard(both, from: "home", isHub: true, defaults: d)
+            #expect(state.registry.isActive("health") && RecordingAllowance(hub: state.registry.hub).offersWrites)
+        }
     }
 
     @Test func healthFollowsItsHubFlag() {
@@ -129,7 +146,7 @@ struct ModulesTests {
         withDefaults { d in
             let s = ModuleState(group: "home", defaults: d, isEnabled: { $0.descriptor.id == "health" })
             s.heard(["file_upload"], from: "home", isHub: true, defaults: d)
-            #expect(s.registry.isActive("health"), "an older hub leaves it on")
+            #expect(!s.registry.isActive("health"), "no explicit grant")
             s.heard(["modules", "module.health"], from: "home", isHub: true, defaults: d)
             #expect(s.registry.shellPage(id: SidebarRoute.healthPage) != nil)
             s.heard(["modules", "module.screen-share"], from: "home", isHub: true, defaults: d)
@@ -193,9 +210,9 @@ struct ModulesTests {
         withDefaults { d in
             let s = ModuleState(group: "home", defaults: d, isEnabled: { $0.descriptor.id == "voice" })
             @MainActor func allowance() -> RecordingAllowance { RecordingAllowance(hub: s.registry.hub) }
-            #expect(allowance() == .on, "nothing heard yet")
+            #expect(allowance() == .off, "nothing heard yet")
             s.heard(["file_upload"], from: "home", isHub: true, defaults: d)
-            #expect(allowance() == .on, "an older hub leaves it on")
+            #expect(allowance() == .off, "no explicit grant")
             s.heard(["modules", "module.recording"], from: "home", isHub: true, defaults: d)
             #expect(allowance() == .on)
             s.heard(["modules", "module.voice"], from: "home", isHub: true, defaults: d)
@@ -211,7 +228,7 @@ struct ModulesTests {
             #expect(allowance() == .off)
             // The remembered answer, before the next launch's hello.
             #expect(RecordingAllowance(hub: HubModuleMemory.remembered("work", in: d)) == .off)
-            #expect(RecordingAllowance(hub: HubModuleMemory.remembered("home", in: d)) == .on)
+            #expect(RecordingAllowance(hub: HubModuleMemory.remembered("home", in: d)) == .off)
         }
     }
 

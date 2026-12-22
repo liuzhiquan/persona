@@ -369,3 +369,21 @@ func TestInboxHandlingNoteContinueInAllLanguages(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalReviewPromptBindsOnlyTheAssignedTurn(t *testing.T) {
+	in := ExternalInboxUpdate{Language: "English", Event: "event", Item: "item-1", Summary: "Check the release"}
+	if text := RenderExternalInboxUpdate(in); strings.Contains(text, "processing_turn") || strings.Contains(text, in.Item) {
+		t.Fatal("ordinary forwarding exposed a review grant")
+	}
+	in.ProcessingTurn = "external:7:event"
+	text := RenderExternalInboxUpdate(in)
+	before, payload, ok := strings.Cut(text, "<external_update>")
+	if !ok || !strings.Contains(payload, in.Summary) {
+		t.Fatalf("missing external data: %q", text)
+	}
+	for _, part := range []string{"inbox_suggest", "processing_turn", in.Item, in.ProcessingTurn, "OK", "urgent"} {
+		if !strings.Contains(before, part) || strings.Contains(payload, part) {
+			t.Fatalf("misplaced review instruction %q: %q", part, text)
+		}
+	}
+}

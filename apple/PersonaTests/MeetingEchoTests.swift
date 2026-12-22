@@ -58,7 +58,7 @@ import Testing
         }
         let client = hub.client
         var features: Set<String> = []
-        let sync = RecordingSync(library: lib, api: { client }, hubFeatures: { features })
+        let sync = RecordingSync(library: lib, api: { client }, hubFeatures: { features }, recording: { .on })
         func sent() throws -> [String: Any] {
             try JSONSerialization.jsonObject(with: try #require(hub.sent("PUT", put).last?.body)) as? [String: Any] ?? [:]
         }

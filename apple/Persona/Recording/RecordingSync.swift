@@ -687,6 +687,7 @@ final class RecordingSync {
     }
 
     private func upload(_ entry: RecordingEntry, _ api: APIClient) async -> Bool {
+        guard recording().offersWrites else { return false }
         struct Answer: Decodable {
             var revision: Int64?; var status: String?; var attendance: String?; var attendanceProblem: String?
             enum CodingKeys: String, CodingKey { case revision, status, attendance, attendanceProblem = "attendance_problem" }

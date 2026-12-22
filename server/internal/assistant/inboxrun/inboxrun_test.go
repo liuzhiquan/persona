@@ -132,7 +132,7 @@ func TestRunExecutableTimeoutAndCap(t *testing.T) {
 		t.Fatal("expected truncated flag")
 	}
 	// Non-zero exit is captured.
-	res = RunExecutable(ctx, "/bin/false", nil, nil, time.Second)
+	res = RunExecutable(ctx, "/bin/sh", []string{"-c", "exit 1"}, nil, time.Second)
 	if res.ExitCode != 1 {
 		t.Fatalf("expected exit 1, got %d", res.ExitCode)
 	}

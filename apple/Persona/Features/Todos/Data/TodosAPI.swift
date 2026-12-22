@@ -169,11 +169,12 @@ nonisolated extension APIClient {
         }
     }
 
-    /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. The hub answers the to-do; its `view`
-    /// comes with the next read of the list. A closed to-do is refused (409 `todo_closed`). `opID`: the list's held
-    /// write's (`TodoOutbox`), the same on every send of it.
-    func setSomeday(id: String, until: Date?, opID: UUID? = nil) async throws -> TodoItem {
+    /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. Someday belongs to the Personal To-dos
+    /// module; a Core Task refuses locally (`TodoDomainUnsupportedError`) instead of sending a request the module rejects.
+    /// `opID`: the list's held write's (`TodoOutbox`), the same on every send of it.
+    func setSomeday(id: String, until: Date?, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
         struct Body: Encodable { var until: Date? }
+        guard domain == .personal else { throw TodoDomainUnsupportedError(operation: "someday") }
         let path = Self.todoPath(id)
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("PUT", "/api/v1/modules/personal-todos/items/\(path)/someday",
@@ -187,7 +188,8 @@ nonisolated extension APIClient {
     }
 
     /// Back from Someday (`DELETE …/someday`).
-    func clearSomeday(id: String, opID: UUID? = nil) async throws -> TodoItem {
+    func clearSomeday(id: String, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
+        guard domain == .personal else { throw TodoDomainUnsupportedError(operation: "someday") }
         let path = Self.todoPath(id)
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("DELETE", "/api/v1/modules/personal-todos/items/\(path)/someday", opID: opID)

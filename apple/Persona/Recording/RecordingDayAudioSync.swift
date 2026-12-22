@@ -374,7 +374,8 @@ nonisolated enum RecordingDayAudioReaction: Equatable, Sendable {
 
 @MainActor @Observable
 final class RecordingDayAudioSync {
-    static let shared = RecordingDayAudioSync()
+    static let shared = RecordingDayAudioSync(allowsRecording: { RecordingModule.allowance.offersWrites })
+    @ObservationIgnored private let allowsRecording: () -> Bool
 
     nonisolated enum Outcome: Equatable, Sendable {
         case done
@@ -442,6 +443,7 @@ final class RecordingDayAudioSync {
         store: RecordingDayStore = .shared,
         library: RecordingLibrary = .shared,
         defaults: UserDefaults = .standard,
+        allowsRecording: @escaping () -> Bool = { true },
         api: @escaping () -> APIClient? = { AppModel.shared.api },
         now: @escaping () -> Date = { .now },
         audioDays: @escaping () -> Int = { RecordingSync.shared.audioRetentionDays },
@@ -481,6 +483,7 @@ final class RecordingDayAudioSync {
         self.store = store
         self.library = library
         self.defaults = defaults
+        self.allowsRecording = allowsRecording
         self.api = api
         self.now = now
         self.audioDays = audioDays
@@ -566,7 +569,7 @@ final class RecordingDayAudioSync {
     /// Falls back cleanly when the hub supports staging without the remote toggle route (`404`).
     @discardableResult
     func setUploadEnabled(_ enabled: Bool) async -> Bool {
-        guard !savingUploadSetting else { return false }
+        guard allowsRecording(), !savingUploadSetting else { return false }
         let previous = uploadEnabled
         settingFailure = nil
         uploadEnabled = enabled
@@ -706,7 +709,7 @@ final class RecordingDayAudioSync {
     /// Background catch-up entry point (`RecordingDayCatchUp`): drains all eligible days and returns true when audio
     /// work remains for a later run.
     func drain() async -> Bool {
-        guard stagingSupported, uploadEnabled else { return false }
+        guard allowsRecording(), stagingSupported, uploadEnabled else { return false }
         guard !notHubPaused, !forbiddenPaused else { return false }
         let ids = await store.ids()
         guard !ids.isEmpty else { return false }
@@ -741,6 +744,7 @@ final class RecordingDayAudioSync {
         networkOverride: MeetingNetworkKind? = nil,
         constrainedOverride: Bool? = nil
     ) -> Bool {
+        guard allowsRecording() else { return false }
         if wifiOnly, (constrainedOverride ?? constrained()) {
             return false
         }
@@ -750,6 +754,10 @@ final class RecordingDayAudioSync {
             tunnel: tunnel(),
             meteredUntil: meteredUntil()
         )
+    }
+
+    func suspendUploads() {
+        cancelInFlightTransfer()
     }
 
     private func cancelInFlightTransfer() {

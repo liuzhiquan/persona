@@ -2,13 +2,12 @@ import { ColorMetrics, LengthMetrics, promptAction } from '@kit.ArkUI';
 import { drawing } from '@kit.ArkGraphics2D';
 import { image } from '@kit.ImageKit';
 import {
+  canRenderMarkdownSource,
   extractMermaidSummary,
-  formatMathFallback
+  formatMathFallback,
+  RENDER_MAX_WIDTH_VP
 } from '../core/MarkdownRenderCache';
-import type {
-  MarkdownRenderEntry,
-  MarkdownRenderKind
-} from '../core/MarkdownRenderCache';
+import type { MarkdownRenderKind } from '../core/MarkdownRenderCache';
 import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -22,6 +21,11 @@ import {
 } from '../platform/MarkdownRenderQueue';
 import type { MarkdownRenderRequestHandle } from '../platform/MarkdownRenderQueue';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+
+interface DiagramGeometry {
+  readonly widthVp: number;
+  readonly heightVp: number;
+}
 
 function makeTintFilter(ink: ResourceColor): DrawingColorFilter {
   const color = ColorMetrics.resourceColor(ink);
@@ -57,14 +61,18 @@ struct MarkdownDiagramZoomViewer {
     this.shiftY = 0;
   }
 
+  private fitScale(): number {
+    const inset = 2 * Tokens.spaceL;
+    return Math.min(Math.max(1, this.viewportW - inset) / this.naturalWidthVp,
+      Math.max(1, this.viewportH - inset) / this.naturalHeightVp);
+  }
+
   private fitWidthVp(): number {
-    const ratio = this.naturalWidthVp > 0 && this.naturalHeightVp > 0 ? this.naturalWidthVp / this.naturalHeightVp : 1.5;
-    return Math.max(120, Math.min(this.viewportW - 32, (this.viewportH - 96) * ratio));
+    return Math.max(1, this.naturalWidthVp * this.fitScale());
   }
 
   private fitHeightVp(): number {
-    const ratio = this.naturalWidthVp > 0 && this.naturalHeightVp > 0 ? this.naturalWidthVp / this.naturalHeightVp : 1.5;
-    return Math.max(48, this.fitWidthVp() / ratio);
+    return Math.max(1, this.naturalHeightVp * this.fitScale());
   }
 
   private constrain(): void {
@@ -133,25 +141,42 @@ struct MarkdownDiagramZoomViewer {
           .borderRadius(Tokens.radiusCard)
           .scale({ x: this.zoom, y: this.zoom })
           .translate({ x: this.shiftX, y: this.shiftY })
+          .gesture(GestureGroup(GestureMode.Parallel,
+            PinchGesture({ fingers: 2 })
+              .onActionStart((): void => { this.startZoom = this.zoom; })
+              .onActionUpdate((e: GestureEvent): void => {
+                if (Number.isFinite(e.scale)) this.zoom = Math.min(5, Math.max(1, this.startZoom * e.scale));
+                this.constrain();
+              }),
+            PanGesture({ fingers: 1 })
+              .onActionStart((): void => { this.startX = this.shiftX; this.startY = this.shiftY; })
+              .onActionUpdate((e: GestureEvent): void => {
+                if (this.zoom > 1) {
+                  this.shiftX = this.startX + e.offsetX;
+                  this.shiftY = this.startY + e.offsetY;
+                  this.constrain();
+                }
+              }),
+            GestureGroup(GestureMode.Exclusive,
+              TapGesture({ count: 2 }).onAction((): void => {
+                if (this.zoom > 1) this.resetZoom();
+                else { this.zoom = 2.5; this.constrain(); }
+              }),
+              TapGesture().onAction((): void => this.onClose())
+            )
+          ))
         } else {
-          Column({ space: Tokens.spaceS }) {
-            if (this.kind === 'displayMath') {
-              Text(formatMathFallback(this.source))
-                .fontSize(Tokens.typeSize('pageTitle', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('pageTitle'))
-                .maxFontScale(Tokens.typeMaxScale('pageTitle'))
-                .fontColor(Colors.ink)
-                .copyOption(CopyOptions.LocalDevice)
-                .wordBreak(WordBreak.BREAK_WORD)
-            } else {
-              Text(extractMermaidSummary(this.source))
+          Scroll() {
+            Column({ space: Tokens.spaceS }) {
+              Text(this.kind === 'displayMath' ? formatMathFallback(this.source) : extractMermaidSummary(this.source))
                 .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('cardTitle'))
                 .maxFontScale(Tokens.typeMaxScale('cardTitle'))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Colors.ink)
-            }
-            Scroll() {
+                .wordBreak(WordBreak.BREAK_WORD)
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.source)
                 .fontFamily('monospace')
                 .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
@@ -159,16 +184,17 @@ struct MarkdownDiagramZoomViewer {
                 .maxFontScale(Tokens.typeMaxScale('codeBlock'))
                 .fontColor(Colors.secondary)
                 .copyOption(CopyOptions.LocalDevice)
+                .wordBreak(WordBreak.BREAK_ALL)
                 .width('100%')
             }
-            .constraintSize({ maxHeight: 360 })
+            .width('100%')
           }
           .width('90%')
+          .constraintSize({ maxHeight: '90%' })
+          .clip(true)
           .padding(Tokens.page)
           .backgroundColor(Colors.surface)
           .borderRadius(Tokens.radiusCard)
-          .scale({ x: this.zoom, y: this.zoom })
-          .translate({ x: this.shiftX, y: this.shiftY })
         }
       }
       .width('100%')
@@ -177,34 +203,10 @@ struct MarkdownDiagramZoomViewer {
       .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
         const w = Number(size.width);
         const h = Number(size.height);
-        if (w > 0) this.viewportW = w;
-        if (h > 0) this.viewportH = h;
+        if (Number.isFinite(w) && w > 0) this.viewportW = w;
+        if (Number.isFinite(h) && h > 0) this.viewportH = h;
         this.constrain();
       })
-      .gesture(GestureGroup(GestureMode.Parallel,
-        PinchGesture({ fingers: 2 })
-          .onActionStart((): void => { this.startZoom = this.zoom; })
-          .onActionUpdate((e: GestureEvent): void => {
-            this.zoom = Math.min(5, Math.max(1, this.startZoom * e.scale));
-            this.constrain();
-          }),
-        PanGesture({ fingers: 1 })
-          .onActionStart((): void => { this.startX = this.shiftX; this.startY = this.shiftY; })
-          .onActionUpdate((e: GestureEvent): void => {
-            if (this.zoom > 1) {
-              this.shiftX = this.startX + e.offsetX;
-              this.shiftY = this.startY + e.offsetY;
-              this.constrain();
-            }
-          }),
-        GestureGroup(GestureMode.Exclusive,
-          TapGesture({ count: 2 }).onAction((): void => {
-            if (this.zoom > 1) this.resetZoom();
-            else { this.zoom = 2.5; this.constrain(); }
-          }),
-          TapGesture().onAction((): void => this.onClose())
-        )
-      ))
     }
     .width('100%')
     .height('100%')
@@ -228,7 +230,10 @@ export struct MarkdownDiagramView {
   @Param queue: MarkdownRenderQueue = markdownRenderQueue;
 
   @Local private env: NativeEnvironment = nativeEnvironment;
-  @Local private entry: MarkdownRenderEntry | undefined = undefined;
+  // Keep only geometry between appearances, not a reference to the cache's encoded data.
+  @Local private entry: DiagramGeometry | undefined = undefined;
+  private cardHeight: number = 0;
+  private visible: boolean = false;
   @Local private pixelMap: image.PixelMap | undefined = undefined;
   @Local private failedReason: string = '';
   @Local private loading: boolean = true;
@@ -265,26 +270,43 @@ export struct MarkdownDiagramView {
   }
 
   aboutToAppear(): void {
-    void this.loadDiagram();
+    // Export snapshots use a forced theme and may never cross a viewport boundary.
+    if (this.forceTheme !== 'auto') void this.loadDiagram();
   }
 
   aboutToDisappear(): void {
-    this.ticket++;
-    this.cancelHandle?.cancel();
-    this.cancelHandle = undefined;
-    this.releasePixelMap();
-    this.closeZoomViewer();
+    this.visible = false;
+    this.retireDiagram();
   }
 
   @Monitor('kind', 'source', 'points', 'forceTheme', 'env.dark')
   sourceChanged(): void {
-    void this.loadDiagram();
+    this.retireDiagram();
+    this.entry = undefined;
+    this.cardHeight = 0;
+    this.failedReason = '';
+    this.loading = true;
+    if (this.visible || this.forceTheme !== 'auto') void this.loadDiagram();
   }
 
-  private releasePixelMap(): void {
+  private visibilityChanged(visible: boolean): void {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (this.forceTheme !== 'auto') return;
+    // A fullscreen viewer can cover its source row; it still owns the displayed pixels.
+    if (this.zoomDialog) return;
+    if (visible) void this.loadDiagram();
+    else this.retireDiagram();
+  }
+
+  private retireDiagram(): void {
+    this.ticket++;
+    this.cancelHandle?.cancel();
+    this.cancelHandle = undefined;
+    this.closeZoomViewer();
     const pm = this.pixelMap;
     this.pixelMap = undefined;
-    try { void pm?.release(); } catch (_) {}
+    try { void pm?.release().catch((): void => {}); } catch (_) {}
   }
 
   private closeZoomViewer(): void {
@@ -298,6 +320,10 @@ export struct MarkdownDiagramView {
   private async loadDiagram(): Promise<void> {
     const ticket = ++this.ticket;
     this.cancelHandle?.cancel();
+    if (!canRenderMarkdownSource(this.kind, this.source) || !Number.isFinite(this.points) || this.points <= 0) {
+      this.loading = false;
+      return;
+    }
     const handle = createMarkdownRenderCancelHandle();
     this.cancelHandle = handle;
     this.loading = true;
@@ -312,22 +338,29 @@ export struct MarkdownDiagramView {
         handle
       );
       if (ticket !== this.ticket || handle.cancelled) return;
+      // The host clamps before reporting dimensions. An edge at the cap can be cropped;
+      // keep the complete selectable source instead of presenting an incomplete diagram.
+      if (!(result.widthVp >= 1 && result.widthVp < RENDER_MAX_WIDTH_VP &&
+        result.heightVp >= 1 && result.heightVp < 4096)) return;
       const pm = await this.queue.decodePixelMap(result);
       if (ticket !== this.ticket || handle.cancelled) {
         try { await pm?.release(); } catch (_) {}
         return;
       }
-      this.releasePixelMap();
-      this.entry = result;
+      if (!pm) return;
+      const geometry: DiagramGeometry = { widthVp: result.widthVp, heightVp: result.heightVp };
+      this.entry = geometry;
       this.pixelMap = pm;
-      this.loading = false;
     } catch (err) {
       if (ticket !== this.ticket || handle.cancelled) return;
       const msg = err instanceof Error ? err.message : '';
-      this.failedReason = msg === 'renderer_unavailable' || msg === 'render_cancelled' ? '' : msg;
-      this.entry = undefined;
-      this.releasePixelMap();
-      this.loading = false;
+      this.failedReason = msg === 'renderer_unavailable' || msg === 'render_cancelled' ? '' : msg.slice(0, 160);
+    } finally {
+      if (ticket === this.ticket) {
+        this.cancelHandle = undefined;
+        this.loading = false;
+        if (!this.pixelMap) this.entry = undefined;
+      }
     }
   }
 
@@ -341,6 +374,12 @@ export struct MarkdownDiagramView {
       dark: this.isDarkTheme(),
       onClose: (): void => dialog.close()
     })
+  }
+
+  private zoomDismissed(dialog: promptAction.DialogController): void {
+    if (this.zoomDialog !== dialog) return;
+    this.zoomDialog = undefined;
+    if (!this.visible && this.forceTheme === 'auto') this.retireDiagram();
   }
 
   private openZoomViewer(): void {
@@ -358,12 +397,8 @@ export struct MarkdownDiagramView {
       transition: this.env.reduceMotion
         ? TransitionEffect.IDENTITY
         : TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 })).animation(Motion.reveal(this.env.reduceMotion)),
-      onDidDisappear: (): void => {
-        if (this.zoomDialog === dialog) this.zoomDialog = undefined;
-      }
-    }).catch((): void => {
-      if (this.zoomDialog === dialog) this.zoomDialog = undefined;
-    });
+      onDidDisappear: (): void => this.zoomDismissed(dialog)
+    }).catch((): void => this.zoomDismissed(dialog));
   }
 
   @Computed get titleLabel(): string {
@@ -371,7 +406,8 @@ export struct MarkdownDiagramView {
   }
 
   @Computed get previewText(): string {
-    return this.kind === 'mermaid' ? extractMermaidSummary(this.source) : formatMathFallback(this.source);
+    const text = this.kind === 'mermaid' ? this.source : formatMathFallback(this.source) || this.source;
+    return text.length > 2048 ? text.slice(0, 2048) + '…' : text;
   }
 
   build() {
@@ -388,8 +424,9 @@ export struct MarkdownDiagramView {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Auto)
-          .align(Alignment.Center)
+          .align(Alignment.TopStart)
           .width('100%')
+          .clip(true)
 
           Row({ space: Tokens.spaceXs }) {
             Text(this.titleLabel)
@@ -418,6 +455,14 @@ export struct MarkdownDiagramView {
         .onClick((): void => this.openZoomViewer())
         .accessibilityText(this.titleLabel + ' · ' + tr('diagram_zoom_hint'))
         .id('markdown.diagram.card')
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          const height = Number(size.height);
+          if (Number.isFinite(height) && height > 0) this.cardHeight = height;
+        })
+      } else if (this.entry) {
+        // Preserve the scroll anchor while the row has no pixels. No zoom action on a placeholder.
+        Row().width('100%').height(this.cardHeight || this.entry!.heightVp)
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       } else {
         Column({ space: Tokens.spaceSm }) {
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
@@ -449,17 +494,24 @@ export struct MarkdownDiagramView {
           .width('100%')
 
           if (this.kind === 'displayMath') {
-            Text(this.previewText || this.source)
-              .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyReading'))
-              .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-              .fontFamily('monospace')
-              .fontColor(this.effectiveInk())
-              .wordBreak(WordBreak.BREAK_WORD)
-              .copyOption(CopyOptions.LocalDevice)
-              .width('100%')
+            Scroll() {
+              Text(this.previewText)
+                .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyReading'))
+                .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+                .fontFamily('monospace')
+                .fontColor(this.effectiveInk())
+                .maxLines(8)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .copyOption(CopyOptions.LocalDevice)
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .align(Alignment.TopStart)
+            .scrollBar(BarState.Auto)
+            .width('100%')
+            .clip(true)
           } else {
-            Text(this.previewText)
+            Text(extractMermaidSummary(this.source))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -467,7 +519,7 @@ export struct MarkdownDiagramView {
               .fontColor(this.effectiveInk())
               .wordBreak(WordBreak.BREAK_WORD)
               .width('100%')
-            Text(this.source)
+            Text(this.previewText)
               .fontFamily('monospace')
               .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('codeBlock'))
@@ -492,5 +544,6 @@ export struct MarkdownDiagramView {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .onVisibleAreaChange([0], (_increasing: boolean, ratio: number): void => this.visibilityChanged(ratio > 0))
   }
 }

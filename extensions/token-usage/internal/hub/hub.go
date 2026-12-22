@@ -220,8 +220,13 @@ func New(base, token string, call func(ctx context.Context, method string, out a
 	return &Client{
 		base:  strings.TrimRight(base, "/"),
 		token: token,
-		http:  &http.Client{Timeout: 30 * time.Second},
-		call:  call,
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Never follow a redirect: the hub token is attached to every request, so following a 3xx could hand it
+			// to another host or port. A 3xx answer is reported as a non-2xx error instead.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		call: call,
 	}
 }
 

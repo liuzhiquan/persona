@@ -9,6 +9,17 @@ struct LogWaterIntentTests {
     private let snapshot = #"{"water":{"today":750,"goal":2000,"entries":[]},"protein":{"today":36,"goal":60,"entries":[]},"days":[],"zone":"UTC"}"#
     private let change = #"{"entry":{"id":"00000000-0000-4000-8000-000000000001","kind":"water","amount":300,"at":"2026-11-23T08:00:00Z","note":"","seq":4,"created_at":"2026-11-23T08:00:01Z"},"today":{"water":1050,"protein":36},"zone":"UTC"}"#
 
+    @Test func noHealthGrantMeansNoRequest() async {
+        let hub = FakeHub()
+        for flags in [[], ["module.health"], ["modules", "module.recording", "health_intake"]] {
+            do {
+                _ = try await LogWaterFlow.log(hub.client, amount: 300, features: Set(flags))
+                Issue.record("recorded without a grant")
+            } catch { #expect(error is LogWaterFailure) }
+        }
+        #expect(hub.requests.isEmpty)
+    }
+
     @Test func runsInTheBackgroundWithoutTakingAnotherAppShortcut() {
         #expect(!LogWaterIntent.openAppWhenRun)
         #expect(LogWaterIntent().amount == nil)
@@ -22,8 +33,8 @@ struct LogWaterIntentTests {
         hub.on("GET", path, json: snapshot)
         hub.on("POST", path, json: change)
         let api = hub.client.manager("another-manager")
-        let first = try await LogWaterFlow.log(api, amount: nil)
-        let second = try await LogWaterFlow.log(api, amount: 300)
+        let first = try await LogWaterFlow.log(api, amount: nil, features: ["modules", "module.health"])
+        let second = try await LogWaterFlow.log(api, amount: 300, features: ["modules", "module.health"])
         #expect(first == String(localized: "Logged \(300) ml, today \(1050) / \(2000) ml"))
         #expect(second == first)
         let posts = hub.sent("POST", path)
@@ -49,7 +60,7 @@ struct LogWaterIntentTests {
         hub.on("GET", path, json: snapshot)
         hub.on("POST", path) { _ in throw APIError(status: status, message: "Sample old hub") }
         do {
-            _ = try await LogWaterFlow.log(hub.client, amount: nil)
+            _ = try await LogWaterFlow.log(hub.client, amount: nil, features: ["modules", "module.health"])
             Issue.record("an old hub must not report a successful write")
         } catch {
             #expect(error.localizedDescription == String(localized: "This hub doesn't support logging water yet. Update the hub first."))
@@ -61,11 +72,11 @@ struct LogWaterIntentTests {
     @Test func aFailedGoalReadNeverWritesAndInvalidAmountsNeverReachTheHub() async {
         let hub = FakeHub()
         for amount in [0, -1, 3001] {
-            do { _ = try await LogWaterFlow.log(hub.client, amount: amount); Issue.record("invalid amount accepted") }
+            do { _ = try await LogWaterFlow.log(hub.client, amount: amount, features: ["modules", "module.health"]); Issue.record("invalid amount accepted") }
             catch { #expect(error.localizedDescription == String(localized: "Enter an amount from 1 to 3000 ml.")) }
         }
         #expect(hub.requests.isEmpty)
-        do { _ = try await LogWaterFlow.log(hub.client, amount: nil); Issue.record("missing goal accepted") }
+        do { _ = try await LogWaterFlow.log(hub.client, amount: nil, features: ["modules", "module.health"]); Issue.record("missing goal accepted") }
         catch { #expect(error.localizedDescription == String(localized: "This hub doesn't support logging water yet. Update the hub first.")) }
         #expect(hub.sent("POST", path).isEmpty)
     }
@@ -75,7 +86,7 @@ struct LogWaterIntentTests {
         let absent = String(snapshot.dropLast()) + ",\"items\":[\"protein\"]}"
         hub.on("GET", path, json: absent)
         do {
-            _ = try await LogWaterFlow.log(hub.client, amount: nil)
+            _ = try await LogWaterFlow.log(hub.client, amount: nil, features: ["modules", "module.health"])
             Issue.record("removed water must not write")
         } catch {
             #expect(error.localizedDescription == String(localized: "First add Water in Health"))
@@ -83,7 +94,7 @@ struct LogWaterIntentTests {
         #expect(hub.sent("POST", path).isEmpty)
         hub.on("GET", path, json: snapshot)
         hub.on("POST", path, json: change)
-        _ = try await LogWaterFlow.log(hub.client, amount: nil)
+        _ = try await LogWaterFlow.log(hub.client, amount: nil, features: ["modules", "module.health"])
         #expect(hub.sent("POST", path).count == 1)
     }
 

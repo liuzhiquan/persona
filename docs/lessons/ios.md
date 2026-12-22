@@ -3109,6 +3109,17 @@ The watch only prunes by age. Segments the phone has not confirmed stay up to `u
   `assistant-sidebar` over its header, a popover's list over its actions); a scroll view or list in between keeps its rows'.
   Put a container's identifier on the part that holds rows, and let UI tests also accept the covering one.
 
+## A cover presented from a live card goes when the card does (2026-12-22, #38698)
+
+- A `fullScreenCover` or sheet lives as long as the view that presents it: when that view's identity changes or it leaves,
+  the presentation is dismissed without a word. Pending cards are keyed by the hub's id (`PendingCards`' `ForEach`, the
+  pager's `.id(card.id)`), and the hub withdraws a terminal's question and makes it again (another dialog revision is
+  another id) while the phone's terminal is up, so the terminal View Terminal brought up closed seconds later.
+- Present from the page that hosts the cards, and keep what is shown in the page's state (`CardTerminalPresenter`, keyed
+  by the session); the card only asks for it. A view drawn from live data does not own a presentation meant to outlast it.
+- Test it by changing the data under the open presentation (`/mock/card-churn`): opening and closing it alone passes
+  either way.
+
 ## The link card's pooled web views share one script handler table (2026-11-10, #150)
 
 `WebViewPool`'s web views are made from one `WKWebViewConfiguration`, so they share its `WKUserContentController`: a script

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,8 +19,8 @@ func (s *Service) ixView(ctx context.Context, ix proto.Interaction) assistantwir
 	v.OpenLabel, v.OpenURL = s.openLink(ctx, ix.MachineID, ix.SessionID)
 	v.OpenInline = boardLinkOK(v.OpenURL)
 	v.Tool = ixToolName(ix)
-	if v.Terminal = terminalQuestion(ix); v.Terminal {
-		v.TerminalText = terminalQuestionText(ix)
+	if v.Terminal = ownercard.TerminalQuestion(ix); v.Terminal {
+		v.TerminalText = ownercard.TerminalQuestionText(ix)
 	}
 	v.ExactProposal = ownerActionProposal(ix)
 	return v

@@ -1037,7 +1037,7 @@ items:
     evidence:
       issues: [19902, 31537]
       paths:
-        - server/internal/hub/sessions_archived.go
+        - server/internal/hub/sessions_read.go
         - server/internal/sessionlist/index.go
         - server/internal/sessionlist/params.go
         - web/src/lib/runtime-session.ts

@@ -170,7 +170,7 @@
     {
       "client": "web",
       "root": "web/src/views/settings-v2/",
-      "rationale": "Secondary settings category pages and their helpers. The v2 shell and route entry, the layout workbench (sidebar/chat/messages preview scenes), the workbench's root-level layout model/catalog/history engine (used only by the excluded workbench and preview, never by a clean category page), protected message/sidebar-named cards, the fullscreen workbench portal and the shell/chat preview canvas are carved out and stay governed. The General category page is a clean secondary settings body after the 6C-1 contract cleanup.",
+      "rationale": "Secondary settings category pages and their helpers. The v2 shell and route entry, NotificationsMessagesCard, the Interface Layout workbench composition shell and preview canvas, the workbench's root-level layout model/catalog/history engine (used only by the excluded workbench and preview, never by a clean category page), protected message/sidebar-named cards, and the fullscreen workbench portal stay carved out and governed. Inside layout-workbench/ the governed exceptions are explicit rather than directory-wide: the whole preview/ directory (sidebar/chat/message preview scenes and hosts), the protected navigation/sidebar-named workbench files (SidebarPagesEditor.tsx, useWorkbenchNavigation.ts and useWorkbenchSidebar.ts), and every host that mounts a document.body portal (ControlFloatBar.tsx, CopyDiffDialog.tsx, OverallAdoptionDialog.tsx, PresetApplyDialog.tsx, RegionAdoptionDialog.tsx, RegionQuickPopover.tsx, UndoToast.tsx and WorkbenchStage.tsx). The remaining workbench files are pure secondary settings editors, feed/inspector/search/toolbar/status panels and read-only formatting or state helpers with no protected name, portal, imperative root, registered slot host or shared conversation symbol, so the settings-v2 root covers them instead of treating them as primary interface hosts. The General category page is a clean secondary settings body after the 6C-1 contract cleanup.",
       "exclude": [
         "web/src/views/settings-v2/SettingsV2Shell.tsx",
         "web/src/views/settings-v2/SettingsV2Entry.tsx",
@@ -180,7 +180,18 @@
         "web/src/views/settings-v2/interface-layout-catalog.ts",
         "web/src/views/settings-v2/interface-layout-model.ts",
         "web/src/views/settings-v2/interface-layout-history.ts",
-        "web/src/views/settings-v2/layout-workbench/"
+        "web/src/views/settings-v2/layout-workbench/preview/",
+        "web/src/views/settings-v2/layout-workbench/ControlFloatBar.tsx",
+        "web/src/views/settings-v2/layout-workbench/CopyDiffDialog.tsx",
+        "web/src/views/settings-v2/layout-workbench/OverallAdoptionDialog.tsx",
+        "web/src/views/settings-v2/layout-workbench/PresetApplyDialog.tsx",
+        "web/src/views/settings-v2/layout-workbench/RegionAdoptionDialog.tsx",
+        "web/src/views/settings-v2/layout-workbench/RegionQuickPopover.tsx",
+        "web/src/views/settings-v2/layout-workbench/SidebarPagesEditor.tsx",
+        "web/src/views/settings-v2/layout-workbench/UndoToast.tsx",
+        "web/src/views/settings-v2/layout-workbench/WorkbenchStage.tsx",
+        "web/src/views/settings-v2/layout-workbench/useWorkbenchNavigation.ts",
+        "web/src/views/settings-v2/layout-workbench/useWorkbenchSidebar.ts"
       ]
     },
     {

@@ -76,6 +76,11 @@ nonisolated final class ExtensionSurfaceSession: NSObject, URLSessionTaskDelegat
     }
 }
 
+extension Set where Element == String {
+    /// The running hub, not the user's saved preference or local HealthKit authorization.
+    nonisolated var loadsHealth: Bool { contains("modules") && contains("module.health") }
+}
+
 nonisolated struct ExtensionSurfaceClient: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     typealias HelloTransport = @Sendable (URLRequest) async throws -> Set<String>

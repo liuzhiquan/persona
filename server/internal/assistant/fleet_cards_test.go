@@ -105,13 +105,15 @@ func TestScreenCardAfterHookExpires(t *testing.T) {
 		// closed at once with internal_reviewer_unavailable and never reaches its expiry.
 		reviewer   bool
 		wantReason string
+		ownerHad   bool // the owner had the hook card: so has its screen card at once, shown without a second push (#38697)
 	}{
-		{"blocked permission", proto.IxPermission, "Bash", proto.StatusBlocked, false, true, true, proto.DismissedExpired},
-		{"blocked question", proto.IxQuestion, "AskUserQuestion", proto.StatusBlocked, false, true, false, proto.DismissedExpired},
-		{"working again", proto.IxPermission, "Bash", proto.StatusWorking, false, false, true, proto.DismissedExpired},
-		{"blocked without a terminal", proto.IxQuestion, "AskUserQuestion", proto.StatusBlocked, true, false, false, proto.DismissedExpired},
+		{"blocked permission", proto.IxPermission, "Bash", proto.StatusBlocked, false, true, true, proto.DismissedExpired, false},
+		{"blocked question", proto.IxQuestion, "AskUserQuestion", proto.StatusBlocked, false, true, false, proto.DismissedExpired, false},
+		{"working again", proto.IxPermission, "Bash", proto.StatusWorking, false, false, true, proto.DismissedExpired, false},
+		{"blocked without a terminal", proto.IxQuestion, "AskUserQuestion", proto.StatusBlocked, true, false, false, proto.DismissedExpired, false},
 		// Closed unanswered, the dialog stays in the terminal: the owner still gets its screen card.
-		{"blocked permission without a reviewer", proto.IxPermission, "Bash", proto.StatusBlocked, false, true, false, "internal_reviewer_unavailable"},
+		{"blocked permission without a reviewer", proto.IxPermission, "Bash", proto.StatusBlocked, false, true, false, "internal_reviewer_unavailable", false},
+		{"blocked permission the owner had", proto.IxPermission, "Bash", proto.StatusBlocked, false, true, true, proto.DismissedExpired, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -132,6 +134,9 @@ func TestScreenCardAfterHookExpires(t *testing.T) {
 					done <- res
 				}()
 				<-ready
+				if tc.ownerHad {
+					ft.s.ringAsks("", []string{ix.ID}, nil, escalation{})
+				}
 				sess := proto.Session{SessionID: ix.SessionID, Agent: "claude", StartedByPersona: true}
 				if tc.withoutTerminal {
 					sess.SourceKind = proto.SourceRuntime
@@ -141,6 +146,8 @@ func TestScreenCardAfterHookExpires(t *testing.T) {
 				sess.Status = tc.status
 				ft.d.setSessions(ix.MachineID, []proto.Session{sess})
 
+				synctest.Wait()
+				pushed := pushCount(ft.f)
 				elapse(time.Until(ix.ExpiresAt))
 				if res := <-done; !res.Dismiss || res.Reason != tc.wantReason {
 					t.Fatalf("hook result %+v, want a %s dismissal", res, tc.wantReason)
@@ -153,6 +160,12 @@ func TestScreenCardAfterHookExpires(t *testing.T) {
 					id := "scr_mac_s1_" + screen.ParseDialog(dialogScreen).Rev
 					if len(cards) != 1 || cards[id] != proto.IxScreen || len(reads) != 1 {
 						t.Fatalf("after hook expiry, cards %v and %d screen reads, want %s", cards, len(reads), id)
+					}
+					ft.s.fleet.mu.Lock()
+					told := ft.s.fleet.interactions[id].told
+					ft.s.fleet.mu.Unlock()
+					if tc.ownerHad && (!told || pushCount(ft.f) != pushed) {
+						t.Fatalf("the owner had the hook card, yet its screen card told=%v after %d more pushes", told, pushCount(ft.f)-pushed)
 					}
 				} else if len(cards) != 0 || len(reads) != 0 {
 					t.Fatalf("after hook expiry, cards %v and %d screen reads, want neither", cards, len(reads))

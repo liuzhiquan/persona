@@ -43,10 +43,13 @@ type doneState struct {
 	DoneBy   string
 	chain    []InboxChainEntry
 	chainSeq int
+	review   *InboxExternalReview
+	gen      uint64
+	handling *InboxHandling
 }
 
 func doneStateOf(it *InboxItem) doneState {
-	return doneState{it.DoneAt, it.DoneBy, slices.Clone(it.Chain), it.ChainSeq}
+	return doneState{it.DoneAt, it.DoneBy, slices.Clone(it.Chain), it.ChainSeq, it.ExternalReview, it.ExternalReviewGen, it.Handling}
 }
 
 func (b *inboxBook) beginFiling(it *InboxItem, now time.Time, why string) *inboxFiling {
@@ -67,6 +70,9 @@ func (b *inboxBook) settleFiling(w *inboxFiling) {
 	}
 	if w.close && w.agent != nil {
 		b.closing.Begin(w.it, w.held)
+	}
+	if w.previous.DoneAt != nil && w.it.DoneAt == nil && w.it.ExternalReviewGen == w.previous.gen {
+		w.it.invalidateExternalReview()
 	}
 	w.applied = doneStateOf(w.it)
 	b.touched(w.it.ID)
@@ -176,6 +182,12 @@ func restoreFiling(it *InboxItem, w *inboxFiling, owned bool) {
 	prev.chain, prev.chainSeq = chain.Chain, chain.ChainSeq
 	if owned {
 		it.DoneAt, it.DoneBy = prev.DoneAt, prev.DoneBy
+		if it.Last == w.last && it.ExternalReviewGen == w.applied.gen {
+			it.ExternalReview, it.ExternalReviewGen = prev.review, prev.gen
+			if prev.review != nil && it.Handling == nil {
+				it.Handling = prev.handling
+			}
+		}
 	}
 	restoreFilingChain(it, w, prev)
 }

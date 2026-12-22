@@ -57,6 +57,7 @@ func (b *inboxBook) merge(items []*InboxItem, now time.Time) (*InboxItem, []*Inb
 
 // mergeReleaseMembers uses the ordinary merge machinery with a stable survivor.
 func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *InboxItem) (*InboxItem, []*InboxItem) {
+	sv.invalidateExternalReview()
 	var took []*InboxItem
 	var entries []InboxChainEntry
 	if sv.ReplyInstruction == nil {
@@ -194,6 +195,7 @@ func (b *inboxBook) replaceContextKeepingMergedMembers(it *InboxItem, context st
 // Only the member loses its turn. Keep its draft and receipts for Undo;
 // a merge does not settle tasks or stop a downstream Agent.
 func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
+	it.invalidateExternalReview()
 	if a := it.Agent; a != nil && it.open() {
 		b.closing.Begin(it, inboxConversationRunning(it))
 		if a.SessionID != "" {
@@ -207,12 +209,14 @@ func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
 
 // unmerge gives the members of survivor sv their rows back. Under b.mu. It returns the rows that changed.
 func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
+	sv.invalidateExternalReview()
 	out := []*InboxItem{sv}
 	for _, ref := range sv.MergedFrom {
 		m := b.items[ref.ID]
 		if m == nil || m.MergedInto != sv.ID {
 			continue
 		}
+		m.invalidateExternalReview()
 		m.retireTurn(true)
 		m.MergedInto = ""
 		restoreMergeTitle(m) // a row that was itself a merged row's survivor: its own title comes back too
@@ -254,6 +258,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		}
 		sv := b.items[it.MergedInto]
 		if sv == nil || sv.MergedInto != "" {
+			it.invalidateExternalReview()
 			it.retireTurn(true)
 			it.MergedInto = ""
 			continue
@@ -271,6 +276,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 			continue
 		}
 		b.roundWrite(sv)
+		sv.invalidateExternalReview()
 		if it.UpdatedAt.After(sv.UpdatedAt) {
 			sv.UpdatedAt, sv.Preview, sv.Sender = it.UpdatedAt, it.sourcePreview(), it.Sender
 		}
@@ -307,6 +313,7 @@ func (b *inboxBook) releaseMembers() []*InboxItem {
 	var out []*InboxItem
 	for _, it := range b.items {
 		if it.MergedInto != "" && b.items[it.MergedInto] == nil {
+			it.invalidateExternalReview()
 			it.retireTurn(true)
 			it.MergedInto = ""
 			out = append(out, it)
