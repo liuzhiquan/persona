@@ -131,22 +131,6 @@ func (f feishuSink) progressAfter(r *channel.Run) time.Duration {
 }
 func (f feishuSink) progressIdle() time.Duration { return f.s.larkModule().TurnProgressIdle() }
 
-// botAnswerCard is one card of an answer and what is sent instead when Feishu refuses it.
-type botAnswerCard struct {
-	card     *botcard.Card
-	fallback string
-}
-
-// answerCards lays out a final answer as the bot's cards (the module's, Layer.AnswerCards); none without the module.
-func (s *Service) answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet bool, steps []string, foot string) []botAnswerCard {
-	cards, fallbacks := s.larkModule().AnswerCards(l, name, answer, quiet, steps, foot)
-	out := make([]botAnswerCard, len(cards))
-	for i, c := range cards {
-		out[i] = botAnswerCard{card: c, fallback: fallbacks[i]}
-	}
-	return out
-}
-
 // larkHost is the core as the lark module reaches it (larkhost.Host).
 type larkHost struct {
 	s *Service

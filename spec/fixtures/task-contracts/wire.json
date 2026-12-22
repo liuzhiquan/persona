@@ -321,6 +321,29 @@
     }
     ,
     {
+      "name": "who the plan names for a task no Agent has worked on",
+      "schema": "task-core",
+      "expected": {
+        "definition": "TaskPlannedRun",
+        "value": {
+          "machine_id": "example-computer",
+          "runtime": "claude",
+          "model": "example-model"
+        }
+      }
+    },
+    {
+      "name": "a planned run whose launch names no model",
+      "schema": "task-core",
+      "expected": {
+        "definition": "TaskPlannedRun",
+        "value": {
+          "machine_id": "example-computer",
+          "runtime": "codex"
+        }
+      }
+    },
+    {
       "name": "committed scalar write receipt carries the closed priority and v2 scalars (#34745)",
       "schema": "task-core",
       "expected": {

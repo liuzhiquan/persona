@@ -157,6 +157,19 @@
         "next_cursor": {"$ref": "#/$defs/TaskPageCursor", "description": "Omitted on the last page."}
       }
     },
+    "TaskRuntimeName": {"type": "string", "x-text": "TaskRuntimeName", "description": "The engine an Agent runs on, by its id (claude, codex, …); an id a client does not know is shown as it came."},
+    "TaskModelName": {"type": "string", "x-text": "TaskModelName", "description": "A model by its id, as the launch names it."},
+    "TaskPlannedRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machine_id", "runtime"],
+      "properties": {
+        "machine_id": {"type": "string", "x-id": "MachineID", "description": "The computer it will run on."},
+        "runtime": {"$ref": "#/$defs/TaskRuntimeName"},
+        "model": {"$ref": "#/$defs/TaskModelName", "description": "Absent when the launch names none."}
+      },
+      "description": "Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on the task, on a closed task, without a plan, for an extension's token and from older managers."
+    },
     "TaskWritten": {
       "type": "object",
       "additionalProperties": false,

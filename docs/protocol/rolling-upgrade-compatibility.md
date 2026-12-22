@@ -510,6 +510,19 @@ Agent is starting is still `working`.
 | Older hub, new manager | The hub's merged list (`internal/hub/federation`) decodes each manager's rows into its own type, so it drops `working` and `needs` until it is updated: the phase alone, as before. |
 | A new ask kind in the To-dos view | The manager leaves `needs` out until `CoreTaskNeedsKind` lists the kind; a test holds the two lists equal. |
 
+### Who a task's plan names before an Agent works on it (#38647)
+
+`GET /api/v1/tasks/{id}` adds an optional `planned_run: {machine_id, runtime, model?}` to the task
+(`schema/wire/task-core.schema.json`, `TaskPlannedRun`): the launch the manager resolved when it made the plan. Only the
+detail has it. The list would need one more read of the plans, and neither page that says it draws it from a list.
+
+| Pair | Behavior |
+| --- | --- |
+| New manager, new client | A task nobody has started says who will do it: the Agent, its model when the plan names one, and the computer. |
+| New manager, older client | `planned_run` is an unknown optional key and is ignored. |
+| Older manager, new client | It does not arrive: the page says only why the task has not started. The web side panel still reads a plan it has loaded. |
+| An extension's token | It is not sent. |
+
 ### When the owner last looked and whose subtask a task is (#39005)
 
 Core Task summaries add two optional scalars (`schema/wire/task-core.schema.json`, `TaskSummary`): `seen_at`, with the

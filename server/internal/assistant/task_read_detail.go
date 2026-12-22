@@ -44,6 +44,7 @@ type taskDetailRow struct {
 	StartError      string                           `json:"start_error,omitempty"`
 	StartFailure    *startfailure.Failure            `json:"start_failure,omitempty"`
 	RetryWith       []string                         `json:"retry_with,omitempty"`
+	PlannedRun      *assistantwire.TaskPlannedRun    `json:"planned_run,omitempty"`
 	Quiet           bool                             `json:"quiet"` // always present: strict detail decoders require the key, even when false
 	Agents          []TodoAgent                      `json:"agents"`
 	Images          []TodoImage                      `json:"images,omitempty"`
@@ -73,6 +74,19 @@ func (s *Service) taskStartFailureOf(ctx context.Context, t Todo) (*startfailure
 	}
 	f, with := startfailure.Of(t.StartError, pt.ErrorCode, pt.ErrorArgs, s.machineName(pt.Machine), pt.RetryWith, t.failedStart(), t.Origin != "")
 	return f.SignedInAgain(ctx, s.models(), pt.Machine, t.DoneAt), with // Retry once signed in there again (#24471)
+}
+
+// taskPlannedRun is who t's started plan names for it while no Agent has worked on it (TaskPlannedRun), or nil.
+func (s *Service) taskPlannedRun(ctx context.Context, t Todo) *assistantwire.TaskPlannedRun {
+	worked := func(a TodoAgent) bool { return a.StartError == "" && a.DismissedAt == nil }
+	if t.Cancelled() || t.DoneAt != nil && t.StartError == "" || slices.ContainsFunc(t.Agents, worked) {
+		return nil
+	}
+	task, err := s.readinessPlan(ctx, t)
+	if err != nil {
+		s.logf("task %s: who its plan names: %v", t.ID, err)
+	}
+	return taskview.PlannedRun(task.Resolved)
 }
 
 func writeTaskNotFound(w http.ResponseWriter) {
@@ -120,6 +134,7 @@ func (s *Service) readTaskDetail(w http.ResponseWriter, r *http.Request) {
 	if !ext {
 		// why its Agent did not start, by code, and what Retry can do (#24265): the task page's card
 		result.Task.StartFailure, result.Task.RetryWith = s.taskStartFailureOf(ctx, t.Todo)
+		result.Task.PlannedRun = s.taskPlannedRun(ctx, t.Todo)
 	}
 	if fullRole(r) {
 		if err := s.readTaskRecords(ctx, id, &result); err != nil {

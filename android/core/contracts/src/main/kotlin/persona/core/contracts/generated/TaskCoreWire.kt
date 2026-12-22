@@ -463,6 +463,43 @@ data class TaskList(
 )
 
 /**
+ * The engine an Agent runs on, by its id (claude, codex, …); an id a client does not know is shown as it came. It
+ * encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskRuntimeName(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A model by its id, as the launch names it. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskModelName(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * Who the plan names for a task no Agent has worked on: `planned_run` of the task on GET /api/v1/tasks/{id}. The
+ * launch the manager worked out when it made the plan; placement may still move it. Absent once an Agent works on the
+ * task, on a closed task, without a plan, for an extension's token and from older managers.
+ */
+@Serializable
+data class TaskPlannedRun(
+    /**
+     * The computer it will run on.
+     */
+    @SerialName("machine_id") val machineId: MachineID,
+    val runtime: TaskRuntimeName,
+    /**
+     * Absent when the launch names none.
+     */
+    val model: TaskModelName? = null,
+)
+
+/**
  * The committed scalar row returned by a Core Task write (POST/PATCH/seen/Inbox commit/external-run), the `task`
  * member of TaskWriteReply. It is the narrow Core receipt: the rich legacy `/todos` write delta carries additional
  * personal fields and count deltas. The lifecycle clocks use omitzero, so an absent clock is the zero/cleared state;
