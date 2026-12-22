@@ -52,8 +52,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/style.css",
         "read": true
@@ -72,8 +78,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/img/rain.png",
         "read": true
@@ -92,8 +104,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": true
@@ -112,7 +130,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -131,7 +152,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -150,7 +174,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -169,7 +196,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -188,7 +218,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -207,8 +240,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": true
@@ -227,7 +266,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -246,7 +288,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -265,8 +310,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": true
@@ -285,7 +336,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -304,7 +358,10 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/css/x.css",
         "read": false
@@ -323,8 +380,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/notes/a.css",
         "read": false
@@ -343,8 +406,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/etc/a.css",
         "read": false
@@ -363,8 +432,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/.cache/a.css",
         "read": false
@@ -383,8 +458,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/.git/a.css",
         "read": false
@@ -403,8 +484,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/.theme.css",
         "read": false
@@ -423,8 +510,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/notes.docx",
         "read": false
@@ -443,8 +536,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/data.JSON",
         "read": true
@@ -463,8 +562,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/a b.png",
         "read": true
@@ -483,8 +588,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/secret.css",
         "read": false
@@ -503,8 +614,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/secret.css",
         "read": false
@@ -523,8 +640,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/x.css",
         "read": true
@@ -544,8 +667,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/fonts/a.woff2",
         "read": true
@@ -565,8 +694,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/a.png",
         "read": false
@@ -585,8 +720,14 @@
       },
       "expected": {
         "roots": [
-          "/home/user/project/site",
-          "/home/user/project"
+          {
+            "folder": "/home/user/project/site",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/home/user/project/site/img",
         "read": false
@@ -605,8 +746,14 @@
       },
       "expected": {
         "roots": [
-          "/tmp/report",
-          "/home/user/project"
+          {
+            "folder": "/tmp/report",
+            "subfolders": true
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
         ],
         "path": "/tmp/x.css",
         "read": false
@@ -614,7 +761,7 @@
     },
     {
       "name": "page_folder_is_home",
-      "description": "The page's own folder is always a root, even the home folder.",
+      "description": "A page in the home folder reads the files beside it.",
       "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
       "derived": true,
       "input": {
@@ -625,9 +772,148 @@
       },
       "expected": {
         "roots": [
-          "/home/user"
+          {
+            "folder": "/home/user",
+            "subfolders": false
+          }
         ],
         "path": "/home/user/a.css",
+        "read": true
+      }
+    },
+    {
+      "name": "page_folder_is_home_subfolder",
+      "description": "A page in the home folder does not read into its subfolders.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/index.html",
+        "cwd": null,
+        "home": "/home/user",
+        "ref": "css/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user",
+            "subfolders": false
+          }
+        ],
+        "path": "/home/user/css/a.css",
+        "read": false
+      }
+    },
+    {
+      "name": "page_folder_is_home_with_conversation_folder",
+      "description": "A page in the home folder still reads inside the conversation folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/index.html",
+        "cwd": "/home/user/project",
+        "home": "/home/user",
+        "ref": "project/css/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user",
+            "subfolders": false
+          },
+          {
+            "folder": "/home/user/project",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/project/css/a.css",
+        "read": true
+      }
+    },
+    {
+      "name": "page_folder_is_file_system_root",
+      "description": "A page in / reads the files beside it.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/index.html",
+        "cwd": null,
+        "home": "/home/user",
+        "ref": "a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/",
+            "subfolders": false
+          }
+        ],
+        "path": "/a.css",
+        "read": true
+      }
+    },
+    {
+      "name": "page_folder_is_file_system_root_subfolder",
+      "description": "A page in / does not read into its subfolders.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/index.html",
+        "cwd": null,
+        "home": "/home/user",
+        "ref": "css/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/",
+            "subfolders": false
+          }
+        ],
+        "path": "/css/a.css",
+        "read": false
+      }
+    },
+    {
+      "name": "page_folder_above_home",
+      "description": "A page above the home folder does not read into its subfolders.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/index.html",
+        "cwd": null,
+        "home": "/home/user",
+        "ref": "user/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home",
+            "subfolders": false
+          }
+        ],
+        "path": "/home/user/a.css",
+        "read": false
+      }
+    },
+    {
+      "name": "page_folder_home_unknown",
+      "description": "Without the computer's home folder only / limits the page's folder.",
+      "source": "docs/apple/ios.md \"File viewer\"; HTMLReadScope (iOS) and html-read-scope.ts (web)",
+      "derived": true,
+      "input": {
+        "page": "/home/user/index.html",
+        "cwd": null,
+        "home": null,
+        "ref": "css/a.css"
+      },
+      "expected": {
+        "roots": [
+          {
+            "folder": "/home/user",
+            "subfolders": true
+          }
+        ],
+        "path": "/home/user/css/a.css",
         "read": true
       }
     }

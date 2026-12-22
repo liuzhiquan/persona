@@ -7,7 +7,7 @@ import { expandHome, folderOf, htmlReadScope, PAGE_FILE_TYPES, readsFile } from 
 interface Case {
   name: string;
   input: { page: string; cwd: string | null; home: string | null; ref: string; dir?: string };
-  expected: { roots: string[]; path: string; read: boolean };
+  expected: { roots: { folder: string; subfolders: boolean }[]; path: string; read: boolean };
 }
 
 const fixture = JSON.parse(

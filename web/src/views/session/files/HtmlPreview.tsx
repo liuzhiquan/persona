@@ -65,7 +65,7 @@ export function HtmlPreview({
       const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
       const signal = AbortSignal.any([closed.signal, timeout.signal]);
       try {
-        const res = await fetchWithAuth(fileDownloadURL(mid, p, "", { within: scope?.roots }), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, p, "", { within: scope?.roots.map((root) => root.folder) }), { signal });
         if (!res.ok) {
           await res.body?.cancel();
           return null;
