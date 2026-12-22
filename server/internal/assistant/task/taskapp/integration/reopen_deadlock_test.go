@@ -1619,13 +1619,18 @@ func TestNotDoneBeforePRMergeThenMergedArchivedWorkerAccepts(t *testing.T) {
 			}
 			hub2.setItems(sid, items...)
 			if tc.listed {
-				arch := proto.Session{
+				row := proto.Session{
 					SessionID: sid, MachineID: "box", Agent: "claude",
 					Status: proto.StatusOffline, State: proto.StateIdle, Cwd: "/code/app",
 					Archived: true, Capabilities: &proto.SessionCapabilities{Read: true, Send: false},
 					UpdatedAt: t0.Add(10 * time.Minute), Rev: 25,
 				}
-				hub2.setSessions("box", arch)
+				if tc.openTurn {
+					// A live/resumable idle worker with an open turn must stay refused (unlike offline read-only history).
+					row.Status, row.Archived = proto.StatusIdle, false
+					row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
+				}
+				hub2.setSessions("box", row)
 			} else {
 				hub2.setSessions("box")
 			}
@@ -2095,6 +2100,70 @@ func TestUnconfirmedStartUnlistedWorkerInspectsTranscript(t *testing.T) {
 				if err2 != nil {
 					t.Fatalf("expected accept #2 to succeed once unlisted round judged: %v (%s)", err2, res2)
 				}
+			}
+		})
+	}
+}
+
+// Verifies the combination of our reconciliation rule and #38776's read-only history rule:
+// when a resumed worker becomes listed offline read-only history with a readable unjudged closed
+// turn, reconciliation judges that closed turn first before acceptance; when the judge is
+// unavailable, explicit acceptance still succeeds via the read-only history fallback.
+func TestResumedReadOnlyHistoryJudgesClosedTurnBeforeFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		judgeFail bool
+	}{
+		{"judges_closed_turn_before_accept", false},
+		{"judge_unavailable_falls_back_to_readonly_history_accept", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, hub, _, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Round one done"}`)
+			ref := assistant.SessionRef{MachineID: "box", SessionID: sid}
+
+			t1 := time.Now().UTC().Add(-2 * time.Minute)
+			hub.setItems(sid, closedClaudeItems(t1, "turn-1", "Finished initial delivery.")...)
+			hub.setSessions("box", proto.Session{
+				SessionID: sid, MachineID: "box", Agent: "claude",
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
+				UpdatedAt: t1, Rev: 10,
+			})
+			s.TurnStarted(t.Context(), ref)
+			runDoneCheck(t, s, todoID)
+
+			// Resumed turn starts, writes a closed turn to transcript, then runtime becomes offline read-only history.
+			s.TurnStarted(t.Context(), ref)
+			t2 := time.Now().UTC()
+			hub.setItems(sid, append(
+				closedClaudeItems(t1, "turn-1", "Finished initial delivery."),
+				closedClaudeItems(t2, "turn-2", "Completed follow-up verification.")...,
+			)...)
+			hub.setSessions("box", proto.Session{
+				SessionID: sid, MachineID: "box", Agent: "codex", SourceKind: "codex_history",
+				Title: "Worker", Status: proto.StatusOffline, State: proto.StateOffline, Cwd: "/code/app",
+				Capabilities: &proto.SessionCapabilities{Read: true},
+				UpdatedAt:    t2, Rev: 20,
+			})
+			if tc.judgeFail {
+				hub.setJudge("", true)
+			} else {
+				hub.setJudge(`{"verdict":"done","reason":"Follow-up verified"}`, false)
+			}
+
+			before := hub.judgeCalls.Load()
+			res, err := runToolOn(t, s, "server", "main0001", "task_review", map[string]any{
+				"todo_id": todoID, "verdict": "accepted", "note": "Verified delivery", "checks": acceptChecks(),
+			})
+			judged := hub.judgeCalls.Load() - before
+			if err != nil {
+				t.Fatalf("expected task_review(accepted) to succeed, got err=%v res=%q judged=%d", err, res, judged)
+			}
+			if judged == 0 {
+				t.Fatalf("expected reconciliation to attempt judging the readable closed turn first, got judged=0")
+			}
+			got := readReopenTodo(t, s, todoID)
+			if got.DoneAt == nil || got.Supervision == nil || got.Supervision.ResumedAt != nil || got.Supervision.State != "accepted" {
+				t.Fatalf("expected accepted closed todo with cleared resumed_at, got done_at=%v sup=%+v", got.DoneAt, got.Supervision)
 			}
 		})
 	}

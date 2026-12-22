@@ -416,10 +416,7 @@ func taskWorkingSince(s *Service, id string) time.Time {
 	return cmp.Or(at, time.Now())
 }
 
-// checkStaleAccept is the stale-accept guard for task_review(accepted). When allowReconcile is
-// true, stopped-round reconciliation runs first (judging any readable unjudged closed turn);
-// if the round is still unjudged afterwards, resumedReview (read-only offline history) acts as
-// fallback and returns stillStopped for revalidation at the serialized write boundary.
+// checkStaleAccept runs stopped-round reconciliation first, then falls back to resumedReview.
 func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string, allowReconcile bool) (func() bool, error) {
 	if verdict != reviewAccepted || tp.Supervision == nil || tp.DoneAt != nil {
 		return nil, nil
@@ -433,54 +430,29 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 		return s.resumedAcceptError(ctx, *tp)
 	}
 	ledgerRefusal := func() error {
-		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil {
-			if s.staleAcceptRefusalAtWork(cur.ID, reviewAccepted, true, true, cur.Supervision.ResumedAt) != nil {
-				return detailErr()
-			}
+		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil && s.staleAcceptRefusalAtWork(cur.ID, reviewAccepted, true, true, cur.Supervision.ResumedAt) != nil {
+			return detailErr()
 		}
 		return nil
 	}
-	err := roundbind.CheckStaleAccept(tp.Supervision.ResumedAt != nil, suppressed, allowReconcile, func() bool {
-		if !slices.ContainsFunc(tp.Agents, func(a TodoAgent) bool { return a.active() }) {
-			return false
-		}
-		raw := s.withPersonWait(s.taskAgents(ctx, *tp))
-		active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, currentTaskAgents(raw, supersededAgents(*tp, raw))))
-		return active
-	}, func() bool { return confirmUnconfirmedIdle(ctx, s, *tp, uKey) }, detailErr, ledgerRefusal, func() {
-		*tp = reconcileStoppedResumedForAccept(ctx, s, *tp)
-	})
-	if err == nil {
-		return nil, nil
-	}
-	if _, stillSuppressed := unconfirmedStart(ctx, s, tp.ID, "", false, false); stillSuppressed && tp.Supervision.ResumedAt == nil {
-		return nil, err
-	}
-	stillStopped, blocked := s.resumedReview(ctx, *tp)
-	if blocked {
-		return nil, err
-	}
-	if allowReconcile {
-		roundbind.RunRecovering(&s.tasks.turns.mu, &s.tasks.turns.recovering, tp.ID, func() bool { return s.tasks.turns.settling(tp.ID) }, s.tasks.turns.recover.Enter, s.tasks.turns.recover.Done, func() {
-			if raw, ok := s.taskAgentsReached(ctx, *tp); ok {
-				if gone := supersededAgents(*tp, raw); len(currentTaskAgents(raw, gone)) > 0 {
-					s.recoverUnjudgedResumed(ctx, *tp, currentTaskAgents(raw, gone), gone, false)
-				}
+	return roundbind.CheckStaleAcceptWithFallback(tp.Supervision.ResumedAt != nil, suppressed, allowReconcile,
+		func() bool {
+			if !slices.ContainsFunc(tp.Agents, func(a TodoAgent) bool { return a.active() }) {
+				return false
 			}
-		})
-		if cur, ok := s.todoNow(tp.ID); ok {
-			*tp = cur
-		}
-		if ledgerRefusal() == nil {
-			return nil, nil
-		}
-		stillStopped, blocked = s.resumedReview(ctx, *tp)
-		if blocked {
-			return nil, err
-		}
-	}
-	return stillStopped, nil
+			raw := s.withPersonWait(s.taskAgents(ctx, *tp))
+			active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, currentTaskAgents(raw, supersededAgents(*tp, raw))))
+			return active
+		}, func() bool { return confirmUnconfirmedIdle(ctx, s, *tp, uKey) },
+		func() bool {
+			_, still := unconfirmedStart(ctx, s, tp.ID, "", false, false)
+			return still && tp.Supervision.ResumedAt == nil
+		},
+		detailErr, ledgerRefusal, func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, false) },
+		func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, true) },
+		func() (func() bool, bool) { return s.resumedReview(ctx, *tp) })
 }
+
 // staleAcceptRefusalAtWork revalidates the round ledger and work edge while the
 // caller holds completionMu (the same lock taskWorks takes before publishing a
 // new working edge), closing the snapshot-to-write TOCTOU (#33827 P1 review).

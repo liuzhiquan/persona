@@ -1472,7 +1472,7 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 		return
 	}
 	end, closed := turnEndForSession(target, items)
-	checkCovers, checkAt := checkCoversTodo(cur.Check, cur.Delivery, &resumedAt)
+	checkCovers, checkAt := checkCoversTodo(cur, &resumedAt)
 	e, known := s.turnOf(ctx, cur.ID)
 	progKind, progAt, _ := supervisionTimes(cur.Supervision)
 	checkWork, matches, checkCovered := maxTime(maxTime(taskWorkingSince(s, cur.ID), resumedAt), checkAt), known && e.of(target, end), checkCovers && (!closed || !end.At.After(checkAt)) && s.taskWorkCurrent(cur.ID, checkAt)
@@ -1521,12 +1521,15 @@ func finishStoppedResumedAccept(ctx context.Context, s *Service, cur Todo, resum
 		return !unconf && (!ok || e.JudgeFailures == 0 && e.deferredAction() == nil) && s.taskWorkCurrent(cur.ID, checkWork)
 	}, func() { s.autoFinishTask(cur, checkWork, true) }, func() { clearSupervisionResumed(ctx, s, cur.ID, checkWork, nil) })
 }
-func checkCoversTodo(c *TodoCheck, d *TodoDelivery, resumedAt *time.Time) (bool, time.Time) {
-	if c != nil {
-		// Allow zero d.At (legacy delivery rows without a merge timestamp) so a pre-merge not_done cannot deadlock accept.
-		return roundbind.CheckCoversAt(resumedAt, true, c.Verdict, c.At, c.WorkSince, d != nil && d.State == deliveryMerged && (d.At.IsZero() || c.At.Before(d.At)))
+func checkCoversTodo(t Todo, resumedAt *time.Time) (bool, time.Time) {
+	if t.Check == nil {
+		return false, time.Time{}
 	}
-	return false, time.Time{}
+	if resumedAt == nil && t.Supervision != nil {
+		resumedAt = t.Supervision.ResumedAt
+	}
+	// Allow zero d.At (legacy delivery rows without a merge timestamp) so a pre-merge not_done cannot deadlock accept.
+	return roundbind.CheckCoversAt(resumedAt, true, t.Check.Verdict, t.Check.At, t.Check.WorkSince, t.Delivery != nil && t.Delivery.State == deliveryMerged && (t.Delivery.At.IsZero() || t.Check.At.Before(t.Delivery.At)))
 }
 func deferUnconfirmedListStart(ctx context.Context, s *Service, t Todo, mid, sid string, row startRow, shouldCheck bool) bool {
 	deferAt, cur, ok := time.Now(), Todo{}, false
@@ -1580,21 +1583,25 @@ func confirmUnconfirmedIdle(ctx context.Context, s *Service, t Todo, suppressedK
 		func(gctx context.Context, c proto.Session) { _ = s.settleTurn(gctx, c.MachineID, c.SessionID, t.ID) },
 		func() (bool, func(context.Context)) {
 			var chosen func(context.Context)
-			refuse, pick := roundbind.InspectUnlistedResumed(len(unlisted), false, time.Time{}, false, s.tasks.turns.judging.Stopped, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+			return roundbind.PickUnlistedResumed(len(unlisted), s.tasks.turns.judging.Stopped, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
 				return inspectUnlistedAgent(ctx, s, t, active[unlisted[i]], func(row proto.Session, items []proto.Item, end turnClose, e taskTurn, match bool) {
 					chosen = func(gctx context.Context) {
 						judgeUnlistedTurn(gctx, s, t, row, items, end, e, match, taskWorkingSince(s, t.ID), true)
 					}
 				})
-			})
-			if !refuse && pick != nil {
-				pick()
-			}
-			return refuse, chosen
+			}, &chosen)
 		}, func() { unconfirmedStart(ctx, s, t.ID, "", true, false) })
 }
-func reconcileStoppedResumedForAccept(ctx context.Context, s *Service, t Todo) Todo {
+func reconcileStoppedResumedForAccept(ctx context.Context, s *Service, t Todo, readOnlyFallback bool) Todo {
 	roundbind.RunRecovering(&s.tasks.turns.mu, &s.tasks.turns.recovering, t.ID, func() bool { return s.tasks.turns.settling(t.ID) }, s.tasks.turns.recover.Enter, s.tasks.turns.recover.Done, func() {
+		if readOnlyFallback {
+			if raw, ok := s.taskAgentsReached(ctx, t); ok {
+				if gone := supersededAgents(t, raw); len(currentTaskAgents(raw, gone)) > 0 {
+					s.recoverUnjudgedResumed(ctx, t, currentTaskAgents(raw, gone), gone, false)
+				}
+			}
+			return
+		}
 		resumedAt, extra, timer := *t.Supervision.ResumedAt, []time.Time(nil), false
 		progKind, progAt, lastRev := supervisionTimes(t.Supervision)
 		roundbind.RunLocked(&s.tasks.agentSendWaits.mu, func() {
@@ -1621,23 +1628,19 @@ func reconcileStoppedResumedForAccept(ctx context.Context, s *Service, t Todo) T
 		})
 		e, known := s.turnOf(ctx, t.ID)
 		heard, settling := s.turnStartHeard(t.ID)
-		checkCovers, checkAt := checkCoversTodo(t.Check, t.Delivery, &resumedAt)
+		checkCovers, checkAt := checkCoversTodo(t, &resumedAt)
 		raw, gone, checkWork := []proto.Session(nil), map[[2]string]bool(nil), maxTime(maxTime(taskWorkingSince(s, t.ID), resumedAt), checkAt)
 		roundbind.ReconcileStoppedResumed(resumedAt, progKind, progAt, known, e.State == turnDone, e.State == turnInterrupted, e.At, heard, settling, timer,
 			slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.active() && s.queuedFor(a.SessionID) > 0 }), s.taskStartOnWay(t.ID), checkCovers, checkAt, t.Supervision.FollowedUpAt, lastRev, extra,
 			func() (bool, bool) {
-				r, ok := s.taskAgentsReached(ctx, t)
-				if ok {
+				if r, ok := s.taskAgentsReached(ctx, t); ok {
 					raw, gone = r, supersededAgents(t, r)
+					return len(activeUnsupersededAgents(t, gone)) > 0, true
 				}
-				return ok && len(activeUnsupersededAgents(t, gone)) > 0, ok
+				return false, false
 			}, func() { finishStoppedResumedAccept(ctx, s, t, resumedAt, checkWork, progKind, progAt, checkCovers) }, func() {
 				listed, active := currentTaskAgents(raw, gone), activeUnsupersededAgents(t, gone)
 				unlisted := roundbind.UnlistedIndices(len(active), func(i int) (string, string) { return active[i].MachineID, active[i].SessionID }, listed)
-				if len(unlisted) == 0 {
-					s.recoverUnjudgedResumed(ctx, t, listed, gone, true)
-					return
-				}
 				roundbind.ReconcileResumedWithUnlisted(len(listed) > 0, len(unlisted), checkCovers, checkAt, s.taskWorkCurrent(t.ID, checkAt), s.tasks.turns.judging.Stopped, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
 					return inspectUnlistedAgent(ctx, s, t, active[unlisted[i]], func(row proto.Session, items []proto.Item, end turnClose, e taskTurn, match bool) {
 						judgeUnlistedTurn(ctx, s, t, row, items, end, e, match, checkWork, false)
@@ -1669,41 +1672,25 @@ func inspectUnlistedAgent(ctx context.Context, s *Service, t Todo, a TodoAgent, 
 	blocked := match && (e.JudgeFailures > 0 || e.deferredAction() != nil || e.Judged != nil && !s.judgmentRunCurrent(ctx, t.ID, e.Judged.Run))
 	return true, closed, end.At, taskTurnAwaitingAnswer(items), closed && taskapp.TurnEndInterrupted(items), items, match, match && e.State == turnDone, match && e.Judged != nil, blocked, func() { onJudge(row, items, end, e, match) }
 }
-
 func judgeUnlistedTurn(ctx context.Context, s *Service, t Todo, row proto.Session, items []proto.Item, end turnClose, e taskTurn, match bool, workAt time.Time, clearUnconf bool) {
-	if !match {
-		e, _ = s.takeTurn(ctx, t, row, items, end, true, maxTime(workAt, end.At), turnDone)
-	}
-	s.resumeTurn(ctx, t, e)
-	if clearUnconf {
-		if now, ok := s.turnOf(ctx, t.ID); ok && now.Key == e.Key && now.Judged != nil {
-			unconfirmedStart(ctx, s, t.ID, "", true, false)
-		}
-	}
+	roundbind.JudgeUnlisted(match, clearUnconf, func() { e, _ = s.takeTurn(ctx, t, row, items, end, true, maxTime(workAt, end.At), turnDone) }, func() { s.resumeTurn(ctx, t, e) }, func() bool { now, ok := s.turnOf(ctx, t.ID); return ok && now.Key == e.Key && now.Judged != nil }, func() { unconfirmedStart(ctx, s, t.ID, "", true, false) })
 }
-
 func (s *Service) restoreUnlistedPendingAgents(ctx context.Context, t Todo, cur []proto.Session, gone map[[2]string]bool) []proto.Session {
 	e, ok := s.turnOf(ctx, t.ID)
 	if !ok || e.State != turnDone || e.Key == "" || e.Judged != nil && (e.deferredAction() == nil || e.settled()) || autoDoneSkip(t, e.Work, true) != "" {
 		return cur
 	}
-	var resAt *time.Time
-	if t.Supervision != nil {
-		resAt = t.Supervision.ResumedAt
-	}
-	checkCovers, checkAt := checkCoversTodo(t.Check, t.Delivery, resAt)
+	checkCovers, checkAt := checkCoversTodo(t, nil)
 	active := activeUnsupersededAgents(t, gone)
 	return roundbind.RestoreUnlistedPending(cur, len(active), func(i int) (string, string, string, time.Time, bool) {
-		a := active[i]
-		return a.MachineID, a.SessionID, a.Agent, a.LinkedAt, s.queuedFor(a.SessionID) > 0
-	}, e.Machine, e.Session, e.At, e.Seen, e.Rev, checkCovers, checkAt, func(m, sid string) ([]proto.Item, bool) { return s.lastTurnItems(ctx, m, sid) },
-		func(c proto.Session, items []proto.Item) bool {
-			end, closed := turnEndOf(items)
-			return closed && !taskTurnAwaitingAnswer(items) && !transcript.HasOpenTurn(items) && e.of(c, end)
-		}, func(c proto.Session, items []proto.Item) (bool, time.Time, bool, bool) {
-			end, closed := turnEndForSession(c, items)
-			return closed, end.At, taskTurnAwaitingAnswer(items), closed && taskapp.TurnEndInterrupted(items)
-		})
+		return active[i].MachineID, active[i].SessionID, active[i].Agent, active[i].LinkedAt, s.queuedFor(active[i].SessionID) > 0
+	}, e.Machine, e.Session, e.At, e.Seen, e.Rev, checkCovers, checkAt, func(m, sid string) ([]proto.Item, bool) { return s.lastTurnItems(ctx, m, sid) }, func(c proto.Session, items []proto.Item) bool {
+		end, closed := turnEndOf(items)
+		return closed && !taskTurnAwaitingAnswer(items) && !transcript.HasOpenTurn(items) && e.of(c, end)
+	}, func(c proto.Session, items []proto.Item) (bool, time.Time, bool, bool) {
+		end, closed := turnEndForSession(c, items)
+		return closed, end.At, taskTurnAwaitingAnswer(items), closed && taskapp.TurnEndInterrupted(items)
+	})
 }
 
 // A placeholder has no native turn end to rediscover. If the previous manager saved the

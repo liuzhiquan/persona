@@ -785,6 +785,67 @@ func CheckStaleAccept(hasResumed, suppressedWork, allowReconcile bool, activeWor
 	return refusal()
 }
 
+// CheckStaleAcceptWithFallback runs CheckStaleAccept first, then falls back to reviewFallback
+// (read-only offline history acceptance) when the round is still unjudged and no unconfirmed_start
+// holds the task without resumed_at. When allowReconcile is true and reviewFallback permits accept,
+// reconcileReadOnly runs first so any readable unjudged closed turn on read-only history is judged
+// before falling back to reviewFallback.
+func CheckStaleAcceptWithFallback(
+	hasResumed, suppressedWork, allowReconcile bool,
+	activeWorking, confirmIdle, stillSuppressedOnly func() bool,
+	workingErr, refusal func() error,
+	reconcile, reconcileReadOnly func(),
+	reviewFallback func() (func() bool, bool),
+) (func() bool, error) {
+	err := CheckStaleAccept(hasResumed, suppressedWork, allowReconcile, activeWorking, confirmIdle, workingErr, refusal, reconcile)
+	if err == nil {
+		return nil, nil
+	}
+	if stillSuppressedOnly() {
+		return nil, err
+	}
+	stillStopped, blocked := reviewFallback()
+	if blocked {
+		return nil, err
+	}
+	if allowReconcile && reconcileReadOnly != nil {
+		reconcileReadOnly()
+		if refusal() == nil {
+			return nil, nil
+		}
+		if stillStopped, blocked = reviewFallback(); blocked {
+			return nil, err
+		}
+	}
+	return stillStopped, nil
+}
+
+// PickUnlistedResumed runs InspectUnlistedResumed with checkCovers=false and invokes the chosen
+// callback (if any) to bind the background judgment function.
+func PickUnlistedResumed(
+	count int, stopped func() bool,
+	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, match, turnDone, judged, blocked bool, judgeFn func()),
+	chosen *func(context.Context),
+) (bool, func(context.Context)) {
+	refuse, pick := InspectUnlistedResumed(count, false, time.Time{}, false, stopped, inspect)
+	if !refuse && pick != nil {
+		pick()
+	}
+	return refuse, *chosen
+}
+
+// JudgeUnlisted records an unmatched closed turn when needed, resumes judgment, and clears an
+// unconfirmed_start marker when clearUnconf is requested and judgment landed.
+func JudgeUnlisted(match, clearUnconf bool, take, resume func(), judgedNow func() bool, clear func()) {
+	if !match {
+		take()
+	}
+	resume()
+	if clearUnconf && judgedNow() {
+		clear()
+	}
+}
+
 // FinishStoppedResumed attempts one completion judgment for a post-resume done report when
 // eligible (unless a persisted done check already covers resumedAt), then clears stale resumed_at
 // if no judgment is settling, failed, or deferred and the work timestamp is still current.
