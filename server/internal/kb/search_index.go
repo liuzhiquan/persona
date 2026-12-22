@@ -2,6 +2,7 @@ package kb
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -181,6 +182,13 @@ func (ix *searchIndex) current() *searchSnap {
 // snapshot is the index to search with, read from disk the first time; nil when there is none to use. follow: the
 // store does not write the index (it is read-only), so the one on disk is read again when its manifest changed.
 func (ix *searchIndex) snapshot(dir string, follow bool) *searchSnap {
+	return ix.snapshotContext(context.Background(), dir, follow)
+}
+
+// snapshotContext is snapshot with a bounded, cancellable wait for the index state mutex. A search that cannot get
+// the lock before its deadline falls back to scanning files (or stops when its context is done); it never queues
+// behind a slow index load for the caller's whole timeout.
+func (ix *searchIndex) snapshotContext(ctx context.Context, dir string, follow bool) *searchSnap {
 	if follow {
 		now, last := time.Now().UnixNano(), ix.looked.Load()
 		if now-last >= int64(indexFollowEvery) && ix.looked.CompareAndSwap(last, now) {
@@ -193,7 +201,9 @@ func (ix *searchIndex) snapshot(dir string, follow bool) *searchSnap {
 	if st := ix.state.Load(); st != nil {
 		return st.snap
 	}
-	ix.mu.Lock()
+	if !lockMutexContext(ctx, &ix.mu) {
+		return nil
+	}
 	defer ix.mu.Unlock()
 	st := ix.state.Load()
 	if st == nil {
@@ -203,6 +213,29 @@ func (ix *searchIndex) snapshot(dir string, follow bool) *searchSnap {
 		}
 	}
 	return st.snap
+}
+
+// lockMutexContext waits for a short critical section without making a canceled caller wait on a sync.Mutex that
+// another goroutine holds while reading the index or walking directories.
+func lockMutexContext(ctx context.Context, mu *sync.Mutex) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		if mu.TryLock() {
+			return true
+		}
+		if err := ctx.Err(); err != nil {
+			return false
+		}
+		t := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		case <-t.C:
+		}
+	}
 }
 
 // follow is a read-only store's look at the manifest. When it is not the one the store read, what the store holds
@@ -244,7 +277,15 @@ func (ix *searchIndex) spoil(snap *searchSnap) bool {
 // file now, which is the writer's merge or rebuild when the manifest names other files, and damage when it still
 // names that one.
 func (ix *searchIndex) reload(dir string, snap *searchSnap) {
-	ix.mu.Lock()
+	ix.reloadContext(context.Background(), dir, snap)
+}
+
+// reloadContext is reload with a cancellable wait for the state mutex. If the search cannot reload promptly, the
+// caller tries the current state or scans without the index instead of blocking behind a merge.
+func (ix *searchIndex) reloadContext(ctx context.Context, dir string, snap *searchSnap) {
+	if !lockMutexContext(ctx, &ix.mu) {
+		return
+	}
 	defer ix.mu.Unlock()
 	if ix.current() == snap {
 		_, _ = ix.loadLocked(dir)
@@ -520,21 +561,28 @@ func keysMayAny(keys []uint64, clauses []gramClause) bool {
 // no index, or one that failed a check just now (broken is set and the caller searches without it). follow as for
 // snapshot.
 func (ix *searchIndex) filter(dir string, ws []string, follow bool) *searchFilter {
-	return ix.filterMode(dir, ws, false, follow)
+	return ix.filterModeContext(context.Background(), dir, ws, false, follow)
 }
 
 // filterAny asks the index for files that can hold at least one word in ws (union across clauses).
 func (ix *searchIndex) filterAny(dir string, ws []string, follow bool) *searchFilter {
-	return ix.filterMode(dir, ws, true, follow)
+	return ix.filterModeContext(context.Background(), dir, ws, true, follow)
 }
 
 func (ix *searchIndex) filterMode(dir string, ws []string, any, follow bool) *searchFilter {
+	return ix.filterModeContext(context.Background(), dir, ws, any, follow)
+}
+
+func (ix *searchIndex) filterModeContext(ctx context.Context, dir string, ws []string, any, follow bool) *searchFilter {
 	clauses, ok := queryClauses(ws)
-	if !ok {
+	if !ok || ctx.Err() != nil {
 		return nil
 	}
 	for range 3 { // again when the segments were replaced while they were read
-		snap := ix.snapshot(dir, follow)
+		if ctx.Err() != nil {
+			return nil
+		}
+		snap := ix.snapshotContext(ctx, dir, follow)
 		if snap.empty() {
 			return nil
 		}
@@ -559,7 +607,7 @@ func (ix *searchIndex) filterMode(dir string, ws []string, any, follow bool) *se
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errSegmentOther) {
 			// The segment is not there, or the file there is another one: the index was merged or built again
 			// since snap was read. Nothing was taken from that file; the index as it is now is asked instead.
-			ix.reload(dir, snap)
+			ix.reloadContext(ctx, dir, snap)
 			continue
 		}
 		if damaged(err) {
@@ -576,18 +624,30 @@ func (ix *searchIndex) filterMode(dir string, ws []string, any, follow bool) *se
 // searchFilter is the index asked the AND query of ws for this engine's store; nil without one. A damaged index is
 // said once, then left alone until the next update builds it again.
 func (e *Engine) searchFilter(ws []string) *searchFilter {
-	return e.searchFilterMode(ws, false)
+	return e.searchFilterContext(context.Background(), ws)
+}
+
+func (e *Engine) searchFilterContext(ctx context.Context, ws []string) *searchFilter {
+	return e.searchFilterModeContext(ctx, ws, false)
 }
 
 // searchFilterAny is the index asked the OR (any-term) query of ws for this engine's store; nil without one.
 func (e *Engine) searchFilterAny(ws []string) *searchFilter {
-	return e.searchFilterMode(ws, true)
+	return e.searchFilterAnyContext(context.Background(), ws)
+}
+
+func (e *Engine) searchFilterAnyContext(ctx context.Context, ws []string) *searchFilter {
+	return e.searchFilterModeContext(ctx, ws, true)
 }
 
 func (e *Engine) searchFilterMode(ws []string, any bool) *searchFilter {
+	return e.searchFilterModeContext(context.Background(), ws, any)
+}
+
+func (e *Engine) searchFilterModeContext(ctx context.Context, ws []string, any bool) *searchFilter {
 	ix := &e.Store.search
 	was := ix.broken.Load()
-	f := ix.filterMode(e.Store.searchDir(), ws, any, e.Store.readOnly)
+	f := ix.filterModeContext(ctx, e.Store.searchDir(), ws, any, e.Store.readOnly)
 	if !was && ix.broken.Load() {
 		e.logf("search index: a check failed; searching without it until it is built again")
 	}
@@ -599,6 +659,13 @@ func (e *Engine) searchFilterMode(ws []string, any bool) *searchFilter {
 func (s *Store) SearchIndexReady() bool {
 	ix := &s.search
 	ix.snapshot(s.searchDir(), s.readOnly)
+	return s.SearchIndexReadyCached()
+}
+
+// SearchIndexReadyCached reports the last loaded ready state without reading the index from disk. A caller that
+// just ran a search uses this for diagnostic output so the header cannot block behind a slow index-state load.
+func (s *Store) SearchIndexReadyCached() bool {
+	ix := &s.search
 	return ix.ready.Load() && !ix.broken.Load()
 }
 

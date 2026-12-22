@@ -64,7 +64,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 				}
 				header, err := json.Marshal(map[string]any{
 					"total_candidates": 0, "matched_bodyless": []string{}, "truncated_by_limit": false,
-					"index_ready": kb.SearchIndexed && e.Store.SearchIndexReady(), "sync_warnings": []map[string]any{},
+					"index_ready": kb.SearchIndexed && e.Store.SearchIndexReadyCached(), "sync_warnings": []map[string]any{},
 				})
 				if err != nil {
 					return "", fmt.Errorf("encode search coverage: %w", err)
@@ -90,17 +90,31 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if scoped && len(skips) == 0 {
 			skips = []func(string) bool{kb.PrivateProfileLine}
 		}
+		searchCtx, cancelSearch := context.WithTimeout(ctx, kb.ForegroundSearchBudget)
 		var (
 			out           string
 			total         int
 			ids           []string
 			truncated     bool
 			aliasExpanded bool
+			partial       bool
 		)
 		if scoped {
-			out, total, ids, truncated, aliasExpanded = e.SearchCoverageScoped(a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
+			out, total, ids, truncated, aliasExpanded, partial, err = e.SearchCoverageScopedContext(searchCtx, a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
 		} else {
-			out, total, ids, truncated, aliasExpanded = e.SearchCoverage(a.Query, a.Kind, messages, limit, skipPath, skips...)
+			out, total, ids, truncated, aliasExpanded, partial, err = e.SearchCoverageContext(searchCtx, a.Query, a.Kind, messages, limit, skipPath, skips...)
+		}
+		parentErr := ctx.Err()
+		budgetErr := searchCtx.Err()
+		cancelSearch()
+		if err != nil { // ended while waiting for a scan slot
+			return "", err
+		}
+		if parentErr != nil {
+			return "", parentErr
+		}
+		if budgetErr != nil {
+			partial = true
 		}
 		if out == "" {
 			l := c.host.Lang(ctx)
@@ -110,7 +124,13 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 				out = i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": a.Query})
 			}
 		}
-		headerFields := map[string]any{"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated, "index_ready": kb.SearchIndexed && e.Store.SearchIndexReady(), "sync_warnings": c.warnings(ctx)}
+		if partial {
+			out += "\n[partial] The search stopped at its read budget under host load. The matches already found are shown; missing results are possible. Retry with a narrower query or a kind filter."
+		}
+		headerFields := map[string]any{"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated, "index_ready": kb.SearchIndexed && e.Store.SearchIndexReadyCached(), "sync_warnings": c.warnings(ctx)}
+		if partial {
+			headerFields["partial"] = true
+		}
 		if aliasExpanded {
 			headerFields["alias_expanded"] = true
 		}

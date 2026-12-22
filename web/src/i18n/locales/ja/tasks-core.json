@@ -283,6 +283,7 @@
   "gate_search_loading": "タスクを読み込み中…",
   "gate_pr_waits": "マージ後に開始",
   "gate_manual_waits": "あなたが完了にします",
+  "gate_handoff_waits": "「{check}」の結果を待っています",
   "gate_add_submit": "追加",
   "session_pane_show": "会話を表示",
   "session_pane_hide": "会話を隠す",

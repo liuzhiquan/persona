@@ -168,7 +168,9 @@ func TestModelInheritanceCatalog(t *testing.T) {
 		{PurposeTranslate, "kb", "inbox.triage"},
 		{assistantwire.PurposeOwnerWordsTriage, "kb", "inbox.triage"},
 		{assistantwire.PurposeOwnerWordsProgress, "assistant", "assistant"},
-		{"task.morning", "assistant", "assistant"},
+		{"task.morning", "assistant", PurposeScheduleDefault},
+		{PurposeScheduleDefault, "assistant", "assistant"},
+		{PurposeWorkoutReport, "assistant", "assistant"},
 	} {
 		row := inheritanceTestRow(t, catalog, tc.id)
 		if view := row.Inheritance; view == nil || view.Kind != "child" || string(view.RootID) != tc.root || view.ParentID.String() != tc.parent {

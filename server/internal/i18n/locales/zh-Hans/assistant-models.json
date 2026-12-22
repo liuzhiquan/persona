@@ -278,5 +278,9 @@
   "switch_balanced_profile_name": "平衡使用",
   "switch_balanced_profile_desc": "由「切换全部模型」自动创建，按剩余额度在所选来源间均衡分流。",
   "err_cannot_disable": "这项用途不能单独关闭",
-  "err_disabled_type": "disabled 必须是 true、false 或 null"
+  "err_disabled_type": "disabled 必须是 true、false 或 null",
+  "name_schedule_default": "定时跟进与例行任务",
+  "name_health_workout": "运动后分析",
+  "desc_schedule_default": "在独立对话中运行且未指定模型的定时跟进与例行任务所用的模型；回到原对话的跟进会沿用原对话的模型。设置前跟随主对话；修改它不会影响主对话。",
+  "desc_health_workout": "运动结束后自动分析所用的模型。设置前跟随主对话；修改它不会影响主对话。"
 }

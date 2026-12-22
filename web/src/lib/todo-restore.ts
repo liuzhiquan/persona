@@ -5,10 +5,11 @@
 // without it. Nothing of the to-do changes or is deleted.
 
 import { useCallback, useSyncExternalStore } from "react";
-import { api, enc } from "./api";
+import { api, ApiError, enc } from "./api";
 import { stampedHeaders } from "./manager-choice";
 import { getState, hubHas } from "./store";
 import { isPersonalDomainRow } from "./todo-domain-wire";
+import { isPreHandlerRouteAbsent } from "./task-twin";
 import { SHELVE_AFTER_MS } from "./todo-triage";
 
 const KEY = "persona.todos.restored";
@@ -48,6 +49,15 @@ const RESTORE_FEATURE = "todo_view";
 /** The restores told to the hub, by to-do id: when (ms). */
 const told = new Map<string, number>();
 
+/**
+ * Whether the canonical Core restore route is provably unregistered. The task allows the one legacy replay only for
+ * the pre-handler 404 shape: a matched handler's business 404 (unknown task), 403, conflict, 405/501 capability
+ * refusal, timeout or any other transport failure must not repeat the PUT.
+ */
+function isRestoreRouteAbsent(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && isPreHandlerRouteAbsent(error);
+}
+
 /** Tells the hub of the restore, once per restore; a hub or manager without the route answers 404, and the restore
  *  stays this browser's. */
 function tellHub(id: string): void {
@@ -58,12 +68,27 @@ function tellHub(id: string): void {
   const todo = todos.find((item) => item.id === id);
   const manager = todo?.manager;
   const headers = stampedHeaders(manager);
-  // Personal-domain rows use the module's narrow restore route; AI/Core tasks stay on the safe legacy route until
-  // the server adds PUT /tasks/{id}/restored (PR-W1 scope).
-  const path = isPersonalDomainRow(todo)
-    ? `/modules/personal-todos/items/${enc(id)}/restored`
-    : `/todos/${enc(id)}/restored`;
-  void api(path, { method: "PUT", headers }).catch(() => told.delete(id));
+  const put = (path: string) => api(path, { method: "PUT", headers });
+  // Personal-domain rows use the module's narrow restore route; AI/Core tasks use the canonical Core restore and
+  // replay the identical PUT at the legacy path once only on a proven pre-handler route 404 (N-1 hub/manager).
+  const personal = isPersonalDomainRow(todo);
+  void (async () => {
+    try {
+      if (personal) {
+        await put(`/modules/personal-todos/items/${enc(id)}/restored`);
+        return;
+      }
+      try {
+        await put(`/tasks/${enc(id)}/restored`);
+      } catch (error) {
+        if (!isRestoreRouteAbsent(error)) throw error;
+        await put(`/todos/${enc(id)}/restored`);
+      }
+    } catch {
+      // A failed report may be retried by a later restore/kept-restore pass; never clear a newer restore's marker.
+      if (told.get(id) === at) told.delete(id);
+    }
+  })();
 }
 
 /** Tells the hub of the restores this browser kept before it did (once each, #25810 D4): those of open to-dos the hub

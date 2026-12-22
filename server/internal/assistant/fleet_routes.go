@@ -324,7 +324,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			return nil, true, err
 		}
 		if ok {
-			s.nameAgentRow(m.ID, &sess)
+			s.agentNaming().NameRow(m.ID, &sess)
 			// The node fills in no unified state: the callers that ask whether it works or waits for the user
 			// (sessionBusy, waitTurnEnd, a repair's end) read the manager's, as the lists have it.
 			if d, found := s.decoratedSession(m.ID, a.SessionID); found {

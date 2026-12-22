@@ -278,5 +278,9 @@
   "switch_balanced_profile_name": "バランス使用",
   "switch_balanced_profile_desc": "「すべてのモデルを切り替え」が自動作成し、残量に応じて選んだ提供元へ分散します。",
   "err_cannot_disable": "この用途は個別にオフにできません",
-  "err_disabled_type": "disabled は true、false、null のいずれかにしてください"
+  "err_disabled_type": "disabled は true、false、null のいずれかにしてください",
+  "name_schedule_default": "予約フォローアップと定例タスク",
+  "name_health_workout": "運動後の分析",
+  "desc_schedule_default": "独立した会話で実行され、モデルを指定していない予約フォローアップと定例タスクのモデルです。元の会話に戻るフォローアップはその会話のモデルを引き継ぎます。設定するまではメインチャットに従い、変更してもメインチャットには影響しません。",
+  "desc_health_workout": "運動後の自動分析に使うモデルです。設定するまではメインチャットに従い、変更してもメインチャットには影響しません。"
 }

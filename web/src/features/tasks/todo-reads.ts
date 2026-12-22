@@ -130,7 +130,12 @@ async function fetchTodo(id: string, manager: string | undefined, owner: string,
 export function coreDetailRow(task: TaskDetailRow): Todo | undefined {
   const row = taskDetailToTodoRow(task);
   if (!row?.wait) return row && { agents: [], ...row };
-  const wait: TodoWait & Pick<CoreTaskWait, "blocked_by"> = { ...row.wait, blocked_by: task.wait?.blocked_by };
+  // a wait for another task's result names that task in its supervision alone
+  const to = row.wait.handoff_todo_id || row.supervision?.state !== "parked" ? undefined : row.supervision.parked?.handoff;
+  const wait: TodoWait & Pick<CoreTaskWait, "blocked_by"> = {
+    ...row.wait, blocked_by: task.wait?.blocked_by,
+    ...(to?.todo_id ? { handoff_todo_id: to.todo_id as TodoWait["handoff_todo_id"], waiting_on: to.title, wake_condition: to.check } : {}),
+  };
   return { agents: [], ...row, wait };
 }
 
@@ -200,6 +205,13 @@ export function useTodoDetail(id?: string, manager?: string) {
   const fallback = useKnownDefault() || defaultManager();
   const load = useCallback((signal: AbortSignal) => id ? readTodo(id, manager, owner, signal) : Promise.resolve(null), [id, manager, owner]);
   return useDetailRead(id ? JSON.stringify([owner, manager ?? "", manager ? "" : fallback, id]) : undefined, load, id, manager);
+}
+
+/** Another task as it was just read, so that a link to it opens; undefined while it is being read, when it is gone and
+ *  when it cannot be read. */
+export function useReachableTask(id?: string, manager?: string): Todo | undefined {
+  const { data, error } = useTodoDetail(id, manager);
+  return id && !error && data ? data : undefined;
 }
 
 function mergeProjectedReviews(projected: TaskReview[] | undefined, full: TaskReview[] | undefined) {

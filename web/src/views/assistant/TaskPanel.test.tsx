@@ -58,6 +58,8 @@ const detailPlacementSnapshot = (visibility: UIPlacementVisibility): PublicPlace
 });
 let servedTodo: Todo;
 let servedListRow: Todo | undefined;
+/** The other tasks a read finds, by id; any id here without a task is gone (404). */
+let servedOthers: Record<string, Todo | undefined> = {};
 let servedPlans: Record<string, TaskPlan> = {};
 let host: HTMLDivElement;
 let root: Root;
@@ -74,10 +76,16 @@ beforeAll(async () => {
 beforeEach(() => {
   servedPlans = {};
   servedListRow = undefined;
+  servedOthers = {};
   placementsState.value = undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const isLegacyOrTask = (suffix: string) =>
       String(url).endsWith(`/todos/${servedTodo.id}${suffix}`) || String(url).endsWith(`/tasks/${servedTodo.id}${suffix}`);
+    const other = /\/(?:todos|tasks)\/([\w-]+)$/.exec(String(url).split("?")[0])?.[1];
+    if (other && other in servedOthers) {
+      const found = servedOthers[other];
+      return new Response(JSON.stringify(found ? { todo: found } : { error: "gone", code: "task_not_found" }), { status: found ? 200 : 404, headers: { "Content-Type": "application/json" } });
+    }
     if (servedTodo.pr_url && isLegacyOrTask("/repositories")) {
       return new Response("not found", { status: 404 });
     }
@@ -185,19 +193,36 @@ it("renders notes, acceptance criteria, links, a deadline and quick actions with
   expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).endsWith(`/tasks/${todo.id}`) && init?.method === "PATCH")).toBe(true);
 });
 
-it("keeps the task it waits for, what is asked of it and the deadline of a hand-off wait", async () => {
-  const todo: Todo = {
+describe("a wait for another task's result", () => {
+  const waiting = (): Todo => ({
     ...task([]), id: "waits-for-another",
     wait: { kind: "todo_handoff", handoff_todo_id: "prepare-data" as never, waiting_on: "Prepare the data", wake_condition: "The table has every month", until: at },
+  });
+  const openFold = async () => {
+    const fold = () => host.querySelector('[data-testid="task-panel-wait"]');
+    await expect.poll(fold, { timeout: 5_000 }).not.toBeNull();
+    await act(async () => fold()!.querySelector("button")!.click());
+    await expect.poll(() => fold()?.querySelector("[data-wait-target]")?.textContent, { timeout: 5_000 }).toContain("Prepare the data");
+    return fold()!;
   };
-  await open({ kind: "task", todo: todo.id }, todo, []);
-  expect(glanceState()).toBe("prerequisite");
-  const fold = () => host.querySelector('[data-testid="task-panel-wait"]');
-  await expect.poll(fold, { timeout: 5_000 }).not.toBeNull();
-  await act(async () => fold()!.querySelector("button")!.click());
-  await expect.poll(() => fold()?.querySelector<HTMLAnchorElement>("a[data-wait-target]")?.textContent, { timeout: 5_000 }).toBe("Prepare the data");
-  expect(fold()!.querySelector<HTMLAnchorElement>("a[data-wait-target]")!.getAttribute("href")).toContain("prepare-data");
-  expect(fold()!.textContent).toContain("The table has every month");
+  it("links that task, with what is asked of it and the deadline", async () => {
+    const todo = waiting();
+    servedOthers = { "prepare-data": { ...task([]), id: "prepare-data", title: "Prepare the data" } };
+    await open({ kind: "task", todo: todo.id }, todo, []);
+    expect(glanceState()).toBe("prerequisite");
+    const fold = await openFold();
+    await expect.poll(() => fold.querySelector<HTMLAnchorElement>("a[data-wait-target]")?.getAttribute("href"), { timeout: 5_000 }).toContain("prepare-data");
+    expect(fold.textContent).toContain("The table has every month");
+  });
+  it("names it in plain text when it is gone", async () => {
+    const todo = waiting();
+    servedOthers = { "prepare-data": undefined };
+    await open({ kind: "task", todo: todo.id }, todo, []);
+    const fold = await openFold();
+    await settle();
+    expect(fold.querySelector("a[data-wait-target]")).toBeNull();
+    expect(fold.textContent).toContain("The table has every month");
+  });
 });
 
 it("scopes duplicate task ids and detail reads to the panel's manager", async () => {

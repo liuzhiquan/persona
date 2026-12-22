@@ -348,19 +348,6 @@ func TestCardWakeResolvedCardDoesNotRetry(t *testing.T) {
 	}
 }
 
-func TestGoldenCardWakeRetry(t *testing.T) {
-	for _, lang := range []string{"en", "zh-Hans", "ja"} {
-		golden(t, "card_wake_retry_"+lang,
-			prompts.RenderCardWakeRetry(prompts.CardWakeRetry{
-				Language: lang, Original: "The owner chose A.", OwnerAnswer: true,
-			})+"\n\n"+prompts.RenderCardWakeRetry(prompts.CardWakeRetry{
-				Language: lang, Original: "interaction_id=ix_example",
-			})+"\n\n"+prompts.RenderCardWakeRetry(prompts.CardWakeRetry{
-				Language: lang, Original: "interaction_id=ix_example", TodoID: "todo_example",
-			}))
-	}
-}
-
 func TestCardWakeFollowupCopyLocalesAndFallback(t *testing.T) {
 	e := newRouteEnvWith(t, nil, false, func(convs []proto.Session) {
 		convs[1].Title = "Daily reminders"

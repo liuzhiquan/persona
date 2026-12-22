@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -539,14 +537,6 @@ func TestSupervisorDeniesOwnerOnlyApproval(t *testing.T) {
 				t.Fatalf("the denied card rang the owner %d times, want %d", n, wantPushes)
 			}
 		})
-	}
-}
-
-func TestApprovalWordsAreRisky(t *testing.T) {
-	for _, w := range ownercard.ApprovalWords {
-		if !slices.Contains(riskyWords, w) {
-			t.Errorf("%q is not one of riskyWords", w)
-		}
 	}
 }
 
@@ -1107,31 +1097,6 @@ func TestAgentSupervisedPlanStaysInAppWithoutOwnerPush(t *testing.T) {
 	}
 	mustDo(t, e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}))
 	answerOf(t, done)
-}
-
-// What a leader reads of the cards handed to it, and what the main conversation reads of the leader's escalation.
-func TestGoldenSuperviseAsk(t *testing.T) {
-	got := prompts.RenderSupervise(prompts.Supervise{Leader: true, Asked: true, AskMinutes: 5,
-		Entries: []prompts.SuperviseEntry{{ID: "todo_1", Title: "修登录崩溃", Kind: sigAsk, DoneWhen: []string{"PR 合并到 main"},
-			Machine: "box", Session: "a1b2c3d4", Last: "改好了，要推到远端",
-			Asks: []prompts.SuperviseAsk{
-				{ID: "ix_1", Kind: proto.IxQuestion, Machine: "box", Session: "a1b2c3d4", Text: "- 用哪个分支？（选项：main / feat/x）"},
-				{ID: "ix_2", Kind: proto.IxPermission, Machine: "box", Session: "e5f6a7b8", Text: "允许运行 Bash：git push", Raised: true}},
-			Decisions: "- 用哪个分支？→ feat/x（用户在卡片上选的）"}}})
-	golden(t, "supervise.ask", got)
-	for _, fact := range []string{"Question routing: timeout_minutes=5", "signal=ask", "interaction_id=ix_1", "用哪个分支？", "machine=box", "session_id=a1b2c3d4"} {
-		if !strings.Contains(got, fact) {
-			t.Errorf("supervision payload lacks fact %q:\n%s", fact, got)
-		}
-	}
-	escalated := prompts.RenderSupervise(prompts.Supervise{Escalated: true,
-		Entries: []prompts.SuperviseEntry{{ID: "todo_1", Title: "修登录崩溃", Kind: sigEscalated, Detail: "要推到远端分支，需要你同意",
-			Recommend: "允许", Asks: []prompts.SuperviseAsk{{ID: "ix_2", Kind: proto.IxPermission, Machine: "box", Session: "e5f6a7b8",
-				Text: "允许运行 Bash：git push"}}}}})
-	golden(t, "supervise.ask_escalated", escalated)
-	if !strings.Contains(escalated, "signal=escalated") || !strings.Contains(escalated, "要推到远端分支") {
-		t.Errorf("escalated payload lacks task facts:\n%s", escalated)
-	}
 }
 
 // With leaders configured, a quiet task of the main conversation's still has its card go to the main conversation

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -193,7 +194,7 @@ func TestEveryActionResultViewPassesWireCheckView(t *testing.T) {
 		action string
 		values map[string]string
 	}{
-		{name: "back", state: pageState{Page: "strength.exercise", Exercise: "ex-bench"}, action: "back"},
+		{name: "back", state: pageState{Page: "strength.exercise", Exercise: "ex-bench"}, action: "strength.back"},
 		{name: "exercises", state: pageState{Page: "strength"}, action: "exercises"},
 		{name: "exercise-open", state: pageState{Page: "strength.exercises"}, action: "exercise.open", values: map[string]string{"id": "ex-bench"}},
 		{name: "workouts", state: pageState{Page: "strength"}, action: "workouts"},
@@ -280,5 +281,185 @@ func TestInvalidStateAndUnavailableStore(t *testing.T) {
 	req.Action = "draft.new"
 	if _, err := strength.Action(ctx, req); err == nil {
 		t.Fatal("write with nil store succeeded")
+	}
+}
+
+// dispatchLikeHealthRoot mirrors the small gate in extensions/health/home.go:
+// generic back/home is consumed before feature dispatch, while every other
+// action reaches the registered area through healthapi.ParseRoute.
+func dispatchLikeHealthRoot(t *testing.T, env *testEnv, registry *healthapi.Registry, state, action string) (*wire.View, error) {
+	t.Helper()
+	if action == "back" || action == "home" {
+		return &wire.View{Title: "Health home"}, nil
+	}
+	route, err := healthapi.ParseRoute(state)
+	if err != nil {
+		return nil, err
+	}
+	feature, ok := registry.Feature(route.Area)
+	if !ok || feature.Page == nil {
+		return nil, fmt.Errorf("no feature for %s", route.Area)
+	}
+	req := pageRequest("en", state, writeAccess())
+	req.Action = action
+	if writer, ok := feature.Page.(healthapi.WritePage); ok {
+		if capability, write := writer.WriteCapability(action); write && !req.Can(capability) {
+			return nil, errors.New("permission denied")
+		}
+	}
+	result, err := feature.Page.Action(t.Context(), req)
+	if err != nil {
+		return nil, err
+	}
+	return result.View, nil
+}
+
+func TestStrengthBackReachesApplyBackThroughRootDispatch(t *testing.T) {
+	env := newTestEnv(t)
+	registry := healthapi.NewRegistry()
+	if err := registry.Register(env.strength.Feature()); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"page":"strength.exercise","exercise":"ex-bench"}`
+	view := renderOK(t, t.Context(), env.strength, "en", state, writeAccess())
+	var backID string
+	for _, section := range view.Sections {
+		if section.Key != "back" {
+			continue
+		}
+		for _, component := range section.Items {
+			if component.Action != nil {
+				backID = component.Action.ID
+			}
+		}
+	}
+	if backID != "strength.back" {
+		t.Fatalf("back action = %q, want strength.back", backID)
+	}
+
+	dispatched, err := dispatchLikeHealthRoot(t, env, registry, state, backID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parsePageState(dispatched.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Page != "strength.exercises" {
+		t.Fatalf("feature back reached %q, want strength.exercises", next.Page)
+	}
+
+	generic, err := dispatchLikeHealthRoot(t, env, registry, state, "back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generic.Title != "Health home" {
+		t.Fatalf("generic back was not intercepted by the simulated root: %q", generic.Title)
+	}
+}
+
+func TestDraftExerciseChoicesAreSortedBeforeTruncation(t *testing.T) {
+	env := newTestEnv(t)
+	for i := 0; i < pageSetLimit+5; i++ {
+		env.store.seedExercise(Exercise{
+			ID:   ExerciseID(fmt.Sprintf("ex-choice-%02d", i)),
+			Name: fmt.Sprintf("Movement %02d", pageSetLimit+5-i),
+		})
+	}
+	env.seedPageDraft("draft-sorted-choices")
+	state := stateJSON(t, pageState{Page: "strength.draft", Draft: "draft-sorted-choices", Revision: 1, Op: "op-sorted"})
+
+	all, err := env.store.ListExercises(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].Name != all[j].Name {
+			return all[i].Name < all[j].Name
+		}
+		return all[i].ID < all[j].ID
+	})
+	want := make([]string, 0, pageSetLimit)
+	for _, exercise := range all {
+		if len(want) == pageSetLimit {
+			break
+		}
+		want = append(want, string(exercise.ID))
+	}
+
+	var first []string
+	for render := 0; render < 8; render++ {
+		view := renderOK(t, t.Context(), env.strength, "en", state, writeAccess())
+		var got []string
+		for _, section := range view.Sections {
+			for _, component := range section.Items {
+				if component.Type == "field" && component.Name == "exercise" {
+					for _, choice := range component.Choices {
+						got = append(got, choice.Value)
+					}
+				}
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("choice count = %d, want %d", len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("choice %d = %q, want %q", i, got[i], want[i])
+			}
+		}
+		if first == nil {
+			first = append([]string(nil), got...)
+		} else {
+			for i := range first {
+				if got[i] != first[i] {
+					t.Fatalf("render %d choice order drifted at %d", render, i)
+				}
+			}
+		}
+	}
+}
+
+func TestRecentExerciseSetsCountOnlyActiveRowsAgainstLimit(t *testing.T) {
+	env := newTestEnv(t)
+	env.store.mu.Lock()
+	for i := 0; i < 12; i++ {
+		set := Set{
+			ID: SetID(fmt.Sprintf("recent-%02d", i)), ExerciseID: "ex-bench",
+			WeightKg: 60, Reps: 10, At: testNow.Add(-time.Duration(i) * time.Hour),
+			Seq: int64(i + 1), CreatedAt: testNow,
+		}
+		if i < 2 {
+			deleted := testNow
+			set.DeletedAt = &deleted
+		}
+		env.store.sets = append(env.store.sets, set)
+	}
+	env.store.mu.Unlock()
+
+	active, err := env.store.ListSets(t.Context(), SetFilter{ExerciseID: "ex-bench", ActiveOnly: true, Limit: 10})
+	if err != nil || len(active) != 10 {
+		t.Fatalf("active recent sets = %d err=%v", len(active), err)
+	}
+	for _, set := range active {
+		if set.DeletedAt != nil {
+			t.Fatal("ActiveOnly returned a tombstone")
+		}
+	}
+	view := renderOK(t, t.Context(), env.strength, "en",
+		`{"page":"strength.exercise","exercise":"ex-bench"}`, healthapi.NoAccess)
+	recentRows := 0
+	for _, section := range view.Sections {
+		if section.Key != "recent" {
+			continue
+		}
+		for _, component := range section.Items {
+			if len(component.Key) >= len("exercise-set-") && component.Key[:len("exercise-set-")] == "exercise-set-" {
+				recentRows++
+			}
+		}
+	}
+	if recentRows != 10 {
+		t.Fatalf("rendered recent rows = %d, want 10 active rows", recentRows)
 	}
 }

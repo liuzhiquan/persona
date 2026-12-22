@@ -283,6 +283,7 @@
   "gate_search_loading": "正在加载任务…",
   "gate_pr_waits": "合并后才开始",
   "gate_manual_waits": "由你标为完成",
+  "gate_handoff_waits": "等它回传「{check}」的结果",
   "gate_add_submit": "添加",
   "session_pane_show": "显示会话",
   "session_pane_hide": "收起会话",

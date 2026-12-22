@@ -34,5 +34,5 @@ func WriteVerb(name string) string {
 	return ""
 }
 
-// nameWords are the words of a tool's name, split the way the credential check splits it (connectorwire.ActionWords).
+// nameWords splits a tool name with the standard connectorwire.ActionWords rules.
 func nameWords(name string) []string { return connectorwire.ActionWords(name) }

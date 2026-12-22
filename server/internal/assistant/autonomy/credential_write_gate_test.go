@@ -2,6 +2,8 @@ package autonomy
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -32,6 +34,9 @@ func TestCredentialOrLockWriteKeepsOwnerCard(t *testing.T) {
 		{"door unlock", card("examplehome_unlock_door", ""), false},
 		{"alarm disarm", card("examplehome_alarm_disarm", ""), false},
 		{"mixed-case unlock", card("ExampleHome_Unlock_Door", ""), false},
+		{"camelCase door unlock", card("unlockFrontDoor", ""), false},
+		{"camelCase alarm disarm", card("disarmHomeAlarm", ""), false},
+		{"whole unlock word with mixed case", card("unLOCK", ""), false},
 		{"benign pin message", card("examplechat_pin_message", ""), true},
 		{"benign token usage", card("examplemetrics_token_usage", ""), true},
 		{"mcp credential tool", card("mcp__exampleidp__store_credential", proto.DecisionOutward), false},
@@ -58,5 +63,69 @@ func TestCredentialOrLockWriteKeepsOwnerCard(t *testing.T) {
 				t.Fatalf("guided hub caller: allowed=%v reason=%q, want the caller's own refusal %q", dec.Allowed(), dec.Reason(), guidedMain.Reason())
 			}
 		})
+	}
+}
+
+// TestCredentialNamesTableAtAutonomousGates runs the shared table (connectorwire/testdata/credential_names.json) through
+// every autonomous exit with the tool name as the card carries it (snake_case, camelCase, behind an MCP namespace): a
+// sensitive name keeps the owner's card in both gates and is never a low-risk internal action; a plain one runs as an
+// ordinary extension write.
+func TestCredentialNamesTableAtAutonomousGates(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "connectorwire", "testdata", "credential_names.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names struct{ Sensitive, Plain []string }
+	if err := json.Unmarshal(raw, &names); err != nil || len(names.Sensitive) == 0 || len(names.Plain) == 0 {
+		t.Fatalf("credential_names.json: %v", err)
+	}
+	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	check := func(name string, sensitive bool) {
+		t.Helper()
+		ix := proto.Interaction{Kind: proto.IxPermission, ToolName: name, ToolInput: json.RawMessage(`{"id":"r1"}`)}
+		if got := credentialOrLockWrite(name); got != sensitive {
+			t.Errorf("credentialOrLockWrite(%q) = %v, want %v", name, got, sensitive)
+		}
+		if got := isLowRiskInternalInteraction(ix); got == sensitive {
+			t.Errorf("isLowRiskInternalInteraction(%q) = %v, want %v", name, got, !sensitive)
+		}
+		for gate, dec := range map[string]GateDecision{
+			"prepared": EvaluatePreparedCard(trustedMain, ix, privacy(false), defaultRoutineCommandRisk),
+			"hub":      EvaluateHubCard(trustedMain, ix, false, privacy(false)),
+		} {
+			kept := !dec.Allowed() && dec.Reason() == "credential_or_lock_write_protected"
+			if sensitive && !kept || !sensitive && !dec.Allowed() {
+				t.Errorf("%s gate, %q: allowed=%v reason=%q, want the owner's card only for a sensitive name", gate, name, dec.Allowed(), dec.Reason())
+			}
+		}
+	}
+	for _, name := range names.Sensitive {
+		check(name, true)
+	}
+	for _, name := range names.Plain {
+		check(name, false)
+	}
+}
+
+// credentialToolName keeps the case of the name the card carries, behind every namespace canonicalInnerTool cuts off,
+// also when lowercasing changes the name's length in bytes; a name canonicalInnerTool maps to another stays mapped.
+func TestCredentialToolNameKeepsCase(t *testing.T) {
+	for in, want := range map[string]string{
+		"createApiToken":                  "createApiToken",
+		"  mcp__persona__createApiToken ": "createApiToken",
+		"MCP__Persona__createApiToken":    "createApiToken",
+		"persona. rotateApiKey":           "rotateApiKey",
+		"mcp_persona_1a2b3c4d_verifyPin":  "verifyPin",
+		"mcp__exampleidp__changePinCode":  "mcp__exampleidp__changePinCode",
+		"mcp__İdp__createApiToken":        "mcp__İdp__createApiToken",
+		"jarvis_settings":                 settings.ToolName,
+		"":                                "",
+	} {
+		if got := credentialToolName(in); got != want {
+			t.Errorf("credentialToolName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !credentialOrLockWrite("mcp__İdp__createApiToken") {
+		t.Error("credentialOrLockWrite(mcp__İdp__createApiToken) = false, want true")
 	}
 }

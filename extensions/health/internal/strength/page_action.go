@@ -75,7 +75,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 	switch ui.Action {
 	case "":
 		// Rendered below through the same checked path.
-	case "back":
+	case "strength.back", "back":
 		applyBack(&state)
 	case "exercises":
 		state.Page = "strength.exercises"
@@ -115,6 +115,12 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		if !validRecordID(id, 128) {
 			return nil, invalidError(lang)
 		}
+		if state.Draft != id {
+			// A different draft must never reuse the previous draft's command
+			// idempotency key. Retrying this same open action is harmless because
+			// it only rotates again before rendering.
+			state.Op = string(newCommandID())
+		}
 		state.Page, state.Draft, state.Revision = "strength.draft", id, 0
 	case "draft.new":
 		kind := DraftKind(values["kind"])
@@ -125,6 +131,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 		if err != nil {
 			return nil, s.actionError(lang, err)
 		}
+		state.Op = string(newCommandID())
 		state.Page, state.Draft = "strength.draft", string(draft.ID)
 		state.Revision = draft.Revision
 		state.Warmup = false
@@ -279,9 +286,7 @@ func (s *Strength) removeActionSet(ctx context.Context, state *pageState, values
 	if err != nil || index < 0 || index >= len(draft.Body.Sets) {
 		return "", invalidError(lang)
 	}
-	body := cloneDraft(*draft).Body
-	body.Sets = append(body.Sets[:index], body.Sets[index+1:]...)
-	saved, err := s.SaveDraft(ctx, draft.ID, expectedRevision(state, draft), body)
+	saved, err := s.RemoveDraftSet(ctx, draft.ID, expectedRevision(state, draft), index)
 	if err != nil {
 		return s.draftSaveError(ctx, state, lang, err)
 	}
@@ -318,21 +323,35 @@ func (s *Strength) settleActionDraft(ctx context.Context, state *pageState, acti
 	if result.Draft != nil {
 		state.Revision = result.Draft.Revision
 	}
+	toast := ""
+	rotateCommand := false
 	switch result.Outcome {
 	case SettlementApplied, SettlementReplayed:
+		rotateCommand = true
 		if action == SettleDiscard {
-			return tr(lang, "toast.discarded"), nil
+			toast = tr(lang, "toast.discarded")
+		} else {
+			toast = tr(lang, "toast.settled")
 		}
-		return tr(lang, "toast.settled"), nil
 	case SettlementCommandConflict, SettlementAlreadySettled:
-		return tr(lang, "toast.already_settled"), nil
+		rotateCommand = true
+		toast = tr(lang, "toast.already_settled")
 	case SettlementVersionMismatch:
-		return tr(lang, "toast.changed"), nil
+		toast = tr(lang, "toast.changed")
+		if result.Draft != nil && result.Draft.Status.Settled() {
+			rotateCommand = true
+		}
 	case SettlementNotFound:
-		return tr(lang, "toast.not_found"), nil
+		toast = tr(lang, "toast.not_found")
 	default:
-		return tr(lang, "toast.unavailable"), nil
+		toast = tr(lang, "toast.unavailable")
 	}
+	if rotateCommand {
+		// The old command now has a terminal receipt. A later action on this
+		// settled page or the next draft must start a new idempotency identity.
+		state.Op = string(newCommandID())
+	}
+	return toast, nil
 }
 
 func (s *Strength) requireDraft(ctx context.Context, state *pageState) (*Draft, error) {

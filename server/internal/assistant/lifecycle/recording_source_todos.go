@@ -33,8 +33,9 @@ func RecordingSourceTodoEnsurer(store func() SettingsReader) func(context.Contex
 }
 
 // EnsureRecordingSourceTodo validates one confirmed action and claims its source key and optional legacy row in the
-// same transaction. A deleted legacy row returns deleted=true with no row and no error: the claim is committed, so a
-// replay cannot recreate it. The caller publishes a returned live row and maps created to its own closed state set.
+// same transaction. A deleted row returns deleted=true with the claimed ID and no error: the claim is committed, so a
+// replay cannot recreate it and keeps the identifier it first returned. The caller publishes a returned live row and
+// maps created to its own closed state set.
 func EnsureRecordingSourceTodo(ctx context.Context, store SettingsReader, sourceKey, title, notes,
 	dueDate, priorTodoID string) (row db.TodoRow, created, deleted bool, err error) {
 	wireIn := assistantwire.SourceTodoRequest{Source: RecordingTodoSource, SourceKey: sourceKey, Title: title, Notes: notes}
@@ -65,7 +66,7 @@ func EnsureRecordingSourceTodo(ctx context.Context, store SettingsReader, source
 	claimed, made, err := st.CreateSourceTodoWithOptions(ctx, "recording", RecordingTodoSource, wireIn.SourceKey, planned,
 		db.CreateSourceTodoOptions{PriorTodoID: priorTodoID})
 	if errors.Is(err, db.ErrTodoNotFound) {
-		return db.TodoRow{}, false, true, nil
+		return claimed, false, true, nil
 	}
 	if err != nil {
 		return db.TodoRow{}, false, false, err

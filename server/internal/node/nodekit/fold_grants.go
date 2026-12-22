@@ -84,7 +84,8 @@ func foldGrantBlocked(innerName string) bool {
 			return true
 		}
 	}
-	return false
+	words := connectorwire.ActionWords(innerName)
+	return slices.Contains(words, "unlock") || slices.Contains(words, "disarm")
 }
 
 type persistedFoldGrants struct {

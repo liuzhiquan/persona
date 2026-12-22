@@ -124,7 +124,7 @@ func (b *sessionBridge) ownerActionContext(ctx context.Context, g *bridgeGrant, 
 	if generation == "" {
 		return ctx, meetingbook.ErrOwnerActionInvalid
 	}
-	claim, err := store.ConsumeOwnerActionGrant(ctx, ref, recordingID, recordingOwnerActionPurpose,
+	claim, err := store.ConsumeOwnerActionGrant(ctx, ref, recordingID, db.RecordingOwnerActionPurposeHandoff,
 		machineID, sessionID, extKey, generation, time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, db.ErrRecordingOwnerActionInvalid) {

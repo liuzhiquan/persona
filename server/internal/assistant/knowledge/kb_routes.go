@@ -66,6 +66,7 @@ func (s *Component) routes() {
 	s.kbStatsRoutes(engine)
 	s.kbTagsRoutes(engine, kinds, extHide)
 	s.route("GET /api/v1/kb/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		s.kbPressure.noteInteraction(time.Now())
 		e := engine(w, r)
 		kind := r.PathValue("kind")
 		if e == nil {
@@ -130,6 +131,7 @@ func (s *Component) routes() {
 		apierr.WriteJSON(w, map[string]any{"post": p, "markdown": md})
 	})
 	s.route("GET /api/v1/kb/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.kbPressure.noteInteraction(time.Now())
 		e := engine(w, r)
 		if e == nil {
 			return
@@ -221,6 +223,7 @@ func (s *Component) routes() {
 	})
 	// One day of a chat's archive, for reading a found message in place.
 	s.route("GET /api/v1/kb/chats/{id}/days/{day}", func(w http.ResponseWriter, r *http.Request) {
+		s.kbPressure.noteInteraction(time.Now())
 		e := engine(w, r)
 		if e == nil {
 			return
@@ -476,6 +479,7 @@ func (s *Component) routes() {
 		}
 	})
 	s.route("GET /api/v1/kb-search", func(w http.ResponseWriter, r *http.Request) {
+		s.kbPressure.noteInteraction(time.Now())
 		e := engine(w, r)
 		if e == nil {
 			return
@@ -526,7 +530,7 @@ func (s *Component) routes() {
 			}
 			if r.URL.Query().Get("tiered") == "1" {
 				messages := r.URL.Query().Get("messages") != "0"
-				res := e.SearchTieredResults(q, kind, messages, 80, skipPath)
+				res := e.SearchTieredResultsContext(r.Context(), q, kind, messages, 80, skipPath)
 				res, matched := filterMeetingNo(res)
 				if res == nil {
 					res = []kb.Result{}
@@ -536,9 +540,9 @@ func (s *Component) routes() {
 			}
 			var res []kb.Result
 			if kind == "" && !isExt {
-				res = e.Find(q, 80)
+				res = e.FindContext(r.Context(), q, 80)
 			} else { // ranked over every kind (Find's order does not depend on its limit), then filtered
-				res = e.Find(q, math.MaxInt)
+				res = e.FindContext(r.Context(), q, math.MaxInt)
 				if kind != "" {
 					res = slices.DeleteFunc(res, func(x kb.Result) bool { return x.Entry.Kind != kind })
 				}
@@ -550,6 +554,9 @@ func (s *Component) routes() {
 				res = res[:min(len(res), 80)]
 			}
 			res, matched := filterMeetingNo(res)
+			if r.Context().Err() != nil {
+				return
+			}
 			if res == nil {
 				res = []kb.Result{}
 			}
@@ -558,10 +565,14 @@ func (s *Component) routes() {
 		}
 		messages := r.URL.Query().Get("messages") != "0"
 		var hits []kb.Hit
+		var searchErr error
 		if kind == "" {
-			hits = e.SearchFiltered(q, messages, 60, skipPath)
+			hits, searchErr = e.SearchFilteredContext(r.Context(), q, messages, 60, skipPath)
 		} else {
-			hits = e.SearchKindFiltered(q, kind, messages, 60, skipPath)
+			hits, searchErr = e.SearchKindFilteredContext(r.Context(), q, kind, messages, 60, skipPath)
+		}
+		if searchErr != nil || r.Context().Err() != nil {
+			return
 		}
 		if hits == nil {
 			hits = []kb.Hit{}

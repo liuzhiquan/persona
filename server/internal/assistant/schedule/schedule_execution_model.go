@@ -15,8 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (c *Component) TaskModelBaseline(ctx context.Context, machine string) (assistantwire.ModelBinding, error) {
-	b, err := c.host.Models().ResolveModel(ctx, "assistant")
+func (c *Component) TaskModelBaseline(ctx context.Context, taskID, machine string) (assistantwire.ModelBinding, error) {
+	b, err := c.host.Models().ResolveModel(ctx, models.TaskDefaultPurpose(taskID))
 	if err != nil {
 		return b, err
 	}

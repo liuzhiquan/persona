@@ -173,9 +173,19 @@ func validWeight(weight float64) bool {
 	return !math.IsNaN(weight) && !math.IsInf(weight, 0) && weight >= 0 && weight <= 2000
 }
 
-func validateDraftSet(row DraftSet, exercises map[ExerciseID]Exercise) error {
+func validateDraftSet(row DraftSet, exercises map[ExerciseID]Exercise, now time.Time) error {
 	if !validRecordID(string(row.ExerciseID), 128) || !validWeight(row.WeightKg) || row.Reps < 1 || row.Reps > 1000 {
 		return ErrInvalidSet
+	}
+	if row.At != nil {
+		at := *row.At
+		// Explicit times come from device or legacy input. Reject zero and
+		// timestamps far outside a plausible workout window so a bad clock
+		// cannot silently move a committed set out of every report. The bounds
+		// are deliberately wide for manual/historical entries.
+		if at.IsZero() || at.Before(now.AddDate(-10, 0, 0)) || at.After(now.Add(24*time.Hour)) {
+			return ErrInvalidSet
+		}
 	}
 	exercise, ok := exercises[row.ExerciseID]
 	if !ok || exercise.DeletedAt != nil {
@@ -195,7 +205,7 @@ func validatePlanEntry(entry PlanEntry, exercises map[ExerciseID]Exercise) error
 	return nil
 }
 
-func validateDraftBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]Exercise) error {
+func validateDraftBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]Exercise, now time.Time) error {
 	note, ok := cleanNote(body.Note)
 	if !ok {
 		return ErrInvalidDraft
@@ -207,7 +217,7 @@ func validateDraftBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]
 			return ErrInvalidDraft
 		}
 		for _, row := range body.Sets {
-			if err := validateDraftSet(row, exercises); err != nil {
+			if err := validateDraftSet(row, exercises, now); err != nil {
 				return err
 			}
 		}
@@ -226,8 +236,8 @@ func validateDraftBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]
 	return nil
 }
 
-func validateSettlementBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]Exercise) error {
-	if err := validateDraftBody(kind, body, exercises); err != nil {
+func validateSettlementBody(kind DraftKind, body DraftBody, exercises map[ExerciseID]Exercise, now time.Time) error {
+	if err := validateDraftBody(kind, body, exercises, now); err != nil {
 		return err
 	}
 	switch kind {

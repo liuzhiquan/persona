@@ -3,8 +3,8 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"github.com/nwverse/persona/server/internal/assistant/cardledger"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy/cardledger"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -186,7 +186,7 @@ func inputCardSourceWithWhy(ix proto.Interaction, escalated bool, whyOwner strin
 	return cardpolicy.InputCardSourceWithWhy(ix, slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)), escalated, whyOwner)
 }
 
-// The card ledger component lives in internal/assistant/cardledger; these settings names stay aliases for tests and self-check.
+// The card ledger component lives in internal/assistant/cardpolicy/cardledger; these settings names stay aliases for tests and self-check.
 const (
 	cardLedgerKey     = cardledger.DaysKey
 	cardLedgerToldKey = cardledger.ToldKey

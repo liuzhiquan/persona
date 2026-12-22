@@ -121,6 +121,11 @@ func (m *memoryStore) UpdateExercise(_ context.Context, id ExerciseID, input Exe
 	if !ok || exercise.DeletedAt != nil {
 		return Exercise{}, ErrNotFound
 	}
+	for otherID, other := range m.exercises {
+		if otherID != id && other.DeletedAt == nil && strings.EqualFold(strings.TrimSpace(other.Name), strings.TrimSpace(input.Name)) {
+			return Exercise{}, ErrExerciseNameExists
+		}
+	}
 	key := exercise.CatalogKey
 	created := exercise.CreatedAt
 	exercise = Exercise{
@@ -170,6 +175,9 @@ func (m *memoryStore) ListSets(_ context.Context, filter SetFilter) ([]Set, erro
 	defer m.mu.Unlock()
 	out := make([]Set, 0, len(m.sets))
 	for _, set := range m.sets {
+		if filter.ActiveOnly && set.DeletedAt != nil {
+			continue
+		}
 		if filter.ExerciseID != "" && set.ExerciseID != filter.ExerciseID {
 			continue
 		}
@@ -329,6 +337,30 @@ func (m *memoryStore) SaveDraft(_ context.Context, id DraftID, expected int64, b
 	return cloneDraft(draft), nil
 }
 
+func (m *memoryStore) RemoveDraftSet(_ context.Context, id DraftID, expected int64, index int, at time.Time) (Draft, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	draft, ok := m.drafts[id]
+	if !ok {
+		return Draft{}, ErrDraftNotFound
+	}
+	if draft.Status != DraftOpen {
+		return cloneDraft(draft), &DraftConflictError{Current: cloneDraft(draft), Settled: true}
+	}
+	if draft.Revision != expected {
+		return cloneDraft(draft), &DraftConflictError{Current: cloneDraft(draft)}
+	}
+	if draft.Kind != DraftWorkout || index < 0 || index >= len(draft.Body.Sets) {
+		return Draft{}, ErrInvalidDraft
+	}
+	sets := append([]DraftSet(nil), draft.Body.Sets...)
+	draft.Body.Sets = append(sets[:index], sets[index+1:]...)
+	draft.Revision++
+	draft.UpdatedAt = at
+	m.drafts[id] = cloneDraft(draft)
+	return cloneDraft(draft), nil
+}
+
 func (m *memoryStore) SettleDraft(_ context.Context, command SettlementCommand) (SettlementResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -381,7 +413,7 @@ func (m *memoryStore) SettleDraft(_ context.Context, command SettlementCommand) 
 		for id, exercise := range m.exercises {
 			exercises[id] = exercise
 		}
-		if err := validateSettlementBody(draft.Kind, draft.Body, exercises); err != nil {
+		if err := validateSettlementBody(draft.Kind, draft.Body, exercises, now); err != nil {
 			return SettlementResult{}, err
 		}
 		switch draft.Kind {

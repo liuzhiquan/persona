@@ -48,19 +48,32 @@ function pullRequestName(url: string): string {
   return m ? `${m[1]}#${m[2]}` : url.trim();
 }
 
+/** What a task waits for: a recorded blocker, or the task whose result its supervisor waits for (`handoff`). That one is no
+ *  record, so nothing here removes it; its name is a link only once it was read (`readable`), as it may be gone. */
+export type TaskBlocker = TaskGateRecord & { handoff?: { check?: string; readable: boolean } };
+
+/** The task a supervisor waits for, as a row among the blockers. */
+export function handoffBlocker(wait: { todo_id: string; title: string; check?: string }, read: { title: string } | undefined): TaskBlocker {
+  return { id: `handoff:${wait.todo_id}`, kind: "todo_done", target: wait.todo_id, target_title: read?.title || wait.title, state: "active", edge_epoch: 0, created_at: "", updated_at: "",
+    handoff: { check: wait.check, readable: !!read } };
+}
+
 /** What one blocker is: the task by its title (a link), the pull request (a link), or the thing to mark done. */
-export function BlockerTarget({ gate, manager, onOpen, muted }: { gate: TaskGateRecord; manager?: string; onOpen: (id: string) => void; muted?: boolean }) {
+export function BlockerTarget({ gate, manager, onOpen, muted }: { gate: TaskBlocker; manager?: string; onOpen: (id: string) => void; muted?: boolean }) {
   if (gate.kind === "todo_done") {
     const title = gate.target_title?.trim();
+    const { handoff } = gate;
     return (
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2" data-testid={handoff && "task-handoff-wait"}>
         <Icon name="target" size={14} className="shrink-0 text-ink-3" />
         {title ? (
-          <TaskTitleLink id={gate.target} title={title} manager={manager} onOpen={onOpen} />
+          handoff?.readable === false ? <span className="min-w-0 text-tree-row text-ink [overflow-wrap:anywhere]">{title}</span>
+            : <TaskTitleLink id={gate.target} title={title} manager={manager} onOpen={onOpen} />
         ) : (
           <span className="min-w-0 truncate text-tree-row text-ink-3">{t("tasks-core.gate_task_missing")}</span>
         )}
-        {title && (
+        {handoff?.check && <span className="task-blocker-asked text-submeta text-ink-3 [overflow-wrap:anywhere]">{t("tasks-core.gate_handoff_waits", { check: handoff.check })}</span>}
+        {title && !handoff && (
           <span className="tasks-core-pill shrink-0" data-tone={gate.target_status === "done" ? "green" : "muted"}>
             {targetStatusWords(gate.target_status)}
           </span>
@@ -102,7 +115,7 @@ interface BlockedByProps {
   taskId: string;
   manager?: string;
   /** The blockers still in force. */
-  gates: readonly TaskGateRecord[];
+  gates: readonly TaskBlocker[];
   canWrite: boolean;
   terminal: boolean;
   formOpen: boolean;
@@ -137,7 +150,7 @@ export function TaskBlockedBySection(props: BlockedByProps) {
         <AddBlockerForm
           taskId={props.taskId}
           manager={manager}
-          taken={gates}
+          taken={gates.filter((g) => !g.handoff)}
           busy={busyAction === "add-gate"}
           onAdd={props.onAdd}
           onCancel={() => onFormOpen(false)}
@@ -150,18 +163,20 @@ export function TaskBlockedBySection(props: BlockedByProps) {
               <div className="flex min-w-0 flex-1 items-center">
                 <BlockerTarget gate={g} manager={manager} onOpen={onOpen} />
               </div>
-              {canWrite && (
-                <div className="flex shrink-0 items-center gap-1">
-                  {g.kind === "manual_wait" && (
-                    <Button tone="secondary" size="sm" icon="check" busy={busyAction === `sat:${g.id}`} onClick={() => props.onMarkDone(g.id)}>
-                      {t("tasks-core.gate_satisfy")}
+              {!g.handoff && <>
+                {canWrite && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {g.kind === "manual_wait" && (
+                      <Button tone="secondary" size="sm" icon="check" busy={busyAction === `sat:${g.id}`} onClick={() => props.onMarkDone(g.id)}>
+                        {t("tasks-core.gate_satisfy")}
+                      </Button>
+                    )}
+                    <Button tone="quiet" size="sm" busy={busyAction === `rmg:${g.id}`} onClick={() => props.onRemove(g.id)}>
+                      {t("tasks-core.gate_remove")}
                     </Button>
-                  )}
-                  <Button tone="quiet" size="sm" busy={busyAction === `rmg:${g.id}`} onClick={() => props.onRemove(g.id)}>
-                    {t("tasks-core.gate_remove")}
-                  </Button>
-                </div>
-              )}
+                  </div>
+                )}
+              </>}
             </li>
           ))}
         </ul>

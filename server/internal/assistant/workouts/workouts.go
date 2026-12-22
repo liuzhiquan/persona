@@ -138,7 +138,7 @@ func (c *Component) acceptWorkout(ctx context.Context, v WorkoutReport) error {
 	if accepted {
 		return nil
 	}
-	id := "workout-" + v.ID
+	id := "workout-" + v.ID // models.WorkoutTaskIDPrefix routes its model (#38845)
 	if i := sc.IndexLocked(id); i >= 0 {
 		return c.KeepReceipt(ctx, sc.Tasks[i])
 	}

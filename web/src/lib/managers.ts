@@ -72,6 +72,8 @@ export interface Manager {
   tasks_inbox_v1?: boolean;
   /** The connected assistant's Task list takes `q`, searching every task's title and notes (#25604). */
   tasks_search_v1?: boolean;
+  /** The connected assistant's Task list applies `related_conversation_id` before pagination and counts (#34745). */
+  tasks_conversation_filter_v1?: boolean;
   /** The connected assistant serves paged conversation rounds at `GET /api/v1/tasks/{id}/rounds` (#34745, W2-S3). */
   tasks_rounds_v1?: boolean;
   /** The connected assistant advertises the optional UI placements contract (#28869). */

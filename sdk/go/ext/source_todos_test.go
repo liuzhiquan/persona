@@ -3,6 +3,7 @@ package ext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,10 +65,14 @@ func TestCreateSourceTodoFallback(t *testing.T) {
 		wantTodoID string
 	}{
 		{"absent module route falls back once", http.StatusNotFound, `{"error":"Not Found","code":"not_found"}`, 2, false, "todo_legacy"},
+		{"method not allowed falls back once", http.StatusMethodNotAllowed, "Method Not Allowed\n", 2, false, "todo_legacy"},
+		{"not implemented falls back once", http.StatusNotImplemented, "501 Not Implemented\n", 2, false, "todo_legacy"},
+		{"old hub unregistered route authorization falls back once", http.StatusForbidden, `{"error":"this extension was not granted this part of the hub's API","code":"permission_denied"}`, 2, false, "todo_legacy"},
 		{"business not found does not fall back", http.StatusNotFound, `{"error":"source row missing","code":"source_not_found"}`, 1, true, ""},
 		{"bad request does not fall back", http.StatusBadRequest, `{"error":"bad","code":"invalid"}`, 1, true, ""},
 		{"gone does not fall back", http.StatusGone, `{"error":"gone","code":"source_gone"}`, 1, true, ""},
 		{"forbidden does not fall back", http.StatusForbidden, `{"error":"forbidden","code":"forbidden"}`, 1, true, ""},
+		{"missing todos.write grant does not fall back", http.StatusForbidden, `{"error":"this extension was not granted this part of the hub's API","code":"permission_denied","scope":"todos.write"}`, 1, true, ""},
 		{"unavailable does not fall back", http.StatusServiceUnavailable, `{"error":"offline","code":"unavailable"}`, 1, true, ""},
 	}
 	for _, tt := range tests {
@@ -108,3 +113,28 @@ func TestCreateSourceTodoFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateSourceTodoTransportErrorSkipsLegacyFallback(t *testing.T) {
+	calls := 0
+	client, err := NewHubHTTPClient("https://hub.example", "pext_fixture", WithHTTPClient(&http.Client{
+		Transport: sourceTodoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("connection refused")
+		}),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateSourceTodo(context.Background(), SourceTodoRequest{
+		Source: "connector-A", SourceKey: "message-42", Title: "Follow up",
+	}); err == nil {
+		t.Fatal("CreateSourceTodo succeeded with a failing transport")
+	}
+	if calls != 1 {
+		t.Fatalf("transport attempts = %d, want 1 (no fallback)", calls)
+	}
+}
+
+type sourceTodoRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f sourceTodoRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

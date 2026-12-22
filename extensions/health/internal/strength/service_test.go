@@ -206,3 +206,35 @@ func TestInvalidExerciseAndDraftInputs(t *testing.T) {
 		t.Fatalf("sets = %d", env.store.setCount())
 	}
 }
+
+func TestRenameRejectsAnotherActiveExerciseName(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	_, err := env.strength.UpdateExercise(ctx, "ex-bench", ExerciseInput{Name: "Back squat"})
+	if !errors.Is(err, ErrExerciseNameExists) {
+		t.Fatalf("rename to duplicate err = %v", err)
+	}
+	_, err = env.strength.UpdateExercise(ctx, "ex-bench", ExerciseInput{Name: "  back SQUAT "})
+	if !errors.Is(err, ErrExerciseNameExists) {
+		t.Fatalf("case-insensitive duplicate err = %v", err)
+	}
+	stored, _ := env.store.Exercise(ctx, "ex-bench")
+	if stored.Name != "Bench press" || stored.CatalogKey != "barbell_bench_press" {
+		t.Fatalf("failed rename changed exercise: %+v", stored)
+	}
+	// The store contract enforces the same rule independently of the service
+	// pre-check.
+	_, err = env.store.UpdateExercise(ctx, "ex-bench", ExerciseInput{Name: "Back squat"}, testNow)
+	if !errors.Is(err, ErrExerciseNameExists) {
+		t.Fatalf("store duplicate rename err = %v", err)
+	}
+	if _, err := env.strength.UpdateExercise(ctx, "ex-bench", ExerciseInput{Name: "Bench press"}); err != nil {
+		t.Fatalf("rename to own name failed: %v", err)
+	}
+	if _, err := env.strength.DeleteExercise(ctx, "ex-squat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.strength.UpdateExercise(ctx, "ex-bench", ExerciseInput{Name: "Back squat"}); err != nil {
+		t.Fatalf("rename to a deleted exercise's name should be allowed: %v", err)
+	}
+}

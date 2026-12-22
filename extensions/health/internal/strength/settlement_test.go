@@ -275,3 +275,166 @@ func TestProjectionFailureDoesNotRollbackOrDuplicateSets(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandIDRotatesAfterSettlementAndDraftSwitch(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	first := env.seedPageDraft("draft-op-first")
+	second := env.seedPageDraft("draft-op-second")
+	oldOp := CommandID("op-first-settlement")
+	firstState := stateJSON(t, pageState{
+		Page: "strength.draft", Draft: string(first.ID), Revision: 1, Op: string(oldOp),
+	})
+
+	settled := actionOK(t, ctx, env.strength, "en", firstState, "draft.settle", nil, writeAccess())
+	afterSettle := resultPageState(t, settled)
+	if afterSettle.Op == string(oldOp) || afterSettle.Op == "" {
+		t.Fatalf("op did not rotate after settlement: %q", afterSettle.Op)
+	}
+	if receipt, _ := env.store.Receipt(ctx, oldOp); receipt == nil {
+		t.Fatal("original command receipt missing")
+	}
+
+	// A lost response retried with the original state still deduplicates.
+	_ = actionOK(t, ctx, env.strength, "en", firstState, "draft.settle", nil, writeAccess())
+	if env.store.setCount() != 1 {
+		t.Fatalf("retry duplicated sets: %d", env.store.setCount())
+	}
+
+	back := actionOK(t, ctx, env.strength, "en", settled.View.State, "strength.back", nil, writeAccess())
+	overview := resultPageState(t, back)
+	if overview.Page != "strength" {
+		t.Fatalf("back page = %q", overview.Page)
+	}
+	opened := actionOK(t, ctx, env.strength, "en", back.View.State, "draft.open",
+		map[string]string{"id": string(second.ID)}, writeAccess())
+	openedState := resultPageState(t, opened)
+	if openedState.Draft != string(second.ID) || openedState.Op == afterSettle.Op || openedState.Op == string(oldOp) {
+		t.Fatalf("second draft reused command op: %+v", openedState)
+	}
+	secondOp := openedState.Op
+	secondSettled := actionOK(t, ctx, env.strength, "en", opened.View.State, "draft.settle", nil, writeAccess())
+	if env.store.setCount() != 2 {
+		t.Fatalf("second settlement wrote %d sets, want 2", env.store.setCount())
+	}
+	if receipt, _ := env.store.Receipt(ctx, CommandID(secondOp)); receipt == nil || receipt.DraftID != second.ID {
+		t.Fatalf("second draft did not use its own command id %q", secondOp)
+	}
+	_ = secondSettled
+}
+
+func TestNewDraftGetsFreshOpAndKeepsItUntilSettlement(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	overview := stateJSON(t, pageState{Page: "strength", Op: "op-overview"})
+	created := actionOK(t, ctx, env.strength, "en", overview, "draft.new",
+		map[string]string{"kind": "workout"}, writeAccess())
+	createdState := resultPageState(t, created)
+	if createdState.Op == "op-overview" || createdState.Op == "" {
+		t.Fatalf("new draft op = %q", createdState.Op)
+	}
+	newOp := createdState.Op
+	added := actionOK(t, ctx, env.strength, "en", created.View.State, "draft.add_set",
+		map[string]string{"exercise": "ex-bench", "weight": "60", "reps": "10"}, writeAccess())
+	addedState := resultPageState(t, added)
+	if addedState.Op != newOp {
+		t.Fatalf("ordinary edit rotated op from %q to %q", newOp, addedState.Op)
+	}
+	settled := actionOK(t, ctx, env.strength, "en", added.View.State, "draft.settle", nil, writeAccess())
+	if final := resultPageState(t, settled); final.Op == newOp {
+		t.Fatal("op did not rotate after new-draft settlement")
+	}
+}
+
+func TestRemoveRowsOfDeletedExerciseOneByOne(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	draft := env.seedPageDraft("draft-deleted-rows",
+		DraftSet{ExerciseID: "ex-bench", WeightKg: 60, Reps: 10},
+		DraftSet{ExerciseID: "ex-squat", WeightKg: 80, Reps: 5},
+		DraftSet{ExerciseID: "ex-bench", WeightKg: 70, Reps: 8},
+	)
+	if _, err := env.strength.DeleteExercise(ctx, "ex-bench"); err != nil {
+		t.Fatal(err)
+	}
+	// Adding another row of the deleted exercise must still fail through the
+	// ordinary full-body save validation.
+	body := cloneDraft(draft).Body
+	body.Sets = append(body.Sets, DraftSet{ExerciseID: "ex-bench", WeightKg: 50, Reps: 5})
+	if _, err := env.strength.SaveDraft(ctx, draft.ID, 1, body); !errors.Is(err, ErrInvalidSet) {
+		t.Fatalf("adding deleted exercise err = %v, want ErrInvalidSet", err)
+	}
+
+	state := stateJSON(t, pageState{Page: "strength.draft", Draft: string(draft.ID), Revision: 1, Op: "op-remove"})
+	removed := actionOK(t, ctx, env.strength, "en", state, "draft.remove_set",
+		map[string]string{"index": "0"}, writeAccess())
+	afterFirst := resultPageState(t, removed)
+	if afterFirst.Revision != 2 {
+		t.Fatalf("revision after first remove = %d", afterFirst.Revision)
+	}
+	removed = actionOK(t, ctx, env.strength, "en", removed.View.State, "draft.remove_set",
+		map[string]string{"index": "1"}, writeAccess())
+	afterSecond := resultPageState(t, removed)
+	if afterSecond.Revision != 3 {
+		t.Fatalf("revision after second remove = %d", afterSecond.Revision)
+	}
+	current, _ := env.store.Draft(ctx, draft.ID)
+	if len(current.Body.Sets) != 1 || current.Body.Sets[0].ExerciseID != "ex-squat" {
+		t.Fatalf("remaining sets = %+v", current.Body.Sets)
+	}
+	actionOK(t, ctx, env.strength, "en", removed.View.State, "draft.settle", nil, writeAccess())
+	sets, err := env.store.ListSets(ctx, SetFilter{DraftID: draft.ID})
+	if err != nil || len(sets) != 1 || sets[0].ExerciseID != "ex-squat" {
+		t.Fatalf("settled sets = %+v err=%v", sets, err)
+	}
+}
+
+func TestExplicitDraftSetAtIsBoundedAtSaveAndSettle(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	invalid := []struct {
+		name string
+		at   time.Time
+	}{
+		{name: "zero", at: time.Time{}},
+		{name: "far-past", at: testNow.AddDate(-11, 0, 0)},
+		{name: "far-future", at: testNow.Add(48 * time.Hour)},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name+"-save", func(t *testing.T) {
+			draft := env.seedPageDraft(DraftID("draft-at-save-" + tc.name))
+			_, err := env.strength.SaveDraft(ctx, draft.ID, 1, DraftBody{Sets: []DraftSet{
+				{ExerciseID: "ex-bench", WeightKg: 60, Reps: 10, At: &tc.at},
+			}})
+			if !errors.Is(err, ErrInvalidSet) {
+				t.Fatalf("SaveDraft At=%v err=%v", tc.at, err)
+			}
+		})
+		t.Run(tc.name+"-settle", func(t *testing.T) {
+			draft := env.seedPageDraft(DraftID("draft-at-settle-"+tc.name), DraftSet{
+				ExerciseID: "ex-bench", WeightKg: 60, Reps: 10, At: &tc.at,
+			})
+			_, err := env.strength.Settle(ctx, SettlementCommand{
+				DraftID: draft.ID, CommandID: CommandID("cmd-at-" + tc.name), Action: SettleSave,
+				ExpectedRevision: 1, ExpectedCardVersion: 0, At: testNow,
+			})
+			if !errors.Is(err, ErrInvalidSet) {
+				t.Fatalf("Settle At=%v err=%v", tc.at, err)
+			}
+			if env.store.setCount() != 0 {
+				t.Fatal("invalid timestamp wrote a set")
+			}
+		})
+	}
+
+	old := testNow.AddDate(-1, 0, 0)
+	draft := env.seedPageDraft("draft-at-valid", DraftSet{
+		ExerciseID: "ex-bench", WeightKg: 60, Reps: 10, At: &old,
+	})
+	if _, err := env.strength.Settle(ctx, SettlementCommand{
+		DraftID: draft.ID, CommandID: "cmd-at-valid", Action: SettleSave,
+		ExpectedRevision: 1, ExpectedCardVersion: 0, At: testNow,
+	}); err != nil {
+		t.Fatalf("one-year-old timestamp rejected: %v", err)
+	}
+}

@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { ExternalSourcesEntry } from "../../features/external-sources/ExternalSourcesEntry";
 import { useTodoCompletion } from "../../features/tasks/todo-actions";
+import { useReachableTask } from "../../features/tasks/todo-reads";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useSidebarDerivedNav } from "../../lib/labs";
@@ -52,7 +53,10 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
   const placed = triage(todo, lookup, Date.now());
   const open = checksAsOpen(todo, placed.section);
   const toggleDone = useTodoCompletion(owner);
-  const wait = todo.primary_wait ?? todo.wait;
+  const recorded = todo.primary_wait ?? todo.wait;
+  // the task it waits for is a link once it was read: it may be gone
+  const reachable = useReachableTask(recorded?.handoff_todo_id, todo.manager);
+  const wait = recorded?.handoff_todo_id && !reachable ? { ...recorded, handoff_todo_id: undefined } : recorded;
   const legacyWait = wait == null && placed.section === "parked";
   const waits = wait || legacyWait;
   const legacyPR = prLink(todo.pr_url);

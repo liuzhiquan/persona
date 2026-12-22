@@ -45,6 +45,7 @@ import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/tasks/lazy-task-dialog";
 import { coreTaskGlance } from "../../features/tasks/glance";
+import { useReachableTask } from "../../features/tasks/todo-reads";
 import { agentName } from "../../lib/agent-kind";
 import { CriterionLine } from "../assistant/CriterionLine";
 import { TaskGlanceCard } from "../assistant/TaskGlance";
@@ -120,7 +121,7 @@ import {
   type TaskDetailBreadcrumbData,
   type TaskDetailHeaderBridge,
 } from "./TaskDetailHeaderContext";
-import { BlockerTarget, TaskBlockedBySection, TaskBlocksSection, TaskTitleLink } from "./TaskBlockers";
+import { BlockerTarget, handoffBlocker, TaskBlockedBySection, TaskBlocksSection, TaskTitleLink, type TaskBlocker } from "./TaskBlockers";
 import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { TaskPipelineUpgradeItem } from "./tasks-detail-toolbar-actions";
 import { TasksRailToggle, TasksSessionToggle } from "./TasksRailToggle";
@@ -861,6 +862,9 @@ export function TaskDetailView({
   const machines = useStore((s) => s.machines);
   const machineName = (id: string) => machines.find((m) => m.id === id)?.name ?? id;
   const now = useNow(60_000);
+  // its supervisor waits for another task's result: that task by its name, a link once it was read (it may be gone)
+  const parkedOn = task && !isTerminalTaskPhase(task.phase) && task.supervision?.state === "parked" ? task.supervision.parked?.handoff : undefined;
+  const parkedTask = useReachableTask(parkedOn?.todo_id, targetManager);
   const handoverTodo = useMemo<Todo | undefined>(
     () =>
       task && {
@@ -1903,7 +1907,9 @@ export function TaskDetailView({
   const waitReasonText = taskWaitWords(task.wait);
   const showStageBar = task.stage_kind !== "general" && todoStageIndex(task.stage) >= 0;
   const gates = detail.gates ?? [];
-  const activeGates = gates.filter((g) => g.state === "active");
+  const recordedGates = gates.filter((g) => g.state === "active");
+  const activeGates: TaskBlocker[] = parkedOn?.todo_id && !recordedGates.some((g) => g.target === parkedOn.todo_id)
+    ? [handoffBlocker(parkedOn, parkedTask), ...recordedGates] : recordedGates;
   const historicalGates = gates.filter((g) => g.state !== "active");
   const links = detail.links ?? [];
   const hasExternalSources =
