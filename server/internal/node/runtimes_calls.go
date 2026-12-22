@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -852,10 +852,21 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if orch != nil {
 					input["orchestrator"] = orch
 				}
-				launcher := ""
+				launcher, stCwd, stRuntimeAsst := "", "", false
 				if n.state != nil {
 					if st, ok := n.state.get(p.SessionID); ok {
-						launcher = st.Launcher
+						launcher, stCwd, stRuntimeAsst = st.Launcher, st.Cwd, st.RuntimeAssistant
+					}
+				}
+				visitorSession := n.isVisitorSession(p.SessionID)
+				visitorIsolated := visitorSession && n.runtimeSupportsGuest(h)
+				if visitorIsolated {
+					delete(input, "orchestrator")
+					input["assistant"] = true
+					input["mode"] = proto.ModeDefault
+					input["permission_mode"] = proto.ModeDefault
+					if env := n.guestEnvForRuntime(h); env != nil {
+						input["env"] = env
 					}
 				}
 				if err := n.applyAgySessionParams(ctx, h, p.SessionID, launcher, input, enforceRO, !n.runtimeAssistant(p.SessionID)); err != nil {
@@ -875,7 +886,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if p.A2AWakeOnSend {
 					input["a2a_wake_on_send"] = true
 				}
-				if opts.Steer {
+				if opts.Steer && !visitorSession {
 					if err := checkLive(); err != nil {
 						return err
 					}
@@ -887,7 +898,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						input["steer"] = true
 					}
 				}
-				if h.agent() == agyAgent && p.SessionID != "" && !n.isAssistantSession(p.SessionID) {
+				if h.agent() == agyAgent && p.SessionID != "" && !n.isAssistantSession(p.SessionID) && !visitorSession {
 					n.prewarmMCPDiscovery(p.SessionID, false)
 				}
 				if err := admissionFrom(ctx).Check(); err != nil {
@@ -908,10 +919,34 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						input["require_compaction_generation"] = compactGeneration
 					}
 				}
+				var sendPendingGuest *pendingGuestStart
+				if visitorIsolated {
+					tools := n.visitorRuntimeToolsFor(ctx, p.SessionID, stRuntimeAsst)
+					roomMarker := ""
+					if !stRuntimeAsst {
+						roomMarker = guestVisitorAgentRoom
+					}
+					sendPendingGuest = n.beginRuntimeGuestPolicy(h, input, guestVisitor, tools, cmp.Or(launcher, agyAgent), stCwd, roomMarker, p.SessionID, false)
+					defer func() {
+						if sendPendingGuest != nil {
+							n.runtimes.abortGuestStart(sendPendingGuest)
+						}
+					}()
+				}
 				sentAt := time.Now()
 				n.ttft.armOwned(scopeKey, h.serial, expectGen, sentAt, "")
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 				out, err := call(method, input)
+				if sendPendingGuest != nil {
+					n.runtimes.releaseGuestStartRecForCall(sendPendingGuest, err == nil && runtimeAnswerFlag(out, "queued"), err)
+					sendPendingGuest = nil
+				}
+				if err == nil && visitorIsolated {
+					if pm := nodekit.ResponsePermissionMode(out); pm != "" && pm != proto.ModeDefault {
+						n.closeUnattestedRuntimeSession(ctx, h, p.SessionID)
+						err = errors.New("guest runtime session escalated permission mode")
+					}
+				}
 				finishAgy(err, false)
 				if err = runtimeextras.NormalizeAgyPreExecError(h.agent() == agyAgent, err, runtimeextras.PickLauncher(n.ownLauncher(p.SessionID))); err != nil {
 					n.logRuntimeSendErr(h, method, p.SessionID, err)
@@ -1124,12 +1159,13 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return nil, err, true
 		}
 		isGuest, isRoom, guestKind, guestTools, guestCwd := n.guestSessionInfo(p.SessionID, "")
-		isInbox := n.assistantOrigin(p.SessionID) == originInbox && !isGuest
-		if err := runtimeextras.ValidateRuntimeModesOrigin(p.Model, p.PermissionMode, p.Orchestrator, isGuest, isInbox); err != nil {
+		isVisitor := !isGuest && n.isVisitorSession(p.SessionID)
+		isInbox := n.assistantOrigin(p.SessionID) == originInbox && !isGuest && !isVisitor
+		if err := runtimeextras.ValidateRuntimeModesOrigin(p.Model, p.PermissionMode, p.Orchestrator, isGuest || isVisitor, isInbox); err != nil {
 			return nil, err, true
 		}
 		sendMode := p.PermissionMode
-		if isGuest {
+		if isGuest || isVisitor {
 			sendMode = proto.ModeDefault
 		}
 		var st sessionState
@@ -1147,6 +1183,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if orch := p.Orchestrator.Normalized(); orch != nil {
 			modeParams["orchestrator"] = orch
 		}
+		visitorIsolated := !isGuest && n.isVisitorSession(p.SessionID) && n.runtimeSupportsGuest(h)
+		useGuestPolicy := isGuest || visitorIsolated
 		if isGuest {
 			if !n.runtimeSupportsGuest(h) {
 				return nil, errGuestAgent, true
@@ -1155,6 +1193,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				return nil, err, true
 			}
 			guestKind = guestRuntimeKind(guestKind)
+		} else if visitorIsolated {
+			guestKind = guestVisitor
+			guestTools = n.visitorRuntimeToolsFor(ctx, p.SessionID, st.RuntimeAssistant)
+			guestCwd = cmp.Or(st.Cwd, n.runtimeAssistantCwd(p.SessionID, "", st))
 		}
 		if isInbox && !n.runtimeSupportsInbox(h) {
 			return nil, refusal(
@@ -1169,7 +1211,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err := n.applyAgySessionParams(ctx, h, p.SessionID, st.Launcher, modeParams, false, true); err != nil {
 			return nil, err, true
 		}
-		if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && !isInbox && !isGuest {
+		if h.agent() == agyAgent && st.IsMain && st.RuntimeAssistant && !isInbox && !useGuestPolicy && !n.isVisitorSession(p.SessionID) {
 			if err := n.applyRuntimeWriteProfile(ctx, h, p.SessionID, "", st, modeParams); err != nil {
 				return nil, err, true
 			}
@@ -1185,31 +1227,26 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			modeParams["inbox_policy"] = n.inboxRuntimePolicy(cwd)
 		}
 		var pendingGuest *pendingGuestStart
-		if isGuest {
-			modeGuestToken := randHex(16)
-			pendingGuest = n.runtimes.beginGuestStart(h, modeGuestToken, guestKind, guestTools, st.Launcher, guestCwd, st.GuestRoomID, p.SessionID)
+		if useGuestPolicy {
+			modeRoomID := ""
+			if isGuest {
+				modeRoomID = st.GuestRoomID
+			} else if visitorIsolated && !st.RuntimeAssistant {
+				modeRoomID = guestVisitorAgentRoom
+			}
+			pendingGuest = n.beginRuntimeGuestPolicy(h, modeParams, guestKind, guestTools, st.Launcher, guestCwd, modeRoomID, p.SessionID, false)
 			defer n.runtimes.abortGuestStart(pendingGuest)
 			modeParams["assistant"] = true
 			if env := n.guestEnvForRuntime(h); env != nil {
 				modeParams["env"] = env
 			}
-			modeParams["guest_policy"] = guestRuntimePolicy{
-				Kind:              guestKind,
-				Tools:             slices.Clone(guestTools),
-				Cwd:               guestCwd,
-				StripBuiltinTools: true,
-				IsolateOwnerSetup: true,
-			}
-			modeParams["guest_token"] = modeGuestToken
 		}
 		out, err := call("session.modes", modeParams)
-		if isGuest && err != nil {
-			if attestedID, ok := n.runtimes.abortGuestStartIfUnattested(pendingGuest); ok && attestedID != "" {
-				n.closeUnattestedRuntimeSession(ctx, h, attestedID)
-			}
+		if useGuestPolicy && err != nil {
+			n.abortUnattestedGuest(ctx, h, pendingGuest, "")
 		}
 		resMode, resModel, resEffort := runtimeextras.DecodeRuntimeModesResponse(out, err)
-		if err != nil && !isInbox && !isGuest && (h.agent() == agyAgent || h.agent() == cursorAgent) && p.PermissionMode == "auto" && runtimeextras.IsRuntimeAutoModeUnavailableErr(h.agent(), cursorAgent, err) {
+		if err != nil && !isInbox && !useGuestPolicy && !n.isVisitorSession(p.SessionID) && (h.agent() == agyAgent || h.agent() == cursorAgent) && p.PermissionMode == "auto" && runtimeextras.IsRuntimeAutoModeUnavailableErr(h.agent(), cursorAgent, err) {
 			fallbackParams := maps.Clone(modeParams)
 			fallbackParams["permission_mode"] = proto.ModeBypass
 			out, err = call("session.modes", fallbackParams)
@@ -1217,8 +1254,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				resMode = proto.ModeBypass
 			}
 		}
-		if err == nil && isGuest && resMode != "" && resMode != proto.ModeDefault {
-			n.state.revokeGuest(p.SessionID, guestKind)
+		if err == nil && useGuestPolicy && resMode != "" && resMode != proto.ModeDefault {
+			if isGuest {
+				n.state.revokeGuest(p.SessionID, guestKind)
+			}
 			n.closeUnattestedRuntimeSession(ctx, h, p.SessionID)
 			return nil, errors.New("guest runtime session escalated permission mode"), true
 		}

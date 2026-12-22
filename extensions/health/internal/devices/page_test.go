@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -170,6 +171,61 @@ func TestNoAccessStripsWriteControlsAndActionsFailClosed(t *testing.T) {
 		t.Fatalf("allowed retry action missing: view=%+v err=%v", allowed, err)
 	}
 	requireValidView(t, allowed)
+}
+
+type failingWorkoutLister struct {
+	*MemoryStore
+}
+
+func (f *failingWorkoutLister) ListWorkoutReceipts(context.Context, WorkoutReceiptQuery) (WorkoutReceiptPage, error) {
+	return WorkoutReceiptPage{}, errors.New("receipt store unavailable")
+}
+
+func TestWorkoutListFailureDoesNotShowZeroTotal(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.devices.workouts.store = &failingWorkoutLister{MemoryStore: env.store}
+	view, err := env.devices.Render(context.Background(), pageRequest("en", `{"page":"workouts"}`, "", healthapi.NoAccess))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireValidView(t, view)
+	text := viewText(view)
+	if strings.Contains(text, "0") {
+		t.Fatalf("failed receipt read rendered a zero count: %s", text)
+	}
+	if !strings.Contains(text, tr("en", "error.unavailable")) {
+		t.Fatalf("failed receipt read did not explain unavailability: %s", text)
+	}
+}
+
+func TestTellDetailUsesDistinctStateAndSourceLabels(t *testing.T) {
+	env := newTestEnv(t, nil)
+	tell := seedTell(t, env, "client-labels-1", TellReceived)
+	state := fmt.Sprintf(`{"page":"tell","id":%q}`, tell.ID)
+	for _, lang := range []string{"en", "ja", "zh-Hans"} {
+		view, err := env.devices.Render(context.Background(), pageRequest(lang, state, "", healthapi.NoAccess))
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireValidView(t, view)
+		titles := map[string]string{}
+		for _, section := range view.Sections {
+			for _, item := range section.Items {
+				if item.Key == "tell-detail-state" || item.Key == "tell-detail-source" {
+					titles[item.Key] = item.Title
+				}
+			}
+		}
+		if titles["tell-detail-state"] != tr(lang, "tell.state") {
+			t.Fatalf("%s state title=%q", lang, titles["tell-detail-state"])
+		}
+		if titles["tell-detail-source"] != tr(lang, "tell.source") {
+			t.Fatalf("%s source title=%q", lang, titles["tell-detail-source"])
+		}
+		if titles["tell-detail-state"] == titles["tell-detail-source"] {
+			t.Fatalf("%s state and source labels are not distinct", lang)
+		}
+	}
 }
 
 func TestEveryLocaleAndPageModePassesBothViewChecks(t *testing.T) {

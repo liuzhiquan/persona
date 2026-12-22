@@ -8,9 +8,11 @@ import (
 )
 
 // binaryIdentity records the executable injected into a reporting channel at
-// issue time. Paths keep both the invocation spelling and the symlink-resolved
-// target, because Linux reports the resolved /proc/pid/exe and an upgrade may
-// replace the symlink target while an older helper is still running.
+// issue time. info is the file's identity (device and inode); it is all that
+// the running-image check (Linux) compares. paths serve only the path check
+// (macOS): they keep both the invocation spelling and the symlink-resolved
+// target, because the kernel may report either and an upgrade may replace the
+// symlink target while an older helper is still running.
 type binaryIdentity struct {
 	paths []string
 	info  os.FileInfo
@@ -52,6 +54,15 @@ func identifyBinary(path string) binaryIdentity {
 	return id
 }
 
+// sameImage reports whether image, the file a process is running, is this
+// binary by file identity. No path is consulted.
+func (b binaryIdentity) sameImage(image os.FileInfo) bool {
+	return b.info != nil && image != nil && os.SameFile(b.info, image)
+}
+
+// matches is the path check (macOS): path, as the kernel recorded it at exec,
+// must now hold this binary by file identity. It looks at the file at that path
+// today, not at the image the process is running.
 func (b binaryIdentity) matches(path string) bool {
 	if path == "" || b.info == nil {
 		return false
@@ -74,10 +85,10 @@ func (b binaryIdentity) matches(path string) bool {
 	if exists {
 		return false // a different image now occupies the path
 	}
-	// Linux reports a deleted executable as "<path> (deleted)" and macOS may
-	// still report the original spelling. Keep an already running helper from
-	// the deleted old image valid, but only when that path is one recorded at
-	// issuance and no file currently exists there.
+	// macOS may still report the original spelling of a deleted executable.
+	// Keep an already running helper from the deleted old image valid, but only
+	// when that path is one recorded at issuance and no file currently exists
+	// there.
 	return b.recorded(cleanAbs(stripped))
 }
 
@@ -95,4 +106,35 @@ func cleanAbs(path string) string {
 		path = abs
 	}
 	return filepath.Clean(path)
+}
+
+// heldImage is an issued binary the Registry keeps open (see holdImage).
+type heldImage struct {
+	file *os.File
+	info os.FileInfo
+}
+
+// keepLocked returns the issued binary's identity for a new grant. Where
+// holdImage opened the file, the Registry keeps one open handle per distinct
+// image until RevokeAll, so the recorded device and inode stay this file's for
+// as long as a grant may name them.
+func (r *Registry) keepLocked(file *os.File, info os.FileInfo) os.FileInfo {
+	if file == nil {
+		return info
+	}
+	for _, held := range r.held {
+		if os.SameFile(held.info, info) {
+			_ = file.Close()
+			return held.info
+		}
+	}
+	r.held = append(r.held, heldImage{file: file, info: info})
+	return info
+}
+
+func (r *Registry) releaseHeldLocked() {
+	for _, held := range r.held {
+		_ = held.file.Close()
+	}
+	r.held = nil
 }

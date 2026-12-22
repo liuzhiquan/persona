@@ -21,13 +21,18 @@ func hasTaskModel(launcher, model, effort *string) bool {
 	return launcher != nil || model != nil || effort != nil
 }
 
-// HasOwnModel reports whether a task starts its own conversation with a dedicated model choice.
+// HasOwnModel reports whether a task starts its own conversation with a dedicated model choice:
+// its own tier or model record, or an explicit override on its scheduled-task default (schedule.default / health.workout).
 func (c *Component) HasOwnModel(ctx context.Context, t Task) (bool, error) {
 	if t.Tier != "" {
 		return true, nil
 	}
 	record, err := c.host.Models().ModelRecord(ctx, "task."+t.ID)
-	return record.Binding != (assistantwire.ModelBinding{}), err
+	if err != nil || record.Binding != (assistantwire.ModelBinding{}) {
+		return record.Binding != (assistantwire.ModelBinding{}), err
+	}
+	def, err := c.host.Models().ModelRecord(ctx, models.TaskDefaultPurpose(t.ID))
+	return def.Binding != (assistantwire.ModelBinding{}), err
 }
 
 // FollowupKeepsModel covers task conversations created before pick seeding. The task identifies
@@ -183,7 +188,7 @@ func (c *Component) validateDraftTaskModel(ctx context.Context, machine string, 
 	if launcher != nil && *launcher != "" {
 		b.Provider = models.LauncherProvider(*launcher)
 	} else {
-		base, err := c.TaskModelBaseline(ctx, machine)
+		base, err := c.TaskModelBaseline(ctx, "", machine)
 		if err != nil {
 			return err
 		}

@@ -86,6 +86,10 @@ type execution struct {
 	// Inbox/ordinary class changes Claude's built-in tool list. The fingerprint uses that class so a real policy change
 	// gets a new process while ordinary aliases (for example user and empty) do not restart an identical tool policy.
 	Origin string `json:",omitempty"`
+	// Visitor marks a private-DM visitor's full session or spawned Agent as vouched by the hub. It enters the execution
+	// fingerprint and process key so visitor and owner processes never share keys; omitted when false so owner
+	// fingerprints are byte-identical to main.
+	Visitor bool `json:",omitempty"`
 	// OriginKnown distinguishes a manager's explicit ordinary (empty-origin) decision from a pre-upgrade record whose
 	// origin is unknown. It is likewise authorization metadata and never changes the execution fingerprint.
 	OriginKnown             bool `json:"-"`

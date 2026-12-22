@@ -544,6 +544,9 @@ lines, and in the user's own color and alignment they read as something the user
   - Criteria are one line each, in the order the Agent reports them by; a click shows one whole with its evidence. The verification report,
     where the owner judges the result, keeps unresolved evidence open.
   - The brief and a wait's own facts (who was asked, when it looks again, its links) are folded under the criteria.
+  - The card names what holds the task in plain text; the way there is under it. The Tasks page lists it in **Blocked by**, the side panel in
+    the folded waiting details. A task whose supervisor waits for another one's result (a hand-off, no recorded prerequisite) is there too, with what is
+    asked of it and nothing to remove. Its name is a link only once that task was read: it may be gone.
 - **What a dispatch opens (#3700, #3711, contract in #3718, card since #5569, one card per Agent #5110)**: each Agent a dispatch started or a task took over is one hand-off card
   (iOS `DispatchHandoffCard`, in a `DispatchHandoffCards` list; no "Dispatched N" heading). These cards name only that dispatch's Agents,
   never the whole In Progress tray. The ids are already on the client: a standalone `task` feed item's `ref` is the

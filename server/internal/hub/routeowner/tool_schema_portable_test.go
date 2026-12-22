@@ -1,4 +1,4 @@
-package hub
+package routeowner
 
 import (
 	"encoding/json"
@@ -15,7 +15,7 @@ import (
 // goldens are the hub's lists as sent (TestGoldenMCPTools keeps them current); internal/mcpserver also sanitizes
 // schemas on the way out, for tools extensions or older hubs declare.
 func TestHubToolSchemasAreAcceptedByGemini(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join(mcptoolgolden.Dir, "*", "*.golden"))
+	files, err := filepath.Glob(filepath.Join("..", mcptoolgolden.Dir, "*", "*.golden"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no tool goldens under %s (%v)", mcptoolgolden.Dir, err)
 	}

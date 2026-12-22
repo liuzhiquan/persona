@@ -98,3 +98,34 @@ func TestIsPreHandlerRouteAbsentHTTPError(t *testing.T) {
 		}
 	})
 }
+
+func TestExtensionRouteAbsentN1AuthorizationShape(t *testing.T) {
+	unregistered403 := []byte(`{"error":"this extension was not granted this part of the hub's API","code":"permission_denied"}`)
+	tests := []struct {
+		name   string
+		status int
+		body   []byte
+		want   bool
+	}{
+		{"old hub unregistered route 403", http.StatusForbidden, unregistered403, true},
+		{"403 with an explicitly empty scope", http.StatusForbidden, []byte(`{"error":"this extension was not granted this part of the hub's API","code":"permission_denied","scope":""}`), true},
+		{"missing grant names the scope", http.StatusForbidden, []byte(`{"error":"this extension was not granted this part of the hub's API","code":"permission_denied","scope":"todos.write"}`), false},
+		{"other permission denied message", http.StatusForbidden, []byte(`{"error":"this credential cannot access this part of the hub API","code":"permission_denied"}`), false},
+		{"other 403 code", http.StatusForbidden, []byte(`{"error":"forbidden","code":"forbidden"}`), false},
+		{"route 405 still counts", http.StatusMethodNotAllowed, []byte("Method Not Allowed\n"), true},
+		{"business 404 still does not count", http.StatusNotFound, []byte(`{"error":"missing item","code":"personal_todo_not_found"}`), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExtensionRouteAbsent(tc.status, "", "", tc.body); got != tc.want {
+				t.Fatalf("ExtensionRouteAbsent() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	err := &HubHTTPError{StatusCode: http.StatusForbidden, Code: "permission_denied",
+		Message: "this extension was not granted this part of the hub's API", Body: unregistered403}
+	if !IsExtensionRouteAbsent(errors.Join(err, errors.New("wrap"))) {
+		t.Fatal("wrapped HubHTTPError must be recognized")
+	}
+}

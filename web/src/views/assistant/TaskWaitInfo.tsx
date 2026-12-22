@@ -90,7 +90,8 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
   const blockers = todo.wait?.pr_blockers?.map(parseTodoWaitPRBlocker).flatMap((key) =>
     typeof key === "string" ? [t(`assistant-tasks.pr_blocker_${key === "checks_failing" ? "checks_failed" : key}`)] : []);
   const handoff = info.handoff;
-  const route = handoff && { name: "todos", id: handoff.todo_id } as const;
+  // the same manager's: another one may have a task of this id
+  const route = handoff && { name: "todos", id: handoff.todo_id, manager: todo.manager } as const;
   const summaryText = todo.wait != null
     ? waitSummary(todo.wait, now)
     : info.kind === "legacy"

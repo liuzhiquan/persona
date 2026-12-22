@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -202,7 +201,7 @@ func (t *Tools) Describe(ctx context.Context, caller VerifiedCaller, raw json.Ra
 	if readOnly {
 		return wire.MCPToolDescribeResult{}, &ext.Error{Code: "invalid_params", Message: "read tool does not need approval"}
 	}
-	summary, err := t.describeWrite(name, json.RawMessage(params.Args))
+	summary, err := t.describeWrite(t.devices.language(caller.locale), name, json.RawMessage(params.Args))
 	if err != nil {
 		return wire.MCPToolDescribeResult{}, toolError(err)
 	}
@@ -317,7 +316,7 @@ func (t *Tools) runWrite(ctx context.Context, caller VerifiedCaller, name string
 	}
 }
 
-func (t *Tools) describeWrite(name string, raw json.RawMessage) (string, error) {
+func (t *Tools) describeWrite(lang, name string, raw json.RawMessage) (string, error) {
 	switch name {
 	case ToolTellReceive:
 		var args TellReceiveArgs
@@ -328,11 +327,8 @@ func (t *Tools) describeWrite(name string, raw json.RawMessage) (string, error) 
 		if err != nil || !validClientID(strings.TrimSpace(args.ClientID)) {
 			return "", ErrInvalidQuery
 		}
-		preview := text
-		if len(preview) > 240 {
-			preview = preview[:240] + "…"
-		}
-		return fmt.Sprintf("Deliver this Health entry through the approved conversation pipeline: %s", preview), nil
+		preview := previewText(text, 240)
+		return tr(lang, "approval.tell_receive", "text", preview), nil
 	case ToolWorkoutReport:
 		var args WorkoutReportArgs
 		if err := decodeArgs(raw, &args); err != nil {
@@ -341,7 +337,7 @@ func (t *Tools) describeWrite(name string, raw json.RawMessage) (string, error) 
 		if !validWorkoutID(strings.TrimSpace(args.ID)) {
 			return "", ErrInvalidQuery
 		}
-		return fmt.Sprintf("Record workout report %s and ensure at most one task exists for it after approval.", args.ID), nil
+		return tr(lang, "approval.workout_report", "id", args.ID), nil
 	default:
 		return "", ext.NoContribution(name)
 	}

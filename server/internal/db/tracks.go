@@ -104,7 +104,7 @@ func (d *DB) BackfillUnboundTracksForKind(ctx context.Context, kind, boundExtens
 	}
 	tag, err := d.pool.Exec(ctx, `UPDATE assistant_tracks
 		SET bound_extension = $2, bound_installation = $3
-		WHERE kind = $1 AND NOT builtin AND slug <> 'health'
+		WHERE (kind = $1 OR ($1 = 'space' AND kind = '')) AND NOT builtin AND slug <> 'health'
 		  AND bound_extension = '' AND bound_installation = ''`,
 		kind, boundExtension, boundInstallation)
 	if err != nil {

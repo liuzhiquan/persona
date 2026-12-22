@@ -88,6 +88,7 @@ type sessionState struct {
 	RuntimeAssistant  bool   `json:"runtime_assistant,omitempty"`   // the node started or addressed it as an assistant conversation
 	Origin            string `json:"origin,omitempty"`              // manager-recorded conversation source, for model-call authorization
 	OriginKnown       bool   `json:"origin_known,omitempty"`        // manager explicitly decided origin; false on pre-upgrade records
+	Visitor           bool   `json:"visitor,omitempty"`             // manager-vouched visitor-tree session; sticky across reloads/restarts
 	ConfigDir         string `json:"config_dir,omitempty"`
 	Cwd               string `json:"cwd"`
 	// MCPPolicy is the third-party MCP exposure this Agent started with. Nil on a row written before the policy keeps
@@ -394,6 +395,7 @@ func (v *sessionState) keepLaunchMetadata(previous sessionState) {
 	}
 	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
 	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
+	v.Visitor = v.Visitor || previous.Visitor
 	v.InheritedTitle = cmp.Or(v.InheritedTitle, previous.InheritedTitle)
 	if v.StartedAt.IsZero() {
 		v.StartedAt = previous.StartedAt
@@ -683,6 +685,9 @@ func (s *stateFile) updateRecordLocked(id string, initial *sessionState, change 
 	}
 	if !change(&v) {
 		return sessionState{}, nil, true
+	}
+	if ok && s.Sessions[id].Visitor {
+		v.Visitor = true
 	}
 	s.storeLocked(id, v)
 	return v, s.persist, true

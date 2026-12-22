@@ -770,14 +770,6 @@ func TestInboxSweepLeavesAHandoffAlone(t *testing.T) {
 	}
 }
 
-// A note for an item without a title still reads as the inbox's notice: the item's id stands in.
-func TestInboxHandoffNoteWithoutATitle(t *testing.T) {
-	note := renderHandoffNote(inboxNote{Name: prompts.NoteRejected, Text: "好的"}, "示例用户", "lark:f1:100", "")
-	if in := prompts.ParseInjected(note); in == nil || in.State != "inbox" || in.Title != "lark:f1:100" {
-		t.Fatalf("ParseInjected = %+v\n%s", in, note)
-	}
-}
-
 func TestGoldenInboxHandoff(t *testing.T) {
 	golden(t, "inbox_handoff.message", prompts.RenderInboxHandoff(prompts.InboxHandoff{ID: "lark:f1:100", Title: "示例客户", Text: "看下这件事，帮我想想怎么回"}))
 	for name, n := range map[string]inboxNote{

@@ -370,29 +370,46 @@ func (h *HealthTell) DeliverOne(ctx context.Context, id string) (Tell, error) {
 	return h.store.MarkTellDelivered(ctx, id, result.DeliveryID, h.now())
 }
 
-// DeliverPending sends received entries oldest first until one cannot be
-// resolved. The caller is the trusted integration's worker; this method never
-// starts a goroutine or writes a schedule.
+// DeliverPending walks every inbox page past completed entries and sends
+// received ones oldest first, stopping on the first unresolved delivery or
+// after limit attempts. The caller is the trusted integration's worker; this
+// method never starts a goroutine or writes a schedule.
 func (h *HealthTell) DeliverPending(ctx context.Context, limit int) (DeliverRound, error) {
 	limit = clampPageSize(limit)
-	page, err := h.List(ctx, TellQuery{Limit: limit})
-	if err != nil {
-		return DeliverRound{}, err
-	}
 	round := DeliverRound{}
-	for _, tell := range page.Items {
-		if tell.State != TellReceived {
-			continue
-		}
-		round.Attempted++
-		updated, err := h.DeliverOne(ctx, tell.ID)
-		if err != nil {
-			round.Unknown = errors.Is(err, ErrDeliveryUnknown)
+	cursor := ""
+	for {
+		if err := ctx.Err(); err != nil {
 			return round, err
 		}
-		if updated.State == TellDelivered || updated.State == TellExecuted {
-			round.Delivered++
+		page, err := h.List(ctx, TellQuery{Limit: limit, Cursor: cursor})
+		if err != nil {
+			return round, err
 		}
+		for _, tell := range page.Items {
+			if tell.State != TellReceived {
+				continue
+			}
+			round.Attempted++
+			updated, err := h.DeliverOne(ctx, tell.ID)
+			if err != nil {
+				round.Unknown = errors.Is(err, ErrDeliveryUnknown)
+				return round, err
+			}
+			if updated.State == TellDelivered || updated.State == TellExecuted {
+				round.Delivered++
+			}
+			if round.Attempted >= limit {
+				return round, nil
+			}
+		}
+		if !page.HasMore {
+			break
+		}
+		if page.NextCursor == "" || page.NextCursor == cursor {
+			return round, ErrUnavailable
+		}
+		cursor = page.NextCursor
 	}
 	return round, nil
 }

@@ -287,6 +287,7 @@
   "gate_search_loading": "Loading tasks…",
   "gate_pr_waits": "Starts once it merges",
   "gate_manual_waits": "You mark it done",
+  "gate_handoff_waits": "Waits for its result on “{check}”",
   "gate_add_submit": "Add",
   "session_pane_show": "Show conversation",
   "session_pane_hide": "Hide conversation",

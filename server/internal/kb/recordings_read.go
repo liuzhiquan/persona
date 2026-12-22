@@ -144,6 +144,32 @@ func (s *Store) RecordingsContext(ctx context.Context) ([]*Recording, error) {
 	return out, nil
 }
 
+// RecordingStates is the complete phone reconcile projection: every recording
+// kept (trimmed ones too), newest StartedAt first, and every tombstone sorted
+// by id. Both result slices are non-nil when there is nothing to report.
+func (e *Engine) RecordingSyncStates() (kept []recordingwire.RecordingState, deleted []recordingwire.ID) {
+	kept, deleted = []recordingwire.RecordingState{}, []recordingwire.ID{}
+	for _, r := range e.Store.Recordings() {
+		s := recordingwire.RecordingState{ID: r.ID, Revision: r.Revision, Complete: r.Complete, StartedAt: r.StartedAt,
+			MinutesState: r.MinutesState, TrimmedAt: r.TrimmedAt}
+		if s.NameSource = r.NameSource(); s.NameSource != "" {
+			s.Name = r.Name
+		}
+		if r.Kind == RecordingDay {
+			next, base := r.Next, r.Base
+			s.Kind, s.Day, s.Part, s.Next, s.Base = r.Kind, r.Day, r.Part, &next, &base
+			s.RecapState, s.RecapFinal, s.RecapFinalAt = r.RecapState, r.RecapFinal, r.RecapFinalAt
+		}
+		kept = append(kept, s)
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].StartedAt.After(kept[j].StartedAt) })
+	for id := range e.Store.tombstones() {
+		deleted = append(deleted, recordingwire.ID(id))
+	}
+	sort.Slice(deleted, func(i, j int) bool { return deleted[i] < deleted[j] })
+	return kept, deleted
+}
+
 // RecordingSegments reads a recording's transcript of record (TranscriptOfRecord): its upload's segments, in hub mode
 // with the hub's sentences.
 func (s *Store) RecordingSegments(id string) []RecordingSegment {

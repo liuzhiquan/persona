@@ -94,7 +94,7 @@ func (h *Manager) backfillSpaceBindings(ctx context.Context) (bool, error) {
 	}
 	unbound := false
 	for _, t := range tracks {
-		if t.Kind == spacesTrackKind && !t.Builtin && t.Slug != "health" && t.BoundExtension == "" && t.BoundInstallation == "" {
+		if (t.Kind == spacesTrackKind || t.Kind == "") && !t.Builtin && t.Slug != "health" && t.BoundExtension == "" && t.BoundInstallation == "" {
 			unbound = true
 			break
 		}
@@ -125,11 +125,15 @@ func (h *Manager) migrateSpaces(ctx context.Context) (bool, error) {
 	if h.store == nil || h.extensions == nil || h.extensions.reg == nil {
 		return false, nil
 	}
-	if _, err := h.backfillSpaceBindings(ctx); err != nil {
+	backfilled, err := h.backfillSpaceBindings(ctx)
+	if err != nil {
 		return false, err
 	}
 	if p := h.extensions.reg.Get(spacesMigrationID); p != nil {
-		return true, h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"})
+		if err := h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"}); err != nil {
+			return false, err
+		}
+		return backfilled, nil
 	}
 	var state spacesMigrationState
 	found, err := h.store.Setting(ctx, spacesMigrationKey, &state)
@@ -166,10 +170,14 @@ func (h *Manager) migrateSpaces(ctx context.Context) (bool, error) {
 		_ = h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: spacesMigrationNeeded, Error: err.Error()})
 		return false, err
 	}
-	if _, err := h.backfillSpaceBindings(ctx); err != nil {
+	backfilled, err = h.backfillSpaceBindings(ctx)
+	if err != nil {
 		return false, err
 	}
-	return true, h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"})
+	if err := h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"}); err != nil {
+		return false, err
+	}
+	return backfilled, nil
 }
 
 func (h *Manager) installSpacesExtension(ctx context.Context) error {

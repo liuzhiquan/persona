@@ -35,6 +35,15 @@ func (a *Adapter) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitRecei
 	return a.docs.CommitDomain(ctx, c)
 }
 
+// CommitWithAux joins controlled host-private auxiliary documents to the same journal group. It is intentionally
+// not part of the public kbdoc.Store/SDK surface; the private meetingbook transport asserts this narrow method.
+func (a *Adapter) CommitWithAux(ctx context.Context, c kbdoc.Commit, aux []kb.AuxChange) (kbdoc.CommitReceipt, error) {
+	if a.docs == nil {
+		return kbdoc.CommitReceipt{}, unavailable()
+	}
+	return a.docs.CommitWithAux(ctx, c, aux)
+}
+
 func (a *Adapter) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookPatch) (int64, error) {
 	if a.docs == nil {
 		return 0, unavailable()

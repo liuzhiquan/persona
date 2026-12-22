@@ -1,8 +1,7 @@
-//go:build !assistant_shard || assistant_inbox
-
-package assistant
+package integration_test
 
 import (
+	"github.com/nwverse/persona/server/internal/assistant"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview/inboxviewtest"
@@ -21,11 +20,11 @@ func TestListedKeys(t *testing.T) {
 	stale := filledInboxItem(t)
 	stale.DoneAt, stale.MergedInto = nil, ""
 	stale.Mail, stale.Suggestion.MailTarget = nil, nil
-	stale.Suggestion.Kind, stale.Suggestion.Handback = SuggestReply, false
+	stale.Suggestion.Kind, stale.Suggestion.Handback = assistant.SuggestReply, false
 	mailReply := []string{"suggestion.target_stale"}
 	for _, c := range []struct {
 		name  string
-		it    *InboxItem
+		it    *assistant.InboxItem
 		drops []string // past inboxviewtest.ListedDrops
 	}{
 		{"open", open, mailReply},
@@ -33,18 +32,18 @@ func TestListedKeys(t *testing.T) {
 		{"stale_reply", stale, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			inboxviewtest.CheckListedPaths(t, c.it, c.it.listed, c.drops, inboxviewtest.ListedDrops, inboxviewtest.ListedDropsOpenPRs)
+			inboxviewtest.CheckListedPaths(t, c.it, c.it.Listed, c.drops, inboxviewtest.ListedDrops, inboxviewtest.ListedDropsOpenPRs)
 		})
 	}
 	// Every entry still names something: an item without the path no longer has it to leave out.
 	inboxviewtest.CheckKnownDrops(t, filledInboxItem(t), inboxviewtest.ListedDrops)
-	inboxviewtest.RequireJSONPaths(t, open.listed(), "status", "now", "version", "mutes", "conversation", "connector.avatar_url", "can_reply", "can_draft", "suggestion.actions")
+	inboxviewtest.RequireJSONPaths(t, open.Listed(), "status", "now", "version", "mutes", "conversation", "connector.avatar_url", "can_reply", "can_draft", "suggestion.actions")
 }
 
 func TestInboxVisibilityReview12ListedRedactsVisibilityContentRefs(t *testing.T) {
-	refs := []InboxMergeRef{{ID: "synthetic-private-member", Source: "synthetic-private", Title: "SYNTHETIC-PRIVATE-TITLE"}}
-	it := &InboxItem{ID: "synthetic-survivor", VisibilityContentRefs: refs}
-	listed := it.listed()
+	refs := []assistant.InboxMergeRef{{ID: "synthetic-private-member", Source: "synthetic-private", Title: "SYNTHETIC-PRIVATE-TITLE"}}
+	it := &assistant.InboxItem{ID: "synthetic-survivor", VisibilityContentRefs: refs}
+	listed := it.Listed()
 	if listed.VisibilityContentRefs != nil {
 		t.Errorf("listed() exposed visibility content refs: %+v", listed.VisibilityContentRefs)
 	}
@@ -54,9 +53,9 @@ func TestInboxVisibilityReview12ListedRedactsVisibilityContentRefs(t *testing.T)
 }
 
 // filledInboxItem sets every exported field at every depth (TestListedKeys) plus values listed() reads.
-func filledInboxItem(t *testing.T) *InboxItem {
+func filledInboxItem(t *testing.T) *assistant.InboxItem {
 	t.Helper()
-	it := &InboxItem{}
+	it := &assistant.InboxItem{}
 	inboxviewtest.FillExported(t, it)
 	it.Connector.Tags[0].Key = connector.TagRepo // mutesOf offers only a repository, chat or sender
 	if len(it.SuggestionAttempts) > 0 {

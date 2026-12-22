@@ -32,12 +32,12 @@ const (
 
 // readSpeakerTurnsLocked reads recording id's speaker_turns.json; nil, nil when absent. The caller holds recFilesMu.
 func (s *Store) readSpeakerTurnsLocked(id string) (*recordingwire.SpeakerTurnsFile, error) {
-	raw, err := os.ReadFile(s.path(KindRecording, id, speakerTurnsFile))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	raw, err := s.recordingReadLocked(id, speakerTurnsFile)
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, nil
 	}
 	var tf recordingwire.SpeakerTurnsFile
 	if err := json.Unmarshal(raw, &tf); err != nil {

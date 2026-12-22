@@ -227,6 +227,9 @@ func (h modelsHost) LatestTurnError(sess proto.Session) (text, kind string) {
 func (h modelsHost) LogicalRefusal(ctx context.Context, code string) error {
 	return logicalRefusal(ctx, code)
 }
+func (h modelsHost) IsVisitorConversation(ctx context.Context, machine, sid string) bool {
+	return h.s.isConfirmedVisitor(ctx, machine, sid)
+}
 
 func (h modelsHost) HistoryTimeout() time.Duration        { return historyTimeout }
 func (h modelsHost) TaskStartTimeout() time.Duration      { return taskStartTimeout }

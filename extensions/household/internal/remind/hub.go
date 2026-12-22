@@ -174,18 +174,50 @@ func (h *Hub) CreateTodo(ctx context.Context, t Todo) (string, error) {
 }
 
 // createNotMade reports whether err shows that the hub did not make the to-do, so that creating it again cannot
-// duplicate it: a 4xx reply other than 408 (the hub refused it), a 503 (the hub or the assistant is offline; the hub
-// answers 503 only for a request that never reached the assistant) and a failed dial (nothing was sent). Any other
-// failure is an unknown outcome: a 408, another 5xx (the hub's 502 assistant_in_doubt among them), a connection lost
-// after the request went out, or a success reply without a to-do id; the to-do may exist.
+// duplicate it: a 4xx reply other than 408 (the hub refused it), a 503 carrying a token-authentication or proof code
+// that answers before dispatch, and a failed dial (nothing was sent). Any other failure is an unknown outcome: a 408,
+// another 5xx (the hub's 502 assistant_in_doubt among them), assistant_offline (a bus drop can leave a dispatched call's
+// outcome unknown), a generic 503 (the module can commit the item and then fail its post-create read), a connection
+// lost after the request went out, or a success reply without a to-do id; the to-do may exist.
 func createNotMade(err error) bool {
 	var he *httpError
 	if errors.As(err, &he) {
-		return he.status >= 400 && he.status < 500 && he.status != http.StatusRequestTimeout ||
-			he.status == http.StatusServiceUnavailable
+		if he.status >= 400 && he.status < 500 && he.status != http.StatusRequestTimeout {
+			return true
+		}
+		return he.status == http.StatusServiceUnavailable && preDispatchUnavailable(he)
 	}
 	var oe *net.OpError
 	return errors.As(err, &oe) && oe.Op == "dial"
+}
+
+// preDispatchUnavailable recognizes the hub's 503 refusals from token
+// authentication and request-proof checks, all of which answer before the
+// request is dispatched. assistant_offline is deliberately absent: after a bus
+// drop it can wrap errBusDropped for a call that was already sent, so it does
+// not prove that the item was not created. The code alone is not enough when
+// the body also says delivery is unknown; an uncoded or generic 503 is likewise
+// uncertain.
+func preDispatchUnavailable(he *httpError) bool {
+	raw := he.raw
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte(he.body)
+	}
+	var body struct {
+		Code      string `json:"code"`
+		Delivered string `json:"delivered"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Delivered == "unknown" {
+		return false
+	}
+	switch body.Code {
+	case "manager_offline", // the manager named by the request proof is away
+		"manager_unreachable",     // a manager did not answer the token authorization query
+		"token_store_unavailable": // token verification failed before dispatch
+		return true
+	default:
+		return false
+	}
 }
 
 // DoneTodo marks a to-do done. A to-do the hub no longer has (404) is not an error.
@@ -205,21 +237,24 @@ func (h *Hub) DoneTodo(ctx context.Context, id string) error {
 }
 
 // moduleRouteAbsent distinguishes an unregistered personal-todos route (an older hub or a switched-off
-// module) from the module's own missing/hidden item: its handler writes the plain status text, while
-// the hub's unmatched-route answer is the standard JSON error or net/http's page-not-found text.
+// module) from the module's own missing/hidden item: its 404 handler writes the plain status text, while
+// the hub's unmatched-route answers are the standard JSON error, net/http's page-not-found text, or the
+// extension authorizer's permission_denied refusal for a pattern outside its route table.
 func moduleRouteAbsent(err error) bool {
 	var he *httpError
-	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+	if !errors.As(err, &he) {
 		return false
 	}
 	raw := he.raw
 	if raw == nil {
 		raw = []byte(he.body)
 	}
-	if strings.TrimSpace(string(raw)) == http.StatusText(http.StatusNotFound) {
+	// The module answers a missing or hidden item with exactly the status text; that is a business 404
+	// and must never be replayed as a legacy write.
+	if he.status == http.StatusNotFound && strings.TrimSpace(string(raw)) == http.StatusText(http.StatusNotFound) {
 		return false
 	}
-	return ext.PreHandlerRouteAbsent(he.status, "", "", raw)
+	return ext.ExtensionRouteAbsent(he.status, "", "", raw)
 }
 
 // unwrapURL drops the request URL from a transport error, so the message does not repeat the address.

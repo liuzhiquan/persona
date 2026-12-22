@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -537,6 +538,7 @@ func TestExternalReviewQueuedHandoffRetryKeepsGeneration(t *testing.T) {
 	st.turn.UpdatedAt = time.Time{}
 	st.turnMu.Unlock()
 
+	retryStarted := time.Now().UTC()
 	restarted := slotService(t, h, st)
 	rctx, rcancel := context.WithCancel(t.Context())
 	rdone := make(chan struct{})
@@ -544,11 +546,50 @@ func TestExternalReviewQueuedHandoffRetryKeepsGeneration(t *testing.T) {
 	defer func() { rcancel(); <-rdone }()
 	waitUntil(t, 5*time.Second, "stale receipt retry", func() bool {
 		row, _ := st.AssistantTurn(t.Context(), op)
-		return row != nil && row.State == "recording"
+		return row != nil && row.State == "failed" && row.UpdatedAt.After(retryStarted)
 	})
 	res := restarted.Tool(t.Context(), assistant.ToolCall{MachineID: "server", SessionID: "side-chat", Name: "inbox_suggest", Arguments: json.RawMessage(`{"item":"request","kind":"reply","text":"Must remain stale"}`)})
 	if !res.IsError {
 		t.Fatal("a lost pre-review queued handoff regained write-back after restart")
+	}
+}
+
+func TestExternalReviewLegacyQueuedHandoffFailsClosed(t *testing.T) {
+	it := externalReviewItem()
+	it.ExternalReview, it.Handling = nil, nil
+	raw, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const op = "10000000-0000-4000-8000-000000000043"
+	st := &failingReconcileStore{
+		items: map[string][]byte{it.ID: raw},
+		turn: &db.AssistantTurn{
+			ID:        op,
+			State:     "recording",
+			Input:     json.RawMessage(`{"handoff":{"item":"request","main":true}}`),
+			Result:    json.RawMessage(`{"session":{"machine_id":"server","session_id":"side-chat"}}`),
+			UpdatedAt: time.Time{},
+		},
+	}
+	h := slotHub(1)
+	s := slotService(t, h, st)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitUntil(t, 5*time.Second, "legacy queued receipt rejection", func() bool {
+		row, _ := st.AssistantTurn(t.Context(), op)
+		return row != nil && row.State == "failed" && !row.UpdatedAt.IsZero()
+	})
+	row, _ := st.AssistantTurn(t.Context(), op)
+	if len(row.Result) == 0 || !bytes.Contains(row.Result, []byte("superseded")) {
+		t.Fatalf("legacy queued receipt failure did not retain a stale-turn result: %s", row.Result)
+	}
+	got := readStoredInboxItem(t, st, it.ID)
+	if len(got.Handoffs) != 0 {
+		t.Fatalf("legacy queued receipt regained write-back authority: %+v", got.Handoffs)
 	}
 }
 

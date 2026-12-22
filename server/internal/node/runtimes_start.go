@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -96,10 +97,19 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if h.quarantined() {
 		return nil, nil, runtimeextras.ErrRuntimeQuarantined(h.label())
 	}
-	if p.Resume != "" || p.SessionID != "" {
+	if p.Resume != "" || p.SessionID != "" || p.Visitor {
 		if err := n.awaitStateLoaded(ctx); err != nil {
 			return nil, nil, err
 		}
+	}
+	if p.Visitor && p.Resume != "" && !n.isVisitorSession(p.Resume) {
+		return nil, nil, nodekit.ErrVisitorMismatch
+	}
+	visitor := (p.Resume == "" && p.Visitor) || n.isVisitorSession(p.Resume) || n.isVisitorSession(p.SessionID)
+	visitorIsolated := visitor && n.runtimeSupportsGuest(h)
+	before := n.sessionsBefore(visitor)
+	if visitorIsolated {
+		p.PermissionMode, p.EnforceReadonly, p.Orchestrator = proto.ModeDefault, false, nil
 	}
 	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(p.Resume, p.Cwd); isGuest {
 		if isRoom {
@@ -236,10 +246,17 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if ms := runtimeextras.RuntimeStartTimeoutMS(ctx); ms > 0 {
 		params["timeout_ms"] = ms
 	}
+	var pendingGuest *pendingGuestStart
+	if visitorIsolated {
+		visitorTools := n.visitorRuntimeToolsFor(ctx, cmp.Or(p.Resume, p.SessionID), false)
+		pendingGuest = n.beginRuntimeGuestPolicy(h, params, guestVisitor, visitorTools, cmp.Or(p.Launcher, agyAgent), p.Cwd, guestVisitorAgentRoom, p.Resume, true)
+		defer n.runtimes.abortGuestStart(pendingGuest)
+	}
 	// A workspace retry relies on the durable launch receipt. Keep its lock
 	// briefly after cancellation so a crossed success or refusal can settle it.
 	grace := runtimeextras.BackendStartGrace(localws.LaunchFrom(ctx) != nil)
 	if err := h.peer.CallWithCancelGrace(ctx, "session.start", params, &res, grace); err != nil {
+		n.abortUnattestedGuest(ctx, h, pendingGuest, "")
 		if startScope != "" && startSID != p.SessionID && startSID != p.Resume {
 			n.existingSourceProxy().ReleaseScope(startScope)
 		}
@@ -261,6 +278,19 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, nil, fmt.Errorf("%s: the started session: %w", h.label(), err)
 		}
 		_ = json.Unmarshal(res.Session, &row)
+	}
+	if visitorIsolated {
+		if err := n.verifyAttestedGuestStart(ctx, h, pendingGuest, s, ""); err != nil {
+			return nil, nil, err
+		}
+	}
+	if visitor && s.SessionID != "" && before[s.SessionID] && !n.isVisitorSession(s.SessionID) {
+		return nil, nil, nodekit.ErrVisitorMismatch
+	}
+	if visitor && !visitorIsolated {
+		if err := n.noteUnisolatedVisitorStart(before, true, &s, nil, cmp.Or(h.agent(), p.Launcher, "runtime")); err != nil {
+			return nil, nil, err
+		}
 	}
 	if startScope != "" && s.SessionID != "" && s.SessionID != startSID {
 		n.existingSourceProxy().RebindSession(startScope, s.SessionID)

@@ -83,6 +83,9 @@ type SetFilter struct {
 	DraftID    DraftID
 	From       time.Time
 	Until      time.Time
+	// ActiveOnly drops tombstoned sets before Limit is applied. It prevents
+	// deleted rows from consuming a recent-history page's quota.
+	ActiveOnly bool
 	Limit      int
 }
 

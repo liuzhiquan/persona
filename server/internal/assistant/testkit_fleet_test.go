@@ -148,7 +148,7 @@ func (d *fleetDevs) Has(id string) bool {
 }
 
 func (d *fleetDevs) NodeAnnounced(_, capability string) bool {
-	return capability == nodeproto.ParkWatch || capability == nodeproto.StartSessionID // a node that takes the hub's session id
+	return capability == nodeproto.ParkWatch || capability == nodeproto.StartSessionID || capability == nodeproto.VisitorIsolation
 }
 func (d *fleetDevs) SetKeep(map[string][]string) {}
 

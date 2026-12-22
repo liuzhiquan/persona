@@ -79,7 +79,7 @@ func cardSourceConsts(t *testing.T) map[string]string {
 				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					out[n.Name], _ = strconv.Unquote(lit.Value)
 				} else if sel, ok := vs.Values[i].(*ast.SelectorExpr); ok {
-					if v, ok := map[string]string{"CardSourceSpendingCap": platform.CardSourceSpendingCap, "CardSourceTerminalCooldown": platform.CardSourceTerminalCooldown}[sel.Sel.Name]; ok {
+					if v, ok := map[string]string{"CardSourceSpendingCap": platform.CardSourceSpendingCap, "CardSourceTerminalCooldown": platform.CardSourceTerminalCooldown, "CardSourceMemoryMerge": platform.CardSourceMemoryMerge}[sel.Sel.Name]; ok {
 						out[n.Name] = v
 					}
 				}

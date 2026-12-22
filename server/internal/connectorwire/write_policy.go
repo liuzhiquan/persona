@@ -67,8 +67,8 @@ var credentialWriteVerbs = map[string]bool{
 	"create": true, "add": true, "generate": true, "regenerate": true, "issue": true, "mint": true,
 	"rotate": true, "roll": true, "renew": true, "replace": true, "change": true,
 	"set": true, "update": true, "edit": true, "reset": true, "store": true, "save": true, "put": true, "upsert": true,
-	"import": true, "enable": true, "disable": true, "delete": true, "remove": true, "revoke": true, "invalidate": true,
-	"destroy": true,
+	"write": true, "import": true, "enable": true, "disable": true, "delete": true, "remove": true, "revoke": true,
+	"invalidate": true, "destroy": true,
 }
 
 // pinCodeWords give "pin" the sense of a PIN code: with one of them in the name, pin marks it (pin_verify, verify_pin,

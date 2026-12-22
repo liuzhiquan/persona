@@ -1,6 +1,9 @@
 package connectorwire
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -13,6 +16,7 @@ func TestSensitiveWriteName(t *testing.T) {
 		// A token or a key with a word that creates, replaces, sets or removes it.
 		"api_token_create", "club_token_rotate", "example_token_set", "ex_token_update", "ex_tokens_revoke",
 		"ex_api_key_regenerate", "ex_keys_delete", "ex_key_create", "ex_ssh_key_add", "ex_deploy_key_remove",
+		"example_token_write", "example_key_write",
 		"ex_access_token_reset", "ex_passkey_remove", "ex_apikey_issue", "ex_key_disable", "rotate_signing_key",
 		// The same split at case changes.
 		"createApiToken", "rotateApiKey", "APITokenCreate", "ex_deleteAccessKey",
@@ -64,6 +68,48 @@ func TestActionWords(t *testing.T) {
 	} {
 		if got := ActionWords(name); !slices.Equal(got, want) {
 			t.Errorf("ActionWords(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// credentialNames is testdata/credential_names.json: the action names each exit of the credential-name rule is tested
+// with, in its own package (write policies here; connector, nodekit and autonomy load the same file).
+type credentialNames struct {
+	Sensitive []string `json:"sensitive"`
+	Plain     []string `json:"plain"`
+}
+
+func loadCredentialNames(t *testing.T) credentialNames {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "credential_names.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names credentialNames
+	if err := json.Unmarshal(raw, &names); err != nil || len(names.Sensitive) == 0 || len(names.Plain) == 0 {
+		t.Fatalf("testdata/credential_names.json: %v (%d sensitive, %d plain)", err, len(names.Sensitive), len(names.Plain))
+	}
+	return names
+}
+
+// TestCredentialNamesAtWritePolicies runs the shared table through SensitiveWriteName and CheckWritePolicies: a policy
+// for a sensitive name is refused, one for a plain name is not.
+func TestCredentialNamesAtWritePolicies(t *testing.T) {
+	names := loadCredentialNames(t)
+	for _, n := range names.Sensitive {
+		if !SensitiveWriteName(n) {
+			t.Errorf("SensitiveWriteName(%q) = false, want true", n)
+		}
+		if err := CheckWritePolicies("ex", []WritePolicy{{Action: "ex_" + n}}, nil); err == nil {
+			t.Errorf("CheckWritePolicies accepted a policy for ex_%s", n)
+		}
+	}
+	for _, n := range names.Plain {
+		if SensitiveWriteName(n) {
+			t.Errorf("SensitiveWriteName(%q) = true, want false", n)
+		}
+		if err := CheckWritePolicies("ex", []WritePolicy{{Action: "ex_" + n}}, nil); err != nil {
+			t.Errorf("CheckWritePolicies refused a policy for ex_%s: %v", n, err)
 		}
 	}
 }

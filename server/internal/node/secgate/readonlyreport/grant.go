@@ -39,6 +39,7 @@ type Registry struct {
 	epoch  string
 	grants map[string]*grant
 	shared bool
+	held   []heldImage
 }
 
 // New returns a Registry owned by one standalone Node/process.
@@ -104,16 +105,21 @@ func (r *Registry) Issue(binary string, p Presence) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	file, info := holdImage(binary)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	epoch, err := r.ensureEpochLocked()
 	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
 		return "", err
 	}
 	if r.grants == nil {
 		r.grants = map[string]*grant{}
 	}
 	r.pruneLocked(p)
+	identity.info = r.keepLocked(file, info)
 	token := epoch + entropy
 	r.grants[token] = &grant{ready: make(chan struct{}), binary: identity}
 	return token, nil
@@ -220,7 +226,8 @@ func (r *Registry) RevokeSession(session string) {
 	r.mu.Unlock()
 }
 
-// RevokeAll drops every grant and returns how many were removed.
+// RevokeAll drops every grant, closes the issued binaries it holds and returns
+// how many grants were removed.
 func (r *Registry) RevokeAll() int {
 	if r == nil {
 		return 0
@@ -232,6 +239,7 @@ func (r *Registry) RevokeAll() int {
 		r.revokeLocked(token)
 	}
 	r.grants = nil
+	r.releaseHeldLocked()
 	return count
 }
 
@@ -379,27 +387,30 @@ func PendingGrantMessage() string {
 }
 
 // PeerTrusted authenticates the local socket caller as the same-user personad
-// mcp helper. Both the kernel executable and argv[0] must resolve to the OS
-// image (same file identity) recorded at grant issuance or the node's current
-// binary; a different file at the same path is rejected. A deleted old issued
-// path still authenticates its already-running helper. On a node restart the
-// registry has a new epoch: a helper matching the new current binary reaches
-// Check and gets the stale restart message, while an old-version helper that
-// matches neither the empty new issuance nor the current binary is refused at
-// this peer boundary. argv must be exactly the `mcp` subcommand.
-func (r *Registry) PeerTrusted(token string, pid int, currentBinary string, execPath func(int) (string, error), argv func(int) ([]string, error)) bool {
-	if pid <= 1 || execPath == nil || argv == nil {
+// mcp helper: argv must be exactly the `mcp` subcommand, and the program it
+// runs must be the binary recorded at grant issuance or the node's current
+// binary.
+//
+// On Linux (NodePeer) the program is the file the kernel is running for pid,
+// compared by device and inode; no path is consulted. The Registry keeps the
+// issued binary open, so its identity cannot pass to another file, and a helper
+// still running a removed old version keeps matching it.
+//
+// On macOS the check is by path: the kernel-recorded executable path and
+// argv[0] must each hold, by file identity, the issued or current binary
+// (binaryIdentity.matches), a different file at the same path is rejected, and
+// a deleted issued path still authenticates its already-running helper.
+//
+// On a node restart the registry has a new epoch: a helper matching the new
+// current binary reaches Check and gets the stale restart message, while an
+// old-version helper that matches neither the empty new issuance nor the
+// current binary is refused at this peer boundary.
+func (r *Registry) PeerTrusted(token string, pid int, currentBinary string, peer Peer) bool {
+	if pid <= 1 || peer.argv == nil || (peer.image == nil && peer.execPath == nil) {
 		return false
 	}
-	peerExec, err := execPath(pid)
-	if err != nil {
-		return false
-	}
-	peerArgv, err := argv(pid)
-	if err != nil {
-		return false
-	}
-	if len(peerArgv) != 2 || peerArgv[1] != "mcp" {
+	peerArgv, err := peer.argv(pid)
+	if err != nil || len(peerArgv) != 2 || peerArgv[1] != "mcp" {
 		return false
 	}
 	r.mu.Lock()
@@ -409,6 +420,19 @@ func (r *Registry) PeerTrusted(token string, pid int, currentBinary string, exec
 		issued = g.binary
 	}
 	r.mu.Unlock()
+	if peer.image != nil {
+		// Read the caller's image first: its running file keeps its inode while
+		// the current binary is looked up, so equal identities are one file.
+		image, err := peer.image(pid)
+		if err != nil {
+			return false
+		}
+		return issued.sameImage(image) || identifyBinary(currentBinary).sameImage(image)
+	}
+	peerExec, err := peer.execPath(pid)
+	if err != nil {
+		return false
+	}
 	current := identifyBinary(currentBinary)
 	matches := func(path string) bool {
 		if path == "" {
@@ -416,7 +440,7 @@ func (r *Registry) PeerTrusted(token string, pid int, currentBinary string, exec
 		}
 		return issued.matches(path) || current.matches(path)
 	}
-	// Both the kernel executable image and argv[0] must name an allowed node
+	// Both the kernel executable path and argv[0] must name an allowed node
 	// binary; argv[0] alone can be spoofed by an unrelated executable.
 	return matches(peerExec) && matches(peerArgv[0])
 }

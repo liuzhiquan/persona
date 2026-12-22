@@ -84,9 +84,9 @@ func (l *Ledger) Count(ctx context.Context, st Store, at time.Time, c cardpolicy
 	}
 	days := cloneDays(l.days)
 	addCount(days, at, c)
-	if err := l.saveDaysLocked(ctx, st, days, logf); err != nil {
-		return
-	}
+	// Keep the delta in memory even when saving fails: a direct count has no durable replay to settle it again, so
+	// a later save must carry it forward instead of silently undercounting.
+	_ = l.saveDaysLocked(ctx, st, days, logf)
 	l.days = days
 }
 
@@ -151,7 +151,7 @@ func (l *Ledger) RecordResult(ctx context.Context, st Store, at time.Time, sourc
 		res.OK = true
 		results := []assistantwire.OutboxNotificationResult{{ID: assistantwire.NotificationID(id), Result: res}}
 		identity := func(string) (string, string, bool) { return source, owner, true }
-		if err := l.SettleOutboxWithCards(ctx, st, at, results, identity, logf); err != nil && logf != nil {
+		if err := l.settle(ctx, st, at, results, identity, true, logf); err != nil && logf != nil {
 			logf("assistant: settle card result: %v", err)
 		}
 		return
@@ -185,6 +185,13 @@ func (l *Ledger) SettleOutbox(ctx context.Context, st Store, at time.Time, resul
 // by older managers. Both paths share the same per-ID tombstone, so any combination of replay and direct retry
 // settles an ID at most once.
 func (l *Ledger) SettleOutboxWithCards(ctx context.Context, st Store, at time.Time, results []assistantwire.OutboxNotificationResult, identity func(id string) (source, owner string, ok bool), logf func(string, ...any)) error {
+	return l.settle(ctx, st, at, results, identity, false, logf)
+}
+
+// settle applies final outcomes once per notification ID. Outbox replay rolls back memory and returns the write
+// error so the caller retries the same results; a direct receipt (retainOnWriteError) keeps its counts and
+// tombstones in memory so a later save persists them instead of dropping the occurrence.
+func (l *Ledger) settle(ctx context.Context, st Store, at time.Time, results []assistantwire.OutboxNotificationResult, identity func(id string) (source, owner string, ok bool), retainOnWriteError bool, logf func(string, ...any)) error {
 	if len(results) == 0 {
 		return nil
 	}
@@ -196,7 +203,8 @@ func (l *Ledger) SettleOutboxWithCards(ctx context.Context, st Store, at time.Ti
 	days := cloneDays(l.days)
 	pending := clonePending(l.pending)
 	settled := cloneSettled(l.settled)
-	changed := false
+	// Prune before checking duplicates so an expired tombstone no longer suppresses a reused ID.
+	changed := pruneSettled(settled, at)
 	for _, item := range results {
 		res := item.Result
 		id := string(item.ID)
@@ -241,25 +249,51 @@ func (l *Ledger) SettleOutboxWithCards(ctx context.Context, st Store, at time.Ti
 		return nil
 	}
 	pruneSettled(settled, at)
-	if err := l.saveStateLocked(ctx, st, days, pending, settled, logf); err != nil {
+	err := l.saveStateLocked(ctx, st, days, pending, settled, logf)
+	if err != nil && !retainOnWriteError {
 		return err
 	}
+	// Keep l.loaded true: a later load must not replace these unsaved direct deltas with the older stored state.
 	l.days, l.pending, l.settled = days, pending, settled
-	return nil
+	return err
+}
+
+// ForgetSettled drops id's settled tombstone so a resolved card that is later retried under the same notification
+// ID counts again. Pending metadata for an unsettled ID stays untouched; like a direct count, the removal is kept
+// in memory when saving fails and persisted by the next save.
+func (l *Ledger) ForgetSettled(st Store, id string, logf func(string, ...any)) {
+	if id == "" {
+		return
+	}
+	ctx := context.Background()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.loadLocked(ctx, st, logf) {
+		return
+	}
+	if _, ok := l.settled[id]; !ok {
+		return
+	}
+	settled := cloneSettled(l.settled)
+	delete(settled, id)
+	l.settled = settled
+	_ = l.saveStateLocked(ctx, st, l.days, l.pending, settled, logf)
 }
 
 // pruneSettled keeps tombstones for the full hub durable replay window (25 hours) and beyond: eviction by age only
 // until past that window, then an oldest-first high-water trim of older history bounds settings JSON growth without
-// ever dropping an ID the hub may still replay from its durable receipt.
-func pruneSettled(settled map[string]time.Time, at time.Time) {
+// ever dropping an ID the hub may still replay from its durable receipt. It reports whether any tombstone left.
+func pruneSettled(settled map[string]time.Time, at time.Time) bool {
+	removed := false
 	cutoff := at.Add(-pendingMaxAge)
 	for id, t := range settled {
 		if !t.IsZero() && t.Before(cutoff) {
 			delete(settled, id)
+			removed = true
 		}
 	}
 	if len(settled) <= settledHighWater {
-		return
+		return removed
 	}
 	replayCutoff := at.Add(-settledReplayWindow)
 	historical := make([]string, 0, len(settled))
@@ -269,7 +303,7 @@ func pruneSettled(settled map[string]time.Time, at time.Time) {
 		}
 	}
 	if len(historical) == 0 {
-		return
+		return removed
 	}
 	slices.SortFunc(historical, func(a, b string) int {
 		if c := settled[a].Compare(settled[b]); c != 0 {
@@ -280,7 +314,9 @@ func pruneSettled(settled map[string]time.Time, at time.Time) {
 	remove := min(len(settled)-settledHighWater, len(historical))
 	for _, id := range historical[:remove] {
 		delete(settled, id)
+		removed = true
 	}
+	return removed
 }
 
 // CardsOn is a copy of the counts of day (2006-01-02) and whether the ledger loaded cleanly.

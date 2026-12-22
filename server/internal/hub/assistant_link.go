@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/compat"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/routeowner"
@@ -210,7 +210,7 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			relay = h.withoutTerminalControls(relay)
 		}
 		if kind, ok := meetingReceiptRoutes[pattern]; ok {
-			relay = h.withBodyIDReceipt(kind, relay) // meeting_receipts.go
+			relay = clientop.OwnedReceipt(func(w http.ResponseWriter, r *http.Request) (string, bool) { return h.owner(w, r, by) }, withManager, func(next http.HandlerFunc) http.HandlerFunc { return h.withBodyIDReceipt(kind, next) }, func(w http.ResponseWriter, r *http.Request) { h.forwardHTTP(w, r, managerOfContext(r)) })
 		}
 		if todoReceipt {
 			relay = h.withTodoReceipt(todoKind, relay) // todo_receipts.go

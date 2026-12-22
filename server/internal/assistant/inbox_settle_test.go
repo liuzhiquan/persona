@@ -432,19 +432,6 @@ func TestInboxSettleSkips(t *testing.T) {
 	}
 }
 
-func TestSettleMessagesReadsWhatIsWhole(t *testing.T) {
-	got := settleMessages(`{"more":true,"messages":[{"id":"a","pos":"1","mine":true},{"id":"b","pos":"2","text":"示例`)
-	if len(got) != 1 || got[0].ID != "a" || !got[0].Mine {
-		t.Fatalf("%+v", got)
-	}
-	if got := settleMessages(`not json`); got != nil {
-		t.Fatalf("%+v", got)
-	}
-	if !positionAfter("1000", "999") || positionAfter("999", "1000") || positionAfter("x", "1") || positionAfter("1", "") {
-		t.Fatal("positionAfter")
-	}
-}
-
 // The model said "open" to what came after an item: the next look asks again only once something newer came.
 func TestInboxSettleAsksTheModelOncePerNews(t *testing.T) {
 	c := &settleLark{groupLark: groupLark{placed: map[string]bool{}}}

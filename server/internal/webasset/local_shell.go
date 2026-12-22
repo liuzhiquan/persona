@@ -4,10 +4,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-var LocalShellID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var LocalShellID = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // OpenLocalShell opens a verified local shell's index and filesystem under dir/shells.
 func OpenLocalShell(dir, id string) (fs.FS, func() error, bool) {

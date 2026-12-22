@@ -626,7 +626,7 @@ class PersonaShellOverlayTest {
         val app = ApplicationProvider.getApplicationContext<OverlayTestApplication>()
         val styleStore = AppStyleStore(app).apply { setLarkHomeMessages(true) }
         shell(styleStore = styleStore, larkMessagesRepository = listedMessagesRepository(),
-            sidebarLayout = SidebarLayout.Merged, withComputers = true) { scenario ->
+            sidebarLayout = SidebarLayout.Merged, withComputers = true, hubFeatures = setOf("modules", "module.health")) { scenario ->
             awaitText("The trip outline is ready.")
             sidebar()
             rule.onNodeWithTag("merged-sidebar-list").performScrollToNode(hasTestTag("sidebar-more-toggle"))
@@ -818,6 +818,7 @@ class PersonaShellOverlayTest {
         openNavigation: MutableState<((Router) -> ResolvedRoute?)?>? = null,
         files: SessionFiles? = null, assistantReply: String? = null,
         onConversationReady: ((() -> Unit) -> Unit)? = null,
+        hubFeatures: Set<String> = emptySet(),
         content: (@Composable (ShellSession) -> Unit)? = null,
         check: (ActivityScenario<ComponentActivity>) -> Unit) {
         AssistantManagerChoice.choose("hub", null, "assistant")
@@ -934,7 +935,7 @@ class PersonaShellOverlayTest {
                 override suspend fun dashboard() = error("No metrics in this fixture")
                 override suspend fun history(machineId: String, range: MetricRange) = error("No metrics in this fixture")
             } else null,
-            tasks = tasks, coreTasksApi = if (withCoreTasks) tripCoreTasksApi(todo) else null)
+            features = MutableStateFlow(hubFeatures), tasks = tasks, coreTasksApi = if (withCoreTasks) tripCoreTasksApi(todo) else null)
         val host = object : ShellHost {
             override val automation = automation
             override val posture = mutableStateOf<String?>(null)
@@ -971,7 +972,7 @@ class PersonaShellOverlayTest {
                                 })
                         }
                         CompositionLocalProvider(LocalWindowInfo provides window, LocalAssistantHost provides assistantHost,
-                            LocalAppStyleStore provides appearance, LocalManagerRoster provides roster) {
+                            LocalAppStyleStore provides appearance, LocalManagerRoster provides roster, LocalHubFeatures provides hubFeatures) {
                             Box(Modifier.then(if (width == null) Modifier.fillMaxSize() else
                                 Modifier.width(width.value.dp).fillMaxHeight())) {
                                 if (content != null) content(session)

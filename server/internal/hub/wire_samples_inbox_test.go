@@ -95,6 +95,6 @@ func wireInboxEveryBlock(t *testing.T, add wireAdder, httpJSON func(any) json.Ra
 			"/items/0/moment/post_id": "post_example", "/items/0/agent/state": "drafted", "/items/0/status": "action",
 			"/items/0/handling/state": "done", "/items/0/suggestion/kind": "reply", "/items/0/chain/0/kind": "received",
 			"/items/0/related/0/id": "mail:account_example:thread_other:9", "/items/0/follow/who": "Example sender"},
-		"server/internal/assistant/inbox.go: InboxItem.listed", "server/internal/assistant/inbox_listed_keys_test.go: TestListedKeys",
+		"server/internal/assistant/inbox.go: InboxItem.listed", "server/internal/assistant/inboxread/integration/inbox_listed_keys_test.go: TestListedKeys",
 		"apple/Shared/InboxModels.swift: InboxItem")
 }

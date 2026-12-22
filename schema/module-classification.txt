@@ -207,8 +207,8 @@ go server/internal/assistant/clientapps core
 go server/internal/assistant/clubagentread core
 go server/internal/assistant/cardburst core
 go server/internal/assistant/cardburst/integration core
-go server/internal/assistant/cardledger core
 go server/internal/assistant/cardpolicy core
+go server/internal/assistant/cardpolicy/cardledger core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/cardreport core
 go server/internal/assistant/channelimages core

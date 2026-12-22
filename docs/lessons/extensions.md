@@ -327,6 +327,13 @@ already rang. Do not infer ownership of an old call without a receipt from a mat
   that can hold the scope (an extension's token and a scoped device credential both hold `agents.control`) goes through the
   same rule; key it on "not the owner", not on one role.
 
+## Credential action names
+
+- `connectorwire.SensitiveWriteName` reads camelCase words (`createApiToken` is create, api, token): hand it the name as
+  it came, never a lowercased or otherwise normalized copy. Test every exit with the same table,
+  `server/internal/connectorwire/testdata/credential_names.json` (snake_case, camelCase, MCP-namespaced names), in the
+  form that exit is given the name.
+
 ## Machine sections that apply to a subset of computers
 
 An extension can declare its place once and return `unsupported` for computers outside its configuration. The Web

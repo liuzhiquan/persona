@@ -297,11 +297,11 @@ func (d *Devices) renderTellDetail(ctx context.Context, view *wire.View, id, lan
 			items = append(items, wire.Component{Type: "text", Key: "tell-text", Text: previewText(tell.Text, 500)})
 		}
 		items = append(items,
-			wire.Component{Type: "row", Key: "tell-detail-state", Title: tr(lang, "tell.row.title"), Value: tr(lang, "tell.state."+string(tell.State))},
+			wire.Component{Type: "row", Key: "tell-detail-state", Title: tr(lang, "tell.state"), Value: tr(lang, "tell.state."+string(tell.State))},
 			wire.Component{Type: "row", Key: "tell-detail-received", Title: tr(lang, "tell.received_at"), Value: formatTime(tell.ReceivedAt, location)},
 			wire.Component{Type: "row", Key: "tell-detail-delivered", Title: tr(lang, "tell.delivered_at"), Value: timeOrPending(tell.DeliveredAt, lang, "tell.not_delivered", location)},
 			wire.Component{Type: "row", Key: "tell-detail-executed", Title: tr(lang, "tell.executed_at"), Value: timeOrPending(tell.ExecutedAt, lang, "tell.not_executed", location)},
-			wire.Component{Type: "row", Key: "tell-detail-source", Title: tr(lang, "tell.row.title"), Value: tr(lang, "tell.source."+string(tell.Source))},
+			wire.Component{Type: "row", Key: "tell-detail-source", Title: tr(lang, "tell.source"), Value: tr(lang, "tell.source."+string(tell.Source))},
 		)
 		if tell.LastFailure != "" {
 			items = append(items, wire.Component{
@@ -329,16 +329,16 @@ func timeOrPending(value time.Time, lang, pendingKey string, location *time.Loca
 
 func (d *Devices) renderWorkouts(ctx context.Context, view *wire.View, state pageState, lang string, location *time.Location) {
 	page, err := d.workouts.List(ctx, WorkoutReceiptQuery{Limit: UIPageSize, Cursor: state.Cursor})
-	total := 0
-	if err == nil {
-		total = page.Total
-	}
-	overview := []wire.Component{{
-		Type: "text", Key: "workout-overview", Style: "secondary",
-		Text: tr(lang, "workout.overview", "total", total),
-	}}
+	overview := []wire.Component{}
 	if err != nil {
+		// A read failure is unknown, not zero receipts. Do not render the
+		// numeric overview with the zero value of an empty page.
 		overview = append(overview, unavailableText("workout-count-error", lang))
+	} else {
+		overview = append(overview, wire.Component{
+			Type: "text", Key: "workout-overview", Style: "secondary",
+			Text: tr(lang, "workout.overview", "total", page.Total),
+		})
 	}
 	view.Sections = append(view.Sections, wire.Section{Key: "workout-overview", Title: tr(lang, "workout.title"), Items: overview})
 

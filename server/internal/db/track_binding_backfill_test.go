@@ -9,6 +9,7 @@ func TestBackfillUnboundTracksForKind(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	for _, tr := range []Track{
 		{Slug: "qa-legacy", Kind: "space", Template: "space"},
+		{Slug: "qa-pre-kinds", Kind: "", Template: "space"},
 		{Slug: "qa-bound", Kind: "space", Template: "space", BoundExtension: "space-conversations", BoundInstallation: "old@1"},
 		{Slug: "qa-partial", Kind: "space", Template: "space", BoundExtension: "space-conversations"},
 		{Slug: "qa-builtin", Kind: "space", Template: "space"},
@@ -25,8 +26,8 @@ func TestBackfillUnboundTracksForKind(t *testing.T) {
 
 	const installation = "space-conversations@1700000000000000"
 	n, err := d.BackfillUnboundTracksForKind(ctx, "space", "space-conversations", installation)
-	if err != nil || n != 1 {
-		t.Fatalf("backfill = %d, %v; want exactly one row", n, err)
+	if err != nil || n != 2 {
+		t.Fatalf("backfill = %d, %v; want exactly the space and pre-kinds rows", n, err)
 	}
 	rows, err := d.Tracks(ctx)
 	if err != nil {
@@ -38,6 +39,7 @@ func TestBackfillUnboundTracksForKind(t *testing.T) {
 	}
 	want := map[string][2]string{
 		"qa-legacy":     {"space-conversations", installation},
+		"qa-pre-kinds":  {"space-conversations", installation},
 		"qa-bound":      {"space-conversations", "old@1"},
 		"qa-partial":    {"space-conversations", ""},
 		"qa-builtin":    {"", ""},

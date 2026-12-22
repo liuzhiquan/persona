@@ -30,7 +30,7 @@ import { Button, Collapse, copyText, cx, Dialog, IconButton, Loading, Menu, Stat
 import { InfoTip } from "../../ui/InfoTip";
 import { useLeftDraft } from "../../lib/drafts";
 import { draftLine } from "../../lib/row-line";
-import { SecondLine } from "../shell/navigation/SidebarRows";
+import { SecondLine } from "../../ui/SecondLine";
 import { Icon } from "../../ui/icons";
 import { arrange, conversationTitle, filterConversations, hasTopicsNeedsAction, inUseTags, mergeConversations, normalizeTags, splitTitle, withTag, withTopicsNeedsAction, TAG_MAX_LENGTH, TAGS_MAX, type Conversation } from "./conversations";
 import { Empty, inputClass, SectionTitle } from "./parts";

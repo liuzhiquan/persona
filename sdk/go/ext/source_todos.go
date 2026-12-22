@@ -29,12 +29,12 @@ const (
 )
 
 // CreateSourceTodo requires todos.write. Deleting the original to-do does not release its source key.
-// The personal-todos module owns the command; an N-1 hub without that route gets one identical Core attempt.
+// The personal-todos module owns the command; an N-1 hub without the route, or with it closed to extension
+// callers, gets one identical Core attempt.
 func (c *HubHTTPClient) CreateSourceTodo(ctx context.Context, in SourceTodoRequest) (SourceTodoResult, error) {
 	var out SourceTodoResult
 	err := c.doJSON(ctx, http.MethodPost, sourceTodoModulePath, nil, in, &out)
-	var httpErr *HubHTTPError
-	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound && IsPreHandlerRouteAbsent(err) {
+	if IsExtensionRouteAbsent(err) {
 		out = SourceTodoResult{}
 		err = c.doJSON(ctx, http.MethodPost, sourceTodoLegacyPath, nil, in, &out)
 	}

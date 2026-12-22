@@ -44,7 +44,7 @@ import { CARD_OUT, EASE, EXIT_MS, IconButton, Kbd, toast, useExit } from "../../
 import { StatusMark } from "../../../ui/StatusMark";
 import { useLeftDraft } from "../../../lib/drafts";
 import { draftLine } from "../../../lib/row-line";
-import { SecondLine } from "../navigation/SidebarRows";
+import { SecondLine } from "../../../ui/SecondLine";
 import { Icon } from "../../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../../ui/overlay";
 import { useCloseOnBack } from "../../../lib/back-close";

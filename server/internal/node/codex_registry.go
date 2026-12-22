@@ -1293,7 +1293,7 @@ func (p *codexListPass) guestDirs() *guestDirMemo {
 		return nil
 	}
 	if p.guests == nil {
-		p.guests = &guestDirMemo{pass: p, seen: map[guestDirKey]bool{}, roots: map[string][][]string{}}
+		p.guests = &guestDirMemo{pass: p, seen: map[guestDirKey]bool{}}
 	}
 	return p.guests
 }

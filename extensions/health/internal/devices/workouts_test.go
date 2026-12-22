@@ -208,6 +208,23 @@ func TestTrainingDayAcrossTimezonesAndDST(t *testing.T) {
 	}
 }
 
+func TestEmptyUserTimezoneKeepsDefaultUTCProvenance(t *testing.T) {
+	tasks := newFakeWorkoutTasks()
+	env := newTestEnv(t, func(options *Options) {
+		options.Tasks = tasks
+		options.UserTimezone = ""
+	})
+	report := testWorkoutReport("workout-default-zone")
+	report.Timezone = ""
+	result, err := env.devices.workouts.Submit(context.Background(), report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Receipt.TrainingDay.Basis != DayFromDefaultUTC || result.Receipt.TrainingDay.Timezone != "UTC" {
+		t.Fatalf("training day=%+v", result.Receipt.TrainingDay)
+	}
+}
+
 func TestTrainingDayDifferentialAgainstZoneProjection(t *testing.T) {
 	zones := []string{"America/Los_Angeles", "America/New_York", "Asia/Tokyo", "Europe/Berlin", "+05:30"}
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

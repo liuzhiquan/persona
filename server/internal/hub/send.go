@@ -257,36 +257,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	writeRaw(w, f.status, f.body)
 }
 
-var reservedSendFields = []string{
-	"creation_id",
-	"incarnation",
-	"caller",
-	"submission",
-	"share_authority",
-	"skill_owner",
-	"owner_subject",
-	"owner_approval_handled",
-	"launcher_note",
-	"todo_creation_id",
-	"share_mode",
-	"share_delegation",
-	"relay_from", // who wrote a relayed message, which only a manager names (node/claudepeer.go peerVoice, #25790)
-	"relay_from_machine", "relay_from_runtime", "clear_content_taint", "content_taint",
-	"relay_from_session", // the conversation a held message's card tells when the owner declines it (#25941)
-}
-
-// stripReservedSendFields removes internal hub/manager/share metadata fields case-insensitively so
-// neither HTTP callers nor direct internal callers can spoof them into downstream Go struct unmarshals.
-func stripReservedSendFields(p map[string]any) {
-	for k := range p {
-		for _, reserved := range reservedSendFields {
-			if strings.EqualFold(k, reserved) {
-				delete(p, k)
-				break
-			}
-		}
-	}
-}
+func stripReservedSendFields(p map[string]any) { clientop.StripReservedSendFields(p) }
 
 func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine, p map[string]any) {
 	sid := r.PathValue("sid")
@@ -539,9 +510,12 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	// A switch to the other engine, or a waiting Codex's first message (to-do or none), makes a session under an id its node picks: an
 	// owner's start (#33523), under way until refused with nothing typed or its answer names the thread, else for ownerStartingFor.
 	if apply, _ := p["apply_switch"].(bool); apply || row.AwaitingFirstMessage {
-		end, asked := h.carrying(map[bool]http.ResponseWriter{true: w}[apply], r, m, true, !apply) // a first message: never refused (no visitor's tree has a waiting row)
+		end, asked, visitor := h.carrying(map[bool]http.ResponseWriter{true: w}[apply], r, m, true, !apply)
 		if apply && !asked {
 			return
+		}
+		if !apply && !assistantConv && visitor {
+			p["visitor"] = true
 		}
 		sent := false // none to its node (a retry its receipt answers, or one none could be claimed for): this one made none
 		defer func() { _ = sent || end(false, "", nil) }()
@@ -554,6 +528,10 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 				end(true, wireids.SessionID(made.SessionID), nil)
 			}
 			return status, body, outcome
+		}
+	} else if !assistantConv {
+		if _, visitor := h.forks(nil, r, m, "", false); visitor {
+			p["visitor"] = true
 		}
 	}
 	if id == "" {

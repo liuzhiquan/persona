@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -146,6 +147,50 @@ func TestWorkoutToolSubmitsAndReadsReceipt(t *testing.T) {
 	}
 	if !strings.Contains(result.Text, `"found":true`) || !strings.Contains(result.Text, report.ID) {
 		t.Fatalf("receipt result: %s", result.Text)
+	}
+}
+
+func TestDescribeApprovalSummariesAreLocalizedAndUTF8Safe(t *testing.T) {
+	env := newTestEnv(t, nil)
+	tools := NewTools(env.devices)
+	ctx := context.Background()
+	longText := strings.Repeat("健康", 200)
+	tellArgs, _ := json.Marshal(TellReceiveArgs{ClientID: "client-1", Text: longText})
+	workoutArgs, _ := json.Marshal(WorkoutReportArgs{WorkoutReport: testWorkoutReport("workout-describe-1")})
+	fragments := map[string]string{
+		"en":      "approved conversation pipeline",
+		"ja":      "承認済みの会話パイプライン",
+		"zh-Hans": "已批准的对话流程",
+	}
+	workoutFragments := map[string]string{
+		"en":      "after approval",
+		"ja":      "承認後",
+		"zh-Hans": "批准后",
+	}
+	for _, lang := range []string{"en", "ja", "zh-Hans"} {
+		caller := testCaller(t).WithLocale(lang)
+		tellDescription, err := tools.Describe(ctx, caller, callEnvelope(t, ToolTellReceive, tellArgs, ""))
+		if err != nil {
+			t.Fatalf("%s tell describe: %v", lang, err)
+		}
+		if !utf8.ValidString(tellDescription.Summary) || !strings.Contains(tellDescription.Summary, "…") {
+			t.Fatalf("%s tell summary is not safely truncated: %q", lang, tellDescription.Summary)
+		}
+		if !strings.Contains(tellDescription.Summary, fragments[lang]) {
+			t.Fatalf("%s tell summary was not localized: %q", lang, tellDescription.Summary)
+		}
+		wantTell := tr(lang, "approval.tell_receive", "text", previewText(longText, 240))
+		if tellDescription.Summary != wantTell {
+			t.Fatalf("%s tell summary=%q, want %q", lang, tellDescription.Summary, wantTell)
+		}
+
+		workoutDescription, err := tools.Describe(ctx, caller, callEnvelope(t, ToolWorkoutReport, workoutArgs, ""))
+		if err != nil {
+			t.Fatalf("%s workout describe: %v", lang, err)
+		}
+		if !strings.Contains(workoutDescription.Summary, workoutFragments[lang]) {
+			t.Fatalf("%s workout summary was not localized: %q", lang, workoutDescription.Summary)
+		}
 	}
 }
 

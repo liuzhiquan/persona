@@ -23,6 +23,15 @@ func IsTextEditTool(toolName string) bool {
 	return false
 }
 
+// IsMemoryWriteTool reports whether toolName can write to Claude Code's shared auto-memory files.
+func IsMemoryWriteTool(toolName string) bool {
+	switch toolName {
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		return true
+	}
+	return false
+}
+
 // IsRecursiveSearchTool reports whether a tool enumerates or searches directories recursively,
 // which must fail closed on a directory candidate even without an explicit path.
 func IsRecursiveSearchTool(toolName string) bool {

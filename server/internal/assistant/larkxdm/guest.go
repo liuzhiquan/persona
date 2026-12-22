@@ -234,13 +234,16 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		// question would mislabel it as zh-Hans. This owner-visible placeholder follows the owner/bot locale.
 		emptyBody = i18n.T(h.Lang(ctx), "assistant-feishu.larkx_dm_empty_question_body")
 	}
+	renderFullPrompt := func(continuing bool) string {
+		return prompts.RenderLarkxDMFullTurn(prompts.LarkxDMFullTurn{Owner: h.Owner(ctx),
+			Language: answerlang.Of(h.Locale(ctx)), Max: turn.MaxAnswer, RequestID: requestID,
+			Question: turn.Question, Empty: empty, EmptyBody: emptyBody, OwnerNote: ownerNote,
+			Continuing: continuing, CustomPrompt: rec.GuestPrompt})
+	}
 	var prompt string
 	var err error
 	if fullSession {
-		prompt = prompts.RenderLarkxDMFullTurn(prompts.LarkxDMFullTurn{Owner: h.Owner(ctx),
-			Language: answerlang.Of(h.Locale(ctx)), Max: turn.MaxAnswer, RequestID: requestID,
-			Question: turn.Question, Empty: empty, EmptyBody: emptyBody, OwnerNote: ownerNote,
-			Continuing: !isNew, CustomPrompt: rec.GuestPrompt})
+		prompt = renderFullPrompt(!isNew)
 	} else {
 		ref, refErr := s.loadReference(ctx, turn)
 		if refErr != nil {
@@ -256,6 +259,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 			Workspace: turn.WorkspaceRevision != "", WorkspaceTools: turn.WorkspaceTools})
 	}
 	actualSession := session
+	rotated := false
 	if isNew {
 		var tools []string
 		var purpose string
@@ -270,6 +274,24 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		actualSession, err = h.StartGuest(ctx, machine, session, k, prompt, tools, purpose, fullSession)
 	} else {
 		err = h.SendOnce(ctx, machine, session, prompt, "larkxdm:"+requestID)
+		var mismatch *rpc.Error
+		if fullSession && errors.As(err, &mismatch) && mismatch.Code == "visitor_session_mismatch" {
+			// Pre-upgrade visitor full session lacks the persisted visitor mark on the node; rotate once to a
+			// fresh visitor session instead of staying stuck on visitor_session_mismatch.
+			h.Logf("larkx dm: visitor session %s predates visitor isolation; rotating to a fresh session", session)
+			freshID := s.nextSessionID()
+			b.mu.Lock()
+			if current := b.records[k]; current == rec && current.RequestID == requestID {
+				current.SessionID = freshID
+				current.MachineID = machine
+				current.Started = false
+				_ = b.save(ctx, h)
+			}
+			b.mu.Unlock()
+			session = freshID
+			rotated = true
+			actualSession, err = h.StartGuest(ctx, machine, freshID, k, renderFullPrompt(false), nil, models.PurposeLarkxGuest, true)
+		}
 	}
 	if err != nil {
 		b.mu.Lock()
@@ -279,12 +301,17 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 			// (for example, SendOnce timed out during a pre-input auto-compact and later delivered the turn).
 			// Keeping MachineID lets HasFullSession and ReplyCallBySession stay valid and lets the next Start
 			// check SessionReusable before deciding whether to reuse or rebind.
-			if isNew {
+			if isNew || rotated {
 				current.MachineID = ""
 			}
 			_ = b.save(ctx, h)
 		}
 		b.mu.Unlock()
+		var re *rpc.Error
+		if errors.As(err, &re) && re.Code == proto.CodeNodeOutdated {
+			h.Audit(ctx, "failed", proto.CodeNodeOutdated, turn, session)
+			h.Logf("larkx dm: visitor turn %s refused (%s): %v", requestID, re.Code, err)
+		}
 		return err
 	}
 	if actualSession != "" {

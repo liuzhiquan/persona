@@ -1332,6 +1332,50 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect((byId("task-notes-input") as HTMLTextAreaElement).value).toBe("Draft in progress");
   });
 
+  it("links the one task it waits for from the tabbed overview, under the card that names it", async () => {
+    const manager = "team-mgr", base = makeRichDetail({ images: [], ask: null, start_error: "", notes: "" });
+    const detail = { ...base, gates: [], task: { ...base.task, phase: "waiting", agents: [], wait: { kind: "dependency", blocked_by: [{ id: "todo_before", title: "Prepare the data" }] } } };
+    chooseManager(manager);
+    applyCompleteSessions([{ machine_id: "mac-studio", session_id: "sess_other", title: "Another", cwd: "/", status: "idle", state: "idle", updated_at: "2026-12-01T10:30:00Z" }], [], {
+      features: [], assistant: { machine_id: "example", manager, conversations: [], task_detail_tabs: true },
+    });
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(/\/(timeline|rounds)/.test(String(input)) ? { events: [], rounds: [] } : detail)));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    await flush();
+    expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="task-glance-status"]')?.textContent).toContain("Prepare the data");
+    const link = host.querySelector<HTMLElement>(".task-hint a, .task-hint button");
+    expect(link?.textContent).toContain("Prepare the data");
+    act(() => patchAssistant({ task_detail_tabs: false }));
+  });
+
+  it.each([[false, true], [false, false], [true, true], [true, false]])("names the task whose result it waits for among what blocks it (tabs %s), linked only when it can be read (%s)", async (tabs, readable) => {
+    const manager = "team-mgr", base = makeRichDetail({ images: [], ask: null, start_error: "", notes: "" });
+    const detail = { ...base, gates: [], task: { ...base.task, phase: "waiting", agents: [], wait: { kind: "dependency", reason: "Held for a result" },
+      supervision: { supervisor: "conv1", state: "parked", parked: { reason: "Held", waiting_on: "todo_handoff", handoff: { todo_id: "todo_other", title: "Prepare the data", check: "every month is there" } } } } };
+    chooseManager(manager);
+    applyCompleteSessions([{ machine_id: "mac-studio", session_id: "sess_other", title: "Another", cwd: "/", status: "idle", state: "idle", updated_at: "2026-12-01T10:30:00Z" }], [], {
+      features: ["tasks_contracts_v1"], assistant: { machine_id: "example", manager, conversations: [], task_detail_tabs: tabs },
+    });
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const url = String(input).split("?")[0];
+      if (/\/(timeline|rounds)$/.test(url)) return json({ events: [], rounds: [] });
+      if (url.endsWith("/todo_other")) return readable ? json({ ...base, task: { ...base.task, id: "todo_other", title: "Prepare the data" } }) : json({ error: "gone", code: "task_not_found" }, 404);
+      return json(detail);
+    }));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    await flush();
+    await flush();
+    expect(!!host.querySelector('[role="tablist"]')).toBe(tabs);
+    const wait = () => host.querySelector('[data-testid="task-handoff-wait"]');
+    expect(wait()?.textContent).toContain("Prepare the data");
+    expect(wait()?.textContent).toContain(t("tasks-core.gate_handoff_waits", { check: "every month is there" }));
+    expect(wait()?.querySelector("a")?.getAttribute("href") ?? "none").toContain(readable ? "todo_other" : "none");
+    // it is no record of the task's own: nothing here removes it
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === t("tasks-core.gate_remove"))).toBe(false);
+    act(() => patchAssistant({ task_detail_tabs: false }));
+  });
+
   it.each(["pending_review", "done", "cancelled"])("keeps the review and lifecycle actions for %s", async (phase) => {
     const pending = phase === "pending_review";
     const at = "2026-12-01T10:30:00Z";

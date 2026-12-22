@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -71,48 +70,25 @@ func deleteMailScopedStorageKeys(ctx context.Context, tx pgx.Tx, keys []string) 
 	return nil
 }
 
-// mailUninstallScopes reconstructs the scopes whose retention rows this uninstall removes. Active spaces use their
-// own installed_at; retained spaces and settings retain the original installation time. Rows from older managers
-// without that timestamp cannot identify a scoped installation and are left alone.
-func mailUninstallScopes(ctx context.Context, tx pgx.Tx, row extension.Record) ([]string, error) {
-	scopes := []string{ExtensionInstallationScope(row.StorageKey(), row.InstalledAt)}
-	rows, err := tx.Query(ctx, `SELECT installed_at, retained_installed_at FROM extension_storage_spaces
-		WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID)
+// mailUninstallStorageKeys returns the stable keys whose Mail generations an explicit keep_data=0 uninstall
+// erases. StorageKey alone covers generations whose retained-settings row was already consumed by a compatible
+// reinstall; the metadata lookup also covers a retained slot recorded under a different storage identity.
+func mailUninstallStorageKeys(ctx context.Context, tx pgx.Tx, row extension.Record) ([]string, error) {
+	keys := []string{row.StorageKey()}
+	rows, err := tx.Query(ctx, `SELECT storage_id FROM extension_retained_settings WHERE extension_key=$1
+		UNION SELECT plugin FROM extension_storage_spaces WHERE plugin IS NOT NULL AND extension_key=$1`, row.ID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	for rows.Next() {
-		var installed, retained *time.Time
-		if err := rows.Scan(&installed, &retained); err != nil {
-			rows.Close()
+		var key string
+		if err := rows.Scan(&key); err != nil {
 			return nil, err
 		}
-		switch {
-		case installed != nil:
-			scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), *installed))
-		case retained != nil:
-			scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), *retained))
-		}
+		keys = append(keys, key)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	settings, err := tx.Query(ctx, `SELECT installed_at FROM extension_retained_settings
-		WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID)
-	if err != nil {
-		return nil, err
-	}
-	for settings.Next() {
-		var installed time.Time
-		if err := settings.Scan(&installed); err != nil {
-			settings.Close()
-			return nil, err
-		}
-		scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), installed))
-	}
-	settings.Close()
-	return scopes, settings.Err()
+	return keys, rows.Err()
 }
 
 // MailAccountsScoped returns one installation's accounts, never another scope's or the legacy global rows.

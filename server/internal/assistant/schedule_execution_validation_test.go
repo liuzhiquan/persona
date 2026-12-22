@@ -33,7 +33,7 @@ func TestTaskExecutionManagedEligibilityBeforeSend(t *testing.T) {
 			putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed", Agent: agent, BaseURL: "https://provider.example"}, Share: models.ShareAll, ScopeMachines: []string{"remote"}})
 			main := ModelBinding{Provider: "launcher.managed", Model: "selected-model", Effort: "high"}
 			setModel(t, s, "assistant", main)
-			if b, err := s.schedule().TaskModelBaseline(context.Background(), "remote"); err != nil || b != main {
+			if b, err := s.schedule().TaskModelBaseline(context.Background(), "", "remote"); err != nil || b != main {
 				t.Fatalf("fixture did not retain the managed baseline: %+v %v", b, err)
 			}
 			setTasks(s, schedule.Task{ID: "job", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})

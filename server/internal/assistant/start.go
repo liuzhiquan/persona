@@ -1924,6 +1924,9 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	defer delete(params, "runtime")
 	delete(params, "origin") // only the manager's origin book may attest an existing conversation
 	delete(params, "origin_known")
+	if err := larkxdm.EndorseSendParams(params, s.visitorOfNonGuest(ctx, p.MachineID, p.SessionID)); err != nil {
+		return nil, false, err
+	}
 	origin, originKnown := s.managerOriginDecision(ctx, p.MachineID, p.SessionID, "", false)
 	if originKnown {
 		params["origin_known"] = true // an empty origin is an explicit ordinary decision, including on assistant.model
@@ -2190,6 +2193,9 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 		}
 		// Following a default that would leave the managed profile the session runs in keeps its connection instead.
 		followsSetting = followsSetting && !(known && s.models().DefaultLeavesProfile(ctx, machine, def, c.Launcher))
+		if followsSetting && known && s.isConfirmedVisitor(ctx, machine, sid) && s.models().DefaultChangesLauncher(ctx, def, c.Launcher) {
+			followsSetting = false
+		}
 		if known && !followsSetting {
 			l = c.Launcher // no launcher picked: the one this conversation runs
 			if l != "" {

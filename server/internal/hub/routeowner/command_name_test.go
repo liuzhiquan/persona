@@ -1,4 +1,4 @@
-package hub
+package routeowner
 
 import (
 	"go/ast"
@@ -15,7 +15,7 @@ import (
 // Commands in user-readable hub text must name the canonical server executable.
 func TestUserTextNamesPersonad(t *testing.T) {
 	commands := regexp.MustCompile(`\b([a-z]+d) hub (?:admin|setup|pair|run|slot|switch|update)\b`)
-	files, err := filepath.Glob("*.go")
+	files, err := filepath.Glob(filepath.Join("..", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

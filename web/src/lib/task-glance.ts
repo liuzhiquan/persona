@@ -5,7 +5,7 @@
 import { formatDate, t } from "../i18n";
 import { agentName, sessionAgent } from "./agent-kind";
 import type { PlanTask } from "./feed";
-import { ago } from "./format";
+import { ago, baseName } from "./format";
 import { modelDisplayName } from "./model-display";
 import { reviewState, type Supervision } from "./supervision";
 import { checklist } from "./supervision-more";
@@ -210,7 +210,7 @@ export function glanceStatus(state: GlanceState, progress: GlanceProgress, now: 
 /** The states with nothing left to do: no deadline to press, nobody to come. */
 const CLOSED: ReadonlySet<GlanceState["kind"]> = new Set(["done", "cancelled", "superseded"]);
 
-const folderOf = (cwd?: string) => cwd?.split("/").filter(Boolean).at(-1);
+const folderOf = (cwd?: string) => baseName(cwd) || undefined;
 
 /** Who works on it: the Agent in the lead (else the last one that did), and how many others work beside it. Before
  *  anyone does, who the plan names. Absent when nobody is named. */
@@ -291,7 +291,7 @@ export function todoGlanceState(todo: Todo, facts: TodoGlanceFacts): GlanceState
   if (view?.reason === "starting") return { kind: "starting", since: view.since };
   if (status === "interrupted") return { kind: "interrupted" };
   if (status === "usage_limit" || view?.reason === "usage_limit") return { kind: "usage_limit", resets: view?.line?.args?.resets_at };
-  if (reviewState(todo) === "pending_review" || view?.reason === "persona_working") return { kind: "reviewing" };
+  if (reviewState(todo) === "pending_review") return { kind: "reviewing" };
   const agents = (todo.agents ?? []).filter((a) => !a.dismissed_at);
   const begun = agents.some((a) => !a.start_error);
   const wait = taskWait(todo, now);
@@ -305,7 +305,8 @@ export function todoGlanceState(todo: Todo, facts: TodoGlanceFacts): GlanceState
   if (facts.starting) return { kind: "starting" };
   if (status === "queued") return { kind: "queued" };
   if (view?.reason === "background") return { kind: "background" };
-  if (status === "working") return { kind: "working" };
+  // Persona's own work on it, a recovery say, is work too: only a report under review is a review
+  if (status === "working" || view?.reason === "persona_working") return { kind: "working" };
   if (todo.wait) return { kind: "waiting", begun, what: waitSummary(todo.wait, now), since };
   if (wait) return { kind: "waiting", begun, what: wait.target ? waitSummary({ kind: "parked", waiting_on: wait.target }, now) : wait.reason?.trim() || t("task-wait.kind_legacy"), since };
   if (status === "waiting") return { kind: "background" };

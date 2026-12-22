@@ -179,3 +179,15 @@ func allActionIDs(view *wire.View) []string {
 	}
 	return ids
 }
+
+func resultPageState(t *testing.T, result *wire.ActionResult) pageState {
+	t.Helper()
+	if result == nil || result.View == nil {
+		t.Fatal("action returned no view")
+	}
+	state, err := parsePageState(result.View.State)
+	if err != nil {
+		t.Fatalf("parse result state: %v", err)
+	}
+	return state
+}

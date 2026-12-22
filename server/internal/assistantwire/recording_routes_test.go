@@ -48,8 +48,6 @@ func TestRecordingRouteTablesCoverTheCutover(t *testing.T) {
 	}
 	for _, want := range []string{
 		"PUT /api/v1/recordings/{id}",
-		"DELETE /api/v1/recordings/{id}",
-		"GET /api/v1/recordings",
 		"POST /api/v1/recordings/{id}/minutes",
 		"POST /api/v1/recordings/{id}/photos",
 		"DELETE /api/v1/recordings/{id}/photos/{n}",
@@ -58,7 +56,6 @@ func TestRecordingRouteTablesCoverTheCutover(t *testing.T) {
 		"PUT /api/v1/recordings/{id}/attendance",
 		"POST /api/v1/recordings/{id}/speakers",
 		"PUT /api/v1/recordings/{id}/speakers/turns",
-		"PUT /api/v1/recordings/day-audio-upload",
 		"POST /api/v1/recordings/{id}/audio/complete",
 		"PUT /api/v1/recordings/{id}/audio",
 		RecordingAudioSocketRoute,
@@ -78,10 +75,7 @@ func TestRecordingRouteTablesCoverTheCutover(t *testing.T) {
 func TestLiteralRecordingRoutesAndExactDelegation(t *testing.T) {
 	got := slices.Clone(literalRecordingRoutes)
 	slices.Sort(got)
-	want := []string{
-		"GET /api/v1/recordings",
-		"PUT /api/v1/recordings/day-audio-upload",
-	}
+	want := []string{}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("literal recording routes = %v, want %v", got, want)
@@ -95,20 +89,48 @@ func TestLiteralRecordingRoutesAndExactDelegation(t *testing.T) {
 		path   string
 		want   bool
 	}{
-		{"wildcard cannot take a literal", []string{"PUT /{id}"}, http.MethodPut, dayAudio, false},
+		{"wildcard cannot take the resident literal", []string{"PUT /{id}"}, http.MethodPut, dayAudio, false},
 		{"encoded wildcard cannot bypass literal priority", []string{"PUT /{id}"}, http.MethodPut, "/api/v1/recordings/%64ay-audio-upload", false},
-		{"encoded exact literal declaration", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, "/api/v1/recordings/%64ay-audio-upload", true},
-		{"encoded request stays one segment", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, "/api/v1/recordings/day%2Daudio%2Dupload", true},
-		{"exact literal declaration", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, dayAudio, true},
-		{"legacy whole prefix", nil, http.MethodPut, dayAudio, true},
+		{"exact declaration remains resident", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, "/api/v1/recordings/%64ay-audio-upload", false},
 		{"ordinary id stays delegable", []string{"PUT /{id}"}, http.MethodPut, "/api/v1/recordings/rec-1", true},
-		{"collection root declaration", []string{"GET /"}, http.MethodGet, "/api/v1/recordings", true},
+		{"collection root stays resident", []string{"GET /"}, http.MethodGet, "/api/v1/recordings", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := RecordingRouteDelegable("recordings", tc.routes, tc.method, tc.path); got != tc.want {
 				t.Fatalf("RecordingRouteDelegable(%v, %s %s) = %v, want %v", tc.routes, tc.method, tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResidentRecordingRoutesNeverDelegate(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodDelete, "/api/v1/recordings/r1"},
+		{http.MethodDelete, "/api/v1/recordings/%721"},
+		{http.MethodGet, "/api/v1/recordings"},
+		{http.MethodGet, "/api/v1/recordings/"},
+		{http.MethodPut, "/api/v1/recordings/day-audio-upload"},
+		{http.MethodPut, "/api/v1/recordings/%64ay-audio-upload"},
+		{http.MethodPut, "/api/v1/recordings/day%2Daudio%2Dupload"},
+	} {
+		if !CoreReservedRecordingRoute(tc.method, tc.path) {
+			t.Errorf("%s %s is not reserved", tc.method, tc.path)
+		}
+		if MigratableRecordingRoute(tc.method, tc.path) {
+			t.Errorf("%s %s also matches the migratable table", tc.method, tc.path)
+		}
+		if RecordingRouteDelegable("recordings", nil, tc.method, tc.path) {
+			t.Errorf("legacy whole-prefix contribution captures resident %s %s", tc.method, tc.path)
+		}
+		if RecordingRouteDelegable("recordings", []string{"DELETE /{id}", "GET /", "PUT /day-audio-upload"}, tc.method, tc.path) {
+			t.Errorf("explicit contribution captures resident %s %s", tc.method, tc.path)
+		}
+	}
+	if CoreReservedRecordingRoute(http.MethodPut, "/api/v1/recordings/r1") {
+		t.Fatal("ordinary uploads must remain delegable")
 	}
 }
 

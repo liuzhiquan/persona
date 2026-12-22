@@ -306,11 +306,11 @@ func NewWorkouts(store WorkoutStore, tasks WorkoutTaskPort, clock healthapi.Cloc
 	if clock == nil {
 		clock = healthapi.SystemClock{}
 	}
-	if strings.TrimSpace(userZone) == "" {
-		userZone = "UTC"
-	}
-	if _, err := loadTrainingZone(userZone); err != nil {
-		return nil, fmt.Errorf("%w: user timezone", ErrInvalidQuery)
+	userZone = strings.TrimSpace(userZone)
+	if userZone != "" {
+		if _, err := loadTrainingZone(userZone); err != nil {
+			return nil, fmt.Errorf("%w: user timezone", ErrInvalidQuery)
+		}
 	}
 	return &Workouts{store: store, tasks: tasks, clock: clock, userZone: userZone}, nil
 }

@@ -1431,8 +1431,8 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	raw, _ := json.Marshal(p)
 	params := map[string]any{}
 	_ = json.Unmarshal(raw, &params)
-	// Strip Hub/Manager-only pool, link, and origin fields before forwarding session.start to the node.
-	for _, key := range [...]string{"pool", "allowed_machines", "machine_dirs", "sticky_machine", "parent", "links", "origin", "purpose"} {
+	// Strip Hub/Manager-only pool, link, origin, and visitor fields before forwarding session.start to the node.
+	for _, key := range [...]string{"pool", "allowed_machines", "machine_dirs", "sticky_machine", "parent", "links", "origin", "purpose", "visitor"} {
 		delete(params, key)
 	}
 	name := "" // a local placeholder now; the manager names the returned session in the background

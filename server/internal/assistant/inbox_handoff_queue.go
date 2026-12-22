@@ -72,12 +72,12 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 	}
 	b.mu.Lock()
 	current := b.items[in.Item] == it && it.MergedInto == "" && (in.Version == "" || in.Version == inboxVersion(it))
-	processing := in.Session != nil && it.Agent != nil && in.Session.SessionID == it.Agent.SessionID && s.sameMachine(in.Session.MachineID, it.Agent.MachineID)
+	processing, reviewActive, generation := in.Session != nil && it.Agent != nil && in.Session.SessionID == it.Agent.SessionID && s.sameMachine(in.Session.MachineID, it.Agent.MachineID), it.ExternalReview != nil, it.ExternalReviewGen
 	b.mu.Unlock()
 	if processing {
 		return errCannotReply
 	}
-	if it.ExternalReview != nil || !inboxreconcile.ReviewGenerationMatches(it.ExternalReviewGen, in.ReviewGeneration) {
+	if reviewActive || !inboxreconcile.ReviewGenerationMatches(generation, in.ReviewGeneration) {
 		return errStaleInboxTurn
 	}
 	if !current {
@@ -95,7 +95,7 @@ func (s *Service) deliverQueuedInboxHandoff(ctx context.Context, in queuedInboxH
 	}
 	if in.Main {
 		ctx = context.WithValue(ctx, appStartTimingKey{}, true)
-		_, target, err := s.handOff(ctx, in.Item, handoffReq{Text: in.Text, Images: in.Images, ClientID: id, version: in.Version})
+		_, target, err := s.handOff(ctx, in.Item, handoffReq{Text: in.Text, Images: in.Images, ClientID: id, version: in.Version, reviewGeneration: in.ReviewGeneration})
 		return interactiveTurnResult{Session: &proto.Session{MachineID: target.MachineID, SessionID: target.SessionID}}, err
 	}
 	if in.Session == nil {

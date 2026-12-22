@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -17,9 +16,9 @@ import (
 func (s *Service) modelGroupOwnSettings() []ownSetting {
 	actions := []string{"get", "set", "test"}
 	out := make([]ownSetting, 0, len(models.BackgroundModelGroupIDs))
-	for _, id := range append(slices.Clone(models.BackgroundModelGroupIDs), models.PurposeLarkAgent, models.PurposeLarkxGuest) {
+	for _, id := range models.SettingsModelGroupIDs() {
 		id := id
-		larkStyle := id == models.PurposeLarkAgent || id == models.PurposeLarkxGuest
+		larkStyle := models.IsConversationModelGroup(id)
 		canFollow := id != "kb"
 		about, value := modelprose.CatalogProse(models.PurposeName(i18n.En, id), larkStyle, canFollow)
 		out = append(out, ownSetting{

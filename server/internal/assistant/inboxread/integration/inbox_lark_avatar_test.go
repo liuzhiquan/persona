@@ -1,9 +1,8 @@
-//go:build !assistant_shard || assistant_inbox
-
-package assistant
+package integration_test
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -12,15 +11,15 @@ import (
 func TestListedFeishuAvatarKeepsTheStoredPictureAndAccount(t *testing.T) {
 	for _, tt := range []struct {
 		name, ref, key string
-		lark           InboxLark
+		lark           assistant.InboxLark
 		want           string
 	}{
-		{"old gateway item", "/agent/v1/media/default-avatar_1", "default-avatar_1", InboxLark{}, "1"},
-		{"second account", "/api/v1/lark/media/image-v2", "image-v2", InboxLark{AccountID: 2}, "2"},
-		{"gateway account hint", "/api/media/image-v2?ol_account=3", "image-v2", InboxLark{}, "3"},
+		{"old gateway item", "/agent/v1/media/default-avatar_1", "default-avatar_1", assistant.InboxLark{}, "1"},
+		{"second account", "/api/v1/lark/media/image-v2", "image-v2", assistant.InboxLark{AccountID: 2}, "2"},
+		{"gateway account hint", "/api/media/image-v2?ol_account=3", "image-v2", assistant.InboxLark{}, "3"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			it := InboxItem{ID: "lark:feed", Source: "lark", Avatar: tt.ref, Lark: &tt.lark}
+			it := assistant.InboxItem{ID: "lark:feed", Source: "lark", Avatar: tt.ref, Lark: &tt.lark}
 			raw, err := json.Marshal(it.Listed())
 			if err != nil {
 				t.Fatal(err)

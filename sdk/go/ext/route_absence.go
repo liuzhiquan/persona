@@ -83,6 +83,59 @@ func PreHandlerRouteAbsent(statusCode int, code, message string, body []byte) bo
 	}
 }
 
+// The hub's extension-token authorization layer refuses a request whose mux
+// pattern is absent from the manager's extension route table before dispatch.
+// A route the token was not granted names the required scope in the same body;
+// an unregistered or extension-closed pattern leaves scope empty.
+const (
+	extensionPermissionDeniedCode    = "permission_denied"
+	extensionRouteDeniedMessage      = "this extension was not granted this part of the hub's API"
+	extensionRouteRequiredScopeField = "scope"
+)
+
+// ExtensionRouteAbsent reports whether an extension-token request was refused
+// before a business handler ran because the route does not exist for extension
+// callers on this hub/manager. It covers the same 404/405/501 shapes as
+// PreHandlerRouteAbsent plus the N-1 hub's 403 authorization refusal for an
+// unregistered (or extension-closed) route. A genuine missing grant is not
+// absence: the hub then includes the non-empty required scope.
+func ExtensionRouteAbsent(statusCode int, code, message string, body []byte) bool {
+	if PreHandlerRouteAbsent(statusCode, code, message, body) {
+		return true
+	}
+	if statusCode != http.StatusForbidden {
+		return false
+	}
+	shape := decodeErrorBodyShape(body)
+	if code == "" {
+		code = shape.code
+	}
+	if message == "" {
+		message = shape.message
+	}
+	if code != extensionPermissionDeniedCode || message != extensionRouteDeniedMessage {
+		return false
+	}
+	if raw, ok := shape.fields[extensionRouteRequiredScopeField]; ok {
+		var scope string
+		if err := json.Unmarshal(raw, &scope); err != nil || scope != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// IsExtensionRouteAbsent is the errors.As convenience for *HubHTTPError returned
+// by this SDK's client. Callers using another HTTP client can call
+// ExtensionRouteAbsent directly with its status, code, message and raw body.
+func IsExtensionRouteAbsent(err error) bool {
+	var httpErr *HubHTTPError
+	if !errors.As(err, &httpErr) {
+		return false
+	}
+	return ExtensionRouteAbsent(httpErr.StatusCode, httpErr.Code, httpErr.Message, httpErr.Body)
+}
+
 // IsPreHandlerRouteAbsent is the errors.As convenience for *HubHTTPError returned
 // by this SDK's client. Callers using another HTTP client can call
 // PreHandlerRouteAbsent directly with its status, code, message and raw body.

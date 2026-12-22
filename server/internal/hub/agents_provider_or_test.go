@@ -110,21 +110,16 @@ func TestAgentsProviderORWireGoldenCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"hello_features", "health_features"} {
-		found := false
-		for _, sample := range samples {
-			if sample.Name != name {
-				continue
-			}
-			found = true
-			var body struct {
-				Features []string `json:"features"`
-			}
-			if err := json.Unmarshal(sample.Input, &body); err != nil || !slices.Equal(body.Features, wireFeatures) || slices.Contains(body.Features, capability) {
-				t.Errorf("%s golden features changed: %v, %v", name, body.Features, err)
-			}
-		}
-		if !found {
+		idx := slices.IndexFunc(samples, func(s wireSample) bool { return s.Name == name })
+		if idx < 0 {
 			t.Errorf("wire golden %s is missing", name)
+			continue
+		}
+		var body struct {
+			Features []string `json:"features"`
+		}
+		if err := json.Unmarshal(samples[idx].Input, &body); err != nil || !slices.Equal(body.Features, wireFeatures) || slices.Contains(body.Features, capability) {
+			t.Errorf("%s golden features changed: %v, %v", name, body.Features, err)
 		}
 	}
 }

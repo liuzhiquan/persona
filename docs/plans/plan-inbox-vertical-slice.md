@@ -380,7 +380,7 @@ repository and the facade; and the client steps wait for the client domain guard
   open PRs add: `inbox_replay` (#6539), `message_send` (#9782, described there, staying in `toolNames` at S5) and
   #4512's three scopes. Two open PRs add files that reach the book, allowed apart with their counts until they land or
   close: `outbound_messages.go` (#9782, a reader) and `tasks_inbox_existing.go` (#9744, the bridge's). In
-  `server/internal/assistant/inbox_listed_keys_test.go`, `TestListedKeys` fills every exported field by reflection and
+  `server/internal/assistant/inboxread/integration/inbox_listed_keys_test.go`, `TestListedKeys` fills every exported field by reflection and
   pins the 43 key paths `listed()` leaves out, with `tier_was` (#4512) and `reply_approval` (#9790, #10580, #10587)
   added ahead of their PRs. `inbox_every_block` follows `inbox_list` in `spec/fixtures/wire/inbox.json`, whose bytes
   stay unchanged, and Android's `WireFixturesTest` decodes it. Deferred: the agreement test with `hub/devicetokens.go`,

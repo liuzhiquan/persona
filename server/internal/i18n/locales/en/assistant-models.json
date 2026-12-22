@@ -278,5 +278,9 @@
   "switch_balanced_profile_name": "Balanced",
   "switch_balanced_profile_desc": "Created by Switch all models to pace work across the selected sources.",
   "err_cannot_disable": "This use can't be switched off",
-  "err_disabled_type": "Disabled must be true, false or null"
+  "err_disabled_type": "Disabled must be true, false or null",
+  "name_schedule_default": "Scheduled follow-ups and routines",
+  "name_health_workout": "Post-workout analysis",
+  "desc_schedule_default": "The model for scheduled follow-ups and routines running in their own conversation without a model of their own; follow-ups returning to an existing conversation keep that conversation's model. Follows the main chat until you set one; changing it never touches the main chat.",
+  "desc_health_workout": "The model for the automatic analysis after a workout. Follows the main chat until you set one; changing it never touches the main chat."
 }

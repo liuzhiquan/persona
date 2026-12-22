@@ -62,6 +62,9 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 	if isGuest, _, _, _, _ := n.guestSessionInfo(parent.SessionID, parent.Cwd); isGuest {
 		return sideResult{}, refusal("side_unsupported", "A guest conversation cannot have a side chat", nil)
 	}
+	if n.isVisitorSession(parent.SessionID) {
+		return sideResult{}, refusal("side_unsupported", "A visitor session cannot have a side chat", nil)
+	}
 	if reason := sideRefusal(parent, n.isAssistantSession(parent.SessionID)); reason != "" {
 		return sideResult{}, refusal("side_unsupported", reason, nil)
 	}

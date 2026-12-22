@@ -3,10 +3,6 @@ package node
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
@@ -74,61 +70,7 @@ func (n *Node) assistantOriginCwd(id string) (string, string) {
 // both a requested symlink path and its resolved target, so a linked Skills root or direct child Skill needs both rules.
 // Nested links keep the usual permission flow. A comma cannot be carried by the comma-joined --allowedTools value.
 func (n *Node) inboxReadRules() []string {
-	var skillRoots []string
-	if n.home != "" {
-		skillRoots = append(skillRoots, filepath.Join(n.home, ".claude", "skills"))
-	}
-	if n.dir != "" {
-		skillRoots = append(skillRoots, filepath.Join(n.dir, "skills"))
-	}
-	roots := slices.Clone(skillRoots)
-	if n.dir != "" {
-		roots = append(roots, filepath.Join(n.dir, "data"))
-	}
-	var rules []string
-	add := func(path string) {
-		if path == "" || strings.Contains(path, ",") {
-			return
-		}
-		path = filepath.ToSlash(filepath.Clean(path))
-		if path[0] != '/' {
-			path = "/" + path // a Windows drive path
-		}
-		rule := "Read(/" + path + "/**)"
-		if !slices.Contains(rules, rule) {
-			rules = append(rules, rule)
-		}
-	}
-	for _, root := range roots {
-		if strings.Contains(root, ",") {
-			continue
-		}
-		add(root)
-		if resolved, err := filepath.EvalSymlinks(root); err == nil {
-			add(resolved)
-		}
-	}
-	// Installed Skills are commonly one symlink per Skill. Resolve just this bounded level rather than walking a Skill's
-	// contents: its files may contain unrelated links, which retain the normal approval boundary.
-	for _, root := range skillRoots {
-		if strings.Contains(root, ",") {
-			continue
-		}
-		entries, _ := os.ReadDir(root)
-		for _, entry := range entries {
-			if entry.Type()&os.ModeSymlink == 0 {
-				continue
-			}
-			resolved, err := filepath.EvalSymlinks(filepath.Join(root, entry.Name()))
-			if err != nil {
-				continue
-			}
-			if info, err := os.Stat(resolved); err == nil && info.IsDir() {
-				add(resolved)
-			}
-		}
-	}
-	return rules
+	return inboxpolicy.BuildReadRules(n.home, n.dir)
 }
 
 // inboxSecretEntry is one secret file/glob or secret directory denied for origin:inbox. The
@@ -155,104 +97,33 @@ type inboxOwnSteps = inboxpolicy.OwnSteps
 // conversation itself. Runtime/session parsing stays Node-specific; the path decision is in
 // inboxpolicy.
 func inboxOwnStepsFor(runtimeID, sessionID, toolName string) inboxOwnSteps {
-	if runtimeID != agyRuntimeID {
-		return inboxOwnSteps{}
-	}
-	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "read", "view_file", "read_file", "grep", "grep_search":
-	default:
-		return inboxOwnSteps{}
-	}
-	conversation, ok := agyConversationID(sessionID)
-	if !ok {
-		return inboxOwnSteps{}
-	}
-	return inboxpolicy.NewOwnSteps(conversation)
+	return inboxpolicy.BuildOwnSteps(runtimeID == agyRuntimeID, toolName, func() (string, bool) { return agyConversationID(sessionID) })
 }
 
 // inboxAgyRoots are the Antigravity CLI data directories whose credentials and Persona policy folders are closed to
 // an Inbox conversation: the configured one and the default under the home directory.
 func (n *Node) inboxAgyRoots() []string {
-	var roots []string
-	add := func(dir string) {
-		if dir = proto.ExpandHome(strings.TrimSpace(dir), n.home); dir != "" && filepath.IsAbs(dir) {
-			dir = filepath.Clean(dir)
-			if !slices.Contains(roots, dir) {
-				roots = append(roots, dir)
-			}
-		}
-	}
-	add(n.agyDataRoot())
-	if n.home != "" {
-		add(filepath.Join(n.home, ".gemini", "antigravity-cli"))
-	}
-	return roots
+	return inboxpolicy.BuildAgyRoots(n.agyDataRoot(), n.home, proto.ExpandHome)
 }
 
 // inboxSecretDenyEntries assembles the node-local secret path entries from the hub data dir,
 // the home secret lists and the known agent/Antigravity directories. This is the Node field
 // extraction the policy core cannot own.
 func (n *Node) inboxSecretDenyEntries(includeAgy bool) []inboxSecretEntry {
-	var entries []inboxSecretEntry
-	add := func(p string, directory bool) {
-		if p != "" {
-			entries = append(entries, inboxSecretEntry{path: p, directory: directory})
-		}
-	}
-	if n.dir != "" {
-		for _, name := range identity.DataSecrets {
-			add(filepath.Join(n.dir, name), false)     // exact rules also make the launch contract explicit
-			add(filepath.Join(n.dir, name+"*"), false) // DataSecrets covers backups by their name prefix
-		}
-		// These primary keys also have exact rules, rather than relying on the suffix globs below.
-		for _, name := range []string{"secret.key", "launch.key"} {
-			add(filepath.Join(n.dir, name), false)
-		}
-		for _, glob := range identity.DataCredentialGlobs() {
-			add(filepath.Join(n.dir, glob), false)
-		}
-		for _, dir := range append(slices.Clone(identity.DataSecretDirs), "managers", "run", "extensions/run") {
-			add(filepath.Join(n.dir, dir), true)
-		}
-	}
-	if n.home != "" {
-		for _, dir := range secretDirs {
-			add(filepath.Join(n.home, dir), true)
-		}
-		for _, name := range secretFiles {
-			add(filepath.Join(n.home, name), false)
-		}
-		// Managed Antigravity profiles keep their OAuth token files in private HOMEs under ~/.persona/agy-profiles,
-		// including profiles disabled or deregistered without a purge: close the whole folder regardless of registry
-		// state, so both the Claude Read denies and the companion deny_read_paths carry the same fixed rule.
-		add(filepath.Join(n.home, identity.AgyManagedProfileDir), true)
-	}
 	claude, codex := n.knownAgentDirs()
-	for _, dir := range claude {
-		for _, name := range claudeSecretNames {
-			add(filepath.Join(dir, name), false)
-		}
-	}
-	for _, dir := range codex {
-		for _, name := range codexSecretNames {
-			add(filepath.Join(dir, name), false)
-		}
-	}
+	var agyRoots []string
 	if includeAgy {
-		for _, dir := range n.inboxAgyRoots() {
-			for _, name := range agySecretNames {
-				add(filepath.Join(dir, name), false)
-			}
-			for _, sub := range []string{agyInboxPolicyDirName, "persona-supervision", "conversations"} {
-				add(filepath.Join(dir, sub), true)
-			}
-			if parent := filepath.Dir(dir); parent != "" && parent != dir {
-				add(filepath.Join(parent, "config"), true)
-			}
-		}
-		if n.home != "" {
-			add(filepath.Join(n.home, ".gemini", "config"), true)
-		}
+		agyRoots = n.inboxAgyRoots()
+	}
+	core := inboxpolicy.BuildSecretDenyEntries(inboxpolicy.SecretDenySpec{
+		Dir: n.dir, Home: n.home, DataSecrets: identity.DataSecrets, DataCredentialGlobs: identity.DataCredentialGlobs(),
+		DataSecretDirs: identity.DataSecretDirs, SecretDirs: secretDirs, SecretFiles: secretFiles,
+		AgyManagedProfileDir: identity.AgyManagedProfileDir, ClaudeDirs: claude, ClaudeSecretNames: claudeSecretNames,
+		CodexDirs: codex, CodexSecretNames: codexSecretNames, IncludeAgy: includeAgy, AgyRoots: agyRoots,
+	})
+	entries := make([]inboxSecretEntry, 0, len(core))
+	for _, e := range core {
+		entries = append(entries, inboxSecretEntry{path: e.Path(), directory: e.Directory()})
 	}
 	return entries
 }
@@ -284,59 +155,15 @@ func (n *Node) inboxRuntimePolicy(cwds ...string) inboxRuntimePolicy {
 // assistantSharedMemoryDirs returns the assistant's shared auto-memory directories (default profile and any other
 // configured profile copies) for the assistant workspace(s) in cwds, n.dir/assistant, and n.home/.persona/assistant.
 func (n *Node) assistantSharedMemoryDirs(cwds ...string) []string {
-	var dirs []string
-	add := func(dir string) {
-		if dir == "" {
-			return
-		}
-		dir = filepath.Clean(dir)
-		if !slices.Contains(dirs, dir) {
-			dirs = append(dirs, dir)
-		}
-	}
-	var candidates []string
-	addCwd := func(c string) {
-		if c = strings.TrimSpace(c); c != "" && !slices.Contains(candidates, c) {
-			candidates = append(candidates, c)
-		}
-	}
-	for _, c := range cwds {
-		addCwd(c)
-	}
-	if n.dir != "" {
-		addCwd(filepath.Join(n.dir, "assistant"))
-	}
+	assistantHome := ""
 	if n.home != "" {
-		addCwd(identity.AssistantDir(n.home))
+		assistantHome = identity.AssistantDir(n.home)
 	}
-	for _, cwd := range candidates {
-		if !oneMemory(cwd) {
-			continue
-		}
-		key := memoryKey(cwd)
-		add(n.memoryDir(cwd))
-		for _, p := range n.projectDirs() {
-			add(filepath.Join(p, key, "memory"))
-		}
-	}
-	return dirs
+	return inboxpolicy.BuildSharedMemoryDirs(n.dir, assistantHome, cwds, oneMemory, memoryKey, n.memoryDir, n.projectDirs())
 }
 
 func (n *Node) inboxSharedMemoryDenyPaths(cwds ...string) []string {
-	var patterns []string
-	for _, dir := range n.assistantSharedMemoryDirs(cwds...) {
-		for _, p := range inboxOriginalAndResolved(dir) {
-			pat := filepath.ToSlash(filepath.Clean(p))
-			if pat == "" {
-				continue
-			}
-			pat += "/**"
-			if !slices.Contains(patterns, pat) {
-				patterns = append(patterns, pat)
-			}
-		}
-	}
-	return patterns
+	return inboxpolicy.BuildSharedMemoryDenyPaths(n.assistantSharedMemoryDirs(cwds...))
 }
 
 // inboxPolicyEngine builds the pure decision engine bound to this Node's filesystem boundary.
@@ -375,16 +202,11 @@ func (n *Node) isInboxSharedMemoryPath(rawPath, baseCwd string, sessionCwds ...s
 }
 
 func (n *Node) isInboxSharedMemoryWrite(toolName string, toolInput json.RawMessage, baseCwd string, sessionCwds ...string) bool {
-	switch toolName {
-	case "Write", "Edit", "MultiEdit", "NotebookEdit":
-	default:
+	if !inboxpolicy.IsMemoryWriteTool(toolName) {
 		return false
 	}
 	p := workspaceToolPath(toolName, toolInput)
-	if p == "" {
-		return false
-	}
-	return n.isInboxSharedMemoryPath(p, baseCwd, sessionCwds...)
+	return p != "" && n.isInboxSharedMemoryPath(p, baseCwd, sessionCwds...)
 }
 
 func (n *Node) codexPathsTouchSharedMemory(paths []string, grantRoot, cwd, sessionCwd string) bool {

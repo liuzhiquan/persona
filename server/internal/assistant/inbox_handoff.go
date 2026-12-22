@@ -177,7 +177,7 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (InboxI
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
-	if in.version != "" && in.version != inboxVersion(it) {
+	if in.version != "" && in.version != inboxVersion(it) || in.reviewGeneration != nil && (it.ExternalReview != nil || *in.reviewGeneration != it.ExternalReviewGen) {
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errSuggestionStale
 	}
@@ -254,7 +254,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		return out, original, nil
 	}
 	generation := inboxreconcile.HandoffGeneration(it.ExternalReviewGen, in.reviewGeneration)
-	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it)
+	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) && inboxreconcile.HandoffGenerationAllowed(it.ExternalReviewGen, in.reviewGeneration, in.durable)
 	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
 
@@ -274,9 +274,9 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
-	if it.externalChecking || it.ExternalReview != nil || generation != it.ExternalReviewGen {
+	if it.externalChecking || it.ExternalReview != nil || generation != it.ExternalReviewGen || !inboxreconcile.HandoffGenerationAllowed(it.ExternalReviewGen, in.reviewGeneration, in.durable) {
 		b.mu.Unlock()
-		return InboxItem{}, SessionRef{}, errSuggestion{"the Inbox supervisor is reviewing this item"}
+		return InboxItem{}, SessionRef{}, errStaleInboxTurn
 	}
 	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op, ReviewGeneration: generation}, handoffsMax)
 	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)

@@ -172,7 +172,7 @@
     "description": "Every block an Inbox item can carry, on one made-up item, as the list shows it: the item's bookkeeping and each block's internal fields are left out.",
     "source": [
       "server/internal/assistant/inbox.go: InboxItem.listed",
-      "server/internal/assistant/inbox_listed_keys_test.go: TestListedKeys",
+      "server/internal/assistant/inboxread/integration/inbox_listed_keys_test.go: TestListedKeys",
       "apple/Shared/InboxModels.swift: InboxItem"
     ],
     "derived": true,

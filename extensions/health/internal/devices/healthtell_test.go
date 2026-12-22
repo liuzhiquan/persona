@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -198,5 +199,43 @@ func TestTellRejectsUnverifiedOrWrongSpaceCaller(t *testing.T) {
 	}
 	if _, err := env.devices.tells.Receive(ctx, other, TellRequest{ClientID: "client-1", Text: "hello"}); !errors.Is(err, ErrSpaceMismatch) {
 		t.Fatalf("wrong space: %v", err)
+	}
+}
+
+func TestDeliverPendingPagesPastCompletedPrefix(t *testing.T) {
+	delivery := &fakeTellDelivery{}
+	env := newTestEnv(t, func(options *Options) { options.Delivery = delivery })
+	ctx := context.Background()
+	caller := testCaller(t)
+
+	for i := 0; i < 25; i++ {
+		received, err := env.devices.tells.Receive(ctx, caller, TellRequest{
+			ClientID: fmt.Sprintf("client-done-%02d", i), Text: "already handled",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.store.MarkTellDelivered(ctx, received.Tell.ID, "old-delivery", testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh, err := env.devices.tells.Receive(ctx, caller, TellRequest{ClientID: "client-fresh-1", Text: "new pending sentence"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	round, err := env.devices.tells.DeliverPending(ctx, UIPageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if round.Attempted != 1 || round.Delivered != 1 {
+		t.Fatalf("round=%+v, want exactly the fresh entry", round)
+	}
+	stored, ok, err := env.store.GetTell(ctx, fresh.Tell.ID)
+	if err != nil || !ok || stored.State != TellDelivered {
+		t.Fatalf("fresh tell=%+v ok=%v err=%v", stored, ok, err)
+	}
+	if delivery.callCount() != 1 {
+		t.Fatalf("delivery calls=%d, completed entries were resent", delivery.callCount())
 	}
 }

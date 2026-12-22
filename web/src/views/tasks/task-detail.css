@@ -845,6 +845,9 @@
 
 /* What a task waits for and what waits for it (#26743, TaskBlockers.tsx): a task by its title as a link, and the
    picker's matches when adding a blocker. */
+/* what is asked of a task another one waits for, under its name */
+.task-blocker-asked { flex-basis: 100%; padding-inline-start: 22px; }
+
 .task-blocker-link {
   min-width: 0;
   overflow: hidden;

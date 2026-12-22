@@ -34,6 +34,9 @@ func (n *Node) rewindAssistant(ctx context.Context, id string, o rewindOpts) (ma
 	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
 		return nil, rewindError(rewindUnsupported, "Guest conversations cannot be rewound.")
 	}
+	if n.isVisitorSession(id) || st.Visitor {
+		return nil, rewindError(rewindUnsupported, "Visitor conversations cannot be rewound.")
+	}
 	if n.assistantOrigin(id) == originInbox || st.Origin == originInbox {
 		return nil, rewindError(rewindUnsupported, "Inbox conversations cannot be rewound.")
 	}

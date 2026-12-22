@@ -28,7 +28,7 @@ func (s *spacesMigrationTestStore) BackfillUnboundTracksForKind(_ context.Contex
 	var n int64
 	for i := range s.tracks {
 		t := &s.tracks[i]
-		if t.Kind == kind && !t.Builtin && t.Slug != "health" && t.BoundExtension == "" && t.BoundInstallation == "" {
+		if (t.Kind == kind || t.Kind == "") && !t.Builtin && t.Slug != "health" && t.BoundExtension == "" && t.BoundInstallation == "" {
 			t.BoundExtension, t.BoundInstallation = extensionID, installation
 			n++
 		}
@@ -70,8 +70,8 @@ func TestSpacesMigrationDisabledChoiceWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	done, err := h.migrateSpaces(t.Context())
-	if err != nil || !done || h.extensions.reg.Get(spacesMigrationID).Record.Enabled {
-		t.Fatalf("disabled choice was overwritten: %v %v", done, err)
+	if err != nil || done || h.extensions.reg.Get(spacesMigrationID).Record.Enabled {
+		t.Fatalf("disabled choice was overwritten or backfill stopped retrying: %v %v", done, err)
 	}
 	if st.backfillCalls != 0 {
 		t.Fatal("a non-official local package claimed legacy spaces")
@@ -83,7 +83,7 @@ func TestSpacesMigrationDisabledChoiceWins(t *testing.T) {
 }
 
 func TestSpacesMigrationInstallsVerifiedOfficialPackage(t *testing.T) {
-	h, st := spacesMigrationManager(t, []db.Track{{Slug: "existing", Kind: "space"}})
+	h, st := spacesMigrationManager(t, []db.Track{{Slug: "existing", Kind: ""}})
 	key := newMarketKey(t)
 	useOfficialMarket(t, "github:example/plugins", key.text)
 	dir := uiPackage(t)
@@ -148,21 +148,30 @@ func TestSpacesMigrationInstallsVerifiedOfficialPackage(t *testing.T) {
 		withOwner[0].Extension != spacesMigrationID {
 		t.Fatalf("contributed kinds for the assistant: %s, %v", raw, err)
 	}
-	// A restart with the official package already installed reaches the same one-time backfill before the
-	// "existing installation wins" return. Reset only the marker to simulate an interrupted earlier migration.
+	// With an unbound row still pending, a temporarily disabled official installation keeps the migration in its
+	// retry loop. Re-enabling it lets the next pass finish without reinstalling or changing the user's choice.
 	st.tracks = append(st.tracks, db.Track{Slug: "existing-late", Kind: "space"})
 	st.backfillCalls = 0
 	if err := st.PutSetting(t.Context(), spacesBackfillKey, spacesMigrationState{Status: "pending"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.extensions.reg.SetEnabled(t.Context(), spacesMigrationID, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := h.migrateSpaces(t.Context()); err != nil || done || st.backfillCalls != 0 {
+		t.Fatalf("disabled official installation must retry: done=%v err=%v calls=%d", done, err, st.backfillCalls)
+	}
+	if err := h.extensions.reg.SetEnabled(t.Context(), spacesMigrationID, true, "test"); err != nil {
+		t.Fatal(err)
+	}
 	if done, err := h.migrateSpaces(t.Context()); err != nil || !done || st.backfillCalls != 1 {
-		t.Fatalf("existing official installation backfill: done=%v err=%v calls=%d", done, err, st.backfillCalls)
+		t.Fatalf("recovered official installation backfill: done=%v err=%v calls=%d", done, err, st.backfillCalls)
 	}
 	if got := st.tracks[1]; got.BoundExtension != spacesMigrationID || got.BoundInstallation != wantInstallation {
 		t.Fatalf("the existing-install path did not bind the legacy track: %+v", got)
 	}
 
-	// A disabled choice made after installation is never reversed by the next upgrade.
+	// Once settled, disabling the extension neither reruns the backfill nor gets it re-enabled.
 	if err := h.extensions.reg.SetEnabled(t.Context(), spacesMigrationID, false, "test"); err != nil {
 		t.Fatal(err)
 	}

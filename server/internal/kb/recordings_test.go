@@ -118,7 +118,7 @@ func TestRecordingDelete(t *testing.T) {
 	if _, err := e.PutRecording(recID, recUpload(2, now, true, "迟到"), now); !errors.Is(err, ErrRecordingDeleted) {
 		t.Fatalf("late upload: %v, want ErrRecordingDeleted", err)
 	}
-	kept, deleted := e.RecordingStates()
+	kept, deleted := e.RecordingSyncStates()
 	if len(kept) != 0 || len(deleted) != 1 || deleted[0] != recID {
 		t.Fatalf("states %v %v", kept, deleted)
 	}
@@ -159,7 +159,7 @@ func TestRecordingRetention(t *testing.T) {
 	if len(unindexed) != 1 || unindexed[0] != old {
 		t.Fatalf("unindexed %v", unindexed)
 	}
-	if _, deleted := e.RecordingStates(); len(deleted) != 0 {
+	if _, deleted := e.RecordingSyncStates(); len(deleted) != 0 {
 		t.Fatalf("an old tombstone kept: %v", deleted)
 	}
 	if e.RecordingDaysFunc = nil; e.RecordingDays() != DefaultRecordingDays {

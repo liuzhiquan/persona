@@ -223,7 +223,7 @@ func (c *Component) PrepareGroupSetting(ctx context.Context, id string, value js
 	var patch ModelPatch
 	var err error
 	raw := bytes.TrimSpace(value)
-	background := id != PurposeLarkAgent && id != PurposeLarkxGuest
+	background := !IsConversationModelGroup(id)
 	reset := bytes.Equal(raw, []byte("null"))
 	providerOnly := background && (len(raw) > 0 && raw[0] == '"' || reset && id == "kb")
 	strict := background && !providerOnly && !reset

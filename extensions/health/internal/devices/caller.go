@@ -41,6 +41,7 @@ type VerifiedCaller struct {
 	spaceID        string
 	conversationID string
 	source         CallerSource
+	locale         string
 	approved       bool
 	requestID      string
 	valid          bool
@@ -97,6 +98,13 @@ func (c VerifiedCaller) ConversationID() string { return c.conversationID }
 
 // Source returns the authenticated command origin.
 func (c VerifiedCaller) Source() CallerSource { return c.source }
+
+// WithLocale attaches the owner/request locale selected by the trusted host.
+// It affects localized approval copy only; tool arguments cannot set it.
+func (c VerifiedCaller) WithLocale(locale string) VerifiedCaller {
+	c.locale = normalizeLocale(locale)
+	return c
+}
 
 func (c VerifiedCaller) check(spaceID, installationID string) error {
 	if !c.valid {

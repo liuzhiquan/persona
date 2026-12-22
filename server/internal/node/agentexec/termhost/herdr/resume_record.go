@@ -50,6 +50,7 @@ type launchRecord struct {
 	// is approved.
 	PlanThen         string
 	DispatchReadonly bool   // carry PERSONA_DISPATCH_READONLY=1 into Claude
+	Visitor          bool   // visitor-isolated Claude: no built-ins, no auto-memory, Persona MCP only
 	Display          string // the live replies plugin's directory, "" for none
 	Plugins          bool   // claude loads plugins: Persona's plugin dir and office rule
 	ID               string

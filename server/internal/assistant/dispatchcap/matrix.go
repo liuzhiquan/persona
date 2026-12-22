@@ -11,9 +11,11 @@ import (
 )
 
 const (
-	PurposeMain      = "assistant.main"
-	PurposeSupervise = "assistant.supervise"
-	PurposeAgent     = "inbox.agent"
+	PurposeMain            = "assistant.main"
+	PurposeSupervise       = "assistant.supervise"
+	PurposeAgent           = "inbox.agent"
+	PurposeScheduleDefault = "schedule.default"
+	PurposeWorkoutReport   = "health.workout"
 )
 
 // Start options and purpose eligibility are independent. For example, TRAE
@@ -118,7 +120,9 @@ func (p launcherProfile) supportedModes(listed proto.PermissionModeSet) []string
 }
 
 func TraexChatPurpose(id string) bool {
-	return id == "assistant" || id == PurposeMain || id == PurposeSupervise || id == "schedule" || strings.HasPrefix(id, "task.") || id == assistantwire.PurposeOwnerWordsProgress
+	return id == "assistant" || id == PurposeMain || id == PurposeSupervise || id == "schedule" ||
+		id == PurposeScheduleDefault || id == PurposeWorkoutReport ||
+		strings.HasPrefix(id, "task.") || id == assistantwire.PurposeOwnerWordsProgress
 }
 
 // CursorAssistantPurpose reports the assistant purposes that a capability-advertising Cursor node may serve.

@@ -277,7 +277,8 @@ describe("Overview action list and navigation badge", () => {
       expect(host.querySelector("h1")?.textContent).toContain(i18n.t("overview-morning.needs", { count }));
       expect(link("/overview").getAttribute("aria-label")).toContain(i18n.t("sidebar.home_badge_title", { count }));
     } else {
-      expect(host.querySelector("[data-overview-needs-you]")).toBeNull();
+      // The section itself stays while core/overview.follow-all is shown (#39010); no request is left in it.
+      expect(host.querySelector("[data-overview-needs-you] [data-overview-request]")).toBeNull();
       expect(link("/overview").getAttribute("aria-label")).toBe(i18n.t("sidebar.nav_home"));
     }
   };

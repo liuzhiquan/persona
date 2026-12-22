@@ -753,11 +753,11 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 	} else {
-		scopes, err := mailUninstallScopes(ctx, tx, row)
+		keys, err := mailUninstallStorageKeys(ctx, tx, row)
 		if err != nil {
 			return err
 		}
-		if err := deleteMailScopedScopes(ctx, tx, scopes); err != nil {
+		if err := deleteMailScopedStorageKeys(ctx, tx, keys); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {

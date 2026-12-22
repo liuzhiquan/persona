@@ -416,8 +416,9 @@ func TestMailScopedRowsDeletedByUninstallWithoutData(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireMailPurgeScope(t, d, scope, "live-secret", false)
-	// This uninstall had no retained-space metadata for another generation, so it must not infer and delete it.
-	requireMailPurgeScope(t, d, otherGeneration, "retained-secret", true)
+	// Explicit no-retention uninstall erases every generation under this stable storage key, even when reinstall
+	// consumed the metadata that once identified an older generation.
+	requireMailPurgeScope(t, d, otherGeneration, "retained-secret", false)
 	requireMailPurgeScope(t, d, otherInstallation, "other-installation-secret", true)
 	requireLegacyMailPurgeRow(t, d)
 }
@@ -477,5 +478,64 @@ func TestMailScopedPurgeSingleGenerationAndFullRetention(t *testing.T) {
 	}
 	requireMailPurgeScope(t, d, secondMailScope, "second-secret", false)
 	requireMailPurgeScope(t, d, otherInstallation, "other-installation-secret", true)
+	requireLegacyMailPurgeRow(t, d)
+}
+
+// Mail normally has no generic storage space row. A compatible reinstall consumes the retained-settings row that
+// identified G1, so a later keep_data=0 uninstall must purge every generation under the stable storage key rather
+// than reconstruct timestamps from metadata that no longer exists.
+func TestMailScopedPurgeAfterReinstallConsumesRetainedGeneration(t *testing.T) {
+	ctx := t.Context()
+	d := newScopedMailDB(t)
+	g1At := time.Date(2026, 12, 23, 8, 9, 10, 0, time.UTC)
+	g1, _ := StorageFixtureAt(t, d, purgeMailID, g1At)
+	g1Scope := ExtensionInstallationScope(purgeMailID, g1At)
+	seedMailPurgeScope(t, d, g1Scope, "g1-secret")
+
+	spaces := func() int {
+		t.Helper()
+		var count int
+		if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM extension_storage_spaces WHERE extension_key=$1`, purgeMailID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if n := spaces(); n != 0 {
+		t.Fatalf("Mail fixture unexpectedly has %d storage spaces", n)
+	}
+
+	if err := d.DeleteExtensionRecordRetainingData(ctx, g1, true); err != nil {
+		t.Fatal(err)
+	}
+	requireMailPurgeScope(t, d, g1Scope, "g1-secret", true)
+	if exists, err := d.RetainedSlotExists(ctx, purgeMailID); err != nil || !exists {
+		t.Fatalf("G1 retention was not recorded: exists=%v err=%v", exists, err)
+	}
+
+	g2At := g1At.Add(time.Hour)
+	g2, _ := StorageFixtureAt(t, d, purgeMailID, g2At)
+	if exists, err := d.RetainedSlotExists(ctx, purgeMailID); err != nil || exists {
+		t.Fatalf("compatible reinstall did not consume G1 retention: exists=%v err=%v", exists, err)
+	}
+	if n := spaces(); n != 0 {
+		t.Fatalf("reinstall created storage spaces: %d", n)
+	}
+	g2Scope := ExtensionInstallationScope(purgeMailID, g2At)
+	seedMailPurgeScope(t, d, g2Scope, "g2-secret")
+	requireMailPurgeScope(t, d, g1Scope, "g1-secret", true)
+
+	otherKeyScope := ExtensionInstallationScope("mail-other", g1At)
+	dottedKeyScope := ExtensionInstallationScope("mail.old", g1At)
+	seedMailPurgeScope(t, d, otherKeyScope, "other-key-secret")
+	seedMailPurgeScope(t, d, dottedKeyScope, "dotted-key-secret")
+	seedLegacyMailPurgeRow(t, d)
+
+	if err := d.DeleteExtensionRecordRetainingData(ctx, g2, false); err != nil {
+		t.Fatal(err)
+	}
+	requireMailPurgeScope(t, d, g1Scope, "g1-secret", false)
+	requireMailPurgeScope(t, d, g2Scope, "g2-secret", false)
+	requireMailPurgeScope(t, d, otherKeyScope, "other-key-secret", true)
+	requireMailPurgeScope(t, d, dottedKeyScope, "dotted-key-secret", true)
 	requireLegacyMailPurgeRow(t, d)
 }

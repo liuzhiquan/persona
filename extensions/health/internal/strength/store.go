@@ -24,7 +24,9 @@ type Store interface {
 	// CreateExercise rejects a duplicate active normalized name with
 	// ErrExerciseNameExists.
 	CreateExercise(ctx context.Context, input ExerciseInput, at time.Time) (Exercise, error)
-	// UpdateExercise changes user-editable fields but never CatalogKey.
+	// UpdateExercise changes user-editable fields but never CatalogKey. It
+	// returns ErrExerciseNameExists when the normalized active name belongs to
+	// a different non-deleted exercise.
 	UpdateExercise(ctx context.Context, id ExerciseID, input ExerciseInput, at time.Time) (Exercise, error)
 	// DeleteExercise is a soft delete. It preserves the row, aliases and link.
 	DeleteExercise(ctx context.Context, id ExerciseID, at time.Time) (Exercise, error)
@@ -53,6 +55,13 @@ type Store interface {
 	// equals expected. A successful save increments Revision. A mismatch or a
 	// terminal draft returns *DraftConflictError carrying the latest row.
 	SaveDraft(ctx context.Context, id DraftID, expected int64, body DraftBody, at time.Time) (Draft, error)
+	// RemoveDraftSet removes one row from an open workout draft by index under
+	// the same revision compare-and-set. Unlike SaveDraft it deliberately does
+	// not require the remaining legacy rows to reference active exercises, so a
+	// draft containing several rows of a just-deleted exercise can be cleaned up
+	// one row at a time. New rows are still validated by SaveDraft, and final
+	// settlement validates the entire body.
+	RemoveDraftSet(ctx context.Context, id DraftID, expected int64, index int, at time.Time) (Draft, error)
 	// SettleDraft performs the atomic terminal transition described above.
 	// Version and status refusals are returned as SettlementResult outcomes,
 	// not as transport errors. The result always re-reads the receipt and draft

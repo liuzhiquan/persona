@@ -28,8 +28,6 @@
         "prefix": "recordings",
         "routes": [
           "PUT /{id}",
-          "DELETE /{id}",
-          "GET /",
           "POST /{id}/minutes",
           "POST /{id}/minutes/todos",
           "PUT /{id}/title",
@@ -44,7 +42,6 @@
           "POST /{id}/photos",
           "DELETE /{id}/photos/{n}",
           "PUT /{id}/audio",
-          "PUT /day-audio-upload",
           "POST /{id}/audio/complete",
           "POST /{id}/speakers",
           "PUT /{id}/speakers/turns",

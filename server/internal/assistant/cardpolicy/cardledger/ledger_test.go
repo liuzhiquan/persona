@@ -606,3 +606,147 @@ func TestSettledTombstonesTTLAndHighWaterAfterRestart(t *testing.T) {
 		}
 	})
 }
+
+// A direct receipt has no durable outbox row to settle it again: a transient settings write failure keeps its
+// count and tombstone in memory, and the next successful direct push persists both counts without double counting.
+func TestDirectSettlementRetainsUnsavedCountsAndPersistsWithNextPush(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	day := now.Format(time.DateOnly)
+	st := newJSONStore()
+	l := &Ledger{}
+	delivered := assistantwire.NotifyResult{OK: true, Devices: devices(1)}
+	st.mu.Lock()
+	st.batchErr = errors.New("settings transaction failed")
+	st.mu.Unlock()
+	l.RecordResult(ctx, st, now, "notify_user", "owner-a", "ntf_direct_first", delivered, nil)
+	if got := rowOf(t, l, st, day, "notify_user", "owner-a"); got.N != 1 {
+		t.Fatalf("in-memory row after failed direct save = %+v, want N=1", got)
+	}
+	if rows := storedDays(t, st); len(rows) != 0 {
+		t.Fatalf("stored days after failed direct save = %+v, want none", rows)
+	}
+	st.mu.Lock()
+	st.batchErr = nil
+	st.mu.Unlock()
+	l.RecordResult(ctx, st, now, "notify_user", "owner-a", "ntf_direct_second", delivered, nil)
+	if got := rowOf(t, l, st, day, "notify_user", "owner-a"); got.N != 2 {
+		t.Fatalf("in-memory row after second direct push = %+v, want N=2", got)
+	}
+	stored := storedDays(t, st)[day]
+	if len(stored) != 1 || stored[0].Source != "notify_user" || stored[0].Owner != "owner-a" || stored[0].N != 2 {
+		t.Fatalf("stored days after second direct push = %+v, want N=2", stored)
+	}
+	l.RecordResult(ctx, st, now, "notify_user", "owner-a", "ntf_direct_first", delivered, nil)
+	if got := rowOf(t, l, st, day, "notify_user", "owner-a"); got.N != 2 {
+		t.Fatalf("row after duplicate direct replay = %+v, want N=2", got)
+	}
+}
+
+// A tombstone older than the eight-day TTL expires even during a quiet period: the next reuse of the same ID counts,
+// and pruning itself is persisted even when a duplicate result changes no count.
+func TestSettledTombstoneExpiresDuringQuietPeriod(t *testing.T) {
+	ctx := context.Background()
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	st := newJSONStore()
+	l := &Ledger{}
+	identity := func(string) (string, string, bool) { return "notify_scheduled", "owner-a", true }
+	entry := func(id string) assistantwire.OutboxNotificationResult {
+		return assistantwire.OutboxNotificationResult{ID: assistantwire.NotificationID(id), Result: assistantwire.NotifyResult{OK: true, Devices: devices(1)}}
+	}
+	if err := l.SettleOutboxWithCards(ctx, st, first, []assistantwire.OutboxNotificationResult{entry("ntf_reuse")}, identity, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, l, st, first.Format(time.DateOnly), "notify_scheduled", "owner-a"); got.N != 1 {
+		t.Fatalf("first settlement row = %+v, want N=1", got)
+	}
+	later := first.Add(pendingMaxAge + time.Second)
+	if err := l.SettleOutboxWithCards(ctx, st, later, []assistantwire.OutboxNotificationResult{entry("ntf_reuse")}, identity, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, l, st, later.Format(time.DateOnly), "notify_scheduled", "owner-a"); got.N != 1 {
+		t.Fatalf("reused ID after TTL row = %+v, want N=1", got)
+	}
+	if got := rowOf(t, l, st, first.Format(time.DateOnly), "notify_scheduled", "owner-a"); got.N != 1 {
+		t.Fatalf("original day row = %+v, want its earlier count kept once", got)
+	}
+	stored := storedDays(t, st)
+	if rows := stored[first.Format(time.DateOnly)]; len(rows) != 1 || rows[0].N != 1 {
+		t.Fatalf("stored original day = %+v, want N=1", rows)
+	}
+	if rows := stored[later.Format(time.DateOnly)]; len(rows) != 1 || rows[0].N != 1 {
+		t.Fatalf("stored reused day = %+v, want N=1", rows)
+	}
+
+	st2 := newJSONStore()
+	preload := map[string]time.Time{
+		"ntf_expired": first.Add(-pendingMaxAge - time.Second),
+		"ntf_live":    first.Add(-time.Hour),
+	}
+	raw, err := json.Marshal(preload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st2.SetRaw(SettledKey, raw)
+	l2 := &Ledger{}
+	if err := l2.SettleOutboxWithCards(ctx, st2, first, []assistantwire.OutboxNotificationResult{entry("ntf_live")}, identity, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, l2, st2, first.Format(time.DateOnly), "notify_scheduled", "owner-a"); got.N != 0 {
+		t.Fatalf("duplicate live ID counted: %+v", got)
+	}
+	st2.mu.Lock()
+	raw = st2.vals[SettledKey]
+	st2.mu.Unlock()
+	var settled map[string]time.Time
+	if err := json.Unmarshal(raw, &settled); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := settled["ntf_expired"]; ok {
+		t.Fatal("expired tombstone was not pruned and persisted on a duplicate-only settlement")
+	}
+	if _, ok := settled["ntf_live"]; !ok {
+		t.Fatal("live tombstone missing after duplicate-only settlement")
+	}
+}
+
+// Resolving a card forgets its settled tombstone so reopening the same card and settling it again counts, while
+// pending metadata for an unsettled card ID is left alone.
+func TestForgetSettledAllowsResolvedCardRetryAndKeepsPending(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
+	day := now.Format(time.DateOnly)
+	st := newJSONStore()
+	seedPending(t, st, now, "card:task-failed:other", "task_failed", "owner-a")
+	l := &Ledger{}
+	cardID := "card:task-failed:todo1"
+	identity := func(id string) (string, string, bool) { return "task_failed", "owner-a", id == cardID }
+	settle := func(l *Ledger) error {
+		return l.SettleOutboxWithCards(ctx, st, now, []assistantwire.OutboxNotificationResult{{
+			ID: assistantwire.NotificationID(cardID), Result: assistantwire.NotifyResult{OK: true, Devices: devices(1)},
+		}}, identity, nil)
+	}
+	if err := settle(l); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, l, st, day, "task_failed", "owner-a"); got.N != 1 {
+		t.Fatalf("first card settlement row = %+v, want N=1", got)
+	}
+	if err := settle(l); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, l, st, day, "task_failed", "owner-a"); got.N != 1 {
+		t.Fatalf("duplicate card settlement row = %+v, want N=1", got)
+	}
+	l.ForgetSettled(st, cardID, nil)
+	retried := &Ledger{}
+	if err := settle(retried); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowOf(t, retried, st, day, "task_failed", "owner-a"); got.N != 2 {
+		t.Fatalf("resolved card retry row = %+v, want N=2", got)
+	}
+	if p := storedPending(t, st); len(p) != 1 || p["card:task-failed:other"].Source != "task_failed" {
+		t.Fatalf("stored pending after ForgetSettled = %+v, want unsettled card pending kept", p)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,15 @@ type sessionBridge struct {
 	marks    map[string]sessionMark // mark id -> rollback and owning grant
 	markSeq  uint64
 	closed   bool
+
+	// C5c2 recording host ports: the current Assistant backend (or a dedicated provider) and the live models-scope
+	// check. Both are installed after the Assistant provider exists; a nil backend keeps each method at stable 503.
+	c5c2Mu    sync.RWMutex
+	c5c2      any
+	c5c2Scope func(extID, scope string) bool
+	// c5c2OwnerActions redeems OwnerActionRefs against the Manager's durable store. Nil in unit harnesses fails closed.
+	c5c2OwnerActions c5c2OwnerActions
+	c5c2RunBinding   func(extID string) (storageKey, generation string)
 }
 
 // StartSessionBridge starts the session seam on path (empty: the manager's data
@@ -151,6 +161,7 @@ func startSessionBridge(path string, port sessionBridgeBackend, logf func(string
 	} {
 		mux.HandleFunc(path, handle)
 	}
+	b.registerC5c2Routes(mux)
 	b.srv = &http.Server{Handler: mux}
 	go func() {
 		if err := b.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && b.logf != nil {
@@ -215,6 +226,20 @@ func (b *sessionBridge) issue(extID string) (socketPath, token string) {
 		old.revoke()
 	}
 	return b.path, raw
+}
+
+// generationOf returns the current per-run grant generation for extID, or "" before the first issue.
+func (b *sessionBridge) generationOf(extID string) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	seq := b.seqByExt[extID]
+	b.mu.Unlock()
+	if seq == 0 {
+		return ""
+	}
+	return strconv.FormatUint(seq, 10)
 }
 
 // revokeExtension revokes every live grant and drops every mark for extID.

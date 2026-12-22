@@ -3,6 +3,7 @@ package strength
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 
@@ -256,7 +257,7 @@ func (s *Strength) exerciseSections(ctx context.Context, state pageState, lang s
 		}
 	}
 
-	recent, err := s.store.ListSets(ctx, SetFilter{ExerciseID: exercise.ID, Limit: 10})
+	recent, err := s.store.ListSets(ctx, SetFilter{ExerciseID: exercise.ID, ActiveOnly: true, Limit: 10})
 	if err != nil {
 		return "", nil, err
 	}
@@ -562,6 +563,12 @@ func (s *Strength) draftSections(ctx context.Context, state *pageState, lang str
 					active = append(active, exercise)
 				}
 			}
+			sort.Slice(active, func(i, j int) bool {
+				if active[i].Name != active[j].Name {
+					return active[i].Name < active[j].Name
+				}
+				return active[i].ID < active[j].ID
+			})
 			if len(active) > 0 {
 				choices := make([]wire.Choice, 0, min(len(active), pageSetLimit))
 				for _, exercise := range active {
@@ -611,7 +618,9 @@ func (s *Strength) messagePage(lang, message string) (string, []wire.Section) {
 
 func backSection(lang string) wire.Section {
 	return wire.Section{Key: "back", Items: []wire.Component{
-		navButton(tr(lang, "action.back"), "back"),
+		// The Health root intercepts the generic "back" action before feature
+		// dispatch. This feature-scoped id reaches applyBack instead.
+		navButton(tr(lang, "action.back"), "strength.back"),
 	}}
 }
 
