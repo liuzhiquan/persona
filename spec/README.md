@@ -66,6 +66,7 @@ spec/
     review/           what the node's git.review answers (empty fields left out), written by the node and decoded by iOS
     look-colors/      automatic theme color seed extraction from avatar pixels, checked by the hub (Go), web (TypeScript) and Apple (Swift)
     markdown/         shared Markdown dialect fixtures (double-tilde-only strikethrough across web, Apple, Android, Go and Harmony)
+    html-preview-reads/ which files beside an HTML page its preview reads with scripts and network on, checked by iOS and the web
     tokens/           设计 token 的校验夹具（如该领域提供）
   tokens/             设计 token 的来源文件，见 D7
 ```
@@ -125,6 +126,7 @@ spec/
 | token-count | [README](fixtures/token-count/README.md): how a count of model tokens reads on every client and in every language (#19299, `docs/design/DESIGN_SYSTEM.md` "Token counts"): the number under 1,000, then K / M / B / T with three significant digits, checked by the hub (`i18n.TokenCount`), the web (`formatTokens`) and iOS (`TokenFormat.count`) |
 | time-rule | [README](fixtures/time-rule/README.md): how a past moment reads on every client (`docs/design/DESIGN_SYSTEM.md` "5.8 Times"): Just now, minutes and hours within today, the date before it, split by the calendar day; replayed by iOS (`WhenText.form`) and the web |
 | markdown | [README](fixtures/markdown/README.md): shared Markdown dialect rules (`#23667`: double-tilde-only `~~...~~` strikethrough, keeping single-tilde approximations and ranges literal), replayed by Web, Server (Go), Android, Apple, and Harmony |
+| html-preview-reads | [README](fixtures/html-preview-reads/README.md): which files beside an `.html` page its preview reads when the page's scripts and network are both on: below the page's folder or the conversation's folder (not the home folder or above it), no hidden name, a web file type |
 | tokens | 见各自 [README](tokens/README.md)；校验夹具如放在 `fixtures/tokens/`，结构由该领域 README 说明 |
 
 ## 夹具约定

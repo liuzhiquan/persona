@@ -229,3 +229,49 @@ describe("HtmlPreview script notice and custom sandbox", () => {
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("HtmlPreview with scripts and network on", () => {
+  it("reads again inside the page's and the conversation's folders, sending them as within", async () => {
+    const page = '<html><head><link rel="stylesheet" href="../css/x.css"><link rel="stylesheet" href="../../notes/a.css"></head><body>hi</body></html>';
+    const answer = (url: string) => new Response(url.includes("x.css") ? "h1 { color: blue }" : "p { color: red }",
+                                                 { headers: { "Content-Type": "text/css" } });
+    let held: (() => void) | null = null;
+    const fetched = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes("within=")) return Promise.resolve(answer(url));
+      return new Promise<Response>((resolve) => { held = () => resolve(answer(url)); });
+    });
+    vi.stubGlobal("fetch", fetched);
+    act(() => root.render(<HtmlPreview html={page} title="page" mid="m1" path="/home/user/project/site/index.html"
+                                       cwd="/home/user/project" home="/home/user" />));
+    const settle = async (done: () => boolean) => {
+      for (let i = 0; i < 50 && !done(); i++) await flush();
+    };
+    await settle(() => frame() !== null);
+    expect(fetched).toHaveBeenCalledTimes(2); // both switches off: read as before
+    expect(fetched.mock.calls.every(([u]) => !String(u).includes("within="))).toBe(true);
+    const chip = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === t(label))!;
+    await act(async () => chip("session-files-htmlpreview.scripts").click());
+    await flush();
+    expect(fetched).toHaveBeenCalledTimes(2); // scripts alone: nothing read again
+    const added: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) added.push(n.getAttribute("srcdoc") ?? "");
+    });
+    watch.observe(host, { childList: true, subtree: true });
+    await act(async () => chip("session-files-htmlpreview.network").click());
+    await settle(() => held !== null);
+    watch.disconnect();
+    expect(added, "the page read in with the switches off was shown with both on").toEqual([]);
+    expect(frame()).toBeNull();
+    const again = fetched.mock.calls.slice(2).map(([u]) => String(u));
+    expect(again).toHaveLength(1); // the style sheet outside both folders is never asked for
+    expect(again[0]).toContain(encodeURIComponent("/home/user/project/css/x.css"));
+    expect(again[0]).toContain(`&within=${encodeURIComponent("/home/user/project/site")}&within=${encodeURIComponent("/home/user/project")}`);
+    await act(async () => held!());
+    await settle(() => frame() !== null);
+    expect(frame()?.getAttribute("srcdoc")).toContain("color: blue");
+    expect(frame()?.getAttribute("srcdoc")).toContain('href="../../notes/a.css"');
+    expect(host.textContent).toContain(t("session-files-htmlpreview.missing", { count: 1 }));
+  });
+});

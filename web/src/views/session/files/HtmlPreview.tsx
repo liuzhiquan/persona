@@ -6,6 +6,7 @@ import { fetchWithAuth } from "../../../lib/url-sign";
 import { useArtifactsEnabled } from "../../../lib/artifacts-availability";
 import { boundedBlobReader } from "../../../lib/bounded-blob";
 import { inlineSiblings } from "../../../lib/html-inline";
+import { htmlReadScope } from "../../../lib/html-read-scope";
 import { hasScripts, previewDocument, relativeRefs, sandboxFor, type PreviewPolicy } from "../../../lib/html-preview";
 import { navigate } from "../../../lib/router";
 import { cx, IconButton, Loading, toast } from "../../../ui/atoms";
@@ -16,6 +17,8 @@ export function HtmlPreview({
   title,
   mid,
   path,
+  cwd,
+  home,
   sandbox = sandboxFor,
   referrerPolicy,
   onReload,
@@ -24,6 +27,9 @@ export function HtmlPreview({
   title: string;
   mid: string;
   path: string;
+  /** The conversation's folder and the computer's home folder: where the page may read with scripts and network on. */
+  cwd?: string | null;
+  home?: string | null;
   sandbox?: (policy: PreviewPolicy) => string;
   referrerPolicy?: HTMLAttributeReferrerPolicy;
   onReload?: () => void;
@@ -38,15 +44,20 @@ export function HtmlPreview({
   const frameKey = `${reloads}:${scripts}:${network}`;
   const hasPageScripts = useMemo(() => hasScripts(html), [html]);
   const local = useMemo(() => relativeRefs(html), [html]);
+  // With scripts and network both on, only the files the read scope allows are read, and the computer confines each
+  // read to its folders again (`within`); a page read in for other switches is never shown (html-read-scope.ts).
+  const open = scripts && network;
   // files beside the page, read from the machine and put into it: the frame has no address to load them from
-  const [inlined, setInlined] = useState<{ html: string; loaded: number; missing: number } | null>(null);
+  const [read, setRead] = useState<{ html: string; loaded: number; missing: number; open: boolean } | null>(null);
+  const inlined = read && read.open === open ? read : null;
   useEffect(() => {
     let live = true;
-    setInlined(null);
+    setRead(null);
     if (!local) {
-      setInlined({ html, loaded: 0, missing: 0 });
+      setRead({ html, loaded: 0, missing: 0, open });
       return;
     }
+    const scope = open ? htmlReadScope(path, cwd, home) : undefined;
     const closed = new AbortController();
     void inlineSiblings(html, path, async (p, maxBytes) => {
       closed.signal.throwIfAborted();
@@ -54,7 +65,7 @@ export function HtmlPreview({
       const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
       const signal = AbortSignal.any([closed.signal, timeout.signal]);
       try {
-        const res = await fetchWithAuth(fileDownloadURL(mid, p, ""), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, p, "", { within: scope?.roots }), { signal });
         if (!res.ok) {
           await res.body?.cancel();
           return null;
@@ -64,14 +75,14 @@ export function HtmlPreview({
       } finally {
         clearTimeout(timer);
       }
-    }, closed.signal)
+    }, closed.signal, scope)
       .catch(() => ({ html, loaded: 0, missing: local }))
-      .then((r) => live && setInlined(r));
+      .then((r) => live && setRead({ ...r, open }));
     return () => {
       live = false;
       closed.abort();
     };
-  }, [html, path, mid, local, reloads]);
+  }, [html, path, mid, local, reloads, open, cwd, home]);
   const srcDoc = useMemo(() => (inlined ? previewDocument(inlined.html, { scripts, network }) : ""), [inlined, scripts, network]);
   const state = scripts && network ? t("session-files-htmlpreview.state_both") : scripts ? t("session-files-htmlpreview.state_scripts") : network ? t("session-files-htmlpreview.state_network") : t("session-files-htmlpreview.state_none");
   const chip = (on: boolean) => cx("h-6 shrink-0 rounded-[6px] px-2 text-label font-medium whitespace-nowrap transition-colors", on ? "bg-orange-tint text-orange" : "text-ink-3 hover:bg-hover hover:text-ink");

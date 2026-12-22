@@ -333,6 +333,7 @@ export function FileView({
   const downloadGen = useRef(0);
   useEffect(() => () => { downloadGen.current += 1; }, [fileScope]);
   const features = useStore((s) => s.features);
+  const home = useStore((s) => s.machines.find((m) => m.id === mid)?.home);
   // Edit (#5829): text files up to 1 MB read whole, where the hub writes files
   const canWrite = !readOnly && hubHas(features, FILE_WRITE_FEATURE);
   const canPreviewArchive = hubHas(features, FILE_ARCHIVE_FEATURE);
@@ -628,7 +629,7 @@ export function FileView({
           <Loading label={t("session-files-fileview.reading_size", { size: bytes(f.size) })} />
         </div>
       ) : (
-        <HtmlPreview html={doc.text} title={f.name} mid={mid} path={f.path} />
+        <HtmlPreview html={doc.text} title={f.name} mid={mid} path={f.path} cwd={sid ? cwd : undefined} home={home} />
       );
   } else if (kind === "notebook" && mode === "rendered" && !notebook?.error && !(doc.next > 0 && !wantAll)) {
     body = notebook?.nb ? (

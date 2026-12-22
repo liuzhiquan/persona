@@ -1,8 +1,10 @@
 // Files a previewed HTML page uses from beside it (pictures, style sheets and their fonts / imports, scripts, icons),
 // read from the machine through the hub and put into the page itself (data: URLs, inline <style> / <script>): the
 // preview frame has no address to load them from and no network (docs/web/web.md "HTML preview", #1413). The page is parsed
-// with DOMParser, whose documents load nothing and run nothing.
+// with DOMParser, whose documents load nothing and run nothing. With the page's scripts and network both on, only the
+// files its read scope allows are read (html-read-scope.ts); the rest stay as written.
 import { isRelativeRef, resolveRelative, rewriteCssUrls } from "./html-preview";
+import { readsFile, type HtmlReadScope } from "./html-read-scope";
 
 export type ReadFile = (path: string, maxBytes: number) => Promise<Blob | null>;
 
@@ -82,8 +84,17 @@ async function dataURL(blob: Blob, path: string, signal?: AbortSignal): Promise<
   }
 }
 
-/** The page with what it uses from beside it inlined; how many files that took and how many could not be read. */
-export async function inlineSiblings(html: string, pagePath: string, read: ReadFile, signal?: AbortSignal): Promise<{ html: string; loaded: number; missing: number }> {
+/**
+ * The page with what it uses from beside it inlined; how many files that took and how many could not be read. `scope`:
+ * only the files it allows are read (scripts and network both on); without one, any file beside the page is read.
+ */
+export async function inlineSiblings(
+  html: string,
+  pagePath: string,
+  read: ReadFile,
+  signal?: AbortSignal,
+  scope?: HtmlReadScope,
+): Promise<{ html: string; loaded: number; missing: number }> {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const blobs = new Map<string, Promise<Blob | null>>();
   const placed = new Set<string>();
@@ -92,6 +103,7 @@ export async function inlineSiblings(html: string, pagePath: string, read: ReadF
   let missing = 0;
   const forPlacement = async (path: string, binary: boolean): Promise<Blob | null> => {
     signal?.throwIfAborted();
+    if (scope && !readsFile(scope, path)) { missing++; return null; }
     const limit = Math.min(INLINE_LIMITS.fileBytes, remaining);
     let pending = blobs.get(path);
     if (!pending) {

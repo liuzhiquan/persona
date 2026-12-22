@@ -817,8 +817,10 @@ export async function visualizationHTML(mid: string, sid: string, itemID: string
 
 /** Tokenless machine file download route (docs/protocol/protocol.md "File preview"): fetch callers send Authorization
  * headers, while browser links/media use short-lived single-file signed URLs (`lib/url-sign.ts`). */
-export function fileDownloadURL(mid: string, path: string, cwd?: string, opts: { inline?: boolean } = {}) {
-  return `${BASE}/api/v1/machines/${enc(mid)}/file/download?path=${enc(path)}&cwd=${enc(cwd ?? "")}${opts.inline ? "&inline=1" : ""}`;
+/** `within`: folders the computer confines the read to (an HTML page's files, docs/protocol/protocol.md `file/download`). */
+export function fileDownloadURL(mid: string, path: string, cwd?: string, opts: { inline?: boolean; within?: readonly string[] } = {}) {
+  const within = (opts.within ?? []).map((dir) => `&within=${enc(dir)}`).join("");
+  return `${BASE}/api/v1/machines/${enc(mid)}/file/download?path=${enc(path)}&cwd=${enc(cwd ?? "")}${opts.inline ? "&inline=1" : ""}${within}`;
 }
 
 /** Tokenless machine file thumbnail route, at most `size` px on its long side, or 404 `no_thumbnail`.
