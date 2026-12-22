@@ -1,0 +1,7 @@
+{
+  "name": "Health",
+  "description": "A home for health intake, strength training, archived records and authorized phone sync.",
+  "ui": {
+    "home": "Health"
+  }
+}

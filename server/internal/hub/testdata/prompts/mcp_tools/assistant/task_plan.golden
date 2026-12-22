@@ -1,6 +1,6 @@
 {
   "name": "task_plan",
-  "description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional repo-work lookup only. See persona-work task-plan.md\n\nwait_seconds observes one immediate inline dispatch ≤50s: completed(input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review supervises. Old nodes time out, no wrong reply",
+  "description": "Main/lead,readonly,user_requested,preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. persona-work task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply",
   "input_schema": {
     "type": "object",
     "required": [
@@ -45,8 +45,7 @@
                 "visual",
                 "diagnose",
                 "unknown"
-              ],
-              "description": "Kind"
+              ]
             },
             "read_scopes": {
               "type": "object",

@@ -74,7 +74,8 @@ type ttsBridgeConfig struct {
 	onStart         func(gen uint64) // called once right before synthesizing the turn's first speakable piece
 	onFrame         func(gen uint64, pcm []byte)
 	onDone          func(gen uint64, cancelled bool, err error)
-	onError         func(gen uint64, err error) // called when a piece's text is not (fully) spoken
+	onError         func(gen uint64, err error)                      // called when a piece's text is not (fully) spoken
+	onPiece         func(gen uint64, text string, end time.Duration) // a piece spoken whole, its audio ending end into the turn
 	logf            func(format string, args ...any)
 }
 
@@ -94,6 +95,7 @@ type ttsBridge struct {
 	onFrame         func(gen uint64, pcm []byte)
 	onDone          func(gen uint64, cancelled bool, err error)
 	onError         func(gen uint64, err error)
+	onPiece         func(gen uint64, text string, end time.Duration)
 	logf            func(format string, args ...any)
 
 	nextGen      atomic.Uint64 // monotonic turn generation allocator (1, 2, ...)
@@ -106,6 +108,7 @@ type ttsBridge struct {
 
 	mu        sync.Mutex
 	closed    bool
+	lastLang  string     // previous turn's decided ISO 639-1 language in this call ("", "ja", or "zh")
 	running   *ttsTurn   // turn currently owned by the worker goroutine
 	pending   []*ttsTurn // FIFO queue of turns waiting for the worker goroutine
 	cancelled []uint64   // queued turns cancelled before the worker picked them up
@@ -121,6 +124,8 @@ type ttsTurn struct {
 	chunker   *ttsChunker
 	queue     []string // protected by ttsBridge.mu
 	textEnded bool     // protected by ttsBridge.mu
+	lang      string   // inferred language for this turn ("", "ja", or "zh"); protected by ttsBridge.mu
+	hanCount  int      // Han runes received so far in this turn; protected by ttsBridge.mu
 	notify    chan struct{}
 }
 
@@ -165,6 +170,7 @@ func newTTSBridge(cfg ttsBridgeConfig) *ttsBridge {
 		onFrame:         cfg.onFrame,
 		onDone:          cfg.onDone,
 		onError:         cfg.onError,
+		onPiece:         cfg.onPiece,
 		logf:            cfg.logf,
 		wake:            make(chan struct{}, 1),
 	}
@@ -237,6 +243,7 @@ func (b *ttsBridge) Feed(gen uint64, delta string) {
 		b.mu.Unlock()
 		return
 	}
+	t.observeText(delta)
 	pieces := t.chunker.Push(delta)
 	if len(pieces) > 0 {
 		t.queue = append(t.queue, pieces...)
@@ -516,6 +523,7 @@ func (b *ttsBridge) send(t *ttsTurn, p ttsPiece, send int, deferClock bool) *tts
 		f.startClock()
 	}
 	wait := b.client.headerTimeout + time.Duration(p.units)*b.waitPerUnit
+	lang := b.turnLang(t)
 	go func() {
 		defer close(f.done)
 		total := 0
@@ -523,6 +531,7 @@ func (b *ttsBridge) send(t *ttsTurn, p ttsPiece, send int, deferClock bool) *tts
 			firstAudio:   wait,
 			startClock:   clock,
 			onFirstAudio: func() { f.firstAt.Store(time.Now().UnixNano()) },
+			language:     lang,
 		}, func(pcm []byte, rate int) error {
 			if total += len(pcm); total > ttsMaxPieceBytes {
 				return errTTSPieceTooLong
@@ -626,7 +635,7 @@ func (b *ttsBridge) runTurn(t *ttsTurn) {
 	started := false
 	pieceNo := 0
 	failedInRow := 0
-	skipped, skippedUnits := 0, 0
+	skipped, skippedUnits, turnBytes := 0, 0, 0
 	var ts ttsTurnStats
 
 	isStale := func() bool {
@@ -886,6 +895,9 @@ func (b *ttsBridge) runTurn(t *ttsTurn) {
 		audio := pcmDuration(outBytes, b.outputRate)
 		if err == nil && !gotAudio && head.piece.units > 0 {
 			err = errTTSNoAudio // an answer with no audio is a failed piece, not a spoken one
+		}
+		if turnBytes += outBytes; err == nil && gotAudio && b.onPiece != nil {
+			b.onPiece(t.gen, head.piece.text, pcmDuration(turnBytes, b.outputRate)) // what of the turn was heard (#33179)
 		}
 		if gotAudio {
 			// Measured for pre-roll only when the piece arrived whole; counted for the log either way.
@@ -1413,8 +1425,60 @@ func (b *ttsBridge) popPiece(t *ttsTurn) (string, bool) {
 	return piece, true
 }
 
+const ttsChineseHanThreshold = 8
+
+// isTTSJapaneseMarker reports whether r is a hiragana, katakana, prolonged sound mark (U+30FC), or
+// ideographic iteration mark (U+3005) indicating a Japanese reply.
+func isTTSJapaneseMarker(r rune) bool {
+	return (r >= 0x3041 && r <= 0x3096) ||
+		(r >= 0x30A1 && r <= 0x30FA) ||
+		r == 0x30FC ||
+		r == 0x3005
+}
+
+// observeText updates the turn's inferred language from newly arrived text (ttsBridge.mu held).
+// Any kana or U+3005 locks the turn to "ja" for the rest of the turn; otherwise >= 8 Han runes
+// without kana infers "zh". Turns with neither kana nor Han characters (such as English-only or
+// symbol-only replies) stay undecided ("") with hanCount == 0 and omit language.
+func (t *ttsTurn) observeText(delta string) {
+	if t.lang == "ja" {
+		return
+	}
+	for _, r := range delta {
+		if isTTSJapaneseMarker(r) {
+			t.lang = "ja"
+			return
+		}
+		if unicode.Is(unicode.Han, r) {
+			t.hanCount++
+		}
+	}
+	if t.lang == "" && t.hanCount >= ttsChineseHanThreshold {
+		t.lang = "zh"
+	}
+}
+
+// turnLang returns the language hint to send for a piece of turn t: the turn's own decided
+// language if known; else the previous turn's language in this call only when the turn has
+// received at least one Han character (so English-only or symbol-only turns do not inherit
+// "ja"/"zh"); else "".
+func (b *ttsBridge) turnLang(t *ttsTurn) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t.lang != "" {
+		return t.lang
+	}
+	if t.hanCount > 0 {
+		return b.lastLang
+	}
+	return ""
+}
+
 func (b *ttsBridge) finishTurn(t *ttsTurn, cancelled bool, err error) {
 	b.mu.Lock()
+	if t.lang != "" {
+		b.lastLang = t.lang
+	}
 	if b.running == t {
 		b.running = nil
 	}

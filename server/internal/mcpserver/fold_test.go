@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1755,6 +1756,66 @@ func TestFoldStateMismatchDiscoveryErrorAndDirectFallback(t *testing.T) {
 		}
 		if calls := rec.callRequests(); len(calls) != 2 {
 			t.Fatalf("calls = %+v", calls)
+		}
+	})
+}
+
+// persona_tool_call accepts the supervising supplement's core tools (toolfold.FoldCallableCore), and the prompts send
+// a model that cannot see a tool to search for it by name, so a named or query search finds them, with the schema
+// tools/list advertises. A session that does not hold one does not find it, and a core tool that must be called by its
+// own name stays out of the results.
+func TestFoldSearchFindsCallableCoreOnlyWhenHeld(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	schema := json.RawMessage(`{"type":"object","properties":{"why_owner":{"type":"string"}}}`)
+	search := func(t *testing.T, args map[string]any) map[string]json.RawMessage {
+		t.Helper()
+		res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool, args))
+		if rerr != nil {
+			t.Fatalf("search %v: %+v", args, rerr)
+		}
+		text, isErr := foldResultText(t, res)
+		if isErr {
+			t.Fatalf("search %v: error %s", args, text)
+		}
+		var reply struct {
+			Tools []struct {
+				Name        string          `json:"name"`
+				InputSchema json.RawMessage `json:"inputSchema"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal([]byte(text), &reply); err != nil {
+			t.Fatalf("search %v: decode %q: %v", args, text, err)
+		}
+		found := map[string]json.RawMessage{}
+		for _, tool := range reply.Tools {
+			found[tool.Name] = tool.InputSchema
+		}
+		return found
+	}
+	t.Run("held", func(t *testing.T) {
+		tools := append(foldMainLikeTools(), foldNodeTool{Name: "ask_escalate", Description: "Escalate to the owner.", InputSchema: schema})
+		installFoldRecorder(t, foldReplyBody(t, "r-held", true, tools), []byte(`{"content":[{"type":"text","text":"ok"}]}`))
+		got, ok := search(t, map[string]any{"names": []string{"ask_escalate"}})["ask_escalate"]
+		if !ok {
+			t.Fatal("a named search does not find the held ask_escalate")
+		}
+		var a, b any
+		if json.Unmarshal(got, &a) != nil || json.Unmarshal(schema, &b) != nil || !reflect.DeepEqual(a, b) {
+			t.Fatalf("ask_escalate schema = %s, want the advertised %s", got, schema)
+		}
+		if _, ok := search(t, map[string]any{"query": "escalate"})["ask_escalate"]; !ok {
+			t.Fatal("a query search does not find the held ask_escalate")
+		}
+		if found := search(t, map[string]any{"names": []string{"kb_search"}}); len(found) != 0 {
+			t.Fatalf("a core tool called by its own name is in the results: %v", found)
+		}
+	})
+	t.Run("not_held", func(t *testing.T) {
+		installFoldRecorder(t, foldReplyBody(t, "r-not-held", true, foldMainLikeTools()), []byte(`{"content":[{"type":"text","text":"ok"}]}`))
+		for _, args := range []map[string]any{{"names": []string{"ask_escalate"}}, {"query": "escalate"}} {
+			if found := search(t, args); len(found) != 0 {
+				t.Fatalf("search %v in a session without ask_escalate found %v", args, found)
+			}
 		}
 	})
 }

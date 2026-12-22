@@ -55,8 +55,8 @@ func TestBoundedSocketWritesOversizedItemSnapshotAsPageRequest(t *testing.T) {
 }
 
 func TestSocketRecoveryHintWireFields(t *testing.T) {
-	paged := &client{urlFeatures: map[string]bool{featureSnapshotPages: true}}
-	padding := bytes.Repeat([]byte(" "), socketFrameBytes)
+
+	padding := bytes.Repeat([]byte(" "), proto.SocketFrameBytes)
 	for _, tc := range []struct {
 		name, frame, code string
 		fields            map[string]any
@@ -73,10 +73,10 @@ func TestSocketRecoveryHintWireFields(t *testing.T) {
 			want := map[string]any{"type": "error", "code": tc.code, "retryable": false}
 			maps.Copy(want, tc.fields)
 			var got map[string]any
-			if err := json.Unmarshal(paged.boundedSocketFrame(frame), &got); err != nil || !maps.Equal(got, want) {
+			if err := json.Unmarshal(proto.BoundedSocketFrame(frame, true), &got); err != nil || !maps.Equal(got, want) {
 				t.Fatalf("got %v (%v), want %v", got, err, want)
 			}
-			if !bytes.Equal((&client{}).boundedSocketFrame(frame), frame) {
+			if !bytes.Equal(proto.BoundedSocketFrame(frame, false), frame) {
 				t.Fatal("legacy socket changed the original frame")
 			}
 		})

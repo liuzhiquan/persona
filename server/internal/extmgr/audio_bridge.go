@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -50,8 +51,10 @@ const (
 // *kb.Store implements it.
 type audioRangeBackend interface {
 	AudioAppend(id string, from int64, pcm []byte) (kb.AudioRangeState, error)
+	AudioAppendDayFirstChunk(id string, from int64, pcm []byte, now time.Time) (kb.AudioRangeState, error)
 	AudioSync(id string) (kb.AudioRangeState, error)
 	AudioPutRange(id string, from int64, pcm []byte) (kb.AudioRangeState, error)
+	AudioPutRangeDayFirstChunk(id string, from int64, pcm []byte, now time.Time) (kb.AudioRangeState, error)
 	AudioReadRange(id string, from, maxBytes int64) (kb.AudioRangeRead, error)
 	AudioState(id string) (kb.AudioRangeState, error)
 	AudioMarkFinal(id string) error
@@ -345,6 +348,20 @@ func writeAudioRangeError(w http.ResponseWriter, err error) {
 	}
 }
 
+// audioDayFirst reports the explicit day-audio first-chunk option. It is a closed
+// 0/1 value, not a general write mode; the KB still verifies the recording kind and
+// only establishes a missing 36-hour window for an empty day recording.
+func audioDayFirst(r *http.Request) (bool, bool) {
+	switch r.URL.Query().Get("day_first") {
+	case "":
+		return false, true
+	case "1":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
 func (b *audioBridge) handleAppend(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) || !b.authorize(w, r) {
 		return
@@ -354,11 +371,22 @@ func (b *audioBridge) handleAppend(w http.ResponseWriter, r *http.Request) {
 		writeBridgeError(w, http.StatusBadRequest, "invalid_request", "valid recording id and non-negative from required")
 		return
 	}
+	dayFirst, ok := audioDayFirst(r)
+	if !ok {
+		writeBridgeError(w, http.StatusBadRequest, "invalid_request", "day_first must be 0 or 1")
+		return
+	}
 	body, ok := readAudioBody(w, r, audioBridgeFrameMost)
 	if !ok {
 		return
 	}
-	st, err := b.ranges.AudioAppend(id, from, body)
+	var st kb.AudioRangeState
+	var err error
+	if dayFirst {
+		st, err = b.ranges.AudioAppendDayFirstChunk(id, from, body, time.Now().UTC())
+	} else {
+		st, err = b.ranges.AudioAppend(id, from, body)
+	}
 	if err != nil {
 		writeAudioRangeError(w, err)
 		return
@@ -392,11 +420,22 @@ func (b *audioBridge) handlePutRange(w http.ResponseWriter, r *http.Request) {
 		writeBridgeError(w, http.StatusBadRequest, "invalid_request", "valid recording id and non-negative from required")
 		return
 	}
+	dayFirst, ok := audioDayFirst(r)
+	if !ok {
+		writeBridgeError(w, http.StatusBadRequest, "invalid_request", "day_first must be 0 or 1")
+		return
+	}
 	body, ok := readAudioBody(w, r, audioBridgePutMost)
 	if !ok {
 		return
 	}
-	st, err := b.ranges.AudioPutRange(id, from, body)
+	var st kb.AudioRangeState
+	var err error
+	if dayFirst {
+		st, err = b.ranges.AudioPutRangeDayFirstChunk(id, from, body, time.Now().UTC())
+	} else {
+		st, err = b.ranges.AudioPutRange(id, from, body)
+	}
 	if err != nil {
 		writeAudioRangeError(w, err)
 		return

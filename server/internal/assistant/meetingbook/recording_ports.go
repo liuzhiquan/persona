@@ -27,18 +27,42 @@ type Transcriptions interface {
 // Ports is the optional provider carried by the legacy Capture value. Its dependencies are the Assistant's existing
 // singletons; every KB resolution is deferred until a bridge call.
 type Ports struct {
-	knowledge    Knowledge
-	runCtx       func() context.Context
-	sessions     func() *meetingsessionapp.Service
-	roomTools    func() []string
-	target       func(ctx context.Context) (ref, choice string, err error)
-	transcribers Transcriptions
+	knowledge      Knowledge
+	runCtx         func() context.Context
+	sessions       func() *meetingsessionapp.Service
+	roomTools      func() []string
+	target         func(ctx context.Context) (ref, choice string, err error)
+	transcribers   Transcriptions
+	audioAdmission func() (release func(), ok bool)
+	// c5c2 is the optional *assistant.Service adapter for the seven private host methods. It is kept as any so the
+	// base Ports constructor used by older embedders does not gain a dependency on the root package.
+	c5c2 any
 }
 
 // newRecordingPorts binds the bridge to the Assistant's existing lazy accessors.
 func newRecordingPorts(knowledge Knowledge, runCtx func() context.Context, sessions func() *meetingsessionapp.Service,
-	roomTools func() []string, target func(context.Context) (string, string, error), transcribers Transcriptions) *Ports {
-	return &Ports{knowledge: knowledge, runCtx: runCtx, sessions: sessions, roomTools: roomTools, target: target, transcribers: transcribers}
+	roomTools func() []string, target func(context.Context) (string, string, error), transcribers Transcriptions,
+	audioAdmission ...func() (func(), bool)) *Ports {
+	p := &Ports{knowledge: knowledge, runCtx: runCtx, sessions: sessions, roomTools: roomTools, target: target, transcribers: transcribers}
+	if len(audioAdmission) > 0 {
+		p.audioAdmission = audioAdmission[0]
+	}
+	return p
+}
+
+// WithC5c2Assistant attaches the production Assistant adapter for the private model/session/todo/policy/delivery
+// ports. It returns p for chaining.
+func (p *Ports) WithC5c2Assistant(a any) *Ports {
+	p.c5c2 = a
+	return p
+}
+
+// EnterAudioStream applies the Manager's existing writer-lease gate before a candidate audio WebSocket is proxied.
+func (p *Ports) EnterAudioStream() (func(), bool) {
+	if p.audioAdmission == nil {
+		return func() {}, true
+	}
+	return p.audioAdmission()
 }
 
 // RecordingKBDocStore resolves the current engine for every bridge request, so a changed KB directory cannot pin

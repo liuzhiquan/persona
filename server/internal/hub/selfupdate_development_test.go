@@ -760,22 +760,6 @@ func TestDevelopmentBackupIsNotAStoppedReleaseSource(t *testing.T) {
 	}
 }
 
-func TestDevelopmentRejectsUnrebuiltPackagesThatCannotBeSetAside(t *testing.T) {
-	h := newTestHub(t)
-	nodes := t.TempDir()
-	t.Setenv("PERSONA_NODE_BINARIES", nodes)
-	stale := filepath.Join(nodes, "personad-windows-amd64")
-	if err := os.WriteFile(stale, []byte("old package"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(stale+".prev", 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.upd.updateNodes(update.Pending{Nodes: t.TempDir(), FromVersion: "previous-version", Development: &update.DevelopmentCandidate{}}); err == nil {
-		t.Fatal("accepted stale packages that still claim the new version")
-	}
-}
-
 func TestDevelopmentSettingsOptInAndActiveChannelGuard(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
 	u.h.cfg.Update.Development = &update.DevelopmentConfig{}

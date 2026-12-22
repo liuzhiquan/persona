@@ -120,6 +120,13 @@ func TestCrossMachinePlanContinuationExecuteApproval(t *testing.T) {
 				if !errors.As(err, &blocked) || blocked.code != "permission_escalation" || !strings.Contains(err.Error(), "decision_id") {
 					t.Fatalf("invalid scope decision was accepted: %v", err)
 				}
+				if tc.question || tc.research {
+					for _, want := range []string{"not marked grants_execute: true", `task_review(verdict="needs_user")`, "distinct_from"} {
+						if !strings.Contains(err.Error(), want) {
+							t.Fatalf("missing recovery hint %q: %v", want, err)
+						}
+					}
+				}
 				if tc.requested == "" {
 					return
 				}

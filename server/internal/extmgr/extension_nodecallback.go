@@ -174,15 +174,7 @@ func (h *Manager) BindNodeStorageRun(ctx context.Context, machineID, extensionID
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	initial, _ := json.Marshal(storage.NewState())
-	_, err = backend.ExtensionStorage(call, scope, initial, func(raw json.RawMessage, previous string) (json.RawMessage, any, bool, error) {
-		state, loadErr := storage.Load(raw)
-		if loadErr != nil {
-			return nil, nil, false, loadErr
-		}
-		state.ReplaceRun(scope.Run)
-		next, marshalErr := json.Marshal(state)
-		return next, nil, previous != scope.Run, marshalErr
-	})
+	_, err = backend.ExtensionStorage(call, scope, initial, storage.BindRun(scope.Run))
 	if err != nil {
 		return "", storeError(ctx, err)
 	}

@@ -158,7 +158,9 @@ no steps.
   "Judgement calls"; the cases give every session, so none shows it).
 - `can_wait`: true for deferred urgency, including visible owner decisions in Needs you; also true for the Can wait section.
 - `asks`: only on rows in Needs you or Can wait that an ask holds there, the most urgent first: a failed start's retry;
-  then every run that waits on the owner, the oldest first; then the to-do's own decision, when one also waits.
+  then every run that waits on the owner, the oldest first, one card once (a sub-agent's card that two of the to-do's
+  runs see, its task Agent's and the row that Agent folds under, is asked by the first of them the to-do lists); then
+  the to-do's own decision, when one also waits.
   - `id`: whose ask it is, `@`, and when it was asked, so a later ask of the same kind never takes an earlier one's id:
     `todo:<kind>@<round>` for the to-do's own ask with a round (`todo:decision@2026-11-10T09:00:00Z`);
     `todo:retry@<done_at>` for a failed start, since a retry that fails again stores a new `done_at`;

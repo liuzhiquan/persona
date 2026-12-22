@@ -340,9 +340,12 @@ test('HarmonyOS UI wiring connects VoiceBar and DevicePage voice Settings links 
   const indexSrc = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
   const transportSrc = readFileSync(new URL('../entry/src/main/ets/platform/HubTransport.ets', import.meta.url), 'utf8');
 
+  const settings = voiceBarSrc.slice(voiceBarSrc.indexOf("Button(tr('open_settings')"), voiceBarSrc.indexOf(".id('voicebar.notice.settings')"));
+  assert.match(settings, /\.responseRegion\(ButtonStyles\.barTouchRegion\(Tokens\.controlBar\)\)/);
   assert.match(voiceBarSrc, /voicebar\.notice\.settings/);
   assert.match(voiceBarSrc, /voiceSettingsDestination/);
-  assert.match(voiceBarSrc, /barTouchRegion\(34\)/);
+  assert.match(voiceBarSrc, /\.width\(Tokens\.touch\)\s*\.height\(Tokens\.touch\)/);
+  assert.match(voiceBarSrc, /\.responseRegion\(ButtonStyles\.touchRegion\(Tokens\.touch\)\)/);
   assert.match(devicePageSrc, /voice\.open_settings/);
   assert.match(devicePageSrc, /voiceSettingsDestination/);
   assert.match(conversationSrc, /onOpenVoiceSettings/);

@@ -416,7 +416,7 @@ struct SpaceView: View {
                 }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(sessions) { s in
-                        NavigationLink(value: s.key) { SlotCard(session: s, pending: model.interactions(for: s.key).count, muted: model.isMuted(s), pane: roles[s.key], preferHerdrTabName: model.prefersHerdrTabName(for: s)) }
+                        NavigationLink(value: s.key) { SlotCard(session: s, pending: model.interactions(for: s.key).filter(\.answerableHere).count, muted: model.isMuted(s), pane: roles[s.key], preferHerdrTabName: model.prefersHerdrTabName(for: s)) }
                             .buttonStyle(.plain)
                     }
                     Button { showNew = true } label: {

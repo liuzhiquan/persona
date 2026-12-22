@@ -4,7 +4,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 

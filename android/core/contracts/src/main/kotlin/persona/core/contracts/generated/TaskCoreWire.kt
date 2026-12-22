@@ -397,6 +397,16 @@ data class TaskSummary(
      */
     @SerialName("due_at") val dueAt: String? = null,
     /**
+     * When the owner last looked, as TaskWritten.seen_at. Absent while unseen, and from older managers, which cannot
+     * say either way.
+     */
+    @SerialName("seen_at") val seenAt: String? = null,
+    /**
+     * The parent task's id, on a subtask only. Absent on other tasks, from older managers, and for an extension's
+     * token that is not shown the parent. The parent may be on another page, or deleted since.
+     */
+    @SerialName("part_of") val partOf: TaskID? = null,
+    /**
      * The slug of the project the task belongs to; absent when it belongs to no project.
      */
     val project: String? = null,

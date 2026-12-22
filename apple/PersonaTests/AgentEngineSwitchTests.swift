@@ -441,6 +441,20 @@ struct AgentEngineSwitchTests {
 
     // MARK: - Multi-leg stitching, unavailable/failed states, and parked-leg routing
 
+    @Test func engineHistoryMergeKeepsLastExistingCopyAndPrefersIncoming() {
+        let existing = [
+            makeItem(2, id: "saved", text: "Original saved"),
+            makeItem(3, id: "updated", text: "Original update"),
+            makeItem(2, id: "saved", text: "Last saved"),
+            makeItem(3, id: "updated", text: "Last cached update"),
+        ]
+        let incoming = [makeItem(3, id: "updated", text: "Fetched update"), makeItem(1, id: "older")]
+
+        let merged = EngineHistoryController.merge(existing: existing, incoming: incoming)
+        #expect(merged.map(\.id) == ["older", "saved", "updated"])
+        #expect(merged.map(\.text) == ["hello", "Last saved", "Fetched update"])
+    }
+
     @Test func engineHistoryControllerStitchesLegsHandlesUnavailableAndRedirectsParkedLinks() async throws {
         let active = try decodeSession("""
         {

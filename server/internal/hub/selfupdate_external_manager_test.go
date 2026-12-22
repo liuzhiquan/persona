@@ -83,7 +83,7 @@ func TestCommittedReleaseResumesConfirmationOnRestart(t *testing.T) {
 					t.Fatalf("Edge did not admit a confirmation-only restart: controlled=%t, %v", controlled, err)
 				}
 				u := newUpdater(h)
-				u.dir = dir
+				u.dir, u.exec = dir, h.upd.exec // newTestHub's: a rollback must fail the test, not exec
 				h.upd = u
 				if updating, err := u.boot(); err != nil || !updating || u.controlledBoot != nil {
 					t.Fatalf("boot did not resume confirmation: updating=%t controlled=%v err=%v", updating, u.controlledBoot, err)

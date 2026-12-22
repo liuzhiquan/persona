@@ -1,7 +1,14 @@
 // Pure Files & Workspace preview scene for InterfaceLayoutPreview (lazy-loaded on scene selection).
+// Composes real presentational Files atoms (FilesBreadcrumbSegmentFace, FilesEntryRowAtom), IconButton, Menu, and Pill.
 import { t } from "../../../../../i18n";
-import { IconButton, Menu, useMenu } from "../../../../../ui/atoms";
+import { IconButton, Menu, Pill, useMenu } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
+import {
+  filesBreadcrumbChipClass,
+  FilesBreadcrumbSegmentFace,
+  FilesEntryRowAtom,
+  filesPathBarClass,
+} from "../../../../session/files/FilesAtoms";
 import {
   createPickItem,
   makeMenuItems,
@@ -9,6 +16,12 @@ import {
   visibleForBar,
   type PreviewSceneCommonProps,
 } from "../previewShared";
+
+const SAMPLE_SEGMENTS = [
+  { path: "/home/workspace", title: "Home", home: true },
+  { path: "/home/workspace/persona", title: "persona", isSession: true },
+  { path: "/home/workspace/persona/notes", title: "notes" },
+] as const;
 
 export function FilesScene({
   formFactor,
@@ -29,21 +42,30 @@ export function FilesScene({
   const filePreviewRegion = regionsById.get("core/files.preview")!;
   const pickItem = createPickItem(onSelectItem);
 
-  const workspaceTabsSplit = visibleForBar(workspaceTabsRegion.items, showHidden);
+  const workspaceTabsSplit = visibleForBar(workspaceTabsRegion.items, showHidden, workspaceTabsRegion.limit);
   const workspaceTabsMoreItems = makeMenuItems(
     "core/files.workspace-tabs",
     workspaceTabsSplit.overflow,
     onSelectItem,
     workspaceTabsMoreMenu.anchor,
   );
-  const fileBrowserSplit = visibleForBar(fileBrowserRegion.items, showHidden);
+  const fileBrowserSplit = visibleForBar(fileBrowserRegion.items, showHidden, fileBrowserRegion.limit);
   const fileBrowserMoreItems = makeMenuItems(
     "core/files.browser-toolbar",
     fileBrowserSplit.overflow,
     onSelectItem,
     fileBrowserMoreMenu.anchor,
   );
-  const fileToolbarSplit = visibleForBar(fileToolbarRegion.items, showHidden);
+  // Only the six FileView header actions participate in the preview limit. Port, archive download
+  // and archive filter are independent tail controls in `projectFilePreviewToolbar`.
+  const FILE_PREVIEW_TAIL_IDS = new Set([
+    "core/files.preview-port",
+    "core/files.archive-entry-download",
+    "core/files.archive-filter",
+  ]);
+  const fileToolbarSplit = visibleForBar(
+    fileToolbarRegion.items, showHidden, fileToolbarRegion.limit, FILE_PREVIEW_TAIL_IDS,
+  );
   const fileMoreItems = makeMenuItems(
     "core/files.preview-toolbar",
     fileToolbarSplit.overflow,
@@ -143,6 +165,28 @@ export function FilesScene({
           )}
         </PreviewZone>
       </div>
+
+      <div className={filesPathBarClass(formFactor === "compact")} aria-hidden="true">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto scrollbar-none">
+          {SAMPLE_SEGMENTS.map((s, i) => {
+            const current = i === SAMPLE_SEGMENTS.length - 1;
+            return (
+              <span key={s.path} className="flex shrink-0 items-center gap-0.5">
+                {i > 0 && <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0 text-ink-3" />}
+                <span className={filesBreadcrumbChipClass(current)}>
+                  <FilesBreadcrumbSegmentFace
+                    title={s.title}
+                    home={"home" in s && s.home}
+                    isSession={"isSession" in s && s.isSession}
+                    sessionBadgeLabel={t("files-nav.session")}
+                  />
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-line px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {formFactor === "compact" && (
@@ -197,32 +241,41 @@ export function FilesScene({
         </PreviewZone>
       </div>
 
-      <PreviewZone
-        regionId="core/files.preview"
-        activeRegionId={activeRegionId}
-        focusedItemId={focusedItemId}
-        onSelectZone={onSelectZone}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
-      >
-        {filePreviewRegion.variant !== "default" && (
-          <div className="flex items-center gap-1.5 rounded-control bg-accent-tint px-2.5 py-1 text-submeta font-medium text-accent-ink">
-            <Icon name="sparkles" size={12} />
-            <span>
-              {t(
-                filePreviewRegion.variant === "outline"
-                  ? "settings-ui-layout.ribbon_preview_outline"
-                  : "settings-ui-layout.ribbon_preview_enhanced",
-              )}
-            </span>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {formFactor === "regular" && (
+          <div className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-line bg-inset p-2">
+            <FilesEntryRowAtom name="docs" dir gitMark="M" />
+            <FilesEntryRowAtom name="release-plan.md" meta="4.2 KB" gitMark="M" active />
+            <FilesEntryRowAtom name="README.md" meta="1.8 KB" />
           </div>
         )}
-        <h4 className="m-0 text-base font-semibold text-ink">{t("settings-ui-layout.sample_header_title")}</h4>
-        <p className="m-0 text-label leading-relaxed text-ink-2">{t("settings-ui-layout.sample_assistant_lead")}</p>
-        <div className="flex flex-col gap-2 rounded-card border border-line bg-inset p-3 text-label text-ink">
-          <div>1. {t("settings-ui-layout.sample_assistant_bullet_1")}</div>
-          <div>2. {t("settings-ui-layout.sample_assistant_bullet_2")}</div>
-        </div>
-      </PreviewZone>
+        <PreviewZone
+          regionId="core/files.preview"
+          activeRegionId={activeRegionId}
+          focusedItemId={focusedItemId}
+          onSelectZone={onSelectZone}
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
+        >
+          {filePreviewRegion.variant !== "default" && (
+            <div className="flex items-center gap-1.5">
+              <Pill tone="accent" size="sm">
+                <Icon name="sparkles" size={11} className="mr-1 shrink-0" />
+                {t(
+                  filePreviewRegion.variant === "outline"
+                    ? "settings-ui-layout.ribbon_preview_outline"
+                    : "settings-ui-layout.ribbon_preview_enhanced",
+                )}
+              </Pill>
+            </div>
+          )}
+          <h4 className="m-0 text-base font-semibold text-ink">{t("settings-ui-layout.sample_header_title")}</h4>
+          <p className="m-0 text-label leading-relaxed text-ink-2">{t("settings-ui-layout.sample_assistant_lead")}</p>
+          <div className="flex flex-col gap-2 rounded-card border border-line bg-inset p-3 text-label text-ink">
+            <div>1. {t("settings-ui-layout.sample_assistant_bullet_1")}</div>
+            <div>2. {t("settings-ui-layout.sample_assistant_bullet_2")}</div>
+          </div>
+        </PreviewZone>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexclaims"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexclaims"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

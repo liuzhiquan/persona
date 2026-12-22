@@ -14,6 +14,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,7 @@ type avatarPosters struct {
 	url      string // <avatar_url>/poster
 	avatarID string
 	key      string
+	video    avatarVideoSize // avatar_video's <W>x<H> (zero: none): asked for, and a poster of another aspect is logged as such
 	client   *http.Client
 	logf     func(string, ...any)
 	changed  func() // after the poster's version changed, never with mu held
@@ -79,7 +81,7 @@ func newAvatarPosters(ep AvatarEndpoint, client *http.Client, logf func(string, 
 		return nil
 	}
 	return &avatarPosters{url: strings.TrimRight(ep.url, "/") + "/poster", avatarID: ep.avatarID, key: ep.key,
-		client: client, logf: logf, changed: changed, base: context.Background}
+		video: ep.size, client: client, logf: logf, changed: changed, base: context.Background}
 }
 
 // version is the current poster's version, "" when there is none.
@@ -98,6 +100,12 @@ func (p *avatarPosters) current() *avatarPoster {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.cur
+}
+
+// hasETag: the poster kept is the one the service's ETag etag names (a switched look's answer, avatar_controls.go).
+func (p *avatarPosters) hasETag(etag string) bool {
+	c := p.current()
+	return c != nil && c.etag != "" && c.etag == etag
 }
 
 // refresh asks the service again in the background unless a request is under way; it never waits.
@@ -174,8 +182,18 @@ func (a *avatarPoster) versionOr() string {
 // (never an address or a key).
 func (p *avatarPosters) fetch(ctx context.Context, etag string) (what int, img *avatarPoster, why string) {
 	u := p.url
+	q := url.Values{}
 	if p.avatarID != "" {
-		u += "?avatar_id=" + url.QueryEscape(p.avatarID)
+		q.Set("avatar_id", p.avatarID)
+	}
+	if v := p.video; v.known() {
+		// The video's own size, so the service frames the poster as it does the video (a portrait video, a portrait
+		// poster); with only avatar_video's longer side, the service picks the poster's shape as before.
+		q.Set("width", strconv.Itoa(v.width))
+		q.Set("height", strconv.Itoa(v.height))
+	}
+	if len(q) > 0 {
+		u += "?" + q.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -220,7 +238,17 @@ func (p *avatarPosters) fetch(ctx context.Context, etag string) (what int, img *
 	}
 	sum := sha256.Sum256(body)
 	img = &avatarPoster{body: body, ctype: ctype, version: hex.EncodeToString(sum[:8]), etag: posterETag(resp.Header.Get("ETag"))}
-	return posterNew, img, fmt.Sprintf("%s, %d bytes, %dx%d", strings.TrimPrefix(ctype, "image/"), len(body), w, h)
+	why = fmt.Sprintf("%s, %d bytes, %dx%d", strings.TrimPrefix(ctype, "image/"), len(body), w, h)
+	if v := p.video; v.known() && !sameAspect(w, h, v) {
+		why += ", not the video's aspect " + v.String() // the apps fit it in the video's box: it shows with bars
+	}
+	return posterNew, img, why
+}
+
+// sameAspect: a w x h picture has v's aspect ratio, within 1%.
+func sameAspect(w, h int, v avatarVideoSize) bool {
+	a, b := w*v.height, h*v.width
+	return max(a-b, b-a)*100 <= max(a, b)
 }
 
 // posterSize reads the picture's size from its header: body must be a picture of ctype (one of the three), at most

@@ -81,9 +81,18 @@ func MethodPathChecks(t *testing.T, f MethodPathFixture) {
 	f.Report("m-c4b", &extwire.Report{APIs: []extwire.APIPrefix{
 		{Prefix: "recordings", Routes: []string{"PUT /{id}"}},
 		{Prefix: "recordings", Routes: []string{"PUT /day-audio-upload"}},
+		{Prefix: "recordings", Routes: []string{"DELETE /{id}", "GET /"}},
 	}})
-	if code := serve(http.MethodPut, "/api/v1/recordings/day-audio-upload", ""); code != http.StatusServiceUnavailable {
-		t.Errorf("explicitly declared day-audio-upload status=%d, want offline relay 503", code)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPut, "/api/v1/recordings/day-audio-upload"},
+		{http.MethodPut, "/api/v1/recordings/%64ay-audio-upload"},
+		{http.MethodDelete, "/api/v1/recordings/r1"},
+		{http.MethodGet, "/api/v1/recordings"},
+		{http.MethodGet, "/api/v1/recordings/"},
+	} {
+		if code := serve(tc.method, tc.path, ""); code != http.StatusNoContent {
+			t.Errorf("resident route %s %s status=%d, want Core 204", tc.method, tc.path, code)
+		}
 	}
 
 	f.Report("m-c4b", &extwire.Report{APIs: []extwire.APIPrefix{

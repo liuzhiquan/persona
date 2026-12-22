@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"net/http"
 	"time"
 
@@ -42,7 +43,7 @@ func (a watchControlAdapter) AuthorizeCheck(ctx context.Context, id string, park
 		return false, "", "watch_inactive", nil
 	}
 	watch := *w
-	a.s.parkWatchApprovedRisk(&watch)
+	watch.Risk, _ = parkwatch.FileRisk(watch.Command, a.s.repositoryConfig)
 	allowed, reason, err := a.s.authorizeParkWatchExecution(ctx, a.st, t, p, &watch)
 	return allowed, watch.Risk, reason, err
 }

@@ -121,7 +121,7 @@ func (s *Service) probeUnlistedSession(ctx context.Context, machine, id string, 
 	}
 	// Never decide absence from the display cache alone: Shown.Listed can hold a
 	// retained pre-reconnect snapshot or lag behind a slow list push. Probe the
-	// live node authoritatively within physicalSessionProbeBudget (8s).
+	// live node authoritatively within logicalhistory.PhysicalSessionProbeBudget (8s).
 	probeCtx, cancel := context.WithTimeout(ctx, logicalhistory.PhysicalSessionProbeBudget)
 	defer cancel()
 	if probeCtx.Err() != nil {

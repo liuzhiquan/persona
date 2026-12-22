@@ -23,6 +23,8 @@ type Hooks = [
    * (which re-reads the personal domain). Defaults to true (legacy behavior).
    */
   revisionCoversWholeList?: () => boolean,
+  /** Optional jittered backoff cooldown (ms) after recent timeout or transient list failures. */
+  backoffMs?: () => number,
 ];
 
 const TODO_PUSH_SETTLE = 200;
@@ -102,7 +104,7 @@ function run() {
       pushedHidden = false;
       run();
     });
-  }, Math.max(TODO_PUSH_SETTLE, lastPushedRead + TODO_PUSH_MIN_GAP - Date.now()));
+  }, Math.max(TODO_PUSH_SETTLE, lastPushedRead + TODO_PUSH_MIN_GAP - Date.now(), h[7]?.() ?? 0));
 }
 
 export function push(h: Hooks) {

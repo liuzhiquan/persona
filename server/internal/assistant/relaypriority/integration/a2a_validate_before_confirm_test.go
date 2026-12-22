@@ -22,10 +22,11 @@ import (
 
 type a2aStoreMem struct {
 	*platformtest.MemStore
-	mu     sync.Mutex
-	tracks []db.Track
-	rows   map[string]db.A2ARow
-	byReq  map[[2]string]string
+	mu      sync.Mutex
+	tracks  []db.Track
+	rows    map[string]db.A2ARow
+	byReq   map[[2]string]string
+	onReady func(machine, session string)
 }
 
 func (st *a2aStoreMem) Tracks(context.Context) ([]db.Track, error) {
@@ -94,7 +95,12 @@ func (st *a2aStoreMem) A2AUpdate(_ context.Context, row *db.A2ARow, _ time.Time,
 	return true, nil
 }
 func (st *a2aStoreMem) A2AClaim(context.Context, int) ([]db.A2ARow, error) { return nil, nil }
-func (st *a2aStoreMem) A2AReady(context.Context, string, string) error     { return nil }
+func (st *a2aStoreMem) A2AReady(_ context.Context, machine, session string) error {
+	if st.onReady != nil {
+		st.onReady(machine, session)
+	}
+	return nil
+}
 func (st *a2aStoreMem) A2ADispatches(context.Context, string, string, string, time.Time) ([]db.A2ARow, error) {
 	return nil, nil
 }

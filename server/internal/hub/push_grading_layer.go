@@ -55,22 +55,23 @@ func normalizeGradingManager(manager string) string {
 }
 
 type pushGradingPreviewNotification struct {
-	Kind       string                      `json:"kind,omitempty"`
-	Level      string                      `json:"level,omitempty"`
-	RelatedKey string                      `json:"related_key,omitempty"`
-	MachineID  string                      `json:"machine_id,omitempty"`
-	SessionID  string                      `json:"session_id,omitempty"`
-	TodoID     string                      `json:"todo_id,omitempty"`
-	Track      string                      `json:"track,omitempty"`
-	Depth      string                      `json:"depth,omitempty"`
-	Manager    string                      `json:"manager,omitempty"`
-	Extension  string                      `json:"extension,omitempty"`
-	Asked      *bool                       `json:"asked,omitempty"`
-	Done       bool                        `json:"done,omitempty"`
-	System     bool                        `json:"system,omitempty"`
-	GateClass  assistantwire.PushGateClass `json:"gate_class,omitempty"`
-	Title      string                      `json:"title,omitempty"`
-	Body       string                      `json:"body,omitempty"`
+	Kind         string                      `json:"kind,omitempty"`
+	Level        string                      `json:"level,omitempty"`
+	RelatedKey   string                      `json:"related_key,omitempty"`
+	MachineID    string                      `json:"machine_id,omitempty"`
+	SessionID    string                      `json:"session_id,omitempty"`
+	TodoID       string                      `json:"todo_id,omitempty"`
+	Track        string                      `json:"track,omitempty"`
+	Depth        string                      `json:"depth,omitempty"`
+	Manager      string                      `json:"manager,omitempty"`
+	Extension    string                      `json:"extension,omitempty"`
+	Asked        *bool                       `json:"asked,omitempty"`
+	Done         bool                        `json:"done,omitempty"`
+	System       bool                        `json:"system,omitempty"`
+	GateClass    assistantwire.PushGateClass `json:"gate_class,omitempty"`
+	UnverifiedP0 bool                        `json:"unverified_p0,omitempty"`
+	Title        string                      `json:"title,omitempty"`
+	Body         string                      `json:"body,omitempty"`
 }
 
 type pushGradingPreviewRequest struct {
@@ -465,6 +466,7 @@ func (h *Hub) handlePostPushGradingPreview(w http.ResponseWriter, r *http.Reques
 		track:        req.Notification.Track,
 		done:         done,
 		system:       req.Notification.System,
+		unverifiedP0: req.Notification.UnverifiedP0,
 		derivedLevel: req.Notification.Level == "",
 		asked:        asked,
 		mainConv:     mainConv,

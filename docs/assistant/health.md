@@ -304,8 +304,9 @@ attempts, a fixed notification says delivery could not be confirmed; at most one
 newly failed sentences. It includes no sentence content and the stored originals are retained. Claude Code starts
 can reuse a reserved conversation ID after a restart. Other launchers may choose their own IDs: a reported uncertain
 start is abandoned, but a manager restart after the chat starts and before delivery is recorded can repeat the sentence
-once. Tell Health remains available when the Health data module is absent or off, including the
-`health_tell` capability; the strength report and plan guidance require the module and an added strength item.
+once. Tell Health and the `health_tell` capability are available only while the Health data module is present and
+enabled; without it the route is absent, but stored receipts and conversations stay readable. The strength report and
+plan guidance require the module and an added strength item.
 
 For the exact protocol, see the "Assistant" table in `docs/protocol/protocol.md`.
 

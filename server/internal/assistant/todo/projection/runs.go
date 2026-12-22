@@ -604,6 +604,20 @@ func canWaitSLADuration(f *Facts) (time.Duration, bool) {
 	return canWaitEscalateAfter, true
 }
 
+// CanWaitHeld reports whether a can_wait decision asked at askedAt retains its deferred urgency at now, and the
+// finite SLA deadline that ends it. The projection and conversation work share this rule.
+func CanWaitHeld(askedAt, now time.Time, hours int, disabled bool) (bool, time.Time) {
+	if disabled {
+		return true, time.Time{}
+	}
+	duration := canWaitEscalateAfter
+	if hours > 0 {
+		duration = time.Duration(hours) * time.Hour
+	}
+	until := askedAt.Add(duration)
+	return now.Before(until), until
+}
+
 // openAsk is the to-do's own ask when a whole one waits.
 func openAsk(f *Facts) *Ask {
 	if a := f.Ask; a != nil && a.Verdict != "" && !a.AskedAt.IsZero() {

@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs/navprefshttp"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -99,10 +100,10 @@ type BusHub struct {
 
 	mu             sync.Mutex
 	hello          Hello
-	own            ownConfig  // startup-only settings
-	deviceConfigMu sync.Mutex // serialize devices.config with retiring its transport
-	devicePinConn  uint64     // conn that already applied devices.config hub pins; guarded by deviceConfigMu
-	sourceMu       sync.Mutex // orders connection changes, file merges and delivery to consumers
+	own            ownconfig.Config // startup-only settings
+	deviceConfigMu sync.Mutex       // serialize devices.config with retiring its transport
+	devicePinConn  uint64           // conn that already applied devices.config hub pins; guarded by deviceConfigMu
+	sourceMu       sync.Mutex       // orders connection changes, file merges and delivery to consumers
 	files          settings.SourceFiles
 	inputs         settings.DomainInputs
 	svc            *Service
@@ -179,7 +180,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		o.Logf = func(string, ...any) {}
 	}
 	b := &BusHub{opts: o, events: newEventQueue(), helloed: make(chan struct{}), out: newOutbox(o.Outbox), statusChanged: make(chan struct{}, 1), stageB: dbpools.NewStageBGate(o.OnProbationReady != nil)}
-	if own, err := readOwnConfig(o.ConfigFile); err == nil { // it read as the manager started (moveConfig)
+	if own, err := ownconfig.Read(o.ConfigFile, maxSupervisionBatchMinutes); err == nil { // it read as the manager started (moveConfig)
 		b.own = own
 	}
 	b.files = settings.NewSourceFiles(b.own)
@@ -269,8 +270,10 @@ func NewBusHub(o BusOptions) *BusHub {
 			}, func(raw json.RawMessage) error { return b.onHello(conn, raw) }
 		},
 		// A node's tool call that its caller stopped waiting for ends at the hub too (fleet_tools.go).
-		OnRequest: b.answerFromHub,
-		OnWake:    o.OnWake,
+		OnRequest: func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+			return managerhost.AnswerRestart(ctx, method, params, b.answer, b.opts.StopForRestart)
+		},
+		OnWake: o.OnWake,
 	}
 	capabilities := []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilitySettingsCopy, assistantwire.CapabilityAgentSessionArchives,
 		assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentSessionIdleArchive, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityAgentAutoname, assistantwire.CapabilityMachinesOwn,
@@ -301,7 +304,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		}
 		caps = navprefshttp.WithSidebarVisibility(caps, svc.store())
 		if svc.uiPlacementsStore() != nil {
-			caps = append(caps, assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1)
+			caps = append(caps, assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1, assistantwire.CapabilityUIPlacementsComposerSlotsV1)
 		}
 		return views.WithPages(caps, id, svc.viewsComp()), svc.moduleFeatures()
 	})
@@ -625,8 +628,7 @@ func (b *BusHub) initDRQuarantine(ctx context.Context) {
 
 func (b *BusHub) drQuarantined() bool { return b != nil && b.dr.Active() }
 
-// sourceMu orders the merge and its consumers. Keep the old inputs before
-// reading the new file, even when the merged hello would look identical.
+// sourceMu orders the merge and its consumers: old inputs are read before the new file even for an identical hello.
 func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect bool) (Hello, settings.SourceChanges) {
 	if b.dr.SyncFromHub(ctx, b.opts.Outbox, h.Assistant.DRQuarantine, b.opts.Logf) && !b.dr.Active() && b.out != nil {
 		b.wakeOutbox()
@@ -666,6 +668,7 @@ func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect 
 	for _, machine := range changes.Launchers() {
 		s.models().InvalidateLauncherListCache(machine.String())
 	}
+	s.memoryDreams().Background().Wake() // standby release and the hub's dreaming default are read from the kept hello
 	return h, changes
 }
 
@@ -979,7 +982,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		})
 	case assistantwire.MethodHTTPStreamed: // http.request with its body on a relay of its own (bus_body.go)
 		return handleBusRequest(ctx, assistantwire.HTTPStreamedMethod, decode, func(ctx context.Context, p assistantwire.HTTPRequest) (assistantwire.HTTPResponse, error) {
-			body, err := b.streamedBody(ctx, p.BodyStream)
+			body, err := bus.StreamedBody(ctx, b.opts.Hub, b.opts.Token, b.opts.HTTPClient, p.BodyStream)
 			if err != nil {
 				return assistantwire.HTTPResponse{}, &rpc.Error{Code: assistantwire.CodeBodyIncomplete, Message: method + ": " + err.Error()}
 			}
@@ -1065,19 +1068,6 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		return b.agentRequest(ctx, s, method, decode) // agents_bus.go
 	case assistantwire.MethodExecutionPoolResolve, assistantwire.MethodExecutionPoolReserve, assistantwire.MethodExecutionPoolRelease:
 		return s.handleExecPoolBus(ctx, method, decode)
-	case assistantwire.MethodEntitySessionLinks:
-		var p assistantwire.EntitySessionLinksParams
-		if err := decode(&p); err != nil {
-			return nil, err
-		}
-		links, err := s.attachSessionStartLinks(ctx, p.Session, p.Links)
-		if errors.Is(err, errEntityNotFound) {
-			return nil, &rpc.Error{Code: proto.CodeNotFound, Message: err.Error()}
-		}
-		if err != nil {
-			return nil, badRequest(err, s.models().RequestCtxLang(ctx))
-		}
-		return map[string]any{"ok": true, "links": links}, nil
 	// The channels' (channels.go, feishu.go).
 	case assistantwire.MethodChannelUnbound:
 		var p ChannelUnbound

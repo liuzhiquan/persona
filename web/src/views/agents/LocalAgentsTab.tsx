@@ -6,14 +6,14 @@ import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
 import { applyDimensionFilters, buildAgentFacets, DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters, type AgentDimensionFilters, type AgentFacetCounts } from "../../lib/agent-chatlist-filter";
 import { setChatList, useChatList } from "../../lib/agent-chat-list";
 import { AGENT_FILTERS, applyFilter, arrangeSpaces, extendKept, filterCounts, isAgentIntroduced, quietUnread, isBotmux, isSpaceMuted, matchesFilter, matchingKeys, removeKept, shownFilters, unreadOf, withoutBotmux, type AgentFilter, type FilterCounts } from "../../lib/agent-filter";
-import { agentGrouping, AGENT_GROUPINGS, buildAgentGroups, buildSpaces, heldPlace, HIGHLIGHTS_GROUPING, isAtsTaskSession, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type AgentGrouping, type OrdinaryAgentGrouping, type Space } from "../../lib/agent-groups";
+import { AGENT_GROUPINGS, buildAgentGroups, buildSpaces, heldPlace, HIGHLIGHTS_GROUPING, isAtsTaskSession, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type AgentGrouping, type OrdinaryAgentGrouping, type Space } from "../../lib/agent-groups";
 import { pagedFilterOf, setAgentListFilters, useAgentListFilters } from "../../lib/agent-list-filters";
 import { priorityOrder, priorityTrees, useActivityDates, useActivityRanks, useStabilizedActivityOrder } from "../../lib/agent-sort";
 import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../../lib/smart-agent-sort";
-import { chooseAgentRowStyle, chooseAgentSort, shareGrouping, useAgentRowStyle, useAgentsDisplay, useAgentSort, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, useSelectiveOnlyUnread, type AgentRowStyle, type AgentsDisplay, type AgentSort } from "../../lib/agents-display";
+import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, useAgentsDisplay, useAgentSort, useBotmuxHidden, useHideAgentIntroducedUnread, useSelectiveOnlyUnread, type AgentRowStyle, type AgentsDisplay, type AgentSort } from "../../lib/agents-display";
 import { keepAgentsSnapshot, useAgentsSnapshot, type AgentsSnapshot } from "../../lib/agents-snapshot";
 import { SPACE_CLOSE_FEATURE } from "../../lib/close-space-request";
-import { storedValue, storeValue } from "../../lib/compatibility";
+import { markHighlightsUnsupported, useHighlightsEnabled, useShownGrouping } from "../../lib/agents-grouping";
 import { scoped, useScope, useScoped, useScopedTodos } from "../../lib/current-assistant";
 import { engineName } from "../../lib/engine-names";
 import { backgroundWaiting, baseName, stateOf, tabLabel } from "../../lib/format";
@@ -34,7 +34,7 @@ import { isMuted } from "../../lib/session-actions";
 import { heldGroupForSession, JUST_FINISHED_KEY, SESSIONS_AGENT_INTRODUCED_FEATURE, SESSIONS_CATALOG_FEATURE, SESSIONS_JUST_FINISHED_FEATURE, SESSIONS_QUICK_FILTERS_FEATURE, SESSIONS_TODO_FEATURE, type GroupDimension, type TodoNames } from "../../lib/session-groups";
 import { filterQuery, SESSIONS_LIST_FEATURE, type ListCounts, type ListFilters } from "../../lib/session-list";
 import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSessions } from "../../lib/sessions";
-import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../../lib/sidebar-api";
+import { AGENTS_FOLD, chooseAgentGrouping, leaveHighlights, pagedAgentList } from "../../lib/sidebar-api";
 import { isSidebarAgent } from "../../lib/sidebar-agent";
 import { useSidebarEngaged } from "../../lib/sidebar-engaged";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";
@@ -70,7 +70,7 @@ import { useSidebarRows } from "../sidebar-rows-surface";
 import { SnapshotMenu, SnapshotNote } from "../SidebarSnapshot";
 import { AtsSidebarSessions, groupFill, LooseSection, MachineSection, RepoMachineSection, SessionTally, ShellSpaceSection, SpaceSection, type SpaceMenuFn, type WorkspaceTreeActions } from "../SidebarTree";
 import { WindowedRows } from "../WindowedRows";
-import { markHighlightsUnsupported, useAgentReposModule, useHighlightsEnabled, useHighlightsModule } from "./agent-chunk-loaders";
+import { useAgentReposModule, useHighlightsModule } from "./agent-chunk-loaders";
 import { AgentChatListRow, AgentFilterChips } from "./AgentChatListControls";
 import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost, type AgentFilterMenuControl, useAgentFilterMenu } from "./AgentFilterEntry";
 import { AgentsAdd } from "./AgentsAdd";
@@ -352,23 +352,14 @@ export function LocalAgentsTab(props: LocalAgentsTabProps) {
   const byTodo = useStore((s) => s.features.includes(SESSIONS_TODO_FEATURE));
   const todosSupported = useStore((s) => s.todosSupported);
   const pins = useStore((s) => s.pins);
-  const highlightsEnabled = useHighlightsEnabled();
   const dimFilters = useAgentListFilters();
   const chatList = useChatList();
   const displayValue = useAgentsDisplay().value;
-  const [local, setGrouping] = useState(() => storedValue("persona.agentGrouping"));
-  useEffect(() => onGrouping(setGrouping), []);
-  const hubGrouping = useHubGrouping();
-  const stored = hubGrouping && AGENT_GROUPINGS.some((x) => x.key === hubGrouping) ? hubGrouping : local;
-  const fallbackGrouping = agentGrouping(storedValue(PREVIOUS_GROUPING_KEY));
-  const rawGrouping: AgentGrouping = stored === "highlights" ? (highlightsEnabled ? "highlights" : fallbackGrouping) : agentGrouping(stored);
+  const { grouping: rawGrouping } = useShownGrouping();
   const grouping: AgentGrouping = rawGrouping === "todo" ? "machine" : rawGrouping;
   const display: AgentsDisplayProps = { dimFilters, chatList, displayValue };
   const chooseGrouping = useCallback((g: AgentGrouping) => {
-    if (g !== "highlights") storeValue(PREVIOUS_GROUPING_KEY, g);
-    storeValue("persona.agentGrouping", g);
-    setGrouping(g);
-    if (g !== "highlights") shareGrouping(g);
+    chooseAgentGrouping(g);
     const { todosError, todos } = getState();
     if (g === "todo" && todosError !== null && todos.length === 0) void refreshTodos();
     props.hover(null);
@@ -387,11 +378,10 @@ export function LocalAgentsTab(props: LocalAgentsTabProps) {
         {...props}
         {...display}
         chooseGrouping={chooseGrouping}
-        fallbackGrouping={fallbackGrouping === "todo" ? "machine" : fallbackGrouping}
       />
     );
   }
-  const paged = props.localOnly.includeDispatched && grouping !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
+  const paged = props.localOnly.includeDispatched && grouping !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored: rawGrouping, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
   return paged && grouping !== "repo" && !props.hubUnreachable
     ? <BoundedAgentsBlock {...props} {...display} grouping={grouping} todosUnread={false} chooseGrouping={chooseGrouping} />
     : <LegacyAgentsBlock {...props} {...display} grouping={grouping} chooseGrouping={chooseGrouping} />;
@@ -399,8 +389,8 @@ export function LocalAgentsTab(props: LocalAgentsTabProps) {
 
 function HighlightsAgentsBlock({
   reg, hover, activeKey, go, onNewAgent, onNavigate, add = true,
-  hubUnreachable, chooseGrouping, fallbackGrouping, dimFilters, displayValue, agentsPlacement = DEFAULT_SIDEBAR_AGENTS,
-}: InternalBlockProps & AgentsDisplayProps & { fallbackGrouping: OrdinaryAgentGrouping }) {
+  hubUnreachable, chooseGrouping, dimFilters, displayValue, agentsPlacement = DEFAULT_SIDEBAR_AGENTS,
+}: InternalBlockProps & AgentsDisplayProps) {
   const groupings = useGroupings();
   const groupsRef = useRef<HTMLDivElement>(null);
   const listMenu = useMenu();
@@ -424,11 +414,11 @@ function HighlightsAgentsBlock({
     }),
   ];
   const { mod, error, retry } = useHighlightsModule(true);
-  const onViewAll = useCallback(() => chooseGrouping(fallbackGrouping), [chooseGrouping, fallbackGrouping]);
+  const onViewAll = useCallback(() => { leaveHighlights(); hover(null); }, [hover]);
   const onUnsupported = useCallback(() => {
     markHighlightsUnsupported();
-    chooseGrouping(fallbackGrouping);
-  }, [chooseGrouping, fallbackGrouping]);
+    leaveHighlights();
+  }, []);
   const clearQuery = useCallback(() => setAgentListFilters({ ...dimFilters, query: "" }), [dimFilters]);
 
   return (

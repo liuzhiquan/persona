@@ -372,7 +372,8 @@ type StartKey string
 // AgentForksResult says whether a new session may carry a session's conversation: not when it is a private-DM
 // visitor's (their full session, or what it opened or started), nor while whose it is cannot be told.
 type AgentForksResult struct {
-	Forks bool `json:"forks"`
+	Forks  bool `json:"forks"`
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 // AgentExternalOriginRole classifies a non-owner token role that started an Agent session.
@@ -485,6 +486,7 @@ type AgentStartPlan struct {
 	ModelFingerprint string            `json:"model_fingerprint,omitempty"`
 	ProcFingerprint  string            `json:"proc_fingerprint,omitempty"`
 	EnforceReadonly  bool              `json:"enforce_readonly,omitempty"`
+	Visitor          bool              `json:"visitor,omitempty"`
 	PlanThen         string            `json:"plan_then,omitempty"`
 	LauncherNote     string            `json:"launcher_note,omitempty"`
 }

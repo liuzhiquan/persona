@@ -161,7 +161,7 @@ func (s *Component) taskInputExecution(ctx context.Context, t Task, record *mode
 		override = b // as its run treats it (taskRunSnapshot)
 	} else {
 		var base assistantwire.ModelBinding
-		if base, err = s.TaskModelBaseline(ctx, s.TaskMachine(ctx, t)); err == nil {
+		if base, err = s.TaskModelBaseline(ctx, t.ID, s.TaskMachine(ctx, t)); err == nil {
 			b = models.MergeModel(base, record.Binding)
 		}
 	}

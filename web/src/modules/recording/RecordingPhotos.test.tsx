@@ -13,6 +13,7 @@ import { setToken } from "../../lib/api";
 import type { KBDetailResponse, RecordingLive, RecordingPhoto } from "../../lib/kb";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { getState } from "../../lib/store";
+import { optInModuleFeatures } from "../../test/opt-in-modules";
 import type { Item } from "../../lib/types";
 import { EntryDetail } from "../../views/knowledge/KBDetail";
 import "./test-register";
@@ -116,7 +117,7 @@ beforeEach(async () => {
   Object.defineProperty(URL, "revokeObjectURL", { value: revoked, configurable: true });
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: scroll, configurable: true });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation", "meeting_photos"] });
+  Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation", "meeting_photos"] });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -411,7 +412,7 @@ describe("a recorded meeting's photos", () => {
   });
 
   it("reads no photos on a hub without meeting_photos, or of a recording that is not a meeting", async () => {
-    Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation"] });
     render();
     await reply(pending(detailPath)[0], fixture({}, {
       version: 1, revision: 2, generated_at: "2026-11-10T07:00:00Z", title: "Design review", when: "", points: [{ text: "The budget", at: 30, photo: 1 }], markdown: "",
@@ -426,7 +427,7 @@ describe("a recorded meeting's photos", () => {
     expect(minutesSection().querySelector("[data-minutes-photo]")!.textContent).toBe("Photo 1 · 14:00:30");
 
     act(() => root.render(null)); host.replaceChildren(); requests = [];
-    Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation", "meeting_photos"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation", "meeting_photos"] });
     render();
     await reply(pending(detailPath)[0], fixture({ kind: "note", minutes_asked: true, room: undefined, attendance: undefined }));
     await reply(pending(livePath)[0], live({ room: undefined, revs: { asks: 0 } }));

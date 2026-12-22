@@ -153,6 +153,33 @@ final class CardActionsShots: XCTestCase {
 
     /// The network tests' Agent: its question (hand back, Skip), the tool-loop check, the card its supervisor holds and a
     /// build approval, as its chat stacks them.
+    /// A card its task's supervisor holds (#38758): in its Agent's chat, then handed to the user in place, as the hub does
+    /// when no supervisor can take messages (#38697, `/mock/card-actions/handover`). The same steps on both builds.
+    @MainActor func testHeldCardAndItsHandover() {
+        launch(["-app.tab", "chats", "-dev.openChat", Self.agent, "-tab", "dev", "-openAgentsFresh", "YES"])
+        let held = app.descendants(matching: .any)["interaction.supervisor-held"].firstMatch
+        XCTAssertTrue(held.waitForExistence(timeout: 30), app.debugDescription)
+        let cards = app.scrollViews["pending-cards"].firstMatch
+        if cards.exists { reveal(held, in: cards) }
+        settle(2)
+        shot("held-agent")
+        _ = try? Data(contentsOf: URL(string: hub + "/mock/card-actions/handover")!)
+        settle(3)
+        shot("held-handed-over")
+    }
+
+    /// The main chat's To Decide (#38758): the held card of its task's Agent is not the user's to choose yet.
+    @MainActor func testHeldCardInToDecide() {
+        launch(["-app.tab", "assistant", "-tab", "assistant", "-dev.openChat", "", "-openAssistant", Self.main])
+        settle(4)
+        let entry = app.buttons["action-bar.to-decide"].firstMatch
+        if entry.waitForExistence(timeout: 10) {
+            entry.tap()
+            settle(2)
+        }
+        shot("to-decide")
+    }
+
     @MainActor func testAgentCards() {
         launch(["-app.tab", "chats", "-dev.openChat", Self.agent, "-tab", "dev", "-openAgentsFresh", "YES"])
         let question = app.staticTexts["网络层的测试用哪个框架？"].firstMatch

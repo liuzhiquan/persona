@@ -131,7 +131,8 @@ describe("domain backbone needs-you regression (#38519)", () => {
     expect(narrow.ask).toBeUndefined();
     expect(narrow.supervision).toBeUndefined();
     expect(narrow.view).toBeUndefined();
-    expect(narrow.origin).toBeUndefined();
+    // its home is the direction the summary resolved (#38999); the decision itself still needs the detail read
+    expect(narrow.origin).toBe(DIR_A);
   });
 
   it("enriches waiting rows with bounded detail reads and renders them in all three surfaces", async () => {

@@ -8442,6 +8442,7 @@ final class AppModel {
     /// What the watch's summary and the Home Screen widgets show may have changed: the watch gets the summary, and
     /// the widgets' snapshot is written soon, coalesced (`HomeWidgetWriter`, docs/apple/home-widgets.md).
     func summariesChanged() {
+        TodoStore.appInteractionsChanged()
         WatchSync.shared.push(summary: watchSummary())
         #if os(iOS)
         HomeWidgetWriter.shared.schedule()

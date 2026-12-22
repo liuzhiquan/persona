@@ -486,10 +486,13 @@ extension QuestionDock {
     /// approvals, each under its task's name.
     @MainActor static func cards(own: [DockCard], conversation: String) -> [DockCard] {
         let store = TasksStore.shared
+        // A card its task's supervisor holds is not the user's to choose yet: neither listed nor counted (#38758), as on
+        // the web; its Agent's own page still shows it.
+        let own = own.filter { $0.interaction.answerableHere }
         var tasks: [String: DockCard] = [:]
         var items: [QuestionDockLogic.Item] = []
         for todo in store.tasks(of: conversation) {
-            for ix in store.interactions(todo) where tasks[ix.id] == nil {
+            for ix in store.interactions(todo) where tasks[ix.id] == nil && ix.answerableHere {
                 tasks[ix.id] = DockCard(interaction: ix, from: todo.title, task: true)
                 items.append(.init(id: ix.id, createdAt: ix.createdAt))
             }

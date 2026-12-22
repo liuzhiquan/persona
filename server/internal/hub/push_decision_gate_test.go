@@ -73,13 +73,12 @@ func readAssistantNotifications(t *testing.T, svc *assistant.Service) []assistan
 	return resp.Notifications
 }
 
-// When push grading is off (default), only three classes of pushes ring the phone:
+// When push grading is off (default), only two classes of pushes ring the phone:
 //  1. Owner decision cards (categories 1-6, ask_user, needs_user, escalated cards);
-//  2. Owner-subscribed alerts/reminders (category 7, scheduled/watch tasks, verified one-time owner_quote);
-//  3. P0.
+//  2. Owner-subscribed alerts/reminders (category 7, scheduled/watch tasks, verified one-time owner_quote).
 //
-// Routine progress/result notify_user pushes do not ring APNs and land in assistant.notifications with held=true and
-// an explicit held_reason.
+// Routine progress/result notify_user pushes (including a self-declared P0 without a verified source) do not ring
+// APNs and land in assistant.notifications with held=true and an explicit held_reason.
 func TestDecisionGateOffAllowsThreeClassesAndSuppressesRoutineNotifyUser(t *testing.T) {
 	h, f := gradingHub(t)
 	mainGradingProfile(h)
@@ -138,19 +137,19 @@ func TestDecisionGateOffAllowsThreeClassesAndSuppressesRoutineNotifyUser(t *test
 		t.Fatalf("NotifyDone with grading off: out=%+v err=%v, want pushed", out, err)
 	}
 
-	// 3. Class 3: Explicit P0 notify_user rings.
+	// 3. A self-declared P0 notify_user without a verified source is held by the decision gate.
 	p0 := gradingNotifyUserPush("routine-conv", assistantwire.LevelP0)
 	p0.ID = "ntf_p0"
 	out, err = h.deliverPushFrom(assistantwire.AssistantID, p0)
-	if err != nil || heldOf(out) != "" {
-		t.Fatalf("P0 notify_user with grading off: out=%+v err=%v, want pushed", out, err)
+	if err != nil || heldOf(out) != assistantwire.PushHeldDecisionGate {
+		t.Fatalf("unverified P0 notify_user with grading off: out=%+v err=%v, want decision gate hold", out, err)
 	}
 
-	if *attempts != 4 {
-		t.Fatalf("allowed push attempts = %d, want 4", *attempts)
+	if *attempts != 3 {
+		t.Fatalf("allowed push attempts = %d, want 3", *attempts)
 	}
-	if calls := len(f.calls(t, 4)); calls != 4 {
-		t.Fatalf("APNs calls for allowed classes = %d, want 4", calls)
+	if calls := len(f.calls(t, 3)); calls != 3 {
+		t.Fatalf("APNs calls for allowed classes = %d, want 3", calls)
 	}
 
 	// 4. Uncategorized notify_user (progress/result report from main or non-main) must NOT ring when grading is off.
@@ -170,11 +169,11 @@ func TestDecisionGateOffAllowsThreeClassesAndSuppressesRoutineNotifyUser(t *test
 			t.Fatalf("uncategorized notify_user from %s reported devices=%d, want 0", sess, out.devices)
 		}
 	}
-	if *attempts != 4 {
-		t.Fatalf("uncategorized notify_user triggered phone push attempts: got %d, want 4", *attempts)
+	if *attempts != 3 {
+		t.Fatalf("uncategorized notify_user triggered phone push attempts: got %d, want 3", *attempts)
 	}
-	if calls := len(f.calls(t, 4)); calls != 4 {
-		t.Fatalf("APNs calls after suppressed notify_user = %d, want still 4", calls)
+	if calls := len(f.calls(t, 3)); calls != 3 {
+		t.Fatalf("APNs calls after suppressed notify_user = %d, want still 3", calls)
 	}
 	// Held pushes under push grading off do not pollute push-grading ln_intercepts.
 	if view := h.push.heldPushesView("", 0); len(view) != 0 {
@@ -187,7 +186,7 @@ func TestDecisionGateOffAllowsThreeClassesAndSuppressesRoutineNotifyUser(t *test
 //   - owner-created scheduled/watch task calling notify_user STILL rings;
 //   - owner-requested "tell me when X is ready" via verified owner_quote rings ONCE, and reusing the same quote or
 //     forging a quote does NOT ring;
-//   - explicit P0 notify_user rings;
+//   - a self-declared P0 notify_user without a verified source does NOT ring;
 //   - turning push grading ON keeps main-conversation unrequested notices held (ln_p1_held, never looser than off)
 //     and holds non-main notices as ln_p1_held.
 func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
@@ -338,7 +337,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 		t.Fatalf("reused owner_quote rang a second time: attempts=%d, want still 2", *attempts)
 	}
 
-	// 6. Explicit P0 notify_user: RINGS!
+	// 6. Explicit P0 notify_user without a verified source: HELD by the decision gate!
 	res = callNotify("side-conv", map[string]any{
 		"title":      "Production outage",
 		"body":       "Primary endpoint is down.",
@@ -347,11 +346,11 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("P0 notify_user returned error: %+v", res)
 	}
-	if *attempts != 3 {
-		t.Fatalf("P0 notify_user did not ring: attempts=%d, want 3", *attempts)
+	if *attempts != 2 {
+		t.Fatalf("unverified P0 notify_user rang: attempts=%d, want 2", *attempts)
 	}
-	if calls := len(f.calls(t, 3)); calls != 3 {
-		t.Fatalf("APNs calls = %d, want 3", calls)
+	if calls := len(f.calls(t, 2)); calls != 2 {
+		t.Fatalf("APNs calls = %d, want 2", calls)
 	}
 
 	// Verify notification log recorded ALL calls, with held=true and non-empty held_reason on suppressed entries.
@@ -360,7 +359,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 	for _, rec := range notifs {
 		byTitle[rec.Title] = rec
 	}
-	for _, suppressed := range []string{"Progress update", "Patrol update", "Status", "Follow-up note"} {
+	for _, suppressed := range []string{"Progress update", "Patrol update", "Status", "Follow-up note", "Production outage"} {
 		rec, ok := byTitle[suppressed]
 		if !ok {
 			t.Fatalf("missing suppressed notification %q in GET /api/v1/assistant/notifications: %+v", suppressed, notifs)
@@ -369,7 +368,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 			t.Fatalf("suppressed notification %q = {Held:%v HeldReason:%q}, want Held=true with explicit reason", suppressed, rec.Held, rec.HeldReason)
 		}
 	}
-	for _, rang := range []string{"New mail", "Build ready", "Production outage"} {
+	for _, rang := range []string{"New mail", "Build ready"} {
 		rec, ok := byTitle[rang]
 		if !ok {
 			t.Fatalf("missing ringing notification %q in GET /api/v1/assistant/notifications", rang)
@@ -388,15 +387,15 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("main notify_user with grading on failed: %+v", res)
 	}
-	if *attempts != 3 {
-		t.Fatalf("unrequested main notify_user with push grading on should be held: attempts=%d, want 3", *attempts)
+	if *attempts != 2 {
+		t.Fatalf("unrequested main notify_user with push grading on should be held: attempts=%d, want 2", *attempts)
 	}
 	res = callNotify("side-conv", map[string]any{"title": "Side grading on", "body": "Side notice with grading on."})
 	if res.IsError {
 		t.Fatalf("side notify_user with grading on failed: %+v", res)
 	}
-	if *attempts != 3 {
-		t.Fatalf("side notify_user with push grading on should be held: attempts=%d, want 3", *attempts)
+	if *attempts != 2 {
+		t.Fatalf("side notify_user with push grading on should be held: attempts=%d, want 2", *attempts)
 	}
 	notifsAfter := readAssistantNotifications(t, svc)
 	var foundMain, foundSide *assistantwire.NotificationRecord
@@ -419,8 +418,7 @@ func TestDecisionGateEndToEndAssistantAndHub(t *testing.T) {
 // With push grading ON, main-conversation notify_user must never be looser than when push grading is off:
 //   - unrequested progress/work reports from the main conversation do NOT ring (held into Held pushes + App notification list);
 //   - forged owner_quote in main conversation does NOT ring and surfaces the quote-unverified reason;
-//   - owner decision cards, owner-subscribed scheduled/watch tasks, verified one-time owner_quote notices (in main or
-//     non-main chats, consumed once), and explicit P0 alerts STILL ring normally;
+//   - owner decision cards, owner-subscribed tasks, and verified one-time owner_quote notices STILL ring normally (not self-declared P0);
 //   - an explicit owner hub.push_grading override (notify_user.main = "P0") still takes precedence.
 func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	h, f := gradingHub(t)
@@ -582,7 +580,7 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 		t.Fatalf("verified side owner_quote did not ring: attempts=%d, want 4", *attempts)
 	}
 
-	// 7. Explicit P0 notify_user still rings.
+	// 7. Explicit P0 notify_user without a verified source is held under push grading as ln_p1_held.
 	res = callNotify("main-conv", map[string]any{
 		"title":      "Service down",
 		"body":       "Primary API returned 503.",
@@ -591,8 +589,8 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("explicit P0 notify_user errored: %+v", res)
 	}
-	if *attempts != 5 {
-		t.Fatalf("explicit P0 notify_user did not ring: attempts=%d, want 5", *attempts)
+	if *attempts != 4 {
+		t.Fatalf("unverified P0 notify_user rang: attempts=%d, want 4", *attempts)
 	}
 
 	// Check notification log recorded held vs delivered accurately.
@@ -601,8 +599,8 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	for _, rec := range notifs {
 		byTitle[rec.Title] = rec
 	}
-	if rec := byTitle["Main progress"]; !rec.Held || rec.HeldReason != interceptReasonP1 {
-		t.Fatalf("Main progress notification = %+v, want Held=true HeldReason=%q", rec, interceptReasonP1)
+	if rec, unverified := byTitle["Main progress"], byTitle["Service down"]; !rec.Held || rec.HeldReason != interceptReasonP1 || !unverified.Held || unverified.HeldReason != assistantwire.PushHeldDecisionGate {
+		t.Fatalf("Main progress = %+v, Service down = %+v, want held ln_p1_held and decision_gate", rec, unverified)
 	}
 	if rec := byTitle["Forged main quote"]; !rec.Held || rec.HeldReason != assistantwire.PushHeldDecisionGateQuoteUnverified {
 		t.Fatalf("Forged main quote notification = %+v, want Held=true HeldReason=%q", rec, assistantwire.PushHeldDecisionGateQuoteUnverified)
@@ -610,7 +608,7 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	if rec := byTitle["Deploy follow-up"]; !rec.Held || rec.HeldReason != assistantwire.PushHeldDecisionGateQuoteUsed {
 		t.Fatalf("Deploy follow-up notification = %+v, want Held=true HeldReason=%q", rec, assistantwire.PushHeldDecisionGateQuoteUsed)
 	}
-	for _, rang := range []string{"New mail", "Deploy finished", "Release build passed", "Service down"} {
+	for _, rang := range []string{"New mail", "Deploy finished", "Release build passed"} {
 		if rec := byTitle[rang]; rec.Held {
 			t.Fatalf("ringing notification %q unexpectedly marked Held=true (%q)", rang, rec.HeldReason)
 		}
@@ -626,8 +624,8 @@ func TestMainConversationNotifyUserGateWhenPushGradingOn(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("override main notify_user errored: %+v", res)
 	}
-	if *attempts != 6 {
-		t.Fatalf("explicit notify_user.main=P0 override did not ring: attempts=%d, want 6", *attempts)
+	if *attempts != 5 {
+		t.Fatalf("explicit notify_user.main=P0 override did not ring: attempts=%d, want 5", *attempts)
 	}
-	f.calls(t, 6)
+	f.calls(t, 5)
 }

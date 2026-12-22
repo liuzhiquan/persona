@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,7 +21,9 @@ import (
 	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -500,5 +503,386 @@ func TestGitHubFirstEnableAfterDormantStartupPostgres(t *testing.T) {
 	h.SyncModules(moduleswitch.Off(githubwire.ID))
 	if h.connectors.Get(githubwire.ID) != nil {
 		t.Fatal("module switch left a worker behind")
+	}
+}
+
+// The contract tests below read the two real manifests: the compiled-in legacy
+// package and the top-level A2 package. They never substitute a reduced fixture
+// for the connector whose full shape is the security boundary.
+func githubContractFixtures(t *testing.T) (legacy, a2 *extension.Manifest) {
+	t.Helper()
+	read := func(path string) []byte {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	var err error
+	legacy, err = extension.Parse(read(filepath.Join("..", "..", "..", "server", "extensions", "github", "manifest.json")))
+	if err != nil {
+		t.Fatalf("legacy GitHub manifest: %v", err)
+	}
+	a2, err = extension.Parse(read(filepath.Join("..", "..", "..", "extensions", "github", "persona-extension.json")))
+	if err != nil {
+		t.Fatalf("A2 GitHub manifest: %v", err)
+	}
+	return legacy, a2
+}
+
+func cloneGitHubContractManifest(t *testing.T, m *extension.Manifest) *extension.Manifest {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out extension.Manifest
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return &out
+}
+
+func changeGitHubConnector(t *testing.T, m *extension.Manifest, change func(*extension.ConnectorItem)) {
+	t.Helper()
+	items := m.Connectors()
+	if len(items) != 1 {
+		t.Fatalf("got %d connectors", len(items))
+	}
+	change(&items[0])
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Contributes["connectors"] = raw
+}
+
+func changeGitHubUI(t *testing.T, m *extension.Manifest, change func([]extension.UIItem) []extension.UIItem) {
+	t.Helper()
+	items := m.UIs()
+	items = change(items)
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Contributes["ui"] = raw
+}
+
+func TestGitHubHandoffApprovedManifestShapes(t *testing.T) {
+	legacy, a2 := githubContractFixtures(t)
+	for name, m := range map[string]*extension.Manifest{"legacy": legacy, "a2": a2} {
+		if !githubHandoff(m) || !githubHandoffActive(m) {
+			t.Fatalf("%s manifest rejected", name)
+		}
+	}
+	compatible := cloneGitHubContractManifest(t, legacy)
+	compatible.Version = "2.0.0"
+	if !githubHandoff(compatible) || !githubHandoffUpgrade(legacy, compatible) {
+		t.Fatal("compatible legacy package rejected")
+	}
+	narrowGrant := cloneGitHubContractManifest(t, legacy)
+	narrowGrant.Permissions.Network = []string{"github.com"}
+	if !githubHandoff(narrowGrant) {
+		t.Fatal("the legacy subset-of-approved-domains rule changed")
+	}
+	if !githubHandoffUpgrade(legacy, a2) || !githubHandoffUpgrade(a2, a2) {
+		t.Fatal("A2 successor rejected from both legacy and A2 predecessors")
+	}
+	if githubHandoffUpgrade(a2, legacy) {
+		t.Fatal("an A2 installation may not silently drop fallback and the cards")
+	}
+	described := cloneGitHubContractManifest(t, a2)
+	changeGitHubConnector(t, described, func(c *extension.ConnectorItem) {
+		c.KindDescriptions["author"] = "updated model-facing description"
+	})
+	if !githubHandoff(described) || !githubHandoffUpgrade(a2, described) {
+		t.Fatal("a description of a declared inbox kind must remain editable")
+	}
+}
+
+func TestGitHubHandoffRejectsAnyExtraOrChangedField(t *testing.T) {
+	legacy, a2 := githubContractFixtures(t)
+	tests := []struct {
+		name string
+		a2   bool
+		ask  func(*testing.T, *extension.Manifest)
+	}{
+		{"extra capability", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.Capabilities = append(c.Capabilities, "outbound_send") })
+		}},
+		{"missing catalog", false, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) {
+				c.Capabilities = slices.DeleteFunc(c.Capabilities, func(v string) bool { return v == "catalog" })
+			})
+		}},
+		{"missing recall", false, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) {
+				c.Capabilities = slices.DeleteFunc(c.Capabilities, func(v string) bool { return v == "recall" })
+			})
+		}},
+		{"missing hidden tool", false, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.Unlisted = nil })
+		}},
+		{"missing kinds", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.Kinds = c.Kinds[:5] })
+		}},
+		{"wrong hosts", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.Hosts = []string{"github.example.com"} })
+		}},
+		{"missing autolinks", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.Autolinks = nil })
+		}},
+		{"missing comment policy", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.VisibleWrites = c.VisibleWrites[1:] })
+		}},
+		{"weak comment policy", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.VisibleWrites[0].Format = "plain" })
+		}},
+		{"sends as user", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.SendsAsUser = true })
+		}},
+		{"write policies", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) {
+				c.WritePolicies = []connectorwire.WritePolicy{{Action: "github_comment"}}
+			})
+		}},
+		{"archive sources", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.ArchiveSources = []string{"other"} })
+		}},
+		{"unknown kind description", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.KindDescriptions["other"] = "not a GitHub kind" })
+		}},
+		{"legacy kind descriptions", false, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubConnector(t, m, func(c *extension.ConnectorItem) { c.KindDescriptions = map[string]string{"author": "new"} })
+		}},
+		{"extra network", true, func(t *testing.T, m *extension.Manifest) {
+			m.Permissions.Network = append(m.Permissions.Network, "evil.example.com")
+		}},
+		{"wrong network", false, func(t *testing.T, m *extension.Manifest) {
+			m.Permissions.Network[0] = "evil.example.com"
+		}},
+		{"blob on legacy", false, func(t *testing.T, m *extension.Manifest) {
+			m.Permissions.Network = append(m.Permissions.Network, githubCILogHost)
+		}},
+		{"missing gh login", true, func(t *testing.T, m *extension.Manifest) { m.Permissions.GhLogin = false }},
+		{"hub api", true, func(t *testing.T, m *extension.Manifest) { m.Permissions.HubAPI = true }},
+		{"extra tool", true, func(t *testing.T, m *extension.Manifest) { m.Tools = []extension.ToolSpec{{}} }},
+		{"extra secret", true, func(t *testing.T, m *extension.Manifest) { m.Secrets = []extension.SecretSpec{{}} }},
+		{"host integration", true, func(t *testing.T, m *extension.Manifest) {
+			m.HostIntegrations = []extension.HostIntegrationSpec{{}}
+		}},
+		{"auth spec", true, func(t *testing.T, m *extension.Manifest) { m.Auth = &extension.AuthSpec{} }},
+		{"node program", true, func(t *testing.T, m *extension.Manifest) { m.Node = &extension.NodeRuntime{} }},
+		{"http runtime", true, func(t *testing.T, m *extension.Manifest) { m.Runtime.HTTP = true }},
+		{"extra contribution point", true, func(t *testing.T, m *extension.Manifest) {
+			m.Contributes["schedules"] = json.RawMessage(`[]`)
+		}},
+		{"ui on legacy", false, func(t *testing.T, m *extension.Manifest) {
+			m.Contributes["ui"] = json.RawMessage(`[{"id":"github","title":"GitHub","placement":"nav_page","icon":"pull_request"}]`)
+		}},
+		{"third ui item", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubUI(t, m, func(items []extension.UIItem) []extension.UIItem {
+				return append(items, extension.UIItem{ID: "extra", Title: "Extra", Placement: "overview_card", Opens: githubwire.ID})
+			})
+		}},
+		{"wrong nav icon", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubUI(t, m, func(items []extension.UIItem) []extension.UIItem {
+				items[0].Icon = "star"
+				return items
+			})
+		}},
+		{"wrong card target", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubUI(t, m, func(items []extension.UIItem) []extension.UIItem {
+				items[1].Opens = "elsewhere"
+				return items
+			})
+		}},
+		{"missing card", true, func(t *testing.T, m *extension.Manifest) {
+			changeGitHubUI(t, m, func(items []extension.UIItem) []extension.UIItem { return items[:1] })
+		}},
+		{"missing ui point", true, func(t *testing.T, m *extension.Manifest) { delete(m.Contributes, "ui") }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base := legacy
+			if test.a2 {
+				base = a2
+			}
+			m := cloneGitHubContractManifest(t, base)
+			test.ask(t, m)
+			if githubHandoff(m) {
+				t.Fatalf("accepted a changed %s manifest", test.name)
+			}
+		})
+	}
+}
+
+func TestGitHubHandoffCardSwitchIsNotAnIdentityChange(t *testing.T) {
+	_, a2 := githubContractFixtures(t)
+	offCard := a2.Without([]string{"ui/github-today"})
+	if githubHandoff(offCard) {
+		t.Fatal("the complete package contract must still require both cards")
+	}
+	if !githubHandoffActive(offCard) {
+		t.Fatal("switching off one card invalidated the connector identity")
+	}
+	offBoth := a2.Without([]string{"ui/github", "ui/github-today"})
+	if !githubHandoffActive(offBoth) {
+		t.Fatal("switching off both cards invalidated the connector identity")
+	}
+	noConnector := cloneGitHubContractManifest(t, a2)
+	delete(noConnector.Contributes, "connectors")
+	if githubHandoffActive(noConnector) {
+		t.Fatal("a manifest without the connector cannot receive credentials")
+	}
+}
+
+func TestGitHubCredentialStopsWhenConnectorIsOff(t *testing.T) {
+	ctx := t.Context()
+	h := newTestManager(t)
+	h.store = nil
+	h.extensions = nil // isolate the connector switch from any registered row
+	h.cfg.GitHub = &githubwire.Config{Auth: githubwire.AuthConfig{Host: "github.com", FromMachine: "box"}}
+	h.connectors = connector.NewRegistry(nil)
+	h.connectors.StartOff(githubwire.ID)
+	devices := &mockTokenDevices{online: true, token: "synthetic-machine"}
+	machine := newMachine(h, MachineConfig{ID: "box", Kind: "local"})
+	machine.peer = devicesPeer{d: devices, id: "box"}
+	machine.online = true
+	h.byID["box"] = machine
+	if token, err := h.ghTokenFor(ctx, "box", "github.com"); err == nil || token != "" {
+		t.Fatalf("switched-off connector received a credential: token=%q err=%v", token, err)
+	}
+	if devices.requests != 0 {
+		t.Fatalf("asked the computer for a token %d times while the connector was off", devices.requests)
+	}
+}
+
+func githubGateTestManager(t *testing.T, old *extension.Manifest, allow bool) (*Manager, extension.MarketRecord) {
+	t.Helper()
+	h := newTestManager(t)
+	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h)
+	h.extensions.reg = extension.NewRegistry(h.extensions.root, nil, nil, h.build.Number)
+	if err := h.extensions.reg.AddBuiltin(old, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if allow {
+		h.extensions.reg.AllowBuiltinHandoff(githubwire.ID)
+	}
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	rec := extension.MarketRecord{
+		ID: "official", Spec: extension.Official.Spec, SigningKey: key.text,
+		Signature: extension.MarketSignature{State: extension.SigSigned, KeyID: keyIDText(t, key.text)},
+	}
+	return h, rec
+}
+
+func TestGitHubMarketHandoffConsentAndRevocation(t *testing.T) {
+	legacy, a2 := githubContractFixtures(t)
+	h, rec := githubGateTestManager(t, legacy, true)
+	entry := &extension.MarketEntry{Parsed: a2}
+	if !h.builtinMarketUpgrade(rec, entry) {
+		t.Fatal("A2 handoff must be offerable so its added permission can be confirmed")
+	}
+	cur := h.extensions.reg.SnapshotExact(githubwire.ID)
+	if cur == nil {
+		t.Fatal("missing built-in")
+	}
+	if slices.Contains(cur.Record.Granted.Network, githubCILogHost) || cur.Record.Granted.Covers(a2.Permissions) {
+		t.Fatal("the gate silently granted the A2 CI-log host")
+	}
+	if !extension.MorePermissions(cur, a2) || !extension.AutoUpgradeNeedsConsent(cur, a2) {
+		t.Fatal("the A2 package must remain at explicit owner consent")
+	}
+	var addedNetwork bool
+	for _, line := range extension.Added(cur.Full, a2) {
+		if line.Key == "network" && strings.Contains(line.Detail, githubCILogHost) {
+			addedNetwork = true
+		}
+	}
+	if !addedNetwork {
+		t.Fatalf("the owner-facing summary does not name %s: %+v", githubCILogHost, extension.Added(cur.Full, a2))
+	}
+	if extension.Digest(a2) == cur.Record.GrantedDigest {
+		t.Fatal("the new manifest digest must differ from the granted one")
+	}
+	// A revoked base permission is never folded into the A2 consent delta.
+	revoked := *cur
+	revoked.Record.Granted.Network = slices.DeleteFunc(slices.Clone(cur.Record.Granted.Network), func(host string) bool {
+		return host == "api.github.com"
+	})
+	if githubGrantAllows(&revoked, a2) {
+		t.Fatal("revoked api.github.com access was silently restored")
+	}
+	// Once an installation already asks for the CI-log host, a later upgrade
+	// cannot use the first-handoff delta to restore a revoked grant.
+	revokedA2 := *cur
+	revokedA2.Full, revokedA2.Manifest = a2, a2
+	revokedA2.Record.Granted = a2.Permissions
+	revokedA2.Record.Granted.Network = slices.DeleteFunc(slices.Clone(a2.Permissions.Network), func(host string) bool {
+		return host == githubCILogHost
+	})
+	if githubGrantAllows(&revokedA2, a2) {
+		t.Fatal("revoked CI-log access was silently restored on a later upgrade")
+	}
+	// Provenance and attachment remain independent of the manifest shape.
+	private := rec
+	private.Spec = "github:example/other"
+	if h.builtinMarketUpgrade(private, entry) {
+		t.Fatal("a private market cannot take over the GitHub slot")
+	}
+	attached := cur.Record
+	attached.Remote = &extension.Remote{Package: true}
+	if h.trustedGitHub(attached, legacy) {
+		t.Fatal("an attached process cannot own the GitHub credential slot")
+	}
+	// A swapped package is rechecked at commit. A contract-invalid replacement
+	// fails the gate itself; a contract-equivalent edit fails ManifestsEqual
+	// against the previewed manifest.
+	swapped := cloneGitHubContractManifest(t, a2)
+	swapped.Permissions.Network = append(swapped.Permissions.Network, "evil.example.com")
+	if h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: swapped}) {
+		t.Fatal("a package swapped for extra network access passed the gate")
+	}
+	equivalentEdit := cloneGitHubContractManifest(t, a2)
+	equivalentEdit.Description = "changed after the owner saw the preview"
+	if extension.ManifestsEqual(a2, equivalentEdit) {
+		t.Fatal("the preview consistency check cannot detect a manifest edit")
+	}
+}
+
+func TestGitHubMarketHandoffRequiresGateAndExactUpgrade(t *testing.T) {
+	legacy, a2 := githubContractFixtures(t)
+	h, rec := githubGateTestManager(t, legacy, false)
+	if h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: a2}) {
+		t.Fatal("the handoff gate is off for this built-in")
+	}
+	h, rec = githubGateTestManager(t, legacy, true)
+	weak := cloneGitHubContractManifest(t, legacy)
+	changeGitHubConnector(t, weak, func(c *extension.ConnectorItem) { c.VisibleWrites = nil })
+	if h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: weak}) {
+		t.Fatal("a package without the external Markdown write policy took over")
+	}
+	extraUI := cloneGitHubContractManifest(t, a2)
+	changeGitHubUI(t, extraUI, func(items []extension.UIItem) []extension.UIItem {
+		return append(items, extension.UIItem{ID: "extra", Title: "Extra", Placement: "nav_page"})
+	})
+	if h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: extraUI}) {
+		t.Fatal("a package with an unapproved page took over")
+	}
+}
+
+func TestGitHubWeakLegacyPackageStillYieldsToBuiltin(t *testing.T) {
+	_, a2 := githubContractFixtures(t)
+	weak, err := extension.Parse([]byte(legacyGitHubManifest))
+	if err != nil {
+		t.Fatalf("the historical weak fixture must parse so the rejection is meaningful: %v", err)
+	}
+	if githubHandoff(weak) || githubHandoffUpgrade(nil, weak) {
+		t.Fatal("the old package without catalog/recall, visible writes and the hidden tool was admitted")
+	}
+	if githubHandoffUpgrade(weak, a2) {
+		t.Fatal("a weak old package is not an accepted baseline for the A2 delta")
 	}
 }

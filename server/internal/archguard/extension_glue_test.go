@@ -35,10 +35,16 @@ func scanExtensionGlue(t *testing.T, pkg string, files map[string][]byte) extens
 			glue.builtinextExports(file)
 			continue
 		case "extmgr":
-			for _, prefix := range []string{"cache_monitor", "github", "imessage", "iphone", "lark", "mail", "voice", "volc"} {
-				if strings.HasPrefix(filepath.Base(name), prefix) {
-					glue.businessFiles = append(glue.businessFiles, name)
-					break
+			// github_handoff.go is the extracted manifest-admission contract,
+			// moved out of builtin_market_upgrade.go (#38966), not a new runtime
+			// integration. Keep this exception exact: every other business-prefixed
+			// file remains on the frozen list that may only shrink.
+			if name != "github_handoff.go" {
+				for _, prefix := range []string{"cache_monitor", "github", "imessage", "iphone", "lark", "mail", "voice", "volc"} {
+					if strings.HasPrefix(filepath.Base(name), prefix) {
+						glue.businessFiles = append(glue.businessFiles, name)
+						break
+					}
 				}
 			}
 			if count := legacyBuiltinextRefs(t, name, file); count > 0 {
@@ -357,12 +363,16 @@ import legacy "github.com/nwverse/persona/server/internal/builtinext"
 var _ legacy.Voice
 func addMore() { legacy.ProvideVoice(); legacy.VolcSpeech() }`),
 			"larkextra.go": []byte(`package extmgr`),
-			"mail_test.go": []byte(`package extmgr; import "github.com/nwverse/persona/server/internal/builtinext"; var _ builtinext.Voice`),
+			// Only the extracted GitHub handoff contract is exempt; another
+			// new github-prefixed business file still joins the frozen list.
+			"github_handoff.go": []byte(`package extmgr`),
+			"github_new.go":     []byte(`package extmgr`),
+			"mail_test.go":      []byte(`package extmgr; import "github.com/nwverse/persona/server/internal/builtinext"; var _ builtinext.Voice`),
 		})
 		if !slices.Equal(got.references, []string{"new.go 1", "voice_extra_darwin.go 3"}) {
 			t.Fatalf("legacy references: %q", got.references)
 		}
-		if !slices.Equal(got.businessFiles, []string{"larkextra.go", "voice_extra_darwin.go"}) {
+		if !slices.Equal(got.businessFiles, []string{"github_new.go", "larkextra.go", "voice_extra_darwin.go"}) {
 			t.Fatalf("business files: %q", got.businessFiles)
 		}
 	})

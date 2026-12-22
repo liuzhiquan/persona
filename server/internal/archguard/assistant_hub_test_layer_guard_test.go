@@ -18,17 +18,12 @@ import (
 var assistantHubTestLayerRoots = []string{"internal/assistant", "internal/hub"}
 
 // allowedAssistantHubProductionFixtures is the closed list of historical first-level production fixture packages.
-// Entries may be removed when the package is retired or moved into a domain; new entries are never added. Pure
-// *_test.go directories and zero-production integration clusters stay outside this list.
+// It is empty: every historical exception has moved into a second-level domain testkit. Entries may be removed when
+// a package is retired or moved into a domain; new entries are never added. Pure *_test.go directories and
+// zero-production integration clusters stay outside this list.
 var allowedAssistantHubProductionFixtures = map[string]map[string]string{
-	"internal/assistant": {
-		"modeleval": "historical model-evaluation package with shared production runners; move reusable helpers into an owning domain testkit",
-	},
-	"internal/hub": {
-		"setuproutestest": "historical setup-route fixture package; move reusable production helpers into an owning domain testkit",
-		"tunneltest":      "historical SSH tunnel fixture package; move reusable production helpers into an owning domain testkit",
-		"upgradetest":     "historical upgrade drill fixture package; move reusable production helpers into an owning domain testkit",
-	},
+	"internal/assistant": {},
+	"internal/hub":       {},
 }
 
 // scanAssistantHubTestLayer finds new first-level production fixture packages under root. A package is a fixture
@@ -136,11 +131,11 @@ func TestAssistantHubTestLayerGuard(t *testing.T) {
 
 func TestAssistantHubTestLayerGuardPlanted(t *testing.T) {
 	tree := fstest.MapFS{
-		// The registered historical exceptions.
-		"internal/assistant/modeleval/runner.go": {Data: []byte("//persona:layer testkit\npackage modeleval\n")},
-		"internal/hub/setuproutestest/routes.go": {Data: []byte("package setuproutestest\n")},
-		"internal/hub/tunneltest/tunneltest.go":  {Data: []byte("//persona:layer testkit\npackage tunneltest\n")},
-		"internal/hub/upgradetest/drill.go":      {Data: []byte("package upgradetest\n")},
+		// Domain testkits below the first level need no exception.
+		"internal/assistant/models/modeleval/runner.go":     {Data: []byte("//persona:layer testkit\npackage modeleval\n")},
+		"internal/hub/routeowner/setuproutestest/routes.go": {Data: []byte("package setuproutestest\n")},
+		"internal/hub/federation/tunneltest/tunneltest.go":  {Data: []byte("//persona:layer testkit\npackage tunneltest\n")},
+		"internal/hub/updateprogram/upgradetest/drill.go":   {Data: []byte("package upgradetest\n")},
 		// An ordinary production domain package is not made a testkit by a declaration in its _test.go file.
 		"internal/hub/push/push.go":      {Data: []byte("package push\n")},
 		"internal/hub/push/push_test.go": {Data: []byte("//persona:layer testkit\npackage push_test\n")},

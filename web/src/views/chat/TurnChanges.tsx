@@ -13,6 +13,9 @@ import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 
+export const TURN_CHANGES_CARD_CLASS = "my-1 overflow-hidden rounded-xl border border-line bg-surface";
+export const TURN_CHANGES_FILE_ROW_CLASS = "flex h-9 w-full items-center gap-2 rounded-control px-2 text-left transition-colors hover:bg-hover [@media(pointer:coarse)]:h-11";
+
 export { VISIBLE_FILES, turnChangesHeight };
 
 /** "Show N more files" / "Show less": a row of its own, a finger tall on a touch screen like the files above it. */
@@ -31,7 +34,7 @@ export const TurnChanges = memo(function TurnChanges({ changes, mid, sid, cwd }:
   // outside it, or without a review, the file itself
   const open = (f: ChangedFile) => (reviews && cwd && below(cwd, f.path) ? review(f.path) : openPanel({ kind: "file", mid, path: f.path, cwd, sid }));
   return (
-    <section data-turn-changes={files.length} className="my-1 overflow-hidden rounded-xl border border-line bg-surface">
+    <section data-turn-changes={files.length} className={TURN_CHANGES_CARD_CLASS}>
       <div className="flex min-h-16 items-center gap-3 px-4 py-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-control bg-field text-ink-2">
           <Icon name="fileDiff" size={18} />
@@ -52,7 +55,7 @@ export const TurnChanges = memo(function TurnChanges({ changes, mid, sid, cwd }:
       </div>
       <div className="border-t border-line px-3 py-2">
         {visible.map((f) => (
-          <button key={f.path} type="button" title={f.path} onClick={() => open(f)} className="flex h-9 w-full items-center gap-2 rounded-control px-2 text-left transition-colors hover:bg-hover [@media(pointer:coarse)]:h-11" data-changed-file={f.shown}>
+          <button key={f.path} type="button" title={f.path} onClick={() => open(f)} className={TURN_CHANGES_FILE_ROW_CLASS} data-changed-file={f.shown}>
             <Icon name="file" size={15} className="shrink-0 text-ink-2" />
             <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{f.shown}</span>
             {f.exact && (f.add > 0 || f.del > 0) && (

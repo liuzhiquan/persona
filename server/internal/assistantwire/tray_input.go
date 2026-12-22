@@ -145,10 +145,11 @@ type TrayProgress struct {
 // TrayAsk is the ask a to-do waits on: a verdict line, its round and its outcome (decide, cannot, done, or none for a
 // "please verify").
 type TrayAsk struct {
-	Verdict   string           `json:"verdict,omitempty"`
-	AskedAt   time.Time        `json:"asked_at,omitzero"`
-	Outcome   string           `json:"outcome,omitempty"`
-	Questions []proto.Question `json:"questions,omitempty"`
+	Verdict     string           `json:"verdict,omitempty"`
+	AskedAt     time.Time        `json:"asked_at,omitzero"`
+	Outcome     string           `json:"outcome,omitempty"`
+	ForBriefing bool             `json:"for_briefing,omitempty"`
+	Questions   []proto.Question `json:"questions,omitempty"`
 }
 
 // TrayDismissalID is the owner's Don't handle on a decision round.

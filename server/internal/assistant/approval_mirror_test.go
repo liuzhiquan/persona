@@ -42,7 +42,7 @@ func TestApprovalMirrorDisplayKeepsOneAuthoritativeRequest(t *testing.T) {
 		switch p.Interaction.ID {
 		case ix.ID:
 			original = p.Interaction
-		case approvalMirrorID(ix):
+		case proto.ApprovalMirrorID(ix.ID, ix.CreatedAt):
 			mirror = p.Interaction
 		default:
 			t.Fatalf("unexpected display card: %+v", p.Interaction)
@@ -106,7 +106,7 @@ func TestDetachableWriteApprovalKeepsMainMirrorAndDirectButtons(t *testing.T) {
 
 	display := ft.s.pendingDisplayInteractions(ctx)
 	if len(display) != 2 || display[0].ID != ix.ID || !display[0].MirrorMain || !display[0].Detachable ||
-		display[1].ID != approvalMirrorID(display[0]) || display[1].MirrorOf != ix.ID || display[1].SessionID != "main" {
+		display[1].ID != proto.ApprovalMirrorID(display[0].ID, display[0].CreatedAt) || display[1].MirrorOf != ix.ID || display[1].SessionID != "main" {
 		t.Fatalf("detachable display cards = %+v, want the authoritative original and its main copy", display)
 	}
 	waitFor(t, "the detachable approval in the direct owner chat", func() bool {
@@ -263,7 +263,7 @@ func TestResolveOccurrenceConstraintRejectsAReplacementAfterNormalization(t *tes
 				t.Fatalf("replacement changed after the stale click: claimed=%v applies=%d pending=%d", claimed, applies, len(ft.s.pendingInteractions()))
 			}
 			if prepared {
-				if err := ft.s.clarifyAt(context.Background(), current.ID, "stale question", "stale-question-1", nil, &normalizedAt); err == nil {
+				if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), current.ID, "stale question", "stale-question-1", nil, &normalizedAt); err == nil {
 					t.Fatal("the old normalized clarification reached the replacement")
 				}
 				ft.s.fleet.mu.Lock()
@@ -552,7 +552,7 @@ func TestCodexApprovalMirrorRecordsAuthoritativeIntent(t *testing.T) {
 		switch p.Interaction.ID {
 		case ix.ID:
 			original = p.Interaction
-		case approvalMirrorID(ix):
+		case proto.ApprovalMirrorID(ix.ID, ix.CreatedAt):
 			mirror = p.Interaction
 		}
 	}

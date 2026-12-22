@@ -49,7 +49,7 @@ func TestClassifyRingsOnlyForOwnerSubscribedOrUrgentCalls(t *testing.T) {
 		{"conversation opened for a task", "box", "fresh-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
 		{"live round", "box", "user-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
 		{"external watch", "box", "watch-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
-		{"uncapped P0", "box", "side-chat", assistantwire.LevelP0, assistantwire.PushGateUrgent, "notify_user", assistantwire.LevelP0, ""},
+		{"uncapped P0 without verified source", "box", "side-chat", assistantwire.LevelP0, assistantwire.PushGateSilent, "notify_user", assistantwire.LevelP1, assistantwire.PushHeldDecisionGate},
 		{"P0 under a P1 cap", "box", "quiet-track", assistantwire.LevelP0, assistantwire.PushGateSilent, "notify_user", assistantwire.LevelP1, assistantwire.PushHeldDecisionGate},
 		{"a P2 cap before the task", "box", "silent-track", "", assistantwire.PushGateSilent, "notify_user", assistantwire.LevelP2, assistantwire.PushHeldDecisionGate},
 		{"nothing", "box", "side-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
@@ -164,9 +164,9 @@ func TestClassifyVerifiesAnOwnerQuoteOnce(t *testing.T) {
 	if logs := strings.Join(h.Logs(), "\n"); !strings.Contains(logs, "verify notify owner_quote") {
 		t.Errorf("the failed read is not logged: %q", logs)
 	}
-	// An uncapped P0 still rings when its quote fails.
-	if d := g.Classify(ctx, "box", "dot-chat", assistantwire.LevelP0, "deploy to staging", "notify_user", now); d.GateClass != assistantwire.PushGateUrgent {
-		t.Errorf("P0 with an unverified quote: Classify = %+v, want urgent", d)
+	// A P0 with an unverified quote is still held, keeping the quote rejection reason and downgraded to P1.
+	if d := g.Classify(ctx, "box", "dot-chat", assistantwire.LevelP0, "deploy to staging", "notify_user", now); d.GateClass != assistantwire.PushGateSilent || d.CappedLevel != assistantwire.LevelP1 || d.HeldReason != assistantwire.PushHeldDecisionGateQuoteUnverified {
+		t.Errorf("P0 with an unverified quote: Classify = %+v, want silent P1 with quote unverified", d)
 	}
 }
 
@@ -293,4 +293,96 @@ func TestAugmentPhoneNotifyToolsAddsGateArgs(t *testing.T) {
 	}
 	checkPushLevelDesc("phone_notify", got[0].InputSchema)
 	checkPushLevelDesc("notify_user", prompts.Tool("notify_user", "").InputSchema)
+}
+
+// A verified scheduled briefing turn is a category-7 subscribed source and may ring even with an explicit P0;
+// the same P0 from an ordinary turn stays held at P1 with no P0 bypass. phone_notify keeps its original boundary
+// and does not gain the briefing subscription merely by sharing the gate.
+func TestClassifyStampsVerifiedScheduledBriefingAndHoldsUnreferencedP0(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	h := newFakeHost(t)
+	h.setBriefingTurn("box", "briefing-chat", now, "Morning briefing", true)
+	g := h.gate()
+	for _, c := range []struct {
+		name, level string
+	}{
+		{"briefing empty level", ""},
+		{"briefing explicit P0", assistantwire.LevelP0},
+	} {
+		d := g.Classify(ctx, "box", "briefing-chat", c.level, "", "notify_user", now)
+		if d.GateClass != assistantwire.PushGateSubscribed || d.CardSource != testScheduledCard || d.HeldReason != "" || d.CappedLevel != c.level || !d.ScheduledBriefing || d.UnverifiedP0 {
+			t.Errorf("%s: Classify = %+v, want subscribed scheduled card at level %q with briefing stamp", c.name, d, c.level)
+		}
+	}
+	// phone_notify in the same briefing turn does not inherit the notify_user briefing authorization.
+	allow, held, d := g.EvaluatePhoneNotify(ctx, "box", "briefing-chat", "", assistantwire.LevelP0, "", now)
+	if allow || held == "" || d.CardSource != "phone_notify" || d.GateClass != assistantwire.PushGateSilent || d.CappedLevel != assistantwire.LevelP1 || d.ScheduledBriefing || !d.UnverifiedP0 {
+		t.Fatalf("briefing-turn phone_notify: allow=%v held=%q decision=%+v, want held silent P1 unverified without briefing stamp", allow, held, d)
+	}
+
+	h.setBriefingTurn("box", "briefing-chat", now, "Morning briefing", false)
+	cfg := assistantwire.DefaultPushGradingEffective()
+	h.SetHello(assistantwire.Hello{QuietPush: true, PushGrading: &assistantwire.PushGradingSnapshot{Effective: cfg, Base: cfg}})
+	allow, held, d = g.EvaluatePhoneNotify(ctx, "box", "ordinary-chat", "", assistantwire.LevelP0, "", now)
+	if allow || held == "" || d.GateClass != assistantwire.PushGateSilent || d.CappedLevel != assistantwire.LevelP1 || d.ScheduledBriefing || !d.UnverifiedP0 {
+		t.Fatalf("unreferenced P0 phone_notify under push grading: allow=%v held=%q decision=%+v, want held P1 silent", allow, held, d)
+	}
+	// Even when the effective rules push P1, an unverified P0 never rings.
+	ringP1 := cfg
+	ringP1.Actions.P1 = assistantwire.PushGradingActionPush
+	h.SetHello(assistantwire.Hello{QuietPush: true, PushGrading: &assistantwire.PushGradingSnapshot{Effective: ringP1, Base: ringP1}})
+	allow, held, d = g.EvaluatePhoneNotify(ctx, "box", "ordinary-chat", "", assistantwire.LevelP0, "", now)
+	if allow || held == "" || d.ScheduledBriefing || !d.UnverifiedP0 {
+		t.Fatalf("unreferenced P0 phone_notify with actions.P1=push: allow=%v held=%q decision=%+v, want hard held", allow, held, d)
+	}
+}
+
+// A verified scheduled briefing's notify_user grading exemption is not cut off by the P2 track push_cap.
+func TestNotifyUserBriefingExemptionSurvivesP2TrackCap(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	h := newFakeHost(t)
+	h.track("silent", assistantwire.LevelP2, false, "briefing-cap-chat")
+	h.setBriefingTurn("box", "briefing-cap-chat", now, "Morning briefing", true)
+	g := h.gate()
+	for _, level := range []string{"", assistantwire.LevelP0, assistantwire.LevelP1} {
+		d := g.Classify(ctx, "box", "briefing-cap-chat", level, "", "notify_user", now)
+		if d.GateClass != assistantwire.PushGateSubscribed || d.CardSource != testScheduledCard || d.HeldReason != "" || !d.ScheduledBriefing || d.UnverifiedP0 {
+			t.Fatalf("briefing under P2 track cap (level %q): Classify = %+v, want subscribed scheduled card with briefing stamp", level, d)
+		}
+	}
+	// A non-briefing notify_user in the same P2-capped track still stays silent.
+	h.setBriefingTurn("box", "briefing-cap-chat", now, "Morning briefing", false)
+	d := g.Classify(ctx, "box", "briefing-cap-chat", "", "", "notify_user", now)
+	if d.GateClass != assistantwire.PushGateSilent || d.HeldReason != assistantwire.PushHeldDecisionGate || d.CappedLevel != assistantwire.LevelP2 {
+		t.Fatalf("ordinary notify_user under P2 cap = %+v, want silent P2", d)
+	}
+}
+
+// phone_notify keeps its pre-briefing authorization boundary: a verified scheduled task still rings, a briefing
+// turn alone does not expand it, and a P2-capped track and unreferenced P0 remain held.
+func TestPhoneNotifyDoesNotGainBriefingAuthorization(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	h := newFakeHost(t)
+	h.setTasks(t, []schedule.Task{{ID: "rt_task", Title: "Daily task", Repeat: schedule.RepeatDaily, Enabled: true, RunMachineID: "box", RunSessionID: "task-chat"}}, nil)
+	h.track("silent", assistantwire.LevelP2, false, "briefing-cap-chat")
+	h.setBriefingTurn("box", "briefing-cap-chat", now, "Morning briefing", true)
+	g := h.gate()
+	if allow, held, d := g.EvaluatePhoneNotify(ctx, "box", "task-chat", "", "", "", now); !allow || held != "" || d.CardSource != testScheduledCard || d.ScheduledBriefing {
+		t.Fatalf("ordinary task phone_notify: allow=%v held=%q decision=%+v, want allowed without briefing stamp", allow, held, d)
+	}
+	for _, c := range []struct {
+		name, session, level string
+	}{
+		{"briefing turn", "briefing-cap-chat", ""},
+		{"briefing turn explicit P0", "briefing-cap-chat", assistantwire.LevelP0},
+		{"ordinary explicit P0", "side-chat", assistantwire.LevelP0},
+	} {
+		allow, held, d := g.EvaluatePhoneNotify(ctx, "box", c.session, "", c.level, "", now)
+		if allow || held == "" || d.ScheduledBriefing {
+			t.Fatalf("%s phone_notify: allow=%v held=%q decision=%+v, want held without briefing stamp", c.name, allow, held, d)
+		}
+	}
 }

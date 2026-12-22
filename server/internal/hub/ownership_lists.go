@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/inboxdelta"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -248,7 +249,10 @@ func (h *Hub) mergeList(w http.ResponseWriter, r *http.Request, key string, ask 
 		return
 	}
 	if key == "source_options" {
-		writeInboxSourceOptions(w, answers)
+		sourceOK, sourceBodies := sourceAnswerBodies(answers)
+		inboxdelta.WriteSourceOptions(w, sourceOK, sourceBodies, func() {
+			writeMerged(w, "source_options", answers)
+		})
 		return
 	}
 	writeMerged(w, key, answers)

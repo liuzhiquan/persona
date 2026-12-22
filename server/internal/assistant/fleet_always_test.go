@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"testing"
 	"time"
 
@@ -644,4 +645,15 @@ func TestTodosChangedPublishesOriginWork(t *testing.T) {
 	if w.Running != 1 {
 		t.Fatalf("published origin work = %+v, want one running todo", w)
 	}
+}
+
+func (s *Service) completionChildrenRunning(machine string, root proto.Session) bool {
+	return donealert.ChildrenRunning(root, func(keep func(*proto.Session) bool) []proto.Session {
+		running, _ := s.nodeSessionsWhere(machine, keep)
+		return running
+	}, backgroundRunning)
+}
+
+func (s *Service) stopDuplicate(machine, sid string) bool {
+	return s.fleet.stopSigs.StopDuplicate(machine, sid)
 }

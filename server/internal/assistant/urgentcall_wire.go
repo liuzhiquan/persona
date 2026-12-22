@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/livecalls"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -91,7 +92,7 @@ func (h urgentcallHost) RedactedNotice(ctx context.Context, l i18n.Lang, space s
 }
 
 func (h urgentcallHost) ReviewCallLive(ctx context.Context, c db.UrgentCall, state string, device wireids.DeviceID, now time.Time) {
-	h.s.reviewCallLive(ctx, c, state, device, now)
+	livecalls.NewWired(h.s, h.s, h.s.broadcastLiveCalls, &h.s.calls, func() bool { return !h.s.writerLease.D3Closed() }).ReviewCallLive(ctx, c, state, device, now)
 }
 
 func (h urgentcallHost) Ringer() urgentcall.CallRinger {

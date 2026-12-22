@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // marketRoutes are the markets' routes for the apps (a device with full rights), plus the one narrow self-refresh
@@ -288,8 +289,7 @@ func (h *Manager) marketRoutesAt(api *http.ServeMux, base string, allow func(w h
 			h.refreshStale()
 			h.awaitFirstReads(r.Context())
 		}
-		writeJSON(w, map[string]any{"markets": marketsOut(r, h.marketViews()), extKey(r, "extensions", "plugins"): h.catalogIn(h.requestLang(r), r.URL.Query().Get("q"), r.URL.Query().Get("market")),
-			"platform": extension.Platform()})
+		writeJSON(w, newCatalogResponse(r, marketsOut(r, h.marketViews()), h.catalogIn(h.requestLang(r), r.URL.Query().Get("q"), r.URL.Query().Get("market")), update.ThisEdition))
 	}))
 	api.HandleFunc("POST "+base+"/catalog/preview", gate(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

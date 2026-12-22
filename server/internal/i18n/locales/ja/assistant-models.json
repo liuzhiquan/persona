@@ -17,6 +17,7 @@
   "name_capture_sort": "クイックメモの振り分け",
   "name_timeline_importance": "タイムラインの重要ターン",
   "name_assistant_organize": "チャットを整理",
+  "name_overview_outline": "概要の質問アウトライン",
   "name_owner_words_triage": "メッセージのタスクへの振り分け",
   "name_owner_words_progress": "各件の進み具合のお知らせ",
   "name_owner_words_progress_read": "進み具合カードのための Agent の作業の読み取り",
@@ -63,6 +64,7 @@
   "desc_capture_sort": "さっと書き留めた内容をスペースに振り分け、分類を付けます。短い呼び出し1回で行います。",
   "desc_timeline_importance": "会話の中で方向を決めたターンや結論が出たターンを判定し、タイムラインに強調表示します。「タイムラインの重要ターン」がオンのときだけ実行されます。",
   "desc_assistant_organize": "「チャットを整理」を選んだときに、最近の Persona チャットをタイトルからグループに分けます。送るのはタイトルだけです。",
+  "desc_overview_outline": "メインチャットや方向の会話のターンが終わるたびに、結論が出た質問をその方向の概要アウトラインに整理します（各方向で最大 2 分に 1 回）。あなたが追加・編集した項目は変更しません。オフにしても、アウトラインの内容はそのまま残ります。",
   "desc_owner_words_triage": "Task Workspace がオンの間、Persona や各 Agent に話したことを数分ごとにタスクへ振り分けます。",
   "desc_owner_words_progress": "しばらく離れて戻ったときや進み具合を尋ねたとき、各 Agent があなたのメッセージをどう扱ったかを読み、メインチャットの先頭にカードを 1 枚置きます。",
   "desc_owner_words_progress_read": "進み具合カードのために 1 件のタスクの Agent の会話を読みます。複数を同時に読み、中程度のモデルで足ります。",
@@ -276,5 +278,9 @@
   "switch_balanced_profile_name": "バランス使用",
   "switch_balanced_profile_desc": "「すべてのモデルを切り替え」が自動作成し、残量に応じて選んだ提供元へ分散します。",
   "err_cannot_disable": "この用途は個別にオフにできません",
-  "err_disabled_type": "disabled は true、false、null のいずれかにしてください"
+  "err_disabled_type": "disabled は true、false、null のいずれかにしてください",
+  "name_schedule_default": "予約フォローアップと定例タスク",
+  "name_health_workout": "運動後の分析",
+  "desc_schedule_default": "独立した会話で実行され、モデルを指定していない予約フォローアップと定例タスクのモデルです。元の会話に戻るフォローアップはその会話のモデルを引き継ぎます。設定するまではメインチャットに従い、変更してもメインチャットには影響しません。",
+  "desc_health_workout": "運動後の自動分析に使うモデルです。設定するまではメインチャットに従い、変更してもメインチャットには影響しません。"
 }

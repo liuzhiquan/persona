@@ -193,7 +193,7 @@ func (s *Recordings) dayRecapWritten(ctx context.Context, otherRecaps recordingw
 			return nil, nil
 		}
 		phoneCtx, cancel := context.WithTimeout(ctx, dayPushWait)
-		res, err := s.h.Notify(phoneCtx, n) // kept in the outbox while the hub is away
+		res, err := s.h.Notify(recordingwire.WithCardSource(phoneCtx, cardDayRecap), n) // kept in the outbox while the hub is away
 		if err == nil && (res.Held || res.ReleasedForCopy()) {
 			s.noteCard(phoneCtx, cardDayRecap, n, res)
 		}

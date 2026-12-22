@@ -46,9 +46,19 @@ func ProjectCapture(inner recordinghost.Capture, sessionFn func() *meetingsessio
 // used by the Manager's recording transports.
 func ProjectCaptureWithBridge(inner recordinghost.Capture, sessions func() *meetingsessionapp.Service,
 	knowledge Knowledge, runCtx func() context.Context, roomTools func() []string,
-	target func(context.Context) (string, string, error), transcribers Transcriptions) recordinghost.Capture {
-	ports := newRecordingPorts(knowledge, runCtx, sessions, roomTools, target, transcribers)
+	target func(context.Context) (string, string, error), transcribers Transcriptions,
+	audioAdmission ...func() (func(), bool)) recordinghost.Capture {
+	ports := NewRecordingBridgeProvider(sessions, knowledge, runCtx, roomTools, target, transcribers, audioAdmission...)
 	return wrapRecordingCapture(ProjectCapture(inner, sessions), ports)
+}
+
+// NewRecordingBridgeProvider builds the host Ports independently of the legacy Capture. The Manager starts the
+// private document/audio/session bridges from this value even when the old writer is compiled out or switched off.
+func NewRecordingBridgeProvider(sessions func() *meetingsessionapp.Service,
+	knowledge Knowledge, runCtx func() context.Context, roomTools func() []string,
+	target func(context.Context) (string, string, error), transcribers Transcriptions,
+	audioAdmission ...func() (func(), bool)) *Ports {
+	return newRecordingPorts(knowledge, runCtx, sessions, roomTools, target, transcribers, audioAdmission...)
 }
 
 // captureCaptionAsker is the structural signature of the Lark meeting bot's local captionAsker

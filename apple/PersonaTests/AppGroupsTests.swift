@@ -234,4 +234,50 @@ struct AppGroupsTests {
         #expect(DevGrouping(rawValue: "app") == .app)
         #expect(DevGrouping.app.title == String(localized: "By App") && DevGrouping.app.symbol == Theme.Icon.byApp)
     }
+
+    /// Antigravity standalone runtimes and T3 Code sessions (bridged threads and unbridged Codex/Claude transcripts
+    /// marked with `agent_surface: "t3code"`) get their own By App sections by project; host engines take precedence
+    /// when hosting Antigravity, and unrecognized or legacy records fall back safely to Other.
+    @Test func antigravityAndT3CodeHaveByAppSectionsWithSafeFallbackToOther() throws {
+        let sessions = [
+            Self.placed("agy-cli", agent: "agy", cwd: "/Users/me/code/app", updated: 50,
+                        extra: ["agent_surface": NSNull(), "source_kind": "runtime", "source_instance_id": "agy", "space_kind": "agy"]),
+            Self.placed("agy-desktop", agent: "antigravity-desktop", cwd: "/Users/me/code/app", updated: 45,
+                        extra: ["agent_surface": NSNull(), "source_kind": "runtime", "source_instance_id": "antigravity-desktop", "agent_label": "Antigravity Desktop", "space_kind": "antigravity-desktop"]),
+            Self.placed("agy-in-herdr", agent: "agy", cwd: "/Users/me/code/app", updated: 40,
+                        extra: ["agent_surface": "cli", "space_kind": "herdr", "pane_id": "w1:p1"]),
+            Self.placed("agy-in-t3", agent: "agy", cwd: "/Users/me/code/web", updated: 35,
+                        extra: ["agent_surface": NSNull(), "source_kind": "runtime", "source_instance_id": "t3code", "space_kind": "t3code", "host": "t3code"]),
+            Self.placed("t3-codex-disk", agent: "codex", cwd: "/Users/me/code/api", updated: 30,
+                        extra: ["agent_surface": "t3code", "source_kind": "codex_history", "agent_name": "T3 Code"]),
+            Self.placed("t3-claude-disk", agent: "claude", cwd: "/Users/me/code/api", updated: 25,
+                        extra: ["agent_surface": "t3code"]),
+            Self.placed("t3-resumed-herdr", agent: "claude", cwd: "/Users/me/code/api", updated: 20,
+                        extra: ["agent_surface": "t3code", "space_kind": "herdr", "host": "herdr", "pane_id": "w2:p1"]),
+            Self.placed("paseo-agy", agent: "agy", cwd: "/Users/me/code/p", updated: 15,
+                        extra: ["agent_surface": NSNull(), "source_kind": "runtime", "source_instance_id": "paseo", "space_kind": "paseo", "host": "paseo"]),
+            Self.placed("future-surface", agent: "claude", cwd: "/Users/me/code/f", updated: 10,
+                        extra: ["agent_surface": "future_client"]),
+            Self.placed("other-runtime", agent: "dsh", cwd: "/Users/me/code/d", updated: 5,
+                        extra: ["agent_surface": NSNull(), "source_kind": "runtime", "source_instance_id": "dsh", "space_kind": "dsh"]),
+        ]
+        let groups = AppGroups.build(sessions)
+        #expect(groups.map(\.id) == [AppGroups.antigravityID, "app/engine/herdr", "app/engine/t3code", AppGroups.otherID])
+        try #require(groups.count == 4)
+
+        let agy = groups[0]
+        #expect(agy.title == "Antigravity" && agy.kind?.brand == Theme.Brand.agy && agy.engine == nil && agy.showsProjects)
+        #expect(agy.sessions.map(\.sessionID) == ["agy-cli", "agy-desktop"])
+
+        let herdr = groups[1]
+        #expect(herdr.engine == .herdr && herdr.sessions.map(\.sessionID) == ["agy-in-herdr", "t3-resumed-herdr"])
+
+        let t3 = groups[2]
+        #expect(t3.engine == .t3code && t3.title == "T3 Code" && t3.showsProjects)
+        #expect(t3.sessions.map(\.sessionID) == ["agy-in-t3", "t3-codex-disk", "t3-claude-disk"])
+        #expect(t3.projects.map(\.name) == ["web", "api"])
+
+        let other = groups[3]
+        #expect(other.id == AppGroups.otherID && other.sessions.map(\.sessionID) == ["paseo-agy", "future-surface", "other-runtime"])
+    }
 }

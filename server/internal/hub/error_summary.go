@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/errreport"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 )
 
 // The categories an error bucket can name, the "category" of its view; errorBucketOf picks one of them.
@@ -154,8 +155,8 @@ func (h *Hub) errorRoute(method, path string) string {
 	switch {
 	case strings.HasPrefix(path, "/share/"):
 		return "GET /share/{capability}"
-	case strings.HasPrefix(path, publicSharePrefix):
-		return "GET " + publicSharePrefix + "{capability}"
+	case strings.HasPrefix(path, publicshare.AgentSharePrefix):
+		return "GET " + publicshare.AgentSharePrefix + "{capability}"
 	case path == installScriptPath+"<code>/docker":
 		return "GET " + installScriptPath + "{code}/docker"
 	case strings.HasPrefix(path, installScriptPath):

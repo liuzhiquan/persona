@@ -18,7 +18,7 @@ const (
 	WarnAvatarID      = "avatar_id"        // avatar_id is not an id: the service's default avatar is used
 	WarnAvatarRoom    = "avatar_room_url"  // avatar_room_url is not a ws(s) URL without userinfo, query or fragment
 	WarnAvatarKeys    = "avatar_room_keys" // avatar_url is set without the room's address or its API key and secret
-	WarnAvatarVideo   = "avatar_video"     // avatar_video is not <max side>@<fps> in range: the default is used
+	WarnAvatarVideo   = "avatar_video"     // avatar_video is not <max side>@<fps> or <W>x<H>@<fps> in range: the default is used
 )
 
 // AvatarDialectGeneric is the dialect any self-hosted LiveKit AvatarRunner dispatcher takes (avatar_dialects.go).
@@ -39,7 +39,31 @@ type AvatarEndpoint struct {
 	key      string // sent only to url, as the dialect says
 	// apiKey and apiSecret sign the tokens and the RoomService requests on this machine; they are never sent.
 	apiKey, apiSecret string
-	maxSide, fps      int
+	// maxSide and fps are the video asked for; size is its width and height when avatar_video names them (<width>x
+	// <height>@<fps>; maxSide is then the longer of the two), zero when it names only the longer side.
+	maxSide, fps int
+	size         avatarVideoSize
+}
+
+// avatarVideoSize is a video's width and height in pixels. The zero value is a size not known.
+type avatarVideoSize struct{ width, height int }
+
+// known: both sides are set.
+func (s avatarVideoSize) known() bool { return s.width > 0 && s.height > 0 }
+
+// frame is the size as ready.avatar.video and the avatar frame's video carry it.
+func (s avatarVideoSize) frame() map[string]any {
+	return map[string]any{"width": s.width, "height": s.height}
+}
+
+func (s avatarVideoSize) String() string { return strconv.Itoa(s.width) + "x" + strconv.Itoa(s.height) }
+
+// video is the video asked for as avatar_video writes it: <max side>@<fps>, or <width>x<height>@<fps>.
+func (e AvatarEndpoint) video() string {
+	if e.size.known() {
+		return e.size.String() + "@" + strconv.Itoa(e.fps)
+	}
+	return strconv.Itoa(e.maxSide) + "@" + strconv.Itoa(e.fps)
 }
 
 // Configured reports whether calls can ask for the avatar.
@@ -95,18 +119,36 @@ func lowerScheme(raw string) string {
 	return raw
 }
 
-// parseAvatarVideo reads avatar_video, "<max side>@<fps>" (128–1920 and 1–60).
-func parseAvatarVideo(s string) (maxSide, fps int, ok bool) {
-	side, rate, found := strings.Cut(s, "@")
-	if !found {
-		return 0, 0, false
+// The sides avatar_video may name, and the frame rates.
+const (
+	avatarSideLeast, avatarSideMost = 128, 1920
+	avatarFPSMost                   = 60
+)
+
+// parseAvatarVideo reads avatar_video: "<max side>@<fps>" (128–1920 and 1–60), or "<width>x<height>@<fps>" (each side
+// 128–1920 and a multiple of 16, as H.264 codes in 16-pixel blocks; its max side is the longer one), such as 448x768@25.
+func parseAvatarVideo(s string) (maxSide int, size avatarVideoSize, fps int, ok bool) {
+	sides, rate, found := strings.Cut(s, "@")
+	fps, err := strconv.Atoi(rate)
+	if !found || err != nil || fps < 1 || fps > avatarFPSMost {
+		return 0, avatarVideoSize{}, 0, false
 	}
-	maxSide, err1 := strconv.Atoi(side)
-	fps, err2 := strconv.Atoi(rate)
-	if err1 != nil || err2 != nil || maxSide < 128 || maxSide > 1920 || fps < 1 || fps > 60 {
-		return 0, 0, false
+	side := func(v string) (int, bool) {
+		n, err := strconv.Atoi(v)
+		return n, err == nil && n >= avatarSideLeast && n <= avatarSideMost
 	}
-	return maxSide, fps, true
+	if w, h, found := strings.Cut(sides, "x"); found {
+		width, ok1 := side(w)
+		height, ok2 := side(h)
+		if !ok1 || !ok2 || width%16 != 0 || height%16 != 0 {
+			return 0, avatarVideoSize{}, 0, false
+		}
+		return max(width, height), avatarVideoSize{width: width, height: height}, fps, true
+	}
+	if maxSide, ok = side(sides); !ok {
+		return 0, avatarVideoSize{}, 0, false
+	}
+	return maxSide, avatarVideoSize{}, fps, true
 }
 
 // validateAvatar normalizes and checks the avatar fields on c: a bad or partial setting records its warning and leaves
@@ -121,6 +163,7 @@ func (c *Config) validateAvatar() {
 	c.AvatarRoomAPIKey = strings.TrimSpace(c.AvatarRoomAPIKey)
 	c.AvatarRoomAPISecret = strings.TrimSpace(c.AvatarRoomAPISecret)
 	c.avatar = AvatarEndpoint{}
+	c.AvatarListenModels = listenModels(c.AvatarListenModels)
 	if c.AvatarURL == "" {
 		c.AvatarKey, c.AvatarRoomAPIKey, c.AvatarRoomAPISecret = "", "", ""
 		return
@@ -148,8 +191,8 @@ func (c *Config) validateAvatar() {
 		}
 	}
 	if c.AvatarVideo != "" {
-		if side, fps, ok := parseAvatarVideo(c.AvatarVideo); ok {
-			ep.maxSide, ep.fps = side, fps
+		if side, size, fps, ok := parseAvatarVideo(c.AvatarVideo); ok {
+			ep.maxSide, ep.size, ep.fps = side, size, fps
 		} else {
 			c.Warnings = append(c.Warnings, WarnAvatarVideo)
 			c.AvatarVideo = ""

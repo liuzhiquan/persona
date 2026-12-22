@@ -5,9 +5,9 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 )
 
 // codexProfileKey matches a line that selects a Codex profile (`profile = "…"`, quoted or not), in any table.

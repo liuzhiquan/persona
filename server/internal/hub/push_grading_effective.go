@@ -38,6 +38,7 @@ func gradingPolicyOf(policy pushPolicy) pushburst.Policy {
 		DerivedLevel:      policy.derivedLevel,
 		MainConv:          policy.mainConv,
 		ScheduledBriefing: policy.scheduledBriefing,
+		UnverifiedP0:      policy.unverifiedP0,
 		GateClass:         policy.gateClass,
 	}
 }

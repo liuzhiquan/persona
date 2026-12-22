@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/focusbox"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 )
 
 func usage() {

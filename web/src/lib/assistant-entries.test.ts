@@ -1049,4 +1049,25 @@ describe("expired ask_user todo stays in its asking conversation's Needs you (#1
     expect(got.needsYou.map((i) => i.key)).toEqual(["task:todo_quiet_delivery_after_defer"]);
     expect(directUserWaiting(got.needsYou).map((i) => i.key)).toEqual(["task:todo_quiet_delivery_after_defer"]);
   });
+
+  it.each(["main", "other"])("routes a quiet handoff to %s away from its origin's Needs you (#34324)", (supervisor) => {
+    const handedOff: Todo = {
+      id: "todo_quiet_handoff",
+      title: "Launch date",
+      origin: "c1",
+      quiet: true,
+      created_at: at,
+      updated_at: at,
+      ask: { outcome: "decide", verdict: "Needs your decision", asked_at: at },
+      supervision: { supervisor, state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    } as Todo;
+    const run = (conversation: string) => {
+      const got = assistantEntries({ conversation, main: "main", todos: [handedOff], sessions: [], interactions: [], plans: {}, feed: [], now: Date.parse(at) });
+      return { keys: got.needsYou.map((i) => i.key), waiting: directUserWaiting(got.needsYou).map((i) => i.key) };
+    };
+    expect(run("c1")).toEqual({ keys: [], waiting: [] });
+    expect(run(supervisor)).toEqual({ keys: ["task:todo_quiet_handoff"], waiting: ["task:todo_quiet_handoff"] });
+    expect(run("main")).toEqual({ keys: ["task:todo_quiet_handoff"], waiting: ["task:todo_quiet_handoff"] });
+  });
 });

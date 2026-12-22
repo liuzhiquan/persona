@@ -188,7 +188,7 @@ func TestWSNotifyInteractionAndAssistant(t *testing.T) {
 	c := &client{device: "test-device", out: make(chan []byte, 4)}
 	h := newTestHub(t)
 	h.clients, h.push = map[*client]struct{}{c: {}}, newPusher(t.TempDir(), nil, t.Logf)
-	connectAssistant(t, h) // notify_user is its tool; the push is the hub's (notify.request)
+	connectAssistant(t, h, &settingsStore{vals: map[string][]byte{"assistant.tasks": []byte(`[{"id":"rt_test","title":"Daily","prompt":"Report","repeat":"interval","every_minutes":15,"enabled":true,"run_machine_id":"test-machine","run_session_id":"test-session"}]`)}}) // notify_user is its tool; the push is the hub's (notify.request)
 	h.onClientMessage(context.Background(), c, []byte(`{"type":"client_hello","features":["ws_notify"]}`))
 	<-c.out
 	ix := proto.Interaction{
@@ -202,7 +202,7 @@ func TestWSNotifyInteractionAndAssistant(t *testing.T) {
 			requireThat(t, got["kind"] == "interaction" && got["interaction_id"] == ix.ID && got["body"] == ix.Summary, "interaction notification: %v", got)
 		}
 	}
-	// Explicit assistant notifications qualifying under the default decision-rights gate (P0) reach every opted-in device, as they do via APNs.
+	// Explicit assistant notifications from an owner-subscribed task qualify under the decision-rights gate and reach every opted-in device.
 	requireNoError(t, h.push.setPrefs(c.device, NotifyPrefs{Input: false, Done: DoneOff}))
 	m := &Machine{cfg: MachineConfig{ID: "test-machine"}}
 	if r := h.callAssistantTool(context.Background(), m, "test-session", "notify_user", json.RawMessage(`{"title":"提醒","body":"任务有新进展","push_level":"P0"}`)); r.IsError {
@@ -354,7 +354,7 @@ func (h *Hub) notifyReply(owner, machineID, machine, sessionID, title, text stri
 }
 
 func (h *Hub) notifyReplyKeyed(owner, machineID, machine, sessionID, title, text, key string) string {
-	return h.notifyReplyFor(owner, "", machineID, machine, sessionID, title, text, key)
+	return h.notifyReplyFor(owner, "", machineID, machine, sessionID, title, text, key).held
 }
 
 func (h *Hub) notifyDecide(owner, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo) {
@@ -362,7 +362,7 @@ func (h *Hub) notifyDecide(owner, machineID, machine, sessionID, title, text str
 }
 
 func (h *Hub) notifyDecideKeyed(owner, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) string {
-	return h.notifyDecideFor(owner, "", machineID, machine, sessionID, title, text, todo, relatedKey)
+	return h.notifyDecideFor(owner, "", machineID, machine, sessionID, title, text, todo, relatedKey).held
 }
 
 func (h *Hub) notifyInteraction(owner string, ix proto.Interaction, machine string, linkCovered bool) {

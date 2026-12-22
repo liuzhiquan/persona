@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -124,7 +125,7 @@ func TestWorkCardRejectsCancelWithAnswerBeforeClaim(t *testing.T) {
 	st := &failingDeferredWorkStore{}
 	s, f, ix := deferredCardFixture(t, st)
 	_, err := s.workAnswer(context.Background(), ix.ID, proto.Resolution{Cancel: true, Answers: map[string]string{"Continue now?": "Continue"}})
-	if !errors.Is(err, errInvalidQuestionCancel) {
+	if !errors.Is(err, cardanswer.ErrInvalidQuestionCancel) {
 		t.Fatalf("mixed cancellation accepted: %v", err)
 	}
 	if len(s.workCards()) != 1 || entryOf(t, s, "s1").Work.Deferred || len(f.sentToAgents()) != 0 {

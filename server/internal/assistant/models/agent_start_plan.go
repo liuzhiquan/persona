@@ -131,7 +131,7 @@ func StartPlan(p assistantwire.AgentStartParams, note string) assistantwire.Agen
 			PermissionMode: str("permission_mode"), Host: str("host"), Speed: str("speed"),
 			TabName: str("tab_name"), Async: assistantwire.CanStartAsync(in.Async, string(in.ResumeSessionID), launcher, agent),
 		},
-		PlanThen: str("plan_then"), EnforceReadonly: p.Params["enforce_readonly"] == true,
+		PlanThen: str("plan_then"), EnforceReadonly: p.Params["enforce_readonly"] == true, Visitor: p.Params["visitor"] == true,
 		ModelFingerprint: str("model_fingerprint"), ProcFingerprint: str("proc_fingerprint"),
 		ExplicitModel: str("explicit_model"),
 	}

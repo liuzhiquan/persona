@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"io"
 	"net/http"
 	"path"
@@ -54,6 +55,11 @@ var errNoAssistantMachine error = &rpc.Error{Code: proto.CodeNoMachine, Message:
 	Data: json.RawMessage(`{"delivered":"none"}`)}
 
 // missingAssistantMachine distinguishes a computer awaiting confirmation from having no computer to use.
+
+// firstReplySendID is the internal ledger key for the first input, which the hub's start request can vouch for
+// even though the node intentionally assigns it no client message ID.
+const firstReplySendID = assistantwire.FirstMessageIDPrefix + "answer-again"
+
 func (s *Service) missingAssistantMachine(ctx context.Context) error {
 	if d, ok := s.pendingAssistantMachine(ctx); ok {
 		return apierr.OnMachine(&rpc.Error{Code: proto.CodeMachinePending, Message: errMachinePending.Error(),
@@ -1635,6 +1641,11 @@ func (s *Service) startRoutes() {
 			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.health_start_forbidden"))
 			return
 		}
+		if opener := startops.RequestOpener(r); in.Space != "" && opener != "" && !s.verifySpaceExtension(ctx, in.Space, opener) {
+			// A manifest naming the same kind, slug or directory never establishes a space claim.
+			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.space_extension_forbidden"))
+			return
+		}
 		in.Model = strings.TrimSpace(in.Model)
 		if err := startops.ValidateStart(in.Model, in.Space, string(in.MachineID), in.Main, in.Guest != nil, in.Orchestrator,
 			models.CheckModelID, func(id string) bool { _, ok := s.device(ctx, id); return ok }); err != nil {
@@ -1698,7 +1709,7 @@ func (s *Service) startRoutes() {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Minute) // a process may have to start first
 		defer cancel()
-		if err := s.call(ctx, in.MachineID, DeviceAssistantCompact, map[string]any{"session_id": r.PathValue("id"), "lang": s.requestLang(r)}, nil); err != nil {
+		if err := s.topics().BeforeCall(ctx, in.MachineID, DeviceAssistantCompact, map[string]any{"session_id": r.PathValue("id"), "lang": s.requestLang(r)}, nil, s.call); err != nil {
 			apierr.Call(w, err)
 			return
 		}
@@ -1837,12 +1848,12 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 			s.humanSent.noteShareTurn(p.SessionID, id, sharedelegation.NewTurnToken(p.ShareTurnToken, p.Caller.Issuer, p.Caller.OwnerSubject))
 		}
 		if said {
-			s.missingReply().RememberInput(ctx, p.MachineID, p.SessionID, id, received)
+			missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).RememberInput(ctx, p.MachineID, p.SessionID, id, received)
 		}
 	case err == nil:
 		s.humanSent.noteForReply(p.SessionID, id, sent)
 		if said {
-			s.missingReply().RememberInput(ctx, p.MachineID, p.SessionID, id, received)
+			missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).RememberInput(ctx, p.MachineID, p.SessionID, id, received)
 		}
 	}
 	if err == nil && approvalTarget != "" && owner && p.Human && !p.ReplyInput && own && !marked {
@@ -1872,7 +1883,7 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		s.endHeldChannelRuns(p.MachineID, p.SessionID)
 		s.ownerInterjects(p.SessionID, params)
 		if clarifyingCardOf(ctx) == "" && hasContent {
-			s.detachPendingApprovalsOnOwnerMessage(p.MachineID, p.SessionID)
+			clarifyFlow.DetachPendingOnOwnerMessage(clarifyPortFor(s), p.MachineID, p.SessionID)
 		}
 	}
 	return params, err
@@ -1913,6 +1924,9 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	defer delete(params, "runtime")
 	delete(params, "origin") // only the manager's origin book may attest an existing conversation
 	delete(params, "origin_known")
+	if err := larkxdm.EndorseSendParams(params, s.visitorOfNonGuest(ctx, p.MachineID, p.SessionID)); err != nil {
+		return nil, false, err
+	}
 	origin, originKnown := s.managerOriginDecision(ctx, p.MachineID, p.SessionID, "", false)
 	if originKnown {
 		params["origin_known"] = true // an empty origin is an explicit ordinary decision, including on assistant.model
@@ -2179,6 +2193,9 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 		}
 		// Following a default that would leave the managed profile the session runs in keeps its connection instead.
 		followsSetting = followsSetting && !(known && s.models().DefaultLeavesProfile(ctx, machine, def, c.Launcher))
+		if followsSetting && known && s.isConfirmedVisitor(ctx, machine, sid) && s.models().DefaultChangesLauncher(ctx, def, c.Launcher) {
+			followsSetting = false
+		}
 		if known && !followsSetting {
 			l = c.Launcher // no launcher picked: the one this conversation runs
 			if l != "" {

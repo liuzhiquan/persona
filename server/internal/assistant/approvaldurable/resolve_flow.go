@@ -350,6 +350,28 @@ func (f ResolveFlow) EndPreparedIfBy(p ResolvePort, card ClarifyCard, status, re
 	}
 }
 
+// EndPreparedByID routes a lifecycle ending through the prepared card's one
+// terminal boundary. False means no live prepared card exists; the caller keeps
+// its non-prepared path. The existence read and the claim are separate: the
+// claim itself rechecks identity, terminal state and in-flight attempts.
+func (f ResolveFlow) EndPreparedByID(p ResolvePort, id, status, text, by string) bool {
+	p.FleetLock()
+	card := p.CardByID(id)
+	prepared := card != nil && card.Prepared() != nil
+	p.FleetUnlock()
+	if !prepared {
+		return false
+	}
+	// A live prepared card exists even when an owner claim or another terminal
+	// callback wins the arbitration. Returning false here would send the root's
+	// lifecycle caller down its non-prepared fallback, which records a second
+	// cancellation and can remove the card while the owner apply is still in
+	// flight. The winner owns publication; losing the claim only means this
+	// caller has nothing further to finish.
+	f.EndPreparedIfBy(p, card, status, "", text, nil, by)
+	return true
+}
+
 // FinishPrepared publishes one terminal state and hands the original caller its
 // result if it is still waiting. The durable result journal is updated before
 // the card disappears, so a restart cannot silently lose the outcome.

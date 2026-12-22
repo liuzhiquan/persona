@@ -1101,7 +1101,7 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 	// contribution flipping unoffered→offered after the assistant's discovery check cannot execute an extension tool
 	// from a health/domain space or a guest (the authorization is part of this atomic dispatch decision).
 	if t, ok := h.offered(ctx, name, assistant); ok {
-		if !h.extensionCallAllowed(ctx, assistant) {
+		if !h.mcpToolCallAllowed(ctx, assistant, t) {
 			return proto.TextResult(name+" is not offered in this conversation", true), true
 		}
 		by := asker{machine, session}

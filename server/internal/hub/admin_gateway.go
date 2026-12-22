@@ -22,9 +22,9 @@ func (h *Hub) adminGateway(ip netip.Addr) bool {
 	return httpauth.ContainerGateway(ip, nil)
 }
 
-// Network page + public/access edits moved to hub/httpauth/admin_handlers_network.go. The root keeps the exact route
-// literals, the generic slice/CIDR helpers other root files use, and the machine-network diagnostic wrapper (which
-// stays Hub-coupled through withMachine/callNode).
+// The network page, its route registration and the access/public edits live in
+// hub/httpauth/admin_handlers_network.go. The root keeps the generic slice/CIDR helpers other root files use, and
+// the machine-network diagnostic wrapper (which stays Hub-coupled through withMachine/callNode).
 
 func nonNilSlice[T any](s []T) []T { return httpauth.NonNilSlice(s) }
 
@@ -34,13 +34,6 @@ type networkField = httpauth.NetworkField
 
 func editNetworkSection(o *jsonObject, section string, fields []networkField) error {
 	return httpauth.EditNetworkSection(o, section, fields)
-}
-
-func (h *Hub) adminNetworkRoutes(mux *http.ServeMux) {
-	a := h.adminCore()
-	mux.HandleFunc("GET /api/v1/admin/network", a.HandleNetwork)
-	mux.HandleFunc("PUT /api/v1/admin/network/access", a.HandleNetworkAccess)
-	mux.HandleFunc("PUT /api/v1/admin/network/public", a.HandleNetworkPublic)
 }
 
 const machineNetworkTimeout = 15 * time.Second

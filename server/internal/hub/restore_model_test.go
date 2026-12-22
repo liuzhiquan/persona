@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/hub/setuproutestest"
+	"github.com/nwverse/persona/server/internal/hub/routeowner/setuproutestest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 

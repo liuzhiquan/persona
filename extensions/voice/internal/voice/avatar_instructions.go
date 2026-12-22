@@ -26,11 +26,10 @@ func (c *conversation) avatarShown() bool {
 // avatarOnScreen: the user's screen is expected to show the avatar's image now (mu held): the app asked for the avatar
 // and the extension has one, the avatar is not off (starting counts: its picture shows until its video does), and the
 // app has not said it stopped showing it: no avatar_view yet (an app sends its first after ready, after the call's first
-// session started), its last one said on, or its last off came while the avatar was off (it says again once the avatar
-// starts, which a wake races).
+// session started), its last one said on, or its last off came while the avatar was off and the app had not hidden it
+// before (it says again once the avatar starts, which a wake races; avatarHidden).
 func (c *conversation) avatarOnScreen() bool {
-	a := c.av
-	return a != nil && a.state != avatarOff && (a.view || !a.viewSaid || a.viewWhileOff)
+	return c.av != nil && c.av.state != avatarOff && !c.avatarHidden()
 }
 
 // avatarAtStart is whether a session starting now on wire w is told the face is on screen (mu held).

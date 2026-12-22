@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )

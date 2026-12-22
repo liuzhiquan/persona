@@ -164,10 +164,25 @@ func (a *app) apiSearch(w http.ResponseWriter, r *http.Request) {
 	// Explicit API searches and implicit page searches must not publish over one another.
 	a.invalidateBackground()
 	res := a.searchTargets(r.Context(), f, scan, prog, a.now(), targets)
-	_ = a.db().update(func(st *State, now time.Time) error {
+	if beforeRecordRun != nil {
+		beforeRecordRun()
+	}
+	err = a.db().update(func(st *State, now time.Time) error {
+		// As in the UI action, the in-callback check is the record commit point after all store waits and loading.
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
 		st.recordRun(res, now)
 		return nil
 	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			apiFail(w, http.StatusRequestTimeout, "canceled", err.Error())
+		} else {
+			apiFail(w, http.StatusInternalServerError, "record_failed", err.Error())
+		}
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

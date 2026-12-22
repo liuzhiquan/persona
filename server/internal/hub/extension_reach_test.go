@@ -472,14 +472,14 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"GET /api/v1/assistant/capabilities": "manager",
 		"GET /api/v1/assistant/entries":      "manager",                                                                                                                                                                                                                                                            // TestAssistantEntriesStayOnTokenManager
 		"GET /api/v1/ws":                     "own", "PUT /api/v1/assistant/live-calls/{id}": "manager", "DELETE /api/v1/assistant/live-calls/{id}": "manager", "GET /api/v1/style/resolve": "manager", "GET /api/v1/model-config/catalog": "manager", "GET /api/v1/model-config/providers/{id}/models": "manager", // an extension's socket (hub/extterminal/extsocket), the voice extension's calls (#35806), and the token manager's tone cards
-		// The Health archive's reads (health.archive.read): the token manager's own archive, relayed like every assistant route; no selector reaches another manager's.
+		// Health archive and host history reads (health.archive.read): the token manager's own records; no selector reaches another manager's.
 		"GET /api/v1/assistant/health/archive/changes":      "manager",
 		"GET /api/v1/assistant/health/archive/samples":      "manager",
 		"GET /api/v1/assistant/health/archive/status":       "manager",
 		"GET /api/v1/assistant/health/archive/settings":     "manager",
-		"GET /api/v1/assistant/health/archive/batches/{id}": "manager",
-		"POST /api/v1/assistant/conversations":              "manager",
-		"GET /api/v1/assistant/conversations/{id}/feed":     "path", assistantwire.RouteConversationSwarm: "path",
+		"GET /api/v1/assistant/health/archive/batches/{id}": "manager", "GET /api/v1/assistant/health/history/samples": "manager", "GET /api/v1/assistant/health/history/samples/export": "manager",
+		"POST /api/v1/assistant/conversations":          "manager",
+		"GET /api/v1/assistant/conversations/{id}/feed": "path", assistantwire.RouteConversationSwarm: "path",
 		"POST /api/v1/assistant/conversations/{id}/stop":           "path",
 		"POST /api/v1/assistant/conversations/{id}/quiet-messages": "path",
 		// The token manager owns the Spaces routes; category routes additionally follow the conversation in their path.
@@ -524,6 +524,7 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"POST /api/v1/assistant/placement/{todo_id}/assign": "manager",
 		"POST /api/v1/assistant/placement/{todo_id}/defer":  "manager",
 		"GET /api/v1/todos":                                 "manager", "GET /api/v1/todos/{id}/decisions": "manager", "GET /api/v1/modules/personal-todos/items": "manager", // W2-S4 items read shares todos.read and is relayed to the token's selected manager
+		"POST /api/v1/modules/personal-todos/items": "manager", "PATCH /api/v1/modules/personal-todos/items/{id}": "manager", "POST /api/v1/modules/personal-todos/from-source": "manager", // item writes and source creation use the token's own manager; the idempotency scope comes from its authenticated extension identity
 		"GET /api/v1/todos/{id}": "manager", "GET /api/v1/todos/places": "manager", // TestTodoViewRoutesStayOnTheirManager
 		"GET /api/v1/todos/{id}/timeline": "manager", // TestTodoViewRoutesStayOnTheirManager
 		assistantwire.RouteTaskList:       "manager", // TestCoreTaskReadsRouteAndMergeByManager

@@ -1,6 +1,7 @@
 package hubapi
 
 import (
+	"iter"
 	"time"
 )
 
@@ -60,11 +61,35 @@ type BackgroundTask struct {
 	ID          BackgroundTaskID   `json:"id"`   // task id from the tool result (e.g. "b85polnoj")
 	Kind        BackgroundTaskKind `json:"kind"` // "shell" | "agent" | "monitor" | "workflow"
 	Description string             `json:"description,omitempty"`
+	Command     string             `json:"command,omitempty"`
 	StartedAt   time.Time          `json:"started_at"`
 	// ExpiresAt: when a Monitor stops by itself ("expires in 30m"); zero when it does not say.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Status / EndedAt / ExitCode are set on retained entries in Session.BackgroundEnded(), never on running ones.
 	Status BackgroundTaskStatus `json:"status,omitempty"`
+	// Daemon marks a service intended to outlive the turn. It stays visible in session details.
+	Daemon bool `json:"daemon,omitempty"`
+}
+
+// BlockingBackground yields the running tasks that can keep the turn open.
+// Session.Background also includes services that the user can inspect and stop.
+func (s *Session) BlockingBackground() iter.Seq[BackgroundTask] {
+	return func(yield func(BackgroundTask) bool) {
+		for i := range s.Background {
+			if !s.Background[i].Daemon && !yield(s.Background[i]) {
+				return
+			}
+		}
+	}
+}
+
+// BlockingBackgroundCount counts the tasks in BlockingBackground.
+func (s *Session) BlockingBackgroundCount() int {
+	n := 0
+	for range s.BlockingBackground() {
+		n++
+	}
+	return n
 }
 
 // Subagent is an agent the session launched (the Agent tool), with its own transcript.

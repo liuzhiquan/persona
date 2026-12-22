@@ -6,7 +6,7 @@ import { activityOf } from "./format";
 import { trayTaskRoots } from "./parked-task-roots";
 import { triage } from "./todo-triage";
 import { waitReason } from "./todo-wait-reason";
-import { isCancelled, makeSessionLookup, mostUrgentAgent, todoStatus, type SessionLookup, type Todo } from "./todos";
+import { failedToStart, isCancelled, makeSessionLookup, mostUrgentAgent, queuedStart, todoStatus, type SessionLookup, type Todo } from "./todos";
 import type { TodoWaitKind, TodoWaitPRBlocker } from "./todo-wait-wire";
 import type { PlanInfo, PlanStep, PlanStepStatus, Session } from "./types";
 
@@ -126,11 +126,13 @@ function liveLeadSession(todo: Todo, lookup: SessionLookup): Session | undefined
 
 function todoHasActiveAgent(todo: Todo, runningItem: Extract<RunningItem, { kind: "task" }> | undefined, lookup: SessionLookup): boolean {
   if (isTodoDone(todo) || isCancelled(todo)) return false;
-  if (todo.view?.reason === "queued") return false;
+  if (queuedStart(todo)) return false;
   // a stopped task's leftover activity (a background command still listed) does not make it work again
-  if (todo.start_error || stoppedState(runningItem?.status)) return false;
+  if (failedToStart(todo) || stoppedState(runningItem?.status)) return false;
   if (runningItem?.activity) return true;
   if (runningItem?.status === "working") return true;
+  // a Core summary row whose Agents are not at hand: the manager says one works on it (its own background work too)
+  if (todo.agents === undefined && todo.phase === "working" && todo.working?.reason !== "reviewing") return true;
   for (const agent of todo.agents ?? []) {
     if (agent.dismissed_at || agent.released_at || agent.start_error) continue;
     const session = lookup(agent.machine_id, agent.session_id);
@@ -275,7 +277,7 @@ function isExternallyWaitingTodo(
   lookup?: SessionLookup,
   now = Date.now(),
 ): boolean {
-  if (isTodoDone(todo) || isCancelled(todo) || todo.view?.reason === "queued") return false;
+  if (isTodoDone(todo) || isCancelled(todo) || queuedStart(todo)) return false;
   if (hasLegacyExternalAgentBlock(todo, lookup)) return true;
   if (todo.supervision?.state === "parked" || Boolean(todo.supervision?.parked)) return true;
   if (todo.supervision?.state === "pending_review") return true;
@@ -319,7 +321,7 @@ export function isQueuedTodo(todo: Todo, { runningItem, byId, lookup, plans, she
   if (NON_QUEUED_STATUSES.has(status)) return false;
 
   if (hasUnmetPrerequisites(todo, byId)) return true;
-  if (todo.view?.reason === "queued") return true;
+  if (queuedStart(todo)) return true;
   if (planTaskQueue(todo, plans)) return true;
   if (plans && startInFlight(todo, plans)) return false;
   // A concern without a queue signal tracks a matter; it is not waiting for a slot.

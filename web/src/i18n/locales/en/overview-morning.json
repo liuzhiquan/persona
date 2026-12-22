@@ -108,5 +108,6 @@
   "live_sessions_other": "{count} active sessions",
   "recap_today": "Today",
   "recap_yesterday": "Yesterday",
-  "recap_routine_off": "This routine is off now; kept here as history."
+  "recap_routine_off": "This routine is off now; kept here as history.",
+  "act_now": "Needs your action now"
 }

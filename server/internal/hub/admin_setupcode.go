@@ -36,9 +36,3 @@ func (h *Hub) adminStartup(ctx context.Context) {
 	}
 	h.adminCore().Startup(ctx, store)
 }
-
-// setupCodeRoute keeps the exact route literal in the root package for the route ownership guard; the handler is
-// the component's.
-func (h *Hub) setupCodeRoute(open *http.ServeMux) {
-	open.HandleFunc("POST /api/v1/admin/setup-code", h.adminCore().HandleSetupCode)
-}

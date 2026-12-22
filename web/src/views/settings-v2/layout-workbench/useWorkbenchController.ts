@@ -37,6 +37,7 @@ import {
   buildAdoptEntryOps,
   buildEntryDestinationOps,
   buildEntryVariantOps,
+  buildLimitOps,
   buildOverviewMovePrefs,
   buildOverviewResetPrefs,
   buildOverviewStepPrefs,
@@ -298,12 +299,14 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   );
 
   const handleLimitChange = useCallback(
-    (region: WorkbenchRegionDef, limit: number) => {
-      void runPlacementPatch([{ op: "set_limit", target: { region_id: uIPlacementRegionID(region.id) }, limit }], {
+    (region: WorkbenchRegionDef, limit: number | "unlimited") => {
+      const resolved = regionsById.get(region.id);
+      if (!snapshot || !resolved) return;
+      void runPlacementPatch(buildLimitOps(snapshot, resolved, limit, effectiveScope), {
         undoLabel: t("settings-ui-layout.undo_saved_area", { area: t(region.titleKey) }),
       });
     },
-    [runPlacementPatch],
+    [effectiveScope, regionsById, runPlacementPatch, snapshot],
   );
 
   const cancelIndentDebounce = useCallback(() => {

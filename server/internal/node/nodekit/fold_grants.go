@@ -75,7 +75,8 @@ func foldGrantBlocked(innerName string) bool {
 	if trimmed == "" || foldGrantBlockedTools[trimmed] {
 		return true
 	}
-	if connectorwire.SensitiveWriteName(trimmed) {
+	// The name as given, not lowercased: SensitiveWriteName splits camelCase words (createApiToken).
+	if connectorwire.SensitiveWriteName(strings.TrimSpace(innerName)) {
 		return true
 	}
 	for _, w := range strings.FieldsFunc(trimmed, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {

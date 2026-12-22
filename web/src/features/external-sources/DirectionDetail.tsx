@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
+import { lazyPage } from "../../lib/lazy-page";
 import type { DirectionDetailRead } from "../../lib/direction-sessions";
 import { useDirectionSessionsOn } from "../../lib/direction-sessions-gate";
 import { directionTitle, useDirectionTree } from "../../lib/direction-tree";
@@ -16,6 +17,8 @@ import { readExternalDirections } from "./api";
 import { ExternalSourcesEntry } from "./ExternalSourcesEntry";
 import { useExternalRead } from "./useExternalRead";
 
+// The direction's question outline (#38708), as the daily feed (today / yesterday / earlier).
+const DirectionDetailOutline = lazyPage(() => import("../../pages/direction-outline/OverviewOutline").then((m) => m.DirectionDetailOutline));
 const DirectionFiledSessionsCard = lazy(() =>
   import("./DirectionFiledSessionsCard").then((m) => ({ default: m.DirectionFiledSessionsCard })),
 );
@@ -110,6 +113,9 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
             </ul>
           </section>
         )}
+        <div data-direction-detail-outline className="mt-4">
+          <Suspense fallback={null}><DirectionDetailOutline direction={id} manager={manager} /></Suspense>
+        </div>
         {showFiledSessions && (
           <Suspense fallback={null}>
             <DirectionFiledSessionsCard id={id} manager={manager} onDetailLoaded={setFiledDetail} />

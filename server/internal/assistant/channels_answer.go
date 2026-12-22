@@ -399,7 +399,7 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	}
 	close(prog.done)
 	if id := r.Ext["clarify"]; id != "" {
-		s.clarificationChannelEnded(id, r.ID)
+		clarifyFlow.ChannelEnded(clarifyPortFor(s), id, r.ID)
 	}
 	s.channelsChanged()
 	if ts, ok := sink.(channelTyping); ok && !others {

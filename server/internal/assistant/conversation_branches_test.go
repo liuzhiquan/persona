@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -745,10 +746,10 @@ func TestConversationBranchesQuoteSupersedePreservesAuditPostgres(t *testing.T) 
 		t.Fatalf("expected untouched u1#0 quote still valid, got %+v", got)
 	}
 	// Reloading quotes from Postgres keeps the superseded state durable across restarts.
-	s.quotes.mu.Lock()
-	s.quotes.loaded = false
-	s.quotes.m = nil
-	s.quotes.mu.Unlock()
+	s.quotes.Mu.Lock()
+	s.quotes.Loaded = false
+	s.quotes.M = nil
+	s.quotes.Mu.Unlock()
 	if got := s.verifiedQuote(ctx, "main-chat", "u2#0"); got != nil {
 		t.Fatalf("expected superseded quote to stay blocked after reload, got %+v", got)
 	}
@@ -764,12 +765,12 @@ func TestConversationBranchesOperationalKillSwitch(t *testing.T) {
 	s, f, bh, node := newBranchTestHarness(t, database)
 	ctx := context.Background()
 
-	// 1. Default ownConfig (assistant_rewind_enabled omitted) leaves Assistant rewind enabled.
+	// 1. Default ownconfig.Config (assistant_rewind_enabled omitted) leaves Assistant rewind enabled.
 	cfgPath := filepath.Join(t.TempDir(), "manager.json")
 	if err := os.WriteFile(cfgPath, []byte(`{"assistant":{"owner":"Alex"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	own, err := readOwnConfig(cfgPath)
+	own, err := ownconfig.Read(cfgPath, maxSupervisionBatchMinutes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -782,7 +783,7 @@ func TestConversationBranchesOperationalKillSwitch(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`{"assistant":{"assistant_rewind_enabled":false}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ownOff, err := readOwnConfig(cfgPath)
+	ownOff, err := ownconfig.Read(cfgPath, maxSupervisionBatchMinutes)
 	if err != nil {
 		t.Fatal(err)
 	}

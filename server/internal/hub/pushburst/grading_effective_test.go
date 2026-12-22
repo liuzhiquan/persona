@@ -227,10 +227,11 @@ func TestGradingEffectiveMatchesLegacyDefaults(t *testing.T) {
 		if !evalSub.Allow || evalSub.EffectiveLevel != assistantwire.LevelP0 {
 			t.Fatalf("disabled layer muted subscribed main conversation during fragment mode: %+v", evalSub)
 		}
+		// A self-declared P0 without a verified gate class is downgraded to P1 and held as fragment_batch.
 		explicitP0 := Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, Manager: assistantwire.AssistantID}
 		eval2 := EvaluateGradingDecision(now, effCfg, baseCfg, fragment, nil, explicitP0)
-		if !eval2.Allow || eval2.EffectiveLevel != assistantwire.LevelP0 {
-			t.Fatalf("disabled layer capped explicit P0 during fragment mode: %+v", eval2)
+		if eval2.Allow || eval2.EffectiveLevel != assistantwire.LevelP1 || eval2.Reason != assistantwire.AttentionReasonFragmentBatch {
+			t.Fatalf("unverified P0 during fragment mode: %+v, want held P1 fragment_batch", eval2)
 		}
 	})
 }
@@ -248,4 +249,108 @@ func TestGradingLegacyReasonAdapter(t *testing.T) {
 			t.Errorf("LegacyGradingReason(%q) = %q, want %q", neutral, got, legacy)
 		}
 	}
+}
+
+func TestDecisionGateHeldReasonBlocksUnverifiedNotifyUserP0(t *testing.T) {
+	cases := []struct {
+		name   string
+		policy Policy
+		want   string
+	}{
+		{"asked notify_user P0 without gate class", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true}, assistantwire.PushHeldDecisionGate},
+		{"asked notify_user P0 silent gate", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateSilent}, assistantwire.PushHeldDecisionGate},
+		{"asked notify_user P0 subscribed", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateSubscribed}, ""},
+		{"asked notify_user P0 decision", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateDecision}, ""},
+		{"asked notify_user P0 urgent server source", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateUrgent}, ""},
+		{"system alert", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP2, System: true}, ""},
+		{"decision card P0", Policy{Kind: assistantwire.NotifyInput, Level: assistantwire.LevelP0, GateClass: assistantwire.PushGateDecision}, ""},
+		{"notify_user P1 without gate class", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP1, Asked: true}, assistantwire.PushHeldDecisionGate},
+		{"direct HTTP notify P0 not asked", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DecisionGateHeldReason(tc.policy); got != tc.want {
+				t.Fatalf("DecisionGateHeldReason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGradingDowngradesUnverifiedNotifyUserP0(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	cfg := gradingEffectiveConfig(t, `{"version":1,"enabled":true}`)
+	off := gradingEffectiveConfig(t, `{"version":1,"enabled":false}`)
+	normal := assistantwire.Attention{Mode: assistantwire.AttentionNormal}
+	unverified := Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, Manager: assistantwire.AssistantID}
+	if got := EvaluateGradingEffective(now, cfg, unverified, nil); got.Allow || got.Level != assistantwire.LevelP1 || got.Reason != OutcomeHeld {
+		t.Fatalf("unverified P0 effective = %+v, want held P1", got)
+	}
+	if got := EvaluateGradingDecision(now, cfg, cfg, normal, nil, unverified); got.Allow || got.EffectiveLevel != assistantwire.LevelP1 || got.LiveReason != LegacyReasonP1 {
+		t.Fatalf("unverified P0 decision = %+v, want held P1", got)
+	}
+	if got := EvaluateGradingDecision(now, off, off, normal, nil, unverified); got.Allow || got.Reason != assistantwire.PushHeldDecisionGate || got.EffectiveLevel != assistantwire.LevelP1 {
+		t.Fatalf("unverified P0 with grading off = %+v, want decision gate hold", got)
+	}
+	for _, gc := range []assistantwire.PushGateClass{assistantwire.PushGateSubscribed, assistantwire.PushGateDecision, assistantwire.PushGateUrgent} {
+		verified := unverified
+		verified.GateClass = gc
+		if got := EvaluateGradingDecision(now, cfg, cfg, normal, nil, verified); !got.Allow || got.EffectiveLevel != assistantwire.LevelP0 {
+			t.Fatalf("verified P0 gate=%s: %+v, want allow P0", gc, got)
+		}
+	}
+}
+
+// An unverified notify_user P0 is hard-held even when the effective actions push P1, both with the current
+// manager's explicit marker and with the legacy heuristic. The legacy unmarked GateClass=urgent P0 stays the
+// documented indistinguishability boundary: on the wire it is identical to a server-produced urgent_call fallback
+// P0, so the hub continues to trust it as urgent. Current managers mark unverified P0 explicitly, so a marked
+// urgent P0 is still hard-held.
+func TestUnverifiedP0HardHeldWhenActionsPushP1(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	cfg := gradingEffectiveConfig(t, `{"version":1,"enabled":true,"actions":{"P1":"push"}}`)
+	normal := assistantwire.Attention{Mode: assistantwire.AttentionNormal}
+
+	t.Run("explicit marker hard-held despite P1 push", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			p    Policy
+		}{
+			{"downgraded silent P1", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP1, Asked: true, GateClass: assistantwire.PushGateSilent, UnverifiedP0: true, Manager: assistantwire.AssistantID}},
+			{"marked urgent P0", Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateUrgent, UnverifiedP0: true, Manager: assistantwire.AssistantID}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				eff := EvaluateGradingEffective(now, cfg, tc.p, nil)
+				if eff.Allow || eff.Reason != OutcomeHeld {
+					t.Fatalf("effective = %+v, want held", eff)
+				}
+				dec := EvaluateGradingDecision(now, cfg, cfg, normal, nil, tc.p)
+				if dec.Allow || dec.LiveReason != assistantwire.PushHeldDecisionGate || dec.Action != "hold" {
+					t.Fatalf("decision = %+v, want hard-held decision gate", dec)
+				}
+			})
+		}
+	})
+
+	t.Run("legacy unmarked bare P0 held despite P1 push", func(t *testing.T) {
+		p := Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, Manager: assistantwire.AssistantID}
+		if eff := EvaluateGradingEffective(now, cfg, p, nil); eff.Allow || eff.Reason != OutcomeHeld || eff.Level != assistantwire.LevelP1 {
+			t.Fatalf("effective = %+v, want held P1", eff)
+		}
+		if dec := EvaluateGradingDecision(now, cfg, cfg, normal, nil, p); dec.Allow || dec.EffectiveLevel != assistantwire.LevelP1 {
+			t.Fatalf("decision = %+v, want held P1", dec)
+		}
+	})
+
+	t.Run("legacy unmarked urgent P0 boundary and server urgent_call", func(t *testing.T) {
+		// New manager's urgent_call fallback: P0, Asked, GateClass=urgent, no marker.
+		urgentCall := Policy{Kind: assistantwire.NotifyPush, Level: assistantwire.LevelP0, Asked: true, GateClass: assistantwire.PushGateUrgent, Manager: assistantwire.AssistantID}
+		if dec := EvaluateGradingDecision(now, cfg, cfg, normal, nil, urgentCall); !dec.Allow || dec.EffectiveLevel != assistantwire.LevelP0 {
+			t.Fatalf("server urgent_call = %+v, want allowed P0", dec)
+		}
+		// Legacy manager wire shape is identical (no marker): documented compatibility boundary.
+		legacyUrgent := urgentCall
+		if dec := EvaluateGradingDecision(now, cfg, cfg, normal, nil, legacyUrgent); !dec.Allow || dec.EffectiveLevel != assistantwire.LevelP0 {
+			t.Fatalf("legacy unmarked urgent P0 = %+v, want documented trusted boundary", dec)
+		}
+	})
 }

@@ -266,6 +266,25 @@ func (s *Component) LogicalInteractionAnswer(ctx context.Context, id string, r p
 	return next()
 }
 
+// AnswerNode answers a computer's request (devices.Options.Answer): what the assistant answers itself, then the
+// interactions and the MCP tools. trust refuses a computer that may ask for nothing yet. A message waits for its live
+// context only so long (contextbudget), these checks included.
+func (c *Component) AnswerNode(ctx context.Context, machine, method string, params json.RawMessage, trust func(context.Context, string) error) (any, bool, error) {
+	answer := func(ctx context.Context) (any, bool, error) {
+		if err := trust(ctx, machine); err != nil {
+			return nil, true, err
+		}
+		if out, ok, err := c.NodeAnswer(ctx, machine, method, params); ok {
+			return out, ok, err
+		}
+		return c.NodeRequest(ctx, machine, method, params)
+	}
+	if method == assistantwire.MethodContext {
+		return c.contexts.Answer(ctx, machine, params, c.host.Logf, answer)
+	}
+	return answer(ctx)
+}
+
 func (c *Component) NodeAnswer(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
 	return c.LogicalNodeRequest(ctx, machine, method, params, c.w.NodeAnswer)
 }

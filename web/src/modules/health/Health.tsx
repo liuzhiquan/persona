@@ -3,7 +3,7 @@
 // (what it is, where its data comes from, suggested questions, its past conversations, its memory); `/health/<id>` one of its conversations. Its conversations run in a directory of their own on the assistant's machine,
 // so the assistant's other conversations don't see them and its memory is its own (`?space=health`).
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, enc, errorText } from "../../lib/api";
+import { api, enc, errorText, isAbort } from "../../lib/api";
 import { dropPick, NEW_CONVERSATION, pickedEffort, pickedExecutionRoute, pickedLauncher, pickedModel, pickedServiceTier } from "../../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../../lib/assistant-models";
 import { useHealthWorkspaceLab } from "../../lib/labs-health-workspace";
@@ -16,8 +16,8 @@ import { href, navigate, onLinkClick } from "../../lib/router";
 import type { ModulePageProps } from "../../core/module-host";
 import { hubHas, onHubEvent, useStore } from "../../lib/store";
 import { chosenManager, noteConversation, onDefaultManager } from "../../lib/manager-choice";
-import { HEALTH_TRACK, loadTracks, useTrack } from "../../lib/tracks";
-import type { AssistantInfo, Session } from "../../lib/types";
+import { HEALTH_TRACK, listSpaceConversations, loadTracks, resetSpaceConversationsBackoff, spaceConversationsBackoffError, spaceConversationsBackoffMs, useTrack } from "../../lib/tracks";
+import type { Session } from "../../lib/types";
 import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { DisclosureSection } from "../../ui/DisclosureSection";
@@ -55,39 +55,75 @@ function useHealthConversations() {
   const [mid, setMid] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
   const seq = useRef(0);
-  const load = useCallback(async () => {
+  const loadedRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const load = useCallback(async (force = false) => {
+    if (!force) {
+      const wait = spaceConversationsBackoffMs(HEALTH_SPACE);
+      if (wait > 0) {
+        if (!loadedRef.current) {
+          const msg = spaceConversationsBackoffError(HEALTH_SPACE);
+          if (msg) setError(msg);
+        }
+        if (retryTimer.current === undefined) {
+          retryTimer.current = setTimeout(() => {
+            retryTimer.current = undefined;
+            void load(false);
+          }, wait);
+        }
+        return;
+      }
+    }
+    if (retryTimer.current !== undefined) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = undefined;
+    }
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     const n = ++seq.current;
     try {
-      const a = await api<Partial<Pick<AssistantInfo, "machine_id" | "conversations" | "main_session_id">>>(`/assistant?space=${HEALTH_SPACE}`);
+      const a = await listSpaceConversations(HEALTH_SPACE, { signal: ac.signal, force });
       if (n !== seq.current) return;
+      loadedRef.current = true;
       for (const c of a.conversations ?? []) noteConversation(c.session_id, undefined);
       setList(a.conversations ?? []);
       setMid(a.machine_id || undefined);
       setMainSid(a.main_session_id);
       setError("");
     } catch (e) {
-      if (n !== seq.current) return;
+      if (n !== seq.current || isAbort(e)) return;
       setError(errorText(e));
     }
   }, []);
   useEffect(() => {
-    void load();
+    loadedRef.current = false;
+    void load(false);
     // read again on every hello or settled default-manager move: one that failed while the hub was away, or the space moved meanwhile
     const stops = [
-      onHubEvent("hello", () => void load()),
+      onHubEvent("hello", () => void load(false)),
       onDefaultManager((was) => {
         if (!was.settled) return;
+        resetSpaceConversationsBackoff(HEALTH_SPACE);
+        loadedRef.current = false;
         seq.current++;
         setList(null);
         setMid(undefined);
         setMainSid(undefined);
         setError("");
-        void load();
+        void load(true);
       }),
     ];
     return () => {
       seq.current++;
       stops.forEach((stop) => stop());
+      abortRef.current?.abort();
+      abortRef.current = null;
+      if (retryTimer.current !== undefined) {
+        clearTimeout(retryTimer.current);
+        retryTimer.current = undefined;
+      }
     };
   }, [load]);
   // the live sessions of the space's machine bring their titles and last lines
@@ -98,7 +134,8 @@ function useHealthConversations() {
     for (const s of live ?? []) if (s.space === HEALTH_SPACE) by.set(s.session_id, { ...by.get(s.session_id), ...s });
     return newestFirst([...by.values()].filter((s) => !s.archived));
   }, [list, live]);
-  return { list: merged, mainSid, mid, error, reload: load };
+  const reload = useCallback(() => load(true), [load]);
+  return { list: merged, mainSid, mid, error, reload };
 }
 
 /** The module's page (module.ts): its address' segments after /health, as the router used to read them. A message

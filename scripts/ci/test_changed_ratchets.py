@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1535,6 +1536,166 @@ class CoreUIGovernanceTests(CommandCase):
                 code, _, error = self.ui()
                 self.assertEqual(code, 1, error)
                 self.assertIn(path + ":", error)
+
+    ROWS = "web/src/views/shell/navigation/SidebarRows.tsx"
+    ROW_LIST = "web/src/views/shell/navigation/AllChatsPopover.tsx"
+    ROW_FILE = """import { cx } from "../../../ui/atoms";
+        function RowNote({ line, className = "truncate" }) {
+          return <span data-note className={cx(className)}>{line.lead && <span>{line.lead}</span>}{line.text}</span>; }
+        function RowTools({ s }) { return <span><button onClick={() => archive(s)}>Archive</button></span>; }
+        function Unused({ line }) { return <span>{line.text}</span>; }
+        export const SessionRow = memo(function SessionRow({ s, to, go, line }) {
+          const link = <RowTag>{title}<RowNote line={line} /><RowTools s={s} /></RowTag>; return link; });
+        """
+
+    def reuse_base(self):
+        """A registered row and its list as they are on main: the list draws a copy of the row by hand."""
+        def seed():
+            for file in (web.SIDEBAR, placement.parity.WEB):
+                self.write(file, (ROOT / file).read_text(encoding="utf-8"))
+            self.write(self.ROWS, self.ROW_FILE)
+            self.write(self.ROW_LIST, 'export function AllChatsPopover() { return <div role="listbox">'
+                                      '{chats.map((s) => <a key={s.id} role="option" href={to(s)}>{s.title}</a>)}</div>; }')
+            self.write("web/src/views/Other.tsx", "export function Other() { return <p>{title}</p>; }")
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+
+    def reuse_verdicts(self, accepted, refused):
+        """Each case is its files, and for a refused one the file and the entry its failure names.
+
+        Files left out go back to the base's.
+        """
+        base = {path: (self.repo / path).read_text(encoding="utf-8")
+                for path in (self.ROWS, self.ROW_LIST, "web/src/views/Other.tsx")}
+        for want, cases in ((0, accepted), (1, refused)):
+            for name, (files, *finding) in cases.items():
+                with self.subTest(case=name, refused=bool(want)):
+                    for path, text in {**base, **files}.items():
+                        self.write(path, text)
+                    self.commit("Reuse a row: " + name)
+                    code, _, error = self.ui()
+                    self.assertEqual(code, want, error)
+                    if want:
+                        where, entry = finding
+                        self.assertRegex(error, rf"(?m)^{re.escape(where)}:\d+: .*\b{entry}\b")
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_a_registered_row_drawn_by_a_registered_list_is_not_a_new_mark(self):
+        # #39098: the list draws the row the sidebar has instead of a copy of it. Every near miss is still an entry.
+        self.reuse_base()
+        call = "<SessionRow s={s} to={to(s)} go={go} active={s.id === at} />"
+        option = '<div key={s.id} role="option" aria-selected={s.id === at} onMouseMove={() => setAt(s)}>%s</div>'
+        head = 'import { SessionRow } from "./SidebarRows";\n'
+
+        def listed(option_text, extra="", head=head, name="AllChatsPopover"):
+            return {self.ROW_LIST: head + "export function " + name + '() { return <div role="listbox">{chats.map((s) => '
+                    + option_text + ")}" + extra + "</div>; }"}
+
+        plain = option % call
+        here = self.ROW_LIST
+        self.reuse_verdicts({
+            "the list's option holds the row": (listed(plain),),
+            "under another local name": (listed(option % call.replace("SessionRow", "Row"),
+                                                head='import { SessionRow as Row } from "./SidebarRows";\n'),),
+        }, {
+            "an icon beside the row": (listed(option % (call + '<Icon name="target" />')), here, "Icon"),
+            "a button beside the row": (listed(option % (call + "<button onClick={() => archive(s)}>Archive</button>")), here, "button"),
+            "a button after the list": (listed(plain, "<button onClick={exportAll}>Export</button>"), here, "button"),
+            "the row given a menu": (listed(option % call.replace(" />", " onMenu={openMenu} />")), here, "SessionRow"),
+            "the row given a click": (listed(option % call.replace(" />", " onRowClick={openTasks} />")), here, "SessionRow"),
+            "the row given an action": (listed(option % call.replace(" />", " hintAction={tasks} />")), here, "SessionRow"),
+            "the row given an element": (listed(option % call.replace(" />", " prefix={<PrioritySignal />} />")), here, "SessionRow"),
+            "the row given an inline handler": (listed(option % call.replace("go={go}", "go={() => exportAll}")), here, "SessionRow"),
+            "the row given spread props": (listed(option % call.replace(" />", " {...tools} />")), here, "SessionRow"),
+            "the row given children": (listed(option % call.replace(" />", ">{extra}</SessionRow>")), here, "SessionRow"),
+            "the row under a placement of its own": (
+                listed(option % call.replace(" />", ' data-ui-placement="core/navigation.conversation-row-new" />')), here, "conversation-row-new"),
+            "an option that is itself a control": (listed(plain.replace("onMouseMove", "onDoubleClick")), here, "SessionRow"),
+            "a second list of the row": (listed(plain, "{pinned.map((s) => " + plain + ")}"), here, "SessionRow"),
+            "one row outside the list": (listed(plain, call.replace("s={s} to={to(s)}", "s={main} to={home}")), here, "SessionRow"),
+            "a fixed option": (listed('<a key={s.id} role="option" href={to(s)}>{s.title}</a>',
+                                      option.replace("key={s.id}", 'key="main"') % call), here, "SessionRow"),
+            "options that share one written key": (listed(plain.replace("key={s.id}", 'key="chat"')), here, "SessionRow"),
+            "options keyed by their place": (listed(plain.replace("key={s.id}", "key={i}").replace("(s)", "(s, i)", 1)), here, "SessionRow"),
+            "a component of the same name from elsewhere": (listed(plain, head='import { SessionRow } from "./Copy";\n'), here, "SessionRow"),
+            "a component of the same name in the list's file": (
+                listed(plain, head="function SessionRow({ s }) { return <a onClick={exportAll}>{s.title}</a>; }\n"), here, "SessionRow"),
+            "a row this change invents": ({**listed(option % call.replace("SessionRow", "NewRow"),
+                                                   head='import { NewRow } from "./SidebarRows";\n'),
+                                           self.ROWS: self.ROW_FILE + "export function NewRow({ s }) { return <a>{s.title}</a>; }"}, here, "NewRow"),
+            "the row's name given to another component": ({**listed(plain), self.ROWS: self.ROW_FILE.replace(
+                "export const SessionRow", "const SessionRow") + "export { RowTools as SessionRow };"}, here, "SessionRow"),
+            "another of the row file's components": (listed(option % "<RowTools s={s} />",
+                                                            head='import { RowTools } from "./SidebarRows";\n'), here, "RowTools"),
+            "a list that is not registered": ({"web/src/views/Other.tsx": listed(
+                plain, head='import { SessionRow } from "./shell/navigation/SidebarRows";\n', name="Other")[self.ROW_LIST]},
+                "web/src/views/Other.tsx", "SessionRow"),
+            "a control added to the row itself": ({**listed(plain), self.ROWS: self.ROW_FILE.replace(
+                "{title}<RowNote", "{title}<button onClick={exportAll}>Export</button><RowNote")}, self.ROWS, "button"),
+        })
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_a_registration_in_the_same_change_does_not_make_a_row_reusable(self):
+        # #39098: rows and lists are the base's. Registering one here cannot pay for mounting it here.
+        self.reuse_base()
+        catalog = json.loads((self.repo / slots.PATH).read_text(encoding="utf-8"))
+        rows = next(row for row in catalog["slots"] if row["surface"] == "conversation-row" and row["client"] == "web")
+        rows["binding"][self.ROWS]["bindings"].append("RowTools")
+        rows["binding"]["web/src/views/Other.tsx"] = {"containers": ["Other"]}
+        self.write(slots.PATH, json.dumps(catalog))
+        body = ('import {{ {0} }} from "{1}";\nexport function {2}() {{ return <div>{{chats.map((s) => '
+                '<div key={{s.id}} role="option"><{0} s={{s}} /></div>)}}</div>; }}')
+        self.write(self.ROW_LIST, body.format("RowTools", "./SidebarRows", "AllChatsPopover"))
+        self.write("web/src/views/Other.tsx", body.format("SessionRow", "./shell/navigation/SidebarRows", "Other"))
+        self.commit("Register a row and a list beside their first use")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn(self.ROW_LIST + ":", error)
+        self.assertIn("web/src/views/Other.tsx:", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_a_rows_own_words_shown_elsewhere_are_not_a_new_slot(self):
+        # #39098: a part of the row that is only text, already drawn by the row on main.
+        self.reuse_base()
+        other = "web/src/views/Other.tsx"
+        call = '<RowNote line={note} className="detail" />'
+
+        # the list draws the row too, so the row's file has two callers and its own entries are not charged to one
+        rows = {self.ROW_LIST: 'import { SessionRow } from "./SidebarRows";\nexport function AllChatsPopover() { return '
+                               '<div role="listbox">{chats.map((s) => <div key={s.id} role="option"><SessionRow s={s} />'
+                               '</div>)}</div>; }'}
+
+        def shown(content, name="RowNote"):
+            return {**rows, other: "import { " + name + ' } from "./shell/navigation/SidebarRows";\n'
+                    "export function Other() { return <p>{note ? " + content + " : title}</p>; }"}
+
+        def note(old, new):
+            changed = self.ROW_FILE.replace(old, new, 1)
+            self.assertNotEqual(changed, self.ROW_FILE)
+            return {self.ROWS: changed}
+
+        self.reuse_verdicts({
+            "the row's note in another list": (shown(call),),
+            "with the note's own text restyled": ({**shown(call), **note("data-note", 'data-note title="note"')},),
+        }, {
+            "a new button beside the note": (shown("<>" + call + "<button onClick={exportAll}>Export</button></>"), other, "button"),
+            "the note given a click": (shown(call.replace(" />", " onClick={exportAll} />")), other, "RowNote"),
+            "the note given an element": (shown(call.replace("line={note}", "line={{ text: <PrioritySignal /> }}")), other, "RowNote"),
+            "the note given spread props": (shown(call.replace(" />", " {...tools} />")), other, "RowNote"),
+            "the note given children": (shown(call.replace(" />", ">{tools}</RowNote>")), other, "RowNote"),
+            "a button put into the note": ({**shown(call), **note("{line.text}", "{line.text}<button onClick={open}>Open</button>")}, other, "RowNote"),
+            "a click put on the note": ({**shown(call), **note("data-note", "data-note onClick={open}")}, other, "RowNote"),
+            "a mark put into the note": ({**shown(call), **note("{line.text}", '{line.text}<Icon name="target" />')}, other, "RowNote"),
+            "a call that could draw anything in the note": ({**shown(call), **note("{line.text}", "{tools(line)}")}, other, "RowNote"),
+            "a part of the row with a control": (shown("<RowTools s={s} />", "RowTools"), other, "RowTools"),
+            "words the row does not draw": (shown("<Unused line={note} />", "Unused"), other, "Unused"),
+            "the whole row, outside a list": (shown("<SessionRow s={s} to={to} go={go} />", "SessionRow"), other, "SessionRow"),
+            "the note as one more mark on a conversation row": ({self.ROW_LIST:
+                'import { RowNote } from "./SidebarRows";\nexport function AllChatsPopover() { return <div role="listbox">'
+                '{chats.map((s) => <a key={s.id} role="option" href={to(s)}>{s.title}<RowNote line={s.note} /></a>)}</div>; }'},
+                self.ROW_LIST, "RowNote"),
+        })
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_registered_text_marks_keep_their_binding_and_visibility(self):

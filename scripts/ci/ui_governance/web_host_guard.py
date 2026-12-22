@@ -801,9 +801,67 @@ def banner_placements(read, parse):
             if (region, entry["id"]) in live}
 
 
+@dataclass(frozen=True)
+class RegisteredRows:
+    """What the trusted base registers and draws as conversation rows, for reused_row()."""
+    rows: dict[str, frozenset[str]]  # path -> its registered row components
+    parts: dict[str, frozenset[str]]  # path -> the text-only components those rows already draw
+    lists: dict[str, frozenset[str]]  # path -> its registered containers of rows
+
+
+def registered_rows(trusted, read, merged, parse):
+    """Read the registration and the rows from the base, so a change cannot register or invent what it then reuses.
+
+    A text part must be only words on both sides: a change that puts a control into it is not reusing it.
+    """
+    rows, parts, lists = {}, {}, {}
+    hosts = sorted(path for path in trusted.row_hosts if path.endswith((".tsx", ".jsx")))
+    before, after = read(hosts), merged(hosts)
+    for path in hosts:
+        roles = trusted.row_hosts[path]
+        lists[path] = frozenset(name for name, role in roles.items() if role == "containers")
+        if path not in before or path not in after:
+            continue
+        modules = [parse(path, side[path]) for side in (before, after)]
+        old, new = ({name: component for name, component in (module.get("rowComponents") or {}).items()
+                     # an export under this name has to be this component, not another one renamed to it
+                     if tuple(module["exports"].get(name, (None, name))) == (None, name)} for module in modules)
+        rows[path] = frozenset(name for name, role in roles.items() if role == "bindings" and name in old and name in new)
+        drawn = {part for name in rows[path] for part in old[name]["mounts"] if part in old}
+        parts[path] = frozenset(part for part in drawn - roles.keys()
+                                if old[part]["text"] and part in new and new[part]["text"])
+    return RegisteredRows(rows, parts, lists)
+
+
+def reused_row(item, path, module, registered, locate, claimed):
+    """Whether a mount draws a registered conversation row again instead of adding an entry (#39098).
+
+    Two forms only, both a plain call (web_ast.mjs ``plainMount``) of an import that resolves to the row's own file:
+
+    1. a registered row as the whole content of each option in a registered container's list, once per container;
+    2. a text-only part that a registered row already draws, outside a conversation row.
+
+    Everything else, and everything beside them, is still counted.
+    """
+    if not registered or not item.get("reuse") or item.get("shadowed"):
+        return False
+    specifier, symbol = module["imports"][item["local"]]
+    source = next((p for p in locate(path, specifier) if p in registered.rows), None)
+    if not source:
+        return False
+    mark = item.get("mark")
+    if symbol in registered.rows[source]:
+        if (item["reuse"] != "option" or not mark or mark["owner"] not in registered.lists.get(path, ()) or
+                (path, mark["owner"]) in claimed):
+            return False
+        claimed.add((path, mark["owner"]))
+        return True
+    return not mark and symbol in registered.parts[source]
+
+
 def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                  locate=candidates, prior_locate=candidates, row_ids=None, banner_ids=None,
-                 projection_facts=None, canon=None):
+                 projection_facts=None, canon=None, reusable=None):
     """Unregistered siblings still count when one slot in the file is registered."""
     def binding(path, module, local, resolve):
         if local not in module["imports"]:
@@ -900,7 +958,7 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                         prior_scene_choices.add(tuple(e["preview"]))
                     if e.get("previewSample"):
                         prior_scene_samples.add((e["previewSample"]["role"], e["previewSample"]["region"]))
-    claimed_preview_choices, claimed_preview_samples = set(), set()
+    claimed_preview_choices, claimed_preview_samples, claimed_rows = set(), set(), set()
     for path, module in summaries.items():
         slots = catalog.module_hosts.get(path, {})
         for part in module["contributions"]:
@@ -1028,6 +1086,8 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                                      registered=registered, target=local if registered else "", condition=condition))
             if item.get("inPlaceTitle"):
                 # The row's own title in another state (web_ast.mjs inPlaceTitleEditor, #36345), not a new entry.
+                continue
+            if reused_row(item, path, module, reusable, locate, claimed_rows):
                 continue
             if mark := item.get("mark"):
                 placement = mark["placement"]
@@ -1289,12 +1349,15 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
             prior = read(discover)
             rows = catalog.row_hosts.keys() & set(discover)
             banners = catalog.banner_hosts.keys() & set(discover)
-            old, filters = page_entries(prior, parse, owners, catalog, locate=prior_locate,
+            # Without a registration in the base there is no row to reuse, and every mount counts.
+            trusted = change.repo.blobs(change.base, [slots.PATH]).get(slots.PATH)
+            reusable = registered_rows(slots.Catalog(trusted), read, merged, parse) if trusted else None
+            old, filters = page_entries(prior, parse, owners, catalog, locate=prior_locate, reusable=reusable,
                                         banner_ids=banner_placements(read, parse) if banners else None,
                                         row_ids=row_placements(read, parse) if rows else None,
                                         projection_facts=facts_before, canon=canon)
             new, kept = page_entries(merged(discover), parse, owners, catalog, merged, prior,
-                                     locate=locate, prior_locate=prior_locate,
+                                     locate=locate, prior_locate=prior_locate, reusable=reusable,
                                      banner_ids=banner_placements(merged, parse) if banners else None,
                                      row_ids=row_placements(merged, parse) if rows else None,
                                      projection_facts=facts_after, canon=canon)

@@ -55,8 +55,8 @@ Consequences worth remembering:
 When Persona shares PostgreSQL with other services, set the hub's connection limits with
 `PERSONA_HUB_DB_MAX_CONNS` (default 8, ceiling 64) and `PERSONA_HUB_DB_CONTROL_CONNS` (default 2, ceiling 16), and set
 Assistant manager connection ceilings using `PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12),
-`PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), `PERSONA_MANAGER_DB_CONTROL_CONNS` (2), and
-`PERSONA_MANAGER_DB_LEASE_CONNS` (1) in the deployment environment. The built-in child manager inherits manager pool
+`PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), `PERSONA_MANAGER_DB_CONTROL_CONNS` (2),
+`PERSONA_MANAGER_DB_LEASE_CONNS` (1), and `PERSONA_MANAGER_DB_EXTENSION_CONNS` (4) in the deployment environment. The built-in child manager inherits manager pool
 variables from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
 Reserve the sum for every manager that can run at once, including rolling restart overlap, in addition to the hub
 and other database clients.

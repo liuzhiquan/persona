@@ -222,6 +222,10 @@ class TasksContractTest {
         assertTrue(legacy.isCancelled)
         assertEquals("superseded", legacy.cancellationReason)
         assertEquals(null, legacy.lineage)
+        val legacyNoDone = JsonCodec.decodeFromString<Todo>("""{"id":"legacy-no-done",
+            "done_by":"review","done_reason":"superseded","supervision":{"state":"cancelled"}}""")
+        assertTrue(legacyNoDone.isCancelled)
+        assertEquals("superseded", legacyNoDone.cancellationReason)
         val oldHub = JsonCodec.decodeFromString<Todo>("""{"id":"plain","title":"Unchanged"}""")
         assertEquals(null, oldHub.cancelledReason)
         assertEquals(null, oldHub.lineage)

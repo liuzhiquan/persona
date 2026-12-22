@@ -9,6 +9,7 @@ import { setToken } from "../../lib/api";
 import { formatSpan, type KBDetailResponse, type RecordingAsk, type RecordingLive } from "../../lib/kb";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { getState } from "../../lib/store";
+import { optInModuleFeatures } from "../../test/opt-in-modules";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { Icon, type IconName } from "../../ui/icons";
 import { EntryDetail } from "../../views/knowledge/KBDetail";
@@ -258,7 +259,7 @@ describe("an attended meeting in Knowledge detail", () => {
     act(() => root.render(null));
     host.replaceChildren();
 
-    Object.assign(getState(), { features: ["meeting_attendance"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance"] });
     await load(plain);
     await reply(pending(livePath)[0], { attendance: "off", next: 4, fed: 4, asks: [] });
     expect(section()).toBeNull();
@@ -273,7 +274,7 @@ describe("an attended meeting in Knowledge detail", () => {
   });
 
   it("reads nothing for a note", async () => {
-    Object.assign(getState(), { features: ["meeting_attendance"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance"] });
     await load(fixture({ kind: "note", attendance: undefined, attending_session: undefined }));
     expect(pending(livePath)).toHaveLength(0);
   });

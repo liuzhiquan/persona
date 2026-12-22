@@ -74,7 +74,7 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 	if w == nil {
 		return errors.New("evidence.watch is required")
 	}
-	s.parkWatchApprovedRisk(w)
+	w.Risk, _ = parkwatch.FileRisk(w.Command, s.repositoryConfig)
 	if w.Risk == "forbidden" {
 		return errors.New("watch command refused: forbidden")
 	}
@@ -290,7 +290,7 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	}
 	w, prev, configErr := routinecheck.DecodeStoredWatch(row.Condition, row.Observation)
 	if configErr == nil {
-		s.parkWatchApprovedRisk(&w)
+		w.Risk, _ = parkwatch.FileRisk(w.Command, s.repositoryConfig)
 		if w.Risk == "forbidden" {
 			configErr = fmt.Errorf("%w: command is forbidden by the current policy; recreate the park with an allowed read-only command", errInvalidWatchResult)
 		}

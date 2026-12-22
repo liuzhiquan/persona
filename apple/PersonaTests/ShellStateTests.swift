@@ -95,6 +95,23 @@ struct ShellStateTests {
         #expect(dragged.assistantBuilt)
     }
 
+    @Test func aPagerCanReceiveADragAfterItsShellIsReleased() throws {
+        let model = AppModel()
+        model.selectedTab = .assistant
+        var shell: ShellState? = ShellState()
+        shell?.attach(to: model)
+        weak var releasedShell = shell
+        let pager = try #require(shell?.pager)
+        shell = nil
+        try #require(releasedShell == nil)
+
+        pager.dragBegan()
+        pager.letGo(velocity: -600)
+
+        #expect(pager.page == 1)
+        #expect(model.selectedTab == .assistant)
+    }
+
     @Test func aSlideNotStartedYetIsReplaced() {
         let pager = ShellPager()
         pager.slide(to: 1) // starts on the next turn

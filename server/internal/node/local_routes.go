@@ -360,7 +360,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				// runs those commands with Bash, through its hook. Only a full list: an unchanged one keeps what was sent.
 				// shortcut: a gate that comes or goes while the hub's tools stay the same shows at their next change.
 				visibility := discoveryVisibility(res)
-				if res.Tools != nil && rt != nil && !guest && req.ToolSet == "" && res.Error == "" {
+				visitor := n.isVisitorSession(session)
+				if res.Tools != nil && rt != nil && !guest && !visitor && req.ToolSet == "" && res.Error == "" {
 					res.Tools = append(res.Tools, visibility.Filter(n.gateTools(), compat.MCPToolIdentity)...)
 				}
 				if res.Tools != nil && detectedGuest {
@@ -374,7 +375,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				}
 				res.ToolVisibility = nil // decision metadata stays between the manager and node
 				resp = assistantwire.MCPLocalToolsReply{
-					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool), Space: assistant && !guest && assistantSpace(callerCwd) != spaceMain,
+					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool), Space: assistant && !guest && !visitor && assistantSpace(callerCwd) != spaceMain,
 				}
 			}
 		case nodeclient.ReportSubmit:

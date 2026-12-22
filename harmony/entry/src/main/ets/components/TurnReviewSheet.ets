@@ -372,7 +372,7 @@ export struct TurnReviewSheet {
                     patchScrollCue()
                   }
                 }
-                .width('100%').layoutWeight(1).backgroundColor(Colors.codeCanvas)
+                .width('100%').layoutWeight(1).backgroundColor(Colors.codeCanvas).clip(true)
                 .onAreaChange((_before: Area, area: Area): void => { this.patchViewport = Number(area.width); })
               } else {
                 this.openFileBanner(this.currentChangeFile()!, tr('turn_review_no_hunks'))

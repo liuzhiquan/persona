@@ -2,7 +2,6 @@ package voice
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,26 +100,22 @@ func waitForWithin(t *testing.T, within time.Duration, what string, cond func() 
 // negative upstream counts right after a deterministic tracker barrier.
 func fastDelivery(t *testing.T) {
 	t.Helper()
-	setVar(t, &delegationQuiet, 0)
 	setVar(t, &speechQuiet, 0)
 	setVar(t, &replyAudioIn, 0)
 }
 
-// pokeTracker hands the plugins' links an event of no conversation in particular (the built-in's socket's machines
-// frame) so the tracker loop runs checkAll/observe immediately instead of waiting for its 1 s tick.
+// pokeTracker sends a no-op machines event over the hub WebSocket so the
+// tracker loop runs checkAll/observe immediately instead of waiting for its 1 s tick.
 func pokeTracker(t *testing.T, hub *fakeHub) {
 	t.Helper()
-	waitFor(t, "a plugin's link", func() bool {
+	waitFor(t, "the hub link to connect", func() bool {
 		hub.mu.Lock()
 		defer hub.mu.Unlock()
-		return len(hub.links) > 0
+		return len(hub.ws) > 0
 	})
 	hub.mu.Lock()
-	links := slices.Clone(hub.links)
+	hub.pushLocked("", map[string]any{"type": "machines", "machines": []proto.Machine{}})
 	hub.mu.Unlock()
-	for _, l := range links {
-		l.dispatch(linkEvent{}) // anything may have changed: every run checks
-	}
 }
 
 // pokeAndWaitLook triggers a tracker pass and waits for at least one session look after it.
@@ -528,8 +523,8 @@ func TestExtensionCallerGetsOnlyAskPersona(t *testing.T) {
 	}
 }
 
-// The turn's end comes over the hub link (agent.changed, ended): with the 5 s look switched off, a turn that ends after
-// the run's first check is answered at once.
+// The turn's end comes over the hub link: with the 5 s look switched off, a turn that ends after the run's first check
+// is answered at once.
 func TestTurnEndComesOverTheHubLink(t *testing.T) {
 	setVar(t, &lookEvery, time.Hour)
 	hub := newFakeHub(t)
@@ -562,16 +557,59 @@ func TestTurnEndComesOverTheHubLink(t *testing.T) {
 	if took := time.Since(ended); took > time.Second {
 		t.Fatalf("answered %v after the turn ended", took)
 	}
-	if evs := hub.eventsOf("main1"); len(evs) == 0 || evs[len(evs)-1]["ended"] != true {
-		t.Fatalf("agent.changed of the conversation: %v", evs)
+	n, sub := hub.subscribes("main1")
+	if n != 1 || sub["machine_id"] != "m" || sub["lazy_images"] != true {
+		t.Fatalf("subscribed %d times, with %v", n, sub)
 	}
 }
 
-// Without the hub's events (lost, or a hub that sends none), the 5 s look still reads a changed transcript and ends
-// the turn; once they come again nothing is said twice.
+// The hub drops the link (as it drops a client whose queue is full, or on a redeploy): the extension connects again,
+// subscribes again from the last line it saw (the run's message, after its base), and the turn's end still comes
+// over it.
+func TestHubLinkReconnects(t *testing.T) {
+	setVar(t, &lookEvery, time.Hour)
+	setVar(t, &linkBackoff, []time.Duration{50 * time.Millisecond})
+	hub := newFakeHub(t)
+	hub.manual = true
+	hub.add("main1", proto.Item{Role: "user", Kind: proto.KindText, Text: "早先的一句"}, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "早先的回答"})
+	var readDone atomic.Bool
+	hub.onPageSent = func(session string, page []proto.Item) {
+		if session == "main1" && len(page) == 1 && page[0].Role == "user" {
+			readDone.Store(true)
+		}
+	}
+	up := delegatingUpstream(t)
+	pl := testPlugin(t, liveProvider(up), hub.server(t))
+	logs := captureLog(t, pl)
+	a := dialApp(t, pl, map[string]any{"type": "start"})
+	a.until(ofType("ready"))
+	a.send(map[string]any{"type": "text", "text": "明天有什么会"})
+	hub.waitSent(1)
+	logs.wait("call 1: run d1: sent")
+	hub.subscribed("main1")
+	pokeTracker(t, hub)
+	waitFor(t, "the run's first check", readDone.Load)
+	pokeAndWaitLook(t, hub, "the run's first check to finish")
+	beforeDrop := hub.lookCount()
+	hub.dropWS()
+	waitFor(t, "a second subscribe", func() bool { n, _ := hub.subscribes("main1"); return n >= 2 })
+	if _, sub := hub.subscribes("main1"); sub["since_seq"] != float64(3) {
+		t.Fatalf("subscribed again with %v (the run's base is 2, its message 3)", sub)
+	}
+	waitFor(t, "the catch-up check after reconnect", func() bool { return hub.lookCount() > beforeDrop })
+	pokeAndWaitLook(t, hub, "the catch-up check to finish")
+	hub.status("main1", "working")
+	hub.add("main1", proto.Item{Role: "assistant", Kind: proto.KindText, Text: "明天下午三点有会"})
+	hub.end("main1")
+	if got := content(up.nextMatch(on("dlg1"))); !strings.Contains(got, "明天下午三点有会") {
+		t.Fatalf("result: %s", got)
+	}
+}
+
 func TestChangedTranscriptEndsAShortTurnWhileTheHubLinkIsDown(t *testing.T) {
 	setVar(t, &lookEvery, 100*time.Millisecond)
 	setVar(t, &readEvery, time.Hour) // a new revision or an end event must cause the read
+	setVar(t, &linkBackoff, []time.Duration{100 * time.Millisecond})
 	hub := agentHub(t)
 	hub.manual = true
 	hub.add("a1", proto.Item{Role: "assistant", Kind: proto.KindText, Text: "上一轮的话。"})
@@ -594,9 +632,16 @@ func TestChangedTranscriptEndsAShortTurnWhileTheHubLinkIsDown(t *testing.T) {
 	a := dialApp(t, pl, boundStart("a1", nil))
 	a.until(ofType("ready"))
 	hub.subscribed("a1")
+	before, _ := hub.subscribes("a1")
 	hub.mu.Lock()
-	hub.noEvents = true // the hub's events do not come (lost, or a hub that sends none)
+	hub.noWS = true
 	hub.mu.Unlock()
+	hub.dropWS()
+	waitFor(t, "the Hub link to disconnect", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.ws) == 0
+	})
 	a.send(map[string]any{"type": "text", "text": "跑一下测试"})
 	hub.waitSent(1)
 	waitFor(t, "polling the unchanged, unanswered transcript", func() bool { return subsequentLooks.Load() >= 3 })
@@ -611,11 +656,11 @@ func TestChangedTranscriptEndsAShortTurnWhileTheHubLinkIsDown(t *testing.T) {
 		t.Fatalf("answer over polling: %s", got)
 	}
 	hub.mu.Lock()
-	hub.noEvents = false
+	hub.noWS = false
 	hub.mu.Unlock()
-	hub.status("a1", "idle")
+	waitFor(t, "the conversation to resubscribe", func() bool { n, _ := hub.subscribes("a1"); return n > before })
 	if n := len(hub.messages()); n != 1 || up.count(answer) != 1 {
-		t.Fatalf("after the events come again: %d messages, %d answers", n, up.count(answer))
+		t.Fatalf("after reconnect: %d messages, %d answers", n, up.count(answer))
 	}
 }
 
@@ -836,12 +881,12 @@ func TestRunAnswersAcrossHubConditions(t *testing.T) {
 		name  string
 		setup func(t *testing.T, hub *fakeHub)
 	}{
-		// Without the hub link (another manager's computer, the events lost) the 5 s look finds the turn, even one that came
+		// Without the hub link (another hub's machine, the link down) the 5 s look finds the turn, even one that came
 		// and went between two looks (the transcript moved).
 		{"without the hub link", func(t *testing.T, hub *fakeHub) {
 			setVar(t, &lookEvery, 200*time.Millisecond)
 			setVar(t, &readEvery, 500*time.Millisecond)
-			hub.noEvents = true
+			hub.noWS = true
 		}},
 		// A send to a conversation that has to be resumed first takes longer than an API call may: it is waited for.
 		{"send outlives the call timeout", func(t *testing.T, hub *fakeHub) {

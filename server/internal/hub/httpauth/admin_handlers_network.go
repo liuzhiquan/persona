@@ -16,6 +16,13 @@ import (
 
 // Network page view and access/public edit handlers (exact root logic).
 
+// RegisterNetworkRoutes mounts the network overview and access/public settings endpoints on the signed-in admin mux.
+func (a *Admin) RegisterNetworkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/admin/network", a.HandleNetwork)
+	mux.HandleFunc("PUT /api/v1/admin/network/access", a.HandleNetworkAccess)
+	mux.HandleFunc("PUT /api/v1/admin/network/public", a.HandleNetworkPublic)
+}
+
 // NetworkField is one hub.json section edit; a nil value deletes the key.
 type NetworkField = networkField
 

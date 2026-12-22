@@ -230,7 +230,7 @@ struct MorePage: View {
         #if os(iOS) && canImport(PersonaNavigationSchedules)
         let nav = SidebarNavigationController.shared
         let places = ExtensionSlots.shared.pages
-        let byID = Dictionary(uniqueKeysWithValues: places.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) })
+        let byID = Dictionary(places.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
         let available = SidebarNavigationCatalog.availablePages(
             hasMessages: false, // a tab of its own while it is on
             hasStarred: StarredStore.shared.count != nil,

@@ -72,7 +72,7 @@ test('Wave 92: Done can scroll a full gap clear of the fade without moving Needs
   assert.equal(vp('fine'), 4);
   assert.equal(vp('spaceXl'), 24);
   assert.ok(vp('gap') >= 8);
-  assert.match(strip, /Scroll\(\) \{[^]*?Row\(\{space:6\}\)[^]*?ForEach\(\['needs','progress','verify','parked','review','done'\]/);
+  assert.match(strip, /Scroll\([^)]*\) \{[^]*?Row\(\{space:6\}\)[^]*?ForEach\(\['needs','progress','verify','parked','review','done'\]/);
   assert.match(strip, /if \(bucket==='needs' \|\| bucket==='progress' \|\|/);
   assert.match(strip, /\.constraintSize\(\{minHeight:32\}\)\.flexShrink\(0\)\.padding\(\{left:9,right:7,top:5,bottom:5\}\)/);
   assert.doesNotMatch(strip.slice(strip.indexOf('Text(this.trayLabel(bucket))'), strip.indexOf('.constraintSize({minHeight:32})')), /\.(?:width|maxLines|textOverflow|clip)\(/);

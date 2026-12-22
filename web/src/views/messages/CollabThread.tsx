@@ -34,7 +34,6 @@ import { userCards } from "../../lib/supervisor-held";
 import type { Interaction } from "../../lib/types";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { Button, cx, IconButton, Loading, Menu, Pill, toast, useMenu } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
 import { CollabRouteConfirm } from "./CollabRouteConfirm";
 import {
@@ -42,6 +41,13 @@ import {
   MESSAGES_COLLABORATION_QUARANTINE,
   projectMessagesWorkspaceToolbar,
 } from "./messages-workspace-placements";
+import {
+  COLLAB_QUARANTINE_BTN_CLASS,
+  COLLAB_QUARANTINE_TRAY_CLASS,
+  collabMentionChipClass,
+  CollabMentionChipFace,
+  CollabQuarantineLabelAtom,
+} from "./MessagesAtoms";
 
 function newClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID().toLowerCase();
@@ -359,16 +365,15 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
               canRevise={!run || (run.status !== "running" && run.status !== "queued")} />
           ))}
           {late.length > 0 && quarantineVis !== "hidden" && (
-            <div data-testid="collab-quarantine-tray" data-ui-placement={MESSAGES_COLLABORATION_QUARANTINE} className="rounded-card bg-inset px-3 py-2">
+            <div data-testid="collab-quarantine-tray" data-ui-placement={MESSAGES_COLLABORATION_QUARANTINE} className={COLLAB_QUARANTINE_TRAY_CLASS}>
               {/* projected collaboration-quarantine late-replies tray toggle */}
               <button
                 type="button"
-                className="flex w-full items-center gap-1.5 text-left text-submeta text-ink-3"
+                className={COLLAB_QUARANTINE_BTN_CLASS}
                 aria-expanded={lateOpen}
                 onClick={() => setLateOpen((v) => !v)}
               >
-                <Icon name={lateOpen ? "chevron" : "chevronRight"} size={12} />
-                <span className="truncate">{t("messages.collab_late_replies", { count: late.length })}</span>
+                <CollabQuarantineLabelAtom label={t("messages.collab_late_replies", { count: late.length })} open={lateOpen} />
               </button>
               {lateOpen && (
                 <div className="mt-2 flex flex-col gap-2">
@@ -397,12 +402,14 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
                     type="button"
                     title={name}
                     onClick={() => mention(m.participant_id)}
-                    className={cx("inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-submeta hover:bg-accent-tint",
-                      current ? "bg-accent-tint" : "bg-field")}
+                    className={collabMentionChipClass(Boolean(current))}
                   >
-                    <span className="truncate font-medium text-ink">{name}</span>
-                    <span className="max-w-32 truncate text-ink-2">@{m.participant_id}</span>
-                    {label && <Pill size="sm" className="shrink-0" tone={current ? "accent" : undefined}>{label}</Pill>}
+                    <CollabMentionChipFace
+                      name={name}
+                      handle={m.participant_id}
+                      turnLabel={label || undefined}
+                      current={Boolean(current)}
+                    />
                   </button>
                 );
               })}

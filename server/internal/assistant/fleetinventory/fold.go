@@ -14,15 +14,32 @@ import (
 // Fold is what folding says of one machine's list: the session each folded row folds under (its topmost
 // listed ancestor, with underMachine set when that ancestor lives on another computer), why for a row that is no child
 // (as: proto.FoldedAsWorker or proto.FoldedAsSide), the side session a row folded through one belongs to (side, not
-// set on that side itself), and the rollup each such ancestor carries of all the rows folded under it (including
-// cross-machine children).
+// set on that side itself), the listed rows of a folded row's machine between it and that ancestor (via, nearest
+// first), and the rollup each such ancestor carries of all the rows folded under it (including cross-machine children).
 type Fold struct {
 	under        map[string]string
 	underMachine map[string]string
 	as           map[string]string
 	side         map[string]string
+	via          map[string][]string
 	children     map[string]*proto.SessionChildren
 	todoLinked   map[string]proto.SessionChildren
+}
+
+// Via is the listed rows on session id's own machine that it passes on its way up to the row it folds under, nearest
+// first (its parent, that parent's parent…), the row it folds under not among them; nil when it folds straight under
+// it, or under nothing. Rows show it nowhere (Apply): only the task views file its cards under them (FileCards).
+func (f Fold) Via(id string) []string { return slices.Clone(f.via[id]) }
+
+// addVia records the rows of path, the walk from a folded row up to the row it folds under, between the two.
+func addVia(f *Fold, id string, between []string) {
+	if len(between) == 0 {
+		return
+	}
+	if f.via == nil {
+		f.via = map[string][]string{}
+	}
+	f.via[id] = between
 }
 
 // TodoLinked returns the subset of each root's folded children already represented by an origin todo of that root.
@@ -214,6 +231,11 @@ func foldSessions(list []proto.Session, hidden map[string]bool, todoOrigins map[
 		}
 		id, root := list[i].SessionID, list[top].SessionID
 		f.under[id] = root
+		var between []string
+		for _, p := range path[1 : len(path)-1] {
+			between = append(between, list[p].SessionID)
+		}
+		addVia(&f, id, between)
 		c := f.children[root]
 		if c == nil {
 			c = &proto.SessionChildren{}
@@ -374,6 +396,13 @@ func FoldFleetEntries(machines map[string][]Entry) map[string]Fold {
 				mf.under = map[string]string{}
 			}
 			mf.under[id] = rootID
+			var between []string
+			for _, p := range path[1 : len(path)-1] {
+				if p.machine == m {
+					between = append(between, machines[m][p.idx].sessionID)
+				}
+			}
+			addVia(mf, id, between)
 			if top.machine != m {
 				if mf.underMachine == nil {
 					mf.underMachine = map[string]string{}

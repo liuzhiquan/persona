@@ -53,12 +53,14 @@ func TestReadonlyOwnerApprovedContinuation(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, question, choice, reason string
 		createdAt                              time.Time
+		grants                                 bool
 		want                                   bool
 	}{
-		{name: "owner chooses writable agent", source: db.DecisionManual, question: "Continue?", choice: "Approve and use a writable Agent", createdAt: dispatchedAt.Add(time.Minute), want: true},
-		{name: "owner says implement directly", source: db.DecisionCard, question: "Investigation is done", choice: "Do it directly", reason: "直接修复并提交", createdAt: dispatchedAt.Add(time.Minute), want: true},
+		{name: "owner chooses writable agent without explicit grant", source: db.DecisionManual, question: "Continue?", choice: "Approve and use a writable Agent", createdAt: dispatchedAt.Add(time.Minute)},
+		{name: "owner card without explicit grant", source: db.DecisionCard, question: "Investigation is done", choice: "Do it directly", reason: "直接修复并提交", createdAt: dispatchedAt.Add(time.Minute)},
+		{name: "owner card with explicit execute grant", source: db.DecisionCard, question: "Investigation is done", choice: "Do it directly", grants: true, createdAt: dispatchedAt.Add(time.Minute), want: true},
 		{name: "agent note is not owner approval", source: db.DecisionAgent, question: "Scope", choice: "Writable", reason: "The owner probably agrees", createdAt: dispatchedAt.Add(time.Minute)},
-		{name: "any current owner decision after readonly start", source: db.DecisionManual, question: "Which target?", choice: "Production", createdAt: dispatchedAt.Add(time.Minute), want: true},
+		{name: "ordinary owner decision after readonly start", source: db.DecisionManual, question: "Which target?", choice: "Production", createdAt: dispatchedAt.Add(time.Minute)},
 		{name: "decision predates readonly start", source: db.DecisionManual, question: "Continue?", choice: "Approve and use a writable Agent", createdAt: dispatchedAt.Add(-time.Second)},
 		{name: "outcome is not owner approval", source: db.DecisionOutcome, question: "Result", choice: "Approve writable implementation", createdAt: dispatchedAt.Add(time.Minute)},
 	} {
@@ -76,7 +78,7 @@ func TestReadonlyOwnerApprovedContinuation(t *testing.T) {
 				stage.Readonly, stage.ReadonlyAt = true, dispatchedAt
 			})
 			st.rows = []db.TodoDecisionRow{{ID: "dec_1", TodoID: todo.ID, Question: tc.question, Choice: tc.choice,
-				Reason: tc.reason, Source: tc.source, CreatedAt: tc.createdAt}}
+				Reason: tc.reason, Source: tc.source, GrantsExecute: tc.grants, CreatedAt: tc.createdAt}}
 			mode := "bypassPermissions"
 			task := PlanTask{Continues: todo.ID, ContinuesWhy: "Implement the diagnosed fix", Permission: mode, CallerPermission: &mode}
 			err = e.s.takeOver(ctx, "m1", &task, false)
@@ -167,7 +169,7 @@ func TestReadonlyOwnerApprovedPlanStartsOnSameTodo(t *testing.T) {
 	dispatchedAt := time.Now().UTC().Add(-time.Minute)
 	e.s.restage(ctx, todo.ID, func(stage *todoStage) { stage.Readonly, stage.ReadonlyAt = true, dispatchedAt })
 	st.rows = []db.TodoDecisionRow{{ID: "dec_owner", TodoID: todo.ID, Question: "Continue?",
-		Choice: "Approve and use a writable Agent", Source: db.DecisionManual, CreatedAt: dispatchedAt.Add(time.Second)}}
+		Choice: "Approve and use a writable Agent", Source: db.DecisionCard, GrantsExecute: true, CreatedAt: dispatchedAt.Add(time.Second)}}
 	mode := "bypassPermissions"
 	plan := &TaskPlan{ID: "plan_readonly_approved", Conversation: "m1", State: planOpen, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Tasks: []PlanTask{{Title: "Implement the fix", Prompt: "Implement and test the diagnosed fix", Role: "worker",

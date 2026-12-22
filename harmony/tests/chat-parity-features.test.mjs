@@ -466,7 +466,10 @@ test('Wave 23B: Markdown monotonic heading scale across 0.85x-3.20x, Flex table 
 
   assert.match(md, /Flex\(\{\s*direction:\s*FlexDirection\.Row,\s*alignItems:\s*ItemAlign\.Stretch\s*\}\)/);
   assert.match(md, /\.fontFeature\(isTableCell \? Tokens\.tabularNumerals/);
-  assert.match(md, /\.width\(28\)/);
+  const codeButtons = md.slice(md.indexOf('@Builder codeBlockCardWithMetrics'), md.indexOf(".id('markdown.code.copy')"));
+  const [wrap, copy] = codeButtons.split(".id('markdown.code.wrap')");
+  assert.match(wrap, /\.responseRegion\(\{[^}]*width: '100%', height: Tokens\.controlBar/);
+  assert.match(copy, /\.responseRegion\(\{[^}]*width: 76, height: Tokens\.controlBar/);
 
   const starred = readEts('components/StarredMessagesSheet.ets');
   assert.match(starred, /maxReadingScale:\s*1\.85/);

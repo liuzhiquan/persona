@@ -69,6 +69,12 @@ import {
   scheduledRunPhaseTone
 } from '../core/ScheduledRunOutcomes';
 import type { ScheduledRunPhase } from '../core/ScheduledRunOutcomes';
+import {
+  ackableTimestampForRoutineRun,
+  normalizeTimestampToIso,
+  projectRoutineRunOutcomes
+} from '../core/MainChatBackgroundDetach';
+import type { RoutineRunOutcomeProjection, ScheduledRunSummaryEntry } from '../core/MainChatBackgroundDetach';
 import { CronScheduleEditor } from './CronScheduleEditor';
 import { PostPairingNetworkSheet } from './PostPairingNetworkSheet';
 import { MeetingTapesPage } from './MeetingTapesPage';
@@ -212,6 +218,7 @@ export struct SettingsPage {
   @Local sessionModel: string = '';
   @Local serviceTier: string = '';
   @Local scheduleEditOpen: boolean = false;
+  private markRoutinesSeenToken: number = 0;
   @Local extensionPreviewOpen: boolean = false;
   @Local licenseNoticesOpen: boolean = false;
   @Local savedPromptsOpen: boolean = false;
@@ -300,7 +307,7 @@ export struct SettingsPage {
     return index < 0 ? 0 : index;
   }
 
-  aboutToAppear(): void { this.mounted = true; this.appearanceRevision++; this.syncCatalogRows(); this.syncManagementRows(); this.syncInputRows(); this.loadSettingsPage(); this.loadLook(); }
+  aboutToAppear(): void { this.mounted = true; this.appearanceRevision++; this.syncCatalogRows(); this.syncManagementRows(); this.orderScheduleRunBindings(); this.syncInputRows(); this.loadSettingsPage(); this.loadLook(); }
   private async loadLook(): Promise<void> {
     if (!this.mounted || !this.active || this.page !== 'appearance') return;
     const owner = this.model, scope = owner.scope(), generation = owner.connectionGeneration(), pairing = owner.pairingRevision();
@@ -369,16 +376,16 @@ export struct SettingsPage {
     row.group = this.model.profile.id; row.manager = managerOverride || this.model.profile.manager; row.detail = item?.detail || ''; row.raw = JSON.stringify(item?.raw || Wire.payload([], [])); this.onDetail(page, row);
   }
 
-  aboutToDisappear(): void { this.mounted = false; this.appearanceRevision++; this.machineRevision++; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); }
+  aboutToDisappear(): void { this.mounted = false; this.appearanceRevision++; this.machineRevision++; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.markRoutinesSeenToken++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); }
   @Monitor('management.extensionDetailMissing') extensionRemoved(): void { if (this.mounted && this.active && this.page === 'extension_detail' && this.management.extensionDetailMissing) this.onBack(); }
   @Monitor('active') machineVisibilityChanged(): void { this.appearanceRevision++; if (!this.active) { this.machineRevision++; this.stopConnectorStartPoll(); if (this.page === 'appearance') this.look.bind(undefined); } else if (this.mounted) { this.loadSettingsPage(); this.loadLook(); this.syncConnectorStartPoll(); } }
   @Monitor('model.connected') settingsConnectionChanged(): void { if (this.mounted && this.active) { if (this.model.connected) this.loadSettingsPage(); this.loadLook(); } this.syncConnectorStartPoll(); }
-  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.approvalPlainExplain = undefined; this.approvalExplainManager = ''; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.syncCatalogRows(); this.syncManagementRows(); this.management.scheduleReceiptChat(this.model); this.loadLook(); this.syncConnectorStartPoll(); }
-  @Monitor('page') settingsPageChanged(): void { this.appearanceRevision++; if (this.mounted && this.active && ['session_model', 'session_effort', 'session_permissions', 'session_speed'].includes(this.page)) this.loadSettingsPage(); else if (this.mounted && this.active && ['models', 'privacy'].includes(this.page)) void this.loadApprovalPlainExplain(this.model); this.syncConnectorStartPoll(); }
+  @Monitor('model.profile', 'model.forgottenEpoch', 'model.connected') scheduleOwnerChanged(): void { this.appearanceRevision++; this.approvalPlainExplain = undefined; this.approvalExplainManager = ''; this.approvalExplainSeq++; this.approvalExplainWriteSeq++; this.markRoutinesSeenToken++; this.syncCatalogRows(); this.syncManagementRows(); this.orderScheduleRunBindings(); this.management.scheduleReceiptChat(this.model); this.loadLook(); this.syncConnectorStartPoll(); }
+  @Monitor('page') settingsPageChanged(): void { this.appearanceRevision++; this.markRoutinesSeenToken++; if (this.mounted && this.active && ['session_model', 'session_effort', 'session_permissions', 'session_speed'].includes(this.page)) this.loadSettingsPage(); else if (this.mounted && this.active && ['models', 'privacy'].includes(this.page)) void this.loadApprovalPlainExplain(this.model); this.syncConnectorStartPoll(); }
   @Monitor('management.catalogRows') catalogRowsChanged(): void { this.syncCatalogRows(); }
 
-  @Monitor('management.rows', 'management.scheduleRuns', 'management.channelDetail', 'management.selectedId', 'page', 'model.profile', 'machineOwner')
-  managementRowsChanged(): void { this.syncManagementRows(); this.syncConnectorStartPoll(); }
+  @Monitor('management.rows', 'management.scheduleRuns', 'management.scheduleRunsIncomplete', 'management.channelDetail', 'management.selectedId', 'page', 'model.profile', 'model.backgroundSeenRev', 'model.mainBackgroundToNotificationsRev', 'machineOwner')
+  managementRowsChanged(): void { this.syncManagementRows(); this.orderScheduleRunBindings(); this.syncConnectorStartPoll(); }
 
   @Monitor('management.extensionConfigFields', 'management.extensionSecretFields', 'management.authFields', 'management.connectorFields', 'management.channelFields', 'management.selectedId', 'page', 'model.profile')
   inputRowsChanged(): void { this.syncInputRows(); }
@@ -1673,6 +1680,102 @@ export struct SettingsPage {
     if (!Number.isFinite(date.getTime())) return value;
     return date.toLocaleDateString() + ' · ' + String(date.getHours()).padStart(2,'0') + ':' + String(date.getMinutes()).padStart(2,'0');
   }
+
+  private routinesDetachEnabled(): boolean {
+    const _rev = this.model.mainBackgroundToNotificationsRev;
+    void _rev;
+    return this.model.mainBackgroundToNotificationsFor(this.model.profile.manager);
+  }
+
+  private scheduleRunSummaryEntry(row: ManagementRow): ScheduledRunSummaryEntry {
+    const raw = row.raw;
+    const phase = this.scheduleRunPhaseOf(raw);
+    const completedAt = normalizeTimestampToIso(Wire.text(raw, 'completed_at'));
+    const lastPhaseAt = normalizeTimestampToIso(Wire.text(raw, 'last_phase_at'));
+    const at = normalizeTimestampToIso(Wire.text(raw, 'at') || Wire.text(raw, 'due'));
+    const effectiveIso = completedAt || lastPhaseAt || at || '';
+    const rawStatus = Wire.text(raw, 'status') || Wire.text(raw, 'run_status');
+    const summary = Wire.text(raw, 'summary').trim();
+    const settledSuccess = phase === 'succeeded' ||
+      (phase === 'legacy_ran' && rawStatus === 'ok' && Boolean(completedAt || summary));
+    return {
+      id: row.id,
+      failed: phase === 'failed',
+      quiet: Wire.bool(raw, 'quiet') || Wire.bool(raw, 'owner_skipped') || Wire.bool(raw, 'condition_skipped') ||
+        Wire.bool(raw, 'ended') || phase === 'skipped',
+      settledSuccess: settledSuccess,
+      completedAt: effectiveIso,
+      summary: summary
+    };
+  }
+
+  private routineOutcomeProjection(): RoutineRunOutcomeProjection {
+    const _seenRev = this.model.backgroundSeenRev;
+    void _seenRev;
+    const entries: ScheduledRunSummaryEntry[] = this.scheduleRunBindings.map((binding: BoundRow<ManagementRow>): ScheduledRunSummaryEntry =>
+      this.scheduleRunSummaryEntry(binding.value));
+    const seenAt = this.model.routinesBackgroundSeenAt(this.model.profile.manager);
+    return projectRoutineRunOutcomes(entries, seenAt, {
+      scheduleIncomplete: this.management.scheduleRunsIncomplete
+    });
+  }
+
+  private orderScheduleRunBindings(): void {
+    if (this.page !== 'schedules' || !this.routinesDetachEnabled() || this.scheduleRunBindings.length <= 1) return;
+    const projection = this.routineOutcomeProjection();
+    const byId = new Map<string, BoundRow<ManagementRow>>();
+    for (let i = 0; i < this.scheduleRunBindings.length; i++) {
+      const binding = this.scheduleRunBindings[i];
+      if (!byId.has(binding.value.id)) byId.set(binding.value.id, binding);
+    }
+    const ordered: BoundRow<ManagementRow>[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < projection.orderedIds.length; i++) {
+      const id = projection.orderedIds[i];
+      const binding = byId.get(id);
+      if (binding && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(binding);
+      }
+    }
+    for (let i = 0; i < this.scheduleRunBindings.length; i++) {
+      const binding = this.scheduleRunBindings[i];
+      if (!seen.has(binding.value.id)) {
+        seen.add(binding.value.id);
+        ordered.push(binding);
+      }
+    }
+    this.scheduleRunBindings = ordered;
+  }
+
+  private scheduleHistoryTrailingLabel(): string {
+    if (!this.routinesDetachEnabled() || !this.scheduleRunBindings.length) return '';
+    const projection = this.routineOutcomeProjection();
+    if (projection.unseenAckableCount > 0) {
+      return tr('background_activity_unseen_badge').replace('{count}', String(projection.unseenAckableCount));
+    }
+    if (projection.failedCount === 0 && !projection.partition.failOpenAllVisible &&
+      this.model.routinesBackgroundSeenAt(this.model.profile.manager)) {
+      return tr('background_activity_all_seen');
+    }
+    return '';
+  }
+
+  private acknowledgeRoutineRunSeen(row: ManagementRow): void {
+    if (!this.mounted || this.model.demo || !this.routinesDetachEnabled()) return;
+    const manager = this.model.profile.manager;
+    const seenAt = this.model.routinesBackgroundSeenAt(manager);
+    const ackIso = ackableTimestampForRoutineRun(this.scheduleRunSummaryEntry(row), seenAt);
+    if (!ackIso) return;
+    const generation = this.model.connectionGeneration();
+    const scope = this.model.scope();
+    const token = ++this.markRoutinesSeenToken;
+    void this.model.markBackgroundActivitySeen('routines', ackIso, '', manager)
+      .then((): void => {
+        if (!this.mounted || this.markRoutinesSeenToken !== token || !this.model.owns(generation, scope)) return;
+      })
+      .catch((): void => {});
+  }
   @Builder scheduleMenu(row:ManagementRow) {
     Menu() {
       MenuItem({content:tr('edit')}).onClick(() => { this.management.beginSchedule(row); this.scheduleEditOpen = true; })
@@ -1856,7 +1959,9 @@ export struct SettingsPage {
         })
         .id('schedules.notifications_history')
       }
-      if (this.scheduleRunBindings.length) ListItem() { PhoneSectionTitle({text:tr('phone_history')}) }
+      if (this.scheduleRunBindings.length) ListItem() {
+        PhoneSectionTitle({ text: tr('phone_history'), trailing: this.scheduleHistoryTrailingLabel() })
+      }
       ForEach(this.scheduleRunBindings, (binding: BoundRow<ManagementRow>) => {
         ListItem() {
           Row({space:10}) {
@@ -1876,7 +1981,13 @@ export struct SettingsPage {
             SymbolGlyph(Symbols.expand).fontSize('13vp').fontColor([Colors.secondary])
           }.padding(13).width('100%').backgroundColor(Colors.surface).borderRadius(Tokens.radiusCard)
         }.id('schedule.run.' + binding.value.id)
-          .onClick(() => { const target = this.management.scheduleRunChat(this.model, binding.value); if (target) this.onChat(target); })
+          .onClick(() => {
+            const target = this.management.scheduleRunChat(this.model, binding.value);
+            if (target) {
+              this.acknowledgeRoutineRunSeen(binding.value);
+              this.onChat(target);
+            }
+          })
       }, (binding: BoundRow<ManagementRow>) => binding.key)
       if (this.management.loading) ListItem() { LoadingProgress().width(28).height(28) }
       if (this.management.error) ListItem() {

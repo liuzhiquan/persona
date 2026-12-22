@@ -80,14 +80,14 @@ export function planComposerBuckets(buckets: readonly ShellProjection[], scene: 
   const bottomBar: ComposerEntry[] = [];
   const overflow: ComposerEntry[] = [];
   const hidden: ComposerEntry[] = [];
-  let remaining = actions?.limit ?? Infinity;
+  const limits = [actions?.limit ?? Infinity, status?.limit ?? Infinity];
   for (const id of order) {
     const entry = accepted.get(id);
     const historicalStatus = statusIds.includes(id);
     const statusControl = historicalStatus || id === meter;
     let mode = entry?.visibility ?? visibility[id] ?? "pinned";
     if (historicalStatus && !unified && mode === "more") mode = "pinned";
-    if (!historicalStatus && mode === "pinned" && remaining-- <= 0) mode = "more";
+    if (mode === "pinned" && limits[unified ? 0 : +historicalStatus]-- <= 0) mode = "more";
     visibility[id] = mode;
     if (scene === "assistant" && (id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA)) continue;
     const movable = statusControl || id === permission || id === "core/composer.model";

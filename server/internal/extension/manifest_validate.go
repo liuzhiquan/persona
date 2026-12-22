@@ -105,6 +105,9 @@ func (m *Manifest) validate(installed bool) error {
 		if (u.Prepare || u.HealthCheck) && !m.Runtime.SpeaksRPC() {
 			bad("upgrade.prepare and upgrade.health_check need a runtime that speaks the protocol")
 		}
+		if u.WriterDrain && !m.Runtime.SpeaksRPC() && !m.Node.SpeaksRPC() {
+			bad("upgrade.writer_drain needs a runtime that speaks the protocol")
+		}
 	}
 	for _, name := range sortedKeys(m.Contributes) {
 		p, known := Points[name]

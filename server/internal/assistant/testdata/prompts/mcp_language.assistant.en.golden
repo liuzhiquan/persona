@@ -173,7 +173,7 @@
   },
   {
     "name": "notify_user",
-    "description": "Send a push notification (tapping opens this chat). By default only owner decisions, owner-subscribed scheduled/watch tasks, one-time owner-requested notices (with `owner_quote`), and P0 ring the phone; other notices stay silent in the App notification list. Under push grading or attention modes, non-P0 notices are held without re-pushing or adding to briefings; when held, treat the user as not alerted.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Send a push notification (tap opens this chat). Only owner decisions, owner-subscribed scheduled/watch tasks, and verified one-time `owner_quote` requests ring the phone; others stay in App notifications. Push grading/attention modes hold unverified P0 and unsubscribed notices without re-pushing or briefing entry; when held, the user was not alerted.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -193,7 +193,7 @@
             "P0",
             "P1"
           ],
-          "description": "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0: urgent item needing the user now."
+          "description": "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0 without verified subscription or owner_quote is held like P1."
         },
         "owner_quote": {
           "type": "string",
@@ -3556,7 +3556,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional repo-work lookup only. See persona-work task-plan.md\n\nwait_seconds observes one immediate inline dispatch ≤50s: completed(input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review supervises. Old nodes time out, no wrong reply\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Main/lead,readonly,user_requested,preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. persona-work task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3601,8 +3601,7 @@
                   "visual",
                   "diagnose",
                   "unknown"
-                ],
-                "description": "Kind"
+                ]
               },
               "read_scopes": {
                 "type": "object",
@@ -6055,7 +6054,7 @@
   },
   {
     "name": "kb_history_resume",
-    "description": "Approve the selected plan and start or resume, clearing a stop. Only after the user saw kb_history_plan and explicitly asked; after a stop, check kb_history_status first. `slow` is the slowest pace for two hours. `requeue_deferred` retries deferred chats from saved positions when the source read mode changes or the user asks.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Approve the plan and resume, clearing a stop. Only after kb_history_plan and the user asked; after a stop, check kb_history_status. `slow:true` means the slowest pace for two hours; `slow:false` clears slow-response backoff; omitted preserves it. `requeue_deferred` retries deferred chats after a read-mode change or request.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [

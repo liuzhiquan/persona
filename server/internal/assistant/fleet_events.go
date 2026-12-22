@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"slices"
 	"strings"
 	"time"
@@ -206,7 +207,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 			}
 			// Once the hook has released its turn, transport cancellation and
 			// terminal dismissal cannot take the decision away from the owner.
-			s.endPreparedIfBy(live, status, "", preparedText, func(a *approvaldurable.Prepared) bool {
+			resolveFlow.EndPreparedIfBy(resolvePortFor(s), live, status, "", preparedText, func(a *approvaldurable.Prepared) bool {
 				return !ix.Detachable || !a.Waiting
 			}, by)
 			return
@@ -227,7 +228,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 	// unjournaled cards; no occurrence read or delayed ID-only write is needed.
 	if p.CreatedAt.IsZero() {
 		readCtx, cancel := context.WithTimeout(runCtx, historyTimeout)
-		_, protected, err := s.findApprovalJournal(readCtx, func(a approvaldurable.JournalEntry) bool {
+		_, protected, err := s.approvals.Find(journalPort(s), readCtx, func(a approvaldurable.JournalEntry) bool {
 			// Legacy commands lack both occurrence fields and may lack a kind.
 			legacyCommand := a.CreatedAt.IsZero() && (a.Kind == "" || a.Kind == proto.IxPermission)
 			if a.ID != p.ID || a.Finalized || (a.Fingerprint == "" && !legacyCommand) {
@@ -405,7 +406,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		_ = json.Unmarshal(params, &p)
 		var callID string
 		_ = json.Unmarshal(p.CallID, &callID)
-		ctx = s.mcpWaitElicitContext(ctx, callID)
+		ctx = s.mcpWaits.Join(ctx, callID)
 		out, err := s.ext.AnswerComputerElicit(ctx, machine, params)
 		return out, true, err
 	case "interaction.create":
@@ -624,8 +625,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if p.CompactScheduleOnce() && p.Name() == "schedule_followup" && scene.SupportsSOTASurface() && !p.Guest() {
 			ctx = schedule.WithSOTAOnce(ctx)
 		}
-		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())
-		defer s.endMCPWait(ctx)
+		var notify func(devicewire.NodeEvent)
+		if notifier, ok := s.logicalHistory().PhysicalDevices().(interface{ Notify(devicewire.NodeEvent) }); ok {
+			notify = notifier.Notify
+		}
+		ctx = s.mcpWaits.Open(ctx, notify, machine, p.CallIDString(), p.WaitUpdates())
+		defer s.mcpWaits.End(ctx)
 		if res, refused := s.guestRefuses(ctx, machine, p.SessionID(), p.Name(), p.Guest()); refused {
 			return res, true, nil
 		}
@@ -659,7 +664,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 					return meetingtools.DispatchWorkTool(ctx, s.lang(ctx), p.Name(), p.Args(), withOutwardReader, s.toolKB, func(cctx context.Context, name string, args json.RawMessage) proto.ToolResult {
 						var res proto.ToolResult
 						params := map[string]any{"name": name, "args": args}
-						mcpWaitParams(cctx, params)
+						mcpwaitreport.Params(cctx, params)
 						if err := s.appCall(cctx, assistantwire.AppPhone, assistantwire.PhoneCall, params, &res); err != nil {
 							return proto.TextResult(err.Error(), true)
 						}

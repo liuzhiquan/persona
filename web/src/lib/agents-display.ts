@@ -137,6 +137,7 @@ export function resetAgentsDisplay() {
   while (pendingSaves.length > 0) pendingSaves.shift()!.waiters.forEach((w) => w(false));
   localSort = undefined;
   localRowStyle = undefined;
+  sharing = undefined;
   reading = undefined;
   lastReadAt = -Infinity;
   set({ value: null, saving: false });
@@ -253,15 +254,27 @@ export function chooseAgentRowStyle(style: AgentRowStyle) {
   if (state.value?.row_style !== undefined) void saveAgentsDisplay({ row_style: style });
 }
 
+/** A grouping on its way to the hub: shown until the hub answers, so a choice shows at once and the next one starts from it. */
+let sharing: { grouping: string } | undefined;
 /** The hub's grouping for the Agents list ("" or undefined: none, or an older hub). */
-const hubGrouping = () => state.value?.grouping || undefined;
+const hubGrouping = () => (sharing?.grouping ?? state.value?.grouping) || undefined;
+/** The hub's grouping now, read once (the switch-grouping shortcut); a view follows it with useHubGrouping. */
+export const currentHubGrouping = (): string | undefined => hubGrouping();
 export function useHubGrouping(): string | undefined {
   return useSyncExternalStore(subscribe, hubGrouping, hubGrouping);
 }
 
 /** Saves the Agents list's grouping on the hub, when it keeps one, so every device follows it. */
 export function shareGrouping(grouping: string) {
-  if (state.value?.grouping !== undefined && state.value.grouping !== grouping) void saveAgentsDisplay({ grouping });
+  if (state.value?.grouping === undefined || hubGrouping() === grouping) return;
+  const mine = { grouping };
+  sharing = mine;
+  set({ ...state });
+  void saveAgentsDisplay({ grouping }).finally(() => {
+    if (sharing !== mine) return;
+    sharing = undefined;
+    set({ ...state });
+  });
 }
 
 const sortByActivity = () => state.value?.sort_by_activity === true;

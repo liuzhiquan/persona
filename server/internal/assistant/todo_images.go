@@ -125,7 +125,7 @@ func todoImageMetadata(todoID string, rows []db.TodoImage) ([]TodoImage, map[str
 			size = len(row.Data)
 		}
 		out = append(out, TodoImage{ID: row.ID, Mime: row.Mime, Width: row.Width, Height: row.Height,
-			URL:  "/api/v1/todos/" + url.PathEscape(todoID) + "/images/" + url.PathEscape(row.ID),
+			URL:  "/api/v1/tasks/" + url.PathEscape(todoID) + "/images/" + url.PathEscape(row.ID),
 			Name: row.Name, Size: size})
 		if len(row.Data) > 0 {
 			if contents == nil {

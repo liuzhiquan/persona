@@ -63,7 +63,7 @@ func TestPreparedApplyFailureRemainsUncertain(t *testing.T) {
 	done := startPreparedTest(t, ft, "ix_apply_uncertain", "", func(context.Context, proto.Resolution) (string, error) {
 		return "", errors.New("the write may have reached the disk")
 	})
-	if err := ft.s.clarify(context.Background(), "ix_apply_uncertain", "Why?", "owner-apply-uncertain", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_apply_uncertain", "Why?", "owner-apply-uncertain", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)

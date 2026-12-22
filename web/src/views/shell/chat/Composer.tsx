@@ -1818,7 +1818,7 @@ function ComposerBody({
                 title={`/${item.name}`}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => fillSavedPromptDraft(item)}
-                className="inline-flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-full border border-line bg-inset/80 px-2.5 text-xs font-medium whitespace-nowrap text-ink-2 transition-colors duration-150 hover:border-line-strong hover:bg-hover hover:text-ink active:scale-[0.98] disabled:opacity-50"
+                className={COMPOSER_SAVED_PROMPT_CHIP_CLASS}
               >
                 <Icon name="spark" size={11} stroke={2} className="shrink-0 text-ink-3" />
                 <span className="truncate">{item.name}</span>
@@ -2051,8 +2051,9 @@ function ComposerBody({
 }
 
 // The toolbar uses bare tools and a solid primary action (#5324).
+import { COMPOSER_ROUND_CLASS, COMPOSER_SAVED_PROMPT_CHIP_CLASS } from "../../chat/ChatControlAtoms";
 const TOOL = "touch-hit flex size-[30px] shrink-0 items-center justify-center rounded-full border border-transparent transition-colors duration-150 hover:border-line-strong hover:bg-hover aria-expanded:border-line-strong aria-expanded:bg-hover";
-const ROUND = "button-press touch-hit flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-surface enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40";
+const ROUND = COMPOSER_ROUND_CLASS;
 
 /** A quiet interrupt control that keeps Send visually primary. */
 export function StopButton({ stopping, onStop }: { stopping?: boolean; onStop: () => void }) {

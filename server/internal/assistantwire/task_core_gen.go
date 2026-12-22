@@ -352,6 +352,12 @@ type TaskSummary struct {
 	CancelledAt time.Time `json:"cancelled_at,omitzero"`
 	// The task's due time; absent when no due time is set.
 	DueAt time.Time `json:"due_at,omitzero"`
+	// When the owner last looked, as TaskWritten.seen_at. Absent while unseen, and from older managers, which cannot say
+	// either way.
+	SeenAt time.Time `json:"seen_at,omitzero"`
+	// The parent task's id, on a subtask only. Absent on other tasks, from older managers, and for an extension's token
+	// that is not shown the parent. The parent may be on another page, or deleted since.
+	PartOf TaskID `json:"part_of,omitempty"`
 	// The slug of the project the task belongs to; absent when it belongs to no project.
 	Project string `json:"project,omitempty"`
 	// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos

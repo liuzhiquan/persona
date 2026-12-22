@@ -5,10 +5,13 @@ import { getState } from "../../lib/store";
 import type { CriterionStatus, Supervision, TaskReview } from "../../lib/supervision";
 import { timeMs } from "../../lib/times";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
+import type { CoreTaskWait } from "../../lib/task-wait-wire";
+import type { TodoWait } from "../../lib/todo-wait-wire";
 import type { Todo } from "../../lib/todos";
-import { taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
+import { taskDetailToTodoRow, taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
 import { apiTaskTwin } from "../../lib/task-twin";
 import type { TargetTasksCapability } from "./target-capability";
+import type { TaskDetailRow } from "./types";
 
 type Snapshot<T> = { data?: T; error?: unknown; loading: boolean };
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
@@ -122,6 +125,20 @@ async function fetchTodo(id: string, manager: string | undefined, owner: string,
   return todo;
 }
 
+/** A Core detail as the side panel's row. Its wait keeps every task it names beside the first one, so the at-a-glance card can
+ *  count them (features/tasks/glance.ts). */
+export function coreDetailRow(task: TaskDetailRow): Todo | undefined {
+  const row = taskDetailToTodoRow(task);
+  if (!row?.wait) return row && { agents: [], ...row };
+  // a wait for another task's result names that task in its supervision alone
+  const to = row.wait.handoff_todo_id || row.supervision?.state !== "parked" ? undefined : row.supervision.parked?.handoff;
+  const wait: TodoWait & Pick<CoreTaskWait, "blocked_by"> = {
+    ...row.wait, blocked_by: task.wait?.blocked_by,
+    ...(to?.todo_id ? { handoff_todo_id: to.todo_id as TodoWait["handoff_todo_id"], waiting_on: to.title, wake_condition: to.check } : {}),
+  };
+  return { agents: [], ...row, wait };
+}
+
 /** Structural personal-item envelope for the domain detail read (no module import: the no-module guard). */
 type PersonalItemAnswer = { item?: Parameters<typeof personalItemToTodo>[0] };
 
@@ -154,8 +171,8 @@ async function fetchTodoByDomain(id: string, manager: string | undefined, owner:
     `/todos/${enc(id)}`,
     options,
   );
-  const envelope = body as { task?: Record<string, unknown>; todo?: Todo };
-  if (envelope.task) return { agents: [], ...(envelope.task as unknown as Todo) };
+  const envelope = body as { task?: TaskDetailRow; todo?: Todo };
+  if (envelope.task) return coreDetailRow(envelope.task);
   return envelope.todo;
 }
 
@@ -188,6 +205,13 @@ export function useTodoDetail(id?: string, manager?: string) {
   const fallback = useKnownDefault() || defaultManager();
   const load = useCallback((signal: AbortSignal) => id ? readTodo(id, manager, owner, signal) : Promise.resolve(null), [id, manager, owner]);
   return useDetailRead(id ? JSON.stringify([owner, manager ?? "", manager ? "" : fallback, id]) : undefined, load, id, manager);
+}
+
+/** Another task as it was just read, so that a link to it opens; undefined while it is being read, when it is gone and
+ *  when it cannot be read. */
+export function useReachableTask(id?: string, manager?: string): Todo | undefined {
+  const { data, error } = useTodoDetail(id, manager);
+  return id && !error && data ? data : undefined;
 }
 
 function mergeProjectedReviews(projected: TaskReview[] | undefined, full: TaskReview[] | undefined) {

@@ -11,9 +11,14 @@ Rules:
 - source_key is stable for the same question across runs: reuse the key you were given for an item you update; make a new short key for a new item.
 - Never return items the owner added or edited; they are listed as locked and are kept as they are.
 - Write titles and summaries in {{outputLanguage .Language}}.
+{{- if .GlobalInstructions}}
+
+The owner's rules for every outline (they take precedence over the defaults above when they conflict):
+{{.GlobalInstructions}}
+{{- end}}
 {{- if .CustomInstructions}}
 
-The owner's own rules for this outline (they take precedence over the defaults above when they conflict):
+The owner's own rules for this outline (they take precedence over the rules above when they conflict):
 {{.CustomInstructions}}
 {{- end}}
 

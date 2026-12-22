@@ -163,7 +163,7 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 			return false, i18n.Err("assistant-outbound.scope_changed")
 		}
 	}
-	if automatic && approval.Kind == outboundApprovalCompositeOneShot {
+	if automatic && approval.Kind == outboundvoice.KindCompositeOneShot {
 		// Composite one-shot approvals require verified group ChatScope through
 		// InboxOutboundSend and must never travel over legacy connectorReply.
 		return false, i18n.Err("assistant-outbound.scope_changed")

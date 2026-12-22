@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hub/machineid"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -417,7 +418,7 @@ func (h *Hub) addComputer(ctx context.Context, mc *MachineConfig, owner, by stri
 // revokeComputer revokes every Persona Link credential of computer id and its pairing codes not used yet, closing what
 // they have open; how many credentials it revoked. A store that keeps no credentials has none to revoke.
 func (h *Hub) revokeComputer(ctx context.Context, id string) (int, error) {
-	if err := h.retireShareMachine(ctx, id); err != nil {
+	if err := h.sharing().RetireShareMachine(ctx, id); err != nil {
 		return 0, err
 	}
 	cr, _ := h.store.(credentialRevoker)
@@ -486,45 +487,18 @@ func (h *Hub) notifyComputerCode(by principal, machine string) {
 // Pairing receipts (docs/protocol/protocol.md "Computer pairing codes"): aps.category picks the notification's buttons
 // ("Not you? Revoke", "My computer" / "Not mine"), and the ids those buttons act on are only in `pair`, never in the alert text.
 const (
-	pairCategoryReceipt = "pair_receipt"
-	pairCategoryJoining = "computer_joining"
+	pairCategoryReceipt = pushburst.PairCategoryReceipt
+	pairCategoryJoining = pushburst.PairCategoryJoining
 )
 
-// computerCodePayload is the receipt for a code a device made for a computer: device_id is the issuing device's
-// credential id (DELETE /api/v1/auth/tokens/{id}), machine the computer's id (POST /api/v1/machines/{id}/reject).
 func computerCodePayload(l i18n.Lang, device, name, credential, machine string) map[string]any {
-	return map[string]any{
-		"aps": map[string]any{
-			"alert":    map[string]any{"title": "Persona", "body": i18n.T(l, "hub-pairing.computer_code", i18n.Args{"device": device, "name": name})},
-			"sound":    "default",
-			"category": pairCategoryReceipt,
-		},
-		"pair": map[string]any{"kind": "computer_code", "device_id": credential, "machine": machine},
-	}
+	return pushburst.ComputerCodePayload(l, device, name, credential, machine)
 }
-
-// computerJoiningPayload asks whether a pending computer that just traded its code is the user's (confirm / reject).
 func computerJoiningPayload(l i18n.Lang, name, machine string) map[string]any {
-	return map[string]any{
-		"aps": map[string]any{
-			"alert":    map[string]any{"title": "Persona", "body": i18n.T(l, "hub-pairing.computer_joining", i18n.Args{"name": name})},
-			"sound":    "default",
-			"category": pairCategoryJoining,
-		},
-		"pair": map[string]any{"kind": "computer_joining", "machine": machine},
-	}
+	return pushburst.ComputerJoiningPayload(l, name, machine)
 }
-
-// devicePairedPayload is the receipt for a new credential: device_id is its id, the one to revoke.
 func devicePairedPayload(l i18n.Lang, name, credential string) map[string]any {
-	return map[string]any{
-		"aps": map[string]any{
-			"alert":    map[string]any{"title": "Persona", "body": i18n.T(l, "hub-pairing.new_device", i18n.Args{"name": name})},
-			"sound":    "default",
-			"category": pairCategoryReceipt,
-		},
-		"pair": map[string]any{"kind": "device", "device_id": credential},
-	}
+	return pushburst.DevicePairedPayload(l, name, credential)
 }
 
 // notifyComputerJoining tells the devices a pending computer's Persona Link just traded its code: it is the one to

@@ -39,18 +39,19 @@ import (
 const handoffsMax = 5
 
 type handoffReq struct {
-	Text         string        `json:"text"`
-	Images       []proto.Image `json:"images,omitempty"`
-	ClientID     string        `json:"client_id"`
-	Session      *SessionRef   `json:"session"`
-	Kind         string        `json:"kind"`
-	Title        string        `json:"title"`
-	ReusePending bool          `json:"reuse_pending,omitempty"`
-	reused       *bool
-	durable      bool
-	markDone     bool
-	targetSess   *proto.Session
-	version      string
+	Text             string        `json:"text"`
+	Images           []proto.Image `json:"images,omitempty"`
+	ClientID         string        `json:"client_id"`
+	Session          *SessionRef   `json:"session"`
+	Kind             string        `json:"kind"`
+	Title            string        `json:"title"`
+	ReusePending     bool          `json:"reuse_pending,omitempty"`
+	reused           *bool
+	durable          bool
+	markDone         bool
+	targetSess       *proto.Session
+	version          string
+	reviewGeneration *uint64
 }
 
 func (s *Service) inboxHandoffRoutes() {
@@ -176,7 +177,7 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (InboxI
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
-	if in.version != "" && in.version != inboxVersion(it) {
+	if in.version != "" && in.version != inboxVersion(it) || in.reviewGeneration != nil && (it.ExternalReview != nil || *in.reviewGeneration != it.ExternalReviewGen) {
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errSuggestionStale
 	}
@@ -229,8 +230,6 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (InboxI
 	return out, to, nil
 }
 
-// recordHandoff records a hand-off the client already sent to an Agent or conversation. It sends nothing and leaves
-// the item's processing conversation and state alone. A replay answers with the originally recorded target.
 func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (InboxItem, SessionRef, error) {
 	b := &s.inbox
 	to := SessionRef{MachineID: strings.TrimSpace(in.Session.MachineID), SessionID: strings.TrimSpace(in.Session.SessionID)}
@@ -254,8 +253,8 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		}
 		return out, original, nil
 	}
-	generation := it.ExternalReviewGen
-	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it)
+	generation := inboxreconcile.HandoffGeneration(it.ExternalReviewGen, in.reviewGeneration)
+	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) && inboxreconcile.HandoffGenerationAllowed(it.ExternalReviewGen, in.reviewGeneration, in.durable)
 	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
 
@@ -275,10 +274,9 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
-	// A delivery receipt is not a second grant to decide an active review.
-	if it.externalChecking || it.ExternalReview != nil || generation != it.ExternalReviewGen {
+	if it.externalChecking || it.ExternalReview != nil || generation != it.ExternalReviewGen || !inboxreconcile.HandoffGenerationAllowed(it.ExternalReviewGen, in.reviewGeneration, in.durable) {
 		b.mu.Unlock()
-		return InboxItem{}, SessionRef{}, errSuggestion{"the Inbox supervisor is reviewing this item"}
+		return InboxItem{}, SessionRef{}, errStaleInboxTurn
 	}
 	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op, ReviewGeneration: generation}, handoffsMax)
 	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)
@@ -297,7 +295,6 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 	}
 	out := it.listed()
 	b.mu.Unlock()
-	// The client already sent the hand-off. The record stays in memory and the item's next save writes it.
 	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[id] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", id, short(to.SessionID))
 		if in.durable {
@@ -309,8 +306,6 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 
 func handoffCapabilities() []string { return []string{assistantwire.CapabilityHandoffImages} }
 
-// sendHandoff sends text to the main conversation once per op (session.send_once, the client's message id), or
-// starts the main conversation with it when there is none. The conversation it answers on an error means nothing.
 func (s *Service) sendHandoff(ctx context.Context, text, op string, images ...proto.Image) (SessionRef, error) {
 	to, started, err := s.handoffMainConversation(ctx, text, images...)
 	if err == nil && !started {

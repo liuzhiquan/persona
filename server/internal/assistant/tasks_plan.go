@@ -938,7 +938,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", "", nil
 		})
 		if settled, err := s.loadPlan(ctx, started.ID); err == nil && len(settled.Tasks) == 1 && settled.Tasks[0].Dispatch != nil {
-			return receipt + taskPlanRoutingNotes(settled.Tasks), nil
+			return receipt + taskPlanRoutingNotes(s.lang(ctx), settled.Tasks), nil
 		}
 		return receipt + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews), nil
 	}
@@ -981,7 +981,7 @@ func (s *Service) appendPlanFeed(ctx context.Context, sessionID string, plan *Ta
 }
 func (s *Service) planReceiptNotes(ctx context.Context, tasks []PlanTask, startHints, conflicts string) string {
 	return startHints + s.inboxPlanNotes(ctx, tasks) + conflicts + taskPlanEstimateNotes(tasks) +
-		taskPlanDueNotes(tasks, s.location(ctx)) + taskPlanRoutingNotes(tasks)
+		taskPlanDueNotes(tasks, s.location(ctx)) + taskPlanRoutingNotes(s.lang(ctx), tasks)
 }
 func (s *Service) planReceiptLinks(ctx context.Context, tasks []PlanTask) string {
 	web := s.webBase(ctx)
@@ -1540,11 +1540,16 @@ func quotaPreviewNotes(lang i18n.Lang, tasks []PlanTask, notes []string) string 
 	})
 }
 
-// taskPlanRoutingNotes carries the recorded skip reasons into a synchronous task_plan receipt.
-func taskPlanRoutingNotes(tasks []PlanTask) string {
+// taskPlanRoutingNotes carries the recorded routing and read-only fallback reasons into a synchronous task_plan receipt.
+func taskPlanRoutingNotes(lang i18n.Lang, tasks []PlanTask) string {
 	var b strings.Builder
 	for _, task := range tasks {
 		task.Dispatch.WriteReceiptNotes(&b, task.Title)
+		if task.Resolved != nil {
+			if note := models.FormatReadonlyFallbackReceipt(*task.Resolved, lang); note != "" {
+				fmt.Fprintf(&b, "\n%s: %s", task.Title, note)
+			}
+		}
 	}
 	return b.String()
 }

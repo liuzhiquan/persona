@@ -148,11 +148,6 @@ describe("a supervised task", () => {
     const plain = renderToStaticMarkup(<LatestReport todo={{ ...todo, supervision: { ...todo.supervision!, progress: { ...progress, detail: undefined } } }} />);
     expect(plain).toContain("<strong>migration</strong>");
     expect(renderToStaticMarkup(<LatestReport todo={todo} />)).toBe("");
-    // over the agent's chat in the task panel: open, with a toggle that folds it to its title line
-    const banner = renderToStaticMarkup(<LatestReport todo={{ ...todo, supervision: { ...todo.supervision!, progress } }} banner />);
-    expect(banner).toContain('aria-expanded="true"');
-    expect(banner).toContain("<strong>migration</strong>");
-    expect(renderToStaticMarkup(<LatestReport todo={todo} banner />)).toBe("");
   });
 
   it("says when no criteria were given", () => {

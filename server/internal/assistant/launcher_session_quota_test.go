@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -35,7 +36,7 @@ func TestTierSkipsCachedSessionQuotaUntilReset(t *testing.T) {
 			if err := json.Unmarshal(raw, &restored); err != nil {
 				t.Fatal(err)
 			}
-			note := taskPlanRoutingNotes([]PlanTask{{Title: "Check", Dispatch: &restored}})
+			note := taskPlanRoutingNotes(i18n.En, []PlanTask{{Title: "Check", Dispatch: &restored}})
 			if !strings.Contains(note, "usage_limit") || !strings.Contains(note, reset.Format(time.RFC3339)) {
 				t.Fatalf("task_plan receipt lacks skip/reset: %s", note)
 			}
@@ -45,7 +46,7 @@ func TestTierSkipsCachedSessionQuotaUntilReset(t *testing.T) {
 			// A pace-ranked tier may put the healthy fallback first; the later exhausted candidate still needs a reason.
 			prof := models.ModelProfile{ID: "reverse", Tiers: map[string]models.ModelTier{"dev": {Candidates: []models.TierCandidate{{Launcher: "fast"}, {Launcher: launcher, Model: "gemini-4-carbon"}}}}}
 			reverse, err := s.models().PickTierCandidate(ctx, "dev", models.TierFacts{Machine: "server", Profile: &prof})
-			if err != nil || reverse.Tier.Launcher != "fast" || !strings.Contains(taskPlanRoutingNotes([]PlanTask{{Dispatch: reverse.Dispatch()}}), "usage_limit") {
+			if err != nil || reverse.Tier.Launcher != "fast" || !strings.Contains(taskPlanRoutingNotes(i18n.En, []PlanTask{{Dispatch: reverse.Dispatch()}}), "usage_limit") {
 				t.Fatalf("later exhausted candidate has no receipt: %+v %v", reverse, err)
 			}
 			if len(f.checked) != 0 {

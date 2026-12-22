@@ -13,6 +13,18 @@ import (
 // The administrator auth/setup/password HTTP handlers. Bodies are the exact hub-root logic moved behind the Admin
 // component seam; status codes, error codes/messages and JSON shapes are unchanged.
 
+// RegisterAuthRoutes mounts the administrator authentication/session endpoints on the pre-sign-in and signed-in
+// admin muxes. The hub's admin route assembly calls this directly so the route literals live with their handlers.
+func (a *Admin) RegisterAuthRoutes(open, closed *http.ServeMux) {
+	open.HandleFunc("GET /api/v1/admin/state", a.HandleState)
+	open.HandleFunc("POST /api/v1/admin/setup", a.HandleSetup)
+	open.HandleFunc("POST /api/v1/admin/login", a.HandleLogin)
+	open.HandleFunc("POST /api/v1/admin/logout", a.HandleLogout)
+	open.HandleFunc("POST /api/v1/admin/setup-code", a.HandleSetupCode)
+	open.HandleFunc("POST /api/v1/admin/reload", a.HandleReload)
+	closed.HandleFunc("POST /api/v1/admin/password", a.HandlePassword)
+}
+
 // SetupCodeLive reports whether an unspent, unexpired code exists.
 func (a *Admin) SetupCodeLive() bool { return a.setup.Live() }
 

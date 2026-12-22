@@ -93,7 +93,15 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, errA2AInvalid
 	}
-	a.a2aRef = s.a2aResolve(ctx, cfg, a.a2aRef) // an id the session's conversation went by: its row now (a2a_resolve.go)
+	if a.a2aRef.Session != "" && s.a2aMachineAllowed(ctx, cfg, a.a2aRef.Machine) {
+		if _, listed, err := s.readNodeSession(a.a2aRef.Machine, a.a2aRef.Session); err == nil {
+			target := relaypriority.A2AAliasTarget(a.a2aRef.Session, listed, func() []proto.Session { return s.a2aSessionsOn(ctx, a.a2aRef.Machine) })
+			if target != a.a2aRef.Session {
+				s.logf("a2a: %s on %s is listed as %s now", a.a2aRef.Session, a.a2aRef.Machine, target)
+			}
+			a.a2aRef = a2aRef{Machine: a.a2aRef.Machine, Session: target}
+		}
+	}
 	var t *a2aTask
 	var err error
 	switch name {

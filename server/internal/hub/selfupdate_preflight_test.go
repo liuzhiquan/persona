@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,7 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
-	"github.com/nwverse/persona/server/internal/hub/upgradetest"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -442,5 +443,37 @@ func TestMigrationContractFindingsBlocksDestructiveDDL(t *testing.T) {
 	okChecks, err := migrationContractFindings(db.CheckEmbeddedMigrations)
 	if err != nil || len(okChecks) != 0 {
 		t.Fatalf("embedded migrations failed contract preflight: checks=%+v err=%v", okChecks, err)
+	}
+}
+
+func TestPublishedHubPreflightMustAttestDatabaseWindows(t *testing.T) {
+	h := newTestHub(t)
+	releaseAdmissionDatabases(t, h, db.MigrationTrack{})
+	h.cfg.Assistant.External = true
+	path := filepath.Join(t.TempDir(), "candidate")
+	// The response is valid except for the missing write-window attestation.
+	const script = `#!/bin/sh
+read -r request || :
+case "$request" in *'"database_generations":{"hub":1}'*) ;; *) exit 2 ;; esac
+printf '%s\n' '{"format":1,"checks":[]}'
+`
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	declaration, err := installupgrade.PublishedHubPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, HubPreflight: declaration}}
+	result := h.upd.candidatePreflight(t.Context(), candidate, path)
+	if !result.Plan().Empty() || result.Problem() != "upgrade_check_unavailable" || len(result.Checks()) != 1 || result.Checks()[0].Code != proto.HubUpgradeCodeCheckRequired {
+		t.Fatalf("baseline release bypassed candidate verification: %+v", result)
+	}
+	verified := strings.Replace(script, `"checks":[]`, `"checks":[],"checked_database_writes":true`, 1)
+	if err := os.WriteFile(path, []byte(verified), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if result := h.upd.candidatePreflight(t.Context(), candidate, path); !result.Plan().Empty() || len(result.Checks()) != 0 || result.Problem() != "" {
+		t.Fatalf("candidate proof at generation one: %+v", result)
 	}
 }

@@ -653,10 +653,10 @@ func TestPushGradingPreviewMatchesDeliveryAndWritesZeroState(t *testing.T) {
 		t.Fatalf("preview 3 (dedup hit) = %+v", d3)
 	}
 
-	// 4. Previewing a fresh P0 key returns allow=true AND does NOT record it into gradingLastAlert.
+	// 4. Previewing a fresh unverified P0 key is held at P1 AND does NOT record it into gradingLastAlert.
 	d4 := previewGradingHTTP(t, h, extA, `{"notification":{"kind":"assistant","level":"P0","related_key":"pr:never-sent"}}`)
-	if !d4.Allow || d4.EffectiveLevel != assistantwire.LevelP0 {
-		t.Fatalf("preview 4 (fresh P0) = %+v", d4)
+	if d4.Allow || !d4.Held || d4.EffectiveLevel != assistantwire.LevelP1 || d4.LiveReason != interceptReasonP1 {
+		t.Fatalf("preview 4 (fresh unverified P0) = %+v", d4)
 	}
 
 	// 5. Main conversation level-less unrequested notify_user stays P1 (held), while gate_class="subscribed" promotes to P0.
@@ -807,7 +807,7 @@ func TestPushGradingPreviewLiveSemanticParity(t *testing.T) {
 		}, []parityStep{
 			{name: "assistant P1 pushes", manager: assistantwire.AssistantID, notification: gradingNotification(assistantwire.LevelP1, "a:1", "a p1"), wantAllow: true},
 			{name: "assistant P2 held", manager: assistantwire.AssistantID, notification: gradingNotification(assistantwire.LevelP2, "a:2", "a p2"), wantAllow: false, wantNeutral: pushGradingOutcomeHeld, wantLive: interceptReasonP1},
-			{name: "assistant non-main explicit P0 capped to P1 and pushed", manager: assistantwire.AssistantID, notification: gradingNotifyUserPush("routine-conv", assistantwire.LevelP0), wantAllow: true},
+			{name: "assistant non-main unverified P0 held even when P1 pushes", manager: assistantwire.AssistantID, notification: gradingNotifyUserPush("routine-conv", assistantwire.LevelP0), wantAllow: false, wantNeutral: pushGradingOutcomeHeld, wantLive: interceptReasonP1},
 			{name: "manager-b P2 keeps default silence", manager: "manager-b", notification: gradingNotification(assistantwire.LevelP2, "b:1", "b p2"), wantAllow: false, wantNeutral: pushGradingOutcomeSilenced, wantLive: interceptReasonP2},
 		})
 	})

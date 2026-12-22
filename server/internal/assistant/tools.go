@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
+	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"slices"
 	"sort"
 	"strings"
@@ -21,9 +23,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
@@ -236,7 +240,7 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 	var res proto.ToolResult
 	params := map[string]any{"name": compat.LegacyTool(call.Name), "arguments": args, "machine_id": call.MachineID,
 		"session_id": call.SessionID}
-	mcpWaitParams(ctx, params)
+	mcpwaitreport.Params(ctx, params)
 	if err := s.appCall(ctx, app, AppTool, params, &res); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
@@ -457,13 +461,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			})
 			return "Quiet hours are active for this internal autopull turn: non-P0 notifications are suppressed and nothing was sent to the user or chat channels. Finish silently with supervision_finish(visibility=\"silent\", ...) or use a native approval card only if an owner decision is required.", nil
 		}
-		// An explicit call replaces the turn-end push; its track still caps the urgency.
+		// An explicit call replaces the turn-end push; its track still caps the urgency, and the gate's level
+		// (including a downgraded unverified P0) is what reaches the hub.
 		decision := s.classifyNotifyAlert(ctx, machine, self, a.PushLevel, a.OwnerQuote, cardNotifyUser, time.Now())
 		notifID := "ntf_" + randomHex(8)
 		suppressWake := s.inDeliveryFollowupTurn(self)
 		res, err := s.pushResult(withCard(ctx, decision.CardSource), Notification{ID: notifID, Subtitle: "Persona", DeviceID: machine, SessionID: self, Title: a.Title, Body: a.Body,
-			Asked: true, Level: a.PushLevel, RelatedKey: clip(strings.TrimSpace(a.RelatedKey), 200), Track: space, GateClass: decision.GateClass,
-			ScheduledBriefing: s.schedule().ScheduledBriefingTurn(ctx, machine, self)})
+			Asked: true, Level: decision.CappedLevel, RelatedKey: clip(strings.TrimSpace(a.RelatedKey), 200), Track: space, GateClass: decision.GateClass,
+			ScheduledBriefing: decision.ScheduledBriefing, UnverifiedP0: decision.UnverifiedP0})
 		if res.Held && decision.HeldReason != "" &&
 			(res.Reason == assistantwire.PushHeldDecisionGate ||
 				decision.HeldReason == assistantwire.PushHeldDecisionGateQuoteUnverified ||
@@ -471,7 +476,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			res.Reason = decision.HeldReason
 		}
 		// Account even when the request or the later promotion fails; on success let channel copies finish first.
-		entry := notificationEntry{id: notifID, pushLevel: a.PushLevel, kind: assistantwire.NotificationKindNotifyUser, source: decision.CardSource,
+		entry := notificationEntry{id: notifID, pushLevel: decision.CappedLevel, kind: assistantwire.NotificationKindNotifyUser, source: decision.CardSource,
 			title: a.Title, body: a.Body, machineID: machine, sessionID: self, space: space, spaceKnown: spaceKnown,
 			held: res.Held, heldReason: res.Reason, deliverySuppressWake: suppressWake}
 		missed := pushgrade.Missed(res)
@@ -582,7 +587,28 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		return "Cancelled.", nil
 	case "machines_list":
-		return s.toolMachinesListWithArgs(ctx, args)
+		var a struct {
+			Detail    string `json:"detail"`
+			MachineID string `json:"machine_id"`
+		}
+		if len(args) > 0 {
+			if err := json.Unmarshal(args, &a); err != nil {
+				return "", fmt.Errorf("invalid machines_list arguments: %w", err)
+			}
+		}
+		switch detail := strings.TrimSpace(a.Detail); detail {
+		case "":
+			return s.toolMachinesList(ctx)
+		case "launch":
+			catalog := s.models().LaunchCatalog(ctx, strings.TrimSpace(a.MachineID))
+			out, err := json.Marshal(struct {
+				Detail    string                               `json:"detail"`
+				Computers []assistantwire.LaunchCatalogMachine `json:"computers"`
+			}{Detail: "launch", Computers: catalog})
+			return string(out), err
+		default:
+			return "", fmt.Errorf("unsupported machines_list detail %q (supported: \"launch\")", detail)
+		}
 	case "machine_redeploy":
 		return s.toolMachineRedeploy(ctx, machine, args)
 	case "agents_list":
@@ -1151,11 +1177,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if !note.reopens() && handoff == nil {
 				lctx = ctx
 			}
-			// A nearly full Claude Code or Codex agent is compacted with its own /compact before the text goes in, by
-			// its node as it delivers, which checks again then (#11137): that takes minutes, so the wait is not the live
-			// send's. Any other send goes exactly as before.
-			if contextFull(c) && compactable(c) {
-				params["compact_if_full"] = true
+			// Live-only support must not authorize stopped resumes or busy-turn holds.
+			if idle := taskapp.IdleAgyCompact(c); contextFull(c) && (compactable(c) || idle) {
+				assistantwire.RequestCompactIfFull(params, idle)
 				var ccancel context.CancelFunc
 				lctx, ccancel = context.WithTimeout(context.WithoutCancel(ctx), compactSendWait)
 				defer ccancel()
@@ -1936,7 +1960,7 @@ func sendUnknown(err error) bool {
 	if err == nil || errors.Is(err, rpc.ErrNotSent) {
 		return false
 	}
-	if _, ok := errors.AsType[*nodeSilentError](err); ok {
+	if _, ok := errors.AsType[*toolnodewait.SilentError](err); ok {
 		return true // the request went out and no answer came back in time (tool_node_wait.go)
 	}
 	switch nodeDelivered(err) {
@@ -2229,7 +2253,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 // may instead let go of the turn while a message waits for its conversation (errReleased, ask_release.go): its card
 // then stays up, and its end is told to the conversation as a message.
 func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
-	resume := pushMCPInteraction(ctx, ix)
+	resume := mcpwaitreport.PushInteraction(ctx, ix)
 	defer resume()
 	ix = s.ownCard(ctx, ix)
 	s.cardAsks.Store(ix.ID, cmp.Or(cardSourceOf(ctx), ownCardSource(ix))) // what its push is counted as (card_layers.go)
@@ -2373,7 +2397,7 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 		return ActionResult{}, errGone(a.InteractionID)
 	}
 	if r.Cancel && (q.ix.Kind != proto.IxQuestion || !q.ix.CanCancel || !r.IsQuestionCancel()) {
-		return ActionResult{}, errInvalidQuestionCancel
+		return ActionResult{}, cardanswer.ErrInvalidQuestionCancel
 	}
 	if !editedAnswerAllowed(q.ix, r) {
 		return ActionResult{}, errInvalidEditedAnswer
@@ -2519,6 +2543,9 @@ func (s *Service) findAgentFor(ctx context.Context, callerMachine, callerSession
 		wantMachine, hasWantMachine = s.machineByName(ctx, machine)
 	}
 	for _, m := range s.devices(ctx) {
+		if ctx.Err() != nil {
+			return Device{}, proto.Session{}, ctx.Err()
+		}
 		if machine != "" {
 			if !hasWantMachine || wantMachine.ID != m.ID {
 				continue
@@ -2533,6 +2560,9 @@ func (s *Service) findAgentFor(ctx context.Context, callerMachine, callerSession
 			continue
 		}
 		for _, c := range list {
+			if ctx.Err() != nil {
+				return Device{}, proto.Session{}, ctx.Err()
+			}
 			matchesID := c.SessionID == id || strings.HasPrefix(c.SessionID, id)
 			matchesAlias := !matchesID && slices.Contains(c.Aliases(), id)
 			if !matchesID && !matchesAlias {
@@ -2588,6 +2618,9 @@ func (s *Service) findAgentFor(ctx context.Context, callerMachine, callerSession
 		return Device{}, proto.Session{}, agentListUnavailableErr(cmp.Or(listErrDev.Name, listErrDev.ID), id, listErr)
 	}
 	for _, m := range searched {
+		if ctx.Err() != nil {
+			return Device{}, proto.Session{}, ctx.Err()
+		}
 		if s.probeUnlistedSession(ctx, m.ID, id, true) != sessionPresenceMissing {
 			return Device{}, proto.Session{}, agentStateUnknownErr(cmp.Or(m.Name, m.ID), id)
 		}
@@ -2708,7 +2741,14 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		want, wanted = s.machineByName(ctx, machine)
 	}
 	callerIsLead := callerSpace != "" && self != "" && !s.isMain(ctx, self) && s.canGovern(ctx, self, supervisionstore.NewTarget(callerSpace, "", ""))
+	var callerRecord custodyadapt.Record
+	if self != "" {
+		callerRecord = s.custodyCallerRecord(ctx, callerMachine, self)
+	}
 	for _, m := range s.devices(ctx) {
+		if ctx.Err() != nil {
+			return ""
+		}
 		if machine != "" && (!wanted || want.ID != m.ID) {
 			continue
 		}
@@ -2723,6 +2763,9 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		}
 		list, muted, _ := s.sessionsMuted(ctx, m.ID)
 		for _, c := range list {
+			if ctx.Err() != nil {
+				return ""
+			}
 			if c.HiddenByDirectory() || c.IsDeleted() {
 				continue
 			}
@@ -2743,44 +2786,18 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 			if c.Assistant || s.isBackgroundSession(ctx, c.SessionID) {
 				continue
 			}
-			isMine := self != "" && s.custodyIsDescendant(ctx, callerMachine, self, m.ID, c.SessionID)
-			hasCustody := isMine
-			if !hasCustody && (c.IsSubagent || c.FoldedUnder() != "" || c.IsCodexSubagent()) {
-				_, hasCustody = s.custodyChain(ctx, m.ID, c.SessionID)
-			}
-			if c.IsCodexSubagent() && !hasCustody {
-				continue
-			}
-			include := false
-			switch scope {
-			case "mine":
-				include = isMine
-			case "space":
-				if callerSpace != "" {
-					if isMine || targetSpace == callerSpace && (hasCustody || !c.IsSubagent && c.FoldedUnder() == "") {
-						include = true
-					} else if callerIsLead && s.custodyAuthorize(ctx, callerMachine, self, m.ID, c.SessionID, targetSpace, custody.ActionList()).Allows() {
-						include = true
-					} else if s.custodySpaceOfAgent(ctx, m.ID, c.SessionID) == callerSpace {
-						include = true
-					}
-				} else {
-					include = isMine || (targetSpace == "" && (hasCustody || !c.IsSubagent && c.FoldedUnder() == ""))
-				}
-			case "default_space":
-				include = isMine || (targetSpace == callerSpace && !c.IsSubagent && c.FoldedUnder() == "")
-			default: // "all"
-				if isMine {
-					include = true
-				} else if explicitSpace && targetSpace != callerSpace {
-					include = false
-				} else if c.IsSubagent || c.FoldedUnder() != "" {
-					include = hasCustody
-				} else {
-					include = true
+			var main string
+			var facts custodyadapt.Facts
+			isFolded := c.FoldedUnder() != ""
+			needCustody := self != "" || c.IsSubagent || isFolded || c.IsCodexSubagent() || (scope == "space" && callerSpace != "" && targetSpace != callerSpace)
+			if needCustody {
+				main, facts = s.custodyFacts(ctx, m.ID, c.SessionID)
+				if ctx.Err() != nil {
+					return ""
 				}
 			}
-			if !include {
+			target := custodyadapt.Record{Kind: db.CustodyParentAgent, Machine: m.ID, Session: c.SessionID}
+			if !supervisionstore.IncludeAgentByCustody(&facts, main, callerRecord, target, self != "", callerIsLead, explicitSpace, c.IsSubagent, isFolded, c.IsCodexSubagent(), scope, callerSpace, targetSpace, func(id string) (string, bool) { return s.selfSpace(ctx, id) }) {
 				continue
 			}
 			c.State = c.FoldedState()

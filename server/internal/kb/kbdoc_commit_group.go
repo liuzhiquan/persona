@@ -54,8 +54,17 @@ const (
 // artifacts.json/artifacts.md, recap.json/recap.md on delete) are listed as a
 // pair. The caller holds recMu and has resolved coreChanged.
 func kbdocCommitTouchedFiles(c kbdoc.Commit, coreChanged bool) []string {
+	return kbdocCommitTouchedFilesWithAux(c, coreChanged, nil)
+}
+
+func kbdocCommitTouchedFilesWithAux(c kbdoc.Commit, coreChanged bool, aux []AuxChange) []string {
 	seen := map[string]struct{}{}
 	add := func(name string) { seen[name] = struct{}{} }
+	for _, ch := range aux {
+		if name, ok := auxFileName(ch.Kind); ok {
+			add(name)
+		}
+	}
 
 	// The core meta/segments/transcript triple is written as one unit by
 	// commitRecording whenever the core changed or the domain is created.
@@ -140,6 +149,12 @@ type kbdocCommitGroup struct {
 // rollback/finish are no-ops (an empty journal would fail recovery's shape
 // check).
 func beginKBDocCommitGroup(st *Store, rid string, files []string) (*kbdocCommitGroup, error) {
+	return beginKBDocCommitGroupWithAux(st, rid, files, nil)
+}
+
+// beginKBDocCommitGroupWithAux also checks each aux CAS against the same
+// before-image snapshot, under recFilesMu, before the journal is written.
+func beginKBDocCommitGroupWithAux(st *Store, rid string, files []string, aux []AuxChange) (*kbdocCommitGroup, error) {
 	g := &kbdocCommitGroup{
 		st:   st,
 		rid:  rid,
@@ -157,6 +172,12 @@ func beginKBDocCommitGroup(st *Store, rid string, files []string) (*kbdocCommitG
 			return nil, err
 		}
 		g.undo.Files[name] = raw
+	}
+	for i, ch := range aux {
+		name, _ := auxFileName(ch.Kind)
+		if err := checkAuxDigest(fmt.Sprintf("aux[%d].expected_digest", i), g.undo.Files[name], ch.ExpectedDigest); err != nil {
+			return nil, err
+		}
 	}
 	if len(g.undo.Files) == 0 {
 		return g, nil
@@ -318,7 +339,22 @@ func kbdocIdempotencyKeyHash(key string) string {
 // kbdocCommitDigest canonicalizes the request the way the Core decoded it.
 // Commit contains no map or clock fields, so a struct marshal is stable.
 func kbdocCommitDigest(c kbdoc.Commit) (string, error) {
-	raw, err := json.Marshal(c)
+	return kbdocCommitInputDigest(c, nil)
+}
+
+// kbdocCommitInputDigest also fingerprints host-only aux changes. An empty aux
+// slice has exactly the same canonical bytes as the public Commit alone.
+func kbdocCommitInputDigest(c kbdoc.Commit, aux []AuxChange) (string, error) {
+	var raw []byte
+	var err error
+	if len(aux) == 0 {
+		raw, err = json.Marshal(c)
+	} else {
+		raw, err = json.Marshal(struct {
+			Commit kbdoc.Commit `json:"commit"`
+			Aux    []AuxChange  `json:"aux"`
+		}{Commit: c, Aux: aux})
+	}
 	if err != nil {
 		return "", err
 	}

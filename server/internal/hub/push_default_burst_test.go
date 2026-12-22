@@ -174,9 +174,9 @@ func TestDefaultBurstOfUrgentNotificationsAllRing(t *testing.T) {
 			n.ID = fmt.Sprintf("ntf_p0_%d", i)
 			return n
 		},
-		"P0 notices from notify_user": func(_ *Hub, i int) assistantwire.Notification {
+		"verified P0 notices from notify_user": func(_ *Hub, i int) assistantwire.Notification {
 			n := gradingNotification(assistantwire.LevelP0, "incident-1", "Deploy failed")
-			n.ID, n.Asked = fmt.Sprintf("ntf_asked_p0_%d", i), true
+			n.ID, n.Asked, n.GateClass = fmt.Sprintf("ntf_asked_p0_%d", i), true, assistantwire.PushGateSubscribed
 			return n
 		},
 	}
@@ -379,7 +379,7 @@ func TestDefaultUrgentRingsAfterOrdinaryBurstCap(t *testing.T) {
 				t.Fatalf("ordinary burst rang %d times, want %d", base, pushburst.DefaultPerSubject)
 			}
 			p0 := gradingNotification(assistantwire.LevelP0, key, "Urgent on same subject")
-			p0.ID, p0.Asked = "ntf_p0_after", true
+			p0.ID, p0.Asked, p0.GateClass = "ntf_p0_after", true, assistantwire.PushGateSubscribed
 			notifyOverBus(t, h, p0)
 			notifyOverBus(t, h, burstSamples["NotifyReply"].make(h, 0))
 			notifyOverBus(t, h, burstSamples["NotifyDecide"].make(h, 0))

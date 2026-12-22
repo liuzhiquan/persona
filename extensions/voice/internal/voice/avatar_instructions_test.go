@@ -37,6 +37,53 @@ func avatarLine(t *testing.T, l i18n.Lang, owner string) string {
 	return ""
 }
 
+// avatarExpressionsLine is voice/avatar in language l for owner when the session declares avatar_expression
+// (Expressions): its line without "or the expression cannot change".
+func avatarExpressionsLine(t *testing.T, l i18n.Lang, owner string) string {
+	t.Helper()
+	line := avatarLine(t, l, owner)
+	for _, cut := range map[i18n.Lang][2]string{
+		i18n.En:     {"cannot change the face, the eyes or the expression when asked", "cannot change the face or the eyes when asked"},
+		i18n.Ja:     {"頼まれても顔や目、表情を変えることはできません", "頼まれても顔や目を変えることはできません"},
+		i18n.ZhHans: {"也不能按要求改变脸、眼睛或表情", "也不能按要求改变脸和眼睛"},
+	} {
+		if strings.Contains(line, cut[0]) {
+			return strings.Replace(line, cut[0], cut[1], 1)
+		}
+	}
+	t.Fatalf("no avatar line with expressions in %s", l)
+	return ""
+}
+
+// avatarExpressionsSentence is what voice/avatar adds after its line (and the looks sentence) when the session
+// declares avatar_expression (Expressions).
+var avatarExpressionsSentence = map[i18n.Lang]string{
+	i18n.En:     " Your expression follows what you say by itself; when the user asks for an expression or a gesture (a smile, a nod), call avatar_expression.",
+	i18n.Ja:     "表情は話す内容に合わせて自動で変わります。ユーザーに表情や仕草（笑って、うなずいて）を頼まれたら avatar_expression を呼んでください。",
+	i18n.ZhHans: "表情会跟着你说的话自己变；用户要你做个表情或动作（笑一个、点个头）时，调用 avatar_expression。",
+}
+
+// avatarTagsSentence is voice/avatar_tags for the 2D pack's expressions, which voice/avatar adds after its line in every
+// language when the session is told to tag its replies (Tags).
+const avatarTagsSentence = "To show an expression as you begin a reply, start the reply with its name in square brackets, " +
+	"such as [smile]: one of smile, thinking, blink, nod, tilt. The tag is not spoken or shown. Put at most one, only at " +
+	"the very start; a neutral reply needs no tag."
+
+// avatarTagsToolSentence is avatarExpressionsSentence on a session that is also told to tag its replies (Tags): only the
+// tool's part.
+var avatarTagsToolSentence = map[i18n.Lang]string{
+	i18n.En:     " When the user asks for an expression or a gesture (a smile, a nod), call avatar_expression.",
+	i18n.Ja:     "ユーザーに表情や仕草（笑って、うなずいて）を頼まれたら avatar_expression を呼んでください。",
+	i18n.ZhHans: "用户要你做个表情或动作（笑一个、点个头）时，调用 avatar_expression。",
+}
+
+// avatarLooksLine is what voice/avatar adds after its line when the session declares change_look (Looks).
+var avatarLooksLine = map[i18n.Lang]string{
+	i18n.En:     " What you wear and the background behind you can change: when the user asks for a different look, call change_look.",
+	i18n.Ja:     "身につけるものや後ろの背景は変えられます。ユーザーに見た目を変えてほしいと頼まれたら change_look を呼んでください。",
+	i18n.ZhHans: "穿戴和身后的背景可以换：用户要你换个造型时，调用 change_look。",
+}
+
 // avatarInstructionsCall is a call without TTS (the upstream's own speech) bound to agent a1 in language l on dialect
 // (DialectRealtime or DialectLive): with the avatar set up (configured), the app asking for it (ask), its sessions
 // dialed on fake (nil: one whose dial never returns, so the avatar stays starting).

@@ -1098,8 +1098,8 @@ extension CoreTaskWrittenWire {
     }
 
     /// Fold this narrow committed write receipt onto the loaded row, keeping its rich fields and views.
-    nonisolated func merging(into previous: TodoItem) -> TodoItem {
-        previous.mergingCoreWrite(todo())
+    nonisolated func merging(into previous: TodoItem, routes: TaskRouteFeatures = .coreV2) -> TodoItem {
+        previous.mergingCoreWrite(todo(), routes: routes)
     }
 }
 
@@ -1323,6 +1323,9 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// True only on the narrow row built from a Core `TaskWritten` receipt, so a write folds its authoritative scalars
     /// onto the loaded row instead of replacing its rich fields. Never encoded into caches.
     var coreWriteReceipt = false
+    /// Whether this row was read through the legacy `/api/v1/todos` routing world, where Project and Someday were not
+    /// split by item domain. Unknown stays strict; every actual list/detail read stamps the advertised route.
+    var usesLegacyTodoRoutes = false
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait
@@ -1490,6 +1493,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// Write replies can omit the effective type and the brief included with a list row.
     mutating func keepListClassification(from previous: TodoItem) {
         itemType = itemType ?? previous.itemType
+        audience = audience ?? previous.audience
         brief = brief ?? previous.brief
     }
 
@@ -1511,6 +1515,13 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// The domain a row belongs to in the strict Tasks/Personal split (#34278): Agent tasks use Core `/tasks`, plain
     /// personal to-dos use the Personal To-dos module.
     var domain: TodoDomain { isAgentTask ? .task : .personal }
+
+    /// A Someday deferral written before the strict domain split. Its row stays archived until the owner clears it,
+    /// even when the Core phase projection reports `idle`.
+    func hasActiveSomeday(now: Date = .now) -> Bool {
+        guard let until = somedayUntil else { return false }
+        return now < until
+    }
 
     /// The hub ended it because its agent did not start.
     var failedToStart: Bool { !(startError ?? "").isEmpty }

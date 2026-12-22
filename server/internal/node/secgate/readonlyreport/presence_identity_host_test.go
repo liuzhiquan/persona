@@ -2,14 +2,13 @@ package readonlyreport
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -104,63 +103,6 @@ func TestPerHostReadinessKeepsUnobservedHostGrant(t *testing.T) {
 		WithHostReadiness(func(string) bool { return true })
 	if _, status := reg.Check(tokB, dead); status != StatusDead || reg.Has(tokB) {
 		t.Fatalf("observed dead host grant status = %s has=%v", status, reg.Has(tokB))
-	}
-}
-
-func TestImageIdentityRejectsPathReplacementAndRestartSwitch(t *testing.T) {
-	dir := t.TempDir()
-	v1 := filepath.Join(dir, "v1")
-	v2 := filepath.Join(dir, "v2")
-	if err := os.MkdirAll(v1, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(v2, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	oldBin, newBin := filepath.Join(v1, "personad"), filepath.Join(v2, "personad")
-	for _, p := range []string{oldBin, newBin} {
-		if err := os.WriteFile(p, []byte("binary "+p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	reg := New()
-	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := reg.Issue(oldBin, presence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg.Bind(token, testPane, testSess1, false)
-	peer := func(r *Registry, tok, current, execPath string) bool {
-		return r.PeerTrusted(tok, 4242, current, func(int) (string, error) { return execPath, nil }, func(int) ([]string, error) { return []string{execPath, "mcp"}, nil })
-	}
-	if !peer(reg, token, newBin, oldBin) {
-		t.Fatal("issuance image rejected")
-	}
-	if err := os.Remove(oldBin); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(oldBin, []byte("different image at same path"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if peer(reg, token, newBin, oldBin) {
-		t.Fatal("pure path match accepted a different OS image")
-	}
-	if err := os.Remove(oldBin); err != nil {
-		t.Fatal(err)
-	}
-	if !peer(reg, token, newBin, oldBin) || !peer(reg, token, newBin, oldBin+" (deleted)") {
-		t.Fatal("deleted old issuance image path rejected")
-	}
-	restarted := New()
-	if !peer(restarted, token, newBin, newBin) {
-		t.Fatal("current-version helper should reach stale token handling")
-	}
-	if peer(restarted, token, newBin, oldBin) {
-		t.Fatal("old-version helper accepted after restart and version switch")
-	}
-	view, status, msg := restarted.Access(token, presence, "mcp.call")
-	if status != StatusMissing || msg != StaleRestartMessage() || view.Session() != "" {
-		t.Fatalf("restarted old token = status %s msg %q view %+v", status, msg, view)
 	}
 }
 

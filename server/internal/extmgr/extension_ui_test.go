@@ -203,6 +203,12 @@ func serveUIExtensionForTest() {
 		return map[string]any{"title": cmp.Or(os.Getenv("EXAMPLE_UI_ID"), "示例"), "state": "page=1", "no_cache": true, "sections": []any{map[string]any{"title": "概况", "items": items}}}, nil
 	}
 	_ = pserve.Serve(context.Background(), os.Stdin, os.Stdout, pserve.Program{ID: cmp.Or(os.Getenv("EXAMPLE_UI_ID"), "example-ui"), Version: cmp.Or(os.Getenv("EXAMPLE_UI_VERSION"), "1.0.0"),
+		Drain: func(_ context.Context, req extension.DrainParams) (extension.DrainResult, error) {
+			if req.Action == extension.DrainActionResume {
+				return extension.DrainResult{Resumed: true}, nil
+			}
+			return extension.DrainResult{Drained: true, SafeToCutover: true}, nil
+		},
 		Init: func(_ context.Context, _ extension.InitializeParams, h *pserve.Hub) (map[string]any, error) {
 			hub = h
 			return nil, nil

@@ -267,3 +267,22 @@ func ParseExtensionTrackKinds(
 	}
 	return true
 }
+
+// ExtensionTrackKindInstallations indexes the manager-supplied installation generation of extension track kinds by
+// contributing extension and kind id. The manifest never supplies these fields; a missing entry leaves a new track
+// unbound and therefore denied to space tools and extension-origin session actions.
+func ExtensionTrackKindInstallations(raw []byte) map[string]string {
+	var items []struct {
+		ID           string `json:"id"`
+		Extension    string `json:"extension"`
+		Installation string `json:"installation"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(items))
+	for _, item := range items {
+		out[item.Extension+"/"+item.ID] = item.Installation
+	}
+	return out
+}

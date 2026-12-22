@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "device_relay.schema.json",
   "title": "Generic extension-to-device relay channel",
-  "description": "Discovering online paired full-access devices advertising a named channel over /api/v1/ws and relaying opaque JSON calls to a specific device without cross-device fallback. Every method requires device.relay:<channel> in permissions.hub (named grant only). Params are strict: unknown fields are invalid_params. Plugin-side: only the hub and the program speak it.",
+  "description": "Discovering online paired full-access devices advertising a named channel over /api/v1/ws and relaying opaque JSON calls to a specific device without cross-device fallback. Every method requires device.relay:<channel> in permissions.hub (named grant only). Params are strict: unknown fields are invalid_params. A call may request a host-verified origin binding; a device advertises origin_binding support and may require it for a protected channel. Plugin-side: only the hub and the program speak it.",
   "x-side": "plugin",
   "x-methods": {
     "device.relay.devices": {"from": "program", "params": "DeviceRelayDevicesParams", "result": "DeviceRelayDevicesResult"},
@@ -20,10 +20,61 @@
       "x-id": "DeviceRelayCredentialID",
       "description": "Hub-authenticated device credential identifier (dev_<12hex>)."
     },
+    "DeviceRelayManagerID": {
+      "type": "string",
+      "x-id": "DeviceRelayManagerID",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Hub-authenticated manager identity derived from the live bus session."
+    },
+    "DeviceRelayInstallationID": {
+      "type": "string",
+      "x-id": "DeviceRelayInstallationID",
+      "minLength": 32,
+      "maxLength": 64,
+      "description": "Anonymous per-installation pseudonym derived by the manager from its stable storage identity and install generation."
+    },
     "DeviceRelayCallID": {
       "type": "string",
       "x-id": "DeviceRelayCallID",
       "description": "Identifier of one targeted device relay call."
+    },
+    "DeviceRelayOriginRequest": {
+      "description": "Request one host-verified installation origin binding for a call or cancel. Presence requires the target device to support the named binding version; the extension cannot supply or override any identity claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "integer", "minimum": 1, "maximum": 1}
+      },
+      "required": ["version"]
+    },
+    "DeviceRelayOriginSupport": {
+      "description": "Origin-binding versions and policy advertised by a device channel. required=true means every call on this channel must carry a verified binding. Device registration uses the same object; it is reported through device.relay.devices.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "integer", "minimum": 1, "maximum": 1},
+        "required": {"type": "boolean"}
+      },
+      "required": ["version"]
+    },
+    "DeviceRelayOriginBinding": {
+      "description": "Host-issued, non-self-reported origin of one targeted relay operation. The manager derives installation_id and installation_generation from the authenticated running installation and signs the claims for the hub; the hub verifies the manager, extension, expiry, channel, device, operation and exact grant before forwarding a fresh binding to the device. It never contains the extension's public name or business payload.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "integer", "minimum": 1, "maximum": 1},
+        "manager_id": {"$ref": "#/$defs/DeviceRelayManagerID"},
+        "installation_id": {"$ref": "#/$defs/DeviceRelayInstallationID"},
+        "installation_generation": {"type": "integer", "x-go-type": "int64", "minimum": 1, "description": "Installation epoch in microseconds: unchanged by upgrades, new after uninstall and reinstall."},
+        "channel": {"type": "string", "minLength": 1, "maxLength": 32},
+        "device_id": {"$ref": "#/$defs/DeviceRelayDeviceID"},
+        "operation": {"type": "string", "enum": ["device.relay.call", "device.relay.cancel"]},
+        "scope": {"type": "string", "minLength": 1, "maxLength": 64, "description": "The exact named grant device.relay:<channel> checked by the manager."},
+        "issued_at": {"type": "string", "format": "date-time"},
+        "expires_at": {"type": "string", "format": "date-time"}
+      },
+      "required": ["version", "manager_id", "installation_id", "installation_generation", "channel", "device_id", "operation", "scope", "issued_at", "expires_at"]
     },
     "DeviceRelayMeta": {
       "description": "Opaque channel-specific JSON object advertised by the device (<= 16 KiB).",
@@ -59,6 +110,7 @@
         "primary": {"type": "boolean"},
         "channel": {"type": "string"},
         "protocol_version": {"type": "integer"},
+        "origin_binding": {"$ref": "#/$defs/DeviceRelayOriginSupport"},
         "meta": {"$ref": "#/$defs/DeviceRelayMeta"},
         "connected_since": {"type": "string", "format": "date-time"},
         "last_seen": {"type": "string", "format": "date-time"}
@@ -81,6 +133,7 @@
         "channel": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"},
         "call_id": {"type": "string", "x-id": "DeviceRelayCallID", "maxLength": 128},
         "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 60000},
+        "origin_binding": {"$ref": "#/$defs/DeviceRelayOriginRequest"},
         "payload": {"$ref": "#/$defs/DeviceRelayPayload"}
       },
       "required": ["device_id", "channel"]
@@ -114,6 +167,7 @@
         "device_id": {"type": "string", "x-id": "DeviceRelayDeviceID", "minLength": 1},
         "channel": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"},
         "call_id": {"type": "string", "x-id": "DeviceRelayCallID", "minLength": 1, "maxLength": 128},
+        "origin_binding": {"$ref": "#/$defs/DeviceRelayOriginRequest"},
         "reason": {"type": "string", "maxLength": 128}
       },
       "required": ["device_id", "channel", "call_id"]

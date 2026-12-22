@@ -3,6 +3,8 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -55,7 +57,7 @@ func (m *Machine) codexConfig(ctx context.Context) proto.CodexConfig {
 			cfg.Servers = append(cfg.Servers, s)
 		}
 	}
-	return pruneCodexConfigForBlocked(cfg, m.nodeHome(), m.blockedCodexDirs(ctx))
+	return proto.PruneCodexConfigForBlocked(cfg, m.nodeHome(), m.blockedCodexDirs(ctx))
 }
 
 // codexInventoryHanded: the node's current connection, as its manager reports it, is the one the hub handed the kept
@@ -128,7 +130,7 @@ func (h *Hub) flushCodexInventory(mid string, e *codexSaveEntry) {
 				home = m.nodeHome()
 			}
 		}
-		cfg = pruneCodexConfigForBlocked(cfg, home, proto.CleanCodexDirPatterns(blocked))
+		cfg = proto.PruneCodexConfigForBlocked(cfg, home, proto.CleanCodexDirPatterns(blocked))
 		// Updates come from this authenticated node, not public endpoint URLs. The node never reports credentials.
 		if err := h.store.PutSetting(ctx, codexInventoryKey(mid), cfg); err != nil {
 			h.logf("[%s] remember Codex inventory: %v", mid, err)
@@ -164,4 +166,61 @@ func (h *Hub) resumeCodexInventory() {
 			h.flushCodexInventory(it.mid, it.e)
 		}
 	}()
+}
+
+// Blocked Codex home directories per machine (#24650) are the manager's (devices/codexdirs.go): it keeps the patterns,
+// answers GET /api/v1/machines/{mid}/codex-dirs and PUT …/codex-dirs/blocked, and hands them to the node, which keeps
+// matching homes out of discovery, hooks, SQLite scans, its Codex inventory and session lists. The hub keeps the
+// machine's Codex inventory (codex_inventory.go) and prunes it by the same patterns, read from the same settings row,
+// so a report from an older node or the inventory handed back on reconnect never brings a blocked home back. The
+// machine's default ~/.codex / legacy_home is never blocked.
+
+func codexDirsBlockedKey(machine string) string { return "codex_dirs_blocked/" + machine }
+
+func (m *Machine) nodeHome() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.info.Home
+}
+
+// blockedCodexDirs are the machine's blocked patterns as the manager keeps them (nil when there are none or the read
+// failed), for pruning the hub's inventory.
+func (m *Machine) blockedCodexDirs(ctx context.Context) []string {
+	if m.hub.store == nil {
+		return nil
+	}
+	var out []string
+	_, _ = m.hub.store.Setting(ctx, codexDirsBlockedKey(m.cfg.ID), &out)
+	return proto.CleanCodexDirPatterns(out)
+}
+
+// codexDirsState is what GET /api/v1/machines/{mid}/codex-dirs answers (the manager's, codexdirs.go there).
+type codexDirsState struct {
+	Dirs    []proto.CodexDir `json:"dirs"`
+	Blocked []string         `json:"blocked"`
+	Home    string           `json:"home,omitempty"`
+	Live    bool             `json:"live"`
+}
+
+func (m *Machine) codexDirsState(ctx context.Context) codexDirsState {
+	var st codexDirsState
+	if err := m.hub.managerHTTP(ctx, m.hub.machineOwner(m.cfg.ID), http.MethodGet, "/api/v1/machines/"+m.cfg.ID+"/codex-dirs", nil, &st); err != nil {
+		m.hub.logf("[%s] codex dirs: %v", m.cfg.ID, err)
+	}
+	return st
+}
+
+// readBlockedCodexDirs is codexDirsState's Blocked with the error, for changing the list: a failed read is not "none
+// blocked", or the PUT that follows would replace every pattern with just the one changed.
+func (m *Machine) readBlockedCodexDirs(ctx context.Context) ([]string, error) {
+	var st codexDirsState
+	if err := m.hub.managerHTTP(ctx, m.hub.machineOwner(m.cfg.ID), http.MethodGet, "/api/v1/machines/"+m.cfg.ID+"/codex-dirs", nil, &st); err != nil {
+		return nil, fmt.Errorf("read blocked codex dirs: %w", err)
+	}
+	return st.Blocked, nil
+}
+
+func (m *Machine) setBlockedCodexDirs(ctx context.Context, patterns []string) error {
+	return m.hub.managerHTTP(ctx, m.hub.machineOwner(m.cfg.ID), http.MethodPut, "/api/v1/machines/"+m.cfg.ID+"/codex-dirs/blocked",
+		map[string]any{"blocked": patterns}, nil)
 }

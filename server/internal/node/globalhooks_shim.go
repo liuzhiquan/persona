@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhooks"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 

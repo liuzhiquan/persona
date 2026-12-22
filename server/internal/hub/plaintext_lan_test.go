@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/netproxy"
 )
 
 // With security.plaintext_loopback_only, plaintext from the LAN (a trusted range included) never reaches a route: a
@@ -59,11 +61,11 @@ func TestPlaintextLoopbackOnlyNeedsTLS(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Security.PlaintextLoopbackOnly = true
 	cfg.Public.TLSListen = ""
-	if err := cfg.checkPlaintextLoopbackOnly(); !errors.Is(err, errPlaintextLoopbackNoTLS) {
-		t.Fatalf("err %v, want errPlaintextLoopbackNoTLS", err)
+	if err := netproxy.CheckPlaintextLoopbackOnly(cfg.Security.PlaintextLoopbackOnly, cfg.Public.TLSListen); !errors.Is(err, netproxy.ErrPlaintextLoopbackNoTLS) {
+		t.Fatalf("err %v, want netproxy.ErrPlaintextLoopbackNoTLS", err)
 	}
 	cfg.Public.TLSListen = "192.0.2.1:18669"
-	if err := cfg.checkPlaintextLoopbackOnly(); err != nil {
+	if err := netproxy.CheckPlaintextLoopbackOnly(cfg.Security.PlaintextLoopbackOnly, cfg.Public.TLSListen); err != nil {
 		t.Fatal(err)
 	}
 }

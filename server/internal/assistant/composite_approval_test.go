@@ -1275,11 +1275,11 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		var clockMu sync.Mutex
-		e.s.oneShot.clock = func() time.Time {
+		e.s.oneShot.SetClock(func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
 			return now
-		}
+		})
 		seedApproved(t, e)
 		clockMu.Lock()
 		now = now.Add(compositeOneShotTTL + time.Second)

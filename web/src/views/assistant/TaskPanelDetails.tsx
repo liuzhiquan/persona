@@ -1,6 +1,7 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { ExternalSourcesEntry } from "../../features/external-sources/ExternalSourcesEntry";
 import { useTodoCompletion } from "../../features/tasks/todo-actions";
+import { useReachableTask } from "../../features/tasks/todo-reads";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useSidebarDerivedNav } from "../../lib/labs";
@@ -9,18 +10,22 @@ import { href, onLinkClick } from "../../lib/router";
 import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/session-relations";
 import { useStore } from "../../lib/store";
 import { openMergePRs, triage, checksAsOpen } from "../../lib/todo-triage";
-import { isOverdue, todoDueText, type Todo } from "../../lib/todos";
+import type { Todo } from "../../lib/todos";
 import { Button } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { TodoRepositoryBindings } from "../../ui/TaskRepositoryBindingsEditor";
 import { prLink } from "../TodoStageBar";
 import { ReviewChecklist } from "./ReviewChecklist";
 import { TaskBriefPanel } from "./TaskBrief";
+import { TaskDescription } from "./TaskGlance";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { useTaskLookup } from "./Tasks";
 
-export default function TaskPanelDetails({ todo, verification = false, hideOrigin = false }: { todo: Todo; verification?: boolean; hideOrigin?: boolean }) {
+/** What the task is, then its at-a-glance card with what waits on the user (`children`), its criteria, what else is known
+ *  of its wait and its brief folded, its links and what can be done with it. */
+export default function TaskPanelDetails({ todo, verification = false, hideOrigin = false, children }: { todo: Todo; verification?: boolean; hideOrigin?: boolean; children?: ReactNode }) {
   const derivedNav = useSidebarDerivedNav();
   const allTodos = useStore((s) => s.todos);
   const assistant = useStore((s) => s.assistant);
@@ -48,10 +53,12 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
   const placed = triage(todo, lookup, Date.now());
   const open = checksAsOpen(todo, placed.section);
   const toggleDone = useTodoCompletion(owner);
-  const due = todoDueText(todo);
-  const overdue = open && isOverdue(todo);
-  const wait = todo.primary_wait ?? todo.wait;
+  const recorded = todo.primary_wait ?? todo.wait;
+  // the task it waits for is a link once it was read: it may be gone
+  const reachable = useReachableTask(recorded?.handoff_todo_id, todo.manager);
+  const wait = recorded?.handoff_todo_id && !reachable ? { ...recorded, handoff_todo_id: undefined } : recorded;
   const legacyWait = wait == null && placed.section === "parked";
+  const waits = wait || legacyWait;
   const legacyPR = prLink(todo.pr_url);
   const notes = todo.notes ?? todo.notes_preview;
 
@@ -71,18 +78,30 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
         </a>
       )}
       {notes && (
-        <section>
-          <h3 className="text-meta font-semibold text-ink">{t("todos.notes_label")}</h3>
-          <div className="mt-1 select-text [overflow-wrap:anywhere]"><Markdown text={notes} small readOnly /></div>
-        </section>
+        <TaskDescription text={notes}>
+          <Markdown text={notes} small readOnly />
+        </TaskDescription>
       )}
-      {due && <p className={overdue ? "text-meta text-red" : "text-meta text-ink-2"}>{t(overdue ? "todos.was_due" : "todos.due", { when: due })}</p>}
+      {children}
       {todo.covered_by && (
         <CoveredByLine todo={todo} allTodos={allTodos} />
       )}
-      {(wait || legacyWait) && <TaskWaitInfo todo={wait ? { ...todo, wait } : todo} merges={legacyWait ? openMergePRs(todo, Date.now()) : undefined} expanded />}
-      <TaskBriefPanel todo={todo} />
       {!verification && <ReviewChecklist todo={todo} lookup={lookup} compact hideWaitInfo />}
+      {(waits || todo.brief) && (
+        <div className="divide-y divide-line border-y border-line">
+          {/* the card says what it waits for; the task it waits for, who was asked, when it looks again and the links are here */}
+          {waits && (
+            <DisclosureSection testId="task-panel-wait" lazy headerClassName={FOLD} header={t("task-wait.details")} bodyClassName="pb-2 pl-5">
+              <TaskWaitInfo todo={wait ? { ...todo, wait } : todo} merges={legacyWait ? openMergePRs(todo, Date.now()) : undefined} expanded />
+            </DisclosureSection>
+          )}
+          {todo.brief && (
+            <DisclosureSection testId="task-panel-brief" lazy headerClassName={FOLD} header={t("assistant-taskbrief.title")} bodyClassName="pb-2">
+              <TaskBriefPanel todo={todo} />
+            </DisclosureSection>
+          )}
+        </div>
+      )}
       <ExternalSourcesEntry manager={manager} kind="todo" id={todo.id} title={todo.title} hideWhenEmpty>
         <TodoRepositoryBindings manager={manager} owner={owner} todoId={todo.id}
           prStatus={todo.pr_status} otherPRs={todo.other_prs} legacyPRs={legacyPR ? [legacyPR] : []}
@@ -101,6 +120,9 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
     </div>
   );
 }
+
+/** A folded section's one line: its name, with room for a finger. */
+const FOLD = "flex min-h-9 w-full min-w-0 items-center gap-2 text-meta font-medium text-ink pointer-coarse:min-h-11";
 
 // CoveredByLine renders the #31238 forward relation "carried by another running task", with a link to that task.
 function CoveredByLine({ todo, allTodos }: { todo: Todo; allTodos: Todo[] }) {

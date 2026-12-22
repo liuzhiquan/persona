@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/spaceanchor/anchorwire"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -18,6 +19,14 @@ func FromConfig(slug, dirName string, c assistantwire.TrackKindConfig, seat stri
 		return Record{Slug: slug, DirName: dirName, WorkDirRoot: c.WorkDirRoot, Domain: "", ContextMode: "none", Assembly: "track"}
 	}
 	return r
+}
+
+// AnchorSpace projects one registered space for anchor injection and its cross-space privacy checks. Archived spaces
+// stay in the list: their deny-main-read bindings still constrain a shared project.
+func AnchorSpace(slug, title, dirName string, c assistantwire.TrackKindConfig, archived, builtin, denyMainRead bool) anchorwire.Space {
+	p := FromConfig(slug, dirName, c, "")
+	return anchorwire.Space{Slug: slug, Title: title, Projects: p.Projects, RawProjects: c.Projects,
+		ContextMode: p.ContextMode, Archived: archived, Builtin: builtin, DenyMainRead: denyMainRead}
 }
 
 // Context resolves a track's effective policy after kind and per-space overrides.

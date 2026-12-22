@@ -861,21 +861,12 @@ export function trayRowContent(entry: TaskTrayRow, environment: NativeEnvironmen
   Row({ space: Tokens.spaceM }) {
     taskMark(entry, environment, trayColor(entry.bucket))
     Column({space:2}) {
-      Row({ space: Tokens.spaceS }) {
-        Text(entry.title || state())
-          .fontSize(Tokens.typeSize('cardTitle', environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('cardTitle'))
-          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-          .fontColor(Colors.ink)
-          .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
-        Text(detail())
-          .fontSize(Tokens.typeSize('caption', environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontFeature(Tokens.tabularNumerals)
-          .fontColor(trayColor(entry.bucket)).maxLines(1)
-          .constraintSize({ maxWidth: '45%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%')
+      Text(entry.title || state())
+        .fontSize(Tokens.typeSize('cardTitle', environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('cardTitle'))
+        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+        .fontColor(Colors.ink)
+        .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).width('100%')
       if (note()) Text(note())
         .fontSize(Tokens.typeSize('caption', environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('caption'))
@@ -894,17 +885,28 @@ export function trayRowContent(entry: TaskTrayRow, environment: NativeEnvironmen
           .id('chat.tasks.time.' + entry.kind + '.' + entry.id)
       }
     }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-    if (expandable()) {
-      DisclosureChevron({
-        open: expanded(),
-        tint: Colors.secondary,
-        chevronSize: '12vp'
-      }).flexShrink(0)
-    } else {
-      SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
-        .width(Tokens.spaceL).flexShrink(0).accessibilityLevel('no')
-    }
-  }.width('100%').padding({left:12,right:12,top:7,bottom:7}).constraintSize({ minHeight: note() ? 54 : Tokens.touch }).alignItems(VerticalAlign.Center)
+    Row({ space: Tokens.spaceXs }) {
+      if (detail()) {
+        Text(detail())
+          .fontSize(Tokens.typeSize('caption', environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(trayColor(entry.bucket)).maxLines(1)
+          .flexShrink(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (expandable()) {
+        DisclosureChevron({
+          open: expanded(),
+          tint: Colors.secondary,
+          chevronSize: '12vp'
+        }).flexShrink(0)
+      } else {
+        SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
+          .width(Tokens.spaceL).flexShrink(0).accessibilityLevel('no')
+      }
+    }.alignItems(VerticalAlign.Center).constraintSize({ maxWidth: '38%' }).flexShrink(0)
+  }.width('100%').padding({ left: 12, right: 16, top: 7, bottom: 7 }).constraintSize({ minHeight: note() ? 54 : Tokens.touch }).alignItems(VerticalAlign.Center)
 }
 
 @ComponentV2

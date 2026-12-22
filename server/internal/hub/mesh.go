@@ -278,9 +278,9 @@ func (h *Hub) buildRecord() *hubRecord {
 	ms.mu.Unlock()
 	rec.Machines = h.recordEntries() // how the manager reaches each (devices_link.go)
 	rec.AppOrigins = h.localArtifactAppOrigins()
-	rec.ShareOrigins = h.localPublicShareOrigins()
+	rec.ShareOrigins = h.sharing().LocalPublicShareOrigins()
 	if h.isCenter() {
-		if origin, _, dedicated := h.sharingOriginTarget(); origin != "" {
+		if origin, _, dedicated := h.sharing().SharingOriginTarget(); origin != "" {
 			rec.SharingOrigin = origin
 			rec.SharingDedicated = dedicated
 		}
@@ -498,7 +498,7 @@ func (h *Hub) viewLoop(ctx context.Context) {
 			h.sendLinkEndpoints()
 		}
 		if h.isCenter() {
-			shareOrigin, _, shareDedicated := h.sharingOriginTarget()
+			shareOrigin, _, shareDedicated := h.sharing().SharingOriginTarget()
 			if shareOrigin != lastShareOrigin || shareDedicated != lastShareDedicated {
 				lastShareOrigin, lastShareDedicated = shareOrigin, shareDedicated
 				h.devicesConfigChanged()

@@ -31,7 +31,7 @@ func (s *Service) withLeaderMemoryWith(ctx context.Context, machine, session, sn
 	if !s.supervisionRoleOf(ctx, session).IsLeader() {
 		return snapshot
 	}
-	snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
+	snapshot = appendSnapshotSection(snapshot, s.rulebooks().LeaderSection(ctx, machine, session, dedup, s.ownersPersonal, normalizeMemoryLine))
 	if !s.ownersPersonal(ctx, machine, session) {
 		return snapshot
 	}

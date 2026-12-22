@@ -114,9 +114,23 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if execution.SecretTicket != "" && resume != "" { // a hand-off goes only to a new start (secretenv.go)
 		return nil, refusal(secretEnvAgentCode, secretEnvAgentText, nil)
 	}
-	if resume != "" || newID != "" {
+	if resume != "" || newID != "" || execution.Visitor {
 		if err := n.awaitStateLoaded(ctx); err != nil {
 			return nil, err
+		}
+	}
+	if execution.Visitor && resume != "" && !n.isVisitorSession(resume) {
+		return nil, nodekit.ErrVisitorMismatch
+	}
+	visitor := (resume == "" && execution.Visitor) || n.isVisitorSession(resume) || n.isVisitorSession(newID)
+	before := n.sessionsBefore(visitor)
+	if visitor {
+		if execution.SecretTicket != "" {
+			return nil, nodekit.ErrVisitorSecret
+		}
+		execution.PlanThen = ""
+		if kind == "claude" {
+			mode = proto.ModeDefault
 		}
 	}
 	if isGuest, isRoom, _, _, _ := n.guestSessionInfo(resume, cwd); isGuest {
@@ -135,7 +149,11 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	}
 	if resume != "" && validID(resume) && n.codexPath(resume) != "" && !n.isAssistantSession(resume) {
 		if _, live := n.agent(resume); !live { // a Codex thread nothing runs (codex_resume.go)
-			return n.resumeCodexSession(ctx, resume, launcher, prompt, mode)
+			s, err := n.resumeCodexSession(ctx, resume, launcher, prompt, mode)
+			if err = n.noteUnisolatedVisitorStart(before, visitor, s, err, "codex"); err != nil {
+				return nil, err
+			}
+			return s, nil
 		} else if codexModeIsReadOnly(mode) {
 			return nil, readonlyStartUnsupported() // CLI flags cannot constrain a process that is already running.
 		}
@@ -370,20 +388,31 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		if err == nil && strings.TrimSpace(prompt) != "" {
 			n.codexGoalAfterStart(s.SessionID, s.PaneID, execution.Goal) // its first message is in (codex_start_goal.go)
 		}
-		return s, err
+		if err = n.noteUnisolatedVisitorStart(before, visitor, s, err, "codex"); err != nil {
+			return nil, err
+		}
+		return s, nil
 	}
 	if work := workAgentKind(launcher, kind); work != "" { // workagent.go
 		if resume != "" {
 			// Every engine alike: pi comes back through its runtime (pi.go), agy through its companion (agystopped.go).
 			return nil, refusal("work_agent_resume", i18n.T(i18n.From(ctx), "rpc-errors.work_agent_resume"), nil)
 		}
-		return n.startWorkAgentWithConfig(withAgyModelSource(ctx, execution.Source), launch, cwd, launcher, work, execution.Model, effort, mode, prompt, ws, tabName, "", execution.Orchestrator)
+		s, err := n.startWorkAgentWithConfig(withAgyModelSource(ctx, execution.Source), launch, cwd, launcher, work, execution.Model, effort, mode, prompt, ws, tabName, "", execution.Orchestrator)
+		if err = n.noteUnisolatedVisitorStart(before, visitor, s, err, work); err != nil {
+			return nil, err
+		}
+		return s, nil
 	}
 	if kind != "claude" { // start_agent.go
 		if mode != "" || effort != "" {
 			return nil, fmt.Errorf("permission mode and effort are only supported for Claude starts")
 		}
-		return n.startOtherAgent(ctx, launch, cwd, launcher, kind, prompt, resume, ws, tabName, execution)
+		s, err := n.startOtherAgent(ctx, launch, cwd, launcher, kind, prompt, resume, ws, tabName, execution)
+		if err = n.noteUnisolatedVisitorStart(before, visitor, s, err, kind); err != nil {
+			return nil, err
+		}
+		return s, nil
 	}
 	if err := n.codexFunctionLauncher(ctx, launcher, true); err != nil {
 		return nil, err
@@ -424,13 +453,21 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		execution.Source.Role = "task_agent"
 	}
 	execution.Source = sourceSession(execution.Source, id)
-	settings, err = n.sourceClaudeSettings(ctx, launcher, cwd, settings, execution.ConfigDir, execution.Source)
+	if visitor {
+		settings, err = n.visitorSettingsFile(id, cwd, execution.ConfigDir, settings, hooks == "")
+		if err != nil {
+			return nil, err
+		}
+		settings, err = n.sourceClaudeSettingsFor(ctx, launcher, cwd, settings, execution.ConfigDir, execution.Source, true)
+	} else {
+		settings, err = n.sourceClaudeSettings(ctx, launcher, cwd, settings, execution.ConfigDir, execution.Source)
+	}
 	if err != nil {
 		return nil, err
 	}
 	modelArg := n.claudeModelArg(launcher, execution.Model)
 	managed, managedHere := n.managedLauncher(launcher)
-	if resume == "" && (execution.ModelAliases != nil || managedHere && !anthropicEndpoint(managedBaseURL(managed))) {
+	if resume == "" && !visitor && (execution.ModelAliases != nil || managedHere && !anthropicEndpoint(managedBaseURL(managed))) {
 		var aliases proto.ModelAliases
 		if execution.ModelAliases != nil {
 			aliases = *execution.ModelAliases
@@ -441,20 +478,27 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		}
 	}
 	// No tier alias on the command line for a gateway provider (#10365): its model for that tier, else its default.
-	mcpPolicy := n.agentMCPolicyForStart(id, resume, launcher, cwd)
-	mcpPolicy = n.withResolvedConfigFile(ctx, mcpPolicy, launcher, execution.ConfigDir)
+	var mcpPolicy *agentMCPPolicy
+	if visitor {
+		mcpPolicy = &agentMCPPolicy{Mode: agentMCPPersonaOnly}
+	} else {
+		mcpPolicy = n.agentMCPolicyForStart(id, resume, launcher, cwd)
+		mcpPolicy = n.withResolvedConfigFile(ctx, mcpPolicy, launcher, execution.ConfigDir)
+	}
 	spec := claudeLaunch{Source: execution.Source, Launcher: launcher, ConfigDir: execution.ConfigDir, Settings: settings, Hooks: hooks, Display: n.liveRepliesPlugin(hooks), Model: modelArg, Effort: effort, Managed: managedRestart,
-		Plugins: n.claudeLoadsPlugins(ctx), TaskInstructionFile: instructionFile, Cwd: cwd, MCPPolicy: mcpPolicy}
+		Plugins: n.claudeLoadsPlugins(ctx) && !visitor, Visitor: visitor, TaskInstructionFile: instructionFile, Cwd: cwd, MCPPolicy: mcpPolicy}
 	// A managed Space task runs in a sibling isolation directory: authorize its Space data root and exclude the
 	// Space assistant instructions and control tree. Ordinary cwds return unchanged.
-	var spaceSettingsErr error
-	spec.Settings, spec.AdditionalDirs, spaceSettingsErr = n.applySpaceClaudeLaunch(ctx, launcher, cwd, spec.Settings, spec.AdditionalDirs)
-	if spaceSettingsErr != nil {
-		return nil, spaceSettingsErr
-	}
-	if backend := localws.LaunchFrom(ctx); backend != nil && mode != "plan" {
-		for _, repo := range backend.Repositories() {
-			spec.AdditionalDirs = append(spec.AdditionalDirs, repo.CommonDir)
+	if !visitor {
+		var spaceSettingsErr error
+		spec.Settings, spec.AdditionalDirs, spaceSettingsErr = n.applySpaceClaudeLaunch(ctx, launcher, cwd, spec.Settings, spec.AdditionalDirs)
+		if spaceSettingsErr != nil {
+			return nil, spaceSettingsErr
+		}
+		if backend := localws.LaunchFrom(ctx); backend != nil && mode != "plan" {
+			for _, repo := range backend.Repositories() {
+				spec.AdditionalDirs = append(spec.AdditionalDirs, repo.CommonDir)
+			}
 		}
 	}
 	lineSpec := spec
@@ -477,10 +521,14 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		args = "--resume " + id
 	}
 	prev, hasPrev := n.state.get(id)
+	visitor = visitor || (hasPrev && prev.Visitor)
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
 	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := secgate.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
 		return n.claudeGatewayDefaultMode(ctx, launcher, cwd, execution.ConfigDir, managed, managedHere)
 	}, permissionModes)
+	if visitor {
+		effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass = proto.ModeDefault, proto.ModeDefault, "", proto.ModeDefault, false, false
+	}
 	if enforceReadonly && lineSpec.Hooks == "" {
 		if spec.Settings, err = n.claudeReadonlyStartSettings(spec.Settings); err != nil {
 			return nil, err
@@ -491,12 +539,12 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			return nil, err
 		}
 	}
-	lineSpec.Mode, lineSpec.DispatchReadonly = effectiveMode, enforceReadonly
+	lineSpec.Mode, lineSpec.DispatchReadonly, lineSpec.Visitor = effectiveMode, enforceReadonly, visitor
 	line := n.claudeCommandLine(lineSpec, args+modeFlags(effectiveMode, effort)+planThenFlags(effectiveMode, planThen), localShellQuote)
 	if execution.SecretTicket != "" {
 		line = n.withSecretTicket(line, launcher, execution.SecretTicket, localShellQuote)
 	}
-	line = withDispatchReadonlyEnv(line, enforceReadonly)
+	line = withVisitorEnv(withDispatchReadonlyEnv(line, enforceReadonly), visitor)
 	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, line, id)
 	if err != nil {
 		return nil, err
@@ -513,7 +561,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 
 	n.notePaneStart(launcher) // not in the agent sandbox unless a managed launcher (agentsandbox.go)
 	st := sessionState{ModelSource: execution.Source, Pane: pane, Launcher: launcher, ConfigDir: execution.ConfigDir, Cwd: cwd, MCPPolicy: cloneAgentMCPPolicy(mcpPolicy), StartedAt: time.Now().UTC(), Model: execution.Model, ModelEffort: effort, ModelFingerprint: execution.Fingerprint,
-		PlanThen: planThen, DispatchReadonly: enforceReadonly, AppMode: storedMode, AppModeExplicit: explicitMode, TaskInstructions: execution.TaskInstructions, TaskInstructionFile: instructionFile, TaskInstructionChannel: instructionChannel}
+		PlanThen: planThen, DispatchReadonly: enforceReadonly, Visitor: visitor, AppMode: storedMode, AppModeExplicit: explicitMode, TaskInstructions: execution.TaskInstructions, TaskInstructionFile: instructionFile, TaskInstructionChannel: instructionChannel}
 	st.ExternalResume = resume != "" && !n.state.ownsLaunch(id)
 	if hasPrev && resume != "" {
 		if !prev.StartedAt.IsZero() { // a branch (fork.go) has none: it starts now
@@ -588,8 +636,8 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	n.state.confirmPaneRun(id, pane, n.bootAt)
 	n.starts.recovered(id)
 	_ = launch.NameAgent(ctx, created.Pane, "j-"+id[:6])
-	spec.Mode, spec.PlanThen, spec.DispatchReadonly = resumeMode, planThen, enforceReadonly // it resumes in the mode it started in (claudeResumeArgv, #18250)
-	n.holdResume(ctx, launch, pane, id, spec)                                               // herdr's restore resumes it through the launcher (herdrresume.go)
+	spec.Mode, spec.PlanThen, spec.DispatchReadonly, spec.Visitor = resumeMode, planThen, enforceReadonly, visitor // it resumes in the mode it started in (claudeResumeArgv, #18250)
+	n.holdResume(ctx, launch, pane, id, spec)                                                                      // herdr's restore resumes it through the launcher (herdrresume.go)
 	// The goal goes after the first prompt is in (startgoal.go): only a new Claude's here; a Codex's in startCodex's
 	// caller above.
 	goal := ""

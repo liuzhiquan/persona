@@ -6,15 +6,15 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/moduleswitch"
-	"github.com/nwverse/persona/server/internal/recordingwire"
-
+	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordinghost"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // The meeting recording module (internal/modules/recording, docs/architecture/core-and-modules.md "Recording"): the
@@ -23,8 +23,6 @@ import (
 // the build (persona_without_recording, persona_core_only) or switched off (the modules row), and then the core
 // serves no recording route, announces no meeting capability, offers no meeting tool and runs none of its jobs. The
 // methods below keep the names the core called before, with what the core does without the module.
-
-// recordingLayer is the module as the core reaches it.
 type recordingLayer = recordinghost.Layer
 
 // loadRecording makes the module's layer when the build has the module and the modules row does not switch it off
@@ -109,7 +107,22 @@ func (s *Service) RecordingCapture() recordinghost.Capture {
 	if s == nil {
 		return nil
 	}
-	return meetingbook.ProjectCaptureWithBridge(recordinghost.CaptureOf(s.rec), s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, s.trans)
+	return meetingbook.ProjectCaptureWithBridge(recordinghost.CaptureOf(s.rec), s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, s.trans, s.writerLease.EnterAudioStream)
+}
+
+// RecordingBridge is the independent host-Ports provider for the Manager's UDS bridges; RecordingCapture keeps its
+// old nil meaning for callers that ask for the writer.
+func (s *Service) RecordingBridge() any {
+	if s == nil {
+		return nil
+	}
+	ports := meetingbook.NewRecordingBridgeProvider(s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, s.trans, s.writerLease.EnterAudioStream)
+	mark := func(machine, session string) (func(), error) { return s.meetingSession().JustMeMarkE(machine, session) }
+	return ports.WithC5c2Assistant(meetingbook.NewC5c2Assistant(recordingHost{s: s, Port: meetingbook.NewPort(s.meetingSession, s.defaultRoomTools)}, meetingbook.C5c2Deps{
+		Models: s.models, JustMeMarkE: mark,
+		EnsureTodo:  lifecycle.RecordingSourceTodoEnsurer(func() lifecycle.SettingsReader { return s.store() }),
+		PublishTodo: s.publishSourceTodo,
+	}))
 }
 
 func (s *Service) finalPasses(ctx context.Context) {

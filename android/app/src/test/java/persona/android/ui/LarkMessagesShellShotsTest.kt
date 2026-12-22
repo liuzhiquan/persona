@@ -56,6 +56,7 @@ import persona.core.contracts.api.AssistantConversations
 import persona.core.contracts.api.AssistantSnapshot
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.AppStyleStore
+import persona.core.designsystem.LocalHubFeatures
 import persona.core.designsystem.NavItem
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.SidebarLayout
@@ -107,7 +108,10 @@ class LarkMessagesShellShotsTest {
                         if (visible) add(NavItem("messages", "Messages", PersonaIcons.messagesApp))
                         add(NavItem("machines", "Computers", PhIcons.Desktop))
                     }
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(LocalDensity.current.density, scale),
+                        LocalHubFeatures provides setOf("modules", "module.health"),
+                    ) {
                         PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
                             Box(Modifier.testTag("shot").width(400.dp).height(1200.dp).background(PersonaTheme.palette.background)) {
                                 val merged = if (layout == SidebarLayout.Merged) MergedSidebarContent(

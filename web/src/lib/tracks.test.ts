@@ -15,6 +15,7 @@ vi.mock("./api", async (orig) => ({
 }));
 
 import { api, ApiError } from "./api";
+import { optInModules } from "../test/opt-in-modules";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
 import { readScopedExtensionTrust, setScopedExtensionTrust } from "./scoped-extension-trust";
 import { MODULES } from "../modules";
@@ -63,6 +64,7 @@ const track = (slug: string, over: Partial<Track> = {}): Track => ({
 beforeEach(() => {
   calls.length = 0;
   removal.status = 0;
+  optInModules("health");
 });
 
 describe("the sidebar's spaces", () => {

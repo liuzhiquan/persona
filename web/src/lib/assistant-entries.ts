@@ -6,7 +6,7 @@ import { cardBucket, taskCardSlots, type TaskCardMetadata } from "./task-cards";
 import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInteraction } from "./supervision";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hubNeedsYou, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
-import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForBriefing, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeKey } from "./folded-rows";
 import { sameManager } from "./manager-choice";
@@ -147,8 +147,11 @@ export function unmetPrerequisiteIds(todo: Todo, byId: ReadonlyMap<string, Todo>
 /** An untouched personal to-do can be folded once live work, projected waits and legacy dispatch signals are ruled out. */
 export function isNotStartedTask(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>): boolean {
   const todo = byId.get(item.todo.id) ?? item.todo;
-  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || (!todo.view && isAgentTask(todo))) return false;
+  // a Core summary row has no view: it is untouched when its manager says so (idle, not started; Someday says nothing)
+  const core = !todo.view && todo.phase !== undefined;
+  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || (!todo.view && !core && isAgentTask(todo))) return false;
   if (todo.kind === "concern" || todo.item_type === "concern" || (todo.view && todo.view.reason !== "rest")) return false;
+  if (core && todo.idle?.reason !== "not_started") return false;
   if (todo.wait || todo.primary_wait || todo.result_report || todo.check || todo.supervision?.parked || reviewState(todo)) return false;
   if (todo.repo_gate || todo.pr_status || todo.other_prs?.length) return false;
   return !todo.agents?.some((agent) => !agent.released_at && !agent.dismissed_at) &&
@@ -303,6 +306,19 @@ export function visibleWaitingParent(step: Todo, slotIds: ReadonlySet<string | u
   if (parent?.view?.steps && hubNeedsYou(parent, open)) return id;
 }
 
+/** The to-dos a conversation's own records name: its plans' tasks, the hub's task cards for it and its feed's task
+ *  items. A Core summary row, which carries no origin, counts as handed out here when one of them names it. */
+function handedOutHere(conversation: string, cards: readonly TaskCardMetadata[], feed: readonly FeedItem[], plans: Record<string, TaskPlan>): Set<string> {
+  const ids = new Set<string>();
+  for (const card of cards) if (card.todo_id) ids.add(card.todo_id);
+  for (const item of feed) if (item.ref && (item.kind === "task" || item.kind === "receipt" || item.kind === "review" || item.kind === "report")) ids.add(item.ref);
+  for (const plan of Object.values(plans)) {
+    if (plan.conversation !== conversation) continue;
+    for (const task of plan.tasks) if (task.todo_id) ids.add(task.todo_id);
+  }
+  return ids;
+}
+
 export function assistantEntries(input: AssistantEntriesInput): AssistantEntries {
   const { conversation, main, backgroundSupervisor, feed } = input;
   const owns = (owner: string | undefined) => !input.manager || sameManager(owner, input.manager);
@@ -331,6 +347,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const finished: FinishedItem[] = [];
   const folded = new Set<string>();
   const slots = taskCardSlots(conversation, input.cards ?? [], feed, plans, todos, isMain);
+  const handedOut = handedOutHere(conversation, input.cards ?? [], feed, plans);
   const openOf = openByView(todos);
   // The hub counts the parent once. Include its waiting steps even if a different conversation dispatched them.
   const carried = new Map<string, RankedTask[]>();
@@ -361,6 +378,14 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       const rolled = activeSubtaskStatus(todo.id, todos, lookup);
       if (rolled) status = rolled;
     }
+    // A decision held for the briefing stays in To-dos and the briefing; a live Agent card or running
+    // Agent still keeps its conversation entry (the held decision's own pending row is dropped below).
+    const briefingHeld = heldForBriefing(todo) && asks.length === 0 && heldDelivery(todo)?.unblock !== "user";
+    if (briefingHeld && !runsLive(todo, status, lookup)) {
+      for (const agent of active) folded.add(sessionKey(agent.machine_id, agent.session_id));
+      if (linked) folded.add(sessionKey(linked.machine_id, linked.session_id));
+      continue;
+    }
     const key = `task:${todo.id}`;
     const isSuperseded = superseded.has(todo.id) || isSupersededFailedStart(todo);
     const ownBucket = cardBucket(card, todo, plans, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded);
@@ -377,10 +402,10 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // #15638: an interrupted run (e.g. a transient 503) under a direction supervisor stays with that supervisor
     // until it escalates; an unsupervised personal terminal still waits on its owner.
     const supervisedInterrupted = status === "interrupted" && supervised;
-    const waits = status === "failed"
+    const waits = briefingHeld ? false : status === "failed"
       ? bucket === "open" && !supervised
       : !todo.done_at && WAITS_ON_YOU.has(status) && !supervisedInterrupted && !held;
-    const decision = taskAwaitsDecision(todo);
+    const decision = taskAwaitsDecision(todo) && !briefingHeld;
     const deliveryApproval = heldDelivery(todo)?.unblock === "user";
     const userCheck = !todo.done_at && reviewState(todo) === "user_check";
     // The global badge skips quiet tasks. Explicit reviews can still ask the owner in the conversation tray. A quiet
@@ -388,7 +413,9 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // is honored — this also covers an older hub during rolling upgrade. With #15680's projection the hub instead sends
     // a non-needs_you view for user_check, so `hub` is false below and it falls through to the calm To verify layer.
     const supervisesHere = todo.supervision?.supervisor === conversation;
-    const ownsHere = isMain || supervisesHere || todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation;
+    // A quiet task handed to another supervisor belongs to that supervisor, not to its origin or direction (#34324).
+    const supervisedElsewhere = Boolean(todo.supervision?.supervisor && !supervisesHere);
+    const ownsHere = isMain || supervisesHere || (!supervisedElsewhere && (todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation));
     const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
     const quietDeliveryDecision = Boolean(todo.view?.section === "needs_you" && deliveryApproval);
     const quietOwnerDecision = quietDeliveryDecision || (!ownerActionDeferred && (
@@ -398,7 +425,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     ));
     const quietOwnerAskHere = Boolean(todo.quiet && ownsHere && quietOwnerDecision);
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
-    const hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
+    const hub = !briefingHeld && hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
     const item: NeedsYouTask = { kind: "task", key, todo, status, asks, countsOpen };
     // Only the review decision is hidden; a live Agent question still has its home.
     // A user_check round follows the same Later/Dismiss rules as a decision. Its parent may still carry live
@@ -437,7 +464,9 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       const tr = triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded);
       const ended = finishedAt(todo, tr);
       const seenAt = Date.parse(todo.seen_at ?? "");
-      if ((tr.section === "just_done" || tr.section === "done") && status !== "failed" && todo.origin && ended > 0 && now - ended < JUST_DONE_MS &&
+      // a Core summary row carries no origin: one this conversation's own plan, card or feed names was handed out here
+      const handed = todo.origin || (todo.phase !== undefined && handedOut.has(todo.id));
+      if ((tr.section === "just_done" || tr.section === "done") && status !== "failed" && !isSuperseded && handed && ended > 0 && now - ended < JUST_DONE_MS &&
         !isFinishedCleared(input.clearedFinished, todo.id, ended)) {
         // Closed and accepted work is already Done on the To-dos page (#5732); Finished has its own unseen marker.
         finished.push({ kind: "task", key, card, todo, status, fresh: Number.isNaN(seenAt) || seenAt < ended, at: ended });

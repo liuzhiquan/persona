@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexlivetools"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 )
 
 // Reading transcripts line by line, forward (what a file gained since the last read) and backward (its latest lines

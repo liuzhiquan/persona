@@ -27,11 +27,11 @@ func preparedRestartHarness(t *testing.T, st Store, f *fakeHub, d *fleetDevs, or
 	})
 	ctx := context.Background()
 	if order == "scheduler_first" {
-		s.recoverApprovalJournals(ctx)
+		s.approvals.Recover(journalPort(s), ctx)
 		s.restoreInteractions(ctx)
 	} else {
 		s.restoreInteractions(ctx)
-		s.recoverApprovalJournals(ctx)
+		s.approvals.Recover(journalPort(s), ctx)
 	}
 	return s
 }
@@ -197,7 +197,7 @@ func TestPreparedApprovalsRestartPostgres(t *testing.T) {
 
 				switch scenario {
 				case "applying":
-					if err := ft.s.approvalJournalApplying(ctx, liveCard.ix); err != nil {
+					if err := ft.s.approvals.Applying(journalPort(ft.s), ctx, liveCard.ix); err != nil {
 						t.Fatal(err)
 					}
 				case "executing":
@@ -390,7 +390,7 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
 		restarted.SetExtensions(ext2)
 		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted.approvals.Recover(journalPort(restarted), context.Background())
 
 		pending := restarted.pendingInteractions()
 		if len(pending) != 1 || pending[0].ID != ix.ID {
@@ -475,7 +475,7 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
 		restarted.SetExtensions(ext2)
 		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted.approvals.Recover(journalPort(restarted), context.Background())
 
 		if pending := restarted.pendingInteractions(); len(pending) != 0 {
 			t.Fatalf("interrupted executing card restored as pending: %+v", pending)
@@ -547,7 +547,7 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
 		restarted.SetExtensions(ext2)
 		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted.approvals.Recover(journalPort(restarted), context.Background())
 
 		pending := restarted.pendingInteractions()
 		if len(pending) != 1 || pending[0].ID != ix.ID {

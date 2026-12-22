@@ -32,13 +32,12 @@ func newKnowledge(s *Service, o *knowledge.Options) *knowledge.Component {
 	if o != nil {
 		opts = *o
 	}
+	opts.ResidentSpace = recordingHost{s: s}
 	return knowledge.New(knowledgeHost{s, s}, opts)
 }
-
 func (h knowledgeHost) HandleFallback(pattern string, fn http.HandlerFunc) {
 	h.s.handleFallback(pattern, fn)
 }
-
 func (h knowledgeHost) Connected() bool {
 	c, ok := h.s.hub.(interface{ Connected() bool })
 	return !ok || c.Connected()
@@ -49,14 +48,13 @@ func (h knowledgeHost) EventPublisher() knowledge.EventPublisher {
 	p, _ := h.s.hub.(knowledge.EventPublisher)
 	return p
 }
+func (h knowledgeHost) BroadcastEvent(ctx context.Context, ev any) { h.s.broadcastEvent(ctx, ev) }
 
 // KBEvent publishes one of the knowledge base's typed events to the hub (knowledge.EventPublisher). Production's
 // BusHub publishes only these two typed KB events; they never enter the public ws.broadcast path.
 func (b *BusHub) KBEvent(event string, params any) error { return b.notifyHub(event, params) }
-
 func (h knowledgeHost) Owner(ctx context.Context) string { return h.s.owner(ctx) }
 func (h knowledgeHost) OwnerLanguage() i18n.Lang         { return h.s.kbOwnerLanguage() }
-
 func (h knowledgeHost) SavedZone(ctx context.Context) (*time.Location, bool) {
 	v, ok := h.s.savedSettings(ctx)
 	if !ok {
@@ -64,28 +62,22 @@ func (h knowledgeHost) SavedZone(ctx context.Context) (*time.Location, bool) {
 	}
 	return zoneOf(v.Timezone), true
 }
-
 func (h knowledgeHost) SavedOwnerAliases(ctx context.Context) ([]string, bool) {
 	v, ok := h.s.savedSettings(ctx)
 	return v.OwnerAliases, ok
 }
-
 func (h knowledgeHost) TopicsNow() bool                   { return h.s.kbTopicsNow() }
 func (h knowledgeHost) ModuleSwitch() moduleswitch.Set    { return h.s.moduleSwitch }
 func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.s.models().PurposeModel(id) }
-
 func (h knowledgeHost) ExtensionGrant(ctx context.Context, ext string) knowledge.DocGrant {
 	return h.s.extensionGrantOf(ctx, ext)
 }
-
 func (h knowledgeHost) OpenTodoProjects(ctx context.Context) ([]string, error) {
 	return h.s.openTodoProjects(ctx)
 }
-
 func (h knowledgeHost) InboxOfKBChat(ctx context.Context, c *kb.Chat) []knowledge.ChatInboxItem {
 	return h.s.inboxOfKBChat(ctx, c)
 }
-
 func (h knowledgeHost) AttendResume(e *kb.Engine) {
 	if h.s.rec != nil && e != nil && !e.Store.ReadOnly() {
 		h.s.rec.AttendResume(e.RecordingProvider())
@@ -97,7 +89,6 @@ func (h knowledgeHost) AttendResume(e *kb.Engine) {
 func (h knowledgeHost) DaySent(ctx context.Context, e *kb.Engine, p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
 	return kbsent.Day(ctx, h.s.store(), dayStart, e, p)
 }
-
 func (h knowledgeHost) EveningClock() (int, int) {
 	ctx, cancel := context.WithTimeout(h.s.runCtx(), 5*time.Second)
 	defer cancel()
@@ -109,13 +100,11 @@ func (h knowledgeHost) HubSweep(e *kb.Engine) {
 		h.s.rec.HubSweep(kb.RecordingCore(e))
 	}
 }
-
 func (h knowledgeHost) MeetingRoomsSweep(ctx context.Context, e *kb.Engine) {
 	if h.s.rec != nil && e != nil && !e.Store.ReadOnly() {
 		h.s.rec.RoomsSweep(ctx, e.RecordingProvider())
 	}
 }
-
 func (h knowledgeHost) MinutesDaysNow() int        { return h.s.minutesDaysNow() }
 func (h knowledgeHost) RecordingAudioDaysNow() int { return h.s.recordingAudioDaysNow() }
 func (h knowledgeHost) RecordingHook(e *kb.Engine) {

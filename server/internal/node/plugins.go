@@ -29,8 +29,6 @@ import (
 const (
 	pluginStateMissing = "missing"       // no package of that version here
 	pluginLeaseExpired = "lease_expired" // the hub did not renew it in time
-	// pluginLeaseDefault is a lease when the hub names none: what it renews every 10 minutes (plan "Decisions").
-	pluginLeaseDefault = 30 * time.Minute
 	pluginUploadTTL    = 10 * time.Minute
 	// pluginNotRunning is the code of a call to a program that is not running here.
 	pluginNotRunning = "not_running"
@@ -108,6 +106,7 @@ type pluginRun struct {
 	proc         *host.Proc
 	leaseUntil   time.Time
 	expired      bool
+	stopOnce     sync.Once
 	runtimeRelay *runtimerelay.Relay // nil unless spec.AgentRuntimes
 }
 

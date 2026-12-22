@@ -1,0 +1,225 @@
+package updateprogram_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hub"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
+	"github.com/nwverse/persona/server/internal/hubedge"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/update"
+)
+
+// decodeHubJSON is the root Hub's startup decode: the upgrade check refuses a hub.json the Hub cannot read.
+func decodeHubJSON(raw []byte) error {
+	return json.Unmarshal(raw, new(hub.Config))
+}
+
+func upgradeCheck(ctx context.Context, out io.Writer, allowClientIncompat bool) (bool, error) {
+	return updateprogram.CheckUpgrade(ctx, out, allowClientIncompat, decodeHubJSON)
+}
+
+func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	t.Setenv("PERSONA_DATABASE_URL", "")
+	hubURL, _ := upgradetest.Database(t, base, db.HubSet)
+	managerURL, _ := upgradetest.Database(t, base, db.ManagerSet)
+	home := t.TempDir()
+	if err := managerconf.WriteOwnDatabase(home, managerconf.OwnDatabase{Name: db.DatabaseName(managerURL), Moved: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := json.Marshal(map[string]string{"token": "fixture", "database_url": hubURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "hub.json")
+	if err := os.WriteFile(path, config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var requiredTrack db.MigrationTrack
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	check := func(declaration string, hub, manager int64, want updateprogram.Verdict) error {
+		t.Helper()
+		rules := func() (json.RawMessage, error) { return json.RawMessage(declaration), nil }
+		compatibility := func(track db.MigrationTrack) db.CompatibilityPolicy {
+			generation := hub
+			if track == db.ManagerMigrationTrack() {
+				generation = manager
+			}
+			window := db.GenerationRange{Min: generation, Max: generation}
+			policy := db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+			if track == requiredTrack {
+				policy.RequiredMigrations = []string{"9999_required_startup_milestone.sql"}
+			}
+			return policy
+		}
+		got, err := updateprogram.InspectUpgrade(ctx, home, rules, compatibility, decodeHubJSON)
+		if got != want || (err == nil) != (want == updateprogram.DirectStart) {
+			t.Fatalf("%s with Hub=%d Manager=%d: %s, %v, want %s", declaration, hub, manager, got.Code, err, want.Code)
+		}
+		return err
+	}
+	const managerCutover = `{"format":1,"manager_from_generation":1}`
+	check(`{}`, 1, 1, updateprogram.DirectStart)
+	check(`{"format":1}`, 1, 2, updateprogram.IncompatibleStart) // an unselected generation-one Manager must pass
+	check(managerCutover, 1, 2, updateprogram.ControlledUpdate)
+	check(managerCutover, 1, 1, updateprogram.IncompatibleStart) // supports the live Manager generation but misses the target
+	check(managerCutover, 2, 2, updateprogram.IncompatibleStart) // selected Manager fits, unselected Hub does not
+	check(`{"format":1,"hub_from_generation":1,"manager_from_generation":1}`, 2, 2, updateprogram.ControlledUpdate)
+	requiredTrack = db.ManagerMigrationTrack()
+	check(managerCutover, 1, 2, updateprogram.IncompatibleStart)
+	requiredTrack = db.HubMigrationTrack()
+	check(managerCutover, 1, 2, updateprogram.IncompatibleStart)
+	requiredTrack = db.MigrationTrack{}
+
+	manager, err := db.Attach(t.Context(), managerURL, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	ledger, err := db.ReadMigrationLedger(t.Context(), manager)
+	if err != nil || ledger.Generation(db.ManagerMigrationTrack()) != 1 {
+		t.Fatalf("read-only check changed the Manager ledger: %v", err)
+	}
+	if err := manager.Transaction(t.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `INSERT INTO schema_migrations (version, name, part) VALUES (-2, 'upgrade:fixture', 'upgrade:manager')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(managerCutover, 1, 2, updateprogram.DirectStart)
+	check(managerCutover, 1, 1, updateprogram.IncompatibleStart)
+	if got, err := os.Stat(path); err != nil || got.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("inspection changed the config permissions: %v, %v", got, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, config) {
+		t.Fatalf("inspection changed the config: %v", err)
+	}
+	if err := managerconf.WriteOwnDatabase(home, managerconf.OwnDatabase{URL: "postgres://localhost:1/fixture?sslmode=disable", Container: "fixture", Moved: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing answers on port 1, and the connection is retried until the check's context ends: UpgradeCheck bounds it
+	// by upgradeCheckLimit, t.Context() not at all, which left the connection's own 30 s. Two seconds still reach the
+	// Manager's database, as the reason says.
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var reason *i18n.Message
+	if err := check(managerCutover, 1, 2, updateprogram.UnknownStart); !errors.As(err, &reason) || reason.Key != "upgrade-recovery.check_manager_database" {
+		t.Fatalf("an unreachable Manager database: %v, want the reason upgrade-recovery.check_manager_database", err)
+	}
+}
+
+func TestUpgradeCheckAndDirectSwitchShareUnfinishedAdoptionFence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PERSONA_HOME", home)
+	t.Setenv("PERSONA_DATABASE_URL", "")
+	dir := filepath.Join(home, "update")
+	adoption := update.DevelopmentAdoptionPath(dir)
+	var out bytes.Buffer
+	ok, err := upgradeCheck(t.Context(), &out, false)
+	if err != nil || !ok || strings.TrimSpace(out.String()) != updateprogram.DirectStart.Code {
+		t.Fatalf("empty installation check = %q, %t, %v", &out, ok, err)
+	}
+	receipt := update.Pending{ToBuild: 2, InstallComplete: true, Development: &update.DevelopmentCandidate{}}
+	if err := update.Save(adoption, receipt); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(adoption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	ok, err = upgradeCheck(t.Context(), &out, false)
+	if err != nil || ok || !strings.HasPrefix(out.String(), updateprogram.BlockedRecovery.Code) || !strings.Contains(out.String(), adoption) {
+		t.Fatalf("deploy candidate check = %q, %t, %v", &out, ok, err)
+	}
+	binary := filepath.Join(home, "candidate")
+	for _, err := range []error{
+		updateprogram.AdmitDirectSwitch(t.Context(), binary, false),
+		updateprogram.AdmitEdgeSwitch(t.Context(), dir, hubedge.Msg{Kind: hubedge.KindDeploy, Binary: binary}),
+	} {
+		if err == nil || !strings.HasPrefix(err.Error(), updateprogram.BlockedRecovery.Code) || !strings.Contains(err.Error(), adoption) {
+			t.Fatalf("switch attempted to run a candidate while adoption was unfinished: %v", err)
+		}
+	}
+	after, err := os.ReadFile(adoption)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("admission changed the adoption receipt: %v", err)
+	}
+}
+
+func TestUpgradeCheckLeavesFreshDatabaseEmpty(t *testing.T) {
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	url, drop, err := dbtest.Own(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(drop)
+	if url == base {
+		t.Skip("requires a fresh database")
+	}
+	// The candidate can create a fresh generation-two layout even though an existing generation-one
+	// installation would require a controlled cutover. The check itself must leave the empty database alone.
+	t.Setenv("PERSONA_DATABASE_URL", url)
+	declaration := func() (json.RawMessage, error) { return json.RawMessage(`{"format":1,"hub_from_generation":1}`), nil }
+	compatibility := func(track db.MigrationTrack) db.CompatibilityPolicy {
+		window := db.GenerationRange{Min: 2, Max: 2}
+		return db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+	}
+	verdict, err := updateprogram.InspectUpgrade(t.Context(), t.TempDir(), declaration, compatibility, decodeHubJSON)
+	if err != nil || verdict != updateprogram.DirectStart {
+		t.Fatalf("first use of an empty database: %s, %v", verdict.Code, err)
+	}
+	hub, err := db.Attach(t.Context(), url, db.HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if ledger, err := db.ReadMigrationLedger(t.Context(), hub); err != nil || !ledger.Fresh() {
+		t.Fatalf("upgrade check initialized the database: %v", err)
+	}
+}
+
+func TestUpgradeCheckBlocksContractMigrationDDL(t *testing.T) {
+	declaration := func() (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
+	contractCheck := func(db.Sets) ([]db.MigrationContractViolation, error) {
+		return []db.MigrationContractViolation{{
+			Part:      "manager",
+			Migration: "20261204120000_drop_col.sql",
+			Rule:      "drop_column",
+			Detail:    "ALTER TABLE todos DROP COLUMN old breaks N-1 queries",
+		}}, nil
+	}
+	verdict, err := updateprogram.InspectUpgradeWithContract(t.Context(), t.TempDir(), declaration, db.CurrentCompatibility, contractCheck, decodeHubJSON)
+	var msg *i18n.Message
+	if verdict != updateprogram.IncompatibleStart || !errors.As(err, &msg) || msg.Key != "upgrade-recovery.check_contract_ddl" {
+		t.Fatalf("contract DDL verdict = %s (%v), want incompatible with upgrade-recovery.check_contract_ddl", verdict.Code, err)
+	}
+}

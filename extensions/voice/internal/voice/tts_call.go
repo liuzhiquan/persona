@@ -5,13 +5,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Call-side streaming TTS integration (#17843, docs/assistant/voice.md "Streaming TTS").
 //
-// When Config.HasTTS() is true, every speaking call (bound calls, meeting calls and protocol 1 calls;
-// not dictation, not POST /speak read-aloud, not meeting transcription) requests text-only output from
-// the realtime upstream (with refusal fallback dropping upstream audio), feeds the model's text to a
+// When the call's provider resolves a TTS endpoint (Config.TTSFor), every speaking call (bound calls, meeting calls
+// and protocol 1 calls; not dictation, not POST /speak read-aloud, not meeting transcription) requests text-only
+// output from the realtime upstream (with refusal fallback dropping upstream audio), feeds the model's text to a
 // per-call ttsBridge, and sends the bridge's 20 ms PCM16 frames to the app at a fixed output rate
 // (24000 Hz, or 16000 Hz when tts_sample_rate is 16000).
 
@@ -29,6 +30,19 @@ type ttsCallTurn struct {
 	// to the avatar, and its reply frames follow the avatar's playback: avatar_stage.go). A reply the avatar does not
 	// answer in time, or one under way when the avatar goes away, is spoken as before from then on (avatar false).
 	routed, avatar bool
+	// lead is the start of the text it was given, on a call that negotiated the avatar, and tag the expression tag that
+	// text opened with ("" none), cut from it: what its expression is chosen from (avatar_expression.go).
+	lead, tag string
+	// sent is its audio that went to the app, playEnd when that has played, and pieces its text spoken whole with where
+	// each ends in its audio (onTTSPiece): what the user heard of it when it is cut (tellHeardLocked, #33179).
+	sent    time.Duration
+	playEnd time.Time
+	pieces  []ttsPieceEnd
+}
+
+type ttsPieceEnd struct {
+	text string
+	end  time.Duration
 }
 
 // ttsCallOutputRate returns the fixed call output rate announced in ready.output_rate when TTS is
@@ -79,8 +93,10 @@ func (c *conversation) newCallTTSBridge(tts TTSEndpoint, outRate int) *ttsBridge
 		speechURL:   tts.SpeechURL(),
 		apiKey:      tts.Key(),
 		model:       tts.Model(),
+		format:      tts.Format(),
 		voice:       tts.DefaultVoice(),
 		defaultRate: tts.SampleRate(),
+		noLanguage:  !tts.SendLanguage(),
 		logf:        c.logf,
 	})
 	return newTTSBridge(ttsBridgeConfig{
@@ -91,6 +107,7 @@ func (c *conversation) newCallTTSBridge(tts TTSEndpoint, outRate int) *ttsBridge
 		onFrame:     c.onTTSFrame,
 		onDone:      c.onTTSDone,
 		onError:     c.onTTSError,
+		onPiece:     c.onTTSPiece,
 		logf:        c.logf,
 	})
 }
@@ -205,6 +222,7 @@ func (c *conversation) onTTSFrame(gen uint64, pcm []byte) {
 			c.replyVoiced = true
 		}
 		c.speakOutFor(now, len(pcm), !now.Before(c.pace.playEnd), t.holding)
+		t.sent, t.playEnd = t.sent+pcmDuration(len(pcm), c.outRate), c.pace.playEnd
 		select {
 		case c.out <- outFrame{audio: pcm}:
 			c.mu.Unlock()
@@ -222,6 +240,15 @@ func (c *conversation) onTTSFrame(gen uint64, pcm []byte) {
 	}
 }
 
+// onTTSPiece runs on the bridge goroutine when a piece of turn gen was spoken whole, its audio ending end into the turn.
+func (c *conversation) onTTSPiece(gen uint64, text string, end time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.ttsTurnLocked(gen); t != nil {
+		t.pieces = append(t.pieces, ttsPieceEnd{strings.TrimSpace(text), end})
+	}
+}
+
 // onTTSDone runs on the bridge goroutine when a turn finishes speaking or is cancelled.
 // Silent-reply detection (c.silent) and protocol-2 reply{end} happen here for TTS turns rather than at
 // the upstream's much earlier evTurnEnd.
@@ -235,6 +262,7 @@ func (c *conversation) onTTSDone(gen uint64, cancelled bool, _ error) {
 	if c.closed || cancelled || gen <= c.ttsCancelGen || t == nil {
 		return
 	}
+	c.ttsDone = t
 	if !t.voiced && t.replyID != "" {
 		c.markSilentLocked(t.replyID)
 	}
@@ -248,11 +276,11 @@ func (c *conversation) onTTSDone(gen uint64, cancelled bool, _ error) {
 }
 
 // ttsRoute decides, once, whether turn t is spoken by the avatar (mu held): it is when the avatar is live as the turn
-// starts.
+// starts and the app has not said it does not show it (avatarRoutes).
 func (c *conversation) ttsRoute(t *ttsCallTurn) bool {
 	if !t.routed {
 		t.routed = true
-		t.avatar = c.avatarLive()
+		t.avatar = c.avatarRoutes()
 	}
 	return t.avatar
 }
@@ -322,10 +350,16 @@ func (c *conversation) feedTTSLocked(e event) {
 		if startedAt.IsZero() {
 			startedAt = time.Now()
 		}
-		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt, cancelCh: make(chan struct{})})
+		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt, cancelCh: make(chan struct{}),
+			tag: e.tag})
 	}
 	if delta != "" {
 		c.tts.Feed(c.ttsCurGen, delta)
+		if c.av != nil {
+			if t := c.ttsTurnLocked(c.ttsCurGen); t != nil && utf8.RuneCountInString(t.lead) < avatarLeadMost {
+				t.lead += delta
+			}
+		}
 		if e.replace {
 			c.ttsFedText = e.text
 		} else {
@@ -406,7 +440,44 @@ func (c *conversation) ttsCutLocked(now time.Time, sendClear bool) {
 		}
 	}
 	c.ttsCutAt = now
+	c.tellHeardLocked(now)
 	c.cancelTTSLocked(sendClear)
+}
+
+// tellHeardLocked tells the upstream what the user heard of each reply being cut (mu held, #33179): the pieces whose
+// audio had played out by now, so a pipeline's history never holds the rest as said. A service that cannot be told (the
+// realtime dialect's truncate cuts audio, not the text TTS speaks) and a reply the avatar plays on its own clock keep the
+// reply as generated, and the log says so.
+func (c *conversation) tellHeardLocked(now time.Time) {
+	hw, ok := c.w.(heardWire)
+	turns := c.ttsTurns
+	if d := c.ttsDone; d != nil && now.Before(d.playEnd) {
+		turns = append([]*ttsCallTurn{d}, turns...)
+	}
+	c.ttsDone = nil
+	for _, t := range turns {
+		switch {
+		case t.replyID == "":
+		case !ok || t.avatar:
+			c.logf("reply %s cut: what of it was heard cannot be told to the service, so its history keeps it whole", t.replyID)
+		default:
+			played, heard := t.sent-max(0, t.playEnd.Sub(now)), ""
+			for _, p := range t.pieces {
+				if p.end > played {
+					break
+				}
+				if r, _ := utf8.DecodeLastRuneInString(heard); heard != "" && r < utf8.RuneSelf {
+					heard += " "
+				}
+				heard += p.text
+			}
+			c.logf("reply %s cut after %v of its speech: the service keeps %d characters of it", t.replyID,
+				played.Round(time.Millisecond), runeLen(heard))
+			if c.ready && c.up != nil { // in process and quick, so ahead of the user's next line
+				_ = c.writeUp(c.up, hw.heard(t.replyID, heard))
+			}
+		}
+	}
 }
 
 func (c *conversation) ttsTurnLocked(gen uint64) *ttsCallTurn {

@@ -21,6 +21,7 @@
   "done": "完成",
   "copy_all": "全部复制",
   "use_as_context": "作为上下文",
+  "add_to_outline": "加入大纲",
   "context_title": "{title} · 消息",
   "fork_chat": "开启新对话",
   "cut_short": "此回复未完成，内容仅供参考。",

@@ -388,7 +388,7 @@ func TestHeldForBriefingDecisionIgnoresSupervisorConversation(t *testing.T) {
 	}
 	a.ForBriefing, a.NoCard = true, true
 	s.accept.mu.Unlock()
-	if !s.waitsForBriefing(todo.ID) {
+	if heldNow, _ := s.waitsForBriefing(todo.ID); !heldNow {
 		t.Fatal("the fixture ask is not held for a briefing")
 	}
 	before := askOf(s, todo.ID)

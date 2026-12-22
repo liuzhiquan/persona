@@ -20,8 +20,10 @@
 #     (host_test.go) drops them too.
 #   - logicalhistory_wire.go: the two adapters that answered them go (the codemod rewrote their calls to the moved
 #     reads, which the component does not export).
-# What stays in the root, and why: logical_navigation_test.go drives both reads through the Service's logicalCall over
-# the root's fixtures (historyFixture, logicalPair, fakeHub), so it needs root production code. isMissingTranscriptErr
+# What stayed in the root at this move, and why: logical_navigation_test.go drove both reads through the Service's
+# logicalCall over the root's fixtures (historyFixture, logicalPair, fakeHub). A later test-ownership wave moved that
+# suite beside the component as navigation_root_test.go with a narrow Host and real logical-conversation rows.
+# isMissingTranscriptErr
 # and isUnwrittenSegmentReadable stay in logical_devices.go, where the rest of the root uses them; the component already
 # asks for them through Host.MissingTranscript and Host.UnwrittenSegmentReadable, so its Host does not widen.
 

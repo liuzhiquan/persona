@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -26,9 +27,12 @@ func New() ext.Program {
 		panic(err)
 	}
 	var dispatch ext.Handler
+	var drain ext.DrainGate
 	return ext.Program{
 		ID: id, Version: manifest.Version, Manifest: portable.Manifest,
+		Drain: drain.Handler(),
 		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+			drain.Enable(in != nil && slices.Contains(in.Hub.Capabilities, wire.HubCapabilityExtensionDrain))
 			if in.Info().ID != id || !in.On("connectors", id) {
 				return nil, ext.NoContribution(id)
 			}
@@ -53,6 +57,11 @@ func New() ext.Program {
 			return map[string]any{"connectors": manifest.Contributes.Connectors}, nil
 		},
 		Namespaces: map[string]ext.Handler{ext.ConnectorNamespace: func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			finish, ok := drain.Begin()
+			if !ok {
+				return nil, errors.New("mail is draining for package replacement")
+			}
+			defer finish()
 			return dispatch(ctx, method, raw)
 		}},
 	}

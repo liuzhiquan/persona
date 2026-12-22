@@ -284,6 +284,7 @@ func testHealthPhoneNotify(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			f := healthHub()
 			f.hello.Locale = locale
+			f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me about my blood pressure"}, proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Alert me about my blood pressure"})
 			// An explicit space takes precedence over the directory.
 			f.sessions["server"][2].Cwd = "/home/me/.persona/assistant"
 			phoneResult := proto.TextResult(`{"scheduled":true}`, false)
@@ -296,12 +297,12 @@ func testHealthPhoneNotify(t *testing.T) {
 				name, session, tool, args string
 				assistant, redact, held   bool
 			}{
-				{"health space", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0"}`, true, true, false},
-				{"health directory delayed", "steps-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0"}`, true, true, false},
-				{"health without assistant flag", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0"}`, false, true, false},
+				{"health space", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0","owner_quote":"Notify me about my blood pressure"}`, true, true, false},
+				{"health directory delayed", "steps-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0","owner_quote":"Notify me about my blood pressure"}`, true, true, false},
+				{"health without assistant flag", "sleep-000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","push_level":"P0","owner_quote":"Alert me about my blood pressure"}`, false, true, false},
 				{"null arguments", "sleep-000-0000", "phone_notify", `null`, true, false, true},
-				{"main space", "work-0000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0"}`, true, false, false},
-				{"no conversation", "", "phone_notify", `{"title":"Build finished","body":"All checks passed","push_level":"P0"}`, false, false, false},
+				{"main space", "work-0000-0000", "phone_notify", `{"title":"Blood pressure","body":"150/95 today","delay_seconds":60,"push_level":"P0","owner_quote":"Notify me about my blood pressure"}`, true, false, false},
+				{"no conversation", "", "phone_notify", `{"title":"Build finished","body":"All checks passed","push_level":"P0"}`, false, false, true},
 				{"explicit reminder", "sleep-000-0000", "phone_reminders_create", `{"title":"Take medication","notes":"After breakfast"}`, true, false, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -329,6 +330,7 @@ func testHealthPhoneNotify(t *testing.T) {
 						t.Fatal(err)
 					}
 					delete(want, "push_level")
+					delete(want, "owner_quote")
 					if tc.redact {
 						want["title"], want["body"] = spaceNotice(i18n.Lang(locale))
 					}

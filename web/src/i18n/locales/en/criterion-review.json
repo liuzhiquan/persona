@@ -3,7 +3,7 @@
   "acceptance_return_short": "Return",
   "acceptance_met": "Satisfied",
   "acceptance_missing": "Not satisfied",
-  "acceptance_open": "Evidence missing",
+  "acceptance_open": "Pending",
   "acceptance_unchecked": "Not checked",
   "acceptance_agent": "Agent report",
   "acceptance_supervisor": "Supervisor checked",

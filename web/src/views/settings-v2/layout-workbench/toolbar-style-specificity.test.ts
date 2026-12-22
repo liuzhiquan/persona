@@ -23,10 +23,10 @@ describe("interface-layout modular CSS & Restore All hover specificity (PR #3011
     }
   });
 
-  it("gives Restore All hover red text higher specificity than generic toolbar subtle-btn hover", () => {
+  it("gives Restore All hover red text higher specificity than generic tools menu item hover", () => {
     const toolbarCss = readFileSync(resolve(STYLES_DIR, "toolbar.css"), "utf-8");
     expect(toolbarCss).toMatch(
-      /\.uil-topbar-actions-group\s+\.uil-subtle-btn\.uil-restore-all-btn:hover:not\(:disabled\)[^{]*\{[^}]*color:\s*var\(--red\);/s,
+      /\.uil-tools-menu\s+\.uil-locate-item\.uil-tools-item-danger:hover:not\(:disabled\)[^{]*\{[^}]*color:\s*var\(--red\);/s,
     );
   });
 });

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -529,7 +530,7 @@ func (s *Service) toolLoopAnswer(ctx context.Context, id string, r proto.Resolut
 		return false, nil
 	}
 	if r.Cancel && !r.IsQuestionCancel() {
-		return true, errInvalidQuestionCancel
+		return true, cardanswer.ErrInvalidQuestionCancel
 	}
 	if r.SelectedSender != "" {
 		return true, errInvalidSenderSelection

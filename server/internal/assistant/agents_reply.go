@@ -237,9 +237,10 @@ func (s *Service) remindReply(machine string, sess proto.Session) error {
 	n := Notification{ID: "ntf_" + randomHex(8),
 		Kind: assistantwire.NotifyReply, DeviceID: machine, SessionID: sess.SessionID, Subtitle: s.pushPlace(machine, sess),
 		Title: head, Body: body, RelatedKey: fleetstate.ReplyRelatedKey(sess)}
-	res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
+	notifyCtx := withCardLedger(ctx, cardAgentReply, n.SessionID)
+	res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
 	if err == nil {
-		s.noteCardResult(ctx, cardAgentReply, n, res)
+		s.noteCardResult(notifyCtx, cardAgentReply, n, res)
 	}
 	return err
 }

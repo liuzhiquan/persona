@@ -51,6 +51,9 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 	if err := n.state.loaded(ctx); err != nil {
 		return result, err
 	}
+	if n.isVisitorSession(id) {
+		return result, clearUnsupported("visitor sessions cannot be cleared")
+	}
 	if n.restarting(id) {
 		return result, refusal(proto.CodeClearBusy, "the agent is starting again", nil)
 	}

@@ -36,3 +36,20 @@ type Component struct {
 
 // New is the calls going on now on h, keeping them in calls.
 func New(h Host, calls *Calls) *Component { return &Component{host: h, calls: calls} }
+
+// NewWired builds the component over the shared base and routes and the root's broadcast function, so the root needs
+// no adapter type of its own. admitD3, when non-nil, reports whether the writer lease still admits a D3 write.
+func NewWired(base platform.Base, routes platform.Routes, broadcast func(context.Context, ...assistantwire.LiveCallID), calls *Calls, admitD3 func() bool) *Component {
+	calls.SetD3Admit(admitD3)
+	return New(wiredHost{Base: base, Routes: routes, broadcast: broadcast}, calls)
+}
+
+type wiredHost struct {
+	platform.Base
+	platform.Routes
+	broadcast func(context.Context, ...assistantwire.LiveCallID)
+}
+
+func (h wiredHost) BroadcastLiveCalls(ctx context.Context, end ...assistantwire.LiveCallID) {
+	h.broadcast(ctx, end...)
+}

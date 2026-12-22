@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -27,6 +28,7 @@ type directionTreeStore struct {
 	todos       []db.TodoRow
 	agents      []db.TodoAgentRow
 	supervision []db.TodoSupervisionRow
+	states      map[string]db.TodoStateRow
 }
 
 func newDirectionTreeStore(t *testing.T, settings assistant.Settings) *directionTreeStore {
@@ -53,6 +55,15 @@ func (s *directionTreeStore) ListTodoThreads(context.Context) (map[string]db.Tod
 }
 func (s *directionTreeStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
 	return nil, nil
+}
+func (s *directionTreeStore) ListTodoStates(_ context.Context, ids []string) (map[string]db.TodoStateRow, error) {
+	out := make(map[string]db.TodoStateRow, len(ids))
+	for _, id := range ids {
+		if row, ok := s.states[id]; ok {
+			out[id] = row
+		}
+	}
+	return out, nil
 }
 
 func newDirectionTreeService(t *testing.T, store *directionTreeStore, h assistant.Hub) *assistant.Service {
@@ -83,7 +94,9 @@ type directionTreeNode struct {
 	Name      string `json:"name"`
 	Secretary bool   `json:"secretary"`
 	Counts    struct {
-		Planned int `json:"planned"`
+		Planned  int `json:"planned"`
+		NeedsYou int `json:"needs_you"`
+		Working  int `json:"working"`
 	} `json:"counts"`
 	Tasks []struct {
 		ID     string `json:"id"`
@@ -238,6 +251,162 @@ func TestDirectionTreeUsesRecordedConversationHostWithoutDeviceProbe(t *testing.
 	empty := directionTreeGET[map[string]json.RawMessage](t, newDirectionTreeService(t, emptyStore, h), conversationTreePath)
 	if empty["conversations"] != nil {
 		t.Fatalf("empty conversations must be omitted: %s", empty["conversations"])
+	}
+}
+
+func TestDirectionTreePlacesHeldForBriefingDecisionsOutOfConversationAttention(t *testing.T) {
+	for _, mode := range []struct {
+		name string
+		v2   bool
+	}{{"legacy task projection", false}, {"current task projection", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := newDirectionTreeStore(t, assistant.Settings{
+				MachineID: "box", MainMachineID: "box", Main: "main", TodosV2: &mode.v2,
+			})
+			now := time.Now().UTC()
+			asked := now.Add(-time.Hour)
+			store.todos = []db.TodoRow{
+				{ID: "held", Title: "Pick the release window", ConversationID: "main", CreatedAt: asked, UpdatedAt: now},
+				{ID: "immediate", Title: "Choose the rollout", ConversationID: "main", CreatedAt: asked, UpdatedAt: now},
+			}
+			store.supervision = []db.TodoSupervisionRow{
+				{TodoID: "held", Supervisor: "main", State: "needs_user"},
+				{TodoID: "immediate", Supervisor: "main", State: "needs_user"},
+			}
+			canWait, cannotWait := true, false
+			if mode.v2 {
+				store.states = map[string]db.TodoStateRow{
+					"held":      {State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(asked), CanWait: &canWait}, Legacy: db.TodoStateLegacy{UpdatedAt: now}},
+					"immediate": {State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(asked), CanWait: &cannotWait}, Legacy: db.TodoStateLegacy{UpdatedAt: now}},
+				}
+			}
+			ask := func(forBriefing bool) map[string]any {
+				return map[string]any{
+					"message_id": "", "machine_id": "box", "session_id": "", "changed": "", "how": "",
+					"asked_at": asked.Format(time.RFC3339Nano), "conclusion": true, "outcome": "decide",
+					"recommend": "Wednesday", "why_owner": "timing", "for_briefing": forBriefing,
+				}
+			}
+			if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{
+				"held": ask(true), "immediate": ask(false),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h := &hub{rows: []proto.Session{{SessionID: "main", Assistant: true, Title: "Main"}}}
+			svc := newDirectionTreeService(t, store, h)
+			tree := directionTreeGET[struct {
+				Directions []directionTreeNode `json:"directions"`
+			}](t, svc, conversationTreePath)
+			if len(tree.Directions) != 1 || !tree.Directions[0].Secretary {
+				t.Fatalf("secretary group: %+v", tree.Directions)
+			}
+			sec := tree.Directions[0]
+			if got := slices.Sorted(slices.Values(sec.taskIDs())); !slices.Equal(got, []string{"immediate"}) {
+				t.Fatalf("conversation attention tasks: got %v, want only the immediate decision", got)
+			}
+			if sec.Counts.NeedsYou != 1 || sec.Counts.Working != 0 {
+				t.Fatalf("conversation attention counts: %+v, want needs_you=1 working=0", sec.Counts)
+			}
+		})
+	}
+}
+
+func TestDirectionTreeReleasesCanonicalHeldDecisionAfterBriefingClearsAndSLAExpiry(t *testing.T) {
+	ctx := t.Context()
+	store := newDirectionTreeStore(t, assistant.Settings{MachineID: "box", MainMachineID: "box", Main: "main"})
+	now := time.Now().UTC()
+	asked := now.Add(-time.Hour)
+	expired := now.Add(-49 * time.Hour)
+	canWait := true
+	store.todos = []db.TodoRow{{ID: "decision", Title: "Choose the rollout", ConversationID: "main", CreatedAt: asked, UpdatedAt: now}}
+	store.supervision = []db.TodoSupervisionRow{{TodoID: "decision", Supervisor: "main", State: "needs_user"}}
+	task := func(at time.Time, forBriefing bool) map[string]any {
+		return map[string]any{
+			"message_id": "", "machine_id": "box", "session_id": "", "changed": "", "how": "",
+			"asked_at": at.Format(time.RFC3339Nano), "conclusion": true, "outcome": "decide",
+			"recommend": "Wednesday", "why_owner": "timing", "for_briefing": forBriefing,
+		}
+	}
+	setAcceptance := func(at time.Time, forBriefing bool) {
+		t.Helper()
+		if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{"decision": task(at, forBriefing)}); err != nil {
+			t.Fatal(err)
+		}
+		store.states = map[string]db.TodoStateRow{
+			"decision": {State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(at), CanWait: &canWait}, Legacy: db.TodoStateLegacy{UpdatedAt: now}},
+		}
+	}
+	h := &hub{rows: []proto.Session{{SessionID: "main", Assistant: true, Title: "Main"}}}
+	read := func() directionTreeNode {
+		t.Helper()
+		tree := directionTreeGET[struct {
+			Directions []directionTreeNode `json:"directions"`
+		}](t, newDirectionTreeService(t, store, h), conversationTreePath)
+		if len(tree.Directions) != 1 {
+			t.Fatalf("secretary group: %+v", tree.Directions)
+		}
+		return tree.Directions[0]
+	}
+	// Phase 1: the canonical decision is held and absent from conversation attention.
+	setAcceptance(asked, true)
+	if sec := read(); len(sec.taskIDs()) != 0 || sec.Counts.NeedsYou != 0 {
+		t.Fatalf("held canonical decision: tasks=%v counts=%+v, want hidden", sec.taskIDs(), sec.Counts)
+	}
+	// Phase 2: the persisted briefing clear takes effect on the next read.
+	setAcceptance(asked, false)
+	if sec := read(); !slices.Equal(sec.taskIDs(), []string{"decision"}) || sec.Counts.NeedsYou != 1 {
+		t.Fatalf("cleared canonical decision: tasks=%v counts=%+v, want visible needs_you=1", sec.taskIDs(), sec.Counts)
+	}
+	// Phase 3: with ForBriefing set again, the SLA expiry makes the same task visible on the next read.
+	setAcceptance(expired, true)
+	if sec := read(); !slices.Equal(sec.taskIDs(), []string{"decision"}) || sec.Counts.NeedsYou != 1 {
+		t.Fatalf("SLA-expired canonical decision: tasks=%v counts=%+v, want visible needs_you=1", sec.taskIDs(), sec.Counts)
+	}
+}
+
+func TestDirectionTreeKeepsHeldDecisionWithRunningAgentInWorking(t *testing.T) {
+	ctx := t.Context()
+	for _, canonical := range []bool{false, true} {
+		name := "legacy"
+		if canonical {
+			name = "canonical"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := newDirectionTreeStore(t, assistant.Settings{MachineID: "box", MainMachineID: "box", Main: "main"})
+			now := time.Now().UTC()
+			asked := now.Add(-time.Hour)
+			store.todos = []db.TodoRow{{ID: "working", Title: "Run the migration", ConversationID: "main", CreatedAt: asked, UpdatedAt: now}}
+			store.supervision = []db.TodoSupervisionRow{{TodoID: "working", Supervisor: "main", State: "needs_user"}}
+			store.agents = []db.TodoAgentRow{{TodoID: "working", MachineID: "box", SessionID: "worker", LinkedAt: asked}}
+			if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{"working": map[string]any{
+				"message_id": "", "machine_id": "box", "session_id": "", "changed": "", "how": "",
+				"asked_at": asked.Format(time.RFC3339Nano), "conclusion": true, "outcome": "decide",
+				"recommend": "Wednesday", "why_owner": "timing", "for_briefing": true,
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			if canonical {
+				canWait := true
+				store.states = map[string]db.TodoStateRow{"working": {State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(asked), CanWait: &canWait}, Legacy: db.TodoStateLegacy{UpdatedAt: now}}}
+			}
+			h := &directionTreeHub{hub: &hub{}, rowsByMachine: map[string][]proto.Session{
+				"box": {{MachineID: "box", SessionID: "worker", Title: "Worker", State: proto.StateWorking, Status: proto.StatusWorking, UpdatedAt: now}},
+			}}
+			tree := directionTreeGET[struct {
+				Directions []directionTreeNode `json:"directions"`
+			}](t, newDirectionTreeService(t, store, h), conversationTreePath)
+			if len(tree.Directions) != 1 {
+				t.Fatalf("secretary group: %+v", tree.Directions)
+			}
+			sec := tree.Directions[0]
+			if got := sec.taskIDs(); !slices.Equal(got, []string{"working"}) {
+				t.Fatalf("running task with held decision: got %v, want the working task preserved", got)
+			}
+			if sec.Counts.Working != 1 || sec.Counts.NeedsYou != 0 {
+				t.Fatalf("running task counts: %+v, want working=1 needs_you=0", sec.Counts)
+			}
+		})
 	}
 }
 

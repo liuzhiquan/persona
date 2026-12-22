@@ -14,6 +14,10 @@ import org.junit.Test
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
 class HttpTasksApiAfterTest {
+    private fun taskDetail(id: String) = MockResponse().setBody(
+        """{"task":{"id":"$id","title":"Deploy app","item_type":"task"}}""",
+    )
+
     private fun api(server: MockWebServer): HttpTasksApi {
         val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
         return HttpTasksApi({ path, method, body, options ->
@@ -27,15 +31,20 @@ class HttpTasksApiAfterTest {
     @Test
     fun setTodoAfterSendsPatchWithAfterArrayAndDecodesUpdatedTodo() = runBlocking {
         MockWebServer().use { server ->
+            // An unknown id is resolved read-only before the first domain-specific write.
+            server.enqueue(taskDetail("todo_b"))
             server.enqueue(
                 MockResponse().setBody(
-                    """{"todo":{"id":"todo_b","title":"Deploy app","item_type":"task","after":["todo_a"],"prerequisite_blockers":["todo_a"]}}""",
+                    """{"task":{"id":"todo_b","title":"Deploy app","item_type":"task","after":["todo_a"],"prerequisite_blockers":["todo_a"]}}""",
                 ),
             )
             val updated = api(server).setTodoAfter("todo_b", listOf("todo_a"))
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/todo_b", resolve.path)
             val req = server.takeRequest()
             assertEquals("PATCH", req.method)
-            assertEquals("/api/v1/todos/todo_b", req.path)
+            assertEquals("/api/v1/tasks/todo_b", req.path)
             assertEquals("""{"after":["todo_a"]}""", req.body.readUtf8())
             assertEquals(listOf("todo_a"), updated.after)
             assertEquals(listOf("todo_a"), updated.prerequisiteBlockers)
@@ -46,11 +55,13 @@ class HttpTasksApiAfterTest {
     @Test
     fun setTodoAfterClearsDependenciesWithEmptyArray() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo_b","title":"Deploy app","after":[]}}"""))
+            server.enqueue(taskDetail("todo_b"))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo_b","title":"Deploy app","after":[]}}"""))
             val updated = api(server).setTodoAfter("todo_b", emptyList())
+            assertEquals("GET", server.takeRequest().method)
             val req = server.takeRequest()
             assertEquals("PATCH", req.method)
-            assertEquals("/api/v1/todos/todo_b", req.path)
+            assertEquals("/api/v1/tasks/todo_b", req.path)
             assertEquals("""{"after":[]}""", req.body.readUtf8())
             assertTrue(updated.after.isEmpty())
         }
@@ -59,6 +70,7 @@ class HttpTasksApiAfterTest {
     @Test
     fun setTodoAfterPropagatesHubCycleRejection() = runBlocking {
         MockWebServer().use { server ->
+            server.enqueue(taskDetail("todo_b"))
             server.enqueue(
                 MockResponse()
                     .setResponseCode(400)

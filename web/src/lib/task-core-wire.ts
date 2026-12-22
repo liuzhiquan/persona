@@ -247,6 +247,16 @@ export interface TaskSummary {
   cancelled_at?: string;
   /** The task's due time; absent when no due time is set. */
   due_at?: string;
+  /**
+   * When the owner last looked, as TaskWritten.seen_at. Absent while unseen, and from older managers, which cannot
+   * say either way.
+   */
+  seen_at?: string;
+  /**
+   * The parent task's id, on a subtask only. Absent on other tasks, from older managers, and for an extension's token
+   * that is not shown the parent. The parent may be on another page, or deleted since.
+   */
+  part_of?: TaskID;
   /** The slug of the project the task belongs to; absent when it belongs to no project. */
   project?: string;
   /**

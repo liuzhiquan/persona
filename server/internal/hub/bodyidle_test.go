@@ -19,14 +19,16 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/internal/hubedge"
 )
 
-// withBodyLimits sets bodyIdle and bodyDrain for one test.
+// withBodyLimits sets hubedge.BodyIdle and hubedge.BodyDrain for one test.
 func withBodyLimits(t *testing.T, idle, drain time.Duration) {
 	t.Helper()
-	oldIdle, oldDrain := bodyIdle, bodyDrain
-	bodyIdle, bodyDrain = idle, drain
-	t.Cleanup(func() { bodyIdle, bodyDrain = oldIdle, oldDrain })
+	oldIdle, oldDrain := hubedge.BodyIdle, hubedge.BodyDrain
+	hubedge.BodyIdle, hubedge.BodyDrain = idle, drain
+	t.Cleanup(func() { hubedge.BodyIdle, hubedge.BodyDrain = oldIdle, oldDrain })
 }
 
 // memListener hands a server the far ends of net.Pipe connections. Inside a synctest bubble the deadlines of both
@@ -62,11 +64,11 @@ func (l *memListener) dial(t *testing.T) *rawConn {
 	return &rawConn{Conn: c, br: bufio.NewReader(c)}
 }
 
-// bubbleServer serves handler as serveHTTP does (newHubHTTPServer, idleBodies outermost) inside the calling synctest
+// bubbleServer serves handler as serveHTTP does (newHubHTTPServer, hubedge.IdleBodies outermost) inside the calling synctest
 // bubble. h2c adds HTTP/2 without TLS, which runs the same stream code as HTTP/2 on the TLS listener.
 func bubbleServer(t *testing.T, h2c bool, handler http.Handler) *memListener {
 	l := &memListener{conns: make(chan net.Conn), done: make(chan struct{})}
-	srv := newHubHTTPServer("", idleBodies(handler))
+	srv := newHubHTTPServer("", hubedge.IdleBodies(handler))
 	if h2c {
 		srv.Protocols = new(http.Protocols)
 		srv.Protocols.SetHTTP1(true)
@@ -149,7 +151,7 @@ func TestStalledBodyIsLetGo(t *testing.T) {
 				withBodyLimits(t, time.Minute, 5*time.Second)
 				conn := bubbleServer(t, false, c.handler).dial(t)
 				conn.send(stalledPost)
-				if resp, _ := conn.response(t, bodyIdle+bodyDrain+time.Second); resp.StatusCode != c.want {
+				if resp, _ := conn.response(t, hubedge.BodyIdle+hubedge.BodyDrain+time.Second); resp.StatusCode != c.want {
 					t.Fatalf("status %d, want %d", resp.StatusCode, c.want)
 				}
 				if err := conn.closedWithin(time.Second); err != nil {
@@ -166,7 +168,7 @@ func TestBodiesThatKeepComingAreNotCut(t *testing.T) {
 		withBodyLimits(t, time.Minute, 5*time.Second)
 		work := func(r *http.Request) bool { // long work in the handler, far past both limits
 			select {
-			case <-time.After(10 * bodyIdle):
+			case <-time.After(10 * hubedge.BodyIdle):
 				return true
 			case <-r.Context().Done():
 				return false
@@ -199,7 +201,7 @@ func TestBodiesThatKeepComingAreNotCut(t *testing.T) {
 				_ = http.NewResponseController(w).Flush()
 				for range 5 {
 					select {
-					case <-time.After(bodyIdle):
+					case <-time.After(hubedge.BodyIdle):
 						_, _ = io.WriteString(w, "y")
 						_ = http.NewResponseController(w).Flush()
 					case <-r.Context().Done():
@@ -213,8 +215,8 @@ func TestBodiesThatKeepComingAreNotCut(t *testing.T) {
 		}))
 		c := l.dial(t)
 		slow := []any{"POST /echo HTTP/1.1\r\nHost: hub\r\nContent-Length: 10\r\n\r\n"}
-		for range 10 { // gaps under bodyIdle, 5 bodyIdles in all
-			slow = append(slow, bodyIdle/2, "x")
+		for range 10 { // gaps under hubedge.BodyIdle, 5 hubedge.BodyIdles in all
+			slow = append(slow, hubedge.BodyIdle/2, "x")
 		}
 		for _, step := range []struct {
 			name string
@@ -308,7 +310,7 @@ func TestHTTP2StalledStreamIsLetGo(t *testing.T) {
 			}
 			_, err := io.ReadFull(r.Body, make([]byte, 2))
 			if err == nil && r.URL.Path == "/pause" {
-				<-time.After(10 * bodyIdle)
+				<-time.After(10 * hubedge.BodyIdle)
 				close(resume)
 			}
 			if err == nil {

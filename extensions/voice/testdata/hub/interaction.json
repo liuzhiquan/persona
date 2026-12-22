@@ -1,4 +1,5 @@
 {
+  "can_attach_receipt": true,
   "terminal_only": true,
   "node_question_id": "interaction.NodeQuestionID",
   "native_question_indices": [
@@ -36,6 +37,7 @@
         {
           "label": "interaction.Questions[0].Options[0].Label",
           "description": "interaction.Questions[0].Options[0].Description",
+          "grants_execute": true,
           "action": "interaction.Questions[0].Options[0].Action",
           "preview": "interaction.Questions[0].Options[0].Preview"
         }
@@ -78,7 +80,11 @@
     "body": "interaction.MessagePreview.Body",
     "truncated": true
   },
+  "loop_paths_verified": true,
+  "workspace_write_verified": true,
+  "read_paths_verified": true,
   "read_only_command": true,
+  "read_paths_unconfirmed": true,
   "plan_then": "interaction.PlanThen",
   "editable_text": "interaction.EditableText",
   "sender_options": [
@@ -113,6 +119,12 @@
     ],
     "auto_fixes": [
       "interaction.LintReport.AutoFixes[0]"
+    ],
+    "observations": [
+      {
+        "code": "interaction.LintReport.Observations[0].Code",
+        "count": 44
+      }
     ]
   },
   "draft_sha256": "interaction.DraftSHA256",
@@ -214,6 +226,14 @@
     "interaction.FamilyKeys[0]"
   ],
   "always_honored": true,
+  "auto_allow_options": [
+    {
+      "scope": "interaction.AutoAllowOptions[0].Scope",
+      "duration": "interaction.AutoAllowOptions[0].Duration",
+      "target": "interaction.AutoAllowOptions[0].Target",
+      "delegated": true
+    }
+  ],
   "tool_title": "interaction.ToolTitle",
   "tool_name_title": "interaction.ToolNameTitle",
   "delegating": true,

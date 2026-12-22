@@ -1146,8 +1146,10 @@ nonisolated struct ChannelSettingsSnapshot: Equatable, Sendable {
         threadIdleHours = supportsThreadIdleHours ? (rawIdleHours ?? 0) : nil
         var parsedFeatures: [ChannelFeatureRowState] = []
         if let array = fields["features"]?.array {
+            var seen = Set<String>()
             for item in array {
-                guard let obj = item.object, let id = obj["id"]?.string, !id.isEmpty else { continue }
+                guard let obj = item.object, let id = obj["id"]?.string, !id.isEmpty,
+                      seen.insert(id).inserted else { continue }
                 let title = obj["title"]?.string?.isEmpty == false ? obj["title"]!.string! : id
                 let on = obj["on"]?.bool ?? false
                 parsedFeatures.append(.init(id: id, title: title, description: obj["description"]?.string, enabled: on))
@@ -1220,7 +1222,7 @@ nonisolated struct ChannelSettingsSnapshot: Equatable, Sendable {
         if merged.threadMode == latestSnapshot.threadMode { merged.threadMode = nil }
         if merged.threadIdleHours == latestSnapshot.threadIdleHours { merged.threadIdleHours = nil }
         if let localFeatures = merged.features {
-            let latestMap = Dictionary(uniqueKeysWithValues: latestSnapshot.features.map { ($0.id, $0.enabled) })
+            let latestMap = Dictionary(latestSnapshot.features.map { ($0.id, $0.enabled) }, uniquingKeysWith: { first, _ in first })
             let kept = localFeatures.filter { latestMap[$0.key] != $0.value }
             merged.features = kept.isEmpty ? nil : kept
         }

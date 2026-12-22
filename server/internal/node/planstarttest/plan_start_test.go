@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
@@ -43,6 +44,12 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("PERSONA_FAKE_AGY_COMPANION") == "1" {
+		os.Exit(runFakeAgyCompanion(os.Args[1:]))
+	}
+	if record := os.Getenv("PERSONA_FAKE_CODEX_SPACE_LOG"); record != "" {
+		os.Exit(runFakeCodexSpaceServer(record))
+	}
 	if sock := os.Getenv(probeSockEnv); sock != "" {
 		if os.Getenv(probeModeEnv) == "mcp_dispatch" {
 			os.Exit(runMCPDispatchProbe(sock, os.Getenv(probeSIDEnv), os.Getenv(probeHomeEnv), os.Getenv(probeCwdEnv)))
@@ -52,6 +59,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "launch" {
 		// Managed launcher auth probes invoke `<self> launch <name> ... auth status --json`;
 		// answer immediately instead of recursively running the test binary.
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "runner" {
+		if err := noderunner.Command(context.Background(), os.Args[2:], "fixture"); err != nil {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	if os.Getenv("PERSONA_NODE_TEST_ENV_CLEAN") == "" {

@@ -9,7 +9,11 @@
 // This file holds only pure, side-effect-free adapters and the capability predicate so the mapping is unit-testable
 // without a DOM or a network. Transport orchestration lives in store.ts (which owns the credential/numbering fences).
 import type { TaskDetailRow, TaskSummary } from "../features/tasks/types";
-import type { Todo } from "./todos";
+import type { CoreTaskWait } from "./task-wait-wire";
+import type { TodoWait, TodoWaitKind } from "./todo-wait-wire";
+import { sameManager } from "./manager-choice";
+import type { Todo, TodoAgent } from "./todos";
+import type { Session } from "./types";
 
 /** The hub hello feature that advertises the Core Task contract for the merged read. */
 export const TASK_CONTRACTS_FEATURE = "tasks_contracts_v1";
@@ -83,18 +87,37 @@ function phaseLifecycle(summary: TaskSummary): Pick<Todo, "done_at" | "cancelled
   };
 }
 
+/** The Core wait kinds the To-dos wait names otherwise; the manager folds those into these (task/projection waitOf). */
+const CORE_WAIT_AS_TODO: Readonly<Record<string, TodoWaitKind>> = { user: "person_reply", external: "external_event", dependency: "todo_handoff" };
+
+/** A Core summary's wait in the To-dos wait's words, so every reader of `Todo.wait` reads one shape: its kind, its
+ *  reason, its clocks, and the first task it waits for. A kind neither knows stays as it came (it then reads as a wait). */
+export function coreWaitToTodoWait(wait: CoreTaskWait): TodoWait {
+  const first = wait.blocked_by?.find((p) => p?.title?.trim());
+  return {
+    kind: CORE_WAIT_AS_TODO[wait.kind] ?? (wait.kind as TodoWaitKind),
+    ...(wait.reason ? { reason: wait.reason } : {}),
+    ...(wait.wake_at ? { wake_at: wait.wake_at } : {}),
+    ...(wait.until ? { until: wait.until } : {}),
+    ...(first ? { waiting_on: first.title.trim(), handoff_todo_id: first.id as unknown as TodoWait["handoff_todo_id"] } : {}),
+  };
+}
+
 /**
  * Adapt one narrow Core Task summary to the wide legacy `Todo` row the store/UI cache consumes. TaskSummary overlaps
  * Todo's scalar fields by wire construction (id/manager/title/clocks/due/project/priority/direction/…), so the
- * overlap is spread rather than re-listed; only the required created_at default and phase-derived closed clocks are
- * normalized. Rich projections (notes, supervision, view, agents, blockers) are absent from the list summary and are
- * filled by the existing on-demand detail/lookup reads, exactly as the `/tasks` Tasks page already does.
+ * overlap is spread rather than re-listed; only the required created_at default, phase-derived closed clocks and the
+ * wait's words are normalized. Rich projections (notes, view, agents, blockers) are absent from the list summary: the
+ * session lists' own task links supply the Agents (`withLinkedAgents`), waiting rows get a detail read, and what the
+ * summary already says stands in for the rest. Its home is its resolved direction until a detail names one
+ * (`directionOriginFallback`), and a working task its supervisor is reviewing reads as that review, as its supervision says.
  */
 export function taskSummaryToTodo(summary: TaskSummary): Todo {
   if (!summary || typeof summary.id !== "string" || !summary.id) {
     throw new Error("taskSummaryToTodo requires a TaskSummary with an id");
   }
   const priority = summary.priority === "normal" ? "" : (summary.priority ?? undefined);
+  const direction = summary.effective_direction_id?.trim() || "";
   return {
     ...(summary as unknown as Todo),
     id: summary.id,
@@ -104,7 +127,73 @@ export function taskSummaryToTodo(summary: TaskSummary): Todo {
     updated_at: summary.updated_at,
     ...phaseLifecycle(summary),
     ...(priority !== undefined ? { priority } : {}),
+    ...(summary.wait ? { wait: coreWaitToTodoWait(summary.wait) } : {}),
+    ...(direction ? { origin: direction } : {}),
+    ...(summary.phase === "working" && summary.working?.reason === "reviewing" ? { supervision: { supervisor: direction, state: "pending_review" } } : {}),
   };
+}
+
+/** Agents lists withLinkedAgents made, so the next session list redoes them and Agents a manager sent (a detail read)
+ *  are never touched. A row copied with a spread keeps the same list, and stays this module's to redo. */
+const linkedAgents = new WeakSet<readonly TodoAgent[]>();
+
+type LinkSession = Pick<Session, "machine_id" | "session_id" | "manager" | "todo" | "deleted" | "started_at" | "title" | "cwd" | "agent">;
+
+/** A linked session as the Agent of the task its own link names. */
+function linkedAgent(s: LinkSession): TodoAgent {
+  return {
+    machine_id: s.machine_id, session_id: s.session_id, linked_at: s.started_at ?? "",
+    ...(s.title ? { title: s.title } : {}), ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.agent ? { agent: s.agent } : {}),
+  };
+}
+
+function sameAgents(a: readonly TodoAgent[] | undefined, b: readonly TodoAgent[] | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.length === b.length && a.every((x, i) => x.machine_id === b[i].machine_id && x.session_id === b[i].session_id &&
+    x.linked_at === b[i].linked_at && x.title === b[i].title && x.cwd === b[i].cwd && x.agent === b[i].agent);
+}
+
+/**
+ * The Agents of each Core summary row, from the session lists' own task links (`Session.todo`, which the hub sets on
+ * every session an open task holds now; a released Agent has none): the summary names none, and a detail read only
+ * comes for the rows waiting on the owner. A session of another manager, or a deleted one, is never linked. Rows with
+ * the Agents a manager sent, a view, or no Core phase stay as they are. Pure, and the list and each row keep their
+ * identity while the links stay the same, however often the session lists are pushed; returns `todos` itself then.
+ */
+export function withLinkedAgents(todos: readonly Todo[], sessions: Iterable<LinkSession>): Todo[] {
+  let byTodo: Map<string, Map<string, LinkSession>> | undefined;
+  let out: Todo[] | undefined;
+  todos.forEach((todo, i) => {
+    const ours = todo.agents !== undefined && linkedAgents.has(todo.agents);
+    if (!ours && (todo.agents !== undefined || todo.view !== undefined || todo.phase === undefined)) return;
+    if (!byTodo) {
+      byTodo = new Map();
+      for (const s of sessions) {
+        const id = s.todo?.id;
+        if (!id || s.deleted) continue;
+        const rows = byTodo.get(id) ?? new Map<string, LinkSession>();
+        byTodo.set(id, rows);
+        const key = `${s.machine_id}/${s.session_id}`;
+        if (!rows.has(key)) rows.set(key, s);
+      }
+    }
+    const found = [...(byTodo.get(todo.id)?.entries() ?? [])]
+      .filter(([, s]) => sameManager(s.manager, todo.manager))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, s]) => linkedAgent(s));
+    const next = found.length ? found : undefined;
+    if (sameAgents(todo.agents, next)) return;
+    let row: Todo;
+    if (next) {
+      linkedAgents.add(next);
+      row = { ...todo, agents: next };
+    } else {
+      row = { ...todo };
+      delete row.agents;
+    }
+    (out ??= todos.slice())[i] = row;
+  });
+  return out ?? (todos as Todo[]);
 }
 
 /**
@@ -138,6 +227,7 @@ export function taskDetailToTodoRow(detail: TaskDetailRow | undefined | null): T
     updated_at: detail.updated_at,
     ...phaseLifecycle(detail as unknown as TaskSummary),
     ...(priority !== undefined ? { priority } : {}),
+    ...(detail.wait ? { wait: coreWaitToTodoWait(detail.wait) } : {}),
   };
 }
 
@@ -186,7 +276,8 @@ export function enrichDomainTaskRows(
     const base = taskSummaryToTodo(summary);
     const detail = details.get(summary.id);
     if (detail) {
-      return { ...base, ...detail, ...directionOriginFallback(summary, detail) };
+      // the detail's own home wins; the summary's direction stands in only where the detail names neither
+      return { ...base, ...detail, origin: detail.origin?.trim() ? detail.origin : directionOriginFallback(summary, detail)?.origin };
     }
     if (taskDetailEnrichmentNeeded(summary)) {
       return { ...base, ...narrowWaitingFallback(summary) };

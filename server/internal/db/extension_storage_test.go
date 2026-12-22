@@ -694,8 +694,8 @@ func storageAndSecretsFixture(t *testing.T, d *DB, id string) (extension.Record,
 
 // TestExtensionStorageConcurrentReadsAndManagedSecretsNoBlock verifies that
 // concurrent read-only storage operations (get/list), lightweight scope checks
-// (storage.request), and OpenManagedSecrets for the same plugin hold FOR SHARE
-// locks concurrently without blocking one another.
+// (storage.request), and OpenManagedSecrets for the same plugin run
+// concurrently without blocking one another.
 func TestExtensionStorageConcurrentReadsAndManagedSecretsNoBlock(t *testing.T) {
 	d := open(t)
 	row, scope := storageAndSecretsFixture(t, d, "fixture-concurrent-for-share")
@@ -704,8 +704,8 @@ func TestExtensionStorageConcurrentReadsAndManagedSecretsNoBlock(t *testing.T) {
 	defer cancel()
 
 	// Three overlapping transactions (two ExtensionStorageRead + one OpenManagedSecrets)
-	// synchronize on a barrier while holding their locks; any FOR UPDATE on plugins or
-	// extension_storage_spaces would deadlock until ctx expires.
+	// synchronize on a barrier; any FOR UPDATE on plugins or extension_storage_spaces
+	// would deadlock until ctx expires.
 	entered := make(chan struct{}, 3)
 	release := make(chan struct{})
 	var wg sync.WaitGroup
@@ -778,6 +778,22 @@ func TestExtensionStorageConcurrentReadsAndManagedSecretsNoBlock(t *testing.T) {
 	}
 }
 
+// holdOwnerShared holds scope's installation FOR SHARE, as a storage write or a secrets call does, until release.
+func holdOwnerShared(ctx context.Context, d *DB, scope extension.StorageScope, entered chan<- struct{}, release <-chan struct{}) error {
+	return d.Transaction(ctx, func(tx pgx.Tx) error {
+		if _, err := OpenManagedSecrets(ctx, tx, scope); err != nil {
+			return err
+		}
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+}
+
 // TestExtensionStoragePutAndUninstallStrictlyFenceUnderForShare proves that
 // downgrading storageOwner to FOR SHARE still strictly blocks and fences
 // PutExtension and DeleteExtensionRecordRetainingData (both acquire FOR UPDATE).
@@ -788,23 +804,14 @@ func TestExtensionStoragePutAndUninstallStrictlyFenceUnderForShare(t *testing.T)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	// Phase 1: PutExtension (FOR UPDATE) must wait for an active FOR SHARE read,
+	// Phase 1: PutExtension (FOR UPDATE) must wait for an active FOR SHARE holder,
 	// and once it commits a new revision, the old scope must be rejected.
 	readEntered := make(chan struct{})
 	readRelease := make(chan struct{})
 	var wg sync.WaitGroup
 	readErr := make(chan error, 1)
 	wg.Go(func() {
-		_, err := d.ExtensionStorageRead(ctx, scope, func(data json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
-			close(readEntered)
-			select {
-			case <-readRelease:
-			case <-ctx.Done():
-				return nil, nil, false, ctx.Err()
-			}
-			return data, "ok", false, nil
-		})
-		readErr <- err
+		readErr <- holdOwnerShared(ctx, d, scope, readEntered, readRelease)
 	})
 	<-readEntered
 
@@ -846,22 +853,13 @@ func TestExtensionStoragePutAndUninstallStrictlyFenceUnderForShare(t *testing.T)
 	}
 
 	// Phase 2: DeleteExtensionRecordRetainingData (uninstall FOR UPDATE) must also
-	// wait for an active FOR SHARE read and fence subsequent storage access.
+	// wait for an active FOR SHARE holder and fence subsequent storage access.
 	scope.UpdatedAt = updated.UpdatedAt
 	readEntered2 := make(chan struct{})
 	readRelease2 := make(chan struct{})
 	readErr2 := make(chan error, 1)
 	wg.Go(func() {
-		_, err := d.ExtensionStorageRead(ctx, scope, func(data json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
-			close(readEntered2)
-			select {
-			case <-readRelease2:
-			case <-ctx.Done():
-				return nil, nil, false, ctx.Err()
-			}
-			return data, "ok", false, nil
-		})
-		readErr2 <- err
+		readErr2 <- holdOwnerShared(ctx, d, scope, readEntered2, readRelease2)
 	})
 	<-readEntered2
 
@@ -894,10 +892,11 @@ func TestExtensionStoragePutAndUninstallStrictlyFenceUnderForShare(t *testing.T)
 }
 
 // TestExtensionStorageLockTimeoutReturns55P03AndReusesBackendPID verifies that
-// SET LOCAL lock_timeout = '2000ms' in ExtensionStorage, ExtensionStorageRead,
+// SET LOCAL lock_timeout = '2000ms' in ExtensionStorage, RestoreExtensionStorage
 // and OpenManagedSecrets fails fast with SQLSTATE 55P03 before a 5s Go RPC
 // timeout, increments LockNotAvailableTotal, and keeps the pooled Postgres
-// backend PID alive and reused without connection teardown.
+// backend PID alive and reused without connection teardown. A read takes no row
+// lock, so it answers while another transaction holds the installation.
 func TestExtensionStorageLockTimeoutReturns55P03AndReusesBackendPID(t *testing.T) {
 	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
 	if url == "" {
@@ -969,13 +968,17 @@ func TestExtensionStorageLockTimeoutReturns55P03AndReusesBackendPID(t *testing.T
 		_, err := d.ExtensionStorage(c, scope, fixtureInitial(), fixtureStorageUpdate("blocked"))
 		return err
 	})
-	checkLockTimeout("ExtensionStorageRead", func(c context.Context) error {
-		_, err := d.ExtensionStorageRead(c, scope, fixtureStorageUpdate("read"))
-		return err
+	owner := scope
+	owner.Owner = true
+	checkLockTimeout("RestoreExtensionStorage", func(c context.Context) error {
+		return d.RestoreExtensionStorage(c, owner, "retained-space", "fixture-request", "fixture-fingerprint", fixtureInitial(), fixtureStorageUpdate("blocked"))
 	})
-	checkLockTimeout("ExtensionStorageCheckScope", func(c context.Context) error {
-		return d.ExtensionStorageCheckScope(c, scope)
-	})
+	if value, err := d.ExtensionStorageRead(ctx, scope, fixtureStorageUpdate("read")); err != nil || value != "initial" {
+		t.Fatalf("read behind a held plugins row = %v, %v; want it answered", value, err)
+	}
+	if err := d.ExtensionStorageCheckScope(ctx, scope); err != nil {
+		t.Fatalf("scope check behind a held plugins row: %v", err)
+	}
 	checkLockTimeout("OpenManagedSecrets", func(c context.Context) error {
 		return d.Transaction(c, func(tx pgx.Tx) error {
 			_, err := OpenManagedSecrets(c, tx, scope)

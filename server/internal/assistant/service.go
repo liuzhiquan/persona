@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/livecalls"
+	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"maps"
 	"net/http"
 	"slices"
@@ -57,6 +59,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
@@ -64,6 +67,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck/promisecheckadapt"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/remoteimagehttp"
 	"github.com/nwverse/persona/server/internal/assistant/repomirrors"
@@ -74,6 +78,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rulebooks"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -385,7 +390,7 @@ type Service struct {
 
 	standingJudgeModel jsonModel            // nil: the configured agent.delegate model; tests can supply a deterministic model.
 	standingMu         sync.Mutex           // standing_authorizations.go: revocation and automatic answers serialize
-	oneShot            compositeOneShotBook // approval_one_shot.go: composite one-shot bot group send approvals
+	oneShot            compositeOneShotBook // composite one-shot bot group send approvals (approvaldurable)
 
 	// rules: the answers to suggested rules, and the last count of what earns one (rule_suggest.go).
 	rules ruleSuggestState
@@ -410,7 +415,7 @@ type Service struct {
 	seq                 uint64
 	urgentcallComponent atomic.Pointer[urgentcall.Component]
 	// calls are the calls going on now on the owner's devices (live_calls.go).
-	calls liveCalls
+	calls livecalls.Calls
 
 	startingAssistants sessionauth.Starts // machine_privacy.go
 
@@ -448,7 +453,7 @@ type Service struct {
 	chatReplies      chatReplyBook                 // chat_reply.go: what conversations that wrote as the user were told of the chats
 	undelivered      undeliveredSide               // undelivered_wire.go: the owner's messages that could not go in (assistant/undelivered)
 	quotes           quoteBook                     // relay_quote.go: the owner's messages relays carried, verified
-	handovers        handoverBook                  // relay_handover.go: the owner's words handed to and from a direction's lead
+	handovers        relayfold.HandoverBook        // the owner's words handed to and from a direction's lead
 	avail            availBook                     // availability_wire.go: the rounds the manager saw, and the component
 	quiet            quietBook                     // quiet.go
 	supervise        superviseBook                 // supervise_signals.go
@@ -679,7 +684,7 @@ func New(o Options) *Service {
 	} else if b, ok := o.Hub.(*BusHub); ok && b.speakerTurnsImport {
 		s.speakerTurnsImport.Store(true)
 	} else if o.RepositoryConfig != "" {
-		if own, err := readOwnConfig(o.RepositoryConfig); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
+		if own, err := ownconfig.Read(o.RepositoryConfig, maxSupervisionBatchMinutes); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
 			s.speakerTurnsImport.Store(true)
 		}
 	}
@@ -719,12 +724,10 @@ func New(o Options) *Service {
 	s.models().LastGoodRoutes()  // execution_lastgood.go
 	s.models().ExecutionRoutes() // execution_routes.go
 	s.executionPoolRoutes()      // execpool_layer.go
-	s.entityLinks().Routes()     // entitylinks/entity_links.go
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
 	s.agentNaming().Routes()
-	s.questionReadRoutes() // question_reads.go
 	s.alwaysRoutes()
 	s.infoAccessRoutes()
 	s.trackRoutes()
@@ -738,9 +741,9 @@ func New(o Options) *Service {
 	s.ruleSuggestionRoutes()
 	s.northStar().Routes()
 	s.selfCheckRoutes()
-	s.urgentcall().Routes()  // urgentcall/urgent_call.go
-	s.liveCallsOf().Routes() // livecalls/live_calls.go
-	s.attentionRoutes()      // attention.go
+	s.urgentcall().Routes()                                                                                             // urgentcall/urgent_call.go
+	livecalls.NewWired(s, s, s.broadcastLiveCalls, &s.calls, func() bool { return !s.writerLease.D3Closed() }).Routes() // livecalls/live_calls.go
+	s.attentionRoutes()                                                                                                 // attention.go
 	s.reporterRoutes()
 	s.directionRoutes()
 	s.directionOutsideRoutes()
@@ -782,15 +785,21 @@ func New(o Options) *Service {
 	}
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
-	s.overviewDigestRoutes()        // PR-D2: server-owned overview digest (overviewdigest component)
-	reg := s.newRegistry()          // the typed seam the modules register through (seam_ports.go)
-	defer reg.Seal()                // New returns it sealed: registering later is a defect
-	assembly.Register(reg, s.store) // the core components, before optional modules load (kernel/assembly)
+	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
+	defer reg.Seal()       // New returns it sealed: registering later is a defect
+	assembly.Register(reg, s.store, s,
+		func(id string) (string, bool) { m, ok := s.fleetMachine(id); return m.ID, ok },
+		s.extensionReaderRequest,
+		s.entityHidesSession,
+		todoWriter,
+		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
+		s.spaceCwd)
 	// saved's legacy untyped ports, until #15222 types them; a new module takes typed ports through its NewModule.
 	reg.Register(saved.NewModule(func() any { return s.store() }, s.event))
 	reg.Register(s.externalSources().SourceRoutes())
 	reg.Register(s.externalSources().WatchRoutes())
 	reg.Register(integrationsV1Compat{s: s})
+	reg.Register(s.overviewDigestRoutes().WithIDs(promisecheckadapt.IDs)) // the Overview's digest and outline; its extraction (#38708)
 	s.capabilityCatalogRoutes()
 	reg.Register(source.NewModule(ownerWordsHost{s, s}))   // owner_messages (ownerwords/source; its host: owner_agent_words.go)
 	reg.Register(hometerm.NewModule(ownerWordsHost{s, s})) // home_terminal_read (#24424; listed: homeTerminalTools)
@@ -878,6 +887,10 @@ func (s *Service) handleFallback(pattern string, fn http.HandlerFunc) {
 func (s *Service) Routes() []string { return s.moduleRuntime.Current().Routes() }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		s.prefs.profileFlight.Invalidate()
+		defer s.prefs.profileFlight.Invalidate()
+	}
 	if err := s.deletedConversationRequest(r); err != nil {
 		apierr.Call(w, err)
 		return
@@ -898,6 +911,12 @@ func todoWriter(r *http.Request) bool {
 
 // store returns the assistant's current Store (nil when running without a database).
 func (s *Service) store() Store {
+	s.bindRelayBooks()
+	return s.currentStore()
+}
+
+// currentStore reads the injected store without binding the relay books (their load callbacks use it).
+func (s *Service) currentStore() Store {
 	if fn := s.storeFn.Load(); fn != nil && *fn != nil {
 		return (*fn)()
 	}
@@ -934,6 +953,7 @@ func (s *Service) setStore(fn func() Store) {
 		database.UseTodoState(statestore.Machine{})
 	}
 	s.storeFn.Store(&fn)
+	s.bindRelayBooks()
 	traytell.Invalidate()
 }
 
@@ -1216,6 +1236,12 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
+	endorsed, err := larkxComponent(s).EndorseNodeCall(method, params, kept, func(id string) string { return s.visitorOfNonGuest(ctx, device, id) }, func() bool { return s.nodeSupportsVisitor(device) })
+	if err != nil {
+		laterTaken(false)
+		return beforeNodeWrite(method, rpc.NotSent(err))
+	}
+	params = endorsed
 	var round *roundStart
 	if p, ok := params.(map[string]any); ok && method == DeviceAssistantSend && !meetingSource(p) {
 		round = s.roundStarting(device, p, roundKind) // read before the send: its conversation is working right after
@@ -1260,7 +1286,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
-	cctx, cancel, bounded := s.toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
+	cctx, cancel, bounded := toolnodewait.Bound(ctx, method, s.toolNodeWait) // a model's tool waits for a silent node only so long
 	if channelStart && method == DeviceAssistantSend {
 		a.issued = true
 	}
@@ -1272,11 +1298,17 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if err != nil && sessionSend {
 		if sent, ok := params.(map[string]any); ok {
 			id, _ := sent["session_id"].(string)
-			err = s.dialogRefusal(ctx, proto.Session{MachineID: device, SessionID: id}, err)
+			err = screencard.Refusal(ctx, s, proto.Session{MachineID: device, SessionID: id}, err)
 		}
 	}
-	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), errNodeSilent) {
-		err = s.nodeSilent(device, method, err)
+	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), toolnodewait.ErrNodeSilent) {
+		lastReport := time.Duration(-1) // none known
+		if s.devs != nil {
+			if _, sample, _ := s.devs.MachineResources(device); sample != nil && !sample.ObservedAt().IsZero() {
+				lastReport = max(time.Since(sample.ObservedAt()), 0)
+			}
+		}
+		err = toolnodewait.NewSilentError(err, s.machineName(device), method, s.toolNodeWait, lastReport)
 	}
 	cancel()
 	taken = (err == nil && !logicalQueuedOrDup(res)) || (err != nil && !sendNotTaken(err))
@@ -1471,12 +1503,17 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 		n.ID = "ntf_" + randomHex(8)
 	}
 	// A track's push_cap holds the level (track_attention.go).
-	s.capTrackPush(ctx, &n)
+	s.notifyGate().CapPush(ctx, &n)
 	s.applyTodosV2PushAttention(ctx, &n)
 	src := cardSourceOf(ctx)
 	n.GateClass = cardGateClass(src, n)
 	if n.Asked { // the conversation pushed what matters itself: its own finished push is left out (fleet_push.go)
 		s.noteAsked(n.SessionID)
+	}
+	ctx = withCardLedger(ctx, src, n.SessionID)
+	if held, ok := pushgrade.LocalUnverifiedP0Hold(n, s.hello(ctx).UnverifiedP0Held); ok {
+		s.noteCardResult(ctx, src, n, held)
+		return held, nil
 	}
 	res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 	if err != nil {
@@ -1771,7 +1808,7 @@ func (s *Service) TurnStarted(ctx context.Context, r SessionRef) {
 	if s.meetingTurnStarted(r.MachineID, r.SessionID, true) {
 		return // a meeting's batch started it: a side exchange (meeting_turns.go)
 	}
-	s.approvalAnswerTurnStarted(r)
+	clarifyFlow.TurnStarted(clarifyPortFor(s), r.MachineID, r.SessionID)
 	s.turnStartedObserved(ctx, r, true, startRow{})
 }
 
@@ -1792,7 +1829,7 @@ func (s *Service) TurnEnded(ctx context.Context, r SessionRef) {
 	s.clearDeliveryFollowupTurn(r.SessionID)
 	s.a2aRecipientIdle(ctx, a2aRef{r.MachineID, r.SessionID})
 	if ctx.Value(approvalEndHandledKey{}) == nil { // turnEndSeen did both already (fleet_sessions.go)
-		s.approvalAnswerTurnEnded(r)
+		clarifyFlow.TurnEnded(clarifyPortFor(s), r.MachineID, r.SessionID)
 		s.autonomyEngine().ClearExternalDataTurnOnTurnEnded(s.canonical(r.MachineID), r.SessionID)
 	}
 	meeting := s.meetingTurnEnded(r.MachineID, r.SessionID)
@@ -1974,4 +2011,9 @@ func registerAiSearch(reg *seam.Registry, s *Service) {
 			return aisearch.SafeDirectChat(ctx, cfg, req)
 		}),
 	))
+}
+
+// broadcastLiveCalls sends the apps the changed live_calls message; Hub's broadcast reads the receiver's Service.
+func (s *Service) broadcastLiveCalls(ctx context.Context, end ...assistantwire.LiveCallID) {
+	s.broadcastEvent(ctx, assistantwire.LiveCallsChanged{Type: assistantwire.LiveCallsMessageTypeLiveCalls, End: end})
 }

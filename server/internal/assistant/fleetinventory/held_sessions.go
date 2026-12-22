@@ -6,10 +6,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// HeldOnlySessions returns canonical session keys whose pending cards are all held by a supervisor or assistant.
-// The folded callback resolves the session's current parent and side conversation.
+// HeldOnlySessions returns canonical session keys whose pending cards are all held by a supervisor or assistant: a
+// card counts for its own session, the row it folds under, its side session and the rows of its machine it passes on
+// the way up (Fold.Via), as FileCards files it. place is FileCards' (Fold.Placement and Fold.Via).
 func HeldOnlySessions(snap []proto.Interaction, canonical func(string) string,
-	folded func(machine, session string) (underMachine, under, side string)) map[[2]string]bool {
+	place func(machine, sid string) (underMachine, under, as, side string, via []string)) map[[2]string]bool {
 	if len(snap) == 0 {
 		return nil
 	}
@@ -33,9 +34,12 @@ func HeldOnlySessions(snap []proto.Interaction, canonical func(string) string,
 	}
 	for _, ix := range snap {
 		mid := canonical(ix.MachineID)
-		underMid, under, side := folded(mid, ix.SessionID)
+		underMid, under, _, side, via := place(mid, ix.SessionID)
 		if under == "" && ix.FoldedUnder != "" {
 			under, underMid, side = ix.FoldedUnder, ix.FoldedUnderMachineID, ix.FoldedSide
+		}
+		for _, row := range via {
+			mark(mid, row, ix.Delegating)
 		}
 		mark(mid, ix.SessionID, ix.Delegating)
 		if under != "" {

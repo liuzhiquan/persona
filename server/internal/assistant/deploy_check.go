@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/identity"
 	"maps"
 	"net/http"
 	"slices"
@@ -75,6 +76,12 @@ type issueStateForge interface {
 // hubBuildReader is a hub that can say what it runs (BusHub: its /api/v1/health).
 type hubBuildReader interface {
 	HubBuild(ctx context.Context) (version, commit string, err error)
+}
+
+// deployReceipt identifies the PR's commit in the running build and how the manifest named it.
+type deployReceipt struct {
+	sha    string
+	byHead bool
 }
 
 // deployProbe is how a Service checks deploys: the hub's build and the forge. Nil fields are the real ones.
@@ -155,7 +162,11 @@ func (s *Service) checkPRDeployment(ctx context.Context, pr string, checkMerge b
 		return deployResult{State: deployUnverified}
 	}
 	// A repaired receipt changes what we know about the running build, including during a GitHub pause.
-	l := s.deployedListFor(hub)
+	paths := s.deploy.listPaths
+	if paths == nil {
+		paths = update.DeployedCommitPaths(identity.HomeDir())
+	}
+	l := s.deploy.files.For(hub, paths)
 	hasList := l != nil && strings.EqualFold(l.Repository(), repo)
 	var receipt deployReceipt
 	if hasList {

@@ -504,10 +504,13 @@ The remaining Persona overrides serve specific launch paths (#31306):
   than falling back.
   The token is a 64-hex session-lifetime reusable credential (an 8-hex Node-process epoch prefix plus random entropy),
   not a one-time token. The local socket accepts it only from the verified `personad mcp` helper process (same user,
-  exact `mcp` argument, and kernel peer executable and argv[0] resolving by OS file identity to either the binary
-  image recorded at issuance or the node's current binary). Pure path equality never bypasses the image check: a
-  different file installed at the same path is rejected, while a deleted old issued image path remains accepted for
-  its already-running helper; a symlinked rolling upgrade reaches the new image through the current node binary.
+  exact `mcp` argument, and a program that is the binary recorded at issuance or the node's current binary). On
+  Linux that program is the file the kernel is running for the peer (`/proc/<pid>/exe`), compared by device and
+  inode with no path consulted; the node keeps each issued binary open while its registry lives, so a helper still
+  running a removed old version stays accepted and a symlinked rolling upgrade reaches the new image through the
+  current node binary. macOS checks by path: the kernel-recorded executable path and argv[0] must each hold one of
+  those binaries by file identity; a different file at the same path is rejected, while a deleted old issued path
+  remains accepted for its already-running helper.
   Execution requires the bound session pane to be live and normalizes a native Codex thread ID to the Persona public
   session ID (including non-default Codex homes); waiting-row promotion atomically moves pane, state, live row and
   grant from placeholder to public thread so placeholder/native/public IDs are never mixed. When the pane is

@@ -25,6 +25,7 @@ import { DocMarkdown, DocTree } from "./DocContent";
 import { docOutline, hubReader, loadDoc, mediaURL, prepareMarkdown, privateDocAttrs, readInfo, readSummary, type DocContent, type DocInfo, type OutlineItem } from "./feishu-doc";
 import { giveContext, giveEdit, handoffLabel } from "./handoff";
 import { QuoteIcon } from "./QuoteIcon";
+import { DOC_SUMMARY_CARD_CLASS, DocSummaryCardTitleAtom } from "./LinkPanelAtoms";
 import {
   projectWebPreviewToolbar,
   WEB_PREVIEW_COPY_LINK,
@@ -345,10 +346,9 @@ function SummaryCard({ text }: { text: string }) {
     if (el) setLong(el.scrollHeight > 104);
   }, [text]);
   return (
-    <section aria-label={t("link-linkpanel.ai_summary")} className="mt-4 rounded-card bg-accent-tint/50 px-3.5 py-3 shadow-hairline">
+    <section aria-label={t("link-linkpanel.ai_summary")} className={DOC_SUMMARY_CARD_CLASS}>
       <div className="flex items-center gap-1.5">
-        <Icon name="sparkles" size={13} className="shrink-0 text-accent-ink" />
-        <span className="flex-1 text-tree-row font-semibold text-ink">{t("link-linkpanel.ai_summary")}</span>
+        <DocSummaryCardTitleAtom title={t("link-linkpanel.ai_summary")} />
         {long && (
           /* expands or collapses the cached AI summary card */
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded px-1.5 py-0.5 text-label whitespace-nowrap text-accent-ink hover:bg-accent-tint">

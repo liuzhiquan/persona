@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"slices"
 	"strings"
 	"sync"
@@ -17,18 +18,18 @@ import (
 )
 
 // handoverList is the hand-overs s keeps, oldest first.
-func handoverList(s *Service) []handover {
+func handoverList(s *Service) []relayfold.Handover {
 	b := &s.handovers
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.loadLocked(context.Background(), s) {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	if !b.LoadLocked(context.Background()) {
 		return nil
 	}
-	out := make([]handover, 0, len(b.m))
-	for _, e := range b.m {
+	out := make([]relayfold.Handover, 0, len(b.M))
+	for _, e := range b.M {
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(x, y handover) int { return x.At.Compare(y.At) })
+	slices.SortFunc(out, func(x, y relayfold.Handover) int { return x.At.Compare(y.At) })
 	return out
 }
 
@@ -43,7 +44,7 @@ func handoverState(s *Service, id string) string {
 }
 
 // onlyHandover is the one hand-over s keeps.
-func onlyHandover(t *testing.T, s *Service) handover {
+func onlyHandover(t *testing.T, s *Service) relayfold.Handover {
 	t.Helper()
 	list := handoverList(s)
 	if len(list) != 1 {
@@ -54,9 +55,9 @@ func onlyHandover(t *testing.T, s *Service) handover {
 
 // pendingHandovers counts the hand-overs of sends not accepted yet.
 func pendingHandovers(s *Service) int {
-	s.handovers.mu.Lock()
-	defer s.handovers.mu.Unlock()
-	return len(s.handovers.pending)
+	s.handovers.Mu.Lock()
+	defer s.handovers.Mu.Unlock()
+	return len(s.handovers.Pending)
 }
 
 // A quoted conversation_send with a direction's lead on either end is one hand-over: from the main conversation to the
@@ -78,7 +79,7 @@ func TestHandoverEntriesAreMadeForQuotedSendsWithALead(t *testing.T) {
 	d.send(t, d.mainID, d.leaderID, `"text":"take this one: the export fix","quote":"latest"`)
 	e := onlyHandover(t, d.s)
 	if e.ID == "" || e.From != d.mainID || e.To != d.leaderID || e.ToTitle != "Export lead" || e.Conversation != d.mainID ||
-		e.MessageID != "m-owner" || e.State != handoverDelivered || e.Code != "" || e.At.IsZero() || e.ChangedAt.Before(e.At) {
+		e.MessageID != "m-owner" || e.State != relayfold.HandoverDelivered || e.Code != "" || e.At.IsZero() || e.ChangedAt.Before(e.At) {
 		t.Fatalf("main → lead: %+v", e)
 	}
 	if text, _ := d.f.lastSend(t)["text"].(string); strings.Contains(text, e.ID) {
@@ -93,7 +94,7 @@ func TestHandoverEntriesAreMadeForQuotedSendsWithALead(t *testing.T) {
 	}
 	back := list[1]
 	if back.From != d.leaderID || back.To != d.mainID || back.ToTitle != mainTitle || back.Conversation != d.mainID ||
-		back.MessageID != "m-owner" || back.State != handoverDelivered {
+		back.MessageID != "m-owner" || back.State != relayfold.HandoverDelivered {
 		t.Fatalf("lead → main: %+v", back)
 	}
 
@@ -137,21 +138,21 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 			e := onlyHandover(t, d.s)
 			switch way {
 			case "sent at once":
-				if e.State != handoverDelivered {
+				if e.State != relayfold.HandoverDelivered {
 					t.Fatalf("sent at once: %s (%s)", e.State, out)
 				}
 			case "from the queue":
-				if e.State != handoverQueued || d.s.queuedFor(d.leaderID) != 1 {
+				if e.State != relayfold.HandoverQueued || d.s.queuedFor(d.leaderID) != 1 {
 					t.Fatalf("while the lead works: %s, %d queued (%s)", e.State, d.s.queuedFor(d.leaderID), out)
 				}
 				d.setStatus("", "")
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
 			case "in doubt, found later":
-				if e.State != handoverQueued || !strings.Contains(out, "Waiting to confirm delivery") {
+				if e.State != relayfold.HandoverQueued || !strings.Contains(out, "Waiting to confirm delivery") {
 					t.Fatalf("a try in doubt: %s (%s)", e.State, out)
 				}
 				drainRelayTest(t, d.s, d.idle(d.leaderID)) // not in the transcript yet: still in doubt
-				if s := handoverState(d.s, e.ID); s != handoverQueued || d.s.queuedFor(d.leaderID) != 1 {
+				if s := handoverState(d.s, e.ID); s != relayfold.HandoverQueued || d.s.queuedFor(d.leaderID) != 1 {
 					t.Fatalf("a try in doubt not found: %s, %d queued", s, d.s.queuedFor(d.leaderID))
 				}
 				d.f.mu.Lock()
@@ -160,12 +161,12 @@ func TestHandoverGoesQueuedDeliveredAnswered(t *testing.T) {
 				advanceRelayLook(t, d.s, d.leaderID, 1)
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
 			}
-			if s := handoverState(d.s, e.ID); s != handoverDelivered || d.s.queuedFor(d.leaderID) != 0 {
+			if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered || d.s.queuedFor(d.leaderID) != 0 {
 				t.Fatalf("gone in: %s, %d queued", s, d.s.queuedFor(d.leaderID))
 			}
 
 			d.send(t, d.leaderID, d.mainID, `"text":"on it; the fix lands today"`)
-			if s := handoverState(d.s, e.ID); s != handoverAnswered {
+			if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 				t.Fatalf("after the lead's answer went in: %s", s)
 			}
 		})
@@ -192,11 +193,11 @@ func TestHandoverAnswerIsMatchedOnTheEntries(t *testing.T) {
 			case "more than an hour": // the hand-over and the hop record both an hour and more old
 				ago := relayHopMemory + time.Minute
 				h := &d.s.handovers
-				h.mu.Lock()
-				aged := h.m[e.ID]
+				h.Mu.Lock()
+				aged := h.M[e.ID]
 				aged.At, aged.ChangedAt = aged.At.Add(-ago), aged.ChangedAt.Add(-ago)
-				h.m[e.ID] = aged
-				h.mu.Unlock()
+				h.M[e.ID] = aged
+				h.Mu.Unlock()
 				b := &d.s.relays
 				b.mu.Lock()
 				hp := b.st.Hops[d.leaderID]
@@ -212,7 +213,7 @@ func TestHandoverAnswerIsMatchedOnTheEntries(t *testing.T) {
 				args += `,"quote":"latest"`
 			}
 			d.send(t, d.leaderID, d.mainID, args)
-			if s := handoverState(d.s, e.ID); s != handoverAnswered {
+			if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 				t.Fatalf("after %s: %s", after, s)
 			}
 			if after == "a quote in the answer" { // it went free, so the hop record took it for a request of its own
@@ -255,7 +256,7 @@ func TestAnAnswerWhileItsHandoverIsInDoubt(t *testing.T) {
 			e := onlyHandover(t, d.s)
 			d.send(t, d.leaderID, d.mainID, `"text":"on it; the fix lands today"`) // before any look
 			h := handoverList(d.s)[0]
-			if h.State != handoverQueued || h.AnswerAt.IsZero() {
+			if h.State != relayfold.HandoverQueued || h.AnswerAt.IsZero() {
 				t.Fatalf("an answer while in doubt: %+v", h)
 			}
 			if found {
@@ -263,7 +264,7 @@ func TestAnAnswerWhileItsHandoverIsInDoubt(t *testing.T) {
 				d.f.items = append(d.f.items, proto.Item{Seq: len(d.f.items) + 1, Role: "user", Kind: proto.KindText, Text: tried, TS: time.Now()})
 				d.f.mu.Unlock()
 				drainRelayTest(t, d.s, d.idle(d.leaderID))
-				if s := handoverState(d.s, e.ID); s != handoverAnswered {
+				if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 					t.Fatalf("found by the look: %s", s)
 				}
 			} else {
@@ -276,7 +277,7 @@ func TestAnAnswerWhileItsHandoverIsInDoubt(t *testing.T) {
 					}
 					drainRelayTest(t, d.s, d.idle(d.leaderID))
 				}
-				if got := handoverList(d.s)[0]; got.State != handoverDelivered || !got.AnswerAt.IsZero() {
+				if got := handoverList(d.s)[0]; got.State != relayfold.HandoverDelivered || !got.AnswerAt.IsZero() {
 					t.Fatalf("sent again after the looks: %+v", got)
 				}
 			}
@@ -284,9 +285,9 @@ func TestAnAnswerWhileItsHandoverIsInDoubt(t *testing.T) {
 			d.send(t, d.mainID, d.leaderID, `"text":"and the import","quote":"m-owner-2"`)
 			newer := handoverList(d.s)[1]
 			d.send(t, d.leaderID, d.mainID, `"text":"the import is fixed too"`)
-			want := handoverAnswered
+			want := relayfold.HandoverAnswered
 			if !found { // the next answer takes the older one, delivered and not answered yet
-				want = handoverDelivered
+				want = relayfold.HandoverDelivered
 			}
 			if s := handoverState(d.s, newer.ID); s != want {
 				t.Fatalf("the newer hand-over after the next answer: %s, want %s", s, want)
@@ -303,11 +304,11 @@ func TestAnExpiredHandoverIsNotAnswered(t *testing.T) {
 	d.send(t, d.mainID, d.leaderID, `"text":"take this one: the export fix","quote":"latest"`)
 	e := onlyHandover(t, d.s)
 	h := &d.s.handovers
-	h.mu.Lock()
-	old := h.m[e.ID]
-	old.At = old.At.Add(-handoverMemory - time.Hour)
-	h.m[e.ID] = old
-	h.mu.Unlock()
+	h.Mu.Lock()
+	old := h.M[e.ID]
+	old.At = old.At.Add(-relayfold.HandoverMemory - time.Hour)
+	h.M[e.ID] = old
+	h.Mu.Unlock()
 	d.setStatus(d.mainID, proto.StatusWorking)
 	d.send(t, d.leaderID, d.mainID, `"text":"on it"`)
 	if q := queuedRelays(d.s, d.mainID); len(q) != 1 || q[0].Answers != "" {
@@ -315,10 +316,10 @@ func TestAnExpiredHandoverIsNotAnswered(t *testing.T) {
 	}
 	d.setStatus("", "")
 	drainRelayTest(t, d.s, d.idle(d.mainID))
-	if s := handoverState(d.s, e.ID); s == handoverAnswered {
+	if s := handoverState(d.s, e.ID); s == relayfold.HandoverAnswered {
 		t.Fatal("an expired hand-over was answered")
 	}
-	if d.s.handoverSet(e.ID, handoverAnswered, "", nil) {
+	if d.s.handovers.Set(e.ID, relayfold.HandoverAnswered, "", nil) {
 		t.Fatal("an expired hand-over changed state")
 	}
 }
@@ -327,45 +328,44 @@ func TestAnExpiredHandoverIsNotAnswered(t *testing.T) {
 // relay lock, and a drain may have delivered the message meanwhile), not from answered, and nothing comes out of
 // not_delivered.
 func TestAHandoverStateNeverGoesBack(t *testing.T) {
-	ctx := context.Background()
 	s, _ := newQuietService(t)
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
 	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
 	made := func() string {
 		t.Helper()
-		id, done := s.handoverFor(ctx, "conv1", "lead1", "Lead", quote)
+		id, done := s.handoverFor(context.Background(), "conv1", "lead1", "Lead", quote)
 		t.Cleanup(done)
 		return id
 	}
 	// queueRelay's queued comes after a drain delivered the message.
 	late := made()
-	if !s.handoverSet(late, handoverDelivered, "", nil) {
+	if !s.handovers.Set(late, relayfold.HandoverDelivered, "", nil) {
 		t.Fatal("not delivered")
 	}
 	s.queueRelay("lead1", relayMsg{From: "conv1", FromTitle: "Main", Tool: "conversation_send", Text: "take this", At: time.Now().UTC(), Handover: late})
-	if got := handoverState(s, late); got != handoverDelivered {
+	if got := handoverState(s, late); got != relayfold.HandoverDelivered {
 		t.Fatalf("a late queued took a delivered hand-over back to %s", got)
 	}
 	answered := made()
-	for _, state := range []string{handoverQueued, handoverDelivered, handoverAnswered} {
-		if !s.handoverSet(answered, state, "", nil) {
+	for _, state := range []string{relayfold.HandoverQueued, relayfold.HandoverDelivered, relayfold.HandoverAnswered} {
+		if !s.handovers.Set(answered, state, "", nil) {
 			t.Fatalf("not %s", state)
 		}
 	}
 	ended := made()
-	if !s.handoverSet(ended, handoverQueued, "", nil) || !s.handoverSet(ended, handoverNotDelivered, "unheard_of", nil) {
+	if !s.handovers.Set(ended, relayfold.HandoverQueued, "", nil) || !s.handovers.Set(ended, relayfold.HandoverNotDelivered, "unheard_of", nil) {
 		t.Fatal("not ended")
 	}
 	for _, tc := range []struct {
 		id, from string
 		to       []string
 	}{
-		{late, handoverDelivered, []string{handoverQueued}},
-		{answered, handoverAnswered, []string{handoverQueued, handoverDelivered, handoverNotDelivered}},
-		{ended, handoverNotDelivered, []string{handoverQueued, handoverDelivered, handoverAnswered}},
+		{late, relayfold.HandoverDelivered, []string{relayfold.HandoverQueued}},
+		{answered, relayfold.HandoverAnswered, []string{relayfold.HandoverQueued, relayfold.HandoverDelivered, relayfold.HandoverNotDelivered}},
+		{ended, relayfold.HandoverNotDelivered, []string{relayfold.HandoverQueued, relayfold.HandoverDelivered, relayfold.HandoverAnswered}},
 	} {
 		for _, to := range tc.to {
-			if s.handoverSet(tc.id, to, "", nil) || handoverState(s, tc.id) != tc.from {
+			if s.handovers.Set(tc.id, to, "", nil) || handoverState(s, tc.id) != tc.from {
 				t.Errorf("%s went back to %s", tc.from, to)
 			}
 		}
@@ -375,7 +375,6 @@ func TestAHandoverStateNeverGoesBack(t *testing.T) {
 // A hand-over dropped because its receiver is gone is not delivered before the queue without it is saved: a manager
 // that stops in between leaves no hand-over saying queued for a message that is gone.
 func TestAGoneHandoverEndsBeforeItsMessageLeavesTheQueue(t *testing.T) {
-	ctx := context.Background()
 	st := &handoverOrderStore{memStore: &memStore{}}
 	s, f := newQuietServiceOn(t, &memOver{memStore: st.memStore, putSetting: st.putSetting})
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
@@ -384,16 +383,16 @@ func TestAGoneHandoverEndsBeforeItsMessageLeavesTheQueue(t *testing.T) {
 	f.mu.Unlock()
 	lead := proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}, lead)
-	id, done := s.handoverFor(ctx, "conv1", "lead1", "Lead", &relayRequest{BriefRequest: BriefRequest{Conversation: "conv1", MessageID: "m1"}})
+	id, done := s.handovers.For("conv1", "lead1", "Lead", "conv1", "m1")
 	s.queueRelay("lead1", relayMsg{From: "conv1", FromTitle: "Main", Tool: "conversation_send", Text: "take this", At: time.Now().UTC(), Handover: id})
 	done()
 	st.watch(id)
 	refuseSendsTo(f, "lead1", errors.New("conversation lead1 is gone"))
 	drainSettled(t, s, lead)
-	if got := handoverState(s, id); got != handoverNotDelivered {
+	if got := handoverState(s, id); got != relayfold.HandoverNotDelivered {
 		t.Fatalf("gone: %s", got)
 	}
-	if seen := st.seen(); len(seen) == 0 || seen[0] != handoverNotDelivered {
+	if seen := st.seen(); len(seen) == 0 || seen[0] != relayfold.HandoverNotDelivered {
 		t.Fatalf("when the queue without it was saved, the saved hand-over said %q", seen)
 	}
 }
@@ -424,8 +423,8 @@ func (o *handoverOrderStore) putSetting(ctx context.Context, key string, v any) 
 	id := o.id
 	o.mu.Unlock()
 	if rs, ok := v.(relayState); ok && id != "" && !slices.ContainsFunc(rs.Queue["lead1"], func(m relayMsg) bool { return m.Handover == id }) {
-		var m map[string]handover
-		if _, err := o.memStore.Setting(ctx, handoversKey, &m); err != nil {
+		var m map[string]relayfold.Handover
+		if _, err := o.memStore.Setting(ctx, relayfold.HandoversKey, &m); err != nil {
 			return err
 		}
 		o.mu.Lock()
@@ -448,7 +447,7 @@ func TestAHandoverQueuedForALostBackgroundSupervisor(t *testing.T) {
 			d := newDispatchPolicyHarness(t)
 			stopHolds(t, d.s)
 			quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
-			id, done := d.s.handoverFor(ctx, d.leaderID, d.bgID, "Background", quote)
+			id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 			d.s.queueRelay(d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send", Text: "check this",
 				At: time.Now().UTC(), Handover: id, Quote: quote})
 			done()
@@ -462,17 +461,17 @@ func TestAHandoverQueuedForALostBackgroundSupervisor(t *testing.T) {
 			d.s.backgroundLost(ctx, d.bgID, to, d.s.webBase(ctx))
 			e := onlyHandover(t, d.s)
 			if !moves {
-				if e.State != handoverNotDelivered || e.Code != handoverGone || d.s.queuedFor(d.bgID) != 0 {
+				if e.State != relayfold.HandoverNotDelivered || e.Code != relayfold.HandoverGone || d.s.queuedFor(d.bgID) != 0 {
 					t.Fatalf("dropped: %+v", e)
 				}
 				return
 			}
-			if e.State != handoverQueued || e.To != d.mainID || e.ToTitle != conversationName(d.idle(d.mainID), d.mainID) {
+			if e.State != relayfold.HandoverQueued || e.To != d.mainID || e.ToTitle != conversationName(d.idle(d.mainID), d.mainID) {
 				t.Fatalf("moved: %+v", e)
 			}
 			d.setStatus(d.mainID, proto.StatusIdle)
 			drainRelayTest(t, d.s, d.idle(d.mainID))
-			if s := handoverState(d.s, id); s != handoverDelivered || d.f.sentTo(d.mainID) != 1 {
+			if s := handoverState(d.s, id); s != relayfold.HandoverDelivered || d.f.sentTo(d.mainID) != 1 {
 				t.Fatalf("after it went into the main conversation: %s, %d sent", s, d.f.sentTo(d.mainID))
 			}
 		})
@@ -499,17 +498,17 @@ func TestTwoHandoversAreAnsweredOldestFirst(t *testing.T) {
 		t.Fatalf("queued answers %+v, want the first for %s and the second for %s", q, list[0].ID, list[1].ID)
 	}
 	for _, e := range list {
-		if s := handoverState(d.s, e.ID); s != handoverDelivered {
+		if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 			t.Fatalf("answered before the answer went in: %s %s", e.ID, s)
 		}
 	}
 	d.setStatus("", "")
 	drainRelayTest(t, d.s, d.idle(d.mainID))
-	if a, b := handoverState(d.s, list[0].ID), handoverState(d.s, list[1].ID); a != handoverAnswered || b != handoverDelivered {
+	if a, b := handoverState(d.s, list[0].ID), handoverState(d.s, list[1].ID); a != relayfold.HandoverAnswered || b != relayfold.HandoverDelivered {
 		t.Fatalf("after the first answer went in: %s, %s", a, b)
 	}
 	drainRelayTest(t, d.s, d.idle(d.mainID))
-	if b := handoverState(d.s, list[1].ID); b != handoverAnswered {
+	if b := handoverState(d.s, list[1].ID); b != relayfold.HandoverAnswered {
 		t.Fatalf("after the second answer went in: %s", b)
 	}
 }
@@ -543,12 +542,12 @@ func TestARefusedAnswerLeavesItsHandoverDelivered(t *testing.T) {
 					t.Fatalf("a refused answer is still queued (%d)", n)
 				}
 			}
-			if s := handoverState(d.s, e.ID); s != handoverDelivered {
+			if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 				t.Fatalf("after a refused answer: %s", s)
 			}
 			refuseSendsTo(d.f, d.mainID, nil)
 			d.send(t, d.leaderID, d.mainID, `"text":"on it, second try"`)
-			if s := handoverState(d.s, e.ID); s != handoverAnswered {
+			if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 				t.Fatalf("after the next answer went in: %s", s)
 			}
 		})
@@ -564,7 +563,7 @@ func TestQueuedHandoverThatWillNotGoIsNotDelivered(t *testing.T) {
 		code string
 	}{
 		{"refused for good", &rpc.Error{Code: "unheard_of", Message: "this conversation will not take it"}, "unheard_of"},
-		{"gone", errors.New("conversation leader-dp-1 is gone"), handoverGone},
+		{"gone", errors.New("conversation leader-dp-1 is gone"), relayfold.HandoverGone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDispatchPolicyHarness(t)
@@ -573,14 +572,14 @@ func TestQueuedHandoverThatWillNotGoIsNotDelivered(t *testing.T) {
 			d.setStatus(d.leaderID, proto.StatusWorking)
 			d.send(t, d.mainID, d.leaderID, `"text":"take this one: the export fix","quote":"latest"`)
 			e := onlyHandover(t, d.s)
-			if e.State != handoverQueued {
+			if e.State != relayfold.HandoverQueued {
 				t.Fatalf("queued: %+v", e)
 			}
 			d.setStatus("", "")
 			refuseSendsTo(d.f, d.leaderID, tc.err)
 			drainSettled(t, d.s, d.idle(d.leaderID))
 			got := onlyHandover(t, d.s)
-			if got.State != handoverNotDelivered || got.Code != tc.code || d.s.queuedFor(d.leaderID) != 0 {
+			if got.State != relayfold.HandoverNotDelivered || got.Code != tc.code || d.s.queuedFor(d.leaderID) != 0 {
 				t.Fatalf("%s: %+v, %d queued", tc.name, got, d.s.queuedFor(d.leaderID))
 			}
 			if tc.name == "refused for good" {
@@ -600,24 +599,24 @@ func TestHandoversAreKeptLikeTheQuotes(t *testing.T) {
 	s, _ := newQuietServiceOn(t, store)
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
 	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: "conv1", MessageID: "m1", Text: quotedWords}}
-	if id, done := s.handoverFor(ctx, "conv1", "conv2", "Research", quote); id != "" {
+	if id, done := s.handoverFor(context.Background(), "conv1", "conv2", "Research", quote); id != "" {
 		done()
 		t.Fatalf("a hand-over between two conversations neither of which is a lead: %s", id)
 	}
-	id, done := s.handoverFor(ctx, "conv1", "lead1", "Lead", quote)
-	if !s.handoverSet(id, handoverQueued, "", nil) {
+	id, done := s.handoverFor(context.Background(), "conv1", "lead1", "Lead", quote)
+	if !s.handovers.Set(id, relayfold.HandoverQueued, "", nil) {
 		t.Fatal("not queued")
 	}
 	done()
-	if s.handoverSet(id, handoverAnswered, "", nil) || s.handoverSet(id, handoverQueued, "", nil) {
+	if s.handovers.Set(id, relayfold.HandoverAnswered, "", nil) || s.handovers.Set(id, relayfold.HandoverQueued, "", nil) {
 		t.Fatal("a queued hand-over was answered, or queued again")
 	}
 
 	restarted, _ := newQuietServiceOn(t, store)
-	if e := onlyHandover(t, restarted); e.ID != id || e.State != handoverQueued || e.To != "lead1" || e.ToTitle != "Lead" || e.MessageID != "m1" {
+	if e := onlyHandover(t, restarted); e.ID != id || e.State != relayfold.HandoverQueued || e.To != "lead1" || e.ToTitle != "Lead" || e.MessageID != "m1" {
 		t.Fatalf("after a restart: %+v", e)
 	}
-	if !restarted.handoverSet(id, handoverDelivered, "", nil) {
+	if !restarted.handovers.Set(id, relayfold.HandoverDelivered, "", nil) {
 		t.Fatal("not delivered after a restart")
 	}
 
@@ -625,18 +624,18 @@ func TestHandoversAreKeptLikeTheQuotes(t *testing.T) {
 	keptAfterOneMore := func(ages []time.Duration) []string {
 		t.Helper()
 		now := time.Now().UTC()
-		m := map[string]handover{}
+		m := map[string]relayfold.Handover{}
 		for i, age := range ages {
 			hid := fmt.Sprintf("handover_%02d", i)
-			m[hid] = handover{ID: hid, From: "conv1", To: "lead1", State: handoverDelivered, At: now.Add(-age), ChangedAt: now.Add(-age)}
+			m[hid] = relayfold.Handover{ID: hid, From: "conv1", To: "lead1", State: relayfold.HandoverDelivered, At: now.Add(-age), ChangedAt: now.Add(-age)}
 		}
-		if err := store.PutSetting(ctx, handoversKey, m); err != nil {
+		if err := store.PutSetting(ctx, relayfold.HandoversKey, m); err != nil {
 			t.Fatal(err)
 		}
 		again, _ := newQuietServiceOn(t, store)
 		setSettings(t, again, func(v *Settings) { v.Leaders = []string{"lead1"} })
-		newest, done := again.handoverFor(ctx, "conv1", "lead1", "Lead", quote)
-		again.handoverSet(newest, handoverQueued, "", nil)
+		newest, done := again.handovers.For("conv1", "lead1", "Lead", quote.Conversation, quote.MessageID)
+		again.handovers.Set(newest, relayfold.HandoverQueued, "", nil)
 		done()
 		var ids []string
 		for _, e := range handoverList(again) {
@@ -645,21 +644,21 @@ func TestHandoversAreKeptLikeTheQuotes(t *testing.T) {
 			}
 			ids = append(ids, e.ID)
 		}
-		var saved map[string]handover
-		if ok, err := store.Setting(ctx, handoversKey, &saved); !ok || err != nil || len(saved) != len(ids) {
+		var saved map[string]relayfold.Handover
+		if ok, err := store.Setting(ctx, relayfold.HandoversKey, &saved); !ok || err != nil || len(saved) != len(ids) {
 			t.Fatalf("saved %d of %d (%v, %v)", len(saved), len(ids), ok, err)
 		}
 		return ids
 	}
-	if ids := keptAfterOneMore([]time.Duration{handoverMemory + time.Hour, handoverMemory - time.Hour}); !slices.Equal(ids, []string{"handover_01", "newest"}) {
-		t.Fatalf("kept %v: want the one past %s dropped", ids, handoverMemory)
+	if ids := keptAfterOneMore([]time.Duration{relayfold.HandoverMemory + time.Hour, relayfold.HandoverMemory - time.Hour}); !slices.Equal(ids, []string{"handover_01", "newest"}) {
+		t.Fatalf("kept %v: want the one past %s dropped", ids, relayfold.HandoverMemory)
 	}
-	ages := make([]time.Duration, handoversKept)
+	ages := make([]time.Duration, relayfold.HandoversKept)
 	for i := range ages {
-		ages[i] = time.Duration(handoversKept-i) * time.Hour
+		ages[i] = time.Duration(relayfold.HandoversKept-i) * time.Hour
 	}
 	ids := keptAfterOneMore(ages)
-	if len(ids) != handoversKept || ids[0] != "handover_01" || ids[len(ids)-1] != "newest" {
-		t.Fatalf("kept %d from %s to %s: want %d, the oldest dropped", len(ids), ids[0], ids[len(ids)-1], handoversKept)
+	if len(ids) != relayfold.HandoversKept || ids[0] != "handover_01" || ids[len(ids)-1] != "newest" {
+		t.Fatalf("kept %d from %s to %s: want %d, the oldest dropped", len(ids), ids[0], ids[len(ids)-1], relayfold.HandoversKept)
 	}
 }

@@ -37,6 +37,20 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertEqual(rows(direction["agents"]).map { $0["path"] }, [.string("/persona/chat")])
     }
 
+    func testMainRowNeedsYouFollowsItsVisibleConversationTasks() throws {
+        let immediate = try value(#"{"directions":[{"id":"main","secretary":true,"counts":{"needs_you":1},"tasks":[{"id":"decision","title":"Choose the rollout","state":"needs_you"}]}]}"#)
+        let chat = try value(#"{"session_id":"main","assistant":true,"pending_interactions":0}"#)
+        let withDecision = fields(project(expanded: immediate, enabled: true, sessions: [chat]))
+        XCTAssertEqual(fields(withDecision["main"])["needsYou"], .int(1))
+        XCTAssertEqual(rows(fields(withDecision["main"])["tasks"]).map { $0["id"] }, [.string("decision")])
+
+        // The hub leaves a held-for-briefing decision out of the tree; the row must not invent a badge from a stale scalar.
+        let heldOnly = try value(#"{"directions":[{"id":"main","secretary":true,"counts":{},"tasks":[]}]}"#)
+        let quiet = fields(project(expanded: heldOnly, enabled: true, sessions: [chat]))
+        XCTAssertEqual(fields(quiet["main"])["needsYou"], .int(0))
+        XCTAssertEqual(rows(fields(quiet["main"])["tasks"]), [])
+    }
+
     func testAttentionUsesScalarFallbackAndDoesNotCountUserChecksTwice() throws {
         let main = try value(#"{"directions":[{"id":"main","secretary":true,"counts":{"needs_you":3,"stuck":1,"review":3,"user_check":2}}]}"#)
         let chat = try value(#"{"session_id":"main","assistant":true,"pending_interactions":2}"#)

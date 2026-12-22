@@ -247,8 +247,8 @@ func TestAPushThatTimedOutIsKept(t *testing.T) {
 // What the outbox keeps: not a coded answer of the hub about the item (it would get the same), but a connection the
 // hub no longer takes calls on, a timeout or a dropped bus; and never a body that is not JSON.
 func TestWhatTheOutboxKeeps(t *testing.T) {
-	if !answered(&rpc.Error{Code: "no_device", Message: "x"}) {
-		t.Error("a coded refusal kept")
+	if !answered(&rpc.Error{Code: "no_device", Message: "x"}) || answered(&rpc.Error{Code: bus.CodeStoreUnavailable, Message: "x"}) || answered(&rpc.Error{Code: assistantwire.CodeTryAgain, Message: "x"}) {
+		t.Error("a coded refusal or retry-asking hub error misclassified")
 	}
 	if answered(&rpc.Error{Code: bus.CodeStaleConnection, Message: "x"}) {
 		t.Error("a stale connection's refusal taken for the hub's answer")

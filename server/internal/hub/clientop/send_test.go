@@ -11,6 +11,11 @@ import (
 )
 
 func TestKeepableConflictAndLauncher(t *testing.T) {
+	p := map[string]any{"text": "hi", "visitor": true, "Visitor": true}
+	StripReservedSendFields(p)
+	if _, has := p["visitor"]; has || p["Visitor"] != nil || p["text"] != "hi" {
+		t.Fatalf("StripReservedSendFields did not strip visitor: %+v", p)
+	}
 	for _, code := range []string{
 		assistantwire.CodeConversationBusy,
 		assistantwire.CodeConversationCompacting,

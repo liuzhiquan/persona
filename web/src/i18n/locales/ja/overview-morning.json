@@ -95,5 +95,6 @@
   "live_sessions_other": "アクティブ {count} 件",
   "recap_today": "今日",
   "recap_yesterday": "昨日",
-  "recap_routine_off": "このルーティンは現在オフです。履歴として残しています。"
+  "recap_routine_off": "このルーティンは現在オフです。履歴として残しています。",
+  "act_now": "今すぐ対応が必要"
 }

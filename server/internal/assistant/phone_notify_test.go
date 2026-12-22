@@ -77,9 +77,10 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 		v.Leaders = []string{"dot-chat"}
 	})
 	before := time.Now().UTC().Add(-time.Second)
+	f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when it is ready", TS: time.Now().UTC().Add(-2 * time.Minute)})
 
-	// 1. Assistant conversation calling phone_notify with an allowed trigger (P0) succeeds -> recorded in both north-star and notification log.
-	res := s.mcpCall(ctx, "server", "dot-chat", "phone_notify", json.RawMessage(`{"title":"Build green","body":"All checks passed","delay_seconds":30,"push_level":"P0"}`), true)
+	// 1. Assistant conversation calling phone_notify with a verified owner_quote succeeds -> recorded in both north-star and notification log.
+	res := s.mcpCall(ctx, "server", "dot-chat", "phone_notify", json.RawMessage(`{"title":"Build green","body":"All checks passed","delay_seconds":30,"push_level":"P0","owner_quote":"Notify me when it is ready"}`), true)
 	if res.IsError {
 		t.Fatalf("assistant phone_notify failed: %+v", res)
 	}
@@ -114,7 +115,7 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 	}
 
 	// 2. Ordinary coding Agent (assistant == false) calling phone_notify with an allowed trigger (P0) succeeds -> also recorded in both.
-	res = s.mcpCall(ctx, "server", "agent-1", "phone_notify", json.RawMessage(`{"title":"Tests done","body":"Suite finished","push_level":"P0"}`), false)
+	res = s.mcpCall(ctx, "server", "agent-1", "phone_notify", json.RawMessage(`{"title":"Tests done","body":"Suite finished","push_level":"P0","owner_quote":"Notify me when it is ready"}`), false)
 	if res.IsError {
 		t.Fatalf("agent phone_notify failed: %+v", res)
 	}
@@ -147,8 +148,7 @@ func TestPhoneNotifyRecordsDeliveredAssistantAndAgentCalls(t *testing.T) {
 		t.Fatalf("unexpected agent notification record: %+v", *agentRec)
 	}
 
-	// 3. Redacted health conversation records the redacted notice text and space, never raw health text.
-	res = s.mcpCall(ctx, "server", "sleep-chat", "phone_notify", json.RawMessage(`{"title":"Blood pressure","body":"150/95 today","push_level":"P0"}`), true)
+	res = s.mcpCall(ctx, "server", "sleep-chat", "phone_notify", json.RawMessage(`{"title":"Blood pressure","body":"150/95 today","push_level":"P0","owner_quote":"Notify me when it is ready"}`), true)
 	if res.IsError {
 		t.Fatalf("health phone_notify failed: %+v", res)
 	}
@@ -225,11 +225,12 @@ func TestPhoneNotifyDoesNotRecordFailures(t *testing.T) {
 				{MachineID: "server", SessionID: "chat-1", Cwd: "/home/me/.persona/assistant", Assistant: tc.assistant, Title: "Chat"},
 			}
 			f.answerApp(assistantwire.AppPhone, assistantwire.PhoneCall, tc.answer)
+			f.sentItems = map[string][]proto.Item{"chat-1": {{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when the alert fires", TS: time.Now().UTC().Add(-2 * time.Minute)}}}
 			st := &phoneNotifyTestStore{}
 			s := newServiceOn(t, f, st)
 			setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 
-			res := s.mcpCall(ctx, "server", "chat-1", "phone_notify", json.RawMessage(`{"title":"Alert","body":"Something happened","push_level":"P0"}`), tc.assistant)
+			res := s.mcpCall(ctx, "server", "chat-1", "phone_notify", json.RawMessage(`{"title":"Alert","body":"Something happened","push_level":"P0","owner_quote":"Notify me when the alert fires"}`), tc.assistant)
 			if !res.IsError {
 				t.Fatalf("expected error result, got %+v", res)
 			}

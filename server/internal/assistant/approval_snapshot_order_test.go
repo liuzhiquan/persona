@@ -72,7 +72,7 @@ func startPreparedInteractionAtSnapshotGate(t *testing.T, ft *fleetTest, ix prot
 		p := ft.s.fleet.interactions[ix.ID]
 		ft.s.fleet.mu.Unlock()
 		if p != nil {
-			ft.s.endPrepared(p, "cancelled", "test cleanup")
+			resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), p, "cancelled", "", "test cleanup", nil, "")
 		}
 	})
 	return done

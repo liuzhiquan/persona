@@ -29,16 +29,20 @@ type Track struct {
 	MachineID       string
 	DefaultLauncher string
 	DefaultModel    string
-	Builtin         bool
-	CreatedAt       time.Time
-	ArchivedAt      *time.Time
-	Revision        int64
+	// BoundExtension and BoundInstallation pin the verified extension installation that owned the kind when this
+	// space was created. Both are empty for main/legacy/user tracks. They never change after creation.
+	BoundExtension    string
+	BoundInstallation string
+	Builtin           bool
+	CreatedAt         time.Time
+	ArchivedAt        *time.Time
+	Revision          int64
 }
 
 // Tracks are every registered track, archived ones included, by slug.
 func (d *DB) Tracks(ctx context.Context) ([]Track, error) {
 	rows, err := d.pool.Query(ctx, `SELECT slug, kind, title, icon, description, default_categories, template, config_override, dir_name, machine_id,
-		default_launcher, default_model, builtin, created_at, archived_at, revision,
+		default_launcher, default_model, bound_extension, bound_installation, builtin, created_at, archived_at, revision,
  coalesce((SELECT conversation_id FROM assistant_supervisors WHERE assistant_tracks.archived_at IS NULL AND scope='space' AND space_slug=assistant_tracks.slug AND ended_at IS NULL),'')
 		FROM assistant_tracks ORDER BY slug`)
 	if err != nil {
@@ -49,7 +53,7 @@ func (d *DB) Tracks(ctx context.Context) ([]Track, error) {
 	for rows.Next() {
 		var s Track
 		if err := rows.Scan(&s.Slug, &s.Kind, &s.Title, &s.Icon, &s.Description, &s.DefaultCategories, &s.Template, &s.ConfigOverride, &s.DirName, &s.MachineID,
-			&s.DefaultLauncher, &s.DefaultModel, &s.Builtin, &s.CreatedAt, &s.ArchivedAt, &s.Revision, &s.Supervisor); err != nil {
+			&s.DefaultLauncher, &s.DefaultModel, &s.BoundExtension, &s.BoundInstallation, &s.Builtin, &s.CreatedAt, &s.ArchivedAt, &s.Revision, &s.Supervisor); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -78,9 +82,10 @@ func (d *DB) InsertTrack(ctx context.Context, t Track) error {
 		cats = []string{}
 	}
 	tag, err := d.pool.Exec(ctx, `INSERT INTO assistant_tracks (slug, kind, title, icon, description, default_categories, template, config_override,
-		dir_name, machine_id, default_launcher, default_model)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (slug) DO NOTHING`,
-		t.Slug, t.Kind, t.Title, t.Icon, t.Description, cats, t.Template, string(override), t.DirName, t.MachineID, t.DefaultLauncher, t.DefaultModel)
+		dir_name, machine_id, default_launcher, default_model, bound_extension, bound_installation)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (slug) DO NOTHING`,
+		t.Slug, t.Kind, t.Title, t.Icon, t.Description, cats, t.Template, string(override), t.DirName, t.MachineID, t.DefaultLauncher, t.DefaultModel,
+		t.BoundExtension, t.BoundInstallation)
 	if err != nil {
 		return err
 	}
@@ -88,6 +93,24 @@ func (d *DB) InsertTrack(ctx context.Context, t Track) error {
 		return ErrTrackExists
 	}
 	return nil
+}
+
+// BackfillUnboundTracksForKind binds only legacy tracks of kind that never received an installation pin. Rows with
+// either binding column set, built-in tracks and the health space are never touched. The generation is the manager's
+// stable storage identity plus installation time, so a later same-name reinstallation cannot inherit them.
+func (d *DB) BackfillUnboundTracksForKind(ctx context.Context, kind, boundExtension, boundInstallation string) (int64, error) {
+	if kind == "" || boundExtension == "" || boundInstallation == "" {
+		return 0, errors.New("track binding backfill needs a kind, extension and installation generation")
+	}
+	tag, err := d.pool.Exec(ctx, `UPDATE assistant_tracks
+		SET bound_extension = $2, bound_installation = $3
+		WHERE (kind = $1 OR ($1 = 'space' AND kind = '')) AND NOT builtin AND slug <> 'health'
+		  AND bound_extension = '' AND bound_installation = ''`,
+		kind, boundExtension, boundInstallation)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // UpdateTrack writes t's changeable fields (title, icon, description, default categories, template, config override,

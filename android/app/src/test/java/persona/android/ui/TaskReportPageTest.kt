@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -160,7 +159,7 @@ class TaskReportPageTest {
         rule.waitUntil(5_000) { oldStarted.isCompleted }
         rule.runOnIdle { route = TaskReportRoute("new", "r2") }
         rule.waitUntil(5_000) {
-            oldCancelled.isCompleted && rule.onAllNodesWithText("New report").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("New report").fetchSemanticsNodes().isNotEmpty() && oldCancelled.isCompleted
         }
         releaseOld.complete(Unit)
         rule.onNodeWithText("New report").assertIsDisplayed()
