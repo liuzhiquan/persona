@@ -1,12 +1,14 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { KeyCode } from '@kit.InputKit';
 import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
-import { filterShortcutCatalog, groupedShortcutCatalog } from '../core/KeyboardShortcuts';
+import { filterShortcutCatalog, groupedShortcutCatalog, shortcutHint, shortcutTitle } from '../core/KeyboardShortcuts';
 import type { ShortcutCatalogGroup, ShortcutCatalogItem } from '../core/KeyboardShortcuts';
+import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWindow';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
@@ -22,9 +24,58 @@ export struct ShortcutCheatSheetHud {
   @Event onClose: () => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private query: string = '';
+  @Local private windows: NativeFloatWindow = nativeFloatWindow;
+  private readonly results: Scroller = new Scroller();
+  private filterFocused: boolean = false;
+  private composing: boolean = false;
+
+  private focusHudControl(id: string): void {
+    try { this.getUIContext().getFocusController().requestFocus(id); } catch (_) {}
+  }
+
+  private handleHudKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) return false;
+    const escape = event.keyCode === KeyCode.KEYCODE_ESCAPE;
+    const next = event.keyCode === KeyCode.KEYCODE_PAGE_DOWN;
+    const tab = event.keyCode === KeyCode.KEYCODE_TAB;
+    const cycle = tab || event.keyCode === KeyCode.KEYCODE_F6;
+    if (!escape && !cycle && !next && event.keyCode !== KeyCode.KEYCODE_PAGE_UP) return false;
+    const command = event.metaKey > 0 || event.getModifierKeyState?.(['Ctrl']) === true;
+    if (command !== tab || event.getModifierKeyState?.(['Alt']) ||
+      (!cycle && event.getModifierKeyState?.(['Shift']))) return false;
+    if (cycle) {
+      event.stopPropagation();
+      this.focusHudControl(this.filterFocused ? 'shortcut.hud.close' : 'shortcut.hud.filter');
+      return true;
+    }
+    if (escape) {
+      event.stopPropagation();
+      this.onClose();
+      return true;
+    }
+    if (this.composing || !this.filteredGroups.length) return false;
+    this.results.scrollPage({ next: next });
+    event.stopPropagation();
+    return true;
+  }
+
+  private setFilterFocus(focused: boolean): void {
+    if (this.filterFocused === focused) return;
+    this.filterFocused = focused;
+    if (focused) this.env.enterTextInput();
+    else this.env.leaveTextInput();
+  }
+
+  aboutToDisappear(): void { this.setFilterFocus(false); }
 
   @Computed get catalogGroups(): ShortcutCatalogGroup[] {
-    return groupedShortcutCatalog(this.supportsInspector);
+    const canOpen = this.supportsInspector && !this.env.isCompactSlab;
+    const canDetach = canOpen && this.windows.hasWindowStage();
+    return groupedShortcutCatalog(this.supportsInspector, this.isWide, {
+      code: canDetach || this.windows.codeSubWindowOpen,
+      screen: canDetach || this.windows.screenSubWindowOpen,
+      pulse: (canOpen && this.windows.floatViewSupported) || this.windows.floatPulseActive
+    });
   }
 
   @Computed get filteredGroups(): ShortcutCatalogGroup[] {
@@ -33,7 +84,9 @@ export struct ShortcutCheatSheetHud {
 
   @Builder keycapBadge(label: string) {
     Text(label)
-      .fontSize(Tokens.cappedFontVp('label', this.env.fontScale, this.env.isCompactSlab))
+      .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('label'))
+      .maxFontScale(Tokens.typeMaxScale('label'))
       .fontFamily('monospace')
       .fontFeature(Tokens.tabularNumerals)
       .fontWeight(FontWeight.Medium)
@@ -50,30 +103,26 @@ export struct ShortcutCheatSheetHud {
   }
 
   @Builder shortcutRow(item: ShortcutCatalogItem) {
-    Row({ space: Tokens.spaceM }) {
-      Text(tr(item.titleKey))
+    Flex({
+      wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, justifyContent: FlexAlign.SpaceBetween,
+      space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+    }) {
+      Text(shortcutTitle(item, tr))
         .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))
         .maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor(Colors.ink)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-
       Row({ space: Tokens.spaceXs }) {
         ForEach(item.keys.slice(), (keyLabel: string, index: number) => {
           this.keycapBadge(keyLabel)
         }, (keyLabel: string, index: number) => item.id + ':k:' + String(index) + ':' + keyLabel)
       }
-      .alignItems(VerticalAlign.Center)
-      .flexShrink(0)
     }
     .width('100%')
-    .constraintSize({ minHeight: Tokens.controlCompact })
+    .constraintSize({ minHeight: Tokens.controlTouch })
     .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
-    .alignItems(VerticalAlign.Center)
     .accessibilityGroup(true)
-    .accessibilityText(tr(item.titleKey) + ' · ' + item.keys.join(' + '))
+    .accessibilityText(shortcutTitle(item, tr) + ' · ' + shortcutHint(item))
     .id('shortcut.hud.item.' + item.id)
   }
 
@@ -99,7 +148,7 @@ export struct ShortcutCheatSheetHud {
       .shadow(PhoneStyle.cardElevation(this.env.dark))
       .clip(true)
     }
-    .width(this.isWide && this.env.morphMetrics.allowMultiColumnCards ? '48.5%' : '100%')
+    .width(this.isWide && this.env.fontScale <= 1.3 && this.env.morphMetrics.allowMultiColumnCards ? '48.5%' : '100%')
     .alignItems(HorizontalAlign.Start)
     .id('shortcut.hud.group.' + group.category)
   }
@@ -148,7 +197,16 @@ export struct ShortcutCheatSheetHud {
             .caretStyle({ color: Colors.action })
             .cancelButton({ style: this.query.length > 0 ? CancelButtonStyle.INPUT : CancelButtonStyle.INVISIBLE })
             .accessibilityText(tr('workstation_shortcuts_filter_placeholder'))
-            .onChange((value: string): void => {
+            .defaultFocus(true)
+            .onAppear((): void => this.focusHudControl('shortcut.hud.filter'))
+            .onKeyPreIme((event: KeyEvent): boolean => !this.composing && this.handleHudKey(event))
+            .onFocus((): void => this.setFilterFocus(true))
+            .onBlur((): void => {
+              this.composing = false;
+              this.setFilterFocus(false);
+            })
+            .onChange((value: string, preview?: PreviewText): void => {
+              this.composing = !!preview?.value;
               this.query = value;
             })
             .id('shortcut.hud.filter')
@@ -172,7 +230,7 @@ export struct ShortcutCheatSheetHud {
           .alignItems(HorizontalAlign.Center)
           .padding({ left: Tokens.spaceL, right: Tokens.spaceL, bottom: Tokens.spaceXl })
         } else {
-          Scroll() {
+          Scroll(this.results) {
             Flex({
               wrap: FlexWrap.Wrap,
               alignItems: ItemAlign.Start,
@@ -211,6 +269,7 @@ export struct ShortcutCheatSheetHud {
     }
     .width('100%')
     .height('100%')
+    .onKeyEvent((event: KeyEvent): boolean => this.handleHudKey(event))
     .id('shortcut.hud.sheet')
   }
 }

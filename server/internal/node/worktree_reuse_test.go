@@ -100,12 +100,12 @@ func TestWorktreePrepareCheckedOutBranchRefusesAgentOwner(t *testing.T) {
 	w.f.reply("session.snapshot", snapshot(
 		[]any{map[string]any{"workspace_id": "w1", "label": "proj", "number": 1, "branch": "main"}},
 		nil,
-		[]any{claudeAgent("writer-session", proto.StatusIdle, "w1:p2", "w1:t2", "w1", sub, "Other writer")},
-		[]any{map[string]any{"pane_id": "w1:p1", "workspace_id": "w1", "cwd": w.repo}},
+		[]any{claudeAgent("writer-session", proto.StatusIdle, "w1:p2", "w1:t2", "w1", sub, "Other writer")}, // herdr lists its pane too (#38825)
+		[]any{map[string]any{"pane_id": "w1:p1", "workspace_id": "w1", "cwd": w.repo}, claudeAgent("writer-session", proto.StatusIdle, "w1:p2", "w1:t2", "w1", sub, "Other writer")},
 	))
 	_, err := request(t, w.n, "worktree.prepare", map[string]any{"cwd": w.repo, "branch": "fix/reuse", "lang": "en"})
-	if err == nil || !strings.Contains(err.Error(), at) || !strings.Contains(err.Error(), "writer-session") {
-		t.Fatalf("idle Agent in a subdirectory must refuse with path and owner: %v", err)
+	if refusalCode(err) != proto.CodeCheckoutInUse || !strings.Contains(err.Error(), at) || !strings.Contains(err.Error(), "writer-session") {
+		t.Fatalf("idle Agent in a subdirectory must refuse as in use, with path and owner: %v", err)
 	}
 }
 

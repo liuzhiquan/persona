@@ -297,18 +297,22 @@ func (r *fakeRegistrar) lastBegin(t *testing.T) larksyncwire.RegisterOptions {
 
 // fakeUserAuth is the user OAuth fake.
 type fakeUserAuth struct {
-	mu         sync.Mutex
-	now        func() time.Time
-	refreshes  atomic.Int32
-	refresh    func(app larksyncwire.App, refreshToken string) (larksyncwire.Token, error)
-	refreshCtx func(ctx context.Context, app larksyncwire.App, refreshToken string) (larksyncwire.Token, error)
-	configure  larksyncwire.RedirectReport
-	configured []string
-	deviceErr  error
-	devicePoll []larksyncwire.DevicePoll
-	exchange   map[string]larksyncwire.Token
-	exchanged  []string
-	authorized []larksyncwire.AuthRequest
+	mu               sync.Mutex
+	now              func() time.Time
+	refreshes        atomic.Int32
+	refresh          func(app larksyncwire.App, refreshToken string) (larksyncwire.Token, error)
+	refreshCtx       func(ctx context.Context, app larksyncwire.App, refreshToken string) (larksyncwire.Token, error)
+	configure        larksyncwire.RedirectReport
+	configured       []string
+	configuredScopes []string
+	scopesListed     atomic.Int32
+	openedScopes     []string
+	scopeListErr     error
+	deviceErr        error
+	devicePoll       []larksyncwire.DevicePoll
+	exchange         map[string]larksyncwire.Token
+	exchanged        []string
+	authorized       []larksyncwire.AuthRequest
 }
 
 func (f *fakeUserAuth) AuthorizeURL(r larksyncwire.AuthRequest) string {
@@ -369,10 +373,18 @@ func (f *fakeUserAuth) DevicePoll(_ context.Context, _ larksyncwire.App, deviceC
 	return p, nil
 }
 
-func (f *fakeUserAuth) ConfigureRedirect(_ context.Context, app larksyncwire.App, redirectURI string, _ []string) larksyncwire.RedirectReport {
+func (f *fakeUserAuth) GrantedUserScopes(context.Context, larksyncwire.App) ([]string, error) {
+	f.scopesListed.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.openedScopes, f.scopeListErr
+}
+
+func (f *fakeUserAuth) ConfigureRedirect(_ context.Context, app larksyncwire.App, redirectURI string, scopes []string) larksyncwire.RedirectReport {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.configured = append(f.configured, app.AppID+" "+redirectURI)
+	f.configuredScopes = scopes
 	return f.configure
 }
 

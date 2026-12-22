@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"time"
 )
 
 // AllowBuiltinHandoff registers this built-in's public ID for a same-ID package
@@ -190,8 +189,7 @@ func (r *Registry) guardHandoff(ctx context.Context, old *Extension, row *Record
 			!slices.Equal(saved.DisabledContributions, want.DisabledContributions) || !slices.Equal(saved.PackOff, want.PackOff) {
 			return ErrSettingsMoved
 		}
-		row.ExpectedID, row.ExpectedVersion = saved.ID, saved.Version
-		row.ExpectedSource, row.ExpectedUpdatedAt = saved.Source, saved.UpdatedAt
+		row.pinBaseline(saved)
 		row.InstalledAt = saved.InstalledAt
 		return nil
 	}
@@ -274,8 +272,7 @@ func (r *Registry) commitBuiltinRollback(ctx context.Context, old, back *Extensi
 		}
 		return nil, err
 	}
-	row.ExpectedID, row.ExpectedVersion, row.ExpectedSource = "", "", ""
-	row.ExpectedUpdatedAt = time.Time{}
+	row.clearBaseline()
 	back.Record, back.Manifest = row, back.Full.Without(row.DisabledContributions)
 	r.extensions[id] = back
 	delete(r.yielded, id)

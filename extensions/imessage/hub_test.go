@@ -61,7 +61,7 @@ func TestHubProgramProtocolWithSelectedMac(t *testing.T) {
 	if err := json.Unmarshal(init.Result, &initResult); err != nil {
 		t.Fatal(err)
 	}
-	if initResult.Protocol != 1 || initResult.ID != "imessage" || initResult.Version != "1.0.0" {
+	if initResult.Protocol != 1 || initResult.ID != "imessage" || initResult.Version != "1.0.1" {
 		t.Fatalf("initialize result = %+v", initResult)
 	}
 

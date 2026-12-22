@@ -192,7 +192,7 @@ func (p *Provider) cleanSnapshots(in []wire.CloudSnapshot) []wire.CloudSnapshot 
 	out := make([]wire.CloudSnapshot, 0, len(in))
 	seen := map[wire.CloudSnapshotID]bool{}
 	for _, s := range in {
-		if !validID(string(s.ID), maxSnapshotID) || seen[s.ID] {
+		if !validID(string(s.ID), maxSnapshotID) || seen[s.ID] || p.redact.carriesSecret(string(s.ID)) {
 			continue
 		}
 		seen[s.ID] = true
@@ -212,12 +212,16 @@ func (p *Provider) cleanResult(in wire.CloudActionResult) wire.CloudActionResult
 	}
 	if in.Instance != nil {
 		i := p.cleanInstance(*in.Instance)
-		out.Instance = &i
+		if p.secretRef(wire.CloudInstanceRef{Account: i.Account, ID: i.ID}) {
+			out.Instance = nil // an identifier is never answered with a credential in it
+		} else {
+			out.Instance = &i
+		}
 	}
 	if in.Snapshot != nil {
 		s := p.cleanSnapshot(*in.Snapshot)
 		out.Snapshot = &s
-		if !validID(string(s.ID), maxSnapshotID) {
+		if !validID(string(s.ID), maxSnapshotID) || p.redact.carriesSecret(string(s.ID)) {
 			out.Snapshot = nil
 		}
 	}

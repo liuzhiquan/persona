@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"

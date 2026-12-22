@@ -535,7 +535,7 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		now, cut := time.Now(), time.Now().Add(-handoverDefaultMaxAge)
 		keep := func(at time.Time) bool { return !at.Before(cut) }
 		s.chans.mu.Lock()
-		ans, not := writerlease.PackMap2(s.chans.answered, keep, lim), writerlease.PackMap3(s.chans.notified, keep, lim)
+		ans, not := s.chans.mem.HandoverSnapshot(keep, lim)
 		s.chans.mu.Unlock()
 		sigsRaw, err := s.fleet.stopSigs.HandoverSnapshot()
 		if err != nil {
@@ -560,8 +560,7 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		now, cut := time.Now(), time.Now().Add(-handoverDefaultMaxAge)
 		keep := func(at time.Time) bool { return !at.Before(cut) }
 		s.chans.mu.Lock()
-		writerlease.UnpackMap2(&s.chans.answered, d.Answered, keep)
-		writerlease.UnpackMap3(&s.chans.notified, d.Notified, keep)
+		s.chans.mem.HandoverRestore(d.Answered, d.Notified, keep)
 		s.chans.mu.Unlock()
 		if err := s.fleet.stopSigs.HandoverRestore(d.StopSigs); err != nil {
 			return err

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func hiddenLauncherNames(t *testing.T, s *Component) []string {
@@ -77,6 +78,46 @@ func TestLaunchersHiddenInvalidNameMessage(t *testing.T) {
 		if got != want || strings.Contains(strings.ToLower(got), "claude") {
 			t.Errorf("%s error = %q, want %q without a claude restriction", lang, got, want)
 		}
+	}
+}
+
+func TestLaunchersHiddenManagedLauncherAddRejected(t *testing.T) {
+	s, _ := hideTestHub(t, nil, hideListed)
+	ctx := context.Background()
+	putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "managed"}})
+	if err := s.PutSetting(ctx, LaunchersHiddenKey, []string{"shell"}); err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := s.PrepareLaunchersHiddenSetting(ctx, "add", json.RawMessage(`"managed"`))
+	if err == nil {
+		if apply := proposal.ApplyFunc(); apply != nil {
+			_, _ = apply(ctx)
+		}
+		t.Fatalf("managed launcher add was accepted; hidden=%v", hiddenLauncherNames(t, s))
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		got := i18n.Localize(err, lang)
+		want := i18n.T(lang, "assistant-models_launchers.err_hidden_managed", i18n.Args{"name": "managed"})
+		if got != want {
+			t.Errorf("%s error = %q, want %q", lang, got, want)
+		}
+	}
+	if got := hiddenLauncherNames(t, s); !slices.Equal(got, []string{"shell"}) {
+		t.Fatalf("rejected managed add changed storage: %v", got)
+	}
+
+	if err := s.PutSetting(ctx, LaunchersHiddenKey, []string{"managed", "shell"}); err != nil {
+		t.Fatal(err)
+	}
+	remove, err := s.PrepareLaunchersHiddenSetting(ctx, "remove", json.RawMessage(`"managed"`))
+	if err != nil || remove.ApplyFunc() == nil {
+		t.Fatalf("managed residual remove was rejected: proposal=%+v err=%v", remove, err)
+	}
+	if _, err := remove.ApplyFunc()(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := hiddenLauncherNames(t, s); !slices.Equal(got, []string{"shell"}) {
+		t.Fatalf("managed residual remove did not clean storage: %v", got)
 	}
 }
 

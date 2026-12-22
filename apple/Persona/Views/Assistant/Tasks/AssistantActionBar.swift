@@ -942,7 +942,7 @@ struct AssistantActionBar: View {
             },
             decisionHidden: { store.decisionHidden($0) }, directUserOnly: isMain)
         let asks = (key.map { model.interactions(for: $0) } ?? [])
-            .filter { !isMain || Supervision.directUserRequest($0) }
+            .filter { $0.answerableHere && (!isMain || Supervision.directUserRequest($0)) } // a held card is not the user's yet (#38758)
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
         if includeVerificationBatch, model.api != nil {

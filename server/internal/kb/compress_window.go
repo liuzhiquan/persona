@@ -19,6 +19,9 @@ type compressWindow struct {
 	until time.Time // where the messages left start: the coverage boundary after this window
 	rest  int       // the messages left before bound: the next window goes on with them at once
 	after int       // the messages from bound on
+	// newest is the newest minute the window read: what dates the timeline lines its compression adds (timelineAt).
+	// Zero when it read no line with a time.
+	newest time.Time
 }
 
 // readPending returns the messages written at or after t and before bound (minute precision, as stored), oldest first,
@@ -89,13 +92,16 @@ func (s *Store) readPending(chatID string, t, bound time.Time, max int) (string,
 		case !timed:
 			// one minute longer than a whole call, alone or after untimed lines (which every read of their day takes
 			// again, so stopping here would read the same again): its newest part, and the next read starts after it
-			w.until, w.rest = g.at.Add(time.Minute), left-g.messages
+			w.until, w.rest, w.newest = g.at.Add(time.Minute), left-g.messages, g.at
 			return cutTail(b.String()+add, max), w.ended(), readErr
 		default:
 			w.until, w.rest = g.at, left
 			return b.String(), w, readErr
 		}
 		b.WriteString(add)
+		if !g.at.IsZero() { // the minutes are in time order: the last one with a time is the newest
+			w.newest = g.at
+		}
 		open, timed = g.day, timed || !g.at.IsZero()
 		left -= g.messages
 	}

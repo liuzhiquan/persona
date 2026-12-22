@@ -214,7 +214,13 @@ var (
 	// even the control pool's diagnostics or authentication reads. When a DB does not configure it, lease calls
 	// fall back to PoolControl and then the primary pool.
 	PoolLease = PoolRole{"lease"}
+	// PoolExtension serves extension storage and what extension programs ask for, so a busy or slow extension can
+	// only make other extensions wait, never a request in PoolForeground.
+	PoolExtension = PoolRole{"ext"}
 )
+
+// roleFallback is the role that serves another one a DB has no pool for; the primary pool serves the rest.
+var roleFallback = map[PoolRole]PoolRole{PoolLease: PoolControl, PoolExtension: PoolBackground}
 
 // String is the role's name ("" for PoolPrimary).
 func (r PoolRole) String() string { return r.name }
@@ -429,18 +435,11 @@ func openPools(ctx context.Context, url, app string, cfg *openConfig) (*guardedP
 	return g, nil
 }
 
-// pick is the pool ctx's role names, else the primary.
+// pick is the pool ctx's role names, else its fallback's, else the primary.
 func (g *guardedPool) pick(ctx context.Context) *rolePool {
-	if len(g.roles) > 0 {
-		if r, ok := ctx.Value(poolRoleKey{}).(PoolRole); ok {
-			if rp := g.roles[r]; rp != nil {
-				return rp
-			}
-			if r == PoolLease {
-				if rp := g.roles[PoolControl]; rp != nil {
-					return rp
-				}
-			}
+	for r, ok := ctx.Value(poolRoleKey{}).(PoolRole); ok; r, ok = roleFallback[r] {
+		if rp := g.roles[r]; rp != nil {
+			return rp
 		}
 	}
 	return g.primary

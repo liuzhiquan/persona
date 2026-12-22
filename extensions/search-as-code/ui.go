@@ -116,11 +116,18 @@ func (a *app) drawer(ctx context.Context, st *State, r *ext.UIRequest) draw {
 	return d
 }
 
-func (d draw) activeExecution(p page) *ExecutionResult {
+func (d draw) storedExecution(p page) *ExecutionResult {
 	if d.st.LastRun != nil && p.Query == d.st.LastRun.Program.Query &&
 		(p.Scope == "" || p.Scope == d.st.LastRun.Program.Scope) &&
 		(p.RecipeID == "" || p.RecipeID == d.st.LastRun.Program.RecipeID) {
 		return d.st.LastRun
+	}
+	return nil
+}
+
+func (d draw) activeExecution(p page) *ExecutionResult {
+	if res := d.storedExecution(p); res != nil {
+		return res
 	}
 	prog := d.pageProgram(p)
 	if d.background != nil {
@@ -688,16 +695,15 @@ func (d draw) recipesSections(p page, recipes []*Recipe) []wire.Section {
 
 func (d draw) sourcesSections(p page, res *ExecutionResult) []wire.Section {
 	snapshot, status := d.sessionSnapshot(p, res)
-	if status.pending {
-		return []wire.Section{searchingSection()}
+	// Configuration and machine controls never depend on a completed scan. Configured directories also remain
+	// visible while statistics are pending or failed; zero counts are shown only for a real snapshot.
+	stats := SourceStats{
+		SessionDirs: slices.Clone(d.st.SessionDirs), RepoDirs: slices.Clone(d.st.RepoDirs),
+		ColdTextDirs: slices.Clone(d.st.ColdTextDirs), ByHarness: map[string]int{}, ByModel: map[string]int{}, ByProject: map[string]int{},
 	}
-	if status.failed {
-		return []wire.Section{searchFailedSection()}
+	if snapshot != nil {
+		stats = snapshot.stats
 	}
-	if snapshot == nil {
-		return []wire.Section{searchFailedSection()}
-	}
-	stats := snapshot.stats
 
 	archivedVal := fmt.Sprintf("%d 段", stats.ArchivedSessions)
 	foldOmittedIntoArchived := stats.UnconfirmedSessions > 0 && stats.ArchivedOmitted > 0
@@ -720,11 +726,16 @@ func (d draw) sourcesSections(p page, res *ExecutionResult) []wire.Section {
 	overview := wire.Section{
 		Title:  "这台电脑上的聊天记录",
 		Footer: "每次搜索都会重新读这些文件夹，不用手动刷新。",
-		Items: []wire.Component{
-			{Type: wire.ComponentStatGrid, Key: "src-stats", Stats: statItems},
-		},
 	}
-	if stats.TotalSessions == 0 {
+	switch {
+	case status.pending:
+		overview.Items = searchingSection().Items
+	case status.failed || snapshot == nil:
+		overview.Items = searchFailedSection().Items
+	default:
+		overview.Items = []wire.Component{{Type: wire.ComponentStatGrid, Key: "src-stats", Stats: statItems}}
+	}
+	if snapshot != nil && stats.TotalSessions == 0 {
 		overview.Items = append(overview.Items, wire.Component{
 			Type:   wire.ComponentEmpty,
 			Key:    "src-empty",
@@ -908,12 +919,27 @@ func (d draw) sourcesSections(p page, res *ExecutionResult) []wire.Section {
 }
 
 func (d draw) hitDetailView(p page) *wire.View {
-	res := d.activeExecution(p)
-	if res.pending {
-		return &wire.View{Title: "聊天详情", State: ext.EncodeState(p), Sections: []wire.Section{searchingSection()}}
+	machine, localID := splitHitID(p.HitID)
+	var sess *SessionRecord
+	if machine != "" && d.fleet != nil {
+		sess = d.fleet.cachedSession(machine, strings.TrimPrefix(localID, "session:"))
 	}
-	if res.failed {
-		return &wire.View{Title: "聊天详情", State: ext.EncodeState(p), Sections: []wire.Section{searchFailedSection()}}
+	var res *ExecutionResult
+	if sess != nil {
+		// A synced remote transcript is already complete and must not be hidden by an unrelated local pending or
+		// failed scan. Use a matching explicit result for highlights when present, without starting an implicit scan.
+		res = d.storedExecution(p)
+		if res == nil {
+			res = &ExecutionResult{Program: d.pageProgram(p)}
+		}
+	} else {
+		res = d.activeExecution(p)
+		if res.pending {
+			return &wire.View{Title: "聊天详情", State: ext.EncodeState(p), Sections: []wire.Section{searchingSection()}}
+		}
+		if res.failed {
+			return &wire.View{Title: "聊天详情", State: ext.EncodeState(p), Sections: []wire.Section{searchFailedSection()}}
+		}
 	}
 	var hit *SearchHit
 	for _, h := range res.Hits {
@@ -922,12 +948,8 @@ func (d draw) hitDetailView(p page) *wire.View {
 			break
 		}
 	}
-	var sess *SessionRecord
-	if machine, localID := splitHitID(p.HitID); machine != "" {
-		// Another computer's session: its synced index has the turns (none until the first sync).
-		if d.fleet != nil {
-			sess = d.fleet.cachedSession(machine, strings.TrimPrefix(localID, "session:"))
-		}
+	if machine != "" {
+		// A cache miss was already resolved above; no local work is needed for a remote hit.
 	} else {
 		snapshot, status := d.sessionSnapshot(p, res)
 		if status.pending {
@@ -962,7 +984,7 @@ func (d draw) hitDetailView(p page) *wire.View {
 	model := ""
 	branch := ""
 	cwd := ""
-	machineID, machineName := splitHitID(p.HitID)
+	machineID, machineName := machine, ""
 	machineName = ""
 	updatedAt := d.now
 	var files []string
@@ -1280,6 +1302,9 @@ func (d draw) recipeFormView(p page) *wire.View {
 	}
 }
 
+// beforeRecordRun is nil in production. Focused tests use it to prove cancellation while the store lock is held.
+var beforeRecordRun func()
+
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	var p page
 	if err := r.DecodeState(&p); err != nil {
@@ -1467,10 +1492,30 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		// completion, remains the stored LastRun and the one this action returns.
 		a.invalidateBackground()
 		execRes := a.execute(ctx, scan, *pending, a.now())
-		_ = a.db().update(func(st *State, now time.Time) error {
+		// Code/history compilation carries the executable steps but not always the display metadata. Restore the
+		// metadata only after execution so the returned and subsequent views stably reuse this explicit LastRun.
+		switch r.Action {
+		case "run-code":
+			execRes.Program.Query = p.Query
+		case "rerun-history":
+			execRes.Program.Query = p.Query
+			execRes.Program.RecipeID = p.RecipeID
+		}
+		if beforeRecordRun != nil {
+			beforeRecordRun()
+		}
+		err = a.db().update(func(st *State, now time.Time) error {
+			// The record commit point is this check, after the store's state/file locks and load, immediately before
+			// the actual mutation. Cancellation after this point does not roll back the committed run.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			st.recordRun(execRes, now)
 			return nil
 		})
+		if err != nil {
+			return nil, err
+		}
 		if r.Action == "run-code" {
 			res.Toast = fmt.Sprintf("搜完了，找到 %d 段", execRes.TotalMatches)
 		}

@@ -625,8 +625,7 @@ func (b *BusHub) initDRQuarantine(ctx context.Context) {
 
 func (b *BusHub) drQuarantined() bool { return b != nil && b.dr.Active() }
 
-// sourceMu orders the merge and its consumers. Keep the old inputs before
-// reading the new file, even when the merged hello would look identical.
+// sourceMu orders the merge and its consumers: old inputs are read before the new file even for an identical hello.
 func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect bool) (Hello, settings.SourceChanges) {
 	if b.dr.SyncFromHub(ctx, b.opts.Outbox, h.Assistant.DRQuarantine, b.opts.Logf) && !b.dr.Active() && b.out != nil {
 		b.wakeOutbox()
@@ -666,6 +665,7 @@ func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect 
 	for _, machine := range changes.Launchers() {
 		s.models().InvalidateLauncherListCache(machine.String())
 	}
+	s.memoryDreams().Background().Wake() // standby release and the hub's dreaming default are read from the kept hello
 	return h, changes
 }
 

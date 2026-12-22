@@ -318,7 +318,7 @@ func (h *Hub) adminPermanentDeleteArtifact(w http.ResponseWriter, r *http.Reques
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-	h.clearArtifactViews(res.ArtifactID)
+	h.artifacts.views.Clear(res.ArtifactID)
 	for _, draft := range res.RevokedDrafts {
 		h.notifyArtifactDraftSettled(draft, "withdrawn", "", 0, false, "", nil)
 	}

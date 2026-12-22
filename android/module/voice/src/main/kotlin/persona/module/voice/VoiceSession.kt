@@ -379,13 +379,14 @@ internal class VoiceSession(
                 return
             }
         }
+        if (rerated) {
+            // It decodes to the old rate; gone even when this connection has no avatar, as a later one can have it again.
+            opusDecoder?.close()
+            opusDecoder = null
+        }
         if (hasAvatar) {
             val decoder = opusDecoder
-            if (decoder != null && !rerated) decoder.reset()
-            else {
-                decoder?.close()
-                opusDecoder = opusDecoderFactory(ready.outputRate)
-            }
+            if (decoder != null) decoder.reset() else opusDecoder = opusDecoderFactory(ready.outputRate)
         }
         synchronized(lock) {
             if (stopped || gen != generation) return // it dropped while the audio opened

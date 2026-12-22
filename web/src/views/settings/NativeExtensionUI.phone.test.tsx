@@ -10,7 +10,7 @@ const seam = vi.hoisted(() => ({
   entries: [] as Array<{ adapter: AppUIStreamPage; sent: UIStreamRequest[]; frame: (body: object) => void }>,
   toast: vi.fn(), open: vi.fn(), compose: vi.fn(),
 }));
-vi.mock("../../lib/managers", () => ({ listManagers: async () => ({ default: "manager" }) }));
+vi.mock("../../lib/managers", () => ({ onRoster: () => () => {}, listManagers: async () => ({ default: "manager" }) }));
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: seam.toast }));
 vi.mock("../../lib/links", async (original) => ({ ...(await original<typeof import("../../lib/links")>()), openLink: seam.open }));
 vi.mock("./ExtensionView", async (original) => ({ ...(await original<typeof import("./ExtensionView")>()), composeAssistant: seam.compose }));

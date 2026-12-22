@@ -91,7 +91,7 @@ func TestApprovalResultJournalRemovesHandedOffEntries(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 		done := startPreparedTest(t, ft, "ix_journal_delivered", "", nil)
-		if err := ft.s.clarify(context.Background(), "ix_journal_delivered", "Question", "owner-journal-delivered", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_journal_delivered", "Question", "owner-journal-delivered", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		awaitPreparedTest(t, done)
@@ -103,7 +103,7 @@ func TestApprovalResultJournalRemovesHandedOffEntries(t *testing.T) {
 		waitFor(t, "delivered approval journal cleanup", func() bool {
 			return len(storedApprovalJournal(t, ft)) == 0
 		})
-		ft.s.deliverApprovalResults()
+		ft.s.approvals.DeliverResults(journalPort(ft.s))
 		waitApprovalResult(t, ft, "ix_journal_delivered") // still exactly one, never redelivered
 	})
 
@@ -111,7 +111,7 @@ func TestApprovalResultJournalRemovesHandedOffEntries(t *testing.T) {
 		ft := newFleetTest(t)
 		putApprovalJournal(t, ft, approvaldurable.JournalEntry{ID: "ix_journal_legacy", MachineID: "mac", SessionID: "gone",
 			Result: "Approval ix_journal_legacy is denied and is no longer pending.", Accepted: true, UpdatedAt: time.Now().UTC()})
-		ft.s.deliverApprovalResults()
+		ft.s.approvals.DeliverResults(journalPort(ft.s))
 		if got := storedApprovalJournal(t, ft); len(got) != 0 {
 			t.Fatalf("legacy handed-off entries survived cleanup: %+v", got)
 		}
@@ -145,14 +145,14 @@ func TestApprovalResultJournalStopsRetryingDeletedConversation(t *testing.T) {
 	if err := ft.s.deliverApprovalResult(t.Context(), entry); !errors.Is(err, errApprovalConversationGone) {
 		t.Fatalf("missing originating conversation error = %v", err)
 	}
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 0 {
 		t.Fatalf("permanently undeliverable result was retained: %+v", got)
 	}
 	if approvalResultRetryScheduled(ft.s) {
 		t.Fatal("a deleted originating conversation scheduled another retry")
 	}
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	ft.f.mu.Lock()
 	sends := len(ft.f.sends)
 	ft.f.mu.Unlock()
@@ -177,7 +177,7 @@ func TestApprovalResultJournalStopsRetryingNotFoundConversation(t *testing.T) {
 	if err := ft.s.deliverApprovalResult(t.Context(), entry); !errors.Is(err, errApprovalConversationGone) {
 		t.Fatalf("not_found originating conversation error = %v, want errApprovalConversationGone", err)
 	}
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 0 {
 		t.Fatalf("permanently undeliverable not_found result was retained: %+v", got)
 	}
@@ -195,7 +195,7 @@ func TestApprovalResultJournalRetainsUncertainOutcomeForDeletedConversation(t *t
 		t.Fatal(err)
 	}
 	putApprovalJournal(t, ft, entry)
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 1 || got[0].Status != "failed" || got[0].Result == "" {
 		t.Fatalf("a deleted destination silently discarded the uncertain execution outcome: %+v", got)
 	}
@@ -215,12 +215,12 @@ func TestDeletedUncertainResultRetriesFailedGrantRevocation(t *testing.T) {
 		if err := ft.st.PutSetting(context.Background(), deletedConversationsKey, map[string]deletedConversation{runtimeListID("mac", "deleted"): row}); err != nil {
 			t.Fatal(err)
 		}
-		if err := ft.s.putDetachedGrant(context.Background(), detachedTestCard(entry.ID), proto.Resolution{}); err != nil {
+		if err := ft.s.approvals.Detached.Put(context.Background(), ft.s.store(), detachedTestCard(entry.ID), proto.Resolution{}); err != nil {
 			t.Fatal(err)
 		}
 		fail.Store(true)
 		putApprovalJournal(t, ft, entry)
-		ft.s.deliverApprovalResults()
+		ft.s.approvals.DeliverResults(journalPort(ft.s))
 		if !approvalResultRetryScheduled(ft.s) {
 			t.Fatal("failed durable revocation did not schedule a retry for a deleted destination")
 		}
@@ -245,7 +245,7 @@ func TestApprovalResultJournalKeepsTransientFailureForRetry(t *testing.T) {
 	entry := approvaldurable.JournalEntry{ID: "ix_journal_transient", MachineID: "offline", SessionID: "s1",
 		Result: "Approval ix_journal_transient is denied and is no longer pending.", UpdatedAt: time.Now().UTC()}
 	putApprovalJournal(t, ft, entry)
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 1 || got[0].Result == "" {
 		t.Fatalf("transient failure discarded the result: %+v", got)
 	}
@@ -258,7 +258,7 @@ func TestApprovalResultJournalKeepsTransientFailureForRetry(t *testing.T) {
 		Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking}
 	ft.f.setSessions("offline", working)
 	ft.d.setSessions("offline", []proto.Session{working})
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 0 {
 		t.Fatalf("successful durable-queue handoff was not cleaned up: %+v", got)
 	}
@@ -274,7 +274,7 @@ func TestApprovalResultJournalRetriesUntilRestartedSessionListArrives(t *testing
 	preparedTestConversation(ft)
 	id := "ix_journal_restart_unlisted"
 	done := startPreparedTest(t, ft, id, "", nil)
-	if err := ft.s.clarify(context.Background(), id, "Question", "owner-journal-restart-unlisted", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), id, "Question", "owner-journal-restart-unlisted", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -285,7 +285,7 @@ func TestApprovalResultJournalRetriesUntilRestartedSessionListArrives(t *testing
 	d2 := newFleetDevs()
 	d2.add("mac", "Mac")
 	restarted := New(Options{Hub: f2, Store: func() Store { return ft.st }, Logf: testLogf(t), Devices: d2})
-	restarted.recoverApprovalJournals(context.Background())
+	restarted.approvals.Recover(journalPort(restarted), context.Background())
 	if got := storedApprovalJournal(t, ft); len(got) != 1 || got[0].Result == "" {
 		t.Fatalf("recovery before the session list discarded the terminal result: %+v", got)
 	}
@@ -296,7 +296,7 @@ func TestApprovalResultJournalRetriesUntilRestartedSessionListArrives(t *testing
 	f2.mu.Lock()
 	f2.known["s1"] = true
 	f2.mu.Unlock()
-	restarted.deliverApprovalResults()
+	restarted.approvals.DeliverResults(journalPort(restarted))
 	waitFakeApprovalResult(t, f2, id)
 }
 
@@ -305,7 +305,7 @@ func TestApprovalResultJournalRetriesBrieflyUnlistedConversation(t *testing.T) {
 	preparedTestConversation(ft)
 	id := "ix_journal_briefly_unlisted"
 	done := startPreparedTest(t, ft, id, "", nil)
-	if err := ft.s.clarify(context.Background(), id, "Question", "owner-journal-briefly-unlisted", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), id, "Question", "owner-journal-briefly-unlisted", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -315,7 +315,7 @@ func TestApprovalResultJournalRetriesBrieflyUnlistedConversation(t *testing.T) {
 	if err := ft.s.resolve(id, proto.Resolution{Allow: &deny}); err != nil {
 		t.Fatal(err)
 	}
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	if got := storedApprovalJournal(t, ft); len(got) != 1 || got[0].Result == "" {
 		t.Fatalf("a temporarily unlisted conversation discarded the terminal result: %+v", got)
 	}
@@ -324,6 +324,6 @@ func TestApprovalResultJournalRetriesBrieflyUnlistedConversation(t *testing.T) {
 	ft.f.mu.Lock()
 	ft.f.known["s1"] = true
 	ft.f.mu.Unlock()
-	ft.s.deliverApprovalResults()
+	ft.s.approvals.DeliverResults(journalPort(ft.s))
 	waitApprovalResult(t, ft, id)
 }

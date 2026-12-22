@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	archiveops "github.com/nwverse/persona/server/internal/machineops/local/archive"
-	"github.com/nwverse/persona/server/internal/machineops/local/archive/archivetest"
+	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/archive/archivetest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

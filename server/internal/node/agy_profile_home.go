@@ -1,12 +1,12 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 )
 
 // Profile home/data layout and environment construction. The pure path,
-// symlink and environment rules live in agentexec/agy/profile; the node root
+// symlink and environment rules live in node/agentexec/agy/profile; the node root
 // keeps the isolation-mode variant that depends on the node's agygeminidir.
 
 func agyProfileHome(home, id string) string { return profile.HomeDir(home, id) }

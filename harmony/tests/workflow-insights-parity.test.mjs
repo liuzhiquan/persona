@@ -487,7 +487,7 @@ test('TranscriptSearch (#16509) handles search, cycling, bookmarks, expiration, 
   assert.equal(isRecordingModuleAllowed(['modules', 'module.recording'], null), true);
   const clientSrc = readEts('models/ClientModel.ets');
   assert.match(clientSrc, /canPreviewDemoRecordings\(\):\s*boolean\s*\{\s*return this\.demo;\s*\}/);
-  assert.match(clientSrc, /isRecordingModuleAllowed\(\):\s*boolean\s*\{\s*return isRecordingModuleAllowed\(this\.features,\s*this\.rememberedHubModules\);\s*\}/);
+  assert.match(clientSrc, /isRecordingModuleAllowed\(\):\s*boolean\s*\{\s*return this\.connected && isRecordingModuleAllowed\(this\.features\);\s*\}/);
 });
 
 test('TranscriptSearch aligns NFD, Hangul Jamo, and mixed-length Unicode highlights and clamps non-finite clock seconds', () => {

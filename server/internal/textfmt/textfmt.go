@@ -171,3 +171,14 @@ func AgentLabel(s proto.Session) string {
 	}
 	return title
 }
+
+// AppendSection appends a nonempty context section, keeping one line boundary on each side.
+func AppendSection(snapshot, section string) string {
+	if section == "" {
+		return snapshot
+	}
+	if snapshot != "" && !strings.HasSuffix(snapshot, "\n") {
+		snapshot += "\n"
+	}
+	return snapshot + section + "\n"
+}

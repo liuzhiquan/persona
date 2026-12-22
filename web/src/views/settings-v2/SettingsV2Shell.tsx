@@ -518,18 +518,21 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     ? <AssistantScopeBar assistantScoped={effectiveAssistantScoped} />
     : null;
 
+  const hideDuplicateLayoutControls = routeCategory === "interface-layout" && !streamActive && !modifiedOnly && !focusMode;
   const headerControls = !phone ? (
     <>
-      <button
-        type="button"
-        data-settings-modified-filter=""
-        aria-pressed={modifiedOnly}
-        onClick={() => setModifiedOnly((v) => !v)}
-        className="sv2-header-chip"
-      >
-        <Icon name="filter" size={11} />
-        <span>{t("settings-v2.filter_modified")}</span>
-      </button>
+      {!hideDuplicateLayoutControls && (
+        <button
+          type="button"
+          data-settings-modified-filter=""
+          aria-pressed={modifiedOnly}
+          onClick={() => setModifiedOnly((v) => !v)}
+          className="sv2-header-chip"
+        >
+          <Icon name="filter" size={11} />
+          <span>{t("settings-v2.filter_modified")}</span>
+        </button>
+      )}
       {!isSubpage && !isIntegrationDetail && (
         <button
           type="button"
@@ -543,17 +546,19 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
           <span>{t(scrollMode ? "settings-v2.view_continuous" : "settings-v2.view_paginated")}</span>
         </button>
       )}
-      <button
-        type="button"
-        data-settings-focus-mode-toggle=""
-        aria-pressed={focusMode}
-        onClick={() => writeSettingsFocusMode(!focusMode)}
-        className="sv2-header-chip"
-        title={t(focusMode ? "settings-v2.focus_mode_exit_hint" : "settings-v2.focus_mode_enter_hint")}
-      >
-        <Icon name={focusMode ? "collapse" : "expand"} size={11} />
-        <span>{t(focusMode ? "settings-v2.focus_mode_exit" : "settings-v2.focus_mode_enter")}</span>
-      </button>
+      {!hideDuplicateLayoutControls && (
+        <button
+          type="button"
+          data-settings-focus-mode-toggle=""
+          aria-pressed={focusMode}
+          onClick={() => writeSettingsFocusMode(!focusMode)}
+          className="sv2-header-chip"
+          title={t(focusMode ? "settings-v2.focus_mode_exit_hint" : "settings-v2.focus_mode_enter_hint")}
+        >
+          <Icon name={focusMode ? "collapse" : "expand"} size={11} />
+          <span>{t(focusMode ? "settings-v2.focus_mode_exit" : "settings-v2.focus_mode_enter")}</span>
+        </button>
+      )}
     </>
   ) : null;
 
@@ -779,11 +784,14 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
                     ? "true"
                     : undefined
                 }
+                data-interface-layout-wrap={routeCategory === "interface-layout" ? "true" : undefined}
                 className={integrationsSplit ? "flex h-full min-h-0 min-w-0 flex-1 overflow-hidden" : "sv2-wide-wrap"}
                 style={pageAnimation}
               >
                 <div className="min-w-0 flex-1">
-                  {!integrationsSplit && pageHeader && <div className="mb-5">{pageHeader}</div>}
+                  {!integrationsSplit && pageHeader && (
+                    <div className={routeCategory === "interface-layout" ? "mb-3" : "mb-5"}>{pageHeader}</div>
+                  )}
                   {!integrationsSplit && layoutReturnBanner}
                   {integrationUnavailable ? (
                     <Group>

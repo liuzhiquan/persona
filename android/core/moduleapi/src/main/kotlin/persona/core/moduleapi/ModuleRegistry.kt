@@ -60,6 +60,15 @@ class ModuleRegistry(val modules: List<PersonaModule>) {
         /** Whether the hub's own [module] is on for a hub whose hello offers [features]: the same rule as [active]. */
         fun isActive(module: HubModule, features: Set<String>): Boolean = flagOn(module.feature, features)
 
+        /**
+         * Strict opt-in rule for default-off hub modules ([HubModule.Recording], [HubModule.Health]):
+         * active ONLY when a live connection explicitly announces BOTH [MODULES_MARKER] and [module.feature].
+         * Off before first handshake, while disconnected/switching (`connected == false`), and on older hubs
+         * without [MODULES_MARKER]. Other default-on modules continue using [isActive] with legacy compat preserved.
+         */
+        fun isOptInActive(module: HubModule, features: Set<String>, connected: Boolean = true): Boolean =
+            connected && MODULES_MARKER in features && module.feature in features
+
         /** The one rule (#13844): off only when the hello has [MODULES_MARKER] and lacks [feature]. */
         private fun flagOn(feature: String, features: Set<String>): Boolean = MODULES_MARKER !in features || feature in features
 
@@ -77,6 +86,9 @@ class ModuleRegistry(val modules: List<PersonaModule>) {
 enum class HubModule(val id: String) {
     /** Meeting recording: minutes, their to-dos and hand-offs are its routes; stored recordings are read through the core's. */
     Recording("recording"),
+
+    /** Personal health: Health space, intake/strength tracking, quick notes, workout uploads and phone health tools. */
+    Health("health"),
 
     /**
      * Feishu / Lark (#15995): the Lark bot, which the hub connects only while this is on. Not the Lark extension's

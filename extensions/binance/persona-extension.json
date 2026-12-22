@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "binance",
   "name": "币安",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "assets/icon.png",
   "description": "查询币安现货、资金、理财、U 本位和币本位合约的余额、持仓、挂单和成交；默认在手机逐单确认后对白名单里的币对下限价或市价单、撤单，也支持纸面模拟盘以及默认关闭的免确认上限、U 本位调杠杆、同账户现货与 U 本位 USDT 划转和允许额外 Key 权限选项。没有提现、对外转账、借贷、修改保证金模式、条件单及批量单接口。API Key 须有读取和交易权限并绑定受信 IP。",
   "publisher": "nwverse",

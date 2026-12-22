@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -18,6 +19,7 @@ type fakeCDPBackend struct {
 	gotReq    wire.BrowserRunParams
 	gotPolicy BrowserSitePolicy
 	name      string
+	role      db.PoolRole
 }
 
 func (f *fakeCDPBackend) Name() string {
@@ -31,8 +33,8 @@ func (f *fakeCDPBackend) Machines(context.Context) ([]wire.BrowserMachine, error
 	return []wire.BrowserMachine{{MachineID: "cdp-box", Name: "CDP Box", Backend: "cdp", Online: true, Ready: true}}, nil
 }
 
-func (f *fakeCDPBackend) Run(_ context.Context, extID string, p wire.BrowserRunParams, policy BrowserSitePolicy) (wire.BrowserRunResult, error) {
-	f.gotExtID = extID
+func (f *fakeCDPBackend) Run(ctx context.Context, extID string, p wire.BrowserRunParams, policy BrowserSitePolicy) (wire.BrowserRunResult, error) {
+	f.gotExtID, f.role = extID, db.PoolRoleFromContext(ctx)
 	f.gotReq = p
 	f.gotPolicy = policy
 	return wire.BrowserRunResult{Backend: "cdp", Output: `{"ok":true}`}, nil
@@ -151,6 +153,9 @@ func TestExtensionBrowserGrantsAndPluggableBackends(t *testing.T) {
 	}
 	if cdpOut.(wire.BrowserRunResult).Backend != "cdp" || cdp.gotExtID != "club-ext" || cdp.gotReq.Slot != "pac-duet" {
 		t.Fatalf("cdp dispatch = %+v, gotExt=%q req=%+v", cdpOut, cdp.gotExtID, cdp.gotReq)
+	}
+	if cdp.role != db.PoolExtension { // the program's own context names no pool, which would be the foreground one
+		t.Fatalf("a program's call runs on pool %q", cdp.role)
 	}
 	if !cdp.gotPolicy.Legacy {
 		t.Fatalf("a legacy browser.run grant must retain legacy policy: %+v", cdp.gotPolicy)

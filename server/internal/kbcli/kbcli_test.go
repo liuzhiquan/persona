@@ -48,7 +48,7 @@ func (d *fakeDial) requests() []nodeclient.Request {
 	return append([]nodeclient.Request(nil), d.reqs...)
 }
 
-func replyLine(t *testing.T, rep kbPutDocReply) []byte {
+func replyLine(t *testing.T, rep kbSockReply) []byte {
 	t.Helper()
 	b, err := json.Marshal(rep)
 	if err != nil {
@@ -63,7 +63,7 @@ func resultLine(t *testing.T, res kbwire.DocWriteResult) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return replyLine(t, kbPutDocReply{OK: true, Result: raw})
+	return replyLine(t, kbSockReply{OK: true, Result: raw})
 }
 
 func runCLI(t *testing.T, d *fakeDial, stdin io.Reader, args ...string) (int, string, string) {
@@ -307,21 +307,21 @@ func TestKBCLIErrorMapping(t *testing.T) {
 		},
 		{
 			name: "cross writer denied",
-			dial: &fakeDial{line: replyLine(t, kbPutDocReply{
+			dial: &fakeDial{line: replyLine(t, kbSockReply{
 				OK: false, Code: assistantwire.CodeKBNotWriter, Error: kbwire.ErrNotDocWriter.Error()})},
 			args:     []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B"},
 			wantCode: exitFailed, wantErr: "not the caller's own",
 		},
 		{
 			name: "server invalid params maps to usage",
-			dial: &fakeDial{line: replyLine(t, kbPutDocReply{
+			dial: &fakeDial{line: replyLine(t, kbSockReply{
 				OK: false, Code: bus.CodeInvalidParams, Error: "kb.cli_put_doc: invalid document"})},
 			args:     []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B"},
 			wantCode: exitUsage, wantErr: "invalid document",
 		},
 		{
 			name: "kb read only is unavailable",
-			dial: &fakeDial{line: replyLine(t, kbPutDocReply{
+			dial: &fakeDial{line: replyLine(t, kbSockReply{
 				OK: false, Code: assistantwire.CodeKBReadOnly, Error: "knowledge base is read-only"})},
 			args:     []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B"},
 			wantCode: exitUnavailable, wantErr: "read-only",
@@ -340,7 +340,7 @@ func TestKBCLIErrorMapping(t *testing.T) {
 		},
 		{
 			name: "json error line",
-			dial: &fakeDial{line: replyLine(t, kbPutDocReply{
+			dial: &fakeDial{line: replyLine(t, kbSockReply{
 				OK: false, Code: assistantwire.CodeKBConflict, Error: "document revision conflict"})},
 			args:     []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B", "--json"},
 			wantCode: exitFailed, wantErr: `"code":"conflict"`, jsonErr: true,

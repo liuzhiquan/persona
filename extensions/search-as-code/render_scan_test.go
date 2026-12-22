@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,8 +47,16 @@ func awaitRenderTest(t *testing.T, done <-chan renderTestReply) *wire.View {
 
 func assertRenderPending(t *testing.T, v *wire.View, want bool) {
 	t.Helper()
-	if got := strings.Contains(viewText(v), "正在搜索"); got != want {
-		t.Fatalf("pending = %v, want %v:\n%s", got, want, viewText(v))
+	got := false
+	for _, sec := range v.Sections {
+		for _, item := range sec.Items {
+			if item.Key == "search-pending" {
+				got = true
+			}
+		}
+	}
+	if got != want {
+		t.Fatalf("pending component = %v, want %v:\n%s", got, want, viewText(v))
 	}
 }
 

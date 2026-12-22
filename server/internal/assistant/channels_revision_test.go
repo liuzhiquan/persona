@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
@@ -298,7 +299,7 @@ func TestFeishuChannelRevisionIncludesBotSettings(t *testing.T) {
 	before := getChannelDetail(t, s, channel.Feishu)
 	saved := channelUpdateDetail(t, channelAPIRequest(t, s, http.MethodPut, "/api/v1/channels/feishu", "full",
 		fmt.Sprintf(`{"expected_revision":%q,"enabled":true,"target":{"kind":"new"},"features":{"cards":true}}`, before.Revision)))
-	if saved.Revision == before.Revision || !saved.Enabled || !featureOn(saved.View, "cards") ||
+	if saved.Revision == before.Revision || !saved.Enabled || !channelpace.FeatureOn(saved.View, "cards") ||
 		saved.Target == nil || saved.Target.Kind != channel.TargetNew ||
 		saved.TargetOverride == nil || saved.TargetOverride.Mode != channel.TargetOverrideTopics {
 		t.Fatalf("Feishu PUT detail = %+v", saved)

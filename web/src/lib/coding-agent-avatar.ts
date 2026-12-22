@@ -10,7 +10,7 @@ import type { Machine, Session } from "./types";
 
 export type CodingAgentAvatarSession = Pick<
   Session,
-  "agent" | "agent_label" | "launcher" | "model" | "source_kind" | "source_instance_id" | "host" | "space_kind" | "pane_id"
+  "agent" | "agent_label" | "launcher" | "model" | "source_kind" | "source_instance_id" | "host" | "space_kind" | "pane_id" | "agent_surface"
 >;
 
 export const KNOWN_HOSTING_ENGINES = [
@@ -82,10 +82,12 @@ export function resolveHostingEngine(
   const space = s.space_kind?.trim().toLowerCase();
   const pane = paneHost(s.pane_id).toLowerCase();
   const rt = s.source_kind === "runtime" ? s.source_instance_id?.trim().toLowerCase() : "";
+  const surface = s.agent_surface?.trim().toLowerCase();
   const id = host
     || (space && KNOWN_SET.has(space) ? space : "")
     || pane
-    || (rt && (KNOWN_SET.has(rt) || ENGINE_NAMES[rt]) ? rt : "");
+    || (rt && (KNOWN_SET.has(rt) || ENGINE_NAMES[rt]) ? rt : "")
+    || (surface === "t3code" ? "t3code" : "");
   if (!id) return null;
   const kind: KnownHostingEngine | "custom" = KNOWN_SET.has(id) ? (id as KnownHostingEngine) : "custom";
   const name = engineName(id, machine);

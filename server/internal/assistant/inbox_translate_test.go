@@ -219,15 +219,19 @@ func TestInboxTranslationRechecksVersionAndVisibility(t *testing.T) {
 		b.mu.Unlock()
 	}
 	exclude := func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.VisibilityExcluded = true }) }
+	forget := func(h *inboxHub, en *InboxItem, quarantined bool) {
+		h.Service.inbox.mu.Lock()
+		en.VisibilityExcluded = quarantined
+		delete(h.Service.inbox.items, en.ID)
+		h.Service.inbox.mu.Unlock()
+	}
 	tests := []struct {
 		name             string
 		before, writesOK bool
 		change           func(*inboxHub, *InboxItem)
 	}{
-		{"uid replaced", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.UIDs = []uint32{9} }) }},
-		{"account changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.AccountID = "other" }) }},
-		{"mailbox changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.Mailbox = "Archive" }) }},
-		{"generation changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.Generation = 1 }) }},
+		{"uid replaced", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.UIDs = []uint32{9} }) }}, {"account changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.AccountID = "other" }) }},
+		{"mailbox changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.Mailbox = "Archive" }) }}, {"generation changed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.Mail.Generation = 1 }) }},
 		{"source changed", false, false, func(h *inboxHub, en *InboxItem) {
 			replace(h, en, func(it *InboxItem) { it.Source = "connector:other" })
 		}},
@@ -238,16 +242,12 @@ func TestInboxTranslationRechecksVersionAndVisibility(t *testing.T) {
 		{"new mail advanced last", false, false, func(h *inboxHub, en *InboxItem) {
 			replace(h, en, func(it *InboxItem) { it.Last, it.BodyOf = "8", "8"; it.Mail.UIDs = []uint32{7, 8} })
 		}},
-		{"closed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.DoneAt = new(time.Time) }) }},
-		{"deleted", false, false, func(h *inboxHub, en *InboxItem) {
-			h.Service.inbox.mu.Lock()
-			delete(h.Service.inbox.items, en.ID)
-			h.Service.inbox.mu.Unlock()
-		}},
-		{"exclude before model", true, false, exclude},
-		{"exclude before commit", false, false, exclude},
-		{"configuration before model", true, true, config},
-		{"configuration before commit", false, true, config},
+		{"closed", false, false, func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.DoneAt = new(time.Time) }) }}, {"deleted", false, false, func(h *inboxHub, en *InboxItem) { forget(h, en, false) }},
+		{"exclude before model", true, false, exclude}, {"exclude before commit", false, false, exclude},
+		{"forgotten during visibility read", true, false, func(h *inboxHub, en *InboxItem) {
+			h.Service.inboxConfig(context.Background()) // cache the pass's target read; the next is visibility's fresh read
+			h.in.configHook = func() { forget(h, en, true) }
+		}}, {"configuration before model", true, true, config}, {"configuration before commit", false, true, config},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

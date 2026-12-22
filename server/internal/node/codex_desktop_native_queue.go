@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 )
 
 func missingCodexDesktopBus(err error) bool {

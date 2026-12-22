@@ -36,6 +36,11 @@ type sendStore interface {
 // mailStore keeps the account rows sealed under the manager key.
 type mailStore = mailwire.Store
 
+// installationScopeStore binds the existing store surface to one package installation (internal/db).
+type installationScopeStore interface {
+	ForInstallation(scope string) (mailwire.Store, error)
+}
+
 // Mail is the manager's client for the verified connector.
 type Mail interface {
 	mailwire.Service

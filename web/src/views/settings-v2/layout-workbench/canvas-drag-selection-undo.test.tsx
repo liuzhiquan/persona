@@ -705,7 +705,10 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush();
 
-    // 1. Open History popover: verify v2 owner badge + 4 independent source checkboxes (public & private checked by default, sidebar & overview opt-in).
+    // 1. Open History popover via Tools menu: verify v2 owner badge + 4 independent source checkboxes (public & private checked by default, sidebar & overview opt-in).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-history-trigger"]')!.click();
     });
@@ -759,6 +762,15 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     });
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush();
+    // Close any open popover (HistoryPopover stayed open during step 3) before opening Tools menu.
+    if (host.querySelector('[data-testid="uil-history-popover"]')) {
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+      });
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-copy-scope-trigger"]')!.click();
     });
@@ -826,6 +838,9 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
       overviewPrefs: [],
     });
     layoutHistoryStore.captureBeforeAction(WEB_REGULAR, defaultPayload, "before_restore");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-history-trigger"]')!.click();
     });

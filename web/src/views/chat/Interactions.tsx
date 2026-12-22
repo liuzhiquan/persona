@@ -258,11 +258,12 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
           data-chat-cards-position
           onClick={queue.onToggle}
           aria-expanded={queue.open}
-          aria-label={queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position_label", { position: queue.position, total: queue.total })}
+          aria-label={queue.open ? t("chat-interactions.first_only") : queue.total ? t("chat-interactions.queue_position_label", { position: queue.position, total: queue.total }) : t("chat-interactions.queue_show_all")}
           title={queue.open ? undefined : t("chat-interactions.queue_show_all")}
           className="touch-hit shrink-0 rounded-full bg-inset px-2 py-0.5 text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums shadow-hairline transition-colors hover:text-ink"
         >
-          {queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position", { position: queue.position, total: queue.total })}
+          {/* every card held by a supervisor: none of them counts, the chip only opens the stack */}
+          {queue.open ? t("chat-interactions.first_only") : queue.total ? t("chat-interactions.queue_position", { position: queue.position, total: queue.total }) : t("chat-interactions.queue_show_all")}
         </button>
       )}
       {decision?.position}
@@ -881,22 +882,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       }
     >
       {looking && <DelegatingBanner ix={ix} />}
-      {context.length > 0 && (
-        <div data-delegate-context className="mb-2 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
-          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-ink-3">
-            <Icon name="sparkles" size={12} stroke={2.2} className="shrink-0" />
-            {t("chat-delegate.context_title")}
-          </div>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] leading-snug">
-            {context.map((l) => (
-              <Fragment key={l.key}>
-                <dt className="whitespace-nowrap text-ink-3">{l.label}</dt>
-                <dd className="break-words whitespace-pre-wrap text-ink-2">{l.text}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        </div>
-      )}
+      <DelegateContext lines={context} />
       {q.body?.trim() && <QuestionBodyPreview key={`${ix.id}:${qi}`} text={q.body} markdown={q.body_format?.trim() === "markdown"} />}
       {ix.context_view != null && <ContextView key={ix.id} raw={ix.context_view} />}
       {/* with previews, more room between one option and the next than between an option and its own preview */}
@@ -1382,13 +1368,37 @@ export function CloseBlockedAgent({ ix, disabled }: { ix: Interaction; disabled:
  *  appears, since most chats never show one. Until it is in, the card is the terminal's question as before. */
 const CommandScreenCard = lazyPage(() => import("./CommandScreenCard").then((m) => m.CommandScreenCard));
 
+/** What the assistant filled in on a card it left to the user (`delegate`): what it is about, its recommendation, and why
+ *  it is the user's to decide, as on a question; on an approval, plan or terminal dialog that came up from supervisors
+ *  that could not take it, why it is the user's (#38697). Nothing when there is no line. */
+function DelegateContext({ lines, className = "mb-2" }: { lines: ReturnType<typeof delegateLines>; className?: string }) {
+  if (lines.length === 0) return null;
+  return (
+    <div data-delegate-context className={cx("rounded-control bg-inset px-2.5 py-2 shadow-hairline", className)}>
+      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-ink-3">
+        <Icon name="sparkles" size={12} stroke={2.2} className="shrink-0" />
+        {t("chat-delegate.context_title")}
+      </div>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] leading-snug">
+        {lines.map((l) => (
+          <Fragment key={l.key}>
+            <dt className="whitespace-nowrap text-ink-3">{l.label}</dt>
+            <dd className="break-words whitespace-pre-wrap text-ink-2">{l.text}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 /** A card a task's supervisor holds (lib/supervisor-held.ts): what it asks, read-only, and that the supervisor decides
  *  it and passes it to the user when it needs them. No answer, no hand back: it is not the user's card yet. */
 function SupervisorHeldCard({ ix }: { ix: Interaction }) {
   const about = useContext(CardAbout);
   const title = ix.kind === "screen" ? ix.dialog?.question || t("chat-interactions.screen_title")
     : ix.kind === "plan" ? t("chat-interactions.plan_title")
-    : ix.kind === "permission" ? t("chat-interactions.permission_title", { tool: cardToolName(ix) || ix.tool_name || "" })
+    // a statement of what it asks, not the owner's question "Allow …?": it is not theirs to answer yet (#38758)
+    : ix.kind === "permission" ? t("chat-delegate.supervisor_held_permission", { tool: cardToolName(ix) || ix.tool_name || "" })
     : ix.kind === "elicitation" ? t("chat-interactions.form_title")
     : about || t("chat-interactions.screen_title");
   const detail = ix.kind === "screen" ? [ix.dialog?.detail, ix.dialog?.command].filter(Boolean).join(" · ") : about;
@@ -1792,6 +1802,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
             <DecisionCardContext.Provider value={separateNavigation ? { ...decision, navigation: undefined, viewSource: undefined, position: undefined, onCollapse: undefined } : decision}>
               <fieldset disabled={disabled} className={canApprove ? "contents" : undefined}>{card}</fieldset>
             </DecisionCardContext.Provider>
+            {!held && ix.kind !== "question" && <DelegateContext lines={delegateLines(ix.delegate)} className="mx-1" />}
             {!held && Boolean(ix.delegate?.links?.length) && <div data-delegate-links className="flex min-w-0 flex-col gap-1 px-1"><EvidenceLinks ask={{ links: ix.delegate?.links }} todoId="" /></div>}
             {!held && canApprove && ix.answer_delivery === "queued" && ix.can_interrupt_answer && <QueuedAnswerAction ix={ix} />}
             {blockedReason && <Suspense fallback={null}><CardBlockedLine ix={ix} block={blockedReason} /></Suspense>}
@@ -1882,7 +1893,11 @@ export function PendingCards({ interactions, answered, delegated = [], offerNext
     else next.delete(key);
     return next;
   }), []);
-  const ids = interactions.map((ix) => ix.id).join("\n");
+  // a card its task's supervisor holds is listed but not counted: it is not the user's yet (#38758); the run and the
+  // numbers below are the user's cards only
+  const owedIDs = interactions.filter((ix) => !supervisorHeld(ix)).map((ix) => ix.id);
+  const owed = owedIDs.length;
+  const ids = owedIDs.join("\n");
   const run = useRun(ids);
   const slot = useSlotFocus(interactions[0]?.id);
   const { full, summary } = cardFold(count, { narrow, keyboard, open: open || (short && reveal === true), short });
@@ -1899,11 +1914,11 @@ export function PendingCards({ interactions, answered, delegated = [], offerNext
   // the cut-off count only while all the cards are opened: a stack folded to its first says where it stands instead (the
   // position chip). Each card has its own keyed provider, so a card moving up to first as the one above it goes keeps
   // its node, its typed answer and its focus.
-  const stack = count > 1 && cutCards.size > 0 && full > 1 ? count : 0;
+  const stack = owed > 1 && cutCards.size > 0 && full > 1 ? owed : 0;
   // opened, the same chip folds them back: no line of its own under the cards, which would take a line of the dock's room
   // (a tall card's title then went out of view above the box) and put the control away from where it was opened
   const queue = count > 1 && (full === 1 || (open && !short && full > 1))
-    ? { ...runPosition(run, count), open: full > 1, onToggle: () => setOpen(full === 1) }
+    ? { ...runPosition(run, owed), open: full > 1, onToggle: () => setOpen(full === 1) }
     : null;
   const cards = interactions.map((ix, i) => (
     <CutReport.Provider key={ix.id} value={report}>
@@ -1949,9 +1964,12 @@ export function PendingCards({ interactions, answered, delegated = [], offerNext
         )}
       </div>
       {/* the line for what is folded stays in view under the box (in it, a tall first card would scroll it away) */}
+      {/* counted from the user's cards like the chip; all held, the line stays (on a phone on its side it is the
+          only way to the cards), without the dot, and offers to show them */}
       {summary && (
         <FoldRow
-          label={t("chat-interactions.pending", { count: summary.count })}
+          label={owed ? t("chat-interactions.pending", { count: owed }) : t("chat-interactions.queue_show_all")}
+          needs={owed > 0}
           detail={interactions.map(cardLine).join(" · ")}
           onClick={summary.kind === "typing" ? onDismissKeyboard : () => setOpen(true)}
         />

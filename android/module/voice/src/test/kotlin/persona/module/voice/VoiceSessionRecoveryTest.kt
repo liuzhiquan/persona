@@ -256,6 +256,40 @@ class VoiceSessionRecoveryTest {
         call.stop()
     }
 
+    @Test fun theAvatarsVoiceIsDecodedAtTheNewRateAfterAConnectionWithoutTheAvatar() {
+        val opened = mutableListOf<Int>()
+        val closed = mutableListOf<Int>()
+        val call = VoiceSession(
+            extensions, "voice", voice = "soft", model = null, audio = audio, text = text,
+            protocol = 2, target = VoiceTarget("m", "s"), avatarOffer = VoiceAvatarOffer(),
+            externalScope = scope, nowMs = { now },
+            opusDecoderFactory = { rate ->
+                opened += rate
+                object : OpusAudioDecoder {
+                    override fun decode(packet: VoiceOpusPacket): DecodedOpusAudio? = null
+                    override fun reset() = Unit
+                    override fun close() { closed += rate }
+                }
+            },
+        )
+        fun ready(rate: Int, avatar: String = "") = """{"type":"ready","protocol":2,"output_rate":$rate$avatar}"""
+        val avatar = ""","features":["avatar"],"avatar":{"state":"starting","token":"tok-1","poster":"abcd1234abcd1234","video":{"width":448,"height":768}}"""
+        fun reconnect(ready: String) {
+            extensions.extension.onClosed(1001, "")
+            scope.advanceTimeBy(1_000); scope.runCurrent()
+            extensions.extension.onOpen()
+            extensions.extension.onText(ready)
+        }
+        call.live(ready(24_000, avatar))
+        assertEquals(listOf(24_000), opened)
+        reconnect(ready(16_000))
+        reconnect(ready(16_000, avatar))
+        assertEquals("Not the decoder of the old rate again", listOf(24_000, 16_000), opened)
+        assertEquals(listOf(24_000), closed)
+        call.stop()
+        assertEquals(listOf(24_000, 16_000), closed)
+    }
+
     @Test fun audioThatDoesNotOpenAgainAtTheNewRatesEndsTheCall() {
         val failing = session().live()
         extensions.extension.onClosed(1001, "")

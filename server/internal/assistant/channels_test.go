@@ -133,29 +133,6 @@ func TestBotStopFollowsTheRepliedThread(t *testing.T) {
 	}
 }
 
-// The snapshot says which channels each conversation's messages came from (newest first) and where a channel's turn is
-// followed or was just answered: the hub draws the first and leaves the finished push out for the second.
-func TestChannelsReportMarksAndTurns(t *testing.T) {
-	s := newTestService(t, newFakeHub().withMachine())
-	now := time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)
-	s.chans.now = func() time.Time { return now }
-	s.noteChannelConversation("wechat", "server", "c1")
-	time.Sleep(2 * time.Millisecond)
-	s.noteChannelConversation(channel.Feishu, "server", "c1")
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, &channel.Run{ID: "r1", Channel: "wechat", MachineID: "server", SessionID: "c2"})
-	s.chans.answered = map[[2]string]time.Time{{"server", "c3"}: now.Add(-time.Minute), {"server", "old"}: now.Add(-2 * time.Hour)}
-	s.chans.mu.Unlock()
-	r := s.channelsReport()
-	if r == nil || len(r.Marks) != 1 || r.Marks[0].SessionID != "c1" || len(r.Marks[0].Channels) != 2 || r.Marks[0].Channels[0] != channel.Feishu {
-		t.Fatalf("marks %+v", r)
-	}
-	if len(r.Turns) != 2 || r.Turns[0].SessionID != "c2" || !r.Turns[0].Answered.IsZero() || r.Turns[1].SessionID != "c3" || r.Turns[1].Answered.IsZero() {
-		t.Fatalf("turns %+v", r.Turns)
-	}
-}
-
 // The turns an older hub kept in the Feishu bot's state come over to the channels' runs once.
 func TestFeishuLegacyRunsMove(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's

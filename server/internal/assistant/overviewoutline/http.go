@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -38,11 +40,15 @@ func (h host) OutlineDirectionLabels(ctx context.Context) map[string]string {
 	return h.labels(ctx)
 }
 
-// Register installs every outline route through the root's routing seam. store returns the manager's database (a
-// Store, or nil without one), lang the owner's language and labels the directions' display names.
-func Register(handle func(string, http.HandlerFunc), store func() any, now func() time.Time,
-	lang func(context.Context) string, labels func(context.Context) map[string]string) {
-	h := host{store: store, now: now, lang: lang, labels: labels}
+// Register installs every outline route through the root's routing seam and returns the automatic extraction, a
+// kernel module the root registers (trigger.go). base is the assistant's platform (its store, log and time zone, and
+// the computers a turn is read through), lang the owner's language, labels the directions' display names, isMain and
+// isLeader whether a conversation is the main conversation or a direction's leader conversation, and model the
+// purpose's model (assistantwire.PurposeOverviewOutline).
+func Register(handle func(string, http.HandlerFunc), base platform.Base, now func() time.Time,
+	lang func(context.Context) string, labels func(context.Context) map[string]string,
+	isMain, isLeader func(ctx context.Context, id string) bool, model func(purpose string) *ai.Client) *Trigger {
+	h := host{store: func() any { return base.Store() }, now: now, lang: lang, labels: labels}
 	handle(assistantwire.RouteOverviewOutline, listHandler(h))
 	handle(assistantwire.RouteOverviewOutlineNodeAdd, func(w http.ResponseWriter, r *http.Request) {
 		var in assistantwire.OutlineNodeAdd
@@ -123,6 +129,12 @@ func Register(handle func(string, http.HandlerFunc), store func() any, now func(
 		}
 		out, err := PromptConfig(r.Context(), h.OutlineStore(), scope, h.OutlineLanguage(r.Context()), labelOf(r.Context(), h, scope))
 		reply(w, out, err)
+	})
+	return newTrigger(base, now, lang, labels, isMain, isLeader, func() JSONModel {
+		if model == nil {
+			return nil
+		}
+		return model(assistantwire.PurposeOverviewOutline)
 	})
 }
 

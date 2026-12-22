@@ -2730,6 +2730,22 @@ func schedulesPaused(ctx context.Context, host any) bool {
 	return ok && gate.SchedulesPaused(ctx)
 }
 
+// spaceDisabledHost lets a host hold scheduled work belonging to a switched-off space module (for example health)
+// without deleting or advancing saved tasks.
+type spaceDisabledHost interface {
+	SpaceDisabled(space string) bool
+}
+
+func spaceDisabled(host any, space string) bool {
+	if space == "" {
+		return false
+	}
+	gate, ok := host.(spaceDisabledHost)
+	return ok && gate.SpaceDisabled(space)
+}
+
+var errTaskSpaceDisabled = errors.New("task space module is disabled")
+
 func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	if ctx.Err() != nil || c.host.IsStopping() || schedulesPaused(ctx, c.host) {
 		return // before reading/planning due tasks: nothing is admitted, advanced, skipped or recorded
@@ -2743,7 +2759,7 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	batch := sc.planDue(now, loc, dueChecks{
 		lang: func() i18n.Lang { return c.lang(ctx) },
 		blocked: func(task Task) bool {
-			return task.ContinuesSource() && c.host.DirectionClearInProgress(ctx, task.MachineID, task.SessionID)
+			return spaceDisabled(c.host, task.Space) || task.ContinuesSource() && c.host.DirectionClearInProgress(ctx, task.MachineID, task.SessionID)
 		},
 		backoff:   func(task Task) (bool, bool) { return c.emptyHoldOf(ctx, task, now) },
 		busy:      func(task *Task, held map[string]time.Time) bool { return c.runDueBusyHold(ctx, task, now, held) },
@@ -5076,6 +5092,10 @@ func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (p
 	var pending []DelayedWait
 	if i >= 0 {
 		t = sc.Tasks[i]
+		if spaceDisabled(c.host, t.Space) {
+			sc.Mu.Unlock()
+			return proto.Session{}, errTaskSpaceDisabled
+		}
 		if t.isBriefing() {
 			var existing proto.Session
 			slot, existing, err = sc.manualBriefing(t, now, loc)
@@ -5134,6 +5154,9 @@ func (c *Component) runTaskRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errTaskNotFound):
 		apierr.Write(w, http.StatusNotFound, err)
+		return
+	case errors.Is(err, errTaskSpaceDisabled):
+		apierr.Write(w, http.StatusForbidden, err)
 		return
 	case errors.Is(err, ErrTaskBusy):
 		apierr.Write(w, http.StatusConflict, i18n.Err("assistant-schedule.busy_wait"))

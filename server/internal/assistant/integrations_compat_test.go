@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -126,7 +127,7 @@ func TestIntegrationsGALegacyClientKeepsChannelRouting(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("seed PUT: %d %s", rec.Code, rec.Body.String())
 	}
-	routeKey := channelGroupRouteKey("oc_keep_me")
+	routeKey := channelroute.GroupKey("oc_keep_me")
 	if !s.seedThreadBinding("examplechat", routeKey, "server", "c1") {
 		t.Fatal("failed to bind channel thread")
 	}

@@ -460,7 +460,7 @@ A UDP "connect" towards a far address reports the source address of the route it
 address (`utun*` on macOS), and many VPN clients give the tunnel a new one on every reconnect. `hub setup` wrote it into
 `public_url` and `public.tls_listen` as the LAN address, so after the next reconnect the TLS port refused everyone, LAN
 clients included. Before an address goes into config as the LAN address, check the interface it is on: up, not
-loopback, not virtual (`pickLANIPv4` in `server/internal/hub/setup_machine.go`), else take the first private IPv4 on
+loopback, not virtual (`pickLANIPv4` in `server/internal/netaddr/setup_ipv4.go`), else take the first private IPv4 on
 such an interface.
 
 ## A cancelled RPC test must acknowledge cancellation before releasing work (#10342)
@@ -4236,5 +4236,5 @@ The root-size ratchet counts test lines with plain newline counts and, under `CI
 base's actual count (`min(baseline ceiling, base count)`). Rewriting aliases to qualified leaf names adds one import line
 per touched test file, which can raise `test_lines` even as deleting the alias file removes hundreds of source lines.
 Offset it by moving pure leaf tests to the owning package (the `KeepsFileSignIn` filesystem test moved to
-`agentexec/agy`) or compacting the guarded reads; do not edit `testdata/node_root.txt` to make room — the baseline only
+`node/agentexec/agy`) or compacting the guarded reads; do not edit `testdata/node_root.txt` to make room — the baseline only
 falls, and the global tightening is tracked separately.

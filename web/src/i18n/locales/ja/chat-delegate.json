@@ -36,5 +36,6 @@
   "error_failed": "回答を変更できませんでした：{error}",
   "supervisor_held": "監督者が対応中",
   "supervisor_held_hint": "このカードはタスクの監督者が判断します。あなたの判断が必要なときは回されます。",
+  "supervisor_held_permission": "エージェントが{tool}を使おうとしています",
   "supervisor_held_refused": "このカードはタスクの監督者が対応しています。あなたの判断が必要なときは回されます"
 }

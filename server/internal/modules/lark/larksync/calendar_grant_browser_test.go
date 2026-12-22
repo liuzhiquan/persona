@@ -38,6 +38,33 @@ func lastAuthReq(t *testing.T, w *serviceWorld) larksyncwire.AuthRequest {
 	return w.ua.authorized[len(w.ua.authorized)-1]
 }
 
+func TestCalendarBrowserAskReplacesUnavailableCoarseScope(t *testing.T) {
+	w := newTokenSourceWorld(t)
+	ctx := t.Context()
+	old, err := w.svc.AskOwnerInBrowser(ctx, "ou_owner", testRedirect, [][]string{{CalendarScope, MeetingScope}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldReq := lastAuthReq(t, w)
+	again := NewService(w.host)
+	again.userAuth, again.now = w.ua, w.now
+	w.ua.openedScopes = calendarAskSets[1]
+	link, err := again.AskOwnerInBrowser(ctx, "ou_owner", testRedirect, calendarAskSets)
+	if err != nil || link == old {
+		t.Fatalf("replacement = %q, %v, want a new page", link, err)
+	}
+	want := append(slices.Clone(calendarAskSets[1]), scopeOffline, MeetingScope)
+	if got := lastAuthReq(t, w).Scopes; !slices.Equal(got, want) {
+		t.Fatalf("replacement scopes = %v, want %v", got, want)
+	}
+	if err := again.callback(ctx, oldReq.State, "old-code"); !errors.Is(err, errState) {
+		t.Fatalf("old callback = %v, want errState", err)
+	}
+	if got, ok := again.OwnerAskLink(ctx, "ou_owner", calendarAskSets); !ok || got != link {
+		t.Fatalf("pending page after old callback = %q, %v, want %q", got, ok, link)
+	}
+}
+
 func primaryPending(t *testing.T, w *serviceWorld) *syncBinding {
 	t.Helper()
 	st, err := w.svc.load(context.Background())
@@ -85,7 +112,7 @@ func TestBrowserGrantRejectsBadRedirects(t *testing.T) {
 		t.Run(redirect, func(t *testing.T) {
 			w := newTokenSourceWorld(t)
 			w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
-			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", redirect, CalendarScope)
+			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", redirect, [][]string{{CalendarScope}})
 			if err == nil || link != "" {
 				t.Fatalf("AskOwnerInBrowser(%q) = %q, %v; want refused", redirect, link, err)
 			}
@@ -98,7 +125,7 @@ func TestBrowserGrantRejectsBadRedirects(t *testing.T) {
 			if len(configured) != 0 {
 				t.Fatalf("app redirect configured for refused redirect: %v", configured)
 			}
-			if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", CalendarScope); ok {
+			if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", [][]string{{CalendarScope}}); ok {
 				t.Fatalf("reload link %q shown for refused redirect", l)
 			}
 		})
@@ -109,7 +136,7 @@ func TestBrowserGrantRejectsBadRedirects(t *testing.T) {
 func TestBrowserGrantCallbackState(t *testing.T) {
 	w := newTokenSourceWorld(t)
 	w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
-	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 		t.Fatal(err)
 	}
 	req := lastAuthReq(t, w)
@@ -133,11 +160,11 @@ func TestBrowserGrantCallbackState(t *testing.T) {
 	if err := w.svc.callback(t.Context(), req.State, "code-1"); !errors.Is(err, errState) {
 		t.Fatalf("callback after expiry = %v, want errState", err)
 	}
-	if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", CalendarScope); ok {
+	if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", [][]string{{CalendarScope}}); ok {
 		t.Fatalf("expired browser grant still shown: %q", l)
 	}
 
-	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 		t.Fatal(err)
 	}
 	req2 := lastAuthReq(t, w)
@@ -221,7 +248,7 @@ func TestReauthScopeMerge(t *testing.T) {
 func TestBrowserGrantScopesAndSideEffects(t *testing.T) {
 	t.Run("no-sync-binding-asks-only-calendar", func(t *testing.T) {
 		w := newTokenSourceWorld(t)
-		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 			t.Fatal(err)
 		}
 		req := lastAuthReq(t, w)
@@ -237,7 +264,7 @@ func TestBrowserGrantScopesAndSideEffects(t *testing.T) {
 	})
 	t.Run("no-sync-binding-does-not-turn-on-daily-sync", func(t *testing.T) {
 		w := newTokenSourceWorld(t)
-		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 			t.Fatal(err)
 		}
 		req := lastAuthReq(t, w)
@@ -258,7 +285,7 @@ func TestBrowserGrantScopesAndSideEffects(t *testing.T) {
 		key, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
 		full := larksyncwire.ScopesFor(larksyncwire.TierFull)
 		setBindingGranted(t, w, key, full, larksyncwire.TierFull)
-		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+		if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 			t.Fatal(err)
 		}
 		req := lastAuthReq(t, w)
@@ -315,6 +342,14 @@ func TestExtensionTokenEndToEndBrowserCalendarGrant(t *testing.T) {
 				}
 				rw.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
+				case "/open-apis/application/v6/scopes":
+					if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer synthetic-tenant" {
+						t.Error("scope list must use the extension's tenant token")
+					}
+					_, _ = io.WriteString(rw, `{"code":0,"data":{"scopes":[
+						{"scope_name":"calendar:calendar:read","scope_type":"user","grant_status":1},
+						{"scope_name":"calendar:calendar.event:read","scope_type":"user","grant_status":1}
+					]}}`)
 				case "/open-apis/application/v7/applications/cli_primary/config":
 					if !patchOK {
 						rw.WriteHeader(http.StatusBadRequest)
@@ -338,11 +373,12 @@ func TestExtensionTokenEndToEndBrowserCalendarGrant(t *testing.T) {
 			defer srv.Close()
 
 			w := newServiceWorld(t)
-			ext := &fakeExtTokenSource{scope: "calendar:calendar:readonly offline_access"}
+			fine := calendarAskSets[1]
+			ext := &fakeExtTokenSource{scope: strings.Join(append(slices.Clone(fine), scopeOffline), " ")}
 			w.host.primaryApp = larksyncwire.App{AppID: "cli_primary", Domain: "feishu", Tokens: ext}
 			w.svc.userAuth = larkauth.NewUserAuth(srv.URL, srv.URL, srv.Client())
 
-			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope)
+			link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, calendarAskSets)
 			if err != nil || link == "" {
 				t.Fatalf("AskOwnerInBrowser = %q, %v", link, err)
 			}
@@ -352,7 +388,7 @@ func TestExtensionTokenEndToEndBrowserCalendarGrant(t *testing.T) {
 			}
 			q := u.Query()
 			if u.Path != "/open-apis/authen/v1/authorize" || q.Get("client_id") != "cli_primary" || q.Get("redirect_uri") != testRedirect ||
-				q.Get("code_challenge_method") != "S256" || !slices.Contains(strings.Fields(q.Get("scope")), CalendarScope) {
+				q.Get("code_challenge_method") != "S256" || !slices.Equal(strings.Fields(q.Get("scope")), append(slices.Clone(fine), scopeOffline)) {
 				t.Fatalf("unexpected authorize link: %q", link)
 			}
 			if err := w.svc.callback(t.Context(), q.Get("state"), "code-from-feishu"); err != nil {
@@ -368,8 +404,10 @@ func TestExtensionTokenEndToEndBrowserCalendarGrant(t *testing.T) {
 			if grants[0].RedirectURI != testRedirect || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
 				t.Fatalf("extension exchange redirect/verifier mismatch")
 			}
-			if tok, ok, err := w.svc.OwnerToken(t.Context(), "ou_owner", CalendarScope, ""); !ok || err != nil || tok != "u-access" {
-				t.Fatalf("OwnerToken(calendar) = %q %v %v", tok, ok, err)
+			for _, scope := range fine {
+				if tok, ok, err := w.svc.OwnerToken(t.Context(), "ou_owner", scope, ""); !ok || err != nil || tok != "u-access" {
+					t.Fatalf("OwnerToken(%s) = %q %v %v", scope, tok, ok, err)
+				}
 			}
 		})
 	}
@@ -384,7 +422,7 @@ func TestBrowserGrantIgnoresOtherAccountsScopes(t *testing.T) {
 	otherKey, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_other", "acc2", "ref2", time.Hour)
 	setBindingGranted(t, w, otherKey, larksyncwire.ScopesFor(larksyncwire.TierFull), larksyncwire.TierFull)
 
-	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 		t.Fatal(err)
 	}
 	req := lastAuthReq(t, w)
@@ -398,7 +436,7 @@ func TestBrowserGrantIgnoresOtherAccountsScopes(t *testing.T) {
 	if len(extra) > 0 {
 		t.Fatalf("calendar grant asks owner for %d scopes granted only by another account: %v", len(extra), extra)
 	}
-	if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_other", CalendarScope); ok {
+	if l, ok := w.svc.OwnerAskLink(t.Context(), "ou_other", [][]string{{CalendarScope}}); ok {
 		t.Fatalf("OwnerAskLink returned owner's pending link to another account: %q", l)
 	}
 }
@@ -417,7 +455,7 @@ func TestBrowserGrantKeepsScopeNamedInSyncError(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 		t.Fatal(err)
 	}
 	if req := lastAuthReq(t, w); !slices.Contains(req.Scopes, legacy) {
@@ -430,7 +468,7 @@ func TestBrowserGrantKeepsScopeNamedInSyncError(t *testing.T) {
 func TestBrowserGrantBySomeoneElseIsDiscarded(t *testing.T) {
 	w := newTokenSourceWorld(t)
 	w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
-	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope); err != nil {
+	if _, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}}); err != nil {
 		t.Fatal(err)
 	}
 	req := lastAuthReq(t, w)
@@ -480,7 +518,7 @@ func (h *failNthSealHost) SealSecret(plain string) (string, error) {
 func TestBrowserGrantSealFailureDoesNotFallBackToSync(t *testing.T) {
 	w := newTokenSourceWorld(t)
 	w.svc.host = &failNthSealHost{Host: w.host, n: 2} // #1 seals PKCE verifier; #2 seals authURL
-	link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope)
+	link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, [][]string{{CalendarScope}})
 	if err == nil || link != "" {
 		t.Fatalf("AskOwnerInBrowser on link seal failure = %q, %v; want error", link, err)
 	}

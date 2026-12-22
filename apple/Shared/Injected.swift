@@ -25,8 +25,10 @@ nonisolated enum Supervision {
     /// keeps its existing record line, while a failed or malformed receipt never removes history from the main chat.
     static func completedSilent(_ items: [Item], results: [String: Item], live: Bool,
                                 showReply: (Item) -> Bool = { _ in true },
-                                needsAttention: (Item) -> Bool = { _ in false }) -> Bool {
-        guard !live, !visible(items, results: results, live: live, showReply: showReply, needsAttention: needsAttention) else { return false }
+                                needsAttention: (Item) -> Bool = { _ in false },
+                                keepsFormalReply: Bool = true) -> Bool {
+        guard !live, !visible(items, results: results, live: live, showReply: showReply, needsAttention: needsAttention,
+                              keepsFormalReply: keepsFormalReply) else { return false }
         for use in items where use.kind == .toolUse && tool(use.toolName, input: use.toolInput) == "supervision_finish" {
             guard let result = use.toolUseID.flatMap({ results[$0] }), result.isError != true,
                   finishVisibility(result) == "silent" else { continue }
@@ -35,13 +37,14 @@ nonisolated enum Supervision {
         return false
     }
 
-    /// `replyFallback`: a finished round's final reply makes it visible when nothing else decided (#10440). Off for an
-    /// unpromoted supervision round of the main conversation, which only an explicit promotion shows, missing or
-    /// rejected receipt included, as on the web (#22931, #24154).
+    /// `keepsFormalReply`: a finished round with a formal reply stays visible, whoever started it (#38608); off only
+    /// where background activity is moved to Notifications. `replyFallback`: a finished round's last words make it
+    /// visible when nothing else decided (#10440); off for an unpromoted supervision round of the main conversation.
     static func visible(_ items: [Item], results: [String: Item], live: Bool,
                         showReply: (Item) -> Bool = { _ in true },
                         needsAttention: (Item) -> Bool = { _ in false },
-                        replyFallback: Bool = true) -> Bool {
+                        replyFallback: Bool = true,
+                        keepsFormalReply: Bool = true) -> Bool {
         if items.contains(where: { it in
             it.supervisionUser == true || it.fold?.supervisionUser == true || MessageSource.of(it)?.ownerVisible == true ||
                 (Injected.of(it).map { $0.isSupervision && $0.level == "user" } ?? false)
@@ -70,10 +73,69 @@ nonisolated enum Supervision {
                 if disposition == "silent" { silent = true }
             }
         }
+        guard !live else { return false }
+        if keepsFormalReply, hasVisibleFormalReply(items, results: results) { return true }
         guard replyFallback else { return false }
         let reply = backgroundReply(items)
         let attention = reply.map(needsAttention) ?? false
-        return !live && (!silent || attention) && reply.map(showReply) == true
+        return (!silent || attention) && reply.map(showReply) == true
+    }
+
+    /// Finished assistant words for the owner, as the hub's formal reply (#38608): no progress narration, heartbeat,
+    /// runtime placeholder or retrying error.
+    static func isFormalReply(_ item: Item) -> Bool {
+        guard isAnswerText(item), item.narration != true, item.codexHeartbeatQuiet != true, item.isError != true,
+              item.modelRefusal == nil else { return false }
+        let text = (item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix("（正在重试）") { return false } // i18n-ignore: transcript marker
+        let bare = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".。!！ ")) // i18n-ignore: punctuation
+        return item.fullSize != nil || !["no response requested", "(no content)", "no content", "[no content]"].contains(bare)
+    }
+
+    /// The round's closing formal reply. Later work displaces words written before it; the calls that only close a
+    /// round do not. Goes by transcript position: display lines can list a tool before words written ahead of it.
+    static func lastFormalReply(_ items: [Item]) -> Item? {
+        let last = items.lazy.filter { isFormalReply($0) || displacesReply($0) }
+            .max { ($0.seq, $0.part) < ($1.seq, $1.part) }
+        return last.flatMap { isFormalReply($0) ? $0 : nil }
+    }
+
+    /// The last call that closed the round quietly: a `supervision_finish` recorded silent (not a no-op or downgraded
+    /// one), or a scheduled run's `schedule_run_quiet` when every such call was confirmed.
+    static func quietClose(_ items: [Item], results: [String: Item]) -> Item? {
+        var finish: Item?, quietRun: Item?, unconfirmedRun = false
+        for use in items where use.kind == .toolUse {
+            let name = bareTool(use)
+            guard name == "supervision_finish" || name == "schedule_run_quiet" else { continue }
+            let said = receipt(use.toolUseID.flatMap { results[$0] })
+            if name == "supervision_finish" {
+                if said?["visibility"]?.string == "silent", said?["noop"]?.bool != true,
+                   said?["downgraded"]?.bool != true { finish = use }
+            } else if said?["quiet"]?.bool == true, said?["ok"]?.bool != false, (said?["error"]?.string ?? "").isEmpty {
+                quietRun = use
+            } else {
+                unconfirmedRun = true
+            }
+        }
+        return [finish, unconfirmedRun ? nil : quietRun].compactMap { $0 }.max { ($0.seq, $0.part) < ($1.seq, $1.part) }
+    }
+
+    /// Such a round stays on the main timeline (#38608).
+    static func hasVisibleFormalReply(_ items: [Item], results: [String: Item]) -> Bool {
+        lastFormalReply(items) != nil && quietClose(items, results: results) == nil
+    }
+
+    /// Work that makes words written before it progress narration.
+    static func displacesReply(_ item: Item) -> Bool {
+        if item.kind == .fold { return item.fold?.isBackground != true }
+        guard item.kind == .toolUse else { return false }
+        let name = bareTool(item)
+        return name != "supervision_finish" && name != "schedule_run_quiet"
+    }
+
+    private static func bareTool(_ use: Item) -> String? {
+        let folded = HubNaming.foldedPersonaTool(use.toolName, input: use.toolInput)
+        return HubNaming.barePersonaTool(folded?.name ?? use.toolName)
     }
 
     static func receipt(_ result: Item?) -> JSONValue? {

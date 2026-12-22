@@ -2,7 +2,7 @@ package node
 
 import (
 	"errors"
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"os"
 	"path/filepath"
 	"slices"

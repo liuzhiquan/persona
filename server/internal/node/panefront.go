@@ -3,9 +3,9 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 )
 
 // What Run Agent Here reads in front of a herdr pane on Windows (#9854). herdr 0.9.5 there answers pane.process_info

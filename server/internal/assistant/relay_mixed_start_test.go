@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"testing"
 )
 
@@ -15,14 +16,14 @@ import (
 func TestAMixedPlanStartsOnlyWithTheCurrentVerifiedHandover(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		change   func(*handover)
+		change   func(*relayfold.Handover)
 		verified bool
 	}{
 		{name: "delivered to this lead", verified: true},
-		{name: "a different lead", change: func(e *handover) { e.To = "another-lead" }},
-		{name: "not delivered", change: func(e *handover) { e.State = handoverQueued }},
-		{name: "a different message", change: func(e *handover) { e.MessageID = "m-other#1" }},
-		{name: "a different source conversation", change: func(e *handover) { e.Conversation = "another-conversation" }},
+		{name: "a different lead", change: func(e *relayfold.Handover) { e.To = "another-lead" }},
+		{name: "not delivered", change: func(e *relayfold.Handover) { e.State = relayfold.HandoverQueued }},
+		{name: "a different message", change: func(e *relayfold.Handover) { e.MessageID = "m-other#1" }},
+		{name: "a different source conversation", change: func(e *relayfold.Handover) { e.Conversation = "another-conversation" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newStartRuleHarness(t, nil)
@@ -36,12 +37,12 @@ func TestAMixedPlanStartsOnlyWithTheCurrentVerifiedHandover(t *testing.T) {
 			d.handOver(t)
 			if tc.change != nil {
 				h := &d.s.handovers
-				h.mu.Lock()
-				for id, e := range h.m {
+				h.Mu.Lock()
+				for id, e := range h.M {
 					tc.change(&e)
-					h.m[id] = e
+					h.M[id] = e
 				}
-				h.mu.Unlock()
+				h.Mu.Unlock()
 			}
 
 			var input struct {

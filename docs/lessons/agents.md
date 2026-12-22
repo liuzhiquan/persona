@@ -1,5 +1,12 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## An agy prompt can finish before its checkpoint reaches disk (#38891)
+
+An export index can advance during the next prompt even if that prompt produced nothing. Use the
+loaded worker's native tail to include steps awaiting export when establishing the checkpoint boundary.
+The runtime socket also survives an ACP process exit. Pin the child and loaded record before asynchronous
+setup, and acknowledge a guarded send only when ACP has accepted the write.
+
 ## Codex starts MCP servers after `thread/start` returns (#38637)
 
 A `turn/start` sent right away runs with none of that server's tools. Wait with `mcpServerStatus/list`, which answers
@@ -1993,7 +2000,7 @@ through a queue that nothing reset, so one orphan call shifted every later resul
 newest calls ended with no result, which the hub does not fold and the web draws as running tools. A step whose index
 no retained step has is a late arrival: insert it in step order, keep the branch (item IDs) and change the content
 revision so watchers re-read. A planner step, a prompt or an error closes the calls before it. `integrations/antigravity/lib/map.js`
-and `server/internal/agentexec/agy/transcript/transcript.go` must stay in step. Test with a real export's shape (the swapped lines,
+and `server/internal/node/agentexec/agy/transcript/transcript.go` must stay in step. Test with a real export's shape (the swapped lines,
 an interrupted call, a system message between results) and compare each result with its own call, not only the counts.
 
 ## A send is not a history rewrite, even for steps the export has not caught up with (#12014)

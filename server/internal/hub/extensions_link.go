@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -28,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -243,7 +243,7 @@ func desktopEqual(a, b *proto.Desktop) bool {
 
 // features are the hub's features with those of the extensions serving part of the API.
 func (h *Hub) features() []string {
-	out := append(slices.Clone(proto.Features), featureSnapshotPages, featureSessionsList, featureSessionsLookup, featureSessionsPaneSource, featureSessionsManager, featureSessionsPageCounts,
+	out := append(slices.Clone(proto.Features), proto.FeatureSnapshotPages, featureSessionsList, featureSessionsLookup, featureSessionsPaneSource, featureSessionsManager, featureSessionsPageCounts,
 		featureSessionsSearch, featureAgentsPageCounts, featureAgentsProviderOR, featureSessionsHierarchy, featureSessionsCrossMachineHierarchy, featureSessionsCatalog, featureSessionsTodo, featureSessionsQuickFilters, featureSessionsJustFinished, featureSessionsAgentIntroduced, featureSessionsBackgroundUnread, featureSessionsAgentsOnly, featureMachineRename, featureMachineRemove, featureDesktopUnregister, nodeproto.MCPWait, "starred_messages", extwire.FeatureExtTerminal)
 	out = append(out, "hub_changelog")
 	if terminalLocalOutputEnabled() {
@@ -261,9 +261,15 @@ func (h *Hub) features() []string {
 	out = append(out, h.meetingEchoFeatures()...)
 	out = append(out, h.meetingTranscriptionFeatures()...)
 	out = append(out, h.meetingSpeakersFeatures()...)
-	out = append(out, h.recordingDayFeatures()...)
+	if h.defaultManagerNames(assistantwire.CapabilityRecordingDay) {
+		out = append(out, assistantwire.CapabilityRecordingDay)
+	}
 	out = append(out, h.assistantSearchFeatures()...)
-	out = append(out, slices.Concat(h.conversationTopicsFeatures(), h.assistantPagesFeatures(), h.taskContractsFeatures())...)
+	if h.defaultManagerNames(assistantwire.CapabilityConversationTopics) {
+		out = append(out, assistantwire.CapabilityConversationTopics)
+	}
+	out = append(out, h.assistantPagesFeatures()...)
+	out = append(out, h.taskContractsFeatures()...)
 	if owner, capabilities := h.placementManager(h.uiPlacementsOwner()); owner != nil {
 		out = append(out, assistantwire.UIPlacementCapabilities(capabilities)...)
 	}
@@ -291,15 +297,21 @@ func (h *Hub) features() []string {
 	if h.defaultManagerNames(assistantwire.CapabilityConversationOrganize) {
 		out = append(out, assistantwire.CapabilityConversationOrganize)
 	}
-	out = append(out, h.directionSessionsFeatures()...)
-	out = append(out, h.quietExternalMessagesFeatures()...)
+	if h.defaultManagerNames(assistantwire.CapabilityDirectionSessions) {
+		out = append(out, assistantwire.CapabilityDirectionSessions)
+	}
+	if h.defaultManagerNames(assistantwire.CapabilityExternalQuietMessages) {
+		out = append(out, assistantwire.CapabilityExternalQuietMessages)
+	}
 	if h.defaultManagerNames(assistantwire.CapabilityTaskInput) {
 		out = append(out, assistantwire.CapabilityTaskInput)
 	}
 	if h.defaultManagerNames(assistantwire.CapabilityModelRoles) {
 		out = append(out, assistantwire.CapabilityModelRoles)
 	}
-	out = append(out, h.remoteImagesFeatures()...)
+	if h.defaultManagerNames(assistantwire.CapabilityRemoteImages) {
+		out = append(out, assistantwire.CapabilityRemoteImages)
+	}
 	out = append(out, h.assistantStartServiceTierFeatures()...)
 	out = append(out, h.todoViewFeatures()...)
 	out = append(out, h.todoRevisionFeatures()...)
@@ -326,7 +338,7 @@ func (h *Hub) features() []string {
 			continue // only the Hub's opt-in enables the local terminal protocol
 		case assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1:
 			continue // only the public owner's current Manager capability enables the Hub contract
-		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1:
+		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1:
 			continue // reserved for negotiation with the live managers
 		case assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks,
 			assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, featureAgentSessionArchives, featureAgentSessionArchiveClose, featureAgentSessionIdleArchive, featureAgentAutoname, featureMeetingAttendance, featureMeetingConversation,
@@ -374,7 +386,7 @@ func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 				continue // keep the Hub's opt-in authoritative
 			case assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1:
 				continue // the default Manager does not determine the public layout capability
-			case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels:
+			case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels:
 				continue // publish these from negotiated manager capabilities
 			}
 			if !slices.Contains(out, f) {
@@ -1004,21 +1016,8 @@ func (h *Hub) pushPayloadAllowed(from string, payload map[string]any) error {
 	return nil
 }
 
-// localizedPayload is the payload of an extension's push.localized for a device in lang. One it left lang out of
-// gets the one its text would fall back to (i18n.T: the fallback language, then the default), else the first by
-// language code, so the pick does not change between pushes. nil: no language has one.
 func localizedPayload(payloads map[string]map[string]any, lang i18n.Lang) map[string]any {
-	for _, l := range []i18n.Lang{lang, i18n.Fallback, i18n.Default} {
-		if pl := payloads[string(l)]; len(pl) > 0 {
-			return pl
-		}
-	}
-	for _, l := range slices.Sorted(maps.Keys(payloads)) {
-		if pl := payloads[l]; len(pl) > 0 {
-			return pl
-		}
-	}
-	return nil
+	return pushburst.LocalizedPayload(payloads, lang)
 }
 
 // ---- an extension's token on the hub's own routes ----
@@ -1198,3 +1197,11 @@ func isExtensionLoopbackAuthStartRequest(r *http.Request) bool {
 	return (strings.HasPrefix(p, "/api/v1/extensions/") || strings.HasPrefix(p, "/api/v1/plugins/")) &&
 		strings.HasSuffix(p, "/-/auth/loopback")
 }
+
+const (
+	featureConversationTopics    = assistantwire.CapabilityConversationTopics
+	featureDirectionSessions     = assistantwire.CapabilityDirectionSessions
+	directionSessionFilingRoute  = "PUT /api/v1/assistant/sessions/{mid}/{sid}/direction"
+	featureQuietExternalMessages = assistantwire.CapabilityExternalQuietMessages
+	featureRecordingDay          = assistantwire.CapabilityRecordingDay
+)

@@ -2,6 +2,8 @@
 /tasks/revision, /tasks/{id}, /tasks/{id}/timeline) over a few made-up tasks, idle ones saying why they are idle
 (`idle`, schema/wire/task-core.schema.json), with the hello's tasks_contracts_v1 / tasks_write_routes_v1 and the
 roster's per-manager flags. MOCK_CORE_TASKS=old sends the same tasks without `idle`, as a hub from before #24266.
+MOCK_CORE_TASKS=ledger lists the to-do ledger's own tasks instead (`ledger_tasks`), ids shared with GET /api/v1/todos,
+so a client that reads both (a conversation's All tasks page, #38938) gets the store's narrow copy of the rows it read.
 Read-only: the write routes are not served.
 
 The task that waits on you ("Confirm the release date") is in the to-do ledger too, as the hub keeps it: its row on GET
@@ -48,7 +50,55 @@ def _at(hours):
     return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# the mock hub (mock_hub.py's namespace) when MOCK_CORE_TASKS=ledger: its to-do ledger is the task list
+_LEDGER_HUB = None
+
+
+def _ledger_phase(hub, row):
+    """The Core phase of one to-do ledger row, as the hub's projection files it: closed, the owner's check, the owner's
+    answer (an ask, the supervisor's needs_user, or a linked Agent waiting on the user), working, or idle."""
+    if row.get("done_at"):
+        return "done"
+    supervision = (row.get("supervision") or {}).get("state")
+    if supervision == "user_check":
+        return "pending_review"
+    if supervision == "needs_user" or (row.get("view") or {}).get("section") == "needs_you" or row["id"] in getattr(hub, "TODO_ASKS", {}):
+        return "needs_you"
+    states = set()
+    for agent in row.get("agents") or []:
+        if agent.get("released_at"):
+            continue
+        session = next((x for x in hub.SESSIONS if x.get("machine_id") == agent.get("machine_id")
+                        and x.get("session_id") == agent.get("session_id")), None)
+        if session:
+            states.add(session.get("state"))
+    if "needs_you" in states:
+        return "needs_you"
+    return "working" if "working" in states else "idle"
+
+
+def ledger_tasks(hub):
+    """MOCK_CORE_TASKS=ledger: each to-do ledger row as the narrow Core summary GET /api/v1/tasks lists, same id."""
+    out = []
+    for row in hub.TODOS:
+        phase = _ledger_phase(hub, row)
+        t = {"id": row["id"], "manager": row.get("manager") or "assistant", "title": row["title"], "phase": phase,
+             "updated_at": row.get("updated_at") or row.get("created_at")}
+        if row.get("created_at"):
+            t["created_at"] = row["created_at"]
+        if phase == "done":
+            t["done_at"] = row["done_at"]
+        if phase == "idle":
+            t["idle"] = {"reason": "finished" if row.get("agents") else "not_started"}
+        if row.get("quiet"):
+            t["quiet"] = True
+        out.append(t)
+    return out
+
+
 def _tasks():
+    if MODE == "ledger" and _LEDGER_HUB is not None:
+        return ledger_tasks(_LEDGER_HUB)
     if BLOCKERS:
         return _blocker_tasks()  # the scenario's tasks alone, as in the report behind #26743
     rows = [
@@ -212,6 +262,7 @@ def _review_fixture(d, session):
 
 def register(d):
     d.help("MOCK_CORE_TASKS=1  Core Task reads with idle tasks that say why (#24266); =old: the same tasks, no idle; "
+           "=ledger: the to-do ledger's own tasks, ids shared with GET /api/v1/todos (#38938); "
            "the waiting task's ask and decisions in the to-do ledger (#24893); MOCK_CORE_TASKS_ANSWER=pending|refused: how answering it ends; "
            "MOCK_CORE_TASKS_SEARCH=off: no tasks_search_v1, the list ignores q; =refuse: listed, but q answers 409 (#24893); "
            "MOCK_TASK_BLOCKERS=1: a task blocked by another, with titles, and a waiting one; =before: as a hub before #26743")
@@ -235,6 +286,9 @@ def register(d):
     d.route("GET", r"/api/v1/tasks/revision", revision)
     if not MODE:
         return
+    if MODE == "ledger":
+        global _LEDGER_HUB
+        _LEDGER_HUB = d.hub
 
     review = None
     if BLOCKERS == "1" and os.environ.get("MOCK_CORE_TASKS_REVIEW") == "1":
@@ -283,6 +337,11 @@ def register(d):
         if t is None:
             return h.send_json({"error": "task not found", "code": "task_not_found"}, 404)
         task = dict(t, notes=NOTES, created_at=_at(28 * 24), done_at=None, quiet=False, agents=[])
+        if MODE == "ledger":
+            # the ledger row's own notes, clocks and Agents, as the hub's detail reads them
+            row = next((x for x in d.hub.TODOS if x["id"] == t["id"]), {})
+            task.update(notes=row.get("notes") or NOTES, created_at=t.get("created_at", task["created_at"]),
+                        done_at=t.get("done_at"), agents=[a for a in row.get("agents") or [] if not a.get("released_at")])
         out = {"task": task, "criteria": [], "rounds": [], "decisions": []}
         if BLOCKERS and t["id"] in TITLES:
             task["notes"] = ("Starts once the prep → report chain's first step is done." if BEFORE and t["id"] == REPORT

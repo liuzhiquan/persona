@@ -127,7 +127,7 @@ export function isTriFoldAngledStatus(foldStatus: number): boolean {
 
 export function widthClassFromBreakpoint(bp: number): FoldWidthClass {
   // ArkUI WidthBreakpoint: 0=XS, 1=SM, 2=MD, 3=LG, 4=XL
-  if (bp <= 0) return 'xs';
+  if (!Number.isFinite(bp) || bp <= 0) return 'xs';
   if (bp === 1) return 'sm';
   if (bp === 2) return 'md';
   if (bp === 3) return 'lg';
@@ -136,6 +136,11 @@ export function widthClassFromBreakpoint(bp: number): FoldWidthClass {
 
 export function classifyFoldPosture(input: FoldPostureInput): FoldPostureKind {
   const width = Number.isFinite(input.windowWidthVp) ? Math.max(0, input.windowWidthVp) : 0;
+  // Zero is the SDK's unmeasured sentinel (coordination mode can arrive first).
+  // A corrupt sample, unlike that sentinel, must never opt into a wide layout.
+  if (!Number.isFinite(input.windowWidthVp) || input.windowWidthVp < 0) {
+    return input.isFoldable ? 'cover' : 'straight';
+  }
   // Narrow split-screen or floating windows must stay compact stack even when hardware reports tri-fold.
   if (width > 0 && width < NARROW_STACK_MAX_WIDTH_VP) {
     return input.isFoldable ? 'cover' : 'straight';
@@ -270,10 +275,11 @@ export function resolveFoldLayout(input: FoldPostureInput): FoldAdaptiveLayout {
     };
   }
 
-  if (posture === 'dual_unfolded' || posture === 'book_half_open' || (hoverMode && width >= 600)) {
+  if (posture === 'dual_unfolded' || posture === 'book_half_open' || (hoverMode && width >= NARROW_STACK_MAX_WIDTH_VP)) {
     // Mate X7 unfolded (~707vp) and Mate XT 2-screen (~680vp):
     // True HarmonyOS dual-pane split (master 268vp + live detail 439vp) with toggleable inspector.
     // When half-folded as a book, align the split to the 50% hinge crease.
+    const masterMax = width === 0 ? 360 : Math.min(360, Math.round(width * 0.48), Math.floor(width) - 320);
     const masterWidth = posture === 'book_half_open'
       ? Math.min(344, Math.round(width * 0.48))
       : width >= 760
@@ -283,11 +289,14 @@ export function resolveFoldLayout(input: FoldPostureInput): FoldAdaptiveLayout {
       posture: posture,
       navigationMode: 'split',
       isFoldableSplit: input.isFoldable,
-      masterWidth: masterWidth,
-      masterMin: 244,
-      masterMax: Math.min(360, Math.round(width * 0.48)),
+      masterWidth: Math.min(masterWidth, masterMax),
+      masterMin: Math.min(244, masterMax),
+      masterMax: masterMax,
       detailMin: 320,
-      supportsInspector: width >= 660,
+      // Keep capability through small resizes of an open foldable. The pane
+      // budget already hides it when rail + chat + inspector cannot fit;
+      // dropping capability here also clears the workstation's open intent.
+      supportsInspector: input.isFoldable ? width >= NARROW_STACK_MAX_WIDTH_VP : width >= 660,
       autoShowInspector: false,
       collapseRailForInspector: true,
       inspectorWidth: 268,
@@ -373,6 +382,8 @@ export function selectHorizontalFoldCrease(
       !Number.isFinite(r.top) ||
       !Number.isFinite(r.width) ||
       !Number.isFinite(r.height) ||
+      r.left < 0 || r.top < 0 ||
+      !Number.isFinite(r.left + r.width) || !Number.isFinite(r.top + r.height) ||
       r.width <= 0 ||
       r.height <= 0
     ) {
@@ -388,29 +399,29 @@ export function selectHorizontalFoldCrease(
   return { valid: true, isHorizontal: true, topPx: best.top, heightPx: best.height };
 }
 
-/**
- * Computes crease-aware top/bottom split heights for half-folded hover tabletop mode.
- * Returns `active: false` unless both the upper reading pane (>= 180vp) and lower control deck
- * (>= 140vp) fit cleanly on either side of the physical hinge crease.
- */
+/** Round both edges outwards. A fractional top must not expose the last pixel
+ * of the hinge. Even when the deck cannot fit, overlays need the physical band. */
+export function clampHoverCrease(windowHeightVp: number, creaseTopVp: number, creaseHeightVp: number): HoverSplitGeometry {
+  const height = Number.isFinite(windowHeightVp) ? Math.max(0, Math.floor(windowHeightVp)) : 0;
+  if (!Number.isFinite(creaseTopVp) || creaseTopVp < 0 || creaseTopVp >= height ||
+      !Number.isFinite(creaseHeightVp) || creaseHeightVp <= 0) {
+    return { active: false, topPaneHeightVp: height, creaseBandVp: 0, bottomPaneHeightVp: 0 };
+  }
+  const top = Math.floor(creaseTopVp);
+  const end = Math.min(height, Math.max(top + 12, Math.ceil(creaseTopVp + creaseHeightVp)));
+  return { active: true, topPaneHeightVp: top, creaseBandVp: end - top, bottomPaneHeightVp: height - end };
+}
+
+/** Require a usable reading pane and control deck before enabling the split. */
 export function resolveHoverSplitGeometry(
   windowHeightVp: number,
   creaseTopVp: number,
   creaseHeightVp: number
 ): HoverSplitGeometry {
-  if (
-    !Number.isFinite(windowHeightVp) ||
-    !Number.isFinite(creaseTopVp) ||
-    !Number.isFinite(creaseHeightVp) ||
-    windowHeightVp <= 0 ||
-    creaseTopVp < 180 ||
-    creaseHeightVp <= 0
-  ) {
-    return { active: false, topPaneHeightVp: 0, creaseBandVp: 0, bottomPaneHeightVp: 0 };
-  }
-  const topPaneHeightVp = Math.floor(creaseTopVp);
-  const creaseBandVp = Math.max(12, Math.ceil(creaseHeightVp));
-  const bottomPaneHeightVp = Math.floor(windowHeightVp - topPaneHeightVp - creaseBandVp);
+  const band = clampHoverCrease(windowHeightVp, creaseTopVp, creaseHeightVp);
+  const topPaneHeightVp = band.topPaneHeightVp;
+  const creaseBandVp = band.creaseBandVp;
+  const bottomPaneHeightVp = band.bottomPaneHeightVp;
   if (topPaneHeightVp < 180 || bottomPaneHeightVp < 140) {
     return { active: false, topPaneHeightVp: 0, creaseBandVp: 0, bottomPaneHeightVp: 0 };
   }

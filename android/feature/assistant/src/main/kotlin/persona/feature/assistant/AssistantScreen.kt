@@ -1122,12 +1122,14 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             ctx.openConversation(it)
         }
     }
-    LaunchedEffect(sharedSidebar?.action) {
+    val healthConnected = inputs.hubOnline && inputs.connection in setOf(null, persona.core.contracts.api.ConnectionState.Online)
+    val healthModuleOn = persona.core.moduleapi.ModuleRegistry.isOptInActive(persona.core.moduleapi.HubModule.Health, LocalHubFeatures.current, connected = healthConnected)
+    LaunchedEffect(sharedSidebar?.action, healthModuleOn) {
         val action = sharedSidebar?.action ?: return@LaunchedEffect
         when (action) {
             AssistantSidebarAction.NewConversation -> ctx.startNewConversation()
             AssistantSidebarAction.ComposeNewConversation -> ctx.startNewConversation(forCompose = true)
-            AssistantSidebarAction.Health -> ctx.openHealth()
+            AssistantSidebarAction.Health -> if (healthModuleOn) ctx.openHealth()
             AssistantSidebarAction.Space -> sharedSidebar.openSpace?.let { slug ->
                 sharedSidebar.openSpace = null
                 ctx.openSpacePlace(slug)
@@ -1237,7 +1239,9 @@ private fun AssistantSidebarPane(ctx: AssistantPageContext) {
             ctx.scope.launch { view.drawerOpen.value = false }
         },
         onNew = { ctx.startNewConversation() },
-        onHealth = if (ctx.conversationsOf != null && !inputs.demo) ({ ctx.scope.launch { view.drawerOpen.value = false }; ctx.openHealth() }) else null,
+        onHealth = if (ctx.conversationsOf != null && !inputs.demo &&
+            persona.core.moduleapi.ModuleRegistry.isOptInActive(persona.core.moduleapi.HubModule.Health, LocalHubFeatures.current, connected = inputs.hubOnline && inputs.connection in setOf(null, persona.core.contracts.api.ConnectionState.Online)))
+            ({ ctx.scope.launch { view.drawerOpen.value = false }; ctx.openHealth() }) else null,
         onSettings = { view.drawerOpen.value = false; inputs.navigator.navigate(SettingsRoute) },
         onInbox = { view.drawerOpen.value = false; inputs.onOpenInbox?.invoke() ?: inputs.navigator.navigate(InboxRoute) },
         onCopy = { ctx.copyId(it.key) },
@@ -1655,7 +1659,8 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
         onNotice = { message ->
             if (ctx.feedback?.notice(message) != true) ctx.toast.show(persona.core.designsystem.FeedbackNotice(message))
         },
-        enabled = draftReady && !sending && !starterHeld && ctx.managers.offline == null && !(active == null && firstMessage != null),
+        enabled = draftReady && !sending && !starterHeld && ctx.managers.offline == null && !(active == null && firstMessage != null) &&
+            !(ctx.healthPage && !persona.core.moduleapi.ModuleRegistry.isOptInActive(persona.core.moduleapi.HubModule.Health, LocalHubFeatures.current, connected = inputs.hubOnline && inputs.connection in setOf(null, persona.core.contracts.api.ConnectionState.Online))),
         placeholder = ctx.managers.offline ?: if (ctx.healthPage) stringResource(R.string.assistant_health_placeholder)
         else if (ctx.spacePage) stringResource(
             R.string.assistant_spaces_ask_placeholder,

@@ -10,9 +10,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 )
 
 // localShellQuote quotes a value for this node's login shell. POSIX quoting stays

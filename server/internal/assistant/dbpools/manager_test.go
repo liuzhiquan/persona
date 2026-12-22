@@ -10,7 +10,8 @@ func TestManagerPoolLimits(t *testing.T) {
 	t.Setenv("PERSONA_MANAGER_DB_BACKGROUND_CONNS", "")
 	t.Setenv("PERSONA_MANAGER_DB_CONTROL_CONNS", "")
 	t.Setenv("PERSONA_MANAGER_DB_LEASE_CONNS", "")
-	defaults := managerLimits{foreground: 12, background: 6, control: 2, lease: 1}
+	t.Setenv("PERSONA_MANAGER_DB_EXTENSION_CONNS", "")
+	defaults := managerLimits{foreground: 12, background: 6, control: 2, lease: 1, extension: 4}
 	if got, err := LoadManagerLimits(); err != nil || got != defaults {
 		t.Fatalf("default pool limits = %+v, %v; want %+v", got, err, defaults)
 	}
@@ -19,7 +20,8 @@ func TestManagerPoolLimits(t *testing.T) {
 	t.Setenv("PERSONA_MANAGER_DB_BACKGROUND_CONNS", "3")
 	t.Setenv("PERSONA_MANAGER_DB_CONTROL_CONNS", "1")
 	t.Setenv("PERSONA_MANAGER_DB_LEASE_CONNS", "2")
-	want := managerLimits{foreground: 6, background: 3, control: 1, lease: 2}
+	t.Setenv("PERSONA_MANAGER_DB_EXTENSION_CONNS", "5")
+	want := managerLimits{foreground: 6, background: 3, control: 1, lease: 2, extension: 5}
 	if got, err := LoadManagerLimits(); err != nil || got != want {
 		t.Fatalf("overridden pool limits = %+v, %v; want %+v", got, err, want)
 	}

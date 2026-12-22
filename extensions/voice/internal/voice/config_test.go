@@ -14,8 +14,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// The form's upstream is custom, with its key; its owner and notes are the call's (the built-in also merged hub.json's
-// upstreams before it, which the package has no source of).
+// The form's upstream is custom, with its key; its owner and notes are the call's.
 func TestMergeTheForm(t *testing.T) {
 	c, err := Merge(Sources{
 		Form: json.RawMessage(`{"url":"wss://live.example.com/v1/live","name":"GPT-Live","dialect":"codex","models":["gpt-live-1"],"input_rate":24000,"owner":"form owner","notes":"form notes"}`),
@@ -41,11 +40,11 @@ func TestMergeTheForm(t *testing.T) {
 	}
 }
 
-// What the built-in took from hub.json and a quota gateway's settings is not read: settings holding providers (the
-// built-in's old format) are the form's and nothing else, and only the form's key goes to the form's address.
-func TestMergeTakesOnlyTheForm(t *testing.T) {
+// A form holding providers is the old whole-config format: taken whole, with the built-in's checks; ssh is not a
+// field the package has, and the fake dialect is refused.
+func TestMergeTakesOldFormatWhole(t *testing.T) {
 	c, err := Merge(Sources{Form: json.RawMessage(`{"providers":[{"id":"rt","url":"wss://rt.example.com/v1/live","key":"k","ssh":"jump"}],"default":"rt/m1","owner":"me"}`)})
-	if err != nil || len(c.Providers) != 0 || c.Default != "" || c.Owner != "me" || c.Setup != SetupURLAndKey {
+	if err != nil || len(c.Providers) != 1 || c.Providers[0].URL != "wss://rt.example.com/v1/live" || c.Default != "rt/m1" || c.Owner != "me" || c.Setup != "" {
 		t.Fatalf("%+v %v", c, err)
 	}
 	if _, err := Merge(Sources{Form: json.RawMessage(`{"url":"wss://x.example.com/v1/live","dialect":"fake"}`), Key: "k"}); err == nil {
@@ -130,7 +129,7 @@ func TestPluginWithoutAnUpstream(t *testing.T) {
 		t.Fatalf("health %d", code)
 	}
 	if code, info := get("/info"); code != http.StatusOK || info["protocol"] != float64(2) || info["setup"] != SetupKey || info["warnings"] != nil ||
-		fmt.Sprint(info["features"]) != "[target runs asks resume suspend speak speech_gate meeting meeting_duplex hold dictation reply]" {
+		fmt.Sprint(info["features"]) != "[target runs asks resume suspend speak speech_gate meeting meeting_duplex hold dictation reply call playout]" {
 		t.Fatalf("info %d %v", code, info)
 	}
 	if code, models := get("/models"); code != http.StatusOK || models["models"] == nil || len(models["models"].([]any)) != 0 {
@@ -190,5 +189,52 @@ func TestRealtimeDialect(t *testing.T) {
 	}
 	if evs := w.decode([]byte(`{"type":"session.created"}`)); len(evs) != 1 || evs[0].kind != evStarted {
 		t.Fatalf("realtime session.created: %+v", evs)
+	}
+}
+
+// FromSettings consumes the host-supplied environment upstreams (hub.json, quota gateway, Volcengine Speech and
+// DeepSeek Speech) through the built-in's Merge alongside the form's upstream, so the host can forward them to the
+// package with the same env names the built-in uses.
+func TestFromSettingsReadsHostUpstreams(t *testing.T) {
+	gateway, ok := GatewayProviderFromConfig(json.RawMessage(`{"gateway_url":"https://gw.example.com/v1","key_kind":"api"}`), "Quota", "gk")
+	if !ok {
+		t.Fatal("gateway provider")
+	}
+	gatewayRaw, _ := json.Marshal(gateway)
+	volc, ok := VolcProvider("Volcengine", "vk")
+	if !ok {
+		t.Fatal("volc provider")
+	}
+	volcRaw, _ := json.Marshal(volc)
+	t.Setenv("PERSONA_VOICE_HUB_CONFIG", `{"providers":[{"id":"hubup","url":"wss://hub.example.com/v1/live","key":"hk","models":["hm"]}],"owner":"hub owner"}`)
+	t.Setenv("PERSONA_VOICE_GATEWAY_CONFIG", string(gatewayRaw))
+	t.Setenv("PERSONA_VOICE_VOLC_CONFIG", string(volcRaw))
+	t.Setenv("PERSONA_VOICE_DEEPSEEK_CONFIG", `{"key":"dk","voice":"stella"}`)
+	c, err := FromSettings(json.RawMessage(`{"url":"wss://form.example.com/v1/live","owner":"form owner"}`),
+		map[string]string{"key": "fk", "stt_key": "sk", "tts_key": "tk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Owner != "form owner" {
+		t.Fatalf("owner %q, want the form's", c.Owner)
+	}
+	byID := map[string]Provider{}
+	for _, p := range c.Providers {
+		byID[p.ID] = p
+	}
+	for _, want := range []struct{ id, dialect, key string }{
+		{"hubup", DialectLive, "hk"}, {FormProvider, DialectLive, "fk"},
+		{GatewayProvider, DialectCodex, "gk"}, {VolcProviderID, DialectVolc, "vk"}, {DeepSeekProviderID, DialectPipeline, "dk"},
+	} {
+		p, ok := byID[want.id]
+		if !ok || p.Dialect != want.dialect || p.Key != want.key {
+			t.Errorf("provider %s: %+v (present %v), want dialect %s key %s", want.id, p, ok, want.dialect, want.key)
+		}
+	}
+	if p := byID[DeepSeekProviderID]; p.STTFormat != SpeechFormatDeepSeek || p.TTSFormat != SpeechFormatDeepSeek || p.TTSDefaultVoice != "stella" {
+		t.Errorf("deepseek provider %+v", p)
+	}
+	if p := byID[VolcProviderID]; p.ExternalTTS == nil || *p.ExternalTTS {
+		t.Errorf("volc provider %+v: ExternalTTS must be false", p)
 	}
 }

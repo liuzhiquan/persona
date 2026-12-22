@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -189,6 +189,9 @@ func (n *Node) agyOutsideCall(ctx context.Context, method, id string, params jso
 	}
 	var opts sendOpts
 	_ = json.Unmarshal(params, &opts)
+	if err := opts.checkTerminalCompact(ctx); err != nil {
+		return nil, err, true
+	}
 	send := func() error {
 		text := msg.Text
 		if len(msg.Images) > 0 {

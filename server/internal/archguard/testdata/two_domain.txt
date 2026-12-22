@@ -1,14 +1,14 @@
 # One new capability per line, using the name and declaration printed by the guard.
 # Declaration_file capability consumer_file_A consumer_file_B (repository-relative paths).
-# Each consumer is a production call or the declaring manifest under server/extensions/<id>
-# or server/internal/modules/<id>. The root manifest supplies the domain ID.
-schema/extension/manifest.schema.json Contributes.outbound server/extensions/outbound-style/manifest.json server/extensions/proposal-brief/manifest.json
-schema/extension/outbound.schema.json rpc:hub.outbound.observe server/extensions/outbound-style/main.go server/extensions/proposal-brief/main.go
-schema/extension/outbound.schema.json rpc:hub.outbound.prepare server/extensions/outbound-style/main.go server/extensions/proposal-brief/main.go
-sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.ListTasks server/extensions/weekly-review/schedule.go server/internal/modules/voice/hub.go
-sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.ListPersonalTodoItems server/extensions/weekly-review/schedule.go server/internal/modules/voice/hub.go
-schema/extension/protocol.schema.json HubCapability.extension_drain server/extensions/outbound-style/main.go server/extensions/proposal-brief/main.go
-sdk/go/ext/ext.go sdk:ext.Program.Drain server/extensions/outbound-style/main.go server/extensions/proposal-brief/main.go
-schema/extension/manifest.schema.json Contributes.deployment_verifiers server/extensions/deploy-health-check/manifest.json server/extensions/deploy-release-file/manifest.json
-schema/extension/deployment.schema.json rpc:hub.deploy.check server/extensions/deploy-health-check/main.go server/extensions/deploy-release-file/main.go
-server/internal/extension/scopes.go scope:models.catalog.read server/extensions/second-opinion/manifest.json server/extensions/weekly-review/manifest.json
+# Each consumer is a production call or the declaring manifest under extensions/<id>,
+# server/extensions/<id> or server/internal/modules/<id>. The manifest supplies the domain ID.
+schema/extension/manifest.schema.json Contributes.outbound extensions/outbound-style/persona-extension.json extensions/proposal-brief/persona-extension.json
+schema/extension/outbound.schema.json rpc:hub.outbound.observe extensions/outbound-style/program.go extensions/proposal-brief/program.go
+schema/extension/outbound.schema.json rpc:hub.outbound.prepare extensions/outbound-style/program.go extensions/proposal-brief/program.go
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.ListTasks extensions/weekly-review/schedule.go server/internal/modules/voice/hub.go
+sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.ListPersonalTodoItems extensions/weekly-review/schedule.go server/internal/modules/voice/hub.go
+schema/extension/protocol.schema.json HubCapability.extension_drain extensions/outbound-style/program.go extensions/proposal-brief/program.go
+sdk/go/ext/ext.go sdk:ext.Program.Drain extensions/outbound-style/program.go extensions/proposal-brief/program.go
+schema/extension/manifest.schema.json Contributes.deployment_verifiers extensions/deploy-health-check/persona-extension.json extensions/deploy-release-file/persona-extension.json
+schema/extension/deployment.schema.json rpc:hub.deploy.check extensions/deploy-health-check/verifier.go extensions/deploy-release-file/verifier.go
+server/internal/extension/scopes.go scope:models.catalog.read extensions/second-opinion/persona-extension.json extensions/weekly-review/persona-extension.json

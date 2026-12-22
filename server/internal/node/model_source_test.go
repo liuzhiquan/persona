@@ -190,5 +190,5 @@ func TestModelSourceChangesProcessFingerprintAndSurvivesResume(t *testing.T) {
 }
 
 // The effective-source process-key rule (session/role/origin sharing) moved to
-// agentexec/modelswitch/fingerprint_rules_test.go (W10-1b3). The node resume
+// node/agentexec/modelswitch/fingerprint_rules_test.go (W10-1b3). The node resume
 // round-trip suite above stays here.

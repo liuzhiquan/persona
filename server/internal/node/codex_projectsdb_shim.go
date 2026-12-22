@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/appdb"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 )
 
 // The Codex Desktop project/global-state persistence core lives in

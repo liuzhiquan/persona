@@ -56,6 +56,11 @@ func (p Presence) Search() bool {
 	return p.Contracts() && p.has(assistantwire.CapabilityTaskSearch)
 }
 
+// ConversationFilter reports whether the manager filters its Task list by related_conversation_id.
+func (p Presence) ConversationFilter() bool {
+	return p.Contracts() && p.has(assistantwire.CapabilityTaskConversationFilter)
+}
+
 // SummaryV2 reports whether the manager projects the quiet and priority TaskSummary scalars (#34745).
 func (p Presence) SummaryV2() bool {
 	return p.Contracts() && p.has(assistantwire.CapabilityTaskSummaryV2)
@@ -75,22 +80,23 @@ func (p Presence) WriteAckV2() bool {
 // Aggregate folds the live manager presences into the flags the hub may publish for a merged Core Task read.
 // Contracts is false for an empty roster or when any participant lacks the contract; the other booleans mean every
 // participant shares the finer capability.
-func Aggregate(presences []Presence) (contracts, writes, search, summaryV2, rounds, writeAckV2 bool) {
+func Aggregate(presences []Presence) (contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 bool) {
 	if len(presences) == 0 {
-		return false, false, false, false, false, false
+		return false, false, false, false, false, false, false
 	}
-	writes, search, summaryV2, rounds, writeAckV2 = true, true, true, true, true
+	writes, search, summaryV2, conversationFilter, rounds, writeAckV2 = true, true, true, true, true, true
 	for _, presence := range presences {
 		if !presence.Contracts() {
-			return false, false, false, false, false, false
+			return false, false, false, false, false, false, false
 		}
 		writes = writes && presence.Writes()
 		search = search && presence.Search()
 		summaryV2 = summaryV2 && presence.SummaryV2()
+		conversationFilter = conversationFilter && presence.ConversationFilter()
 		rounds = rounds && presence.Rounds()
 		writeAckV2 = writeAckV2 && presence.WriteAckV2()
 	}
-	return true, writes, search, summaryV2, rounds, writeAckV2
+	return true, writes, search, summaryV2, conversationFilter, rounds, writeAckV2
 }
 
 // Features orders the negotiated task capability names for the hub hello, in protocol order. It returns nil unless
@@ -98,7 +104,7 @@ func Aggregate(presences []Presence) (contracts, writes, search, summaryV2, roun
 // Keeping the ordered assembly here, in the subpackage that owns the fold, keeps the hub root package shrink-only;
 // the protocol documentation parser follows `taskcaps.Features` to read the names at their assembly site.
 func Features(presences []Presence) []string {
-	contracts, writes, search, summaryV2, rounds, writeAckV2 := Aggregate(presences)
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 := Aggregate(presences)
 	if !contracts {
 		return nil
 	}
@@ -111,6 +117,9 @@ func Features(presences []Presence) []string {
 	}
 	if summaryV2 {
 		out = append(out, assistantwire.CapabilityTaskSummaryV2)
+	}
+	if conversationFilter {
+		out = append(out, assistantwire.CapabilityTaskConversationFilter)
 	}
 	if rounds {
 		out = append(out, assistantwire.CapabilityTaskRounds)

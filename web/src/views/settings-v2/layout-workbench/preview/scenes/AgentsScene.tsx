@@ -6,6 +6,7 @@ import { createPickItem, PreviewZone, type PreviewSceneCommonProps } from "../pr
 
 const AGENT_SCENE_REGION_IDS = [
   "core/agents.directory-actions",
+  "core/agents.launch-bar",
   "core/agents.row-menu",
   "core/agents.worktree-actions",
   "core/agents.history-actions",

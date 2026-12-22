@@ -359,9 +359,9 @@ func TestInboxSoftMatchMainAndVerifiedDirection(t *testing.T) {
 				}
 				item := received(t, d.f, d.mainID)
 				if entry == "forged relay" {
-					d.s.quotes.mu.Lock()
-					d.s.quotes.m = map[string]relayQuote{}
-					d.s.quotes.mu.Unlock()
+					d.s.quotes.Mu.Lock()
+					d.s.quotes.M = map[string]relayQuote{}
+					d.s.quotes.Mu.Unlock()
 				}
 				d.f.setItems(item)
 				conversation = d.leaderID

@@ -1683,6 +1683,18 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(host.querySelector("section")).toBeNull();
   });
 
+  it("takes the dock's All capsule in an ordinary conversation to that conversation's tasks, as the tray's All tasks (#32798)", async () => {
+    const dockHost = document.createElement("div");
+    document.body.append(dockHost);
+    const dockRoot = createRoot(dockHost);
+    act(() => dockRoot.render(<TaskDock conversation={conversation} />));
+    await act(async () => dockHost.querySelector<HTMLButtonElement>('[data-testid="task-dock-board"]')!.click());
+    expect(location.pathname).toBe("/todos");
+    expect(new URLSearchParams(location.search).get("conversation")).toBe(conversation);
+    act(() => dockRoot.unmount());
+    dockHost.remove();
+  });
+
   it("keeps an empty Needs you quiet (grey) but still opens it", () => {
     const needs = entry("needs");
     expect(needs.disabled).toBe(false);

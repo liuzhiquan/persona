@@ -95,7 +95,29 @@ class ModuleRegistryTest {
         // Each hub module answers for itself.
         assertTrue(ModuleRegistry.isActive(HubModule.Recording, setOf("modules", "module.recording")))
         assertFalse(ModuleRegistry.isActive(HubModule.Recording, setOf("modules", "module.lark")))
-        assertEquals(listOf(HubModule.Recording, HubModule.Lark, HubModule.Mail), HubModule.entries)
+        assertEquals(listOf(HubModule.Recording, HubModule.Health, HubModule.Lark, HubModule.Mail), HubModule.entries)
+    }
+
+    /** The hub's Health and Recording opt-in modules require an explicit live handshake with BOTH `modules` and their own flag. */
+    @Test fun theHubsHealthModuleFollowsTheSameRule() {
+        assertEquals("health", HubModule.Health.id)
+        assertEquals("module.health", HubModule.Health.feature)
+        for (mod in listOf(HubModule.Health, HubModule.Recording)) {
+            assertFalse(ModuleRegistry.isOptInActive(mod, emptySet(), connected = false))
+            assertFalse(ModuleRegistry.isOptInActive(mod, setOf("modules", mod.feature), connected = false))
+            assertFalse(ModuleRegistry.isOptInActive(mod, setOf("modules"), connected = true))
+            assertFalse(ModuleRegistry.isOptInActive(mod, setOf("extensions", "inbox_sources"), connected = true))
+            assertFalse(ModuleRegistry.isOptInActive(mod, setOf(mod.feature), connected = true))
+            assertTrue(ModuleRegistry.isOptInActive(mod, setOf("modules", mod.feature), connected = true))
+        }
+        // Independent toggles when connected to a publishing hub.
+        assertTrue(ModuleRegistry.isOptInActive(HubModule.Recording, setOf("modules", "module.recording"), connected = true))
+        assertFalse(ModuleRegistry.isOptInActive(HubModule.Health, setOf("modules", "module.recording"), connected = true))
+        assertTrue(ModuleRegistry.isOptInActive(HubModule.Health, setOf("modules", "module.health"), connected = true))
+        assertFalse(ModuleRegistry.isOptInActive(HubModule.Recording, setOf("modules", "module.health"), connected = true))
+        // Default-on modules (Lark, Mail) keep legacy compatibility without `modules`.
+        assertTrue(ModuleRegistry.isActive(HubModule.Lark, setOf("extensions", "inbox_sources")))
+        assertTrue(ModuleRegistry.isActive(HubModule.Mail, setOf("extensions", "inbox_sources")))
     }
 
     /** The hub's mail module (#15995): the same rule under its own flag. */

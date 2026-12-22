@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -3055,6 +3055,9 @@ func (b *runtimeRegistry) markClosedAtGen(h *runtimeConn, id string, expectGen u
 		}
 		h.closed[id] = true
 		h.closeGen[id]++
+		if c := b.compactions[id]; c != nil && c.runtime == h && c.generation != "" {
+			c.settle("the session closed during compaction")
+		}
 		return true
 	})
 }

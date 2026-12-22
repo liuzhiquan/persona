@@ -30,6 +30,8 @@ type Program struct {
 	Init func(ctx context.Context, p extension.InitializeParams, hub *Hub) (contributes map[string]any, err error)
 	// Namespaces are the handlers by namespace ("connector").
 	Namespaces map[string]Handler
+	// Drain handles the optional lifecycle calls that pause, resume and checkpoint a writer before package replacement.
+	Drain func(context.Context, extension.DrainParams) (extension.DrainResult, error)
 }
 
 // Hub is the hub, for a program's calls and events.
@@ -45,7 +47,7 @@ func (h *Hub) Notify(event string, params any) error { return rpcError(h.h.Notif
 
 // Serve serves prog on in / out until the hub closes them (the program should then exit) or ctx ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, prog Program) error {
-	p := ext.Program{ID: prog.ID, Version: prog.Version, Manifest: prog.Manifest, Namespaces: prog.Namespaces}
+	p := ext.Program{ID: prog.ID, Version: prog.Version, Manifest: prog.Manifest, Namespaces: prog.Namespaces, Drain: prog.Drain}
 	if prog.Init != nil {
 		p.Init = func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 			var params extension.InitializeParams

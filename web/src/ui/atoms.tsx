@@ -566,6 +566,19 @@ export function Menu({
   });
   const live = useRef({ levels, actives, subs, confirming, renaming, busy, embedded });
   live.current = { levels, actives, subs, confirming, renaming, busy, embedded };
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const closedDetachedAnchor = useRef<HTMLElement | null>(null);
+  const closeForDetachedAnchor = () => {
+    if (embedded || point || !anchor || anchor.isConnected) return;
+    if (closedDetachedAnchor.current === anchor) return;
+    closedDetachedAnchor.current = anchor;
+    onCloseRef.current();
+  };
+  useLayoutEffect(() => {
+    if (anchor?.isConnected) closedDetachedAnchor.current = null;
+    else closeForDetachedAnchor();
+  });
 
   const setActive = (depth: number, index: number) => {
     const it = live.current.levels[depth]?.[index];
@@ -787,7 +800,7 @@ export function Menu({
 
   const panels = (
     <>
-      <MenuPanel {...panelProps(0)} embedded={embedded} takeFocus={!embedded && !search && !keepsTyping && subs.length === 0} place={{ anchor, point, align, side, width }} header={header} search={search} headerAsWritten={headerAsWritten} />
+      <MenuPanel {...panelProps(0)} embedded={embedded} takeFocus={!embedded && !search && !keepsTyping && subs.length === 0} place={{ anchor, point, align, side, width }} onAnchorLost={closeForDetachedAnchor} header={header} search={search} headerAsWritten={headerAsWritten} />
       {subs.map((s, i) => (
         <MenuPanel key={`${s.from}-${i}`} {...panelProps(i + 1)} takeFocus={!keepsTyping && i === subs.length - 1} place={{ rect: s.rect, width }} loading={s.loading} loadError={s.error} />
       ))}
@@ -850,9 +863,28 @@ function focusKeepingSelection(panel: HTMLElement | null) {
   for (const r of kept) sel.addRange(r);
 }
 
+function isZeroRect(r: DOMRect): boolean {
+  return r.left === 0 && r.right === 0 && r.top === 0 && r.bottom === 0 && r.width === 0 && r.height === 0;
+}
+
+/** True when `el` can no longer supply a real viewport rect (detached, hidden, non-finite, or collapsed to origin). */
+function hasInvalidAnchor(el: HTMLElement, r: DOMRect, hadValidRect: boolean): boolean {
+  if (!el.isConnected) return true;
+  if (!Number.isFinite(r.left) || !Number.isFinite(r.right) || !Number.isFinite(r.top) || !Number.isFinite(r.bottom)) return true;
+  for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+    if (cur.hidden || cur.style.display === "none") return true;
+  }
+  if (typeof getComputedStyle === "function" && getComputedStyle(el).display === "none") return true;
+  if (!isZeroRect(r)) return false;
+  if (hadValidRect) return true;
+  // In a real layout engine (unlike jsdom's unmocked 0×0 elements), zero rect + no client rects means not rendered.
+  if (typeof document !== "undefined" && document.body?.getClientRects().length > 0 && el.getClientRects().length === 0) return true;
+  return false;
+}
+
 /** One level of a menu: the rows, the highlight gliding under them, a rename input or a failure where they call for it. */
 function MenuPanel({
-  id, depth, inSidePanel, items, active, confirming, renaming, busy, failure, rows: report, keyed, place, header, search, embedded, headerAsWritten, loading, loadError,
+  id, depth, inSidePanel, items, active, confirming, renaming, busy, failure, rows: report, keyed, place, onAnchorLost, header, search, embedded, headerAsWritten, loading, loadError,
   onHover, onEnter, onLeave, onChoose, onRename, onCancelRename, takeFocus,
 }: {
   id: string;
@@ -868,6 +900,7 @@ function MenuPanel({
   /** The highlight last moved by a key (Menu's): then a row past a cut edge scrolls into view. */
   keyed: { readonly current: boolean };
   place: Place;
+  onAnchorLost?: () => void;
   header?: string;
   search?: React.ReactNode;
   embedded?: string;
@@ -901,6 +934,17 @@ function MenuPanel({
   // only lines to read (#4054): a popover that explains something, not a menu to choose from
   const reading = !search && items.length > 0 && items.every((it) => it.note);
   const root = place.rect === undefined;
+  const liveAnchor = !place.rect && !place.point ? place.anchor : null;
+  const anchorRef = useRef<HTMLElement | null>(liveAnchor);
+  const hadValidAnchorRect = useRef(false);
+  const anchorValidRef = useRef(true);
+  if (anchorRef.current !== liveAnchor) {
+    anchorRef.current = liveAnchor;
+    hadValidAnchorRect.current = false;
+    anchorValidRef.current = true;
+  }
+  const onAnchorLostRef = useRef(onAnchorLost);
+  onAnchorLostRef.current = onAnchorLost;
   // It grows from the edge next to what opened it, on the side it ended up (#23823): a menu with no room below its
   // button opens above it and comes up from its bottom edge, one with no room on the right grows from its right edge
   // (set with its place, before it is first painted)
@@ -909,7 +953,8 @@ function MenuPanel({
   useLayoutEffect(() => {
     const panel = ref.current;
     return () => {
-      if (panel && !embedded) leaveAsCopy(panel);
+      const anchor = anchorRef.current;
+      if (panel && !embedded && anchorValidRef.current && (!anchor || anchor.isConnected)) leaveAsCopy(panel);
     };
   }, [embedded]);
 
@@ -945,6 +990,13 @@ function MenuPanel({
         at = placeMenu({ left: x, right: x, top: y, bottom: y }, h, { width: place.width, align: right ? "right" : "left", side: "bottom", screenW: innerWidth, screenH: innerHeight, view, gap: 0, beside: !narrow });
       } else if (place.anchor) {
         const r = place.anchor.getBoundingClientRect();
+        if (hasInvalidAnchor(place.anchor, r, hadValidAnchorRect.current)) {
+          anchorValidRef.current = false;
+          if (!place.anchor.isConnected) onAnchorLostRef.current?.();
+          return;
+        }
+        if (!isZeroRect(r)) hadValidAnchorRect.current = true;
+        anchorValidRef.current = true;
         opener = r;
         at = placeMenu(r, h, { width: place.width, align: place.align, side: place.side, screenW: innerWidth, screenH: innerHeight, view, beside: !narrow });
       } else return;
@@ -1298,7 +1350,7 @@ export const MENU_OUT_MS = 140;
  *  ids, roles or menu markers (`data-menu…`), so nothing that looks for a menu finds it; it keeps the panel's scroll and
  *  is removed when its animation ends. Where exits do not play (`exitsPlay`) the panel goes at once, as before. */
 function leaveAsCopy(panel: HTMLElement) {
-  if (!exitsPlay() || !panel.isConnected) return;
+  if (!exitsPlay() || !panel.isConnected || panel.style.visibility === "hidden") return;
   const parent = panel.parentNode;
   const next = panel.nextSibling;
   const scroll = panel.scrollTop;

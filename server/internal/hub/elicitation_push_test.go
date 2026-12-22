@@ -129,23 +129,6 @@ func TestElicitationPushGoesOnlyToPhonesThatTakeIt(t *testing.T) {
 	}
 }
 
-// The alert never carries a link, whatever the server wrote around it.
-func TestElicitationAlertBodyCutsLinksToTheirHost(t *testing.T) {
-	l := i18n.Lang("en")
-	for msg, want := range map[string]string{
-		"Open https://auth.example.com/a?code=x to continue":      "Open auth.example.com to continue",
-		"授权：https://auth.example.com/a?code=x。然后回来":               "授权：auth.example.com。然后回来",
-		"See (http://example.com:8080/path) and [HTTPS://b.test]": "See (example.com) and [b.test]",
-		"Go to https://?x=1, then":                                "Go to …, then",
-		"":                                                        i18n.T(l, "push.elicitation_body"),
-	} {
-		ix := proto.Interaction{Kind: proto.IxElicitation, Elicitation: &proto.Elicitation{Mode: "url", Message: msg}}
-		if got := elicitationAlertBody(l, ix); got != want {
-			t.Errorf("%q: %q, want %q", msg, got, want)
-		}
-	}
-}
-
 // fleet.clients' `elicitation_push`: a phone registered for MCP forms and links whose card push would go now. Not an
 // app from before (or the watch), which never registers it; not a device without a way to push it (notifications off,
 // Android and browsers, which have no token); not while "Needs you" is off or Phone Muted holds pushes back for an

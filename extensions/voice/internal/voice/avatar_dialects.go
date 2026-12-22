@@ -27,13 +27,23 @@ type avatarStart struct {
 	avatarID      string // the service's avatar; "" its default
 	sampleRate    int    // the PCM the avatar is sent
 	maxSide, fps  int    // the video asked for
+
+	size avatarVideoSize // its width and height when the setting names them (zero: only maxSide)
 }
 
-// avatarDialect starts and ends an avatar session at its service. start returns the service's session id ("" when it
-// gives none); end is best effort, as the extension removes the avatar from the room and deletes the room anyway.
-// Neither puts the service's address or key in an error.
+// avatarAnswer is what the service answered a start: its session id ("" when it gives none), the size of the video it
+// will send (zero when it does not say) and the controls it takes (none unless it declared them; avatar_controls.go).
+type avatarAnswer struct {
+	session string
+	video   avatarVideoSize
+	ctl     avatarControls
+}
+
+// avatarDialect starts and ends an avatar session at its service. start returns the service's answer; end is best
+// effort, as the extension removes the avatar from the room and deletes the room anyway. Neither puts the service's
+// address or key in an error.
 type avatarDialect interface {
-	start(ctx context.Context, s avatarStart) (session string, err error)
+	start(ctx context.Context, s avatarStart) (avatarAnswer, error)
 	end(ctx context.Context, session string)
 }
 
@@ -46,8 +56,10 @@ func newAvatarDialect(ep AvatarEndpoint, client *http.Client) avatarDialect {
 }
 
 // genericDialect: POST <avatar_url> {room_name, url, token, agent_identity, avatar_id, audio, video} with the key as
-// Authorization: Bearer, 2xx with an optional {"session_id"}; DELETE <avatar_url>/<session_id> ends it. The first three
-// fields are what LiveKit's example avatar dispatcher (POST /launch) reads; it ignores the rest.
+// Authorization: Bearer, 2xx with an optional {"session_id", "video": {"width", "height"}, "controls"}; DELETE
+// <avatar_url>/<session_id> ends it. The first three fields are what LiveKit's example avatar dispatcher (POST /launch)
+// reads; it ignores the rest. video has width and height beside max_side when avatar_video names them: a service that
+// knows them renders that size, one that does not ignores them.
 type genericDialect struct {
 	url, key string
 	client   *http.Client
@@ -73,11 +85,17 @@ func avatarRequestError(err error) error {
 	return errors.New("request failed")
 }
 
-func (d genericDialect) start(ctx context.Context, s avatarStart) (string, error) {
+// avatarAnswerSideMost is the longest side a service's answer may name; a larger one, or one not above 0, names no size.
+const avatarAnswerSideMost = 4096
+
+func (d genericDialect) start(ctx context.Context, s avatarStart) (avatarAnswer, error) {
+	video := map[string]any{"max_side": s.maxSide, "fps": s.fps, "codec": "h264"}
+	if s.size.known() {
+		video["width"], video["height"] = s.size.width, s.size.height
+	}
 	body := map[string]any{
 		"room_name": s.room, "url": s.roomURL, "token": s.token, "agent_identity": s.agentIdentity,
-		"audio": map[string]any{"sample_rate": s.sampleRate, "channels": 1},
-		"video": map[string]any{"max_side": s.maxSide, "fps": s.fps, "codec": "h264"},
+		"audio": map[string]any{"sample_rate": s.sampleRate, "channels": 1}, "video": video,
 	}
 	if s.avatarID != "" {
 		body["avatar_id"] = s.avatarID
@@ -85,7 +103,7 @@ func (d genericDialect) start(ctx context.Context, s avatarStart) (string, error
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.url, bytes.NewReader(b))
 	if err != nil {
-		return "", errors.New("the address is not a request's")
+		return avatarAnswer{}, errors.New("the address is not a request's")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if d.key != "" {
@@ -93,21 +111,33 @@ func (d genericDialect) start(ctx context.Context, s avatarStart) (string, error
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return "", avatarRequestError(err)
+		return avatarAnswer{}, avatarRequestError(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", avatarHTTPError{status: resp.StatusCode}
+		return avatarAnswer{}, avatarHTTPError{status: resp.StatusCode}
 	}
 	var out struct {
-		SessionID string `json:"session_id"`
+		SessionID string          `json:"session_id"`
+		Video     json.RawMessage `json:"video"`
+		Controls  json.RawMessage `json:"controls"`
 	}
 	_ = json.Unmarshal(raw, &out) // a body that is not JSON (LiveKit's example answers text) gives no session id
-	if !voicePattern.MatchString(out.SessionID) {
-		out.SessionID = ""
+	var answer avatarAnswer
+	if voicePattern.MatchString(out.SessionID) {
+		answer.session = out.SessionID
 	}
-	return out.SessionID, nil
+	var size struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	if json.Unmarshal(out.Video, &size) == nil && size.Width > 0 && size.Height > 0 &&
+		size.Width <= avatarAnswerSideMost && size.Height <= avatarAnswerSideMost {
+		answer.video = avatarVideoSize{width: size.Width, height: size.Height}
+	}
+	answer.ctl = parseAvatarControls(out.Controls)
+	return answer, nil
 }
 
 func (d genericDialect) end(ctx context.Context, session string) {

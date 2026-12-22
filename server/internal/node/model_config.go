@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -277,7 +277,7 @@ func strictProtectedExecution(m modelExecution) bool {
 
 // --- modelswitch compatibility aliases ---
 // Compatibility aliases for the model-switch rule core moved to
-// agentexec/modelswitch. White-box tests and the remaining Node orchestration
+// node/agentexec/modelswitch. White-box tests and the remaining Node orchestration
 // keep naming these root symbols unchanged.
 var (
 	modelCommand  = modelswitch.ModelCommand

@@ -121,8 +121,8 @@ func TestWaitingApprovalExpiresAfterTheWaitingWindow(t *testing.T) {
 				t.Errorf("terminal result = %q, want %q", result, want)
 			}
 		}
-		ft.s.expirePrepared(p) // a repeated timer is not another terminal result
-		ft.s.deliverApprovalResults()
+		clarifyFlow.ExpirePrepared(clarifyPortFor(ft.s), p) // a repeated timer is not another terminal result
+		ft.s.approvals.DeliverResults(journalPort(ft.s))
 		waitApprovalResult(t, ft, "ix_waiting_expiry")
 	})
 }

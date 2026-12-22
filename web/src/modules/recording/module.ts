@@ -16,6 +16,7 @@ import type { ModuleDescriptor } from "../../core/module-host";
 export const recording: ModuleDescriptor = {
   id: "recording",
   feature: moduleFeature("recording"),
+  defaultOff: true,
   title: () => t("sidebar.module_recording"),
   description: () => t("sidebar.module_recording_hint"),
   kbKinds: ["recordings"],

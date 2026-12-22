@@ -41,6 +41,10 @@ type keptMessage = undelivered.KeptMessage
 
 const undeliveredGiveUp = undelivered.GiveUp
 
+func (h undeliveredHost) ConversationDisabled(ctx context.Context, machine, session string) bool {
+	return h.s.healthWriteDisabled(ctx, machine, session)
+}
+
 func (s *Service) undeliveredLocked(ctx context.Context) bool {
 	return s.keptMessages().LoadLocked(ctx)
 }

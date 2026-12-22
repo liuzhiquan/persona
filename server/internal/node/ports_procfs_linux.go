@@ -2,7 +2,7 @@
 
 package node
 
-import "github.com/nwverse/persona/server/internal/machineops/local/portscan"
+import "github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 
 // procfsProcs lists processes from <root>/<pid>/stat. The implementation lives in the standalone
 // portscan package; this wrapper keeps the node test and call sites on the node proc type.

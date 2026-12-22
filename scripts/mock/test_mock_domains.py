@@ -231,6 +231,39 @@ class RegistryTests(unittest.TestCase):
             self.assertNotIn("last_text", agent)
             self.assertEqual([i["role"] for i in hub.ITEMS[agent["session_id"]]], ["user"])
 
+    def test_core_tasks_ledger_mode_lists_the_ledger_as_core_summaries(self):
+        """MOCK_CORE_TASKS=ledger (#38938): every to-do ledger row as a narrow Core summary with the same id, filed by phase."""
+        import types
+        import core_tasks_mock as core
+        at = "2026-12-01T01:00:00Z"
+        agent = lambda sid, released_at=None: dict(machine_id="macbook", session_id=sid, released_at=released_at)
+        hub = types.SimpleNamespace(
+            SESSIONS=[{"machine_id": "macbook", "session_id": "s-work", "state": "working"},
+                      {"machine_id": "macbook", "session_id": "s-ask", "state": "needs_you"},
+                      {"machine_id": "macbook", "session_id": "s-done", "state": "unread"}],
+            TODO_ASKS={"asked": {}},
+            TODOS=[
+                {"id": "running", "title": "Fix the widget", "created_at": at, "updated_at": at, "agents": [agent("s-work")], "origin": "chat"},
+                {"id": "waiting", "title": "Pick the cache", "created_at": at, "updated_at": at, "agents": [agent("s-ask")]},
+                {"id": "asked", "title": "Confirm the date", "created_at": at, "updated_at": at, "agents": []},
+                {"id": "check", "title": "Check the notes", "created_at": at, "updated_at": at, "supervision": {"state": "user_check"}},
+                {"id": "finished", "title": "Write the notes", "created_at": at, "updated_at": at, "agents": [agent("s-done")], "quiet": True},
+                {"id": "closed", "title": "Align the buttons", "created_at": at, "updated_at": at, "done_at": at, "agents": []},
+                {"id": "released", "title": "Old run", "created_at": at, "updated_at": at, "agents": [agent("s-work", released_at=at)]},
+            ])
+        rows = {t["id"]: t for t in core.ledger_tasks(hub)}
+        self.assertEqual([t["id"] for t in core.ledger_tasks(hub)], [r["id"] for r in hub.TODOS])
+        self.assertEqual({tid: t["phase"] for tid, t in rows.items()}, {
+            "running": "working", "waiting": "needs_you", "asked": "needs_you", "check": "pending_review",
+            "finished": "idle", "closed": "done", "released": "idle"})
+        # the narrow shape: no rich projection rides along
+        for t in rows.values():
+            self.assertFalse({"origin", "agents", "supervision", "view", "notes"} & set(t))
+        self.assertEqual(rows["closed"]["done_at"], at)
+        self.assertNotIn("done_at", rows["running"])
+        self.assertEqual(rows["finished"]["idle"], {"reason": "finished"})
+        self.assertTrue(rows["finished"]["quiet"])
+
     def test_assistant_archived_mock_sessions(self):
         """MOCK_ASSISTANT_ARCHIVED=<n> (#25970): n archived chats with the ids, titles and ages mock_hub.py gave them."""
         import types

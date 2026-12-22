@@ -3822,8 +3822,8 @@ and criteria follow the instructions. Both layouts read and write the same to-do
 ### Web To-dos and Tasks progress and Later
 
 For people following delegated work, the detail shows the recent progress entries and folds older entries under
-**Show more**. The section takes no space when the task has no entries. The chat's **All tasks** uses the To-dos list,
-scoped to that conversation, and the main chat opens the full list. The list header retains its Needs you shortcut.
+**Show more**. The section takes no space when the task has no entries. The chat's **All tasks** opens
+that conversation's Tasks page, with Needs you as one of its filters (#32798), and the main chat opens the full list.
 
 **Later** puts the current request aside for two hours. Use the shared toast with an eight-second Undo action and a
 quiet line in the detail with the local return time and **Show now**. The labels distinguish a timed owner action,

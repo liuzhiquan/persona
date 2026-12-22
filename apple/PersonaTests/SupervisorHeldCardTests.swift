@@ -57,6 +57,53 @@ struct SupervisorHeldCardTests {
         #expect(try JSON.decoder.decode(Interaction.self, from: JSON.encoder.encode(held)).supervisorHeld)
     }
 
+    // MARK: The card itself (#38758)
+
+    @Test func aHeldCardIsTitledForItsSupervisorAndSaysWhatItAsks() throws {
+        let supervisor = String(localized: "The Supervisor Is Handling This Request [Supervisor Held]")
+        for kind in ["permission", "plan", "screen"] {
+            #expect(try card("ix", session: "s", kind: kind, delegating: true).title == supervisor, "\(kind)")
+            #expect(try card("ix", session: "s", kind: kind, delegating: false).title != supervisor, "\(kind) handed to the user")
+        }
+        #expect(try card("ix", session: "s", kind: "permission", delegating: false).title == InteractionKind.permission.title)
+        // The line above the held note: what it asks, as the chat card and the inbox row word it.
+        #expect(try card("ix", session: "s", kind: "permission", delegating: true).askLine(includeToolName: true)?.contains("rmdir build") == true)
+    }
+
+    @Test func toDecideLeavesHeldCardsOutAndTakesThemOnceHandedOver() throws {
+        let mine = DockCard(interaction: try card("ix-mine", session: "s", kind: "question", minute: 1))
+        let held = DockCard(interaction: try card("ix-perm", session: "s", kind: "permission", delegating: true))
+        #expect(QuestionDock.cards(own: [held, mine], conversation: "no-such-conversation").map(\.id) == ["ix-mine"])
+        let handed = DockCard(interaction: try card("ix-perm", session: "s", kind: "permission", delegating: false))
+        #expect(Set(QuestionDock.cards(own: [handed, mine], conversation: "no-such-conversation").map(\.id)) == ["ix-perm", "ix-mine"])
+    }
+
+    @Test func anAgentsPageListsHeldCardsWithoutCountingThem() throws {
+        let cards = [PendingCards.Card(interaction: try card("ix-q", session: "s", kind: "question"), enabled: true),
+                     PendingCards.Card(interaction: try card("ix-held", session: "s", kind: "permission", delegating: true), enabled: true),
+                     PendingCards.Card(interaction: try card("ix-plan", session: "s", kind: "plan", minute: 1), enabled: true)]
+        #expect(PendingCards.owed(cards) == 2)
+        #expect(PendingCards.owed([cards[1]]) == 0)
+    }
+
+    /// The same open card, its supervisors having handed it over (#38697): the model's card the views read changes in
+    /// place, from the held title and note to the user's title and answers, with why it is theirs.
+    @Test func anOpenCardBecomesTheUsersInPlaceWhenHandedOver() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "held-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        let held = try card("ix-perm", session: "s", kind: "permission", delegating: true)
+        model.handle(.interaction(held), group: "")
+        #expect(model.pendingInteractions.map(\.answerableHere) == [false])
+        var handed = try card("ix-perm", session: "s", kind: "permission", delegating: false)
+        handed.delegate = Delegate(reason: "The supervising conversation can't receive messages.")
+        model.handle(.interaction(handed), group: "")
+        #expect(model.pendingInteractions.count == 1)
+        let now = try #require(model.pendingInteractions.first)
+        #expect(now.answerableHere && now.title == InteractionKind.permission.title)
+        #expect(Delegated.lines(now.delegate).map(\.field) == [.reason])
+    }
+
     // MARK: Needs You
 
     @Test func aSessionWhoseCardsAreAllHeldIsNoRow() throws {

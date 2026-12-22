@@ -495,11 +495,10 @@ export function computeReconnectDelayMs(attempt) {
   return Math.min(30000, 1000 * Math.pow(2, Math.min(5, safe)));
 }
 
-/** Follow upstream HubModules (#15978 / #15985): off only when `modules` is announced without `module.recording`. */
+/** Strict opt-in recording gate: allowed ONLY when live features explicitly announce BOTH `modules` and `module.recording`. */
 export function isHubRecordingAllowed(features) {
-  if (!Array.isArray(features) || features.length === 0) return true;
-  if (!features.includes('modules')) return true;
-  return features.includes('module.recording');
+  if (!Array.isArray(features) || features.length === 0) return false;
+  return features.includes('modules') && features.includes('module.recording');
 }
 
 export function sanitizePrompt(raw) {

@@ -113,6 +113,12 @@ func validRef(ref wire.CloudInstanceRef) bool {
 	return validID(string(ref.Account), maxAccountID) && validID(string(ref.ID), maxInstanceID)
 }
 
+// secretRef reports whether ref names an instance with a credential in its account or id: such an instance is never
+// answered or cached, and never asked of the vendor.
+func (p *Provider) secretRef(ref wire.CloudInstanceRef) bool {
+	return p.redact.carriesSecret(string(ref.Account)) || p.redact.carriesSecret(string(ref.ID))
+}
+
 // copyList is l with its own instances, so neither the cache nor a caller can change the other's.
 func copyList(l wire.CloudInstanceList) wire.CloudInstanceList {
 	l.Instances = append([]wire.CloudInstance(nil), l.Instances...)
@@ -139,7 +145,7 @@ func (p *Provider) Instances(ctx context.Context, params wire.CloudInstancesPara
 	seen := map[wire.CloudInstanceRef]bool{}
 	for _, in := range list {
 		ref := wire.CloudInstanceRef{Account: in.Account, ID: in.ID}
-		if !validRef(ref) || seen[ref] {
+		if !validRef(ref) || p.secretRef(ref) || seen[ref] {
 			continue
 		}
 		seen[ref] = true
@@ -178,7 +184,7 @@ func (p *Provider) forget() {
 
 // read is one instance from the vendor now, held to the name it was asked by.
 func (p *Provider) read(ctx context.Context, ref wire.CloudInstanceRef, locale string) (wire.CloudInstance, *Error) {
-	if !validRef(ref) {
+	if !validRef(ref) || p.secretRef(ref) {
 		return wire.CloudInstance{}, NotFound("%s", T(locale, "No such server.", "没有这台服务器。"))
 	}
 	in, err := p.adapter.Instance(WithLocale(ctx, locale), ref)
@@ -219,7 +225,7 @@ func (p *Provider) Instance(ctx context.Context, params wire.CloudInstanceParams
 
 // Snapshots is cloud.snapshots.
 func (p *Provider) Snapshots(ctx context.Context, params wire.CloudSnapshotsParams) (wire.CloudSnapshotList, error) {
-	if !validRef(params.Instance) {
+	if !validRef(params.Instance) || p.secretRef(params.Instance) {
 		return wire.CloudSnapshotList{}, p.fail(NotFound("%s", T(params.Locale, "No such server.", "没有这台服务器。")))
 	}
 	list, err := p.adapter.Snapshots(WithLocale(ctx, params.Locale), params.Instance)
@@ -236,7 +242,7 @@ func (p *Provider) Action(ctx context.Context, params wire.CloudActionParams) (w
 	if !params.Action.Valid() || params.Action == wire.CloudActionKindSnapshotList {
 		return wire.CloudActionResult{}, p.fail(Unsupported("%s", T(loc, "This action is not supported.", "不支持这个操作。")))
 	}
-	if !validRef(params.Instance) {
+	if !validRef(params.Instance) || p.secretRef(params.Instance) {
 		return wire.CloudActionResult{}, p.fail(NotFound("%s", T(loc, "No such server.", "没有这台服务器。")))
 	}
 	if !validID(string(params.RequestID), maxRequestID) {

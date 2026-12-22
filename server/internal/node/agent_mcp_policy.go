@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 )
 
 // Agent starts inherit the CLI's own user/project MCP registrations unless the launch isolates them. The policy below

@@ -132,13 +132,16 @@ func TestChainCardPassesConversationsThatTakeNoMessage(t *testing.T) {
 	if s.askTick(time.Now().Add(time.Minute)); chainCardAt(s, p) != "research" {
 		t.Fatal("the card did not wait its hold with research, which only had not answered yet")
 	}
+	s.fleet.mu.Lock()
+	p.route.work = "todo_w" // its open review (#38803): the owner's answer is that task's decision
+	s.fleet.mu.Unlock()
 	s.askTick(time.Now().Add(askHoldFor + time.Minute))
 	waitFor(t, "the owner gets the card main refused", func() bool { _, _, _, told, _ := chainState(s, p); return told })
 	s.fleet.mu.Lock()
-	reason, held := p.ix.Delegate, p.ix.Delegating || p.route != nil
+	reason, held, todo := p.ix.Delegate, p.ix.Delegating || p.route != nil, s.askUp.escalated[ix.ID].todo
 	s.fleet.mu.Unlock()
-	if reason == nil || reason.Reason == "" || held || len(triesOf(f, toLead)) != 0 {
-		t.Fatalf("delegate %+v, still held %v, sends to lead %v: want the owner's with a reason, lead never sent it", reason, held, triesOf(f, toLead))
+	if reason == nil || reason.Reason == "" || held || todo != "todo_w" || len(triesOf(f, toLead)) != 0 {
+		t.Fatalf("delegate %+v, still held %v, task %q, sends to lead %v: want the owner's with a reason and its task, lead never sent it", reason, held, todo, triesOf(f, toLead))
 	}
 	refuseSendsTo(f, "main", nil)
 	s.relayOrQueue(context.Background(), "main", relayMsg{From: "research", FromTitle: "Research", Tool: "conversation_send", Text: "hello", At: time.Now().UTC()})

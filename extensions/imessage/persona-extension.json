@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "imessage",
   "name": "信息（iMessage）",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/blob/main/extensions/imessage/README.md",
   "icon": "assets/icon.png",

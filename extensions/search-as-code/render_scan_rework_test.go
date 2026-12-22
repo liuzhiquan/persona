@@ -314,6 +314,23 @@ func TestRenderScanUncooperativeQueueHasOnePhysicalWorker(t *testing.T) {
 	assertRenderPending(t, renderTestView(t, a, page{Query: "newest"}), false)
 }
 
+func syncMainPageEvents(t *testing.T, host *exttest.Host) {
+	t.Helper()
+	// Program-to-host messages are ordered on one protocol stream. A real ping response after all workers finish is
+	// therefore a read barrier: the host has processed any earlier invalidation before it answers the ping.
+	if err := host.Call(wire.MethodPing, struct{}{}, nil); err != nil {
+		t.Fatalf("event read barrier: %v", err)
+	}
+}
+
+func awaitMainPageInvalidation(t *testing.T, host *exttest.Host) {
+	t.Helper()
+	syncMainPageEvents(t, host)
+	if got := countMainPageInvalidations(host.Events()); got != 1 {
+		t.Fatalf("controlled redundant invalidation count = %d, want exactly 1", got)
+	}
+}
+
 func countMainPageInvalidations(events []exttest.Event) int {
 	n := 0
 	for _, event := range events {
@@ -354,6 +371,7 @@ func TestRenderScanUncooperativeLateResultAfterExplicitDoesNotRefresh(t *testing
 	before := countMainPageInvalidations(host.Events())
 	releaseScan()
 	a.scans.Wait()
+	syncMainPageEvents(t, host)
 	if after := countMainPageInvalidations(host.Events()); after != before {
 		t.Fatalf("late stale result emitted invalidation: before=%d after=%d", before, after)
 	}
@@ -404,9 +422,7 @@ func TestRenderScanInvalidationWindowIsOnlyRedraw(t *testing.T) {
 	}
 	releaseNotify()
 	a.scans.Wait()
-	if got := countMainPageInvalidations(host.Events()); got != 1 {
-		t.Fatalf("controlled redundant invalidation count = %d, want 1", got)
-	}
+	awaitMainPageInvalidation(t, host)
 	_ = a.db().read(func(st *State) {
 		if st.LastRun == nil || st.LastRun.Program.Query != "explicit" {
 			t.Errorf("redraw changed LastRun: %+v", st.LastRun)

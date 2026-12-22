@@ -1,14 +1,14 @@
 package steerrest
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/agy/turnfsm"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/turnfsm"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // AgyStopAllow reports whether stop_background may be forwarded for one
 // Antigravity session row. It is the Node-side adapter over the pure turnfsm
 // StopGate: this leaf owns only the proto -> typed-evidence mapping; the
-// fail-closed decision matrix lives in internal/agentexec/agy/turnfsm.
+// fail-closed decision matrix lives in internal/node/agentexec/agy/turnfsm.
 //
 // turnActive is n.runtimes.agyTurnActive for the connection: an in-flight or
 // unsettled driving call. It is deliberately conservative (the settle window

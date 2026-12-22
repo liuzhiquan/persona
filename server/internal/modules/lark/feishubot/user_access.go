@@ -2,14 +2,42 @@ package feishubot
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Reading as the owner (docs/extensions/bots.md "Reading as you: daily sync"): the user OAuth that lets the app read
 // as the person who authorizes it needs two things on the app first, the user scopes and the page the authorization
 // returns to (a redirect URL in the app's security settings). Both go on through the same config API as
 // AutoConfigure, with the same one manual prerequisite (application:application:patch), and a publish submits them.
+
+// GrantedUserScopes reads the app's granted user scopes. The deadline includes obtaining a tenant token and retries.
+func (c *Client) GrantedUserScopes(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var out struct {
+		Scopes []struct {
+			Name   string `json:"scope_name"`
+			Status int    `json:"grant_status"`
+			Type   string `json:"scope_type"`
+		} `json:"scopes"`
+	}
+	if err := c.call(ctx, "list scopes", http.MethodGet, "/open-apis/application/v6/scopes", nil, &out); err != nil {
+		return nil, err
+	}
+	if out.Scopes == nil {
+		return nil, errors.New("list scopes: missing scopes in response")
+	}
+	var scopes []string
+	for _, sc := range out.Scopes {
+		if sc.Type == "user" && sc.Status == 1 {
+			scopes = append(scopes, sc.Name)
+		}
+	}
+	return scopes, nil
+}
 
 // WithConsole sets the developer console this client's app lives in, when the caller knows it better than the
 // domain does: a client pointed at another address (a test server, a proxy) for an app of one of the two clouds.

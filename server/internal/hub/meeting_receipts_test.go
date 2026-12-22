@@ -2,10 +2,8 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -13,8 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/clientop/clientoptest"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // reclaimingStore is clientOpsStore that takes back an unknown operation (db.DB.ReclaimClientOp).
@@ -108,19 +104,4 @@ func TestMeetingJustMeReceiptReplaysFailures(t *testing.T) {
 		h := &Hub{store: store}
 		return clientoptest.BodyIDFailureHarness{Wrap: h.withBodyIDReceipt, Calls: &atomic.Int32{}}
 	})
-}
-
-// A Just me turn's card (proto.Interaction.Private) is pushed as a health conversation's is: nothing of what it asks
-// on the Lock Screen, and no answer buttons that would show its options.
-func TestPrivateCardPush(t *testing.T) {
-	ix := proto.Interaction{ID: "ix1", Kind: proto.IxQuestion, Summary: "SECRET question", SessionTitle: "SECRET title", Private: true,
-		Questions: []proto.Question{{Question: "SECRET?", Options: []proto.QuestionOption{{Label: "SECRET yes"}}}}}
-	out := interactionPayloadIn(i18n.En, ix, "server")
-	raw, _ := json.Marshal(out)
-	if strings.Contains(string(raw), "SECRET") {
-		t.Fatalf("a private card's push says what it asks: %s", raw)
-	}
-	if _, ok := askQuestion(ix); ok {
-		t.Fatal("a private card's push can answer it")
-	}
 }

@@ -5,6 +5,7 @@ package assistantwire
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -264,6 +265,66 @@ func (v *CoreTaskPriority) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FailedStartSuperseded: whether a failed start was superseded by a related task. Absent when start_error is absent
+// or from an older manager, never a forged false.
+// It has three values: FailedStartSupersededDefault (absent from the JSON), FailedStartSupersededTrue and
+// FailedStartSupersededFalse.
+type FailedStartSuperseded uint8
+
+const (
+	// FailedStartSupersededDefault: absent.
+	FailedStartSupersededDefault FailedStartSuperseded = iota
+	// FailedStartSupersededTrue: true.
+	FailedStartSupersededTrue
+	// FailedStartSupersededFalse: false.
+	FailedStartSupersededFalse
+)
+
+// IsZero reports FailedStartSupersededDefault, which omitzero leaves out of the JSON.
+func (v FailedStartSuperseded) IsZero() bool { return v == FailedStartSupersededDefault }
+
+// Or is the boolean v says, or absent when v is the default.
+func (v FailedStartSuperseded) Or(absent bool) bool {
+	switch v {
+	case FailedStartSupersededTrue:
+		return true
+	case FailedStartSupersededFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; FailedStartSupersededDefault is null (a field tagged omitzero leaves it out
+// instead).
+func (v FailedStartSuperseded) MarshalJSON() ([]byte, error) {
+	switch v {
+	case FailedStartSupersededDefault:
+		return []byte("null"), nil
+	case FailedStartSupersededTrue:
+		return []byte("true"), nil
+	case FailedStartSupersededFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("FailedStartSuperseded: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *FailedStartSuperseded) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = FailedStartSupersededDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = FailedStartSupersededFalse
+	if b {
+		*v = FailedStartSupersededTrue
+	}
+	return nil
+}
+
 type TaskSummary struct {
 	ID        TaskID        `json:"id"`
 	Manager   TaskManagerID `json:"manager"`
@@ -291,6 +352,12 @@ type TaskSummary struct {
 	CancelledAt time.Time `json:"cancelled_at,omitzero"`
 	// The task's due time; absent when no due time is set.
 	DueAt time.Time `json:"due_at,omitzero"`
+	// When the owner last looked, as TaskWritten.seen_at. Absent while unseen, and from older managers, which cannot say
+	// either way.
+	SeenAt time.Time `json:"seen_at,omitzero"`
+	// The parent task's id, on a subtask only. Absent on other tasks, from older managers, and for an extension's token
+	// that is not shown the parent. The parent may be on another page, or deleted since.
+	PartOf TaskID `json:"part_of,omitempty"`
 	// The slug of the project the task belongs to; absent when it belongs to no project.
 	Project string `json:"project,omitempty"`
 	// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos
@@ -306,6 +373,10 @@ type TaskSummary struct {
 	// The task's priority level; absent when no priority is stored (the normal default is the empty stored value). The
 	// projection maps the stored vocabulary to the closed CoreTaskPriority set instead of passing a bare string through.
 	Priority CoreTaskPriority `json:"priority,omitempty"`
+	// Authoritative superseded state for an uncancelled failed-start row, including a cold row with both done_at and
+	// start_error. Present only when start_error is present; absent from older managers, whose clients must retain the
+	// legacy detail fallback.
+	FailedStartSuperseded FailedStartSuperseded `json:"failed_start_superseded,omitzero"`
 }
 
 // TaskListCounts: server-computed counts over the matching, visible tasks before pagination. Needs you is part of

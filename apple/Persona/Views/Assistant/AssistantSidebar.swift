@@ -1667,7 +1667,7 @@ extension AssistantSidebar {
     #if os(iOS) && canImport(PersonaNavigationSchedules)
     @ViewBuilder private func shellSyncedPages(openInbox: @escaping () -> Void, onMachines: @escaping () -> Void) -> some View {
         let extensionPlaces = onOpenExtension == nil ? [] : ExtensionSlots.shared.pages
-        let extensionByID = Dictionary(uniqueKeysWithValues: extensionPlaces.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) })
+        let extensionByID = Dictionary(extensionPlaces.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
         let available = SidebarNavigationCatalog.availablePages(
             hasMessages: openMessages != nil,
             hasStarred: openStarred != nil && StarredStore.shared.count != nil,

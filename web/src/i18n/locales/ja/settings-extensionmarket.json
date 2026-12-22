@@ -136,5 +136,15 @@
   "token_create": "GitHubで作成",
   "for_manager": "アシスタント「{name}」の分だけを変更します（アシスタントごとに拡張機能があります）。",
   "newer_incompatible_title": "新しいバージョン {version} は現在の Persona に対応していません",
-  "newer_incompatible_inline": "新しいバージョン {version} は非対応：{reason}"
+  "newer_incompatible_inline": "新しいバージョン {version} は非対応：{reason}",
+  "starter_pack_badge": "おすすめ",
+  "starter_pack_count_other": "{count}件の拡張機能を含む",
+  "starter_pack_desc": "日常でよく使う公式拡張機能をまとめて追加できます。インストール前に内容と権限を確認できます。",
+  "starter_pack_preview": "プレビューしてインストール",
+  "starter_pack_dismiss": "今はしない",
+  "pack_member_install": "インストール予定",
+  "pack_member_upgrade": "更新予定・設定を保持",
+  "pack_member_installed": "インストール済み・現状維持",
+  "pack_member_disabled": "無効・オフのまま",
+  "pack_preserved_notice": "インストール済みまたはオフになっているメンバーは、現在の状態と設定をそのまま保ち、リセットや自動オンはされません。"
 }

@@ -12,11 +12,37 @@ import (
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
+const (
+	mailConnectorKeyInfo = "persona mail connector v1"
+	// A fresh installation's worker key is derived from its host-controlled scope, so credentials handed to one
+	// package process cannot be replayed into another installation's store.
+	mailScopedKeyInfo = "persona mail connector installation v1 "
+)
+
 // StoreCall exposes only the existing Mail rows and one Microsoft setting.
 // The worker can never ask the host to decrypt an arbitrary ciphertext.
 // Rewrapping is in memory. Only the legacy import and explicit edits write Postgres.
-func StoreCall(ctx context.Context, dir string, db mailwire.Store, box *secretkey.Box, cfg sdk.RuntimeConfig, method string, raw json.RawMessage) (any, error) {
-	key, err := box.Derive("persona mail connector v1", 32)
+//
+// installationScope is empty for the built-in installation, which keeps the global rows and the one-time file
+// import. A fresh package passes its host-derived scope and a store already bound to that scope; then the legacy
+// file is never read and the worker wrapping key differs per installation.
+func StoreCall(ctx context.Context, dir string, db mailwire.Store, box *secretkey.Box, cfg sdk.RuntimeConfig, method string, raw json.RawMessage, installationScope ...string) (any, error) {
+	scope := ""
+	switch len(installationScope) {
+	case 0:
+	case 1:
+		scope = installationScope[0]
+		if scope == "" {
+			return nil, errors.New("mail: empty installation scope")
+		}
+	default:
+		return nil, errors.New("mail: one installation scope at most")
+	}
+	keyInfo := mailConnectorKeyInfo
+	if scope != "" {
+		keyInfo = mailScopedKeyInfo + scope
+	}
+	key, err := box.Derive(keyInfo, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +62,12 @@ func StoreCall(ctx context.Context, dir string, db mailwire.Store, box *secretke
 	}
 	switch method {
 	case "mailstore.load":
-		rows, err := loadAccounts(ctx, dir, db)
+		var rows []sdk.AccountRow
+		if scope == "" {
+			rows, err = loadAccounts(ctx, dir, db)
+		} else {
+			rows, err = db.MailAccounts(ctx)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -71,6 +102,9 @@ func StoreCall(ctx context.Context, dir string, db mailwire.Store, box *secretke
 		setting.Found = found
 		if setting.Enc != "" {
 			setting.Enc, err = wrap(setting.Enc)
+			if err != nil {
+				return nil, err
+			}
 		}
 		return setting, err
 	case "mailstore.microsoft.set":

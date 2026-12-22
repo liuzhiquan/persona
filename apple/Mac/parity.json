@@ -7,6 +7,9 @@
       "status": "native",
       "screen": "agent-list"
     },
+    "agent-new": {
+      "status": "web"
+    },
     "agents": {
       "status": "web",
       "note": "Agent profiles."

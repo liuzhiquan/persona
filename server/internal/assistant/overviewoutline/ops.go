@@ -31,7 +31,7 @@ func Add(ctx context.Context, st Store, in assistantwire.OutlineNodeAdd, now tim
 	kind := orDefault(in.Kind, assistantwire.OutlineKindQuestion)
 	source := orDefault(in.SourceKind, assistantwire.OutlineSourceChat)
 	status := orDefault(in.Status, assistantwire.OutlineStatusConcluded)
-	if !validKind(kind) || !validSourceKind(source) || !validStatus(status) {
+	if !kind.Valid() || !source.Valid() || !status.Valid() {
 		return assistantwire.OutlineNode{}, invalidf("unknown kind, source_kind or status")
 	}
 	refs := [3]string{}
@@ -54,15 +54,15 @@ func Add(ctx context.Context, st Store, in assistantwire.OutlineNodeAdd, now tim
 			return assistantwire.OutlineNode{}, err
 		}
 		for _, r := range rows {
-			if r.Kind == assistantwire.OutlineKindGroup && r.ParentID == "" && r.ClearedAt == nil && strings.EqualFold(r.Title, group) {
+			if r.Kind == string(assistantwire.OutlineKindGroup) && r.ParentID == "" && r.ClearedAt == nil && strings.EqualFold(r.Title, group) {
 				parent = r.ID
 				break
 			}
 		}
 		if parent == "" {
 			g := db.OutlineNodeRow{ID: newNodeID(), DirectionID: direction, SortOrder: nextSortOrder(rows, direction, ""),
-				ActivityDate: day, Kind: assistantwire.OutlineKindGroup, SourceKind: source, Title: group,
-				Status: assistantwire.OutlineStatusInProgress, Revision: 1, UserAdded: true, UserLocked: true, UpdatedAt: at}
+				ActivityDate: day, Kind: string(assistantwire.OutlineKindGroup), SourceKind: string(source), Title: group,
+				Status: string(assistantwire.OutlineStatusInProgress), Revision: 1, UserAdded: true, UserLocked: true, UpdatedAt: at}
 			if err := st.InsertOutlineNode(ctx, g); err != nil {
 				return assistantwire.OutlineNode{}, err
 			}
@@ -70,15 +70,17 @@ func Add(ctx context.Context, st Store, in assistantwire.OutlineNodeAdd, now tim
 			parent = g.ID
 		}
 	}
-	if parent != "" && isLeaf(kind) {
+	// Every new node, a group or subgroup as much as an item, goes under a group or subgroup of its own direction:
+	// a node under an item would never be drawn, since the tree read stops at items.
+	if parent != "" {
 		if p, ok := find(rows, parent); !ok {
 			return assistantwire.OutlineNode{}, db.ErrOutlineNodeNotFound
 		} else if isLeaf(p.Kind) {
-			return assistantwire.OutlineNode{}, invalidf("an item goes under a group or subgroup")
+			return assistantwire.OutlineNode{}, invalidf("a node goes under a group or subgroup")
 		}
 	}
 	r := db.OutlineNodeRow{ID: newNodeID(), DirectionID: direction, ParentID: parent, SortOrder: nextSortOrder(rows, direction, parent),
-		ActivityDate: day, Kind: kind, SourceKind: source, Title: title, Summary: summary, Status: status,
+		ActivityDate: day, Kind: string(kind), SourceKind: string(source), Title: title, Summary: summary, Status: string(status),
 		SourceConversationID: refs[0], SourceMessageAnchor: refs[1], SourceTodoID: refs[2], Revision: 1,
 		UserAdded: true, UserLocked: true, UpdatedAt: at}
 	if err := st.InsertOutlineNode(ctx, r); err != nil {
@@ -88,9 +90,10 @@ func Add(ctx context.Context, st Store, in assistantwire.OutlineNodeAdd, now tim
 	return toWire(r), nil
 }
 
-func orDefault(v, def string) string {
-	if v = strings.TrimSpace(v); v != "" {
-		return v
+// orDefault is v trimmed, or def when v is empty.
+func orDefault[T ~string](v, def T) T {
+	if s := strings.TrimSpace(string(v)); s != "" {
+		return T(s)
 	}
 	return def
 }
@@ -122,10 +125,10 @@ func Edit(ctx context.Context, st Store, id string, in assistantwire.OutlineNode
 			return assistantwire.OutlineNode{}, err
 		}
 	}
-	if in.Status != nil && !validStatus(*in.Status) {
+	if in.Status != nil && !in.Status.Valid() {
 		return assistantwire.OutlineNode{}, invalidf("unknown status")
 	}
-	if in.Kind != nil && !validKind(*in.Kind) {
+	if in.Kind != nil && !in.Kind.Valid() {
 		return assistantwire.OutlineNode{}, invalidf("unknown kind")
 	}
 	newParent := ""
@@ -151,13 +154,13 @@ func Edit(ctx context.Context, st Store, id string, in assistantwire.OutlineNode
 			r.Summary = summary
 		}
 		if in.Status != nil {
-			r.Status = *in.Status
+			r.Status = string(*in.Status)
 		}
 		if in.Kind != nil {
-			if isLeaf(r.Kind) != isLeaf(*in.Kind) {
+			if isLeaf(r.Kind) != in.Kind.Leaf() {
 				return invalidf("an item and a group cannot change into each other")
 			}
-			r.Kind = *in.Kind
+			r.Kind = string(*in.Kind)
 		}
 		switch {
 		case in.MoveToRoot:
@@ -226,8 +229,9 @@ func ClearRead(ctx context.Context, st Store, direction *string, now time.Time) 
 	return st.ClearReadOutlineNodes(ctx, direction, now.UTC())
 }
 
-// Ingest merges one direction's extractor output. New candidates are filed under their group and subgroup (found by
-// stable key, so a group the owner renamed still receives its items); a changed conclusion raises the revision, which
+// Ingest merges one direction's extractor output. New candidates are filed under their group and subgroup, found by
+// stable key or else by current title under the same parent, so a group the owner renamed still receives its items
+// whether the candidate names it by its old or its new title; a changed conclusion raises the revision, which
 // makes a read item unread again and brings a cleared one back. A node the owner added or edited is never touched:
 // the skip is decided here and enforced again by the store's guarded update.
 func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now time.Time, zone *time.Location) (assistantwire.OutlineIngestResult, error) {
@@ -251,12 +255,19 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 			byKey[r.SourceKey] = r
 		}
 	}
-	ensureGroup := func(key, parent, kind, title, source string) (string, error) {
+	ensureGroup := func(key, parent string, kind assistantwire.OutlineNodeKind, title string, source assistantwire.OutlineSourceKind) (string, error) {
 		if g, ok := byKey[key]; ok {
 			return g.ID, nil
 		}
+		// The key is derived from the title the extractor returns, and the extractor only sees current titles: after the
+		// owner renames a group or subgroup, the next candidate names it by its new title. Such a candidate files under
+		// the existing node of that title and parent rather than a duplicate.
+		if g, ok := liveGroupByTitle(rows, kind, parent, title); ok {
+			byKey[key] = g
+			return g.ID, nil
+		}
 		g := db.OutlineNodeRow{ID: newNodeID(), DirectionID: direction, ParentID: parent, SortOrder: nextSortOrder(rows, direction, parent),
-			ActivityDate: today, Kind: kind, SourceKind: source, Title: title, Status: assistantwire.OutlineStatusInProgress,
+			ActivityDate: today, Kind: string(kind), SourceKind: string(source), Title: title, Status: string(assistantwire.OutlineStatusInProgress),
 			SourceKey: key, Revision: 1, UpdatedAt: at}
 		if err := st.InsertOutlineNode(ctx, g); err != nil {
 			return "", err
@@ -280,10 +291,10 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 		}
 		kind := orDefault(c.Kind, assistantwire.OutlineKindQuestion)
 		source := orDefault(c.SourceKind, assistantwire.OutlineSourceChat)
-		if kind == assistantwire.OutlineKindTaskRef && strings.TrimSpace(c.SourceKind) == "" {
+		if kind == assistantwire.OutlineKindTaskRef && strings.TrimSpace(string(c.SourceKind)) == "" {
 			source = assistantwire.OutlineSourceTask
 		}
-		if !isLeaf(kind) || !validSourceKind(source) || !validStatus(c.Status) {
+		if !kind.Leaf() || !source.Valid() || !c.Status.Valid() {
 			return res, invalidf("candidates[%d]: unknown kind, source_kind or status", i)
 		}
 		day := today
@@ -309,7 +320,7 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 				}
 			}
 			r := db.OutlineNodeRow{ID: newNodeID(), DirectionID: direction, ParentID: parent, SortOrder: nextSortOrder(rows, direction, parent),
-				ActivityDate: day, Kind: kind, SourceKind: source, Title: title, Summary: summary, Status: c.Status,
+				ActivityDate: day, Kind: string(kind), SourceKind: string(source), Title: title, Summary: summary, Status: string(c.Status),
 				SourceConversationID: strings.TrimSpace(string(c.SourceConversationID)), SourceMessageAnchor: strings.TrimSpace(c.SourceMessageAnchor),
 				SourceTodoID: strings.TrimSpace(string(c.SourceTodoID)), SourceKey: itemKey, Revision: 1, UpdatedAt: at}
 			if err := st.InsertOutlineNode(ctx, r); err != nil {
@@ -324,16 +335,17 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 			res.Protected++
 			continue
 		}
-		if cur.Title == title && cur.Summary == summary && cur.Status == c.Status {
+		if cur.Title == title && cur.Summary == summary && cur.Status == string(c.Status) {
 			res.Unchanged++
 			continue
 		}
 		next := cur
-		next.Title, next.Summary, next.Status, next.UpdatedAt = title, summary, c.Status, at
+		next.Title, next.Summary, next.Status, next.UpdatedAt = title, summary, string(c.Status), at
 		next.SourceConversationID = strings.TrimSpace(string(c.SourceConversationID))
 		next.SourceMessageAnchor = strings.TrimSpace(c.SourceMessageAnchor)
 		next.SourceTodoID = strings.TrimSpace(string(c.SourceTodoID))
-		substantive := cur.Status != c.Status || cur.Summary != summary
+		// The title is the conclusion itself (the prompt leads with it), so a new title alone is a new conclusion too.
+		substantive := cur.Title != title || cur.Status != string(c.Status) || cur.Summary != summary
 		if substantive {
 			next.Revision = cur.Revision + 1
 			next.ActivityDate = day
@@ -355,42 +367,58 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 	return res, nil
 }
 
+// liveGroupByTitle finds a direction's uncleared group or subgroup of kind under parent whose title matches title,
+// ignoring case and runs of white space.
+func liveGroupByTitle(rows []db.OutlineNodeRow, kind assistantwire.OutlineNodeKind, parent, title string) (db.OutlineNodeRow, bool) {
+	want := strings.Join(strings.Fields(title), " ")
+	for _, r := range rows {
+		if r.Kind == string(kind) && r.ParentID == parent && r.ClearedAt == nil && strings.EqualFold(strings.Join(strings.Fields(r.Title), " "), want) {
+			return r, true
+		}
+	}
+	return db.OutlineNodeRow{}, false
+}
+
 // PromptConfig answers a scope's effective prompt configuration: its own row, else the global row (for a direction),
-// else the built-in default; EffectivePrompt is the full rendered prompt.
+// else the built-in default. EffectivePrompt is the full rendered prompt the extractor uses: a direction with rules
+// of its own keeps the global rules too, followed by its own, which win where they conflict.
 func PromptConfig(ctx context.Context, st Store, scope, language, directionLabel string) (assistantwire.OutlinePromptConfig, error) {
 	if st == nil {
 		return assistantwire.OutlinePromptConfig{}, ErrStoreUnavailable
 	}
 	scope = normalizeScope(scope)
 	out := assistantwire.OutlinePromptConfig{Scope: scope, RequireExplicitSubject: true}
-	row, found, err := st.GetOutlinePromptConfig(ctx, scope)
+	own, found, err := st.GetOutlinePromptConfig(ctx, scope)
 	if err != nil {
 		return out, err
 	}
-	switch {
-	case found:
-		t := row.UpdatedAt
-		out.UpdatedAt = &t
-	case scope != assistantwire.OutlinePromptScopeGlobal:
-		out.Inherited, out.InheritedFrom = true, "default"
-		if row, found, err = st.GetOutlinePromptConfig(ctx, assistantwire.OutlinePromptScopeGlobal); err != nil {
+	var global db.OutlinePromptConfigRow
+	globalFound := false
+	if scope != assistantwire.OutlinePromptScopeGlobal {
+		if global, globalFound, err = st.GetOutlinePromptConfig(ctx, assistantwire.OutlinePromptScopeGlobal); err != nil {
 			return out, err
 		}
-		if found {
-			out.InheritedFrom = assistantwire.OutlinePromptScopeGlobal
+	}
+	shared := ""
+	switch {
+	case found:
+		out.UpdatedAt = own.UpdatedAt
+		out.CustomInstructions, out.RequireExplicitSubject = own.CustomInstructions, own.RequireExplicitSubject
+		if globalFound {
+			shared = global.CustomInstructions
 		}
+	case globalFound:
+		out.Inherited, out.InheritedFrom = true, assistantwire.OutlinePromptScopeGlobal
+		out.CustomInstructions, out.RequireExplicitSubject = global.CustomInstructions, global.RequireExplicitSubject
 	default:
 		out.Inherited, out.InheritedFrom = true, "default"
-	}
-	if found {
-		out.CustomInstructions, out.RequireExplicitSubject = row.CustomInstructions, row.RequireExplicitSubject
 	}
 	direction := ""
 	if scope != assistantwire.OutlinePromptScopeGlobal {
 		direction = directionLabel
 	}
 	out.EffectivePrompt = prompts.RenderOverviewOutlineExtract(prompts.OverviewOutlineExtract{Language: language, Direction: direction,
-		CustomInstructions: out.CustomInstructions, RequireExplicitSubject: out.RequireExplicitSubject})
+		GlobalInstructions: shared, CustomInstructions: out.CustomInstructions, RequireExplicitSubject: out.RequireExplicitSubject})
 	return out, nil
 }
 

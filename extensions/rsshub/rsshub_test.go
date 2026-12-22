@@ -285,27 +285,77 @@ func TestParseInstance(t *testing.T) {
 	}
 }
 
-func TestDialURLRewritesLoopbackOnlyBehindAProxy(t *testing.T) {
-	none := func(string) string { return "" }
-	proxy := func(k string) string {
-		if k == "HTTPS_PROXY" {
-			return "http://ext:x@127.0.0.1:3128"
-		}
-		return ""
+func envLookup(env map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
 	}
-	for in, want := range map[string]string{
-		"http://127.0.0.1:1200/a?key=k": "http://host.persona.internal:1200/a?key=k",
-		"http://localhost/a":            "http://host.persona.internal/a",
-		"http://[::1]:1200/a":           "http://host.persona.internal:1200/a",
-		"https://localhost:8443/a":      "https://localhost:8443/a",
-		"https://rsshub.app/a":          "https://rsshub.app/a",
+}
+
+func TestSandboxedMarkerAndHostProxies(t *testing.T) {
+	if !sandboxed(envLookup(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1"})) {
+		t.Fatal("sandbox marker not recognized")
+	}
+	if !sandboxed(envLookup(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1", "HTTP_PROXY": "http://proxy.example:3128"})) {
+		t.Fatal("sandbox marker must be authoritative")
+	}
+	oldHub := map[string]string{"HTTPS_PROXY": "http://127.0.0.1:3128", "HTTP_PROXY": "http://127.0.0.1:3128",
+		"https_proxy": "http://127.0.0.1:3128", "http_proxy": "http://127.0.0.1:3128",
+		"ALL_PROXY": "http://127.0.0.1:3128", "all_proxy": "http://127.0.0.1:3128", "NO_PROXY": "", "no_proxy": ""}
+	if !sandboxed(envLookup(oldHub)) {
+		t.Fatal("old hub sandbox shape not recognized")
+	}
+	for name, env := range map[string]map[string]string{
+		"corporate":            {"HTTP_PROXY": "http://proxy.example:3128", "HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": ""},
+		"local 127.0.0.1:7890": {"HTTP_PROXY": "http://127.0.0.1:7890"},
+		"local with NO_PROXY":  {"HTTP_PROXY": "http://127.0.0.1:7890", "NO_PROXY": "localhost,127.0.0.1"},
+		"mixed":                {"HTTP_PROXY": "http://127.0.0.1:3128", "HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": ""},
+		"empty":                {},
 	} {
-		u, _ := url.Parse(in)
-		if got := dialURL(u, proxy).String(); got != want {
-			t.Errorf("dialURL(%s) behind a proxy = %s, want %s", in, got, want)
+		if sandboxed(envLookup(env)) {
+			t.Errorf("%s environment taken for the sandbox", name)
 		}
-		if got := dialURL(u, none).String(); got != in {
-			t.Errorf("dialURL(%s) without a proxy = %s", in, got)
+	}
+}
+
+func TestDialURLRewritesLoopbackOnlyInTheSandbox(t *testing.T) {
+	u, _ := url.Parse("http://127.0.0.1:1200/a?key=k")
+	for name, env := range map[string]map[string]string{
+		"none":      {},
+		"corporate": {"HTTPS_PROXY": "http://proxy.example:3128"},
+		"local":     {"HTTP_PROXY": "http://127.0.0.1:7890", "HTTPS_PROXY": "http://127.0.0.1:7890"},
+	} {
+		if got := dialURL(u, envLookup(env)).String(); got != u.String() {
+			t.Errorf("%s: loopback rewritten to %s", name, got)
+		}
+	}
+	marked := envLookup(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1"})
+	oldHub := envLookup(map[string]string{"HTTPS_PROXY": "http://ext:x@127.0.0.1:3128", "NO_PROXY": ""})
+	for name, env := range map[string]func(string) (string, bool){"marked": marked, "old hub": oldHub} {
+		for in, want := range map[string]string{
+			"http://127.0.0.1:1200/a?key=k": "http://host.persona.internal:1200/a?key=k",
+			"http://localhost/a":            "http://host.persona.internal/a",
+			"http://[::1]:1200/a":           "http://host.persona.internal:1200/a",
+			"https://localhost:8443/a":      "https://localhost:8443/a",
+			"https://rsshub.app/a":          "https://rsshub.app/a",
+		} {
+			parsed, _ := url.Parse(in)
+			if got := dialURL(parsed, env).String(); got != want {
+				t.Errorf("%s: dialURL(%s) = %s, want %s", name, in, got, want)
+			}
+		}
+	}
+}
+
+func TestLoopbackBypassesHostProxyOutsideTheSandbox(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:1200/github/issue/example/repo", nil)
+	for name, env := range map[string]map[string]string{
+		"corporate": {"HTTP_PROXY": "http://proxy.example:3128", "HTTPS_PROXY": "http://proxy.example:3128"},
+		"local":     {"HTTP_PROXY": "http://127.0.0.1:7890"},
+	} {
+		u, err := proxyFor(envLookup(env))(req)
+		if u != nil || err != nil {
+			t.Fatalf("%s: loopback request went through %v (%v)", name, u, err)
 		}
 	}
 }
@@ -480,7 +530,8 @@ func (h *testHub) lastBadge() string {
 func testApp(t *testing.T, f *fakeHub, cfg config, key string) (*app, *testHub, string) {
 	t.Helper()
 	a := newApp(t.Logf)
-	a.getenv = func(string) string { return "" }
+	a.lookupEnv = func(string) (string, bool) { return "", false }
+	a.client = newClient(a.lookupEnv)
 	if cfg.InstanceURL == "" && f != nil {
 		cfg.InstanceURL = f.srv.URL
 	}

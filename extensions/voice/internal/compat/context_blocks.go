@@ -2,6 +2,7 @@ package compat
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // ContextBlock describes one top-level <persona-context> or legacy context block in text.
@@ -34,13 +35,144 @@ type contextTagToken struct {
 	end     int
 	isClose bool
 	attrs   string
+	rawName string
 }
-
-var contextTokenRe = lazy(`(?s)<` + ContextPattern() + `(?:\s+[^<>]*)?>|</` + ContextPattern() + `\s*>`)
 
 // HasContextTag reports whether s could contain a context block tag.
 func HasContextTag(s string) bool {
 	return strings.Contains(s, "-context")
+}
+
+// scanContextTags scans <persona-context ...> / legacy context opening and closing tags in a
+// single linear O(len(s)) pass with quote-aware attribute scanning so ">" and "/>" inside quoted
+// attribute values never terminate or misclassify a tag, and unclosed quotes never backtrack.
+func scanContextTags(s string, fold, unicodeSpace bool) []contextTagToken {
+	if fold {
+		if !strings.ContainsRune(s, '<') {
+			return nil
+		}
+	} else if !HasContextTag(s) {
+		return nil
+	}
+	n := len(s)
+	lastSq := strings.LastIndexByte(s, '\'')
+	lastDq := strings.LastIndexByte(s, '"')
+	names := ContextNames()
+	isSpace := func(r rune) bool {
+		if unicodeSpace {
+			return isJSSpace(r)
+		}
+		return r < 128 && isASCIISpace(byte(r))
+	}
+	var tokens []contextTagToken
+	for i := 0; i < n; {
+		rel := strings.IndexByte(s[i:], '<')
+		if rel < 0 {
+			break
+		}
+		p := i + rel
+		if p+1 < n && s[p+1] == '/' {
+			matched := ""
+			for _, name := range names {
+				if agyHasPrefix(s[p+2:], name, fold) {
+					matched = name
+					break
+				}
+			}
+			if matched != "" {
+				after := p + 2 + len(matched)
+				q := after
+				for q < n {
+					r, size := utf8.DecodeRuneInString(s[q:])
+					if !isSpace(r) {
+						break
+					}
+					q += size
+				}
+				if q < n && s[q] == '>' {
+					tokens = append(tokens, contextTagToken{
+						start:   p,
+						end:     q + 1,
+						isClose: true,
+						rawName: s[p+2 : after],
+					})
+					i = q + 1
+					continue
+				}
+			}
+		} else {
+			matched := ""
+			for _, name := range names {
+				if agyHasPrefix(s[p+1:], name, fold) {
+					matched = name
+					break
+				}
+			}
+			if matched != "" {
+				after := p + 1 + len(matched)
+				if after < n {
+					r, size := utf8.DecodeRuneInString(s[after:])
+					if s[after] == '>' || isSpace(r) {
+						q := after
+						if s[q] != '>' {
+							q += size
+							var quote byte
+							afterEq := false
+							for q < n {
+								ch := s[q]
+								if quote != 0 {
+									if ch == quote {
+										quote = 0
+									}
+									q++
+									continue
+								}
+								if ch == '=' {
+									afterEq = true
+									q++
+									continue
+								}
+								if afterEq && (ch == '\'' && q < lastSq || ch == '"' && q < lastDq) {
+									quote = ch
+									afterEq = false
+									q++
+									continue
+								}
+								if ch == '>' || ch == '<' {
+									break
+								}
+								if afterEq {
+									r2, sz := utf8.DecodeRuneInString(s[q:])
+									if !isSpace(r2) {
+										afterEq = false
+									}
+									q += sz
+									continue
+								}
+								q++
+							}
+						}
+						if q < n && s[q] == '>' {
+							if s[q-1] != '/' {
+								tokens = append(tokens, contextTagToken{
+									start:   p,
+									end:     q + 1,
+									attrs:   s[after:q],
+									rawName: s[p+1 : after],
+								})
+							}
+							i = q + 1
+							continue
+						}
+						i = q
+						continue
+					}
+				}
+			}
+		}
+		i = p + 1
+	}
+	return tokens
 }
 
 // FindContextBlocks returns all top-level context blocks in s in linear O(len(s)) time.
@@ -51,30 +183,22 @@ func HasContextTag(s string) bool {
 // closing tag achieving the minimum positive depth so the outer block closes cleanly without swallowing subsequent
 // valid blocks or trailing user text.
 func FindContextBlocks(s string) []ContextBlock {
-	if !HasContextTag(s) {
+	return findContextBlocks(s, false)
+}
+
+func findContextBlocks(s string, unicodeSpace bool) []ContextBlock {
+	tokens := scanContextTags(s, false, unicodeSpace)
+	if len(tokens) < 2 {
 		return nil
 	}
-	raw := contextTokenRe().FindAllStringIndex(s, -1)
-	if len(raw) < 2 {
-		return nil
-	}
-	tokens := make([]contextTagToken, 0, len(raw))
 	hasClose := false
-	for _, loc := range raw {
-		tok := s[loc[0]:loc[1]]
-		if strings.HasPrefix(tok, "</") {
-			tokens = append(tokens, contextTagToken{start: loc[0], end: loc[1], isClose: true})
+	for _, tok := range tokens {
+		if tok.isClose {
 			hasClose = true
-			continue
+			break
 		}
-		if strings.HasSuffix(tok, "/>") {
-			continue
-		}
-		nameEnd := strings.IndexAny(tok[1:], " \t\r\n>") + 1
-		attrs := tok[nameEnd : len(tok)-1]
-		tokens = append(tokens, contextTagToken{start: loc[0], end: loc[1], attrs: attrs})
 	}
-	if !hasClose || len(tokens) < 2 {
+	if !hasClose {
 		return nil
 	}
 	m := len(tokens)
@@ -175,4 +299,20 @@ func StripContextBlocks(s, replacement string, trimTrailingSpace bool) string {
 
 func isASCIISpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+}
+
+// isJSSpace matches exact ECMAScript \s / String.prototype.trim whitespace (excluding U+0085 NEL, including U+FEFF BOM).
+func isJSSpace(r rune) bool {
+	switch {
+	case r == ' ' || (r >= '\t' && r <= '\r'):
+		return true
+	case r < 0x00A0:
+		return false
+	case r == 0x00A0 || r == 0x1680 || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF:
+		return true
+	case r >= 0x2000 && r <= 0x200A:
+		return true
+	default:
+		return false
+	}
 }

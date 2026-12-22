@@ -242,10 +242,10 @@ test('formatXiaoYiError maps known and fallback codes cleanly', () => {
   assert.equal(formatXiaoYiError('something_unexpected').key, 'xiaoyi_failed');
 });
 
-test('isRecordingModuleAllowed follows upstream HubModules (#15978 / #15985) across live, stored, and legacy hubs', () => {
-  // Older hub without `modules` marker => allowed
+test('isRecordingModuleAllowed follows strict opt-in (modules + module.recording) across live, offline, and older hubs', () => {
+  // Older hub without `modules` marker => off (cannot opt in)
   assert.equal(extractPublishedModules(['file_upload', 'recording_day']), null);
-  assert.equal(isRecordingModuleAllowed(['file_upload', 'recording_day']), true);
+  assert.equal(isRecordingModuleAllowed(['file_upload', 'recording_day']), false);
 
   // Publishing hub with `module.recording` => allowed
   assert.deepEqual(extractPublishedModules(['modules', 'module.voice', 'module.recording']), ['module.recording', 'module.voice']);
@@ -256,19 +256,19 @@ test('isRecordingModuleAllowed follows upstream HubModules (#15978 / #15985) acr
   assert.equal(isRecordingModuleAllowed(['modules', 'module.voice']), false);
   assert.equal(isRecordingModuleAllowed(['modules']), false);
 
-  // Stored persistence round-trip preserves offline off-state (including empty module list)
+  // Disconnected / unshaken / stored-only => refused (fail closed)
   const storedOff = serializeStoredHubModules(extractPublishedModules(['modules']));
   assert.deepEqual(parseStoredHubModules(storedOff), []);
   assert.equal(isRecordingModuleAllowed([], parseStoredHubModules(storedOff)), false);
 
   const storedOn = serializeStoredHubModules(extractPublishedModules(['modules', 'module.recording']));
-  assert.equal(isRecordingModuleAllowed([], parseStoredHubModules(storedOn)), true);
+  assert.equal(isRecordingModuleAllowed([], parseStoredHubModules(storedOn)), false);
 
   const storedLegacy = serializeStoredHubModules(null);
   assert.equal(parseStoredHubModules(storedLegacy), null);
-  assert.equal(isRecordingModuleAllowed([], parseStoredHubModules(storedLegacy)), true);
+  assert.equal(isRecordingModuleAllowed([], parseStoredHubModules(storedLegacy)), false);
 
-  // Live features override stale remembered off-state when hub re-enables recording
+  // Live features with `modules` + `module.recording` enable recording
   assert.equal(isRecordingModuleAllowed(['modules', 'module.recording'], []), true);
 
   // Localized plain-language refusal copy matches iOS #15985

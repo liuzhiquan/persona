@@ -176,6 +176,9 @@ type UpgradeSpec struct {
 	// Once the new version is up the hub calls its upgrade.health; an error rolls the upgrade back and restores the
 	// snapshot.
 	HealthCheck bool `json:"health_check,omitempty"`
+	// Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running instance
+	// and manifest revision. Storage, connector, channel and node declarations imply the same requirement.
+	WriterDrain bool `json:"writer_drain,omitempty"`
 }
 
 type Dependency struct {

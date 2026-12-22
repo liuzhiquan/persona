@@ -85,6 +85,10 @@ export class ShellWorkstation {
   @Trace private foldInspectorCollapsedRail: boolean = false;
   @Trace private committedFoldLayout: FoldAdaptiveLayout | null = null;
   @Trace private committedBpWide: boolean = false;
+  private readonly pendingWindows: Record<string, number> = {};
+  private windowEpoch: number = 0;
+  @Trace private previewWidth: number = 0;
+  private previewPosture: FoldPostureKind | '' = '';
   private pendingDropTargetKey: string = '';
   private pendingDropSnippet: string = '';
   private pendingDropNotice: string = '';
@@ -115,10 +119,27 @@ export class ShellWorkstation {
 
   dispose(): void {
     this.postureStabilizer.dispose();
+    this.resetWindowFocus();
   }
 
   clearContinuity(): void {
     this.coverContinuity.clear();
+    this.resetWindowFocus();
+    this.floatWindow.reconcilePrimaryOwner(this.model.scope(), this.model.profile.id || (this.model.demo ? 'demo' : ''));
+  }
+
+  private resetWindowFocus(): void {
+    this.windowEpoch++;
+    this.clearResizePreview();
+    this.focusedPane = 'chat';
+    this.paneFocusRingVisible = false;
+  }
+
+  private reconcilePaneFocus(): void {
+    if (!this.wide() || (this.focusedPane === 'workbench' && !this.showFoldInspector())) {
+      this.focusedPane = 'chat';
+      this.paneFocusRingVisible = false;
+    }
   }
 
   collapseRail(): void {
@@ -153,6 +174,9 @@ export class ShellWorkstation {
   }
 
   wide(): boolean {
+    // Width can change before the debounced hinge posture commits.
+    const width = this.effectiveWindowWidthVp();
+    if (this.environment.isFoldable && (!Number.isFinite(width) || width < 560 || this.activeFoldLayout.navigationMode === 'stack')) return false;
     const bpWide = this.committedFoldLayout !== null ? this.committedBpWide : (this.breakpoint === WidthBreakpoint.WIDTH_LG || this.breakpoint === WidthBreakpoint.WIDTH_XL);
     return isWideShell(bpWide, this.activeFoldLayout.navigationMode);
   }
@@ -162,16 +186,29 @@ export class ShellWorkstation {
   }
 
   @Computed get cockpitBudget(): ThreePaneBudget {
-    const l = this.activeFoldLayout; const p = l.posture;
-    const prefInsp = resolvePreferredInspectorWidth(this.workstationLayout, p, l.inspectorWidth);
-    const prefMaster = resolvePreferredMasterWidth(this.workstationLayout, p, l.masterWidth);
-    return solveThreePaneBudget({ windowWidthVp: this.effectiveWindowWidthVp(), railWidthVp: Tokens.collapsed, preferredMasterWidthVp: prefMaster, masterMinVp: l.masterMin, masterMaxVp: l.masterMax, detailMinVp: l.detailMin, preferredInspectorWidthVp: prefInsp, wantsInspector: this.wantsFoldInspector(), supportsInspector: l.supportsInspector, userCollapsed: this.collapsed && !this.foldInspectorCollapsedRail });
+    return this.solveBudget(this.wantsFoldInspector(), this.collapsed && !this.foldInspectorCollapsedRail);
+  }
+
+  private solveBudget(wantsInspector: boolean, userCollapsed: boolean): ThreePaneBudget {
+    const layout = this.activeFoldLayout;
+    const width = this.effectiveWindowWidthVp();
+    return solveThreePaneBudget({
+      windowWidthVp: width, railWidthVp: Tokens.collapsed, fontScale: this.environment.fontScale,
+      posture: this.environment.isFoldable ? layout.posture : undefined,
+      preferredMasterWidthVp: resolvePreferredMasterWidth(this.workstationLayout, layout.posture, layout.masterWidth, width),
+      masterMinVp: layout.masterMin, masterMaxVp: layout.masterMax, detailMinVp: layout.detailMin,
+      preferredInspectorWidthVp: this.previewWidth > 0 && this.previewPosture === layout.posture ? this.previewWidth :
+        resolvePreferredInspectorWidth(this.workstationLayout, layout.posture, layout.inspectorWidth, width),
+      wantsInspector: wantsInspector, supportsInspector: layout.supportsInspector, userCollapsed: userCollapsed
+    });
   }
 
   showFoldInspector(): boolean { return this.cockpitBudget.showInspector; }
   private applyPostureTransitionPlan(plan: PostureTransitionPlan): void {
+    if (plan.nextPosture !== this.lastFoldPosture) this.clearResizePreview();
     this.lastFoldPosture = plan.nextPosture; this.foldInspectorOpen = plan.inspectorOpen; this.model.continuationInspectorOpen = plan.inspectorOpen; this.foldInspectorUserToggled = plan.inspectorUserToggled; this.collapsed = plan.collapsed; this.foldInspectorCollapsedRail = plan.inspectorCollapsedRail;
     if (plan.inspectorTabChanged) { this.foldWorkbenchTab = plan.inspectorTab; this.model.continuationWorkbenchTab = plan.inspectorTab; this.foldWorkbenchTabSignal++; }
+    this.reconcilePaneFocus();
     if (plan.clearPhoneHeaderHeight) this.host.clearPhoneHeaderHeight();
     if (plan.clearNarrowFullscreen) this.host.clearNarrowFullscreen();
   }
@@ -181,6 +218,7 @@ export class ShellWorkstation {
   }
 
   setFoldInspectorOpen(next: boolean): void {
+    this.clearResizePreview();
     const l = this.activeFoldLayout;
     Motion.run(this.host.ui(), Motion.layout(this.environment.reduceMotion), (): void => {
       this.foldInspectorUserToggled = true; this.foldInspectorOpen = next; this.model.continuationInspectorOpen = next;
@@ -188,6 +226,7 @@ export class ShellWorkstation {
       if (next && l.collapseRailForInspector && !this.collapsed) { this.foldInspectorCollapsedRail = true; this.collapsed = true; }
       else if (!next && this.foldInspectorCollapsedRail) { this.foldInspectorCollapsedRail = false; this.collapsed = false; }
     });
+    this.reconcilePaneFocus();
     // Persist user intent after the animated state mutation (deferred until hydration completes).
     if (l.supportsInspector) this.persistWorkstationLayout();
   }
@@ -236,11 +275,8 @@ export class ShellWorkstation {
 
   expandRail(): void {
     Haptics.tap(); const l = this.activeFoldLayout; const p = l.posture;
-    const winW = this.effectiveWindowWidthVp();
-    const prefM = resolvePreferredMasterWidth(this.workstationLayout, p, l.masterWidth);
-    const prefI = resolvePreferredInspectorWidth(this.workstationLayout, p, l.inspectorWidth);
-    const withInsp = solveThreePaneBudget({ windowWidthVp: winW, railWidthVp: Tokens.collapsed, preferredMasterWidthVp: prefM, masterMinVp: l.masterMin, masterMaxVp: l.masterMax, detailMinVp: l.detailMin, preferredInspectorWidthVp: prefI, wantsInspector: this.wantsFoldInspector(), supportsInspector: l.supportsInspector, userCollapsed: false });
-    const withoutInsp = solveThreePaneBudget({ windowWidthVp: winW, railWidthVp: Tokens.collapsed, preferredMasterWidthVp: prefM, masterMinVp: l.masterMin, masterMaxVp: l.masterMax, detailMinVp: l.detailMin, preferredInspectorWidthVp: prefI, wantsInspector: false, supportsInspector: l.supportsInspector, userCollapsed: false });
+    const withInsp = this.solveBudget(this.wantsFoldInspector(), false);
+    const withoutInsp = this.solveBudget(false, false);
     const blockedByInspector = withInsp.collapsedRail && !withoutInsp.collapsedRail;
     let closedInspector = false;
     Motion.run(this.host.ui(), Motion.layout(this.environment.reduceMotion), (): void => {
@@ -253,7 +289,11 @@ export class ShellWorkstation {
         closedInspector = true;
       }
     });
-    if (closedInspector) this.persistWorkstationLayout();
+    if (closedInspector) {
+      this.model.continuationInspectorOpen = false;
+      this.reconcilePaneFocus();
+      this.persistWorkstationLayout();
+    }
   }
 
   effectiveWindowWidthVp(): number {
@@ -289,19 +329,45 @@ export class ShellWorkstation {
     this.model.saveView(WORKSTATION_LAYOUT_STORAGE_KEY, serializeWorkstationLayout(this.workstationLayout)).catch((): void => {});
   }
 
+  private clearResizePreview(): void {
+    this.previewPosture = '';
+    this.previewWidth = 0;
+  }
+
   handleInspectorResize(width: number, commit: boolean): void {
     const l = this.activeFoldLayout;
-    this.workstationLayout = applyInspectorDragWidth(this.workstationLayout, l.posture, width, this.effectiveWindowWidthVp(), this.effectiveMasterWidthVp(), l.detailMin);
+    if (!Number.isFinite(width) || !this.showFoldInspector() || this.foldLayout.posture !== l.posture) {
+      this.clearResizePreview();
+      return;
+    }
+    // Do not let a transient drag enter a concurrent save or hydration merge.
+    this.previewPosture = l.posture;
+    this.previewWidth = Math.max(1, width);
+    if (!commit) return;
+    const budget = this.cockpitBudget;
+    const windowWidth = this.effectiveWindowWidthVp();
+    const preferred = resolvePreferredMasterWidth(this.workstationLayout, l.posture, l.masterWidth, windowWidth);
+    const rememberMaster = this.workstationHydrated && this.isTriFoldPosture() && !budget.collapsedRail && budget.masterWidth === preferred;
+    const resized = applyInspectorDragWidth(this.workstationLayout, l.posture, budget.inspectorWidth,
+      windowWidth, budget.masterWidth, l.detailMin, rememberMaster);
+    this.clearResizePreview();
+    if (resized === this.workstationLayout) return;
+    this.workstationLayout = resized;
     if (!this.workstationHydrated) { this.workstationDirty.widths[l.posture] = true; this.workstationDirty.maximized[l.posture] = true; }
-    if (commit) this.persistWorkstationLayout();
+    this.persistWorkstationLayout();
   }
 
   handleInspectorMaximizeToggle(): void {
     const l = this.activeFoldLayout;
+    if (!this.showFoldInspector() || this.foldLayout.posture !== l.posture) return;
+    this.clearResizePreview();
     const result = toggleInspectorMaximize(this.workstationLayout, l.posture, this.effectiveInspectorWidth(), this.effectiveWindowWidthVp(), this.effectiveMasterWidthVp(), l.detailMin);
     Motion.run(this.host.ui(), Motion.layout(this.environment.reduceMotion), (): void => {
       this.workstationLayout = result.state;
-      if (!this.workstationHydrated) { this.workstationDirty.widths[l.posture] = true; this.workstationDirty.maximized[l.posture] = true; this.workstationDirty.restores[l.posture] = true; }
+      if (!this.workstationHydrated) {
+        this.workstationDirty.maximized[l.posture] = true;
+        this.workstationDirty.restores[l.posture] = true;
+      }
     });
     this.persistWorkstationLayout();
   }
@@ -328,28 +394,74 @@ export class ShellWorkstation {
   }
 
   async togglePopOutWindow(kind: 'code' | 'terminal' | 'screen', explicitRow?: ResourceRow): Promise<void> {
-    const row = kind === 'screen'
-      ? (explicitRow || this.host.screenRow())
-      : (explicitRow || (this.detailModel.selected?.kind === 'session' && this.detailModel.selected?.machine ? this.detailModel.selected : undefined));
-    if (!row) return;
-    const owner = this.model.directoryOwnerFor(row) || this.detailModel;
-    await this.floatWindow.toggleSubWindow({
-      kind: kind,
-      owner: owner,
-      row: row,
-      primaryScope: this.model.scope(),
-      primaryHubId: this.model.profile?.id || '',
-      windowWidthVp: this.effectiveWindowWidthVp()
-    });
-    if (kind === 'code') {
-      this.desktopStatusBar.setCodeDetached(this.floatWindow.codeSubWindowOpen || this.workstationLayout.codeDetached);
+    const primaryScope = this.model.scope();
+    const primaryHubId = this.model.profile.id || (this.model.demo ? 'demo' : '');
+    const epoch = this.windowEpoch;
+    if (this.pendingWindows[kind] === epoch) return;
+    const existing = this.floatWindow.currentSnapshot().activeSubwindows[kind];
+    if (existing && ((existing.primaryScope || existing.scope) !== primaryScope ||
+      (existing.primaryHubId && existing.primaryHubId !== primaryHubId) ||
+      (existing.scope === primaryScope && existing.hubId !== primaryHubId))) return;
+    const row = kind === 'screen' ? (explicitRow || this.host.screenRow()) :
+      (explicitRow || (this.detailModel.selected?.kind === 'session' && this.detailModel.selected?.machine ? this.detailModel.selected : undefined));
+    this.pendingWindows[kind] = epoch;
+    try {
+      // Redocking must still work after narrowing the window or losing the selection.
+      if (existing && (!explicitRow || !this.canPopOutWindowNow())) {
+        await this.floatWindow.closeSubWindowIfIdentityMatches(kind, existing);
+      } else if (row && (this.model.connected || this.model.demo) && this.canPopOutWindowNow()) {
+        const owner = this.model.directoryOwnerFor(row) || this.detailModel;
+        const scope = owner.scope();
+        const hub = owner.profile.id || (owner.demo ? 'demo' : '');
+        const machine = kind === 'screen' ? row.id : row.machine;
+        const session = kind === 'screen' ? '' : (row.session || row.id);
+        const opened = await this.floatWindow.toggleSubWindow({
+          kind: kind, owner: owner, row: row, primaryScope: primaryScope, primaryHubId: primaryHubId,
+          windowWidthVp: this.effectiveWindowWidthVp()
+        });
+        // A boolean open result does not carry the generation. A stale completion
+        // must never close a replacement by looking up its newer live identity.
+        if (epoch !== this.windowEpoch || primaryScope !== this.model.scope() ||
+          primaryHubId !== (this.model.profile.id || (this.model.demo ? 'demo' : '')) || (!this.model.connected && !this.model.demo)) return;
+        if (opened) {
+          const live = this.floatWindow.currentSnapshot().activeSubwindows[kind];
+          if (!live || live.scope !== scope || live.hubId !== hub || live.machineId !== machine || live.sessionId !== session ||
+            (live.primaryScope || live.scope) !== primaryScope) return;
+          if (scope !== owner.scope() || hub !== (owner.profile.id || (owner.demo ? 'demo' : '')) ||
+            (!owner.connected && !owner.demo)) return;
+          this.paneFocusRingVisible = false;
+        }
+      }
+      if (epoch !== this.windowEpoch) return;
+      this.reconcilePaneFocus();
+      if (kind === 'code') {
+        this.desktopStatusBar.setCodeDetached(this.floatWindow.codeSubWindowOpen || this.workstationLayout.codeDetached);
+      }
+    } finally {
+      if (this.pendingWindows[kind] === epoch) this.pendingWindows[kind] = -1;
     }
   }
 
   async toggleFloatPulseWindow(): Promise<void> {
+    const epoch = this.windowEpoch;
+    if (this.pendingWindows['pulse'] === epoch) return;
+    const scope = this.model.scope();
+    const hubId = this.model.profile.id || (this.model.demo ? 'demo' : '');
+    const snapshot = this.floatWindow.currentSnapshot();
+    if (!this.floatWindow.floatPulseActive && (!this.model.connected && !this.model.demo)) return;
+    if (this.floatWindow.floatPulseActive && (snapshot.floatViewScope !== scope || snapshot.floatViewHubId !== hubId)) return;
+    this.pendingWindows['pulse'] = epoch;
+    try {
+      await this.toggleOwnedPulse(scope, hubId, epoch);
+    } finally {
+      if (this.pendingWindows['pulse'] === epoch) this.pendingWindows['pulse'] = -1;
+    }
+  }
+
+  private async toggleOwnedPulse(scope: string, hubId: string, epoch: number): Promise<void> {
     const opened = await this.floatWindow.toggleFloatPulse({
-      hubId: this.model.profile?.id || (this.model.demo ? 'demo' : ''),
-      scope: this.model.scope(),
+      hubId: hubId,
+      scope: scope,
       connected: this.model.connected || this.model.demo,
       needsYou: this.floatWindow.pulseNeedsYou,
       working: this.floatWindow.pulseWorking,
@@ -359,6 +471,14 @@ export class ShellWorkstation {
       topPendingMachine: this.floatWindow.pulseTopMachine,
       topPendingSession: this.floatWindow.pulseTopSession
     });
+    if (epoch !== this.windowEpoch || scope !== this.model.scope() || (!this.model.connected && !this.model.demo) ||
+      hubId !== (this.model.profile.id || (this.model.demo ? 'demo' : ''))) return;
+    if (opened) {
+      const live = this.floatWindow.currentSnapshot();
+      if (live.floatViewScope === scope && live.floatViewHubId === hubId && live.floatViewState === 'running') {
+        this.paneFocusRingVisible = false;
+      }
+    }
     if (!opened && this.floatWindow.lastErrorCode) {
       if (this.floatWindow.lastErrorCode === 'float_unsupported') {
         toastCenter.info(tr('workstation_float_unsupported'));
@@ -378,6 +498,8 @@ export class ShellWorkstation {
     if (this.environment.windowHeightPx > 0) this.foldWindowHeightVp = ui.px2vp(this.environment.windowHeightPx);
     this.environment.syncPosture(this.foldWindowWidthVp || this.host.phoneWidth(), this.foldWindowHeightVp || this.host.phoneHeight(), Number(this.breakpoint));
     const candidate = this.foldLayout;
+    if (this.previewPosture && this.previewPosture !== candidate.posture) this.clearResizePreview();
+    this.reconcilePaneFocus();
     hilog.info(0x0000, 'PersonaLayout', 'widthBreakpoint=%{public}s posture=%{public}s wide=%{public}s',
       String(this.breakpoint), candidate.posture, String(isWideShell(candidateBpWide, candidate.navigationMode)));
     this.postureStabilizer.submit(candidate, this.effectiveWindowWidthVp(), (nextLayout: FoldAdaptiveLayout): void => {
@@ -439,6 +561,7 @@ export class ShellWorkstation {
   }
   handleBatchHandoffPrompt(snippet: string, count: number): void {
     if (!snippet.trim()) return;
+    // Resolve 'batch_toast_handoff_ready' (or its singular form) before changing panes.
     const notice = toastCenter.batchHandoffNotice(tr, count);
     const viewingChatNow = this.detailModel.isChat() && !this.detailModel.draftLoading && this.detailModel.canCompose() &&
       this.wide() && this.host.shownName() !== 'resources';
@@ -482,9 +605,11 @@ export class ShellWorkstation {
     if (next === 'chat') {
       try { this.host.ui().getFocusController().requestFocus('chat.input'); } catch (_) {}
     } else if (next === 'workbench') {
-      try { this.host.ui().getFocusController().requestFocus('fold.workbench.tab.pulse'); } catch (_) {}
+      const tab = this.foldWorkbenchTab === 1 ? 'code' : this.foldWorkbenchTab === 2 ? 'machines' : 'pulse';
+      try { this.host.ui().getFocusController().requestFocus('fold.workbench.tab.' + tab); } catch (_) {}
     } else if (next === 'master') {
-      try { this.host.ui().getFocusController().requestFocus('shell.peer'); } catch (_) {}
+      const peer = this.cockpitBudget.collapsedRail ? 'shell.rail.peer' : 'shell.peer';
+      try { this.host.ui().getFocusController().requestFocus(peer); } catch (_) {}
     }
   }
 
@@ -532,21 +657,35 @@ export class ShellWorkstation {
     const shift = this.isShiftPressed(event);
     const alt = this.isAltPressed(event);
     const supportsInspector = this.wide() && this.activeFoldLayout.supportsInspector;
-    const legacyAction = resolveFoldShortcut(keyName, ctrlOrMeta, supportsInspector);
-    const foldAction = resolveFoldKeyboardShortcut(keyName, ctrlOrMeta, supportsInspector);
     const textInputFocused = this.host.textInputFocused();
-    const globalAction = resolveGlobalShortcut({
+    const action = resolveGlobalShortcut({
       key: keyName,
       ctrlOrMeta: ctrlOrMeta,
       shift: shift,
       alt: alt,
       supportsInspector: supportsInspector,
+      codeWindowOpen: this.floatWindow.codeSubWindowOpen,
+      screenWindowOpen: this.floatWindow.screenSubWindowOpen,
+      pulseWindowOpen: this.floatWindow.floatPulseActive,
       textInputFocused: textInputFocused,
       paletteOpen: this.host.paletteOpen(),
       listActive: this.host.listActive()
     });
-    const action = globalAction !== 'none' ? globalAction : foldAction;
-    if (action === 'none' && legacyAction === 'none') return;
+    // The legacy resolver predates text/AltGr guards. Never use it as a
+    // fallback for a chord the global registry deliberately declined.
+    if (action === 'none') return;
+    if (action === 'toggle_code_window' || action === 'toggle_screen_window' || action === 'toggle_pulse_window') {
+      if (action === 'toggle_pulse_window') {
+        if (!this.floatWindow.floatPulseActive && !this.canFloatPulseNow()) return;
+        void this.toggleFloatPulseWindow();
+      } else {
+        const kind = action === 'toggle_code_window' ? 'code' : 'screen';
+        if (!this.canPopOutWindowNow() && !this.floatWindow.currentSnapshot().activeSubwindows[kind]) return;
+        void this.togglePopOutWindow(kind);
+      }
+      event.stopPropagation();
+      return;
+    }
     if (action === 'toggle_shortcut_hud') {
       this.host.toggleShortcutHud();
       event.stopPropagation();
@@ -573,10 +712,10 @@ export class ShellWorkstation {
     } else if (action === 'local_search') {
       this.dispatchActiveListShortcut('search');
       event.stopPropagation();
-    } else if (action === 'open_palette') {
+    } else if (action === 'open_palette' && resolveFoldKeyboardShortcut(keyName, ctrlOrMeta, supportsInspector) === 'open_palette') {
       this.host.openQuickPalette();
       event.stopPropagation();
-    } else if (action === 'search') {
+    } else if (action === 'search' && resolveFoldShortcut(keyName, ctrlOrMeta, supportsInspector) === 'search') {
       Haptics.selection();
       this.host.search();
       event.stopPropagation();
@@ -609,7 +748,7 @@ export class ShellWorkstation {
     } else if (action === 'dismiss') {
       if (this.host.dismissTopOverlay()) {
         event.stopPropagation();
-      } else if (this.host.listActive()) {
+      } else if (!textInputFocused && this.host.listActive()) {
         this.dispatchActiveListShortcut('escape');
       }
     }

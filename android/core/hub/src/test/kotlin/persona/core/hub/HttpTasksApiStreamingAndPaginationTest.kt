@@ -26,6 +26,16 @@ import persona.core.contracts.api.TodoHistoryCursor
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
 class HttpTasksApiStreamingAndPaginationTest {
+    /** A marker-less /tasks 200 makes the client use the legacy /todos ledger on an N-1 hub. */
+    private fun coreListProbe() = MockResponse().setBody("""{"tasks":[]}""")
+
+    private fun assertCoreListProbe(request: okhttp3.mockwebserver.RecordedRequest) {
+        assertEquals("/api/v1/tasks", request.path?.substringBefore('?'))
+        assertEquals("owner_rows", request.requestUrl?.queryParameter("include"))
+        assertEquals("100", request.requestUrl?.queryParameter("limit"))
+        assertNull(request.getHeader("If-None-Match"))
+    }
+
     private data class RecordedCall(
         val path: String,
         val method: String,
@@ -55,6 +65,7 @@ class HttpTasksApiStreamingAndPaginationTest {
             val (api, calls) = trackedApi(server)
             val open = (1..73).map { """{"id":"open-$it"}""" }
             val closed = (1..50).map { """{"id":"closed-$it","done_at":"2026-12-01T00:00:00Z"}""" }
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setBody(
                 """{"todos":[${(open + closed).joinToString()}],
                     "counts":{"open":73,"sections":{"done":132}},
@@ -69,9 +80,10 @@ class HttpTasksApiStreamingAndPaginationTest {
             assertEquals(132, snapshot.counts?.sections?.done)
             assertEquals(listOf("open-1", "open-2"), snapshot.sharedBlockers.single().todoIds.map { it.raw })
             assertEquals(listOf(TodoHistoryCursor(null, "older")), snapshot.closedCursors)
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
-            assertEquals(1, server.requestCount)
-            assertFalse(calls.single().options.buffered)
+            assertEquals(2, server.requestCount)
+            assertTrue(calls.all { !it.options.buffered })
         }
     }
 
@@ -80,6 +92,7 @@ class HttpTasksApiStreamingAndPaginationTest {
         MockWebServer().use { server ->
             val (api, calls) = trackedApi(server)
             val opaque = "older /+?&="
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setBody(
                 """{"todos":[{"id":"base","manager":"assistant"}],
                     "closed_next_cursor":"ignored-default","closed_has_more":true,
@@ -92,8 +105,9 @@ class HttpTasksApiStreamingAndPaginationTest {
                 listOf(TodoHistoryCursor("assistant", "assistant-older"), TodoHistoryCursor("m-work", opaque)),
                 snapshot.closedCursors,
             )
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
-            assertEquals(1, server.requestCount)
+            assertEquals(2, server.requestCount)
 
             server.enqueue(MockResponse().setBody(
                 """{"todos":[{"id":"old-open"},{"id":"history","done_at":"2026-11-01T00:00:00Z"}],
@@ -129,6 +143,7 @@ class HttpTasksApiStreamingAndPaginationTest {
             val rev2 = """W/"tr1-hub-2""""
             val rev3 = """W/"tr1-hub-3""""
             val etag = """W/"t1-same""""
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse()
                 .addHeader("X-Persona-Todos-Revision", rev1)
                 .addHeader("ETag", etag)
@@ -141,6 +156,7 @@ class HttpTasksApiStreamingAndPaginationTest {
             assertEquals(70, snapshot.counts?.sections?.done)
             assertEquals("wait", snapshot.sharedBlockers.single().key)
             assertEquals("history-1", snapshot.closedCursors.single().cursor)
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
 
             server.enqueue(MockResponse().setResponseCode(304).addHeader("X-Persona-Todos-Revision", rev1))
@@ -148,12 +164,14 @@ class HttpTasksApiStreamingAndPaginationTest {
             val unchanged = server.takeRequest()
             assertEquals("/api/v1/todos/revision", unchanged.path)
             assertEquals(rev1, unchanged.getHeader("If-None-Match"))
-            assertEquals(2, server.requestCount)
+            assertEquals(3, server.requestCount)
 
             server.enqueue(MockResponse().addHeader("X-Persona-Todos-Revision", rev2))
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setResponseCode(304).addHeader("X-Persona-Todos-Revision", rev2))
             assertSame(snapshot, api.todoList())
             assertEquals(rev1, server.takeRequest().getHeader("If-None-Match"))
+            assertCoreListProbe(server.takeRequest())
             val conditional = server.takeRequest()
             assertEquals("/api/v1/todos?closed_limit=50", conditional.path)
             assertEquals(etag, conditional.getHeader("If-None-Match"))
@@ -165,13 +183,14 @@ class HttpTasksApiStreamingAndPaginationTest {
             assertEquals(rev2, recheck.getHeader("If-None-Match"))
 
             server.enqueue(MockResponse().addHeader("X-Persona-Todos-Revision", rev3))
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse()
                 .addHeader("X-Persona-Todos-Revision", rev3)
                 .setBody("""{"todos":[{"id":"new"}],"closed_next_cursor":"history-2","closed_has_more":true}"""))
             val updated = api.todoList()
             assertEquals(listOf("new"), updated.todos.map { it.id })
             assertEquals("history-2", updated.closedCursors.single().cursor)
-            assertEquals(7, server.requestCount)
+            assertEquals(10, server.requestCount)
             assertTrue(calls.all { !it.options.buffered })
         }
     }
@@ -181,26 +200,32 @@ class HttpTasksApiStreamingAndPaginationTest {
         MockWebServer().use { server ->
             val (api, _) = trackedApi(server, features = setOf("todo_revision"))
             val etag = """W/"t1-partial""""
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse()
                 .addHeader("X-Persona-Todos-Revision", """W/"tr1-complete"""")
                 .addHeader("ETag", etag)
                 .setBody("""{"todos":[{"id":"kept"}]}"""))
             val snapshot = api.todoList()
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
 
             server.enqueue(MockResponse().setResponseCode(409)
                 .setBody("""{"error":"Revision unavailable","code":"todo_revision_unavailable"}"""))
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setResponseCode(304))
             assertSame(snapshot, api.todoList())
             assertEquals("/api/v1/todos/revision", server.takeRequest().path)
+            assertCoreListProbe(server.takeRequest())
             assertEquals(etag, server.takeRequest().getHeader("If-None-Match"))
 
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setResponseCode(304))
             assertSame(snapshot, api.todoList())
+            assertCoreListProbe(server.takeRequest())
             val conditional = server.takeRequest()
             assertEquals("/api/v1/todos?closed_limit=50", conditional.path)
             assertEquals(etag, conditional.getHeader("If-None-Match"))
-            assertEquals(4, server.requestCount)
+            assertEquals(7, server.requestCount)
         }
     }
 
@@ -210,14 +235,18 @@ class HttpTasksApiStreamingAndPaginationTest {
             val (api, calls) = trackedApi(server)
             val etag = """W/"t1-legacy""""
             val closed = (1..70).joinToString { """{"id":"old-$it","done_at":"2026-12-01T00:00:00Z"}""" }
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().addHeader("ETag", etag).setBody("""{"todos":[$closed]}"""))
             val snapshot = api.todoList()
             assertEquals(70, snapshot.todos.size)
             assertTrue(snapshot.closedCursors.isEmpty())
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
 
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setResponseCode(304))
             assertSame(snapshot, api.todoList())
+            assertCoreListProbe(server.takeRequest())
             val conditional = server.takeRequest()
             assertEquals("/api/v1/todos?closed_limit=50", conditional.path)
             assertEquals(etag, conditional.getHeader("If-None-Match"))
@@ -233,6 +262,7 @@ class HttpTasksApiStreamingAndPaginationTest {
             val etag = """W/"t1-legacy""""
             fun rejectClosedLimit() = MockResponse().setResponseCode(400)
                 .setBody("""{"error":"Closed limit unsupported","code":"invalid_todo_closed_limit"}""")
+            server.enqueue(coreListProbe())
             server.enqueue(rejectClosedLimit())
             server.enqueue(MockResponse().addHeader("ETag", etag).setBody(
                 """{"todos":[{"id":"old","done_at":"2026-12-01T00:00:00Z"}],"counts":{"sections":{"done":1}}}""",
@@ -240,12 +270,15 @@ class HttpTasksApiStreamingAndPaginationTest {
             val snapshot = api.todoList()
             assertEquals(listOf("old"), snapshot.todos.map { it.id })
             assertTrue(snapshot.closedCursors.isEmpty())
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
             assertEquals("/api/v1/todos", server.takeRequest().path)
 
+            server.enqueue(coreListProbe())
             server.enqueue(rejectClosedLimit())
             server.enqueue(MockResponse().setResponseCode(304))
             assertSame(snapshot, api.todoList())
+            assertCoreListProbe(server.takeRequest())
             val bounded = server.takeRequest()
             assertEquals("/api/v1/todos?closed_limit=50", bounded.path)
             assertNull(bounded.getHeader("If-None-Match"))
@@ -253,8 +286,10 @@ class HttpTasksApiStreamingAndPaginationTest {
             assertEquals("/api/v1/todos", legacy.path)
             assertEquals(etag, legacy.getHeader("If-None-Match"))
 
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setBody("""{"todos":[],"closed_next_cursor":"now-supported"}"""))
             assertEquals("now-supported", api.todoList().closedCursors.single().cursor)
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
         }
     }
@@ -263,12 +298,17 @@ class HttpTasksApiStreamingAndPaginationTest {
     fun exactReadFindsOlderTodoOnItsManagerWithoutPaging() = runBlocking {
         MockWebServer().use { server ->
             val (api, _) = trackedApi(server)
+            server.enqueue(coreListProbe())
             server.enqueue(MockResponse().setBody(
                 """{"todos":[],"closed_cursors":{"m-history":{"next_cursor":"older","has_more":true}}}""",
             ))
             val _ = api.todoList()
+            assertCoreListProbe(server.takeRequest())
             assertEquals("/api/v1/todos?closed_limit=50", server.takeRequest().path)
 
+            // The unknown id starts with the Core detail probe; a pre-handler router miss selects the legacy ledger
+            // for this older hub, after which the usual manager scan continues.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
             server.enqueue(MockResponse().setResponseCode(404)
                 .setBody("""{"error":"To-do not found","code":"todo_not_found"}"""))
             server.enqueue(MockResponse().setBody(
@@ -278,6 +318,9 @@ class HttpTasksApiStreamingAndPaginationTest {
             assertEquals("Completed earlier", old?.title)
             assertEquals("m-history", old?.manager)
             assertTrue(old?.isDone == true)
+            val coreRead = server.takeRequest()
+            assertEquals("/api/v1/tasks/old-target", coreRead.path)
+            assertNull(coreRead.getHeader("X-Persona-Manager"))
             val defaultRead = server.takeRequest()
             assertEquals("/api/v1/todos/old-target", defaultRead.path)
             assertNull(defaultRead.getHeader("X-Persona-Manager"))

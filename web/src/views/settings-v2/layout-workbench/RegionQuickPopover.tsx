@@ -1,5 +1,5 @@
 // Inline Region Quick-Edit Popover portal anchored next to a clicked PreviewZone on the canvas.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
@@ -24,7 +24,7 @@ import {
   type DragSubject,
 } from "./useCanvasDrag";
 import type { WorkbenchController } from "./useWorkbenchController";
-import { visibilityLabelFor, visibilityModesFor } from "./workbenchFormatters";
+import { navPageDescriptionFor, visibilityLabelFor, visibilityModesFor } from "./workbenchFormatters";
 
 const PRIVATE_MODES: readonly UIPlacementVisibility[] = ["pinned", "more", "hidden"];
 
@@ -66,6 +66,10 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
 
   const [dragSubject, setDragSubject] = useState<DragSubject | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: "before" | "after" } | null>(null);
+  const [navOrderLock, setNavOrderLock] = useState<{
+    session: typeof regionPopover;
+    keys: readonly string[];
+  } | null>(null);
 
   const dismiss = useCallback(() => setRegionPopover(null), [setRegionPopover]);
   const regionPopoverCoords = useRegionPopoverPosition({
@@ -80,6 +84,53 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const popoverIsPrivate = regionPopover?.regionId === COMPOSER_SAVED_PROMPTS_REGION;
   const popoverResolved = !popoverIsPrivate && regionPopover ? regionsById.get(regionPopover.regionId) : undefined;
   const popoverCanRender = Boolean(regionPopover && (popoverIsPrivate || popoverResolved) && typeof document !== "undefined");
+  const isGroupedNavPopover = Boolean(
+    popoverCanRender && !popoverIsPrivate && popoverResolved?.region.containerKind === "grouped_nav",
+  );
+
+  const currentNavPages = useMemo(
+    () => [
+      ...navArrangement.top,
+      ...navArrangement.groups.flatMap((g) => g.pages),
+      ...navArrangement.more,
+    ],
+    [navArrangement],
+  );
+
+  // Lock sidebar page row order for the lifetime of an open quick-edit popover so changing
+  // a page's group select never causes rows to jump up or down mid-edit.
+  const navOrderedPages = useMemo(() => {
+    if (!isGroupedNavPopover) return currentNavPages;
+    const byKey = new Map(currentNavPages.map((p) => [p.k, p]));
+    const lockedKeys = navOrderLock && navOrderLock.session === regionPopover ? navOrderLock.keys : null;
+    if (!lockedKeys) return currentNavPages;
+    const kept = lockedKeys.flatMap((key) => {
+      const page = byKey.get(key);
+      return page ? [page] : [];
+    });
+    const seen = new Set(kept.map((p) => p.k));
+    const added = currentNavPages.filter((page) => !seen.has(page.k));
+    return [...kept, ...added];
+  }, [currentNavPages, isGroupedNavPopover, navOrderLock, regionPopover]);
+
+  useEffect(() => {
+    if (!isGroupedNavPopover || !regionPopover) {
+      setNavOrderLock((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const nextKeys = navOrderedPages.map((p) => p.k);
+    setNavOrderLock((prev) => {
+      if (
+        prev &&
+        prev.session === regionPopover &&
+        prev.keys.length === nextKeys.length &&
+        prev.keys.every((k, idx) => k === nextKeys[idx])
+      ) {
+        return prev;
+      }
+      return { session: regionPopover, keys: nextKeys };
+    });
+  }, [isGroupedNavPopover, navOrderedPages, regionPopover]);
 
   if (!popoverCanRender || !regionPopover) return null;
 
@@ -94,12 +145,6 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const showIndentControl = Boolean(!popoverIsPrivate && popoverResolved?.indentChoices && popoverResolved?.indent);
 
   const variants = popoverResolved ? visibleRegionVariants(popoverResolved) : [];
-
-  const navOrderedPages = [
-    ...navArrangement.top,
-    ...navArrangement.groups.flatMap((g) => g.pages),
-    ...navArrangement.more,
-  ];
 
   return createPortal(
     <div
@@ -236,9 +281,20 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                     data-rpop-row={entry.id}
                     data-entry-source={entry.source}
                   >
-                    <div className="uil-rpop-row-main" title={entry.text || displayLabel}>
-                      <Icon name="spark" size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                      <span className="uil-rpop-row-name">{displayLabel}</span>
+                    <div className="uil-rpop-row-main">
+                      <span className="uil-rpop-row-icon" aria-hidden="true">
+                        <Icon name="spark" size={13} stroke={1.85} />
+                      </span>
+                      <div className="uil-rpop-row-copy">
+                        <div className="uil-rpop-row-title-line">
+                          <span className="uil-rpop-row-name">{displayLabel}</span>
+                        </div>
+                        {entry.text && (
+                          <span className="uil-rpop-row-desc" data-rpop-desc={entry.id}>
+                            {entry.text}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div
                       className="uil-seg uil-seg-compact"
@@ -269,9 +325,18 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
           <div className="uil-rpop-rows" role="list">
             {navOrderedPages.map((page) => (
               <div key={page.k} role="listitem" className="uil-rpop-row" data-rpop-nav-row={page.k}>
-                <div className="uil-rpop-row-main" title={page.label}>
-                  <Icon name={page.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                  <span className="uil-rpop-row-name">{page.label}</span>
+                <div className="uil-rpop-row-main">
+                  <span className="uil-rpop-row-icon" aria-hidden="true">
+                    <Icon name={page.icon} size={13} stroke={1.85} />
+                  </span>
+                  <div className="uil-rpop-row-copy">
+                    <div className="uil-rpop-row-title-line">
+                      <span className="uil-rpop-row-name">{page.label}</span>
+                    </div>
+                    <span className="uil-rpop-row-desc" data-rpop-nav-desc={page.k}>
+                      {navPageDescriptionFor(page.k)}
+                    </span>
+                  </div>
                 </div>
                 <select
                   className="uil-group-select"
@@ -339,12 +404,18 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                       data-focused={isRowFocused ? "true" : undefined}
                     >
                       <div className="uil-rpop-row-head">
-                        <div className="uil-rpop-row-main" title={t(item.descKey)}>
-                          <Icon name={item.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                          <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
-                          {entry.overridden && (
-                            <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
-                          )}
+                        <div className="uil-rpop-row-main">
+                          <span className="uil-rpop-row-icon" aria-hidden="true">
+                            <Icon name={item.icon} size={13} stroke={1.85} />
+                          </span>
+                          <div className="uil-rpop-row-copy">
+                            <div className="uil-rpop-row-title-line">
+                              <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
+                              {entry.overridden && (
+                                <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
+                              )}
+                            </div>
+                          </div>
                         </div>
                         <div className="uil-rpop-row-controls">
                           {supportsWorkbenchReorder(popoverResolved!.region.id) && popoverOrder.length > 1 && orderIdx >= 0 && (
@@ -383,6 +454,9 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                           )}
                         </div>
                       </div>
+                      <p className="uil-rpop-row-desc uil-rpop-row-desc-rich" data-rpop-desc={item.id}>
+                        {t(item.descKey)}
+                      </p>
                       <div className="uil-rpop-rich-controls">
                         {hasEntrySlots ? (
                           <EntryDestinationPicker
@@ -466,19 +540,28 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                       setDropTarget(null);
                     }}
                   >
-                    <div className="uil-rpop-row-main" title={t(item.descKey)}>
+                    <div className="uil-rpop-row-main">
                       {showReorderInPopover && (
                         <span className="uil-rpop-grip" aria-hidden="true">
                           <Icon name="grip" size={11} />
                         </span>
                       )}
-                      <Icon name={item.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                      <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
-                      {source === "adoptable" && visibility === "hidden" && (
-                        <span className="uil-new-dot" title={t("settings-ui-layout.default_hidden_hint")}>
-                          {t("settings-ui-layout.new_badge")}
+                      <span className="uil-rpop-row-icon" aria-hidden="true">
+                        <Icon name={item.icon} size={13} stroke={1.85} />
+                      </span>
+                      <div className="uil-rpop-row-copy">
+                        <div className="uil-rpop-row-title-line">
+                          <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
+                          {source === "adoptable" && visibility === "hidden" && (
+                            <span className="uil-new-dot" title={t("settings-ui-layout.default_hidden_hint")}>
+                              {t("settings-ui-layout.new_badge")}
+                            </span>
+                          )}
+                        </div>
+                        <span className="uil-rpop-row-desc" data-rpop-desc={item.id}>
+                          {t(item.descKey)}
                         </span>
-                      )}
+                      </div>
                     </div>
                     <div className="uil-rpop-row-controls">
                       {showReorderInPopover && (

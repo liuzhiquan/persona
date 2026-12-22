@@ -1335,24 +1335,7 @@ func (s *Service) todoRoutes() {
 	s.taskDecisionLaterRoutes()
 	s.todoDecisionRoutes()
 	s.outsideDecisionRoutes()
-	s.handleTodoAndTask(assistantwire.RouteSourceTodo, assistantwire.RouteTaskFromSource, lifecycle.SourceTodoHandler(func() lifecycle.SettingsReader { return s.store() }, func(ctx context.Context, row db.TodoRow) error {
-		if err := s.ensureTodosLoaded(ctx); err != nil {
-			return err
-		}
-		s.todos.writing.Lock()
-		defer s.todos.writing.Unlock()
-		current, err := s.todoDB().GetTodo(ctx, row.ID)
-		if err != nil {
-			return err
-		}
-		s.todos.mu.Lock()
-		if s.todos.todos[row.ID] == nil {
-			s.addTodoRowLocked(*current)
-		}
-		s.todos.mu.Unlock()
-		s.todosChanged(ctx)
-		return nil
-	}))
+	s.handleTodoAndTask(assistantwire.RouteSourceTodo, assistantwire.RouteTaskFromSource, lifecycle.SourceTodoHandler(func() lifecycle.SettingsReader { return s.store() }, s.publishSourceTodo))
 	s.todoThreadRoutes()
 	s.todoSeenRoutes()
 	s.todoMarkRoutes()
@@ -1482,13 +1465,7 @@ func (s *Service) todoRoutes() {
 			if filtered {
 				var related map[string]bool
 				if filterRelatedConvID != "" {
-					related = todolist.RelatedConversationIDs(list, filterRelatedConvID, func(row listedTodo) (string, string, string, string, string, string) {
-						sup := ""
-						if row.Supervision != nil {
-							sup = row.Supervision.Supervisor
-						}
-						return row.ID, row.Origin, row.ConversationID, sup, row.DirectionID, row.PartOf
-					})
+					related = todolist.RelatedConversationIDs(list, filterRelatedConvID, taskConversationFields)
 				}
 				matched := make([]listedTodo, 0, len(list))
 				for _, row := range list {
@@ -1591,6 +1568,12 @@ func (s *Service) todoRoutes() {
 			writeBodyErr(w, err, err)
 			return
 		}
+		if core {
+			if err := tododir.RejectPersonalFields(in.todoPlanIn, true); err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
+		}
 		images, imageStatus, err := parseTodoImages(in.Images)
 		if err != nil {
 			apierr.Write(w, imageStatus, err)
@@ -1624,7 +1607,7 @@ func (s *Service) todoRoutes() {
 			}
 			plan.RequireAcceptedAfter = in.RequireAcceptedAfter
 		}
-		if err := in.todoPlanIn.edit(&plan); err != nil {
+		if err := tododir.EditPlanInput(in.todoPlanIn, &plan); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -1653,6 +1636,9 @@ func (s *Service) todoRoutes() {
 			if err != nil {
 				apierr.Write(w, http.StatusBadRequest, err)
 				return
+			}
+			if core && it == "" {
+				it = db.ItemTypeTask
 			}
 			plan.ItemType = &it
 		}
@@ -1731,6 +1717,12 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
+		if r.Pattern == assistantwire.RouteTaskEdit {
+			if err := tododir.RejectPersonalFields(in.todoPlanIn, false); err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
+		}
 		e := db.TodoEdit{Title: in.Title, Notes: in.Notes, Done: in.Done}
 		if in.RequireAcceptedAfter != nil && !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only the owner can change request prerequisite enforcement"))
@@ -1751,7 +1743,7 @@ func (s *Service) todoRoutes() {
 		} else if setResp {
 			e.SetResponsible, e.Responsible = true, respVal
 		}
-		if err := in.todoPlanIn.edit(&e); err != nil {
+		if err := tododir.EditPlanInput(in.todoPlanIn, &e); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -2686,6 +2678,16 @@ func (s *Service) writeTodoAgentLink(ctx context.Context, todoID, mid, sid, titl
 }
 
 func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
+	bound, isolated, err := s.taskConversationOf(ctx, mid, sid)
+	if err != nil {
+		return err
+	}
+	if isolated && bound.ID != todoID {
+		return i18n.Err("assistant-task_conversation.different_binding")
+	}
+	if isolated && bound.ID == taskapp.ConversationID(proto.Session{MachineID: mid, SessionID: sid}) {
+		via = taskapp.ConversationVia
+	}
 	now := time.Now().UTC()
 	linkedAt := managerhost.EffectiveLinkTime(ctx, now)
 	if mode.recovered != nil {

@@ -45,6 +45,7 @@ import { HealthIntakePage, isStrength, kindOf } from "./HealthIntakePage";
 import { t } from "../../i18n";
 import { writeHealthWorkspaceLab } from "../../lib/labs-health-workspace";
 import { registerModule } from "../../core/module-host";
+import { optInModules } from "../../test/opt-in-modules";
 import { health } from "./module";
 
 registerModule(health);
@@ -75,6 +76,7 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(() => {
+  optInModules("health");
   writeHealthWorkspaceLab(true);
   hub.calls.length = 0;
   hub.listeners.clear();

@@ -1,32 +1,34 @@
 package voice
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/coder/websocket"
+	"github.com/nwverse/persona/sdk/go/ext"
+
+	proto "github.com/nwverse/persona-extensions/extensions/voice/internal/hubapi"
 	"github.com/nwverse/persona-extensions/extensions/voice/internal/i18n"
 )
 
-// What the conversations hear of the hub between their 5 s looks (docs/assistant/voice.md "Extension calls to hub"):
-// the extension event agent.changed {machine_id, session_id, ended?} (contributes.events "runs", scope agents.read,
-// nwverse/persona#17894), which the hub sends when a conversation's state changes, a card of it comes or goes, or its
-// turn ends (ended). It carries no content: a run's check reads everything again through the REST routes, as on its
-// look. The built-in had the apps' socket (/api/v1/ws) for this, which no extension token opens (#17851).
+// One WebSocket from the extension to the hub (/api/v1/ws, docs/assistant/voice.md "Extension calls to hub"), shared by every conversation:
+// their runs learn at once that a turn ended, a card came or went or the conversation changed, rather than on their
+// 5 s look. Subscriptions are counted per conversation (machine, session). The read loop never waits on anyone: the
+// hub drops a client whose queue fills up (hub/http.go), so each listener gets its events on a bounded channel and one
+// that is full is marked dirty instead; a run's check reads everything again, so a lost event loses nothing.
 //
-// The link is what that socket was to the runs (listen, watch, unwatch, a listener's events and dirty), so they are the
-// built-in's as they are: each conversation is a listener of the (machine, session) pairs it watches, counted per
-// listener. Events come in whatever goroutine the SDK hands them in, and never wait on anyone: each listener gets
-// its events on a bounded channel, and one that is full is marked dirty instead; a run's check reads everything again,
-// so a lost event loses nothing. The hub sends events of its own manager's computers only, and none of a conversation
-// or card that extensions are not shown: a run on another manager's computer is followed by its 5 s look alone.
-//
-// The owner's language, which the socket's hello said, is initialize's hub.locale (setLanguage).
+// On a mesh center, the hub subscribes both its own machines and mesh members' machines via localMachine (hub/machines.go);
+// runs still keep their 5 s fallback look in case a live event is missed.
 
 type linkKey struct{ machine, session string }
 
-// linkEvent is what a listener is told: something about key changed (zero key: anything may have); ended: a turn
-// ended there.
+// linkEvent is what a listener is told: something about key changed (zero key: anything may have, an interaction
+// resolved or the machines changed); ended: a turn ended there (a turn_duration line, the headless main conversation's
+// empty delta, a Stop hook).
 type linkEvent struct {
 	key   linkKey
 	ended bool
@@ -43,43 +45,65 @@ type linkListener struct {
 
 const listenerEvents = 64
 
-// eventAgentChanged is the hub's event of a conversation's change (the manifest's contributes.events "runs").
-const eventAgentChanged = "agent.changed"
+// Reconnecting after the link drops: 1, 2, 5, then every 10 s.
+var linkBackoff = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second}
 
 type hubLink struct {
+	hub  *hubClient
 	logf func(string, ...any)
 
-	mu        sync.Mutex
-	listeners map[*linkListener]struct{}
-	subs      map[linkKey]int // listeners' watches
-	lang      i18n.Lang
-	heard     bool // an agent.changed came (logged once)
+	mu         sync.Mutex
+	listeners  map[*linkListener]struct{}
+	subs       map[linkKey]int // listeners' watches
+	since      map[linkKey]int // what a subscription catches up from (a run's base, moved on by the lines seen: saw)
+	seen       map[linkKey]string
+	conn       *websocket.Conn
+	writer     *linkWriter
+	ctx        context.Context // active run's context (nil when stopped)
+	cancel     context.CancelFunc
+	lang       i18n.Lang
+	langLocked bool // initialize gave the locale; the socket's hello keeps it
+	hubID      string
+	machineHub map[string]string
+	elsewhere  map[string]bool // machines already logged as not this hub's
+	down       bool            // the last dial failed (logged once until it works again)
+	// endCalls ends the calls another device asked to end (the live_calls message's end, live_call.go); nil: none.
+	endCalls func(ids []string)
 }
 
-func newHubLink(logf func(string, ...any)) *hubLink {
-	return &hubLink{logf: logf, listeners: map[*linkListener]struct{}{}, subs: map[linkKey]int{}}
+func newHubLink(hub *hubClient, logf func(string, ...any)) *hubLink {
+	return &hubLink{hub: hub, logf: logf, listeners: map[*linkListener]struct{}{}, subs: map[linkKey]int{}, since: map[linkKey]int{},
+		seen: map[linkKey]string{}, machineHub: map[string]string{}, elsewhere: map[string]bool{}}
 }
 
-// language is the user's language as initialize said ("" before it did, or when it said none).
+// language is the user's language as the hub's hello said ("" before it did).
 func (h *hubLink) language() i18n.Lang {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.lang
 }
 
-// setLanguage takes the user's language from initialize's hub.locale (a tag; "" leaves it unsaid).
+// setLanguage takes the user's language from initialize's hub.locale before the event socket's hello (a tag; ""
+// leaves it unsaid).
 func (h *hubLink) setLanguage(locale string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.lang = i18n.Resolve(locale)
+	if l := i18n.Resolve(locale); l != "" {
+		h.lang, h.langLocked = l, true
+	}
 }
 
-// listen adds a listener.
+// listen adds a listener; the link connects with the first one and closes with the last.
 func (h *hubLink) listen() *linkListener {
 	l := &linkListener{link: h, events: make(chan linkEvent, listenerEvents), keys: map[linkKey]int{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.listeners[l] = struct{}{}
+	if h.cancel == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		h.ctx, h.cancel = ctx, cancel
+		go h.run(ctx, linkBackoff) // read here: a test sets it back while a closed link's loop is still on its way out
+	}
 	return l
 }
 
@@ -87,7 +111,6 @@ func (h *hubLink) listen() *linkListener {
 func (l *linkListener) close() {
 	h := l.link
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	keys := l.keys
 	l.keys, l.closed = map[linkKey]int{}, true
 	for k, n := range keys {
@@ -96,62 +119,393 @@ func (l *linkListener) close() {
 		}
 	}
 	delete(h.listeners, l)
+	var stop context.CancelFunc
+	if len(h.listeners) == 0 && h.cancel != nil {
+		stop, h.cancel, h.ctx, h.conn, h.writer = h.cancel, nil, nil, nil, nil
+	}
+	h.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
-// watch follows a conversation for this listener until unwatch. since is where the built-in's socket subscription
-// caught up from; an event names no lines, so it is not needed here.
+// watch follows a conversation for this listener until unwatch; since is where a new subscription catches up from.
 func (l *linkListener) watch(k linkKey, since int) {
 	h := l.link
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if l.closed {
+		h.mu.Unlock()
 		return
 	}
 	l.keys[k]++
 	h.subs[k]++
+	first := h.subs[k] == 1
+	if first || since < h.since[k] {
+		h.since[k] = since
+	}
+	if first && h.writer != nil {
+		h.writer.enqueue(linkSubMsg{typ: "subscribe", key: k, since: since})
+	}
+	if hub, ok := h.machineHub[k.machine]; ok && hub != "" && h.hubID != "" && hub != h.hubID && !h.elsewhere[k.machine] {
+		h.elsewhere[k.machine] = true
+		h.logf("hub link: %s is another hub's machine: its conversations are followed by the 5 s look only", k.machine)
+	}
+	h.mu.Unlock()
 }
 
 func (l *linkListener) unwatch(k linkKey) {
 	h := l.link
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if l.keys[k] == 0 {
+		h.mu.Unlock()
 		return
 	}
 	if l.keys[k]--; l.keys[k] == 0 {
 		delete(l.keys, k)
 	}
 	h.unwatchLocked(k)
+	h.mu.Unlock()
 }
 
-// unwatchLocked drops one watch of k (mu held).
+// unwatchLocked drops one watch of k (mu held), unsubscribing the last.
 func (h *hubLink) unwatchLocked(k linkKey) {
-	if h.subs[k]--; h.subs[k] <= 0 {
-		delete(h.subs, k)
-	}
-}
-
-// agentChanged takes one agent.changed event's params: the listeners watching its conversation are told, ended when
-// its turn ended. An event of a conversation nobody watches, or one that does not read, is dropped.
-func (h *hubLink) agentChanged(params json.RawMessage) {
-	var ev struct {
-		MachineID string `json:"machine_id"`
-		SessionID string `json:"session_id"`
-		Ended     bool   `json:"ended"`
-	}
-	if json.Unmarshal(params, &ev) != nil || ev.MachineID == "" || ev.SessionID == "" {
+	if h.subs[k]--; h.subs[k] > 0 {
 		return
 	}
-	h.mu.Lock()
-	first := !h.heard
-	h.heard = true
-	h.mu.Unlock()
-	if first {
-		h.logf("hub link: %s events come: the runs hear of changes at once, and look every 5 s besides", eventAgentChanged)
+	delete(h.subs, k)
+	delete(h.since, k)
+	delete(h.seen, k)
+	if h.writer != nil {
+		h.writer.enqueue(linkSubMsg{typ: "unsubscribe", key: k})
 	}
-	k := linkKey{ev.MachineID, ev.SessionID}
-	if h.watched(k) {
-		h.dispatch(linkEvent{key: k, ended: ev.Ended})
+}
+
+type linkSubMsg struct {
+	typ   string
+	key   linkKey
+	since int
+}
+
+// linkWriter serializes outbound subscribe and unsubscribe frames for one WebSocket connection in the exact
+// order h.mu updated h.subs.
+type linkWriter struct {
+	conn *websocket.Conn
+	wake chan struct{}
+
+	mu     sync.Mutex
+	queue  []linkSubMsg
+	closed bool
+}
+
+func newLinkWriter(conn *websocket.Conn, initial []linkSubMsg) *linkWriter {
+	w := &linkWriter{conn: conn, wake: make(chan struct{}, 1), queue: initial}
+	if len(initial) > 0 {
+		w.wake <- struct{}{}
+	}
+	return w
+}
+
+func (w *linkWriter) enqueue(msg linkSubMsg) {
+	w.mu.Lock()
+	if !w.closed {
+		w.queue = append(w.queue, msg)
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
+	}
+	w.mu.Unlock()
+}
+
+func (w *linkWriter) stop() {
+	w.mu.Lock()
+	w.closed = true
+	w.queue = nil
+	w.mu.Unlock()
+}
+
+func (w *linkWriter) run(ctx context.Context) {
+	for {
+		w.mu.Lock()
+		if len(w.queue) == 0 {
+			w.mu.Unlock()
+			select {
+			case <-w.wake:
+				continue
+			case <-ctx.Done():
+				return
+			}
+		}
+		batch := w.queue
+		w.queue = nil
+		w.mu.Unlock()
+		for _, msg := range batch {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := writeLinkSub(ctx, w.conn, msg); err != nil {
+				_ = w.conn.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+func writeLinkSub(parent context.Context, conn *websocket.Conn, msg linkSubMsg) error {
+	f := map[string]any{"type": msg.typ, "machine_id": msg.key.machine, "session_id": msg.key.session}
+	if msg.typ == "subscribe" {
+		f["since_seq"], f["lazy_images"] = msg.since, true
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	return writeJSON(ctx, conn, f)
+}
+
+// run keeps the link up while there are listeners, waiting backoff between attempts.
+func (h *hubLink) run(ctx context.Context, backoff []time.Duration) {
+	for attempt := 0; ctx.Err() == nil; attempt++ {
+		connected, err := h.session(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			attempt = 0 // it was up: the backoff starts over
+		}
+		h.mu.Lock()
+		if h.ctx != ctx {
+			h.mu.Unlock()
+			return
+		}
+		if !h.down {
+			h.logf("hub link: %v (reconnecting; the runs look every 5 s meanwhile)", err)
+		}
+		h.down = true
+		h.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff[min(attempt, len(backoff)-1)]):
+		}
+	}
+}
+
+// session is one connection: dial, subscribe what is watched, read until it drops (connected: the dial went through).
+func (h *hubLink) session(ctx context.Context) (connected bool, err error) {
+	u := "ws" + strings.TrimPrefix(h.hub.url, "http") + "/api/v1/ws"
+	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	conn, _, err := websocket.Dial(dctx, u, &websocket.DialOptions{HTTPHeader: ext.HubHeaders(h.hub.token)})
+	cancel()
+	if err != nil {
+		return false, err
+	}
+	conn.SetReadLimit(64 << 20)
+	defer conn.CloseNow()
+	h.mu.Lock()
+	if h.ctx != ctx || ctx.Err() != nil {
+		h.mu.Unlock()
+		return false, ctx.Err()
+	}
+	initial := make([]linkSubMsg, 0, len(h.subs))
+	for k := range h.subs {
+		initial = append(initial, linkSubMsg{typ: "subscribe", key: k, since: h.since[k]})
+	}
+	w := newLinkWriter(conn, initial)
+	h.conn = conn
+	h.writer = w
+	if h.down {
+		h.logf("hub link: connected again")
+	}
+	h.down = false
+	clear(h.seen)
+	h.mu.Unlock()
+	wctx, wcancel := context.WithCancel(ctx)
+	wdone := make(chan struct{})
+	go func() {
+		defer close(wdone)
+		w.run(wctx)
+	}()
+	defer func() {
+		h.mu.Lock()
+		if h.conn == conn {
+			h.conn = nil
+		}
+		if h.writer == w {
+			h.writer = nil
+		}
+		h.mu.Unlock()
+		w.stop()
+		wcancel()
+		_ = conn.CloseNow()
+		<-wdone
+	}()
+	// Whatever happened while the link was down: everyone checks.
+	h.dispatch(linkEvent{})
+	for {
+		_, b, err := conn.Read(ctx)
+		if err != nil {
+			return true, err
+		}
+		h.handle(b)
+	}
+}
+
+// handle reads one of the hub's events; it never blocks.
+func (h *hubLink) handle(b []byte) {
+	var head struct {
+		Type      string `json:"type"`
+		MachineID string `json:"machine_id"`
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(b, &head) != nil {
+		return
+	}
+	key := linkKey{head.MachineID, head.SessionID}
+	switch head.Type {
+	case "hello":
+		var f struct {
+			Locale string `json:"locale"`
+			HubID  string `json:"hub_id"`
+		}
+		_ = json.Unmarshal(b, &f)
+		h.mu.Lock()
+		if !h.langLocked {
+			h.lang = i18n.Resolve(f.Locale)
+		}
+		h.hubID = f.HubID
+		h.mu.Unlock()
+	case "machines":
+		var f struct {
+			Machines []proto.Machine `json:"machines"`
+		}
+		_ = json.Unmarshal(b, &f)
+		h.mu.Lock()
+		for _, m := range f.Machines {
+			h.machineHub[m.ID] = m.HubID
+		}
+		h.mu.Unlock()
+		h.dispatch(linkEvent{})
+	case "sessions":
+		h.sessions(head.MachineID, b)
+	case "items":
+		if !h.watched(key) {
+			return
+		}
+		var f struct {
+			Items []struct {
+				Seq          int             `json:"seq"`
+				TurnDuration json.RawMessage `json:"turn_duration"`
+			} `json:"items"`
+			ToSeq *int `json:"to_seq"`
+		}
+		_ = json.Unmarshal(b, &f)
+		seen := 0
+		if f.ToSeq != nil {
+			seen = *f.ToSeq
+		}
+		for _, it := range f.Items {
+			seen = max(seen, it.Seq)
+		}
+		h.saw(key, seen)
+		for _, it := range f.Items {
+			if len(it.TurnDuration) > 0 && string(it.TurnDuration) != "null" {
+				h.dispatch(linkEvent{key: key, ended: true})
+				return
+			}
+		}
+	case "delta":
+		var f struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &f) == nil && f.Text == "" && h.watched(key) {
+			h.dispatch(linkEvent{key: key, ended: true}) // the headless main conversation wrote its last words
+		}
+	case "hook_event":
+		var f struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(b, &f) == nil && f.Event == "Stop" && h.watched(key) {
+			h.dispatch(linkEvent{key: key, ended: true})
+		}
+	case "interaction":
+		var f struct {
+			Interaction struct {
+				MachineID string `json:"machine_id"`
+				SessionID string `json:"session_id"`
+			} `json:"interaction"`
+		}
+		if json.Unmarshal(b, &f) == nil {
+			if k := (linkKey{f.Interaction.MachineID, f.Interaction.SessionID}); h.watched(k) {
+				h.dispatch(linkEvent{key: k})
+			}
+		}
+	case "interaction_resolved":
+		h.dispatch(linkEvent{}) // it names only the card
+	case "live_calls":
+		var f struct {
+			End []string `json:"end"`
+		}
+		if json.Unmarshal(b, &f) == nil && len(f.End) > 0 && h.endCalls != nil {
+			h.endCalls(f.End) // never waits on a call (endLiveCalls)
+		}
+	}
+}
+
+// sessions tells the listeners of a machine's watched conversations whose state changed (not every step: the
+// state, not the transcript's size).
+func (h *hubLink) sessions(machine string, b []byte) {
+	h.mu.Lock()
+	var keys []linkKey
+	for k := range h.subs {
+		if k.machine == machine {
+			keys = append(keys, k)
+		}
+	}
+	h.mu.Unlock()
+	if len(keys) == 0 {
+		return
+	}
+	var f struct {
+		Sessions []proto.Session `json:"sessions"`
+	}
+	if json.Unmarshal(b, &f) != nil {
+		return
+	}
+	for _, k := range keys {
+		fp := "gone"
+		for i := range f.Sessions {
+			if f.Sessions[i].SessionID == k.session {
+				fp = fingerprint(&f.Sessions[i])
+				break
+			}
+		}
+		h.mu.Lock()
+		changed := h.seen[k] != fp
+		if _, ok := h.subs[k]; ok {
+			h.seen[k] = fp
+		}
+		h.mu.Unlock()
+		if changed {
+			h.dispatch(linkEvent{key: k})
+		}
+	}
+}
+
+// fingerprint is what of a conversation's state a run's check looks at.
+func fingerprint(s *proto.Session) string {
+	work := ""
+	if s.Work != nil {
+		work = string(s.Work.Phase)
+	}
+	b, _ := json.Marshal([]any{s.Status, s.State, s.Starting, s.PendingInteractions, len(s.Background), s.Subagents, s.TurnError, work})
+	return string(b)
+}
+
+// saw moves k's catch-up point on to seq, the last line of a batch the link got (it only moves on).
+func (h *hubLink) saw(k linkKey, seq int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.subs[k] > 0 && seq > h.since[k] {
+		h.since[k] = seq
 	}
 }
 

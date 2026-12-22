@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -895,7 +895,7 @@ const stretchGrace = 2 * time.Minute
 
 // --- modelswitch compatibility aliases ---
 // Compact compatibility aliases for the engine/launcher rule core sunk into
-// agentexec/modelswitch. The node root keeps the shell/process helpers and the
+// node/agentexec/modelswitch. The node root keeps the shell/process helpers and the
 // Node orchestration; these names preserve every existing call site and the
 // white-box test surface without copying the implementations back.
 var (

@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import XCTest
 import PersonaWire
 
@@ -264,6 +269,122 @@ final class ExtensionWireStackTests: XCTestCase {
             }
             let items = payload.snapshot.view.sections.first?.items ?? []
             try requireStack(items.map(\.type) == ["text", "metric"], "snapshot nested components")
+        }
+    }
+
+    // MARK: - Equatable / Hashable & Stream Reducer Stack Regression (#38731)
+
+    @inline(never)
+    private static func currentStackAddress() -> UInt {
+        var marker: UInt64 = 0
+        return withUnsafePointer(to: &marker) { UInt(bitPattern: $0) }
+    }
+
+    @inline(never)
+    private static func descendStack(baseAddr: UInt, targetBytes: UInt, _ body: () throws -> Void) throws {
+        var pad: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
+        let cur = withUnsafePointer(to: &pad) { UInt(bitPattern: $0) }
+        let used = baseAddr > cur ? baseAddr - cur : 0
+        if used >= targetBytes {
+            try body()
+            return
+        }
+        pad.0 = UInt64(used)
+        try descendStack(baseAddr: baseAddr, targetBytes: targetBytes, body)
+        withExtendedLifetime(pad) {}
+    }
+
+    /// Runs `work` on a `pthread` with a hard 512 KiB stack (`pthread_attr_setstacksize` enforces the cap on both
+    /// Apple platforms and Linux, where `Foundation.Thread.stackSize` may not enforce 512 KiB).
+    private func runOnPthread512KiBStack(_ work: @escaping @Sendable () throws -> Void) {
+        final class PthreadWork: @unchecked Sendable {
+            let fn: () throws -> Void
+            var error: Error?
+            init(_ fn: @escaping () throws -> Void) { self.fn = fn }
+        }
+        var attr = pthread_attr_t()
+        XCTAssertEqual(pthread_attr_init(&attr), 0)
+        XCTAssertEqual(pthread_attr_setstacksize(&attr, Self.stackSize), 0)
+        let box = PthreadWork(work)
+        let rawBox = Unmanaged.passRetained(box).toOpaque()
+        #if canImport(Darwin)
+        var tid: pthread_t?
+        #else
+        var tid = pthread_t()
+        #endif
+        let rc = pthread_create(&tid, &attr, { raw in
+            guard let raw else { return nil }
+            let workBox = Unmanaged<PthreadWork>.fromOpaque(raw).takeRetainedValue()
+            do { try workBox.fn() } catch { workBox.error = error }
+            return nil
+        }, rawBox)
+        XCTAssertEqual(rc, 0)
+        #if canImport(Darwin)
+        if let tid { pthread_join(tid, nil) }
+        #else
+        pthread_join(tid, nil)
+        #endif
+        pthread_attr_destroy(&attr)
+        if let error = box.error {
+            XCTFail("512 KiB pthread work failed: \(error)")
+        }
+    }
+
+    func testUnionEqualityAndHashingPreservesUnknownSemantics() throws {
+        let textA = try decodeWire(ExtensionComponent.self, #"{"type":"text","text":"Hello"}"#)
+        let textB = try decodeWire(ExtensionComponent.self, #"{"type":"text","text":"Hello"}"#)
+        let textDifferent = try decodeWire(ExtensionComponent.self, #"{"type":"text","text":"World"}"#)
+        let unknownTextTag = ExtensionComponent.unknown(type: "text")
+        let unknownOtherTag = ExtensionComponent.unknown(type: "future_widget")
+
+        XCTAssertEqual(textA, textB)
+        XCTAssertNotEqual(textA, textDifferent)
+        XCTAssertNotEqual(textA, unknownTextTag)
+        XCTAssertNotEqual(unknownTextTag, textA)
+        XCTAssertEqual(unknownTextTag, ExtensionComponent.unknown(type: "text"))
+        XCTAssertNotEqual(unknownTextTag, unknownOtherTag)
+
+        let set: Set<ExtensionComponent> = [textA, textB, textDifferent, unknownTextTag, ExtensionComponent.unknown(type: "text"), unknownOtherTag]
+        XCTAssertEqual(set.count, 4)
+
+        let opReplace = try decodeWire(ExtensionUIStreamOperation.self, #"{"op":"remove","key":"k1"}"#)
+        let opUnknownRemove = ExtensionUIStreamOperation.unknown(op: "remove")
+        XCTAssertNotEqual(opReplace, opUnknownRemove)
+        XCTAssertEqual(opUnknownRemove, ExtensionUIStreamOperation.unknown(op: "remove"))
+        XCTAssertEqual(Set([opReplace, opReplace, opUnknownRemove]).count, 2)
+    }
+
+    func testEqualityHashingAndStreamReducerOnDeep512KiBStack() throws {
+        let viewJSON = #"""
+        {"title":"T","sections":[{"items":[
+          {"type":"graph","nodes":[{"id":"a","title":"A"}],"edges":[]},
+          {"type":"table","columns":[{"title":"C"}],"rows":[["1"]]}
+        ]}],"pages":{"p1":{"title":"P1","sections":[{"items":[{"type":"text","text":"hi"}]}]}}}
+        """#
+        let viewA = try decodeWire(ExtensionView.self, viewJSON)
+        let viewB = try decodeWire(ExtensionView.self, viewJSON)
+        let opA = try decodeWire(ExtensionUIStreamOperation.self, #"{"op":"insert","parent":"root","before":"k2","item":{"type":"text","text":"new"}}"#)
+        let opB = try decodeWire(ExtensionUIStreamOperation.self, #"{"op":"insert","parent":"root","before":"k2","item":{"type":"text","text":"new"}}"#)
+        let begin = try decodeWire(ExtensionSurfaceStreamFrame.self, #"{"op":"surface_begin","protocol":2,"surface_id":"s1","seq":1,"ui_version":15,"fallback":"ok","model":{}}"#)
+        let patch = try decodeWire(ExtensionSurfaceStreamFrame.self, #"{"op":"patch_item","protocol":2,"surface_id":"s1","seq":2,"section_key":"sec","item_key":"k1","item":{"type":"graph","nodes":[{"id":"a","title":"A"},{"id":"b","title":"B"}],"edges":[{"from":"a","to":"b"}]}}"#)
+
+        // Pre-consume 300 KiB of the 512 KiB worker stack before invoking equality, hashing, and stream reduction.
+        // Before #38731, ExtensionComponent.__derived_enum_equals (144.5 KiB) and
+        // ExtensionSurfaceStreamReducer.apply + normalizeComponentKey (83.3 + 110.4 KiB) overflowed here.
+        runOnPthread512KiBStack {
+            let base = Self.currentStackAddress()
+            try Self.descendStack(baseAddr: base, targetBytes: 300 * 1024) {
+                try requireStack(viewA == viewB, "ExtensionView equality mismatch")
+                try requireStack(opA == opB, "ExtensionUIStreamOperation equality mismatch")
+                var hasher = Hasher()
+                hasher.combine(viewA)
+                hasher.combine(opA)
+                _ = hasher.finalize()
+                var reducer = ExtensionSurfaceStreamReducer()
+                try reducer.apply(begin)
+                try reducer.apply(patch)
+                try requireStack(reducer.sections.first?.items.first?.key == "k1", "normalized item key missing")
+            }
         }
     }
 }

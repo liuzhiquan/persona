@@ -292,20 +292,6 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 	return all, nil
 }
 
-type outboundApproval struct {
-	ID, Kind, Surface, Scenario, Identity, Machine, Session, Thread, EditedFrom, SelectedSender, Decision, Todo, ReplyTo, Recipient, Draft string
-	AccountScope, RendererVersion, DraftPayloadHash, ApprovedPayloadHash, SentPayloadHash, EventID, ResolvedTarget, InboxItemID            string
-	UnresolvedEntityCount, SuggestionVersion                                                                                               int
-	ReplyInThread, LegacyNoPayloadHash                                                                                                     bool
-	TargetKind                                                                                                                             connectorwire.TargetKind
-	OriginKind                                                                                                                             connectorwire.SentOriginKind
-	VoiceTier                                                                                                                              connectorwire.VoiceTier
-	LintReport                                                                                                                             *proto.VoiceLintReport
-	EditReason                                                                                                                             proto.VoiceLintEditReason
-	ToneCard                                                                                                                               proto.ToneCardRef // the tone card the text was written with, and its version (#28305)
-}
-type outboundApprovalKey struct{}
-
 type sentDraftKey struct{} // the model's draft a reply with the default sender sends (sentDraft)
 // inboxDraftSent is what a reply sending a model's draft with the default sender tells the hub for its sent-as-user
 // row (#28305): a confirmed suggestion, else the card's or handed draft the request named (sentDraft); nil for any
@@ -828,7 +814,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					if hasConsumed {
 						sendApproval := a
 						sendApproval.ID = consumed.ID
-						sendApproval.Kind = outboundApprovalCompositeOneShot
+						sendApproval.Kind = outboundvoice.KindCompositeOneShot
 						sendApproval.Decision = consumed.DecisionID
 						sendApproval.Todo = consumed.TodoID
 						sendApproval.Identity = "bot"
@@ -998,7 +984,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					cancelPlaceholder := func(cctx context.Context, msg string) {
 						s.approvalDurable().CancelAsyncPlaceholder(cctx, placeholderIx, s.approvalJournalAborted, func(fc context.Context, ixCancel proto.Interaction) {
 							ixCancel.Private = needsPrivacyReview || s.justMeNow(machine, session)
-							s.approvalJournalFinished(fc, ixCancel, "cancelled", msg, true)
+							s.approvals.Finished(journalPort(s), fc, ixCancel, "cancelled", msg, true)
 						})
 					}
 					var reserveAttempted bool
@@ -1011,7 +997,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 						}),
 						func(string) error {
 							reserveAttempted = true
-							cid, rErr := s.approvalDurable().ReserveComposingWithJournal(ctx, placeholderIx, logicalMachine, logicalSession, targetKey, baselineDraftHash, a.EventID, sendID, s.physicalAliases, hasClarifyReplace, s.approvalJournalStarted)
+							cid, rErr := s.approvalDurable().ReserveComposingWithJournal(ctx, placeholderIx, logicalMachine, logicalSession, targetKey, baselineDraftHash, a.EventID, sendID, s.physicalAliases, hasClarifyReplace, func(ctx context.Context, ix proto.Interaction) error {
+								return s.approvals.Started(journalPort(s), ctx, ix)
+							})
 							if cid != "" {
 								raceCoalescedID = cid
 								return errors.New("coalesced")
@@ -1033,7 +1021,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 							ix, op, _ := buildCard(baseCtx, inCard, prepCard, applied, prepared.EditableText, missingDec, dialectRes, fixedCreatedAt, nil, nil)
 							if pubErr := s.publishDetachedPreparedCard(baseCtx, ix, op, fixedCreatedAt); pubErr != nil {
 								if errors.Is(pubErr, approvaldurable.ErrWithdrawn) {
-									s.approvalJournalAborted(baseCtx, placeholderIx)
+									s.approvals.Aborted(journalPort(s), baseCtx, placeholderIx)
 									return
 								}
 								cancelPlaceholder(baseCtx, "Could not publish approval card: "+pubErr.Error())

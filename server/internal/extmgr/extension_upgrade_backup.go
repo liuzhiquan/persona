@@ -125,12 +125,12 @@ func (b *pendingBackups) clearRestoreFailure(key, to string) {
 // declares it, then its program stopped and its data snapshot. On an error the upgrade must not go ahead, and p's
 // program runs again. On success the program stays stopped (the upgrade starts the new one): the caller runs
 // restartAfterUpgradeFailed when the upgrade fails after all.
-func (ps *extensions) backupBeforeUpgrade(ctx context.Context, p *extension.Extension, next *extension.Manifest, to string) error {
+func (ps *extensions) backupBeforeUpgrade(ctx context.Context, p *extension.Extension, next *extension.Manifest, to string) (*packageSwapDrain, error) {
 	id, key, from := p.Record.ID, p.Record.StorageKey(), p.Record.Version
 	hp := ps.runtimeAt(id)
 	if p.Manifest.UpgradePrepare() {
 		if hp == nil || hp.proc == nil {
-			return i18n.Err("hub-extension_autoupgrade.prepare_failed", i18n.Args{"why": i18n.T(i18n.From(ctx), "hub-extension_autoupgrade.not_running")})
+			return nil, i18n.Err("hub-extension_autoupgrade.prepare_failed", i18n.Args{"why": i18n.T(i18n.From(ctx), "hub-extension_autoupgrade.not_running")})
 		}
 		cctx, cancel := context.WithTimeout(ctx, upgradePrepareWithin)
 		params := extwire.UpgradePrepareParams{From: from, To: to, DataDir: ps.reg.DataDir(id)}
@@ -141,15 +141,20 @@ func (ps *extensions) backupBeforeUpgrade(ctx context.Context, p *extension.Exte
 		}
 		if err != nil {
 			ps.logf("plugin %s: upgrade.prepare for %s: %v (not upgraded)", id, to, err)
-			return i18n.Err("hub-extension_autoupgrade.prepare_failed", i18n.Args{"why": err.Error()})
+			return nil, i18n.Err("hub-extension_autoupgrade.prepare_failed", i18n.Args{"why": err.Error()})
 		}
+	}
+	guard, err := ps.preparePackageSwap(ctx, []packageSwapTarget{{id: id, installed: p}})
+	if err != nil {
+		return nil, err
 	}
 	unlock := ps.lockRuntime(id)
 	if ps.runtimeAt(id) != hp || !sameExtensionRevision(ps.reg.SnapshotExact(id), p) {
 		unlock()
-		return extension.ErrSettingsMoved
+		guard.Abort()
+		return nil, extension.ErrSettingsMoved
 	}
-	if hp != nil {
+	if hp != nil && !guard.stopped(id) {
 		hp.stop() // nothing writes its data while it is copied
 	}
 	path, files, err := ps.reg.BackupData(id, from)
@@ -157,23 +162,33 @@ func (ps *extensions) backupBeforeUpgrade(ctx context.Context, p *extension.Exte
 	if err != nil {
 		if p.Manifest.BackupRequired() || next.BackupRequired() {
 			ps.logf("plugin %s: backing up its data before %s: %v (not upgraded: it requires a backup)", id, to, err)
-			ps.apply(ps.storageRuntimeContext(), id)
-			return i18n.Err("hub-extension_autoupgrade.backup_failed", i18n.Args{"why": err.Error()})
+			guard.Abort()
+			if !guard.handledRecovery(id) {
+				ps.apply(ps.storageRuntimeContext(), id) // the lightweight path stopped it outside the guard
+			}
+			return nil, i18n.Err("hub-extension_autoupgrade.backup_failed", i18n.Args{"why": err.Error()})
 		}
 		ps.logf("plugin %s: backing up its data before %s: %v (upgraded without a backup)", id, to, err)
-		return nil
+		return guard, nil
 	}
 	if path != "" {
 		ps.logf("plugin %s: its data (%d files) backed up to %s before upgrading to %s", id, files, path, to)
 	}
 	ps.upgradeBackups.hold(key, pendingBackup{from: from, to: to, backup: path})
-	return nil
+	return guard, nil
 }
 
 // restartAfterUpgradeFailed lets go of the snapshot taken for an upgrade of id that did not happen, and runs the
-// installed version again (backupBeforeUpgrade stopped it).
-func (ps *extensions) restartAfterUpgradeFailed(id string) {
+// installed version again (backupBeforeUpgrade stopped it). The swap guard resumes or restarts its own drained
+// writers; the ordinary path applies the lightweight stopped runtime.
+func (ps *extensions) restartAfterUpgradeFailed(id string, guard *packageSwapDrain) {
 	ps.upgradeBackups.drop(ps.reg.StorageKeyOf(id), "")
+	if guard != nil {
+		guard.Abort()
+		if guard.handledRecovery(id) {
+			return
+		}
+	}
 	ps.apply(ps.storageRuntimeContext(), id)
 }
 

@@ -388,7 +388,9 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // is honored — this also covers an older hub during rolling upgrade. With #15680's projection the hub instead sends
     // a non-needs_you view for user_check, so `hub` is false below and it falls through to the calm To verify layer.
     const supervisesHere = todo.supervision?.supervisor === conversation;
-    const ownsHere = isMain || supervisesHere || todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation;
+    // A quiet task handed to another supervisor belongs to that supervisor, not to its origin or direction (#34324).
+    const supervisedElsewhere = Boolean(todo.supervision?.supervisor && !supervisesHere);
+    const ownsHere = isMain || supervisesHere || (!supervisedElsewhere && (todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation));
     const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
     const quietDeliveryDecision = Boolean(todo.view?.section === "needs_you" && deliveryApproval);
     const quietOwnerDecision = quietDeliveryDecision || (!ownerActionDeferred && (

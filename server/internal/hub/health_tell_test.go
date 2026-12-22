@@ -80,7 +80,7 @@ func TestHealthTellExtensionsCannotReach(t *testing.T) {
 func TestHealthTellOnceSurvivesHubRestart(t *testing.T) {
 	store := newSentStore()
 	var typed atomic.Int32
-	for _, want := range []string{`{"ok":true}`, `{}`} { // the node's answer (queued: autonomy/taint); typed already: none
+	for _, want := range []string{`{"ok":true}`, `{"sent_before":true}`} { // the node's answer (queued: autonomy/taint); typed already
 		h := newTestHub(t)
 		h.store = store
 		pipeNode(t, h, "box", func(context.Context) error { typed.Add(1); return nil })

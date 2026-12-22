@@ -13,11 +13,16 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/startops"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type independentTaskHub struct {
@@ -26,10 +31,22 @@ type independentTaskHub struct {
 	database   *db.DB
 	fail       bool
 	delivered  map[string]string
+	opSessions map[string]string
 	beforeSend func(proto.Session)
 }
 
 func (h *independentTaskHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+	if p.Method == assistantwire.DeviceAssistantPrepare {
+		var params struct {
+			Dir string `json:"dir"`
+		}
+		_ = json.Unmarshal(p.Params, &params)
+		cwd := "/home/server/.persona/assistant"
+		if params.Dir != "" {
+			cwd = "/home/server/" + params.Dir
+		}
+		return json.Marshal(map[string]any{"cwd": cwd})
+	}
 	if p.Method == assistantwire.DeviceAssistantSend {
 		var params map[string]any
 		if err := json.Unmarshal(p.Params, &params); err != nil {
@@ -40,8 +57,17 @@ func (h *independentTaskHub) DeviceCall(ctx context.Context, p assistant.DeviceC
 			h.backendStarts = append(h.backendStarts, params)
 			h.nextSessionSeq++
 			sid := fmt.Sprintf("sess-fresh-%d", h.nextSessionSeq)
+			if op, _ := params["op_id"].(string); op != "" {
+				if h.opSessions == nil {
+					h.opSessions = map[string]string{}
+				}
+				h.opSessions[op] = sid
+			}
 			h.wsMu.Unlock()
 			session := proto.Session{MachineID: p.Device, SessionID: sid, Assistant: true, Status: proto.StatusIdle, UpdatedAt: time.Now().UTC()}
+			if space, _ := params["space"].(string); space != "" {
+				session.Space = space
+			}
 			h.resumeFakeHub.mu.Lock()
 			h.resumeFakeHub.sessions[p.Device] = append(h.resumeFakeHub.sessions[p.Device], session)
 			h.resumeFakeHub.mu.Unlock()
@@ -49,11 +75,16 @@ func (h *independentTaskHub) DeviceCall(ctx context.Context, p assistant.DeviceC
 		}
 	}
 	if p.Method == proto.MethodStartStatus {
+		var in proto.StartStatusParams
+		_ = json.Unmarshal(p.Params, &in)
 		h.wsMu.Lock()
-		sid := h.nextSessionSeq
+		sid := h.opSessions[string(in.OpID)]
+		if sid == "" && h.nextSessionSeq == 1 {
+			sid = "sess-fresh-1"
+		}
 		h.wsMu.Unlock()
-		if sid == 1 {
-			return json.Marshal(proto.StartStatus{State: proto.StartStatusStarted, SessionID: "sess-fresh-1"})
+		if sid != "" {
+			return json.Marshal(proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID(sid)})
 		}
 	}
 	if p.Method == assistantwire.DeviceSessionSendOnce {
@@ -105,7 +136,16 @@ type independentTaskReceipt struct {
 
 func startIndependentTask(t *testing.T, s *assistant.Service, text, op string, status int) independentTaskReceipt {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"task": true, "prompt": text, "machine_id": "server"})
+	return startIndependentTaskInSpace(t, s, "", text, op, status)
+}
+
+func startIndependentTaskInSpace(t *testing.T, s *assistant.Service, space, text, op string, status int) independentTaskReceipt {
+	t.Helper()
+	req := map[string]any{"task": true, "prompt": text, "machine_id": "server"}
+	if space != "" {
+		req["space"] = space
+	}
+	body, _ := json.Marshal(req)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/assistant/conversations", strings.NewReader(string(body)))
 	r.Header.Set(assistant.RoleHeader, "full")
 	if op != "" {
@@ -131,7 +171,7 @@ func TestTaskConversationAPICreatesIndependentTasksWithoutAGroup(t *testing.T) {
 		row := request[struct {
 			Todo assistant.Todo `json:"todo"`
 		}](t, s, http.MethodGet, "/api/v1/todos/"+receipt.TaskID, "full", nil, http.StatusOK).Todo
-		if row.Thread != nil || row.Origin != "conv1" || row.Supervision == nil || len(row.Agents) != 1 || row.Agents[0].SessionID != receipt.Session.SessionID {
+		if row.Thread != nil || row.Origin != receipt.Session.SessionID || row.Supervision == nil || len(row.Agents) != 1 || row.Agents[0].SessionID != receipt.Session.SessionID {
 			t.Fatalf("task lost isolation or overview supervision: %+v", row)
 		}
 	}
@@ -146,12 +186,12 @@ func TestTaskConversationPersistsBindingBeforeDeliveryAndAcrossRestart(t *testin
 	s, h := newIndependentTaskService(t, database)
 	checked := false
 	h.beforeSend = func(session proto.Session) {
-		row, err := database.GetTodo(t.Context(), taskconversation.ID(session))
+		row, err := database.GetTodo(t.Context(), taskapp.ConversationID(session))
 		if err != nil || row == nil {
 			t.Fatalf("instruction preceded task persistence: %v", err)
 		}
 		links, err := database.ListAllTodoAgents(t.Context())
-		if err != nil || len(links) != 1 || links[0].TodoID != row.ID || links[0].SessionID != session.SessionID || links[0].Via != taskconversation.Via {
+		if err != nil || len(links) != 1 || links[0].TodoID != row.ID || links[0].SessionID != session.SessionID || links[0].Via != taskapp.ConversationVia {
 			t.Fatalf("instruction preceded its binding: %+v %v", links, err)
 		}
 		checked = true
@@ -196,5 +236,198 @@ func TestTaskConversationToolUsesTheSameTaskEntry(t *testing.T) {
 	out, err := runToolJSON(t, s, "conv1", "conversation_new", map[string]any{"task": true, "text": "Write a travel checklist", "machine_id": "server"})
 	if err != nil || !strings.Contains(out, "Task: todo_") || len(h.delivered) != 1 {
 		t.Fatalf("tool lost task mode: %s %v", out, err)
+	}
+}
+
+func TestTaskConversationRelinkPreservesIsolationInMemoryAndPostgres(t *testing.T) {
+	for _, persisted := range []bool{false, true} {
+		t.Run(fmt.Sprint(persisted), func(t *testing.T) {
+			var database *db.DB
+			if persisted {
+				database = openIsolatedManagerDB(t)
+			}
+			s, h := newIndependentTaskService(t, database)
+			a := startIndependentTask(t, s, "TASK_A_REQUEST", "", http.StatusOK)
+			b := startIndependentTask(t, s, "TASK_B_REQUEST", "", http.StatusOK)
+			link := assistant.TodoLinkParams{TodoID: b.TaskID, MachineID: b.Session.MachineID, SessionID: b.Session.SessionID}
+			if _, err := s.TodoLink(t.Context(), link); err != nil {
+				t.Fatal(err)
+			}
+			assertIsolated := func(s *assistant.Service) {
+				got := s.Context(t.Context(), assistant.ContextParams{MachineID: b.Session.MachineID, SessionID: b.Session.SessionID, PrepareRecovery: true})
+				if !strings.Contains(got.Text, `kind="task"`) || !strings.Contains(got.Text, "TASK_B_REQUEST") || strings.Contains(got.Text+got.Recovery, "TASK_A_REQUEST") {
+					t.Fatalf("membership update lost isolation: %+v", got)
+				}
+			}
+			assertIsolated(s)
+			link.TodoID = a.TaskID
+			if _, err := s.TodoLink(t.Context(), link); err == nil {
+				t.Fatal("isolated execution reassigned to a different task")
+			}
+			assertIsolated(s)
+			if database != nil {
+				// Reproduce a pre-fix membership writer, then reconstruct solely from durable rows.
+				if _, err := database.LinkTodoAgentWithSource(t.Context(), b.TaskID, b.Session.MachineID, b.Session.SessionID, "", "", "", "", "manual", "", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+				s = restartIndependentTaskService(t, h, database)
+				assertIsolated(s)
+				link.TodoID = b.TaskID
+				if _, err := s.TodoLink(t.Context(), link); err != nil {
+					t.Fatal(err)
+				}
+				if err := database.ReleaseTodoAgent(t.Context(), b.TaskID, b.Session.MachineID, b.Session.SessionID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+				s = restartIndependentTaskService(t, h, database)
+				assertIsolated(s)
+				link.TodoID = b.TaskID
+				if _, err := s.TodoLink(t.Context(), link); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+				s = restartIndependentTaskService(t, h, database)
+				assertIsolated(s)
+				if err := database.UnlinkTodoAgent(t.Context(), b.TaskID, b.Session.MachineID, b.Session.SessionID); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+				assertIsolated(restartIndependentTaskService(t, h, database))
+			}
+		})
+	}
+}
+
+type startOpMemStore = startops.MemStore
+
+type taskConversationTrackStore struct {
+	*platformtest.MemStore
+	*startOpMemStore
+	mu     sync.Mutex
+	tracks []db.Track
+	feed   []db.FeedRow
+}
+
+func (s *taskConversationTrackStore) Tracks(context.Context) ([]db.Track, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]db.Track(nil), s.tracks...), nil
+}
+
+func (s *taskConversationTrackStore) AppendFeed(_ context.Context, row db.FeedRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.feed = append(s.feed, row)
+	return nil
+}
+
+func (s *taskConversationTrackStore) OpenTaskPlans(context.Context) ([]db.TaskPlanRow, error) {
+	return nil, nil
+}
+
+func (s *taskConversationTrackStore) Feed(_ context.Context, conv string, _ time.Time, _ int) ([]db.FeedRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []db.FeedRow
+	for _, row := range s.feed {
+		if row.Conversation == conv {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+type taskConversationSpaceDevices struct{ *devices.Devices }
+
+func (taskConversationSpaceDevices) NodeAnnounced(_, capability string) bool {
+	return capability == nodeproto.TrackSpaces
+}
+
+func TestTaskConversationSpacePrivacyOnlyStaysOutOfMain(t *testing.T) {
+	st := &taskConversationTrackStore{
+		MemStore:        &platformtest.MemStore{},
+		startOpMemStore: startops.NewMemStore(nil, 0),
+		tracks: []db.Track{
+			{Slug: "private-only", Title: "Private Only", Kind: "orchestration", Template: "space", ConfigOverride: json.RawMessage(`{"space_privacy":true}`)},
+			{Slug: "private-none", Title: "Private None", Kind: "orchestration", Template: "space", ConfigOverride: json.RawMessage(`{"space_privacy":true,"context":"none"}`)},
+			{Slug: "public-space", Title: "Public Space", Kind: "orchestration", Template: "space"},
+		},
+	}
+	h := &independentTaskHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app"), delivered: map[string]string{}}
+	s := assistant.New(assistant.Options{Hub: h, Devices: taskConversationSpaceDevices{devices.New(devices.Options{})}, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
+	t.Cleanup(s.Close)
+	requireCleanupHTTP(t, s, http.MethodPut, "/api/v1/assistant", map[string]string{"machine_id": "server", "main": "conv1"})
+
+	mainFeed := func() []assistant.FeedItem {
+		t.Helper()
+		var out struct {
+			Items []assistant.FeedItem `json:"items"`
+		}
+		if err := json.Unmarshal(requireCleanupHTTP(t, s, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", nil), &out); err != nil {
+			t.Fatalf("decode main feed: %v", err)
+		}
+		return out.Items
+	}
+	hasFeedTask := func(items []assistant.FeedItem, taskID string) bool {
+		for _, item := range items {
+			if item.Kind == "task" && item.Ref == taskID {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Space with only space_privacy: true (no sensitive categories or tighter usage rules) must stay out of main.
+	priv := startIndependentTaskInSpace(t, s, "private-only", "PRIVATE_ONLY_SPACE_TASK_TITLE", "", http.StatusOK)
+	privTodo := request[struct {
+		Todo assistant.Todo `json:"todo"`
+	}](t, s, http.MethodGet, "/api/v1/todos/"+priv.TaskID, "full", nil, http.StatusOK).Todo
+	if privTodo.Origin != priv.Session.SessionID || privTodo.Supervision != nil {
+		t.Fatalf("space_privacy task lost origin or gained main supervision: %+v", privTodo)
+	}
+	if items := mainFeed(); hasFeedTask(items, priv.TaskID) {
+		t.Fatalf("space_privacy task wrote overview feed to main: %+v", items)
+	}
+
+	// Retry reconciliation after transient first-delivery failure also keeps private-only work out of main.
+	h.fail = true
+	retryOp := "00000000-0000-4000-8000-000000000042"
+	first := startIndependentTaskInSpace(t, s, "private-only", "PRIVATE_RETRY_TASK_TITLE", retryOp, http.StatusServiceUnavailable)
+	h.fail = false
+	second := startIndependentTaskInSpace(t, s, "private-only", "PRIVATE_RETRY_TASK_TITLE", retryOp, http.StatusOK)
+	if first.TaskID != second.TaskID || first.Session.SessionID != second.Session.SessionID {
+		t.Fatalf("retry created another task: first=%+v second=%+v", first, second)
+	}
+	retryTodo := request[struct {
+		Todo assistant.Todo `json:"todo"`
+	}](t, s, http.MethodGet, "/api/v1/todos/"+second.TaskID, "full", nil, http.StatusOK).Todo
+	if retryTodo.Supervision != nil || hasFeedTask(mainFeed(), second.TaskID) {
+		t.Fatalf("reconciled space_privacy task leaked to main: todo=%+v feed=%+v", retryTodo, mainFeed())
+	}
+
+	// Space with space_privacy: true and context: none receives no main supervision, no overview feed, and no automatic context.
+	none := startIndependentTaskInSpace(t, s, "private-none", "PRIVATE_NONE_TASK_TITLE", "", http.StatusOK)
+	noneTodo := request[struct {
+		Todo assistant.Todo `json:"todo"`
+	}](t, s, http.MethodGet, "/api/v1/todos/"+none.TaskID, "full", nil, http.StatusOK).Todo
+	if noneTodo.Supervision != nil || hasFeedTask(mainFeed(), none.TaskID) {
+		t.Fatalf("private context:none task leaked to main: todo=%+v", noneTodo)
+	}
+	if ctxRes := s.Context(t.Context(), assistant.ContextParams{MachineID: "server", SessionID: none.Session.SessionID, PrepareRecovery: true}); ctxRes.Text != "" || ctxRes.Recovery != "" {
+		t.Fatalf("context:none leaked automatic context: %+v", ctxRes)
+	}
+
+	// Ordinary public space retains main supervision and overview feed.
+	pub := startIndependentTaskInSpace(t, s, "public-space", "PUBLIC_SPACE_TASK_TITLE", "", http.StatusOK)
+	pubTodo := request[struct {
+		Todo assistant.Todo `json:"todo"`
+	}](t, s, http.MethodGet, "/api/v1/todos/"+pub.TaskID, "full", nil, http.StatusOK).Todo
+	if pubTodo.Origin != pub.Session.SessionID || pubTodo.Supervision == nil || pubTodo.Supervision.Supervisor != "conv1" {
+		t.Fatalf("public space task lost main supervision: %+v", pubTodo)
+	}
+	if items := mainFeed(); !hasFeedTask(items, pub.TaskID) {
+		t.Fatalf("public space task missing main overview feed: %+v", items)
 	}
 }

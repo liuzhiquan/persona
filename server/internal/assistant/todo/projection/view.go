@@ -319,13 +319,18 @@ func (r *reading) failedStart() placement {
 
 // ---- row 2: a run asks, or was cut off ----
 
-// runAsks: a run waits on the owner (agent_asks; every run that asks is an ask, the oldest first) or was cut off by a
-// model error (interrupted). Unattended closeouts are handled separately, after explicit owner decisions.
+// runAsks: a run waits on the owner (agent_asks; every run that asks is an ask, the oldest first, one card once: a
+// sub-agent's card two of its runs see is one ask) or was cut off by a model error (interrupted). Unattended closeouts
+// are handled separately, after explicit owner decisions.
 func (r *reading) runAsks() (placement, bool) {
 	var asking []run
+	asked := map[string]bool{}
 	for _, rn := range r.runs {
-		if rn.kind == runAsks {
+		if rn.kind == runAsks && (rn.card == nil || rn.card.ID == "" || !asked[rn.card.ID]) {
 			asking = append(asking, rn)
+			if rn.card != nil && rn.card.ID != "" {
+				asked[rn.card.ID] = true
+			}
 		}
 	}
 	if len(asking) > 0 {

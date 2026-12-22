@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )

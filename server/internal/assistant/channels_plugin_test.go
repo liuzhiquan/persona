@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -321,7 +322,7 @@ func TestChannelAnswerSuccessKeepsSameIDReplacementAsk(t *testing.T) {
 	<-started
 	s.chans.mu.Lock()
 	s.chans.st.Asks = append(s.chans.st.Asks, channel.NewAsk("examplechat", replacement, time.Unix(200, 0)))
-	s.chans.noteEndedLocked(channel.NewAsk("examplechat", replacement, time.Unix(200, 0)))
+	s.chans.mem.NoteEnded(channel.NewAsk("examplechat", replacement, time.Unix(200, 0)), s.chans.clock())
 	s.saveChannelStateLocked()
 	s.chans.mu.Unlock()
 	close(release)
@@ -332,9 +333,9 @@ func TestChannelAnswerSuccessKeepsSameIDReplacementAsk(t *testing.T) {
 		t.Fatalf("the first answer removed the replacement ask: %+v", kept)
 	}
 	s.chans.mu.Lock()
-	ended, ok := s.chans.lastEnded["examplechat"]
+	ended, _, ok := s.chans.mem.LastEnded("examplechat")
 	s.chans.mu.Unlock()
-	if !ok || !ended.ask.CreatedAt.Equal(replacementAt) {
+	if !ok || ended == nil || !ended.CreatedAt.Equal(replacementAt) {
 		t.Fatalf("the first answer removed the replacement ended marker: %+v, present=%v", ended, ok)
 	}
 	if got := noteTexts(notes); !strings.Contains(got, "还有 1 个在等你回复") {
@@ -348,11 +349,11 @@ func TestChannelDelayedEndKeepsNewerLateAnswerMarker(t *testing.T) {
 	replacement := first
 	replacement.CreatedAt = firstAt.Add(time.Second)
 	book := channelsBook{now: func() time.Time { return time.Unix(1000, 0) }}
-	book.noteEndedLocked(channel.NewAsk("examplechat", replacement, time.Unix(200, 0)))
-	book.noteEndedLocked(channel.NewAsk("examplechat", first, time.Unix(100, 0)))
-	ended := book.lastEnded["examplechat"]
-	if ended.ask == nil || !ended.ask.CreatedAt.Equal(replacement.CreatedAt) {
-		t.Fatalf("an older delayed end replaced the newest late-answer marker: %+v", ended.ask)
+	book.mem.NoteEnded(channel.NewAsk("examplechat", replacement, time.Unix(200, 0)), book.clock())
+	book.mem.NoteEnded(channel.NewAsk("examplechat", first, time.Unix(100, 0)), book.clock())
+	ended, _, _ := book.mem.LastEnded("examplechat")
+	if ended == nil || !ended.CreatedAt.Equal(replacement.CreatedAt) {
+		t.Fatalf("an older delayed end replaced the newest late-answer marker: %+v", ended)
 	}
 }
 
@@ -385,7 +386,7 @@ func TestChannelAnswerResolveInFlightNoMapRace(t *testing.T) {
 			ready := false
 			for _, x := range s.chans.st.Asks {
 				if x.ID == "ix_multi" && x.Step == len(x.Questions) {
-					rewindLastAnswer(x)
+					channelpace.RewindLastAnswer(x)
 					ready = true
 				}
 			}

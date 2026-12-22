@@ -60,6 +60,9 @@ type cursorACPBridge struct {
 	clearAssistantRecovery        func(sessionID string)
 	preCompactSnapshot            func(conv string) (PreCompactSnapshot, bool)
 	contextWindowLookup           func(model string, recorded, used int) int
+	liveNow                       func() time.Time
+	liveThrottle                  time.Duration
+	liveHeartbeat                 time.Duration
 	instance                      string
 	version                       string
 
@@ -159,6 +162,7 @@ type cursorACPSession struct {
 	pendingPerms map[string]*cursorACPPendingPerm
 	pendingCards map[string]context.CancelFunc
 	watched      bool
+	live         *cursorTurnLiveTracker
 
 	loading              bool
 	loaded               bool
@@ -1681,7 +1685,11 @@ func (b *cursorACPBridge) handleWatch(_ context.Context, params json.RawMessage,
 	if s != nil {
 		s.mu.Lock()
 		s.watched = on
+		live := s.live
 		s.mu.Unlock()
+		if live != nil {
+			live.syncWatch()
+		}
 	}
 	return agentjson.Object{"ok": true}, nil
 }
@@ -2815,9 +2823,14 @@ func (b *cursorACPBridge) settlePromptWithoutProc(baseCtx context.Context, s *cu
 	}
 	s.rev++
 	s.updatedAt = time.Now().UTC()
+	live := s.live
+	s.live = nil
 	history := s.historyTokenLocked()
 	s.mu.Unlock()
 
+	if live != nil {
+		live.end()
+	}
 	if canceled {
 		b.logf("cursor-acp %s: skipping session/prompt: session closed or canceled", s.id)
 		b.pushDelta(s.id, "")
@@ -2985,7 +2998,12 @@ func (b *cursorACPBridge) runOnePrompt(baseCtx context.Context, s *cursorACPSess
 	s.stopCause = proto.StopUnknown
 	startItemsLen := len(s.items)
 	s.status = proto.StatusWorking
+	prevLive := s.live
+	s.live = b.newTurnLiveTracker(s)
 	s.mu.Unlock()
+	if prevLive != nil {
+		prevLive.end()
+	}
 	b.refresh(false)
 
 	var res acpPromptResult
@@ -3060,8 +3078,16 @@ func (b *cursorACPBridge) runOnePrompt(baseCtx context.Context, s *cursorACPSess
 	}
 	history := s.historyTokenLocked()
 	s.updatedAt = time.Now().UTC()
+	live := s.live
+	s.live = nil
 	s.mu.Unlock()
 
+	if live != nil {
+		if err == nil && res.Usage != nil && res.Usage.OutputTokens > 0 {
+			live.calibrate(res.Usage.OutputTokens)
+		}
+		live.end()
+	}
 	if persistInterrupted {
 		b.persistInterruptedSession(s.id, persistCwd, persistTitle, persistTurns)
 	}
@@ -3092,10 +3118,18 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 	var clearDelta bool
 	var history string
 	var needRefresh bool
+	var live *cursorTurnLiveTracker
+	var liveChunkKind string
+	var liveChunkText string
+	var liveToolStart string
+	var liveToolEnd string
 
 	s.mu.Lock()
 	loading := s.loading
 	hadText := s.curText.Len() > 0
+	if !loading {
+		live = b.ensureTurnLiveLocked(s)
+	}
 	switch u.SessionUpdate {
 	case "available_commands_update":
 		// Ignore: skills/slash-commands advertisement must not enter the message timeline.
@@ -3134,6 +3168,10 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 		if txt := extractACPChunkText(u.Content); txt != "" {
 			toPush = append(toPush, s.flushExceptThoughtLocked()...)
 			s.curThought.WriteString(txt)
+			if !loading {
+				liveChunkKind = "thought"
+				liveChunkText = txt
+			}
 		}
 	case "agent_message_chunk":
 		if txt := extractACPChunkText(u.Content); txt != "" {
@@ -3144,6 +3182,8 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 				// in-flight assistant message, not a single incremental chunk.
 				deltaText = s.curText.String()
 				sendDelta = true
+				liveChunkKind = "text"
+				liveChunkText = txt
 			}
 		}
 		if imgs := extractACPChunkImages(u.Content); len(imgs) > 0 {
@@ -3185,6 +3225,9 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 		if updated {
 			toUpdate = append(toUpdate, it)
 		}
+		if !loading && status != "completed" && status != "failed" {
+			liveToolStart = cmp.Or(cursorACPToolCallKey(u.ToolCallID), "__tool__")
+		}
 	case "tool_call_update":
 		tc := s.upsertToolCallLocked(u)
 		status := strings.ToLower(strings.TrimSpace(u.Status))
@@ -3218,6 +3261,11 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 				IsError:   status == "failed",
 			})
 			toPush = append(toPush, resItem)
+			if !loading {
+				liveToolEnd = cmp.Or(cursorACPToolCallKey(u.ToolCallID), "__tool__")
+			}
+		} else if !loading && (status == "in_progress" || status == "pending") {
+			liveToolStart = cmp.Or(cursorACPToolCallKey(u.ToolCallID), "__tool__")
 		}
 	case "plan":
 		if len(u.Entries) > 0 {
@@ -3301,6 +3349,17 @@ func (b *cursorACPBridge) handleACPNotify(s *cursorACPSession, method string, ra
 	}
 	if sendDelta {
 		b.pushDelta(s.id, deltaText)
+	}
+	if live != nil {
+		if liveChunkText != "" {
+			live.onChunk(liveChunkKind, liveChunkText)
+		}
+		if liveToolStart != "" {
+			live.onToolStart(liveToolStart)
+		}
+		if liveToolEnd != "" {
+			live.onToolEnd(liveToolEnd)
+		}
 	}
 	if needRefresh {
 		b.wakeSoon()
@@ -3578,8 +3637,13 @@ func (s *cursorACPSession) stopWorker() int {
 	s.busy = false
 	s.stopping = true
 	s.queued = nil
+	live := s.live
+	s.live = nil
 	s.cancelIdleTimerLocked()
 	s.mu.Unlock()
+	if live != nil {
+		live.end()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -3623,8 +3687,13 @@ func (b *cursorACPBridge) onProcExit(s *cursorACPSession, _ error) {
 	if s.status == proto.StatusWorking || s.status == proto.StatusBlocked {
 		s.status = proto.StatusIdle
 	}
+	live := s.live
+	s.live = nil
 	s.rev++
 	s.mu.Unlock()
+	if live != nil {
+		live.end()
+	}
 	b.unbindSessionAssistantRoot(rootPID)
 	if len(flushed) > 0 {
 		b.pushItems(s.id, flushed, history)
@@ -3872,6 +3941,47 @@ func (b *cursorACPBridge) cancelPendingCards(s *cursorACPSession) {
 			_ = peer.Notify("interaction.cancel", agentjson.Object{"id": id})
 		}
 	}
+}
+
+func (b *cursorACPBridge) newTurnLiveTracker(s *cursorACPSession) *cursorTurnLiveTracker {
+	return newCursorTurnLiveTracker(cursorTurnLiveOptions{
+		throttle:  b.liveThrottle,
+		heartbeat: b.liveHeartbeat,
+		now:       b.liveNow,
+		isWatching: func() bool {
+			s.mu.Lock()
+			w := s.watched
+			s.mu.Unlock()
+			return w
+		},
+		onEmit: func(live *proto.SessionLive) {
+			b.pushLive(s.id, live)
+		},
+	})
+}
+
+func (b *cursorACPBridge) ensureTurnLiveLocked(s *cursorACPSession) *cursorTurnLiveTracker {
+	if s.live != nil {
+		return s.live
+	}
+	if s.status != proto.StatusWorking && !s.busy {
+		return nil
+	}
+	s.live = b.newTurnLiveTracker(s)
+	return s.live
+}
+
+func (b *cursorACPBridge) pushLive(sessionID string, live *proto.SessionLive) {
+	b.mu.Lock()
+	peer := b.peer
+	b.mu.Unlock()
+	if peer == nil {
+		return
+	}
+	_ = peer.Notify("session.live", agentjson.Object{
+		"session_id": sessionID,
+		"live":       live,
+	})
 }
 
 func (b *cursorACPBridge) pushDelta(sessionID, text string) {

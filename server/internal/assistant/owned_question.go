@@ -43,7 +43,7 @@ func (s *Service) waitOwnedQuestionReady(ctx context.Context, ix proto.Interacti
 		close(ready)
 	}
 	if reattachPrepared {
-		return s.awaitPrepared(ctx, p, true)
+		return resolveFlow.AwaitPrepared(resolvePortFor(s), ctx, p, true)
 	}
 	if reattach {
 		return s.await(ctx, p)

@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
 import { DESKTOP_BASE_H, DESKTOP_BASE_W, PHONE_BASE_H, PHONE_BASE_W } from "./preview/previewShared";
 
-const EMBEDDED_DESKTOP_MAX_SCALE = 0.64;
-const EMBEDDED_PHONE_MAX_SCALE = 0.56;
+const EMBEDDED_DESKTOP_MAX_SCALE = 0.74;
+const EMBEDDED_PHONE_MAX_SCALE = 0.62;
 const FULLSCREEN_MAX_SCALE = 0.88;
 const PAN_EDGE_BREATHING = 64;
 const PAN_MIN_NUDGE = 80;

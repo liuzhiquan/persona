@@ -29,6 +29,7 @@ vi.mock("../../views/shell/chat/ChatView", () => ({
 }));
 
 import { registerModule } from "../../core/module-host";
+import { optInModules } from "../../test/opt-in-modules";
 import { health } from "./module";
 import { HealthPage } from "./Health";
 import { HealthWorkspace as Health } from "./HealthWorkspace";
@@ -66,6 +67,7 @@ const renderPage = async () => {
 };
 
 beforeEach(() => {
+  optInModules("health");
   hub.listeners.clear();
   hub.answers = [];
   hub.paths = [];

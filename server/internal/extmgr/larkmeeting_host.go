@@ -204,12 +204,12 @@ func (a larkMeetingHost) IsMember() bool { return a.h.isMember() }
 // the meetings the owner picks and the daily sync never refresh it twice.
 type ownerGrants interface {
 	OwnerToken(ctx context.Context, ownerOpenID, scope, refused string) (token string, ok bool, err error)
-	AskOwner(ctx context.Context, ownerOpenID, scope string, done func()) (link string, err error)
+	AskOwner(ctx context.Context, ownerOpenID string, scopes [][]string, done func()) (link string, err error)
 	AwaitOwner(ctx context.Context, ownerOpenID string, done func()) bool
 	CanAskOwner(ctx context.Context) bool
 	CanAskOwnerInBrowser(ctx context.Context) bool
-	AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect, scope string) (link string, err error)
-	OwnerAskLink(ctx context.Context, ownerOpenID, scope string) (link string, ok bool)
+	AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect string, scopes [][]string) (link string, err error)
+	OwnerAskLink(ctx context.Context, ownerOpenID string, scopes [][]string) (link string, ok bool)
 }
 
 // meetingOwnerScope is the user scope the realtime meeting endpoint needs when it is asked as the owner.
@@ -272,7 +272,7 @@ func (a larkMeetingHost) AskOwnerMeetingGrant(ctx context.Context, owner string,
 	if g == nil {
 		return "", errors.New("the owner's authorization is not available on this server")
 	}
-	return g.AskOwner(ctx, owner, meetingOwnerScope, done)
+	return g.AskOwner(ctx, owner, [][]string{{meetingOwnerScope}}, done)
 }
 
 // AwaitOwnerMeetingGrant joins owner's authorization under way (one a restart left, or another session's of the same
@@ -343,12 +343,10 @@ func (h *Manager) revokeMeetings(ctx context.Context) {
 
 // The scope sets of the owner's grant that read both their primary calendar (calendars/primary: calendar:calendar:read
 // or :readonly) and its events (instance_view: calendar:calendar, calendar:calendar.event:read or :readonly):
-// calendar:calendar:readonly alone (what the one-tap authorization asks for), or calendar:calendar:read with either
-// calendar:calendar.event:read or calendar:calendar.
-const larkCalendarAskScope = "calendar:calendar:readonly"
-
+// calendar:calendar:readonly alone, or calendar:calendar:read with either calendar:calendar.event:read or
+// calendar:calendar. New authorizations use the first two sets, with the coarse set as fallback.
 var larkCalendarScopeSets = [][]string{
-	{larkCalendarAskScope},
+	{"calendar:calendar:readonly"},
 	{"calendar:calendar:read", "calendar:calendar.event:read"},
 	{"calendar:calendar:read", "calendar:calendar"},
 }
@@ -417,7 +415,7 @@ func (a larkMeetingHost) OwnerCalendarGrantLink(ctx context.Context) (string, bo
 	if g == nil || owner == "" {
 		return "", false
 	}
-	return g.OwnerAskLink(ctx, owner, larkCalendarAskScope)
+	return g.OwnerAskLink(ctx, owner, larkCalendarScopeSets[:2])
 }
 
 // CanAskOwnerCalendar reports whether the owner's calendar authorization (device flow, or browser OAuth when the hub
@@ -453,7 +451,7 @@ func (a larkMeetingHost) AskOwnerCalendarGrant(ctx context.Context, done func())
 		return "", errors.New("the owner's authorization is not available on this server")
 	}
 	if g.CanAskOwner(ctx) {
-		return g.AskOwner(ctx, owner, larkCalendarAskScope, done)
+		return g.AskOwner(ctx, owner, larkCalendarScopeSets[:2], done)
 	}
 	if g.CanAskOwnerInBrowser(ctx) {
 		redirect := meetingwire.CalendarGrantRedirect(ctx)
@@ -465,7 +463,7 @@ func (a larkMeetingHost) AskOwnerCalendarGrant(ctx context.Context, done func())
 				redirect = base + "/lark-oauth"
 			}
 		}
-		link, err := g.AskOwnerInBrowser(ctx, owner, redirect, larkCalendarAskScope)
+		link, err := g.AskOwnerInBrowser(ctx, owner, redirect, larkCalendarScopeSets[:2])
 		if err == nil && done != nil {
 			done()
 		}

@@ -10,9 +10,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // personalTodoPort exposes checklist operations on the shared to-do book.
@@ -61,11 +65,15 @@ func (p personalTodoPort) List(ctx context.Context) ([]modapi.PersonalTodo, erro
 		return nil, err
 	}
 	if modapi.PersonalTodoExtensionScope(ctx) {
-		vs, storeErr := p.s.todoVerdictsRead(ctx, modapi.PersonalTodoVerdictIDs(items), nil, nil)
-		blocked := modapi.PersonalTodoHandoffBlocked(ctx, items, p.s.unshownConversations)
-		return modapi.FilterExtensionList(items, personalTodoVisibilities(vs), storeErr, blocked)
+		return p.visibleExtensionItems(ctx, items)
 	}
 	return items, nil
+}
+
+func (p personalTodoPort) visibleExtensionItems(ctx context.Context, items []modapi.PersonalTodo) ([]modapi.PersonalTodo, error) {
+	vs, storeErr := p.s.todoVerdictsRead(ctx, modapi.PersonalTodoVerdictIDs(items), nil, nil)
+	blocked := modapi.PersonalTodoHandoffBlocked(ctx, items, p.s.unshownConversations)
+	return modapi.FilterExtensionList(items, personalTodoVisibilities(vs), storeErr, blocked)
 }
 
 // personalTodoVisibilities is the explicit closed-set switch at the assistant boundary (#34745 P3).
@@ -203,8 +211,8 @@ func personalTodoItem(t Todo) modapi.PersonalTodo {
 }
 
 func personalTodoPlan(plan modapi.PersonalTodoPlan, e *db.TodoEdit) error {
-	in := todoPlanIn{DueAt: plan.DueAt.RawJSON(), DueDate: plan.DueDate.RawJSON(), RemindAt: plan.RemindAt.RawJSON(), Priority: plan.Priority}
-	if err := in.edit(e); err != nil {
+	in := todoPlanIn{DueAt: assistantwire.PlanValue(plan.DueAt.RawJSON()), DueDate: assistantwire.PlanValue(plan.DueDate.RawJSON()), RemindAt: assistantwire.PlanValue(plan.RemindAt.RawJSON()), Priority: plan.Priority}
+	if err := tododir.EditPlanInput(in, e); err != nil {
 		return fmt.Errorf("%w: %w", modapi.ErrPersonalTodoInvalid, err)
 	}
 	return nil
@@ -271,6 +279,42 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	return p.Get(ctx, modapi.PersonalTodoID(t.ID))
 }
 
+func (p personalTodoPort) CreateFromSource(ctx context.Context, scope string, in assistantwire.SourceTodoRequest) (assistantwire.SourceTodoReply, error) {
+	row, created, err := lifecycle.StoreSourceTodo(ctx, p.s.store(), scope, in)
+	switch {
+	case errors.Is(err, lifecycle.ErrSourceTodoInvalid):
+		return assistantwire.SourceTodoReply{}, fmt.Errorf("%w: %v", modapi.ErrPersonalTodoInvalid, err)
+	case errors.Is(err, db.ErrTodoNotFound):
+		return assistantwire.SourceTodoReply{}, modapi.ErrPersonalTodoSourceGone
+	case err != nil:
+		return assistantwire.SourceTodoReply{}, fmt.Errorf("%w: %v", modapi.ErrPersonalTodoUnavailable, err)
+	}
+	if err := p.s.publishSourceTodo(ctx, row); err != nil {
+		return assistantwire.SourceTodoReply{}, fmt.Errorf("%w: %v", modapi.ErrPersonalTodoUnavailable, err)
+	}
+	return assistantwire.SourceTodoReply{TodoID: wireids.TodoID(row.ID), Created: created}, nil
+}
+
+// publishSourceTodo adds a newly claimed row to the live book and notifies list clients.
+func (s *Service) publishSourceTodo(ctx context.Context, row db.TodoRow) error {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return err
+	}
+	s.todos.writing.Lock()
+	defer s.todos.writing.Unlock()
+	current, err := s.todoDB().GetTodo(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	s.todos.mu.Lock()
+	if s.todos.todos[row.ID] == nil {
+		s.addTodoRowLocked(*current)
+	}
+	s.todos.mu.Unlock()
+	s.todosChanged(ctx)
+	return nil
+}
+
 func (s *Service) putPersonalTodo(ctx context.Context, store personalTodoCreator, row db.TodoRow, fields db.PersonalTodoFieldsEdit) (Todo, error) {
 	s.setCreatedDirection(ctx, &row)
 	if err := store.CreatePersonalTodo(ctx, row, fields); err != nil {
@@ -305,6 +349,15 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 		item, err := p.projectOne(ctx, t)
 		if err != nil {
 			return err
+		}
+		if modapi.PersonalTodoExtensionScope(ctx) {
+			visible, err := p.visibleExtensionItems(ctx, []modapi.PersonalTodo{item})
+			if err != nil {
+				return err
+			}
+			if len(visible) == 0 {
+				return modapi.ErrPersonalTodoNotFound
+			}
 		}
 		if item.ScheduleOnly && (edit.Title != nil || edit.Notes != nil || edit.Done != nil || hasDetails) {
 			return modapi.ErrPersonalTodoConflict

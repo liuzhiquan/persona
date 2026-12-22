@@ -7,7 +7,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -159,32 +158,19 @@ func (h *Hub) handleArtifactsGuestAppendSet(ctx context.Context, caller artifact
 	if !p.Enabled || art.GuestAppendEnabled {
 		if art.GuestAppendEnabled != p.Enabled {
 			if _, err := s.SetArtifactGuestAppend(ctx, issuer, ownerSubject, art.ArtifactID, false, now); err != nil {
-				return assistantwire.ArtifactGuestAppendSetResult{}, mapArtifactStateDBError(err)
+				return assistantwire.ArtifactGuestAppendSetResult{}, artifactrules.StateBusError(err)
 			}
 		}
 		return out, nil
 	}
-	op, err := h.stagePendingArtifactStateOp(&pendingArtifactStateOp{
-		PendingID:     "st_" + randomHex(12),
-		Issuer:        issuer,
-		OwnerSubject:  ownerSubject,
-		SourceKind:    artifactrules.DefaultSourceKind(p.SourceKind),
-		SourceManager: caller.storedManagerID(),
-		SourceMachine: strings.TrimSpace(string(p.MachineID)),
-		SourceSession: strings.TrimSpace(string(p.ConversationID)),
-		ArtifactID:    art.ArtifactID,
-		ArtifactTitle: art.Title,
-		Op:            assistantwire.ArtifactStateOpEnableGuestAppend,
-		Scope:         db.ArtifactStateGuestAppend,
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(artifactStateConfirmTTL),
-	}, now)
+	op, err := h.artifacts.pending.StageGuestAppend(now, h.artifactLimits().MaxPendingDraftsPerOwner,
+		issuer, ownerSubject, caller.storedManagerID(), art, p.ArtifactStateCaller)
 	if err != nil {
 		return assistantwire.ArtifactGuestAppendSetResult{}, err
 	}
 	out.Status = assistantwire.ArtifactStateStatusPendingConfirmation
-	out.PendingID = assistantwire.ArtifactStatePendingID(op.PendingID)
-	out.ExpiresAt = op.ExpiresAt
+	out.PendingID = assistantwire.ArtifactStatePendingID(op.PendingID())
+	out.ExpiresAt = op.ExpiresAt()
 	return out, nil
 }
 

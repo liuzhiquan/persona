@@ -93,12 +93,24 @@ func (s *Service) selfPolicy(ctx context.Context, self string) TrackPolicy {
 	return s.trackPolicy(ctx, space)
 }
 
-// todoPolicy is the policy of the space a task was opened from (its origin conversation's); all off for none.
+// todoPolicy applies source privacy; isolated tasks follow their durable execution.
 func (s *Service) todoPolicy(ctx context.Context, t Todo) TrackPolicy {
-	if t.Origin == "" {
-		return TrackPolicy{}
+	space, known := s.todoSourceSpace(ctx, t)
+	if _, isolated := taskConversationBinding(t); isolated && !known {
+		return strictPolicy
 	}
-	return s.selfPolicy(ctx, t.Origin)
+	return s.trackPolicy(ctx, space)
+}
+
+// todoSourceSpace uses the durable execution for isolated tasks, including older rows with a main or empty origin.
+func (s *Service) todoSourceSpace(ctx context.Context, t Todo) (string, bool) {
+	if binding, isolated := taskConversationBinding(t); isolated {
+		if binding.SessionID == "" {
+			return "", false
+		}
+		return s.conversationSpace(ctx, binding.SessionID)
+	}
+	return s.selfSpace(ctx, t.Origin)
 }
 
 // ixSpace is the space interaction ix belongs to: its directory's (a directory inside a space counts,

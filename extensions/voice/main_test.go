@@ -68,7 +68,7 @@ func authorManifestOf(t *testing.T) map[string]json.RawMessage {
 // required: CheckSaved would refuse an old row without it. Keep the copy frozen until the built-in is retired.
 // networkFields are the settings whose address the program reaches: the service, the TTS endpoint, the avatar service
 // and the avatar's LiveKit server (permissions.network's config:<field>:http, ws:// and http:// allowed).
-var networkFields = []string{"url", "tts_url", "avatar_url", "avatar_room_url"}
+var networkFields = []string{"url", "stt_url", "tts_url", "avatar_url", "avatar_room_url"}
 
 func TestConfigWithinBuiltinSchema(t *testing.T) {
 	frozen, err := os.ReadFile("testdata/builtin-config.schema.json")
@@ -124,13 +124,13 @@ func TestConfigWithinBuiltinSchema(t *testing.T) {
 }
 
 // The manifest keeps the built-in's contract (extmgr's voiceManifest: the id, both contributions' ids, the secrets'
-// names: key, tts_key and the avatar's three) and asks for scoped permissions only: the five hub scopes of #17851
-// (TestVoiceRoutesNeedOnlyTheVoiceScopes in the hub) and style.read for the tone card a call speaks with (tone.go, GET
-// /api/v1/style/resolve), never hub_api; outbound access to the addresses the owner writes in url, tts_url,
-// avatar_url and avatar_room_url (http and ws allowed too); the agent.changed event in place of the apps' socket.
-// engines.persona is the first build with the style.read scope (nwverse/persona#28422, merged at 2026-12-10T12:04:13Z,
-// after the three host changes S1 #17859, M3 #17856 and S1b #17894): a hub refuses a manifest naming a scope it does
-// not know. Build numbers are UTC YYYYMMDDHHMM build times.
+// names: key, stt_key, tts_key and the avatar's three) and asks for scoped permissions only: kb.read, agents.read,
+// agents.control, machines.read, assistant.ask, style.read (tone.go, GET /api/v1/style/resolve) and todos.read
+// (openTodos in the snapshot), never hub_api; outbound access to the addresses the owner writes in url, stt_url,
+// tts_url, avatar_url and avatar_room_url (http and ws allowed too); the hub event socket /api/v1/ws needs no events
+// contribution. engines.persona is the first build with the extension event socket and live-call reports on
+// agents.control (nwverse/persona#35810, #35874), after style.read (#28422): a hub refuses a manifest naming a scope
+// it does not know. Build numbers are UTC YYYYMMDDHHMM build times.
 func TestManifestMatchesBuiltinContract(t *testing.T) {
 	var m struct {
 		ID      string `json:"id"`
@@ -162,12 +162,12 @@ func TestManifestMatchesBuiltinContract(t *testing.T) {
 	if err := json.Unmarshal(authorManifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != voice.ExtensionID || m.Version != "1.1.7" || m.Engines.Protocol != 1 {
+	if m.ID != voice.ExtensionID || m.Version != "1.3.0" || m.Engines.Protocol != 1 {
 		t.Fatalf("id %q version %q protocol %d", m.ID, m.Version, m.Engines.Protocol)
 	}
 	build, ok := strings.CutPrefix(m.Engines.Persona, ">=")
-	if n, err := strconv.ParseInt(build, 10, 64); !ok || err != nil || n < 202612101205 {
-		t.Errorf("engines.persona %q: the first build with style.read is 202612101205", m.Engines.Persona)
+	if n, err := strconv.ParseInt(build, 10, 64); !ok || err != nil || n < 202612191956 {
+		t.Errorf("engines.persona %q: the first build with the extension event socket and live-call reports is 202612191956", m.Engines.Persona)
 	}
 	if !m.Runtime.HTTP || m.Runtime.RPC == "none" || len(m.Runtime.Command) != 4 || !slices.Equal(m.Activation, []string{"on_startup"}) {
 		t.Errorf("runtime %+v, activation %v: the protocol (events need it) and the API on the hub's socket", m.Runtime, m.Activation)
@@ -180,7 +180,7 @@ func TestManifestMatchesBuiltinContract(t *testing.T) {
 	if m.Permissions.HubAPI != nil {
 		t.Error("permissions.hub_api: the package runs on named scopes only")
 	}
-	if want := []string{"kb.read", "agents.read", "agents.control", "machines.read", "assistant.ask", "style.read"}; !slices.Equal(m.Permissions.Hub, want) {
+	if want := []string{"kb.read", "agents.read", "agents.control", "machines.read", "assistant.ask", "style.read", "todos.read"}; !slices.Equal(m.Permissions.Hub, want) {
 		t.Errorf("permissions.hub %v, want %v", m.Permissions.Hub, want)
 	}
 	var want []string
@@ -200,11 +200,8 @@ func TestManifestMatchesBuiltinContract(t *testing.T) {
 	if !slices.Equal(ids("voice"), []string{"voice"}) || !slices.Equal(ids("transcription"), []string{voice.TranscriptionContribution}) {
 		t.Errorf("contributions voice %v transcription %v: the built-in's ids", ids("voice"), ids("transcription"))
 	}
-	if ev := m.Contributes["events"]; len(ev) != 1 || ev[0].ID != "runs" || !slices.Equal(ev[0].Subscribe, []string{"agent.changed"}) {
-		t.Errorf("contributes.events %+v", ev)
-	}
-	if len(m.Contributes) != 3 {
-		t.Errorf("contributes %v: voice, transcription and events only", m.Contributes)
+	if len(m.Contributes) != 2 {
+		t.Errorf("contributes %v: voice and transcription only (the event socket needs no events contribution)", m.Contributes)
 	}
 	var names []string
 	for i, s := range m.Secrets {
@@ -213,7 +210,7 @@ func TestManifestMatchesBuiltinContract(t *testing.T) {
 			t.Errorf("secrets %+v: only key is required", m.Secrets)
 		}
 	}
-	if want := []string{"key", "tts_key", "avatar_key", "avatar_room_api_key", "avatar_room_api_secret"}; !slices.Equal(names, want) {
+	if want := []string{"key", "stt_key", "tts_key", "avatar_key", "avatar_room_api_key", "avatar_room_api_secret"}; !slices.Equal(names, want) {
 		t.Errorf("secrets %v, the built-in's names in its order %v", names, want)
 	}
 }

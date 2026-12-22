@@ -311,14 +311,18 @@ func (m consumerManifest) declares(id string) bool {
 	return false
 }
 
-// A domain is the owner in the root manifest, never a label supplied by the
-// author. The same ID under extensions and modules is still one consumer.
+// A domain is the owner in its manifest, never a label supplied by the author.
+// The same ID under the top-level package, the bundled extensions and modules
+// is still one consumer.
 func (c publicContracts) consumerDomain(root fs.FS, file, id string) string {
 	if !fs.ValidPath(file) {
 		return ""
 	}
 	dir, manifest := "server/extensions/", "manifest.json"
-	if strings.HasPrefix(file, "server/internal/modules/") {
+	switch {
+	case strings.HasPrefix(file, "extensions/"):
+		dir, manifest = "extensions/", "persona-extension.json"
+	case strings.HasPrefix(file, "server/internal/modules/"):
 		dir, manifest = "server/internal/modules/", "module.json"
 	}
 	rest, ok := strings.CutPrefix(file, dir)
@@ -697,4 +701,126 @@ import "github.com/nwverse/persona/sdk/go/ext"
 	if got := twoDomainProblems(root, publicContracts{decl: map[string]string{"Contributes.cards": schema}}, nil, manifests, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
+}
+
+func TestTopLevelTwoDomainEvidence(t *testing.T) {
+	const (
+		a      = "extensions/alpha/"
+		b      = "extensions/beta/"
+		header = `package work
+import "github.com/nwverse/persona/sdk/go/ext"
+`
+		use    = header + `func run(h *ext.Hub) { value := h.Read(); save(value) }`
+		other  = header + `func run(h *ext.Hub) { print(h.Read()) }`
+		file   = "sdk/go/ext/read.go"
+		id     = "sdk:ext.Hub.Read"
+		row    = file + " " + id
+		schema = "schema/extension/manifest.schema.json"
+		declID = "Contributes.cards"
+	)
+	newRoot := func() fstest.MapFS {
+		return fstest.MapFS{
+			a + "persona-extension.json": {Data: []byte(`{"id":"alpha","contributes":{"cards":[{"id":"one"}]}}`)},
+			b + "persona-extension.json": {Data: []byte(`{"id":"beta","contributes":{"cards":[{"id":"two"}]}}`)},
+			a + "run.go":                 {Data: []byte(use)},
+			b + "run.go":                 {Data: []byte(other)},
+		}
+	}
+	write := func(root fstest.MapFS, name, source string) {
+		root[name] = &fstest.MapFile{Data: []byte(source)}
+	}
+	current := newPublicContracts()
+	current.decl[id] = file
+	reject := func(t *testing.T, root fstest.MapFS, line string) {
+		t.Helper()
+		problems := twoDomainProblems(root, current, nil, []string{line}, nil)
+		if len(problems) != 1 || !strings.Contains(problems[0], "independent domains") {
+			t.Fatalf("accepted invalid evidence %s: %q", line, problems)
+		}
+	}
+
+	t.Run("real top-level calls pass without legacy paths", func(t *testing.T) {
+		valid := []string{row + " " + a + "run.go " + b + "run.go"}
+		if got := twoDomainProblems(newRoot(), current, nil, valid, nil); len(got) != 0 {
+			t.Fatal(got)
+		}
+	})
+
+	t.Run("manifest declarations use persona-extension json", func(t *testing.T) {
+		withDecl := newPublicContracts()
+		withDecl.decl[declID] = schema
+		line := schema + " " + declID + " " + a + "persona-extension.json " + b + "persona-extension.json"
+		if got := twoDomainProblems(newRoot(), withDecl, nil, []string{line}, nil); len(got) != 0 {
+			t.Fatal(got)
+		}
+	})
+
+	t.Run("missing real caller fails", func(t *testing.T) {
+		root := newRoot()
+		delete(root, a+"run.go")
+		reject(t, root, row+" "+a+"run.go "+b+"run.go")
+	})
+
+	t.Run("file without a production call fails", func(t *testing.T) {
+		root := newRoot()
+		write(root, a+"run.go", header+`func run(h *ext.Hub) { print("h.Read()") }`)
+		reject(t, root, row+" "+a+"run.go "+b+"run.go")
+	})
+
+	t.Run("forwarding shell fails", func(t *testing.T) {
+		root := newRoot()
+		write(root, a+"wrap.go", header+`func wrap(h *ext.Hub) int { return h.Read() }`)
+		reject(t, root, row+" "+a+"wrap.go "+b+"run.go")
+	})
+
+	for _, tc := range []struct{ name, path, source string }{
+		{"test", a + "run_test.go", use},
+		{"example", a + "examples/run.go", use},
+		{"testdata", a + "testdata/run.go", use},
+	} {
+		t.Run(tc.name+" caller fails", func(t *testing.T) {
+			root := newRoot()
+			write(root, tc.path, tc.source)
+			reject(t, root, row+" "+tc.path+" "+b+"run.go")
+		})
+	}
+
+	t.Run("manifest id must match directory", func(t *testing.T) {
+		root := newRoot()
+		write(root, a+"persona-extension.json", `{"id":"someone-else"}`)
+		reject(t, root, row+" "+a+"run.go "+b+"run.go")
+	})
+
+	t.Run("invalid manifest json fails", func(t *testing.T) {
+		root := newRoot()
+		write(root, a+"persona-extension.json", `{`)
+		reject(t, root, row+" "+a+"run.go "+b+"run.go")
+	})
+
+	t.Run("old manifest filename is not top-level evidence", func(t *testing.T) {
+		root := newRoot()
+		delete(root, a+"persona-extension.json")
+		write(root, a+"manifest.json", `{"id":"alpha","contributes":{"cards":[{"id":"one"}]}}`)
+		reject(t, root, row+" "+a+"run.go "+b+"run.go")
+	})
+
+	t.Run("manifest must declare the capability", func(t *testing.T) {
+		root := newRoot()
+		write(root, a+"persona-extension.json", `{"id":"alpha"}`)
+		withDecl := newPublicContracts()
+		withDecl.decl[declID] = schema
+		line := schema + " " + declID + " " + a + "persona-extension.json " + b + "persona-extension.json"
+		problems := twoDomainProblems(root, withDecl, nil, []string{line}, nil)
+		if len(problems) != 1 || !strings.Contains(problems[0], "independent domains") {
+			t.Fatalf("accepted a declaration the manifest does not make: %q", problems)
+		}
+	})
+
+	t.Run("same id in old and new trees is one domain", func(t *testing.T) {
+		root := newRoot()
+		write(root, "server/extensions/alpha/manifest.json", `{"id":"alpha"}`)
+		write(root, "server/extensions/alpha/run.go", other)
+		line := row + " " + a + "run.go server/extensions/alpha/run.go"
+		reject(t, root, line)
+	})
 }

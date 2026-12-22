@@ -18,6 +18,31 @@ export const SAVED_PROMPTS_MANAGEMENT_LINK: WorkbenchManagementLink = {
   assistantScoped: true,
 };
 
+const NAV_PAGE_DESC_KEYS: Readonly<Record<string, string>> = {
+  home: "settings-ui-layout.nav_page_desc_home",
+  inbox: "settings-ui-layout.nav_page_desc_inbox",
+  messages: "settings-ui-layout.nav_page_desc_messages",
+  starred: "settings-ui-layout.nav_page_desc_starred",
+  "workspace-board": "settings-ui-layout.nav_page_desc_workspace_board",
+  todos: "settings-ui-layout.nav_page_desc_todos",
+  tasks: "settings-ui-layout.nav_page_desc_tasks",
+  "personal-todos": "settings-ui-layout.nav_page_desc_personal_todos",
+  routines: "settings-ui-layout.nav_page_desc_routines",
+  kb: "settings-ui-layout.nav_page_desc_kb",
+  machines: "settings-ui-layout.nav_page_desc_machines",
+  "review-center": "settings-ui-layout.nav_page_desc_review_center",
+  published: "settings-ui-layout.nav_page_desc_published",
+  settings: "settings-ui-layout.nav_page_desc_settings",
+  health: "settings-ui-layout.nav_page_desc_health",
+  meetings: "settings-ui-layout.nav_page_desc_meetings",
+  mail: "settings-ui-layout.nav_page_desc_mail",
+  "weekly-review": "settings-ui-layout.nav_page_desc_weekly_review",
+};
+
+export function navPageDescriptionFor(pageKey: string): string {
+  return t(NAV_PAGE_DESC_KEYS[pageKey] ?? "settings-ui-layout.nav_page_desc_extension");
+}
+
 export function historyReasonLabel(reason: LayoutSnapshotReason): string {
   switch (reason) {
     case "pre_edit":

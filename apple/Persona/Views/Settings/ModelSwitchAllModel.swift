@@ -878,7 +878,8 @@ nonisolated enum ModelSwitchAllLogic {
         pinnedDirectionsCount = counts.directions
         pinnedConversationsCount = counts.conversations
         let activeSources = sources ?? []
-        let pinByDirection = Dictionary(uniqueKeysWithValues: (pins?.pins ?? []).map { ($0.directionId, $0) })
+        // Match the pin that startPinEdit would open for this lead.
+        let pinByDirection = Dictionary((pins?.pins ?? []).map { ($0.directionId, $0) }, uniquingKeysWith: { first, _ in first })
         directionLeadRows = (pins?.leads ?? []).map { lead in
             let pin = pinByDirection[lead.directionId]
             let statusText = pin.map { ModelSwitchAllLogic.pinText($0, sources: activeSources) }

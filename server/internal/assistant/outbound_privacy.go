@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"strings"
 	"time"
 
@@ -126,7 +127,7 @@ func (s *Service) outboundPrivacyNeedsOwner(ctx context.Context, text string) (c
 // sanitizeOwnerDenyNote cleans an owner's deny note for the agent and bounds it to the clarify question bound, as it
 // did before the checks moved: both deny paths and their test go through it, so the bound they use is tested.
 func sanitizeOwnerDenyNote(raw string) string {
-	return outboundtext.SanitizeOwnerDenyNote(raw, clarifyQuestionRunes)
+	return outboundtext.SanitizeOwnerDenyNote(raw, cardpolicy.ClarifyQuestionRunes)
 }
 
 // The names the files #19908's lane owns read the outbound text checks by, each forwarding to outboundtext so that

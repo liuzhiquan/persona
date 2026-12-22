@@ -343,6 +343,9 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 		assistantwire.MethodDecisionRaise,
 		assistantwire.MethodDecisionGet,
 		assistantwire.MethodDecisionWithdraw,
+		assistantwire.MethodKBSearch,
+		assistantwire.MethodKBList,
+		assistantwire.MethodKBGet,
 		nodeclient.KBPutDocKind,
 		"bundle_update.prepare",
 	} {
@@ -512,6 +515,9 @@ func TestSideChatAllowsLaunchAndNetTunnelRefusesWrites(t *testing.T) {
 		nodeclient.DirectionFilingKind,
 		assistantwire.MethodDecisionRaise,
 		assistantwire.MethodDecisionWithdraw,
+		assistantwire.MethodKBSearch,
+		assistantwire.MethodKBList,
+		assistantwire.MethodKBGet,
 		nodeclient.KBPutDocKind,
 		"bundle_update.prepare",
 	} {

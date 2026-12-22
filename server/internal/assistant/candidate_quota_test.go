@@ -33,7 +33,7 @@ func TestQuotaDispatchExplanationSurvivesCardAndReceiptProjection(t *testing.T) 
 	if restored.Dispatch == nil || restored.Dispatch.QuotaNote != want {
 		t.Fatalf("card lacks quota note: %s", raw)
 	}
-	if receipt := taskPlanRoutingNotes([]PlanTask{restored}); !strings.Contains(receipt, want) {
+	if receipt := taskPlanRoutingNotes(i18n.En, []PlanTask{restored}); !strings.Contains(receipt, want) {
 		t.Fatalf("receipt lacks quota note: %q", receipt)
 	}
 	if receipt := quotaPreviewNotes(i18n.En, []PlanTask{{Title: card.Title}}, []string{want}); !strings.Contains(receipt, "Current route estimate. "+want) {

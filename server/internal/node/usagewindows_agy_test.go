@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/quota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/quota"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )

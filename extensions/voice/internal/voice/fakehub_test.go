@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,14 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	proto "github.com/nwverse/persona-extensions/extensions/voice/internal/hubapi"
 )
 
 // fakeHub is the Persona hub's API as the voice extension uses it (docs/assistant/voice.md "Extension calls to hub"): the main conversation
-// and its transcript, sends, the sessions list, the items pages and /full, the machines, and the extension event
-// agent.changed telling the plugins' links what changes, as the hub does (nwverse/persona#17894: a conversation's
-// state, its cards, its turn's end; never its lines). A message the main conversation takes is worked on for work,
-// then answered with reply(text) and a turn_duration line, unless the test drives the conversation itself (manual).
+// and its transcript, sends, the sessions list, the items pages and /full, the machines, and /api/v1/ws pushing what
+// changes to its subscribers. A message the main conversation takes is worked on for work, then answered with
+// reply(text) and a turn_duration line, unless the test drives the conversation itself (manual).
 type fakeHub struct {
 	t  *testing.T
 	mu sync.Mutex
@@ -37,26 +39,23 @@ type fakeHub struct {
 	manual   bool                           // a message is put in the transcript and left there: the test answers it
 	work     time.Duration                  // how long a turn works (0: 50 ms)
 	delay    time.Duration                  // how long a send takes
+	subReady <-chan struct{}                // a received subscription starts delivering after this opens
 	pageAt   int                            // items per after_seq page (0: all)
-	noEvents bool                           // no agent.changed is sent (a hub before it, or the events lost)
+	noWS     bool                           // /api/v1/ws is not there
 	cut      bool                           // a send's connection is dropped before the hub answers
 	toSeq    func(sid string, last int) int // what turns=1 says is the last line (nil: the last item's)
-	// links are the plugins' links agent.changed goes to (testPlugin attaches them); told is the state of each
-	// conversation the last event told of; events are the events sent.
-	links  []*hubLink
-	told   map[string]string
-	events []map[string]any
-	// others are the requests to any route but those above (method and path): a scoped token is refused them.
-	others []string
-	looks  int // GET /api/v1/sessions?machine_id= (a run's check, or a send's look first)
+	ws       map[*websocket.Conn]map[string]bool
+	wsSaw    []map[string]any
+	looks    int // GET /api/v1/sessions?machine_id= (a run's check, or a send's look first)
 	// onLook runs as GET /api/v1/sessions?machine_id= is asked, onRead as an after_seq page is, before they answer
 	// (unlocked).
 	onLook, onRead func()
 	onPageSent     func(string, []proto.Item) // observes the after_seq response snapshot; called with mu held
 
 	cards      []proto.Interaction // GET /api/v1/interactions
-	interrupts []string            // the sessions POST …/interrupt stopped
-	offline    bool                // the machine is not connected
+	calls      map[string]map[string]any
+	interrupts []string // the sessions POST …/interrupt stopped
+	offline    bool     // the machine is not connected
 	// resolved are the cards POST /api/v1/interactions/{id}/resolve answered; onResolve answers one instead (status
 	// 0: take it; below 0: the connection drops with no answer).
 	resolved  []resolvedCard
@@ -73,6 +72,36 @@ type fakeHub struct {
 	styleStatus int
 	styleReads  []string
 	styleHold   chan struct{} // non-nil: a read waits until it is closed
+
+	// rooms are the recordings' rooms GET /api/v1/recordings/{id}/live tells (a recording not in it: 404; nil: a
+	// recording without one); liveStatus answers it instead when set; liveReads are the paths and queries it was asked.
+	rooms      map[string]*liveRoom
+	artifacts  map[string][]map[string]any
+	liveStatus int
+	liveReads  []string
+	// files are the text files POST /api/v1/machines/{mid}/files/write made ("<mid>:<path>" -> text), dirs the
+	// folders …/files/mkdir made; onWrite answers a write instead (status 0: take it).
+	files   map[string]string
+	dirs    []string
+	onWrite func(mid, path string) (int, string)
+	// liveSeen are the calls going on now the extension reported (PUT …/live-calls/{id}: "put <id>" and the report;
+	// DELETE: "delete <id>"), liveEnding the calls whose report answers that another device asked to end them
+	// (live_call.go).
+	liveSeen   []liveSeen
+	liveEnding map[string]bool
+	others     []string
+}
+
+// liveRoom is a recording's room as GET /api/v1/recordings/{id}/live tells it (kept for the fake hub's route).
+type liveRoom struct {
+	State     string `json:"state"`
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+}
+
+type liveSeen struct {
+	what   string
+	report map[string]any
 }
 
 type resolvedCard struct {
@@ -100,27 +129,80 @@ type sentMsg struct {
 	Session, Text, ID string
 	ClearDraft        string
 	Dismiss           bool
+	OriginDevice      string
 }
 
 func newFakeHub(t *testing.T) *fakeHub {
 	return &fakeHub{t: t, main: "main1", sessions: map[string]*fakeSession{"main1": {id: "main1", assistant: true, status: "idle"}},
-		delivered: map[string]bool{}, full: map[string]string{}, told: map[string]string{}}
-}
-
-// fakeHubs are the fake hubs by their server's address: testPlugin attaches a plugin's link to its hub's events.
-var fakeHubs sync.Map
-
-// attach has the hub tell l of what changes (agent.changed).
-func (h *fakeHub) attach(l *hubLink) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.links = append(h.links, l)
+		delivered: map[string]bool{}, full: map[string]string{}, ws: map[*websocket.Conn]map[string]bool{}}
 }
 
 func (h *fakeHub) server(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/machines/{mid}/files/mkdir", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Dir, Name string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		dir := r.PathValue("mid") + ":" + in.Dir + "/" + in.Name
+		if in.Dir == "/" || in.Dir == "/Users" { // above the home (/Users/me), as the node's write guard has it
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "read only", "code": "read_only"})
+			return
+		}
+		if slices.Contains(h.dirs, dir) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "exists", "code": "exists"})
+			return
+		}
+		h.dirs = append(h.dirs, dir)
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": in.Dir + "/" + in.Name})
+	})
+	mux.HandleFunc("POST /api/v1/machines/{mid}/files/write", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Path   string `json:"path"`
+			Text   string `json:"text"`
+			Create bool   `json:"create"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		mid := r.PathValue("mid")
+		h.mu.Lock()
+		f := h.onWrite
+		h.mu.Unlock()
+		if f != nil {
+			if status, code := f(mid, in.Path); status != 0 {
+				w.WriteHeader(status)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "code": code})
+				return
+			}
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		key := mid + ":" + in.Path
+		if _, ok := h.files[key]; ok || !in.Create {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "exists", "code": "exists"})
+			return
+		}
+		if h.files == nil {
+			h.files = map[string]string{}
+		}
+		h.files[key] = in.Text
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": in.Path, "size": len(in.Text)})
+	})
 	mux.HandleFunc("GET /api/v1/kb-search", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"hits": []map[string]string{{"path": "people/x.md", "line": "x likes " + r.URL.Query().Get("q")}}})
+	})
+	mux.HandleFunc("GET /api/v1/assistant/calls/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		h.mu.Lock()
+		call, ok := h.calls[id]
+		h.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(call)
 	})
 	mux.HandleFunc("GET /api/v1/assistant", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
@@ -134,7 +216,7 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 		h.main = "main1"
 		h.sessions["main1"] = &fakeSession{id: "main1", assistant: true, status: "working"}
 		h.mu.Unlock()
-		h.take(sentMsg{Session: "main1", Text: in.Prompt})
+		h.take(sentMsg{Session: "main1", Text: in.Prompt, OriginDevice: r.Header.Get(headerVoiceOriginDevice)})
 		_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"machine_id": "m", "session_id": "main1", "assistant": true}})
 	})
 	mux.HandleFunc("POST /api/v1/sessions/m/{sid}/messages", func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +227,7 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 			DismissNotice bool   `json:"dismiss_notice"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		m := sentMsg{Session: r.PathValue("sid"), Text: in.Text, ID: in.ClientMsgID, ClearDraft: in.ClearDraft, Dismiss: in.DismissNotice}
+		m := sentMsg{Session: r.PathValue("sid"), Text: in.Text, ID: in.ClientMsgID, ClearDraft: in.ClearDraft, Dismiss: in.DismissNotice, OriginDevice: r.Header.Get(headerVoiceOriginDevice)}
 		h.mu.Lock()
 		delay, onSend, cut := h.delay, h.onSend, h.cut
 		h.mu.Unlock()
@@ -193,6 +275,17 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 		h.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"machines": []proto.Machine{{ID: "m", Name: "工作站", Online: online}}})
 	})
+	mux.HandleFunc("GET /api/v1/channels", func(w http.ResponseWriter, r *http.Request) {
+		names := map[string]string{"app": "App", "voice": "语音", "wechat": "微信", "feishu": "飞书机器人"}
+		if r.Header.Get("Accept-Language") == "en" {
+			names["wechat"] = "WeChat"
+		}
+		var list []map[string]string
+		for _, id := range []string{"app", "voice", "wechat", "feishu"} {
+			list = append(list, map[string]string{"id": id, "name": names[id]})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"channels": list})
+	})
 	mux.HandleFunc("GET /api/v1/interactions", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -218,15 +311,16 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 			}
 		}
 		h.mu.Lock()
-		sid, ok := h.takeCardLocked(id)
-		if !ok {
+		n := len(h.cards)
+		h.cards = slices.DeleteFunc(h.cards, func(ix proto.Interaction) bool { return ix.ID == id })
+		if len(h.cards) == n {
 			h.mu.Unlock()
 			w.WriteHeader(http.StatusGone)
 			_, _ = io.WriteString(w, `{"error":"no longer pending"}`)
 			return
 		}
 		h.resolved = append(h.resolved, resolvedCard{ID: id, Res: res})
-		h.notifyLocked(sid, false)
+		h.pushLocked("", map[string]any{"type": "interaction_resolved", "id": id})
 		h.mu.Unlock()
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
@@ -347,25 +441,114 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// None of the routes the program calls: the package's token opens no other (TestRoutesClosedToExtensionTokens in
-		// the hub), so it is noted for the tests to fail on. Not a Persona node's probe of a new local port (GET /,
-		// User-Agent persona-ports, server/internal/node/ports.go) on a machine that runs one: the program sends none.
-		if r.Method == http.MethodGet && r.URL.Path == "/" && r.UserAgent() == "persona-ports" {
+	mux.HandleFunc("GET /api/v1/recordings/{id}/live", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.liveReads = append(h.liveReads, r.URL.RequestURI())
+		if h.liveStatus != 0 {
+			w.WriteHeader(h.liveStatus)
+			_, _ = io.WriteString(w, `{"error":"not now"}`)
+			return
+		}
+		room, ok := h.rooms[r.PathValue("id")]
+		if !ok {
+			http.Error(w, `{"error":"no such recording"}`, http.StatusNotFound)
+			return
+		}
+		out := map[string]any{"revs": map[string]int{}}
+		if room != nil {
+			out["room"] = room
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("GET /api/v1/recordings/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		arts := slices.Clone(h.artifacts[r.PathValue("id")])
+		h.mu.Unlock()
+		if arts == nil {
+			arts = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"artifacts": arts})
+	})
+	mux.HandleFunc("PUT /api/v1/assistant/live-calls/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var report map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&report)
+		id := r.PathValue("id")
+		h.mu.Lock()
+		h.liveSeen = append(h.liveSeen, liveSeen{what: "put " + id, report: report})
+		ending := h.liveEnding[id]
+		h.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ending": ending})
+	})
+	mux.HandleFunc("DELETE /api/v1/assistant/live-calls/{id}", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.liveSeen = append(h.liveSeen, liveSeen{what: "delete " + r.PathValue("id")})
+		h.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /api/v1/ws", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		noWS := h.noWS
+		h.mu.Unlock()
+		if noWS || r.Header.Get("Authorization") != "Bearer hubtoken" {
 			http.NotFound(w, r)
 			return
 		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
 		h.mu.Lock()
-		h.others = append(h.others, r.Method+" "+r.URL.Path)
+		h.ws[c] = map[string]bool{}
 		h.mu.Unlock()
-		http.Error(w, `{"error":"permission denied","code":"permission_denied"}`, http.StatusForbidden)
+		defer func() {
+			h.mu.Lock()
+			delete(h.ws, c)
+			h.mu.Unlock()
+		}()
+		_ = writeJSON(context.Background(), c, map[string]any{"type": "hello", "locale": "zh-Hans", "hub_id": "hub1"})
+		for {
+			_, b, err := c.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var f map[string]any
+			_ = json.Unmarshal(b, &f)
+			h.mu.Lock()
+			h.wsSaw = append(h.wsSaw, f)
+			sid, _ := f["session_id"].(string)
+			switch f["type"] {
+			case "subscribe":
+				if gate := h.subReady; gate != nil {
+					h.mu.Unlock()
+					<-gate
+					h.mu.Lock()
+				}
+				h.ws[c][sid] = true
+				// What came after since_seq is sent at once, as the hub's sendBacklog does: a line written before the
+				// subscription got here is not missed (#5554). From 0 (an empty conversation's base), the last two
+				// exchanges, as the hub sends them: a turn that ended while the subscription was on its way is not
+				// missed either (#6068).
+				if s := h.sessions[sid]; s != nil {
+					since, _ := f["since_seq"].(float64)
+					after := lastExchanges(s.items, 2)
+					if since > 0 {
+						after = slices.DeleteFunc(slices.Clone(s.items), func(it proto.Item) bool { return it.Seq <= int(since) })
+					}
+					if len(after) > 0 {
+						ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+						_ = writeJSON(ctx, c, map[string]any{"type": "items", "machine_id": "m", "session_id": sid, "items": after, "backlog": true})
+						cancel()
+					}
+				}
+			case "unsubscribe":
+				delete(h.ws[c], sid)
+			}
+			h.mu.Unlock()
+		}
 	})
 	srv := httptest.NewServer(mux)
-	fakeHubs.Store(srv.URL, h)
-	t.Cleanup(func() {
-		srv.Close()
-		fakeHubs.Delete(srv.URL)
-	})
+	t.Cleanup(srv.Close)
 	return srv
 }
 
@@ -401,6 +584,18 @@ func (h *fakeHub) listLocked() []proto.Session {
 	return out
 }
 
+// lastExchanges is items from the n-th last user message on (the hub's turns=n).
+func lastExchanges(items []proto.Item, n int) []proto.Item {
+	from := len(items)
+	for k := 0; from > 0 && k < n; {
+		from--
+		if it := items[from]; it.Role == "user" && it.Kind == proto.KindText {
+			k++
+		}
+	}
+	return items[from:]
+}
+
 // take puts a message into its conversation and, unless manual, works on it and answers in the background. The
 // message is in the transcript before it counts as sent (waitSent): a test that answers it by hand cannot get its
 // answer in ahead of it, which no hub does (#6068).
@@ -433,8 +628,7 @@ func (h *fakeHub) answer(m sentMsg) {
 	h.end(m.Session)
 }
 
-// add appends items to a conversation's transcript. Its lines are not told of (agent.changed carries none); a
-// turn_duration line is the turn's end, which the hub tells of (its Stop hook: ended).
+// add appends items to a conversation's transcript and pushes them to its subscribers.
 func (h *fakeHub) add(sid string, items ...proto.Item) {
 	h.mu.Lock()
 	s := h.sessions[sid]
@@ -449,9 +643,7 @@ func (h *fakeHub) add(sid string, items ...proto.Item) {
 		}
 		s.items = append(s.items, items[i])
 	}
-	if slices.ContainsFunc(items, func(it proto.Item) bool { return it.TurnDuration != nil }) {
-		h.notifyLocked(sid, true)
-	}
+	h.pushLocked(sid, map[string]any{"type": "items", "machine_id": "m", "session_id": sid, "items": items})
 	h.mu.Unlock()
 }
 
@@ -465,75 +657,33 @@ func (h *fakeHub) status(sid, status string) {
 	h.edit(sid, func(s *fakeSession) { s.status = status })
 }
 
-// edit changes a conversation; the hub tells of every conversation whose state changed (ended when it left working).
+// edit changes a conversation and pushes the machine's sessions to every client.
 func (h *fakeHub) edit(sid string, f func(s *fakeSession)) {
 	h.mu.Lock()
 	f(h.sessions[sid])
-	for _, s := range h.listLocked() {
-		state := agentState(&s)
-		was, seen := h.told[s.SessionID]
-		if seen && was == state {
-			continue
-		}
-		h.told[s.SessionID] = state
-		h.notifyLocked(s.SessionID, seen && strings.HasPrefix(was, `["working"`) && s.Status != "working")
-	}
+	h.pushLocked("", map[string]any{"type": "sessions", "machine_id": "m", "sessions": h.listLocked()})
 	h.mu.Unlock()
 }
 
-// agentState is what of a conversation's state the hub tells a change of (nwverse/persona#17894's broadcastSessions:
-// its status, state, starting, cards waiting, turn error, the triage's phase and its background tasks).
-func agentState(s *proto.Session) string {
-	phase := ""
-	if s.Work != nil {
-		phase = string(s.Work.Phase)
-	}
-	b, _ := json.Marshal([]any{s.Status, s.State, s.Starting, s.PendingInteractions, s.TurnError, phase, len(s.Background)})
-	return string(b)
-}
-
-// notifyLocked tells the plugins' links that conversation sid changed (agent.changed), as the hub's extension event
-// does: its computer, its id, ended when its turn ended. Nothing with noEvents.
-func (h *fakeHub) notifyLocked(sid string, ended bool) {
-	ev := map[string]any{"machine_id": "m", "session_id": sid}
-	if ended {
-		ev["ended"] = true
-	}
-	h.events = append(h.events, ev)
-	if h.noEvents {
-		return
-	}
-	b, _ := json.Marshal(ev)
-	for _, l := range h.links {
-		l.agentChanged(b)
-	}
-}
-
-// takeCardLocked takes card id down, and says whose conversation it was.
-func (h *fakeHub) takeCardLocked(id string) (sid string, ok bool) {
-	i := slices.IndexFunc(h.cards, func(ix proto.Interaction) bool { return ix.ID == id })
-	if i < 0 {
-		return "", false
-	}
-	sid = h.cards[i].SessionID
-	h.cards = slices.Delete(h.cards, i, i+1)
-	return sid, true
-}
-
-// eventsOf are the agent.changed events of sid sent so far.
-func (h *fakeHub) eventsOf(sid string) []map[string]any {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []map[string]any
-	for _, ev := range h.events {
-		if ev["session_id"] == sid {
-			out = append(out, ev)
+// pushLocked sends v to the WebSocket clients: those subscribed to sid, every one for "".
+func (h *fakeHub) pushLocked(sid string, v any) {
+	for c, subs := range h.ws {
+		if sid == "" || subs[sid] {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_ = writeJSON(ctx, c, v)
+			cancel()
 		}
 	}
-	return out
 }
 
-// raise puts a card up, and the hub tells of its conversation.
+// live is what the extension reported of the calls going on now, in order.
+func (h *fakeHub) live() []liveSeen {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.liveSeen)
+}
+
+// raise puts a card up and tells every client, as the hub does (it broadcasts a card to all of them).
 func (h *fakeHub) raise(ix proto.Interaction) {
 	if ix.CreatedAt.IsZero() {
 		ix.CreatedAt = time.Now()
@@ -541,16 +691,15 @@ func (h *fakeHub) raise(ix proto.Interaction) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.cards = append(h.cards, ix)
-	h.notifyLocked(ix.SessionID, false)
+	h.pushLocked("", map[string]any{"type": "interaction", "interaction": ix})
 }
 
-// answerOnScreen takes a card down as the app's answer does, and the hub tells of its conversation.
+// answerOnScreen takes a card down as the app's answer does, and tells every client.
 func (h *fakeHub) answerOnScreen(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if sid, ok := h.takeCardLocked(id); ok {
-		h.notifyLocked(sid, false)
-	}
+	h.cards = slices.DeleteFunc(h.cards, func(ix proto.Interaction) bool { return ix.ID == id })
+	h.pushLocked("", map[string]any{"type": "interaction_resolved", "id": id})
 }
 
 // resolutions are the cards answered through the hub so far.
@@ -558,6 +707,28 @@ func (h *fakeHub) resolutions() []resolvedCard {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.resolved)
+}
+
+// dropWS closes every /api/v1/ws connection, as the hub does to a client whose queue is full (or on a redeploy).
+func (h *fakeHub) dropWS() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.ws {
+		_ = c.Close(websocket.StatusPolicyViolation, "queue full")
+	}
+}
+
+// subscribes is how many subscribe frames for sid the hub got, and the last one.
+func (h *fakeHub) subscribes(sid string) (int, map[string]any) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n, last := 0, map[string]any(nil)
+	for _, f := range h.wsSaw {
+		if f["type"] == "subscribe" && f["session_id"] == sid {
+			n, last = n+1, f
+		}
+	}
+	return n, last
 }
 
 // lookCount is how many times a conversation was looked up.
@@ -588,18 +759,17 @@ func (h *fakeHub) waitSent(n int) sentMsg {
 	}
 }
 
-// subscribed waits until a plugin's link follows sid (a conversation of the call watches it).
+// subscribed waits until a WebSocket client follows sid.
 func (h *fakeHub) subscribed(sid string) {
 	h.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		h.mu.Lock()
-		links := slices.Clone(h.links)
-		h.mu.Unlock()
 		ok := false
-		for _, l := range links {
-			ok = ok || l.watched(linkKey{"m", sid})
+		for _, subs := range h.ws {
+			ok = ok || subs[sid]
 		}
+		h.mu.Unlock()
 		if ok {
 			return
 		}
@@ -622,13 +792,12 @@ func (h *fakeHub) otherRoutes() []string {
 	return slices.Clone(h.others)
 }
 
-// following says whether a plugin's link follows sid now.
+// following says whether a WebSocket client follows sid now.
 func (h *fakeHub) following(sid string) bool {
 	h.mu.Lock()
-	links := slices.Clone(h.links)
-	h.mu.Unlock()
-	for _, l := range links {
-		if l.watched(linkKey{"m", sid}) {
+	defer h.mu.Unlock()
+	for _, subs := range h.ws {
+		if subs[sid] {
 			return true
 		}
 	}

@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
 	"github.com/nwverse/persona/server/internal/aiwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -868,7 +868,7 @@ func waitAgyWarmUntil(t *testing.T, timeout time.Duration, cond func() bool, des
 }
 
 // TestPromptMatchesSlashCommandBoundaries moved to
-// internal/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
+// internal/node/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
 // W10-1b1).
 
 // Scenario 1: Warm reuse hit (same PID, exact Text ignoring thought chunks, Model, Usage,
@@ -2557,7 +2557,7 @@ func TestModelRunAgyWarmPoisonedEmptyAndCLIErrorsEvictWorker(t *testing.T) {
 }
 
 // TestAgyACPRPCErrorPreservesDataDetail moved to
-// internal/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
+// internal/node/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
 // W10-1b1): the node checkOutput policy is reproduced with the textfmt
 // pipeline, which is identical for these fixtures.
 

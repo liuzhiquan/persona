@@ -140,7 +140,7 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { h.mergeList(w, r, key, h.forwardHTTP) })
 			continue
 		}
-		if pattern == todoPlacesRoute { // the To-dos places: every manager's, joined (todo_view.go)
+		if pattern == todoPlacesRoute || pattern == assistantwire.TaskWorkspaceWave0Places { // the To-dos places: every manager's, joined (todo_view.go); the module alias is the same read
 			api.HandleFunc(pattern, h.mergeTodoPlaces)
 			continue
 		}

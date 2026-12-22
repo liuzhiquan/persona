@@ -134,7 +134,7 @@ func TestFeishuStaleStopOwnership(t *testing.T) {
 			case "finished":
 				p.finished = true
 			case "answering":
-				s.chans.answering = map[string]bool{r.ID: true}
+				s.chans.mem.SetAnswering(r.ID, true)
 			case "answer retry":
 				p.failing = time.Now()
 			case "held waiting":
@@ -191,7 +191,7 @@ func TestFeishuStaleStopRechecksAfterResolution(t *testing.T) {
 				case "replace card":
 					r.Ext["card"] = "om_replacement"
 				case "answer starts":
-					s.chans.answering = map[string]bool{r.ID: true}
+					s.chans.mem.SetAnswering(r.ID, true)
 				case "recall":
 					r.Recalled = true
 				case "finish":

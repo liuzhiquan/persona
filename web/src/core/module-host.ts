@@ -485,6 +485,10 @@ export interface ModuleDescriptor {
   /** The hub feature flag that says the hub serves it, `moduleFeature(id)` (`module.<id>`); none for a module that
    *  does not depend on the hub. Off only on a hub that publishes module flags (MODULES_FEATURE) without this one. */
   feature?: string;
+  /** Default-off opt-in module (recording, health): enabled ONLY when the current live connection explicitly announces
+   *  BOTH MODULES_FEATURE and this module's feature; stays off before handshake, while connecting/disconnected/switching,
+   *  and on older hubs without MODULES_FEATURE. */
+  defaultOff?: true;
   /** The module API it is written against (#13430 `api`); MODULE_API when absent. Another version is refused. */
   api?: number;
   /** Other modules it may import (ESLint holds it to this list: eslint.modules.config.mjs). */
@@ -713,8 +717,23 @@ function managerServes(feature: string | undefined, manager?: string): boolean |
 export const moduleDisabledForManager = (d: ModuleDescriptor) => managerServes(d.feature) === false;
 
 /** Module flags follow the selected assistant's publication, with the live or remembered hello as fallback. */
-export function hubServes(feature: string | undefined, s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">> = hubState(), manager?: string): boolean {
+export function hubServes(
+  feature: string | undefined,
+  s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">> = hubState(),
+  manager?: string,
+  defaultOff = false,
+): boolean {
   if (!feature) return true;
+  if (defaultOff) {
+    // Strict opt-in for default-off modules (recording, health):
+    // Only an active live connection explicitly announcing BOTH MODULES_FEATURE and this feature enables it.
+    // Never let a stale managerServes cache or stale features bypass offline, connecting/unshaken, hub-switch, or older-hub checks.
+    if ((s.conn !== undefined && s.conn !== "online") || !hasLiveHello(s)) return false;
+    if (!s.features.includes(MODULES_FEATURE)) return false;
+    const offered = managerServes(feature, manager);
+    if (offered !== undefined) return offered;
+    return s.features.includes(feature);
+  }
   const offered = managerServes(feature, manager);
   if (offered !== undefined) return offered;
   if (hasLiveHello(s)) return !s.features.includes(MODULES_FEATURE) || s.features.includes(feature);
@@ -725,7 +744,7 @@ export function hubServes(feature: string | undefined, s: Pick<State, "features"
 /** Whether `d` is offered and its switch is on in this browser. */
 export function moduleState(d: ModuleDescriptor, s: HubState = hubState(), manager?: string): ModuleState {
   if (moduleSwitchedOff(d.id)) return "off";
-  return hubServes(d.feature, s, manager) ? "on" : "off";
+  return hubServes(d.feature, s, manager, d.defaultOff === true) ? "on" : "off";
 }
 
 export const moduleOn = (id: string, s?: HubState, manager?: string) => {
@@ -740,7 +759,7 @@ export function enabledModules(s?: HubState): ModuleDescriptor[] {
 
 /** History can be opened while the assistant has paused the module. The browser's own hide switch still applies. */
 export function modulePagesVisible(d: ModuleDescriptor, s?: HubState, manager?: string): boolean {
-  return !moduleSwitchedOff(d.id) && (d.keepsHistory === true || hubServes(d.feature, s, manager));
+  return !moduleSwitchedOff(d.id) && (d.keepsHistory === true || hubServes(d.feature, s, manager, d.defaultOff === true));
 }
 
 /** A module page or its assistant-specific unavailable notice, "absent" for other disabled pages, null when unclaimed. */

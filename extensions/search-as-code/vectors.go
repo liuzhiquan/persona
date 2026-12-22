@@ -285,13 +285,20 @@ type sessionSet struct {
 // refresh brings the index up to the given sessions: new exchanges are embedded (an exchange already embedded
 // anywhere in the index is reused by its hash), sessions of a listed computer that are gone are dropped, and
 // computers no longer listed are dropped entirely.
-func (v *vectorIndex) refresh(ctx context.Context, sets []sessionSet) error {
+// The returned bool is the commit decision. False means the live index was not changed; true is the single
+// linearization point after which callers must consistently save and timestamp even if cancellation arrives later.
+func (v *vectorIndex) refresh(ctx context.Context, sets []sessionSet) (bool, error) {
 	v.refreshMu.Lock()
 	defer v.refreshMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 
 	v.mu.RLock()
 	known := map[uint64]vecChunk{}
-	for _, s := range v.sessions {
+	next := make(map[string]*vecSession, len(v.sessions))
+	for key, s := range v.sessions {
+		next[key] = s
 		for _, c := range s.Chunks {
 			known[c.Hash] = c
 		}
@@ -309,8 +316,14 @@ func (v *vectorIndex) refresh(ctx context.Context, sets []sessionSet) error {
 	var missing []chunkText
 	seenMissing := map[uint64]bool{}
 	for _, set := range sets {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		machines[set.Machine] = true
 		for _, s := range set.Sessions {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
 			key := vecKey(set.Machine, s.SessionID)
 			keep[key] = true
 			v.mu.RLock()
@@ -398,6 +411,12 @@ func (v *vectorIndex) refresh(ctx context.Context, sets []sessionSet) error {
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	// Commit the staged map only if the refresh is still live. Cancellation during planning or embedding therefore
+	// cannot reconcile away local sessions, mark partial metadata, or dirty the on-disk index.
+	dirty := false
 	for _, p := range todo {
 		complete := true
 		for _, c := range p.texts {
@@ -412,29 +431,30 @@ func (v *vectorIndex) refresh(ctx context.Context, sets []sessionSet) error {
 		// Not all of it is embedded yet: the next refresh finishes it (the update time stays real, so a since
 		// filter still finds the session meanwhile).
 		p.meta.Incomplete = !complete
-		v.sessions[p.key] = p.meta
-		v.dirty = true
+		next[p.key] = p.meta
+		dirty = true
 	}
-	for key, s := range v.sessions {
+	for key, s := range next {
 		if machines[s.Machine] && !keep[key] {
-			delete(v.sessions, key)
-			v.dirty = true
+			delete(next, key)
+			dirty = true
 		}
 	}
-	for key, s := range v.sessions {
+	for key, s := range next {
 		if !machines[s.Machine] {
-			delete(v.sessions, key)
-			v.dirty = true
+			delete(next, key)
+			dirty = true
 		}
 	}
+	v.sessions = next
+	v.dirty = v.dirty || dirty
 	v.builtAt = time.Now().UTC()
 	v.lastErr = ""
 	if embedErr != nil {
 		v.lastErr = clipRunes(embedErr.Error(), 160)
 	}
-	return embedErr
+	return true, embedErr
 }
-
 func quantize(vec []float32) ([]int8, float32) {
 	var mx float32
 	for _, x := range vec {

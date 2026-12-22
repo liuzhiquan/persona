@@ -125,7 +125,7 @@ export default function OverviewRequests({ overview, showFollowAll, children }: 
   showFollowAll: boolean;
   children: React.ReactNode;
 }) {
-  const { cards, dialogs, todos, current, count, loading, error, retry } = overview;
+  const { cards, dialogs, todos, count, loading, error, retry } = overview;
   // Bump on mutable card-row hints as well as immutable state. This selector changes whenever an
   // exact/off-page lookup resolves privacy metadata that the pending-work projection did not carry.
   useStore((s) => s.cardRowVersion);
@@ -137,10 +137,11 @@ export default function OverviewRequests({ overview, showFollowAll, children }: 
   return (
     <section data-overview-needs-you>
       <Rule
-        title={t("lib-state-labels.needs_you")}
+        title={t("overview-morning.act_now")}
         count={count || undefined}
         tone="text-status-needs-ink"
-        link={current.length && showFollowAll ? { to: { name: "todos" }, label: t("overview-morning.follow_all"), placementId: OVERVIEW_FOLLOW_ALL } : undefined}
+        // Follow all is the Overview's way to every to-do, kept whether or not a decision waits now.
+        link={showFollowAll ? { to: { name: "todos" }, label: t("overview-morning.follow_all"), placementId: OVERVIEW_FOLLOW_ALL } : undefined}
       />
       <div className="flex flex-col gap-1.5">
         {cards.map((ix) => {

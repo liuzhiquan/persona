@@ -303,27 +303,70 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
                     "        switch t {"]
             # In Debug (-Onone) the compiler gives every temporary its own stack slot and does not reuse them, so a
             # union with many/large variants gets a frame of hundreds of KiB and overflows a worker thread's stack.
-            # One indirect call site plus @inline(never) per-variant helpers keeps the init frame tiny; each helper
-            # builds its payload in its own frame and maps a failed payload to .unknown, exactly as before.
-            helper_names: dict[str, str] = {}
-            used_names: set[str] = set()
+            # One indirect call site plus @inline(never) per-variant helpers keeps init(from:), == and hash(into:)
+            # frames small while preserving exact variant semantics (including .unknown).
+            variant_helpers: list[tuple[str, str]] = []
+            used_suffixes: set[str] = set()
             for v in d.variants:
                 tag = defs[v].tag
-                name = "decode" + camel(tag)
-                if name in used_names:
+                suffix = camel(tag)
+                if suffix in used_suffixes:
                     # Tags differing only by separators can camel-case alike; the unique variant def name disambiguates.
-                    name += camel(v)
-                used_names.add(name)
-                helper_names[name] = v
-                out.append(f"        case {json.dumps(tag)}: decode = Self.{name}")
+                    suffix += camel(v)
+                used_suffixes.add(suffix)
+                variant_helpers.append((suffix, v))
+                out.append(f"        case {json.dumps(tag)}: decode = Self.decode{suffix}")
             out += [f"        default: self = .unknown({disc}: t); return", "        }",
                     "        self = decode(decoder, t)", "    }", ""]
-            for name, v in helper_names.items():
+            for suffix, v in variant_helpers:
                 tag = defs[v].tag
                 out += ["    @inline(never)",
-                        f"    private static func {name}(_ decoder: Decoder, _ tag: String) -> Self {{",
+                        f"    private static func decode{suffix}(_ decoder: Decoder, _ tag: String) -> Self {{",
                         f"        (try? {swift_name(v)}(from: decoder)).map "
                         f"{{ .{swift_ident(lower_camel(tag))}($0) }} ?? .unknown({disc}: tag)",
+                        "    }", ""]
+            disc_prop = swift_ident(disc)
+            out += ["    public static func == (lhs: Self, rhs: Self) -> Bool {",
+                    "        if case .unknown(let a) = lhs {",
+                    "            if case .unknown(let b) = rhs { return a == b }",
+                    "            return false",
+                    "        }",
+                    "        if case .unknown = rhs { return false }",
+                    f"        let tag = lhs.{disc_prop}",
+                    f"        guard tag == rhs.{disc_prop} else {{ return false }}",
+                    "        let equal: (Self, Self) -> Bool",
+                    "        switch tag {"]
+            for suffix, v in variant_helpers:
+                out.append(f"        case {json.dumps(defs[v].tag)}: equal = Self.equal{suffix}")
+            out += ["        default: return false", "        }",
+                    "        return equal(lhs, rhs)", "    }", ""]
+            for suffix, v in variant_helpers:
+                case_ident = swift_ident(lower_camel(defs[v].tag))
+                out += ["    @inline(never)",
+                        f"    private static func equal{suffix}(_ lhs: Self, _ rhs: Self) -> Bool {{",
+                        f"        guard case .{case_ident}(let a) = lhs, case .{case_ident}(let b) = rhs else {{ return false }}",
+                        "        return a == b",
+                        "    }", ""]
+            out += ["    public func hash(into hasher: inout Hasher) {",
+                    "        if case .unknown(let raw) = self {",
+                    "            hasher.combine(0)",
+                    "            hasher.combine(raw)",
+                    "            return",
+                    "        }",
+                    f"        let tag = self.{disc_prop}",
+                    "        hasher.combine(1)",
+                    "        hasher.combine(tag)",
+                    "        let hashPayload: (Self, inout Hasher) -> Void",
+                    "        switch tag {"]
+            for suffix, v in variant_helpers:
+                out.append(f"        case {json.dumps(defs[v].tag)}: hashPayload = Self.hash{suffix}")
+            out += ["        default: return", "        }",
+                    "        hashPayload(self, &hasher)", "    }", ""]
+            for suffix, v in variant_helpers:
+                case_ident = swift_ident(lower_camel(defs[v].tag))
+                out += ["    @inline(never)",
+                        f"    private static func hash{suffix}(_ value: Self, into hasher: inout Hasher) {{",
+                        f"        if case .{case_ident}(let v) = value {{ hasher.combine(v) }}",
                         "    }", ""]
             out += ["    public func encode(to encoder: Encoder) throws {", "        switch self {"]
             for v in d.variants:

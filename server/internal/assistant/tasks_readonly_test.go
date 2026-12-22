@@ -21,6 +21,34 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func TestTaskPlanReadonlyFallbackReceiptNotes(t *testing.T) {
+	tasks := []PlanTask{{
+		Title: "Inspect source",
+		Resolved: &assistantwire.ResolvedLaunchWire{
+			Capability: "readonly",
+			ReadonlyFallback: &assistantwire.ReadonlyFallbackWire{
+				Preferred: "agy",
+				Actual:    "claude",
+				Reason:    models.ReadonlyFallbackReasonEnforcedUnavailable,
+			},
+		},
+	}}
+	got := taskPlanRoutingNotes(i18n.En, tasks)
+	want := "[readonly fallback: preferred agy lacks enforced read-only on this host; using claude]"
+	if !strings.Contains(got, want) {
+		t.Fatalf("task_plan receipt = %q, want %q", got, want)
+	}
+
+	for _, task := range []PlanTask{
+		{Title: "Ordinary read-only task", Resolved: &assistantwire.ResolvedLaunchWire{Capability: "readonly"}},
+		{Title: "Writable task", Resolved: &assistantwire.ResolvedLaunchWire{Capability: "workspace"}},
+	} {
+		if got := taskPlanRoutingNotes(i18n.En, []PlanTask{task}); strings.Contains(got, "readonly fallback") {
+			t.Fatalf("unexpected fallback note for %+v: %q", task, got)
+		}
+	}
+}
+
 func TestReadonlyTaskPlanLaunchPermissions(t *testing.T) {
 	for _, permission := range []string{"", "default", "plan", "acceptEdits", "bypassPermissions"} {
 		name := permission

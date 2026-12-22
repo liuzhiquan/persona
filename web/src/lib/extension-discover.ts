@@ -1,7 +1,10 @@
 // Typed client for GET /api/v1/extensions/-/discover (docs/extensions/extensions.md "Task discovery", #31301):
 // joins verified marketplace snapshots and installed extension capabilities into TaskOffer rows without side effects.
 import { api } from "./api";
+import { BASE } from "./base";
 import { extRoot } from "./extension-api";
+import type { Catalog, CatalogItem, MarketPreview, PackMemberStatus } from "./extension-market";
+import type { PackMember } from "./extension-model";
 import type { WebBundleProvenance } from "./extension-web-bundle";
 import type { Platform } from "./extension-wire";
 import { stampedHeaders } from "./manager-choice";
@@ -303,4 +306,123 @@ export function offerActionBadge(offer: Pick<TaskOffer, "next_action" | "install
         ? { labelKey: "extension-discover.action_upgrade", tone: "accent" }
         : { labelKey: "extension-discover.action_details", tone: "gray" };
   }
+}
+
+// ── Official essentials-pack first-install discovery & pack member states ──
+
+export const STARTER_PACK_ID = "essentials-pack";
+
+const STARTER_PACK_DISMISS_PREFIX = "persona.starterPack.dismissed.";
+const VALID_PACK_MEMBER_STATUS = new Set<PackMemberStatus>(["install", "upgrade", "installed", "disabled"]);
+
+/**
+ * Find the official signed `essentials-pack` starter collection in a Full-edition catalog.
+ * Strictly requires `edition === "full"`, a verified error-free official market
+ * (`official && !error && signature?.state === "signed"`), exact id `"essentials-pack"`,
+ * `kind === "extension_pack"` when `kind` is present, and an installable, not-yet-installed entry.
+ * Never falls back to tag matching (which could match example packs such as `starter-pack`) and
+ * never hardcodes member extension IDs.
+ */
+export function findStarterPack(catalog?: Catalog | null): CatalogItem | null {
+  if (!catalog || catalog.edition !== "full") return null;
+  const verifiedOfficial = new Set(
+    (catalog.markets ?? [])
+      .filter((m) => m.official && !m.error && m.signature?.state === "signed")
+      .map((m) => m.id),
+  );
+  if (verifiedOfficial.size === 0) return null;
+  return (
+    (catalog.extensions ?? []).find(
+      (it) =>
+        verifiedOfficial.has(it.market) &&
+        it.id === STARTER_PACK_ID &&
+        (it.kind === undefined || it.kind === "extension_pack") &&
+        !it.problem &&
+        !it.installed,
+    ) ?? null
+  );
+}
+
+/** Hub origin + base prefix used to scope starter-pack dismissal per hub and manager. */
+export function currentHubScope(): string {
+  const origin = typeof globalThis.location?.origin === "string" ? globalThis.location.origin : "";
+  return `${origin}${BASE}`;
+}
+
+/** Combine hub scope and manager ID into a stable dismissal scope key. */
+export function starterPackScopeKey(hubScope: string, managerId: string): string {
+  return `${hubScope}::${managerId}`;
+}
+
+function starterPackDismissKey(scopeKey: string, packId: string): string {
+  return `${STARTER_PACK_DISMISS_PREFIX}${scopeKey}::${packId}`;
+}
+
+/** Whether the user dismissed the starter pack prompt for this `(hubScope, managerId, packId)` scope. */
+export function isStarterPackDismissed(scopeKey: string, packId: string): boolean {
+  if (!scopeKey || !packId) return false;
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(starterPackDismissKey(scopeKey, packId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Persist starter pack dismissal for this `(hubScope, managerId, packId)` scope; degrades silently if storage is blocked. */
+export function dismissStarterPack(scopeKey: string, packId: string): void {
+  if (!scopeKey || !packId) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(starterPackDismissKey(scopeKey, packId), "1");
+    }
+  } catch {
+    // Ignore storage errors (private browsing, quota, or disabled localStorage).
+  }
+}
+
+export interface InstalledPackMember {
+  id: string;
+  name: string;
+  enabled?: boolean;
+  status?: string;
+}
+
+/**
+ * Resolve one pack member's effective preview status:
+ * - prefers explicit `serverStates[member.id]` when valid;
+ * - when the member appears in `bundleById`, derives `"upgrade"` or `"install"`;
+ * - when the member is omitted from `bundleById` and `installedMap` is unknown (`null`/`undefined`),
+ *   returns `undefined` so rows do not show a misleading `"install"` pill while loading or on error;
+ * - once `installedMap` is loaded, derives `"install" | "upgrade" | "installed" | "disabled"`.
+ */
+export function resolvePackMemberStatus(
+  member: Pick<PackMember, "id">,
+  installedMap: ReadonlyMap<string, Pick<InstalledPackMember, "enabled" | "status">> | null | undefined,
+  bundleById: ReadonlyMap<string, Pick<MarketPreview, "upgrade">>,
+  serverStates?: Record<string, PackMemberStatus>,
+): PackMemberStatus | undefined {
+  const serverState = serverStates?.[member.id];
+  if (serverState && VALID_PACK_MEMBER_STATUS.has(serverState)) {
+    return serverState;
+  }
+  const installed = installedMap?.get(member.id);
+  const bundled = bundleById.get(member.id);
+  if (bundled) {
+    return bundled.upgrade || installed ? "upgrade" : "install";
+  }
+  if (!installedMap) {
+    return undefined;
+  }
+  if (installed) {
+    return installed.enabled === false || installed.status === "disabled" ? "disabled" : "installed";
+  }
+  return "install";
+}
+
+/** True when at least one pack member is already installed or disabled and will be preserved as is. */
+export function hasPreservedMembers(statuses: Iterable<PackMemberStatus | undefined>): boolean {
+  for (const status of statuses) {
+    if (status === "installed" || status === "disabled") return true;
+  }
+  return false;
 }

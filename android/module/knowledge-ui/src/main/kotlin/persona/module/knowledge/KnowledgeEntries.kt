@@ -92,7 +92,8 @@ fun EntryProviderScope<NavKey>.knowledgeEntries(
         }
         // The hub's recording module, by the rule every module follows (#15214): the one place its flag is read.
         val features = LocalHubFeatures.current
-        val recordingOn = remember(features) { ModuleRegistry.isActive(HubModule.Recording, features) }
+        val connectedHub by connection.current.collectAsStateWithLifecycle()
+        val recordingOn = remember(features, connectedHub) { ModuleRegistry.isOptInActive(HubModule.Recording, features, connected = connectedHub != null) }
         KnowledgeDetailScreen(model, navigator, openLinkInApp, onNewAgent, recordingOn)
     }
 }
@@ -109,7 +110,8 @@ private fun KnowledgeListHost(
     val resources = LocalResources.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val features = LocalHubFeatures.current
-    val recordingOn = remember(features) { ModuleRegistry.isActive(HubModule.Recording, features) }
+    val connectedHub by connection.current.collectAsStateWithLifecycle()
+    val recordingOn = remember(features, connectedHub) { ModuleRegistry.isOptInActive(HubModule.Recording, features, connected = connectedHub != null) }
     val larkFeatureOn = remember(features) { LARK_MEETING_JOIN_FEATURE in features }
     val owner = persona.core.designsystem.currentAssistant().id
     val controller = remember(context) { MeetingRecorderRuntime.controller(context) }

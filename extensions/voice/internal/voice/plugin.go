@@ -2,6 +2,8 @@ package voice
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -39,31 +41,59 @@ type Plugin struct {
 	// read-aloud speaks as.
 	heard atomic.Pointer[heard]
 	// stop ends with the extension (initialize's ctx): every call and transcription job ends with it (callContext);
-	// open are the calls under way, ended when the extension stops (endOpenCalls).
-	stop context.Context
-	open sync.Map // *conversation
+	// archN counts the archives being written (archMu); nonce names this run in the archives' file names; open are
+	// the calls under way, ended when the extension stops (endOpenCalls).
+	stop   context.Context
+	archMu sync.Mutex
+	archN  int
+	nonce  string
+	open   sync.Map // *conversation
 	// avatarCalls are the calls that negotiated the avatar, by their video socket's token (avatar_stage.go), and
 	// avatarDial opens an avatar session (avatar_livekit.go; tests put a fake in its place).
 	avatarCalls sync.Map // string -> *conversation
 	avatarDial  avatarDialer
+	// listenDial opens a call's listen-only session (avatar_listen.go; nil: dialUpstream, as the call's own);
+	// listenAfter and listenStart stand in for its timers and its start's limit in tests (nil, 0: time.AfterFunc,
+	// listenStartMost).
+	listenDial  listenDialer
+	listenAfter func(d time.Duration, f func()) func() bool
+	listenStart time.Duration
 	// posters is the avatar's poster (avatar_poster.go; nil without an avatar).
 	posters *avatarPosters
+	// avatarLooks are the looks the avatar service's last session declared when it had more than one (nil: none
+	// known), which the upstream sessions of avatar calls declare change_look with; avatarExpressions the expressions
+	// it declared (nil: none known), which they declare avatar_expression with and are told to tag their replies with
+	// (avatar_controls.go). Both are kept in the data directory across restarts (avatar_controls_kept.go): kept guards
+	// the file, and keptNow is what it has for the configured service.
+	avatarLooks       atomic.Pointer[[]string]
+	avatarExpressions atomic.Pointer[[]string]
+	kept              sync.Mutex
+	keptNow           avatarKeptDeclared
 }
 
 func New(cfg Config, hubURL, hubToken string, logger *log.Logger) *Plugin {
 	c := cfg
 	pl := &Plugin{cfg: c, cat: &catalog{cfg: &c, now: time.Now}, hub: newHubClient(hubURL, hubToken), logger: logger,
-		stop: context.Background(), avatarDial: dialLiveKitAvatar}
-	pl.link = newHubLink(pl.logf)
+		stop: context.Background(), nonce: randomNonce(), avatarDial: dialLiveKitAvatar}
+	pl.link = newHubLink(pl.hub, pl.logf)
+	pl.link.endCalls = pl.endLiveCalls
 	pl.cat.logf = pl.logf
 	pl.posters = newAvatarPosters(c.Avatar(), avatarPosterHTTP, pl.logf, pl.posterChanged)
 	if pl.posters != nil {
 		pl.posters.base = func() context.Context { return pl.stop } // Run sets stop: a request ends with the extension
 	}
+	pl.loadAvatarKept() // what the avatar service declared before this start, for the first call's first session
 	return pl
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }
+
+// randomNonce is four hex digits for this run of the extension.
+func randomNonce() string {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 // endOpenCalls ends the calls still under way as the extension stops: the server does not wait for its WebSockets.
 // Each call's context is the extension's too (callContext), which ends the rest: its read of the app's socket, its
@@ -171,9 +201,9 @@ func (pl *Plugin) Handler() http.Handler {
 		lang := i18n.Resolve(r.Header.Get(extwire.HeaderLang))
 		ctx, cancel := pl.callContext(r)
 		defer cancel()
-		// No device: the calls going on now are the assistant manager's registry, which no extension scope opens
-		// (live_call.go), so the package reports none.
-		pl.converse(ctx, c, role, lang, "")
+		// The paired device the call came in on (X-Persona-Device), so the registry of calls going on now shows it
+		// and the owner's live delegation is attributed to it (live_call.go, session.go originDevice).
+		pl.converse(ctx, c, role, lang, r.Header.Get(headerDevice))
 	})
 	mux.HandleFunc("GET /avatar/ws", pl.serveAvatarVideo)      // a call's avatar video (avatar_stage.go)
 	mux.HandleFunc("GET /avatar/poster", pl.serveAvatarPoster) // the avatar's poster (avatar_poster.go)
@@ -183,6 +213,10 @@ func (pl *Plugin) Handler() http.Handler {
 
 // roleExtension is X-Persona-Role of another extension calling the voice API.
 const roleExtension = "extension"
+
+// headerDevice is X-Persona-Device, the id of the credential the hub forwarded this request from (docs/extensions/extensions.md
+// "The caller on forwarded requests"): empty for the hub's own token.
+const headerDevice = "X-Persona-Device"
 
 // roleHeaderValues returns all values sent for X-Persona-Role, including any non-canonical map keys.
 func roleHeaderValues(h http.Header) []string {
@@ -242,8 +276,8 @@ func Run(ctx context.Context, version string, manifest json.RawMessage) error {
 }
 
 // Program is the extension program: initialize makes the plugin of its settings, secrets, hub token and language
-// (start), the hub's agent.changed events go to its link, and its API is served on the hub's socket (503 until
-// initialize is done).
+// (start), the hub link follows the owner's conversations over the hub's event socket, and its API is served on the
+// hub's socket (503 until initialize is done).
 func Program(version string, manifest json.RawMessage, logger *log.Logger) ext.Program {
 	return newServer(logger).program(version, manifest)
 }
@@ -258,10 +292,7 @@ func (s *server) program(version string, manifest json.RawMessage) ext.Program {
 		Init: func(ctx context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			return nil, s.start(ctx, init.InitializeParams)
 		},
-		// The manager hands a program the hub's events as event.<topic> (extmgr's emit), which the SDK gives the "event"
-		// namespace with the topic as the method (docs/extensions/extensions.md "Events").
-		Namespaces: map[string]ext.Handler{"event": s.event},
-		HTTP:       s,
+		HTTP: s,
 	}
 }
 
@@ -308,33 +339,20 @@ func (s *server) start(ctx context.Context, p extwire.InitializeParams) error {
 		logger.Printf("tts: enabled (model %s, key set: %t)", tts.Model(), tts.Key() != "")
 	}
 	if av := cfg.Avatar(); av.Configured() {
-		logger.Printf("avatar: enabled (%s dialect, %d@%d, key set: %t)", av.dialect, av.maxSide, av.fps, av.key != "")
+		logger.Printf("avatar: enabled (%s dialect, %s, key set: %t)", av.dialect, av.video(), av.key != "")
 		pl.posters.refresh() // its poster, asked again from nothing each start: a settings change restarts the extension
 	}
 	if cfg.ArchiveMachine != "" {
-		logger.Printf("archive: archive_machine is set, but the package writes no call archive (no extension scope writes a computer's files)")
+		logger.Printf("archive: every call's lines go to %s:%s when it ends", cfg.ArchiveMachine, firstNonEmpty(cfg.ArchiveDir, DefaultArchiveDir))
 	}
 	s.pl, s.api = pl, pl.Handler()
 	close(s.ready)
 	go func() {
 		<-ctx.Done()
 		pl.endOpenCalls()
+		pl.waitArchives(archiveFinalWait)
 	}()
 	return nil
-}
-
-// event takes the hub's events (namespace event, the topic as the method): agent.changed goes to the link, any other
-// topic is not this program's.
-func (s *server) event(_ context.Context, method string, params json.RawMessage) (any, error) {
-	select {
-	case <-s.ready:
-	default:
-		return nil, nil // before initialize: nothing listens yet
-	}
-	if method == eventAgentChanged {
-		s.pl.link.agentChanged(params)
-	}
-	return nil, nil
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

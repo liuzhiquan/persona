@@ -336,13 +336,18 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(getSidebarPrefs().assign?.inbox).toBe("u:work");
     expect(getSidebarOmitted().has("inbox")).toBe(true);
 
-    // Inbox moves to Hidden entries section and remembers "Returns to Work".
-    const omittedInboxRow = host.querySelector('[data-omitted-nav-page="inbox"]')!;
+    // Inbox stays in-place inside its Work group (no bottom omitted jump section) with hidden state and restore control.
+    expect(host.querySelector('[data-testid="uil-nav-omitted-section"]')).toBeNull();
+    const workSection = host.querySelector('[data-nav-group-section="u:work"]')!;
+    const omittedInboxRow = workSection.querySelector('[data-omitted-nav-page="inbox"]')!;
     expect(omittedInboxRow).not.toBeNull();
-    expect(omittedInboxRow.textContent).toContain("Returns to Work");
-    expect(host.querySelector('[data-nav-page-key="inbox"]')).toBeNull();
+    expect(omittedInboxRow.getAttribute("data-nav-page-key")).toBe("inbox");
+    expect(omittedInboxRow.getAttribute("data-nav-hidden")).toBe("true");
+    expect(omittedInboxRow.querySelector<HTMLSelectElement>('[data-group-select="inbox"]')?.value).toBe(
+      OMITTED_DESTINATION,
+    );
 
-    // Dynamic extension page can also be omitted with the quick hide button.
+    // Dynamic extension page can also be omitted in-place with the quick hide button.
     const omitExtBtn = host.querySelector<HTMLButtonElement>('[data-omit-nav-page="p:steam/library"]')!;
     expect(omitExtBtn).not.toBeNull();
     await act(async () => {
@@ -352,7 +357,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(hub.patchCalls.at(-1)).toEqual({ op: "omit_page", page: "p:steam/library" });
     expect(host.querySelector('[data-omitted-nav-page="p:steam/library"]')).not.toBeNull();
 
-    // Clicking Restore on Inbox sends atomic PATCH restore_page and returns it to Work without rewriting pages.hidden.
+    // Clicking Restore on Inbox sends atomic PATCH restore_page and restores it in-place inside Work without rewriting pages.hidden.
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-restore-omitted-nav="inbox"]')!.click();
     });
@@ -360,7 +365,8 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(hub.patchCalls.at(-1)).toEqual({ op: "restore_page", page: "inbox" });
     expect(hub.putCalls).toHaveLength(0);
     expect(getSidebarOmitted().has("inbox")).toBe(false);
-    expect(host.querySelector('[data-nav-page-key="inbox"]')).not.toBeNull();
+    expect(workSection.querySelector('[data-nav-page-key="inbox"]')).not.toBeNull();
+    expect(workSection.querySelector('[data-omitted-nav-page="inbox"]')).toBeNull();
     expect(getSidebarPrefs().assign?.inbox).toBe("u:work");
 
     // Restoring an omitted extension page straight to More sends PATCH restore_page then updates placement.

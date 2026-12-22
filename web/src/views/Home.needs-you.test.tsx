@@ -226,7 +226,7 @@ describe("Home cross-direction needs_user decisions", () => {
       // the sweep's routine needs_recheck state never demotes, and a just-stamped last_reviewed_at never promotes.
       expect(html).toContain(t("overview-morning.needs", { count: 2 }));
       // The urgent section count is two, while the revalidation group carries its own count of two.
-      expect(html).toContain(`<span class="sr-only">${t("lib-state-labels.needs_you")}: 2</span>`);
+      expect(html).toContain(`<span class="sr-only">${t("overview-morning.act_now")}: 2</span>`);
       expect(html).toMatch(/data-overview-decision="todo_recheck_ask_26h" data-decision-freshness="current"/);
       expect(html).toMatch(/data-overview-decision="todo_stale_decision" data-decision-freshness="recheck"/);
       expect(html).toContain("data-overview-recheck-group");

@@ -292,6 +292,7 @@ class UnifiedBackgroundFoldTest {
         val foreground = projectAbsorbedReply(listOf(
             user(1, "Please inspect this").copy(id = "u1#0", clientMsgId = "owner-1"),
             ownerImage("u1#1", 1),
+            ownerImage("u1#2", 1),
         ))
         assertTrue(foreground.any { it.id == "a6" })
         assertEquals(listOf("u0"), emptyResponseOwners(foreground))
@@ -303,11 +304,7 @@ class UnifiedBackgroundFoldTest {
                 ownerImage("u1#0", 1),
                 user(1, "Please inspect this").copy(id = "u1#1", clientMsgId = "owner-1"),
                 ownerImage("u1#2", 1),
-            ),
-            "shared client id across entry prefixes" to listOf(
-                user(1, "Please inspect this").copy(id = "entry-a#0", clientMsgId = "owner-1"),
-                ownerImage("entry-b#0", 1, clientMsgId = "owner-1"),
-                ownerImage("entry-b#1", 1),
+                ownerImage("u1#3", 1),
             ),
             "empty client id uses entry prefix" to listOf(
                 user(1, "Please inspect this").copy(id = "u1#0", clientMsgId = ""),
@@ -326,6 +323,59 @@ class UnifiedBackgroundFoldTest {
             val foreground = projectAbsorbedReply(owner)
             assertTrue("$shape keeps the absorbed answer visible", foreground.any { it.id == "a6" })
             assertEquals("$shape keeps only the earlier fallback", listOf("u0"), emptyResponseOwners(foreground))
+        }
+    }
+
+    @Test fun absorbedTaggedTextThenUntaggedTextKeepsEarlierFallback() {
+        val foreground = projectAbsorbedReply(listOf(
+            user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+            user(1, "Second question").copy(id = "u1#1"),
+        ))
+        assertTrue(foreground.any { it.id == "a6" })
+        assertEquals(listOf("u0", "u1#0"), emptyResponseOwners(foreground))
+    }
+
+    @Test fun absorbedTextContinuationOrderMatchesServer() {
+        val variants = linkedMapOf(
+            "untagged text then tagged text" to listOf(
+                user(1, "First unanswered question").copy(id = "u1#0"),
+                user(1, "Second question").copy(id = "u1#1", clientMsgId = "owner-1"),
+            ),
+            "untagged text then untagged text" to listOf(
+                user(1, "First question").copy(id = "u1#0"),
+                user(1, "Second question").copy(id = "u1#1"),
+            ),
+            "tagged text then image then untagged text" to listOf(
+                user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+                ownerImage("u1#1", 1),
+                user(1, "Second question").copy(id = "u1#2"),
+            ),
+        )
+        for ((shape, owner) in variants) {
+            val foreground = projectAbsorbedReply(owner)
+            val expected = if (shape == "untagged text then untagged text") listOf("u0") else listOf("u0", "u1#0")
+            assertEquals("$shape keeps the correct fallbacks", expected, emptyResponseOwners(foreground))
+        }
+    }
+
+    @Test fun absorbedRecordBoundariesKeepEarlierFallback() {
+        val variants = linkedMapOf(
+            "shared client id across entry prefixes" to listOf(
+                user(1, "First unanswered question").copy(id = "entry-a#0", clientMsgId = "owner-1"),
+                ownerImage("entry-b#0", 1, clientMsgId = "owner-1"),
+            ),
+            "shared client id across sequence numbers" to listOf(
+                user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+                ownerImage("u1#1", 2, clientMsgId = "owner-1"),
+            ),
+            "shared entry prefix across sequence numbers" to listOf(
+                user(1, "First unanswered question").copy(id = "u1#0"),
+                user(2, "Second question").copy(id = "u1#1"),
+            ),
+        )
+        for ((shape, owner) in variants) {
+            val foreground = projectAbsorbedReply(owner)
+            assertEquals("$shape keeps the earlier fallback", listOf("u0", owner.first().id), emptyResponseOwners(foreground))
         }
     }
 

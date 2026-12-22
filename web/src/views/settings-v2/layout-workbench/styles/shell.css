@@ -141,6 +141,7 @@
 }
 
 .uil-fs-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -155,12 +156,8 @@
   flex-shrink: 0;
 }
 
-.uil-fs-shell .uil-topbar-row-primary {
-  padding: 7px 14px;
-}
-
-.uil-fs-shell .uil-topbar-row-secondary {
-  padding: 5px 14px;
+.uil-fs-shell .uil-topbar-row-single {
+  padding: 8px 14px;
 }
 
 .uil-fs-shell .uil-status-banner {
@@ -205,6 +202,7 @@
 
 /* Embedded Seamless Workbench Surface */
 .uil-workbench {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-card);

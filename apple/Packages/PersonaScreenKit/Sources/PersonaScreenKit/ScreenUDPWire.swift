@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 // The live screen's video over UDP (#7873, docs/extensions/computer-use.md "Video over UDP (#7873)"): the phone's end

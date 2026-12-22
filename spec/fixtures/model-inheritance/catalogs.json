@@ -988,6 +988,28 @@
         "revision": 3
       },
       {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "overview.outline",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Overview question outline",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
         "category_id": "inbox.triage",
         "effective": {"effort": "high", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
         "fields": ["provider", "model", "effort"],

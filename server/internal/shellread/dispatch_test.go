@@ -21,10 +21,12 @@ func TestMetadataShapes(t *testing.T) {
 	for want, lines := range map[bool][]string{
 		true: {
 			"tool --version", "gh -V", "gh a b c --help", "docker ps -h", "kubectl help get pods", "python3 --help",
+			"mycorp-cli db --help", "mycorp-cli db schema --help",
 			"go version", "helm version", "terraform version", "gh version", "cargo version", "gcloud version",
 		},
 		false: {
-			"tool -V", "tool help", "tool help a b", "tool a -h", "tool a --help", "shutdown -h", "halt -h", "reboot --version",
+			"tool -V", "tool help", "tool help a b", "tool a -h", "shutdown -h", "halt -h", "reboot --version",
+			"mycorp-cli db -h", "mycorp-cli run db --help", "mycorp-cli db --help extra", "mycorp-cli db/value --help", "mycorp-cli a b c d --help",
 			"kill -h", "sudo --help", "sh -c id", "env --help", "python3 help run", "node -h", "op --help", "git help checkout",
 			"tool help a b c", "tool --help extra", "ls -h", "sort -h", "df -h",
 			"go version /bin/ls", "go version -m /bin/ls", "helm version --kubeconfig /tmp/prod",

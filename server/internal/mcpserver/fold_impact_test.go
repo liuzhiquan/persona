@@ -361,10 +361,8 @@ func TestST4AssistantConversationRelayTools(t *testing.T) {
 					if err := json.Unmarshal([]byte(text), &found); err != nil {
 						t.Fatalf("decode search reply: %v", err)
 					}
-					want := []string{"conversation_new"}
-					if scene != toolfold.SceneMain && scene != toolfold.SceneLeader {
-						want = append(want, "ask_escalate")
-					}
+					// Folded in the other scenes; a fold-callable core tool in Main and Leader, which search finds too.
+					want := []string{"ask_escalate", "conversation_new"}
 					want = append(want, override.folded...)
 					slices.Sort(want)
 					var names []string

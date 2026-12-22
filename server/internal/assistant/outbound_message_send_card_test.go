@@ -723,7 +723,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		}
 
 		// Owner clicks "Have a question".
-		if err := h.Service.clarify(context.Background(), card.ID, "Did staging checks pass?", "owner-q-send-1", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(h.Service), context.Background(), card.ID, "Did staging checks pass?", "owner-q-send-1", nil, nil); err != nil {
 			t.Fatalf("clarify failed: %v", err)
 		}
 		select {
@@ -773,7 +773,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		if !ok || !card.CanClarify {
 			t.Fatalf("missing clarifiable card: %+v", card)
 		}
-		if err := h.Service.clarify(context.Background(), card.ID, "Wait, which release is this?", "owner-q-send-2", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(h.Service), context.Background(), card.ID, "Wait, which release is this?", "owner-q-send-2", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -815,7 +815,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		if !ok || !card.CanClarify {
 			t.Fatalf("missing clarifiable card: %+v", card)
 		}
-		if err := h.Service.clarify(context.Background(), card.ID, "Sending as bot?", "owner-q-send-3", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(h.Service), context.Background(), card.ID, "Sending as bot?", "owner-q-send-3", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		select {

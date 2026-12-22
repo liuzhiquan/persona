@@ -70,6 +70,7 @@
   "chat-fulltext",
   "chat-interactions.answer_",
   "chat-interactions.pending",
+  "chat-interactions.queue_show_all",
   "chat-lines",
   "chat-messageactions.context_title",
   "chat-messageactions.copy",

@@ -3,7 +3,7 @@ package node
 import (
 	"encoding/json"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 )
 
 // codexRequestKey fingerprints a JSON-RPC request id. The implementation lives

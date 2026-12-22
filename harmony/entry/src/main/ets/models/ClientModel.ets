@@ -124,7 +124,7 @@ import { collaborationCall } from '../core/CollaborationTranscript';
 import type { ReplySource } from '../core/ReplyModels';
 import { scopeKey, sessionCapabilities, TranscriptReducer, projectTranscriptRows, transcriptRecord, displayQuestionReply } from '../core/Domain';
 import type { WorkInspectionStep, TranscriptProjectionMemory, TranscriptDisplayRow, SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject } from '../core/Domain';
-import { isRecordingModuleAllowed } from '../core/XiaoYiActions';
+import { isHealthModuleAllowed, isRecordingModuleAllowed } from '../core/XiaoYiActions';
 import {
   LARK_MODULE_FEATURE,
   MAIL_MODULE_FEATURE,
@@ -661,7 +661,10 @@ export class ClientModel {
   }
   private agentsDisplayKey(hubId: string): string { return this.sessionStore.agentsDisplayKey(hubId); }
   isRecordingModuleAllowed(): boolean {
-    return isRecordingModuleAllowed(this.features, this.rememberedHubModules);
+    return this.connected && isRecordingModuleAllowed(this.features);
+  }
+  isHealthModuleAllowed(): boolean {
+    return this.connected && isHealthModuleAllowed(this.features);
   }
   canPreviewDemoRecordings(): boolean {
     return this.demo;

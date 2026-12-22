@@ -242,6 +242,9 @@ nonisolated enum HostingEngine: Equatable, Hashable, Sendable {
            !runtimeHost.isCustom {
             return runtimeHost
         }
+        if session.agentSurface == HostingEngine.t3code.id {
+            return .t3code
+        }
         return nil
     }
 

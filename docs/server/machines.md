@@ -917,9 +917,9 @@ runs (#10671).
 
 | Part | Code |
 | --- | --- |
-| Local read-only diagnostics shared by the CLI, MCP and node | `server/internal/machineops/probe/` |
+| Local read-only diagnostics shared by the CLI, MCP and node | `server/internal/node/machineops/probe/` |
 | Node RPC bindings and method-specific decoding | `server/internal/nodecmd/machine_probe.go` |
-| Read-only ops CLI and on-demand stdio MCP server (`personad ops` / `persona-node ops`) | `server/internal/machineops/` (`ops.go`, `cli.go`, `mcp.go`) |
+| Read-only ops CLI and on-demand stdio MCP server (`personad ops` / `persona-node ops`) | `server/internal/node/machineops/` (`ops.go`, `cli.go`, `mcp.go`) |
 | Opt-in built-in skill (`persona-machine-ops`) and managed installer | `server/internal/assistantskills/builtin/persona-machine-ops/` (`SKILL.md`, `references/*.md`; its entry script is `server/internal/assistantskills/builtin/persona-machine-ops/scripts/ops.sh`), `server/internal/assistantskills/embed.go` |
 
 ### Read-only domains covered (#12349–#12353)
@@ -930,14 +930,14 @@ scan can exclude open logs. Local CLI and MCP calls need no node or hub connecti
 
 | Domain | CLI subcommand | MCP tool (`personad ops mcp`) | Underlying collector |
 | --- | --- | --- | --- |
-| Storage mounts (#12349) | `ops storage` | `machine_ops_storage` | `server/internal/machineops/probe/storage.go` (`statfs` only) |
-| Storage hotspots (#12349) | `ops hotspots [--timeout-ms N] [--max-depth N]` | `machine_ops_storage_hotspots` | `server/internal/machineops/probe/storage.go` (allowlisted categories, bounded walk) |
-| Toolchain profile (#12350) | `ops toolchain [--refresh]` | `machine_ops_toolchain` | `server/internal/machineops/probe/toolchain.go` (redacted env, 60 s cache) |
-| Network and proxy (#12351) | `ops network` | `machine_ops_network` | `server/internal/machineops/probe/network.go` (fixed targets, redacted proxy credentials) |
-| Listening ports (#12352) | `ops ports [--protocol tcp\|udp]` | `machine_ops_ports` | `server/internal/machineops/probe/procs.go` (redacted command lines) |
-| Running processes (#12352) | `ops processes [--sort cpu\|memory\|uptime] [--query TEXT] [--orphan-only] [--limit N]` | `machine_ops_processes` | `server/internal/machineops/probe/procs.go` (orphan heuristics, protection flags) |
-| Services and containers (#12353) | `ops services` | `machine_ops_services` | `server/internal/machineops/probe/services.go` (user systemd/launchd + Docker) |
-| Bounded service logs (#12353) | `ops service-logs --kind systemd\|launchd\|docker --id <id> [--lines N]` | `machine_ops_service_logs` | `server/internal/machineops/probe/services.go` (validated ID, `[1, 500]` lines, 64 KiB cap) |
+| Storage mounts (#12349) | `ops storage` | `machine_ops_storage` | `server/internal/node/machineops/probe/storage.go` (`statfs` only) |
+| Storage hotspots (#12349) | `ops hotspots [--timeout-ms N] [--max-depth N]` | `machine_ops_storage_hotspots` | `server/internal/node/machineops/probe/storage.go` (allowlisted categories, bounded walk) |
+| Toolchain profile (#12350) | `ops toolchain [--refresh]` | `machine_ops_toolchain` | `server/internal/node/machineops/probe/toolchain.go` (redacted env, 60 s cache) |
+| Network and proxy (#12351) | `ops network` | `machine_ops_network` | `server/internal/node/machineops/probe/network.go` (fixed targets, redacted proxy credentials) |
+| Listening ports (#12352) | `ops ports [--protocol tcp\|udp]` | `machine_ops_ports` | `server/internal/node/machineops/probe/procs.go` (redacted command lines) |
+| Running processes (#12352) | `ops processes [--sort cpu\|memory\|uptime] [--query TEXT] [--orphan-only] [--limit N]` | `machine_ops_processes` | `server/internal/node/machineops/probe/procs.go` (orphan heuristics, protection flags) |
+| Services and containers (#12353) | `ops services` | `machine_ops_services` | `server/internal/node/machineops/probe/services.go` (user systemd/launchd + Docker) |
+| Bounded service logs (#12353) | `ops service-logs --kind systemd\|launchd\|docker --id <id> [--lines N]` | `machine_ops_service_logs` | `server/internal/node/machineops/probe/services.go` (validated ID, `[1, 500]` lines, 64 KiB cap) |
 
 ### Opt-in and safety boundaries
 

@@ -13,7 +13,7 @@ vi.hoisted(() => {
 });
 // the page as a mark: what matters here is whether its chunk is requested, and what it is given
 vi.mock("./Health", () => ({ HealthPage: ({ path }: { path: readonly string[] }) => <div data-testid="health-page">{path.join("/")}</div> }));
-import { connectModuleHub, MODULES_FEATURE, moduleExtensionAt, registerModule, resetModulesForTest, type ModuleDescriptor } from "../../core/module-host";
+import { connectModuleHub, hubServes, MODULES_FEATURE, moduleExtensionAt, moduleOn, registerModule, resetModulesForTest, type ModuleDescriptor } from "../../core/module-host";
 import { ModuleExtensionPage, ModulePage } from "../../core/ModulePage";
 import { preloadPages } from "../../lib/lazy-page";
 import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-switch";
@@ -74,8 +74,12 @@ afterEach(() => {
 });
 
 describe("the health module", () => {
-  it("is on by default: its entry first under More (it follows Inbox in the pages' order), its addresses routed to it, its chunk and strings loaded when drawn", async () => {
+  it("is off before handshake and while disconnected; once enabled by hello, its entry appears under More, its addresses route to it, and its chunk loads on draw", async () => {
     registerModule(counted());
+    // Before handshake: default-off fail-closed, archive fallback stays reachable without loading the module.
+    expect(parse("/health")).toEqual({ name: "track", slug: "health", fresh: true });
+    // Once a publishing hub enables module.health:
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.health"] });
     await sidebar();
     const pages = links();
     expect(pages).toContain(t("sidebar.nav_health"));
@@ -130,7 +134,7 @@ describe("the health module", () => {
     expect(chunk).not.toHaveBeenCalled();
     expect(catalog).not.toHaveBeenCalled();
 
-    Object.assign(getState(), { features: [MODULES_FEATURE, "other", "module.health"] });
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "other", "module.health"] });
     act(() => root.render(<Suspense fallback={null}><ModulePage key="on" route={{ name: "module", module: "health", base: "health", path: [] }} /></Suspense>));
     await vi.waitFor(async () => {
       await flush();
@@ -163,6 +167,7 @@ describe("the health module", () => {
     }
 
     it("on: nothing at idle; a link's hover loads its strings and chunk, once", async () => {
+      Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.health"] });
       registerModule(counted());
       expect(await warm(true)).toEqual({ idled: { chunk: 0, catalog: 0 }, hovered: { chunk: 1, catalog: 1 } });
     });
@@ -181,6 +186,7 @@ describe("the health module", () => {
   });
 
   it("draws its water and protein pages (/extension/-health-intake/…) while on; off, they are unknown addresses", async () => {
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.health"] });
     registerModule(counted());
     expect(parse("/extension/-health-intake/pages")).toEqual({ name: "extension", extension: "-health-intake", ui: "pages" });
     expect(moduleExtensionAt("-health-intake")).toMatchObject({ id: "health" });
@@ -192,6 +198,65 @@ describe("the health module", () => {
     await flush();
     expect(chunk).not.toHaveBeenCalled();
     expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it("handles unconnected -> disabled -> disconnected -> reconnected enabled -> switched off -> older hub -> stale manager cache without affecting default-on modules", () => {
+    registerModule(counted());
+    // Also register a default-on module (no defaultOff) to verify legacy compatibility is untouched for other modules.
+    registerModule({
+      id: "mail",
+      feature: "module.mail",
+      title: () => "Mail",
+      description: () => "Mail",
+      load: () => Promise.resolve({}),
+    });
+    // 1. Not yet handshaked -> health off, default-on mail stays on
+    Object.assign(getState(), { loaded: false, conn: "connecting", features: [] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    expect(moduleOn("mail")).toBe(true);
+    // 2. Connected publishing hub without module.health -> off
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.mail"] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    expect(moduleOn("mail")).toBe(true);
+    // 3. Disconnected -> stays off
+    Object.assign(getState(), { loaded: true, conn: "offline", features: [MODULES_FEATURE, "module.mail"] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 4. Reconnected publishing hub WITH module.health -> on
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.health"] });
+    expect(moduleExtensionAt("-health-intake")).toMatchObject({ id: "health" });
+    // 5. Disconnect while enabled -> immediately off
+    Object.assign(getState(), { loaded: true, conn: "offline", features: [MODULES_FEATURE, "module.health"] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 6. Switched to disabled -> off
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 7. Older hub without MODULES_FEATURE: health stays OFF (cannot express opt-in), default-on mail stays ON!
+    Object.assign(getState(), { loaded: true, conn: "online", features: ["file_upload"] });
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    expect(moduleOn("mail")).toBe(true);
+    // 8. Stale managerServes cache MUST NOT bypass offline, unshaken/switching, or older-hub checks!
+    let cachedManagerFeatures: readonly string[] | undefined = [MODULES_FEATURE, "module.health"];
+    connectModuleHub(getState, subscribe, { read: () => cachedManagerFeatures, subscribe: () => () => {} });
+    // 8a. Offline with stale manager cache -> still OFF
+    Object.assign(getState(), { loaded: true, conn: "offline", features: [MODULES_FEATURE, "module.health"] });
+    expect(hubServes("module.health", getState(), undefined, true)).toBe(false);
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 8b. Switching / connecting with stale loaded=true + stale features + stale manager cache -> still OFF
+    Object.assign(getState(), { loaded: true, conn: "connecting", features: [MODULES_FEATURE, "module.health"] });
+    expect(hubServes("module.health", getState(), undefined, true)).toBe(false);
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    Object.assign(getState(), { loaded: false, conn: "connecting", features: [] });
+    expect(hubServes("module.health", getState(), undefined, true)).toBe(false);
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 8c. Older hub without MODULES_FEATURE with stale manager cache -> still OFF
+    Object.assign(getState(), { loaded: true, conn: "online", features: ["file_upload"] });
+    expect(hubServes("module.health", getState(), undefined, true)).toBe(false);
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
+    // 8d. Live publishing hub -> manager override works cleanly (on -> switched to off)
+    Object.assign(getState(), { loaded: true, conn: "online", features: [MODULES_FEATURE, "module.health"] });
+    expect(moduleExtensionAt("-health-intake")).toMatchObject({ id: "health" });
+    cachedManagerFeatures = [MODULES_FEATURE];
+    expect(moduleExtensionAt("-health-intake")).toBe("absent");
   });
 
   it("without a registered Health descriptor, as in a core-only build, old addresses still open the archive", () => {

@@ -18,8 +18,8 @@ import (
 // Where the machine's own zone is right, and why.
 var allowed = map[string]string{
 	"internal/node/": "a node runs on the user's own computer, in their zone (uploads by day)",
-	"internal/agentexec/codex/codexstart/dir.go":         "a node runs on the user's own computer, creating ~/Documents/Codex/<date> in their zone (extracted from internal/node/)",
-	"internal/machineops/doctor/doctor_sandbox.go":       "a node runs on the user's own computer, its doctor showing sandbox check times in their zone (moved from internal/node/, #35902)",
+	"internal/node/agentexec/codex/codexstart/dir.go":    "a node runs on the user's own computer, creating ~/Documents/Codex/<date> in their zone (extracted from internal/node/)",
+	"internal/node/machineops/doctor/doctor_sandbox.go":  "a node runs on the user's own computer, its doctor showing sandbox check times in their zone (moved from internal/node/, #35902)",
 	"internal/hub/usertz.go":                             "userLocation / userTZName: the hub's zone only while the user's is unknown",
 	"internal/extmgr/usertz.go":                          "userLocation: the hub's zone only while the user's is unknown (as hub/usertz.go)",
 	"internal/assistant/settings/zone.go":                "Zone: the hub's zone only while the user's is unknown (as userLocation)",

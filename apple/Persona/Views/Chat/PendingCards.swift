@@ -88,6 +88,10 @@ struct PendingCards: View {
 
     var cards: [Card]
     var room: FooterRoom
+
+    /// How many of `cards` 「N 个待处理」 counts: a card its task's supervisor holds is listed but not counted, it is not
+    /// the user's yet (#38758).
+    static func owed(_ cards: [Card]) -> Int { cards.filter(\.interaction.answerableHere).count }
     @State private var contentHeight: CGFloat = 0
     /// The height the cards' area has now (what `height(over:cap:)` gave it last).
     @State private var shown: CGFloat = 0
@@ -117,10 +121,11 @@ struct PendingCards: View {
         // growing as it takes the focus), and the count that came with it was more of what the footer holds besides the
         // cards: the cap fell, the card shrank, the count went and the cap rose again, every frame (#6277).
         let over = cap > 0 && (keyboard || (!growsAlone && contentHeight > cap + 1))
+        let owed = Self.owed(cards)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             // Not over a lone card with the keyboard up: it says nothing there, and the room is the card's.
-            if over, !(keyboard && cards.count == 1) {
-                Text("\(cards.count) pending")
+            if over, owed > 0, !(keyboard && cards.count == 1) {
+                Text("\(owed) pending")
                     .font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
                     .padding(.horizontal, Theme.Space.xs)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in

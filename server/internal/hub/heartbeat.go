@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/proxyproto"
 )
 
@@ -255,7 +257,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 			// Drain until the slow-client close goes out without advancing a cursor past the lost frame.
 			continue
 		}
-		b = c.boundedSocketFrame(b)
+		b = proto.BoundedSocketFrame(b, c.urlFeatures[proto.FeatureSnapshotPages])
 		c.frameMu.Lock() // rejectClientHello holds it from its error frame through its close
 		writeCtx, stopWrite := context.WithTimeout(ctx, 20*time.Second)
 		err := conn.Write(writeCtx, websocket.MessageText, b)

@@ -8,7 +8,7 @@
 //
 // This file holds only pure, side-effect-free adapters and the capability predicate so the mapping is unit-testable
 // without a DOM or a network. Transport orchestration lives in store.ts (which owns the credential/numbering fences).
-import type { TaskSummary } from "../features/tasks/types";
+import type { TaskDetailRow, TaskSummary } from "../features/tasks/types";
 import type { Todo } from "./todos";
 
 /** The hub hello feature that advertises the Core Task contract for the merged read. */
@@ -105,6 +105,94 @@ export function taskSummaryToTodo(summary: TaskSummary): Todo {
     ...phaseLifecycle(summary),
     ...(priority !== undefined ? { priority } : {}),
   };
+}
+
+/**
+ * Whether a narrow Core summary is one of the few rows whose tray/overview classification needs rich projections the
+ * list summary omits (`ask`/`supervision`/`view`/`agents`/`origin`/`delivery`). These are exactly the rows waiting on
+ * the owner or on owner verification: `phase === "needs_you"`, an open ask (`ask_pending`), or the Core
+ * `pending_review` phase. The server maps `supervision.state === "user_check"` to Core `pending_review` (while the
+ * supervisor's own `pending_review` maps to `working`), so this phase selects the To-verify rows too. Ordinary
+ * working/idle rows keep their narrow shape and never trigger a detail read, which keeps the enrichment bounded.
+ */
+export function taskDetailEnrichmentNeeded(summary: Pick<TaskSummary, "phase" | "ask_pending">): boolean {
+  return summary.phase === "needs_you" || summary.phase === "pending_review" || summary.ask_pending === true;
+}
+
+/**
+ * Adapt one canonical `GET /tasks/{id}` detail row onto the wide legacy `Todo` cache. The detail carries every rich
+ * projection the decision/verify cards need (`ask`, `supervision`, `decision_review`, `decision_later`, `delivery`,
+ * `origin`, `agents`) but, like the summary, no legacy board `view`. The summary overlap is spread first so the
+ * detail's authoritative scalars win, then the same closed-clock normalization as {@link taskSummaryToTodo} applies.
+ * Returns undefined for a malformed envelope.
+ */
+export function taskDetailToTodoRow(detail: TaskDetailRow | undefined | null): Todo | undefined {
+  if (!detail || typeof detail.id !== "string" || !detail.id) return undefined;
+  const priority = detail.priority === "normal" ? "" : (detail.priority ?? undefined);
+  return {
+    ...(detail as unknown as Todo),
+    id: detail.id,
+    title: detail.title,
+    manager: detail.manager,
+    created_at: detail.created_at ?? detail.updated_at,
+    updated_at: detail.updated_at,
+    ...phaseLifecycle(detail as unknown as TaskSummary),
+    ...(priority !== undefined ? { priority } : {}),
+  };
+}
+
+/**
+ * The conservative rich signal for a waiting row whose detail read failed or was skipped by the bounded cap. The
+ * Core phase is itself an authoritative server projection (`projection.phaseOf`): `pending_review` is produced only
+ * for `supervision.state === "user_check"` (the supervisor's own `pending_review` maps to `working`), and
+ * `needs_you`/`ask_pending` rows wait on the owner. Reconstructing the minimal `supervision` state lets the existing
+ * classifiers place the row in To verify / Needs you instead of dropping it into In progress and labelling it
+ * "starting" from the empty agents list. The direction id homes it in the right direction conversation. This is only
+ * a classification floor: the full card actions arrive with the detail read or when the row is opened.
+ */
+export function narrowWaitingFallback(summary: Pick<TaskSummary, "phase" | "effective_direction_id">): Pick<Todo, "supervision"> {
+  const supervisor = summary.effective_direction_id?.trim() || "";
+  if (summary.phase === "pending_review") {
+    return { supervision: { supervisor, state: "user_check" } };
+  }
+  return { supervision: { supervisor, state: "needs_user" } };
+}
+
+/**
+ * Last-resort conversation home for a merged detail row. The shared membership rule
+ * (`todoBelongsToConversation`, #35045) homes a task by `origin` or `supervision.supervisor`; a Core detail can
+ * carry the resolved `effective_direction_id` without either membership field (the narrow summary carries it too).
+ * When neither home field is present, stamp the resolved direction onto `origin` so direction conversations and the
+ * workspace roster attribute the row correctly without touching `task-cards.ts`. Returns undefined when no fallback
+ * is needed (a real origin/supervisor exists, or no direction is known).
+ */
+export function directionOriginFallback(summary: Pick<TaskSummary, "effective_direction_id">, detail: Todo): Pick<Todo, "origin"> | undefined {
+  const direction = detail.effective_direction_id?.trim() || summary.effective_direction_id?.trim();
+  if (!direction) return undefined;
+  if (detail.origin?.trim() || detail.supervision?.supervisor?.trim()) return undefined;
+  return { origin: direction };
+}
+
+/**
+ * Fold an enriched detail row back over its narrow summary row. The detail's rich fields win; a waiting row without a
+ * detail (read failure or the bounded cap) keeps the summary scalars plus the conservative classification floor so
+ * the Needs-you / To-verify surfaces still place it. Pure and id-keyed; returns a new array.
+ */
+export function enrichDomainTaskRows(
+  summaries: readonly TaskSummary[],
+  details: ReadonlyMap<string, Todo>,
+): Todo[] {
+  return summaries.map((summary) => {
+    const base = taskSummaryToTodo(summary);
+    const detail = details.get(summary.id);
+    if (detail) {
+      return { ...base, ...detail, ...directionOriginFallback(summary, detail) };
+    }
+    if (taskDetailEnrichmentNeeded(summary)) {
+      return { ...base, ...narrowWaitingFallback(summary) };
+    }
+    return base;
+  });
 }
 
 /** Structural subset of the Personal To-dos module item the backbone needs. Kept structural so this core file does

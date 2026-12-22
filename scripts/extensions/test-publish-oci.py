@@ -596,14 +596,29 @@ class PublisherTests(CatalogFixture, unittest.TestCase):
                         publisher.validate_run(self.args())
 
     def test_workflow_and_ci_never_mutate_releases_or_default_branch(self):
-        root = pathlib.Path(__file__).resolve().parent.parent
-        text = "\n".join((root / p).read_text() for p in (".github/workflows/ci.yml", "scripts/ci.sh", "scripts/release.sh", "scripts/publish-oci.py"))
-        for prohibited in ("gh release create", "gh release delete", "git tag ", "git push", "git rebase", "INDEX_DEPLOY_KEY", "::warning::no EXTENSION_MARKET_SIGNING_KEY"):
-            self.assertNotIn(prohibited, text)
-        self.assertIn("dedicated catalog-update issue", text)
-        self.assertNotIn("PERSONA_OCI_CUTOVER_READY", text)
-        self.assertIn("verified-unsigned-payload", text)
-        self.assertIn("signed-oci-catalog", text)
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        scripts = "\n".join((root / p).read_text() for p in (
+            "scripts/extensions/release.sh",
+            "scripts/extensions/publish-oci.py",
+            "scripts/extensions/index.py",
+            "scripts/extensions/sign-index.py",
+        ))
+        for prohibited in ("gh release create", "gh release delete", "git tag ", "git push", "git rebase",
+                           "::warning::no EXTENSION_MARKET_SIGNING_KEY"):
+            self.assertNotIn(prohibited, scripts)
+        self.assertNotIn("PERSONA_OCI_CUTOVER_READY", scripts)
+        workflow = (root / ".github/workflows/extensions-publish.yml").read_text()
+        for prohibited in ("gh release create", "gh release delete", "git tag ", "git rebase",
+                           "PERSONA_OCI_CUTOVER_READY"):
+            self.assertNotIn(prohibited, workflow)
+        self.assertIn("on:\n  workflow_dispatch:\n", workflow)
+        # Manual mirroring only pushes a catalog/sync-* branch to the distribution repository.
+        self.assertIn("nwverse/persona-extensions.git", workflow)
+        self.assertIn('branch="catalog/sync-', workflow)
+        self.assertIn('git push origin "$branch"', workflow)
+        self.assertNotIn("HEAD:main", workflow)
+        self.assertIn("verified-unsigned-payload", workflow)
+        self.assertIn("signed-oci-catalog", workflow)
 
 
 if __name__ == "__main__":

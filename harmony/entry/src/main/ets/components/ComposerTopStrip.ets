@@ -211,7 +211,7 @@ export struct ComposerTopStrip {
             }
             SymbolGlyph(Symbols.down)
               .fontSize('11vp')
-              .fontColor([Colors.tertiary])
+              .fontColor([Colors.secondary])
               .rotate({ angle: this.expanded ? 180 : 0 })
               .animation(Motion.state(this.env.reduceMotion))
           }
@@ -401,7 +401,7 @@ export struct ComposerTopStrip {
             ]))
           }
           .width('100%')
-          .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, bottom: Tokens.spaceSm })
+          .padding({ left: Tokens.spaceXs, right: Tokens.spaceSm, bottom: Tokens.spaceSm })
         }
         .scrollable(ScrollDirection.Vertical)
         .scrollBar(BarState.Auto)

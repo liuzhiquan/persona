@@ -938,7 +938,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", "", nil
 		})
 		if settled, err := s.loadPlan(ctx, started.ID); err == nil && len(settled.Tasks) == 1 && settled.Tasks[0].Dispatch != nil {
-			return receipt + taskPlanRoutingNotes(settled.Tasks), nil
+			return receipt + taskPlanRoutingNotes(s.lang(ctx), settled.Tasks), nil
 		}
 		return receipt + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews), nil
 	}
@@ -981,7 +981,7 @@ func (s *Service) appendPlanFeed(ctx context.Context, sessionID string, plan *Ta
 }
 func (s *Service) planReceiptNotes(ctx context.Context, tasks []PlanTask, startHints, conflicts string) string {
 	return startHints + s.inboxPlanNotes(ctx, tasks) + conflicts + taskPlanEstimateNotes(tasks) +
-		taskPlanDueNotes(tasks, s.location(ctx)) + taskPlanRoutingNotes(tasks)
+		taskPlanDueNotes(tasks, s.location(ctx)) + taskPlanRoutingNotes(s.lang(ctx), tasks)
 }
 func (s *Service) planReceiptLinks(ctx context.Context, tasks []PlanTask) string {
 	web := s.webBase(ctx)
@@ -1165,11 +1165,7 @@ func hasDeferredPermissions(p *TaskPlan) bool {
 }
 func (t PlanTask) on(machine string) PlanTask { t.Machine = machine; return t } // t placed on machine
 func permissionWorkspace(t PlanTask) string {
-	var rp, rm string
-	if t.WorkspaceResolved != nil {
-		rp, rm = t.WorkspaceResolved.Path, t.WorkspaceResolved.Machine
-	}
-	return permconfirm.PermissionWorkspace(rp, rm, t.Machine, t.Cwd, t.Workspace != nil && t.Workspace.Mode != workspaceNone)
+	return permconfirm.PermissionWorkspace(t.WorkspaceResolved, t.Machine, t.Cwd, t.Workspace)
 }
 func (s *Service) executionOffer(ctx context.Context, todo Todo) *assistantwire.TodoExecutionPermission {
 	pred, ok := s.todoPredecessor(ctx, todo)
@@ -1378,7 +1374,7 @@ func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits 
 				if cand.ReservedTodoID == "" {
 					cand.ReservedTodoID = firstNonEmpty(cand.ReuseTodo, cand.TodoID, "todo_"+permconfirm.Revision([]any{p.ID, i})[:16])
 				}
-				if err := s.normalizeDispatchWorkspace(ctx, "", p.Conversation, &cand); err != nil || s.resolveTaskWorkspaceForDispatch(ctx, &cand, false) != nil {
+				if err := s.normalizeDispatchWorkspace(ctx, "", p.Conversation, &cand); err != nil || s.resolveTaskWorkspace(ctx, &cand) != nil {
 					return permconfirm.UnverifiedPreview(cand.Title, cand.Prompt, cand.Machine, cand.Cwd, cand.Workspace, cand.Launcher, taskRunDir(cand), requested, cand.RolePipeline), nil, nil
 				}
 			}
@@ -1391,6 +1387,16 @@ func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits 
 			}
 			if task.RolePipeline != nil {
 				fresh.Revision = permconfirm.Revision([]any{fresh.Revision, task.RolePipeline, stage})
+			}
+			if !opts.support {
+				var snapshot string
+				if draft := cand.dispatchedWorkspace; draft != nil && draft.Plan() != nil {
+					snapshot = draft.Plan().Source.Repositories.Digest
+				}
+				binding := permconfirm.ReviewWorktree(&fresh, cand.Cwd, cand.Workspace, cand.WorkspaceResolved, snapshot, s.managedWorkspace().CheckoutIdentity(ctx, cand.Machine))
+				if opts.permissions != nil {
+					task.confirmedWorktree = binding
+				}
 			}
 			return fresh, stage, nil
 		},
@@ -1442,12 +1448,21 @@ func (s *Service) saveAdmittedTasks(ctx context.Context, p *TaskPlan, opts planS
 	}
 	return saved, err
 }
+
+func (t *PlanTask) launchConfirmation() (*assistantwire.TaskPermissionPreview, error) {
+	return t.confirmedWorktree.Target(t.PermissionConfirmation, t.Machine, t.Cwd, t.Workspace, t.WorkspaceResolved)
+}
+
 func (s *Service) checkRetryPermissions(ctx context.Context, t PlanTask) error {
 	if t.PermissionConfirmation == nil {
 		return nil
 	}
-	fresh := s.previewTaskPermission(ctx, t, t.PermissionConfirmation.Effective, false, false)
-	if fresh.Reason != "" || !permconfirm.SameTarget(*t.PermissionConfirmation, fresh) {
+	target, err := t.launchConfirmation()
+	if err != nil {
+		return err
+	}
+	fresh := s.previewTaskPermission(ctx, t, target.Effective, false, false)
+	if fresh.Reason != "" || !permconfirm.SameTarget(*target, fresh) {
 		return permconfirm.ErrExecutionPermissionChanged
 	}
 	return nil
@@ -1525,11 +1540,16 @@ func quotaPreviewNotes(lang i18n.Lang, tasks []PlanTask, notes []string) string 
 	})
 }
 
-// taskPlanRoutingNotes carries the recorded skip reasons into a synchronous task_plan receipt.
-func taskPlanRoutingNotes(tasks []PlanTask) string {
+// taskPlanRoutingNotes carries the recorded routing and read-only fallback reasons into a synchronous task_plan receipt.
+func taskPlanRoutingNotes(lang i18n.Lang, tasks []PlanTask) string {
 	var b strings.Builder
 	for _, task := range tasks {
 		task.Dispatch.WriteReceiptNotes(&b, task.Title)
+		if task.Resolved != nil {
+			if note := models.FormatReadonlyFallbackReceipt(*task.Resolved, lang); note != "" {
+				fmt.Fprintf(&b, "\n%s: %s", task.Title, note)
+			}
+		}
 	}
 	return b.String()
 }
@@ -1571,6 +1591,10 @@ func (s *Service) confirmedExecution(ctx context.Context, todo Todo) (*PlanTask,
 	}); err != nil {
 		return nil, err
 	}
+	// Recovered stage sessions also use this assignment, without a new launch.
+	if _, err := t.launchConfirmation(); err != nil {
+		return nil, err
+	}
 	return &t, nil
 }
 
@@ -1588,7 +1612,11 @@ func (s *Service) checkReplacement(ctx context.Context, t *PlanTask, m Device, r
 			return permconfirm.ErrExecutionPermissionChanged
 		}
 	}
-	return permconfirm.ValidateTaskPermissionStart(t.PermissionConfirmation, t.Readonly, t.Permission, t.Capability, m.ID, m.Engine, cwd, t.backendHost(), r, fit)
+	target, err := t.launchConfirmation()
+	if err != nil {
+		return err
+	}
+	return permconfirm.ValidateTaskPermissionStart(target, t.Readonly, t.Permission, t.Capability, m.ID, m.Engine, cwd, t.backendHost(), r, fit)
 }
 
 func (t *PlanTask) replacementPermission() (mode, planCap string) {
@@ -1602,7 +1630,11 @@ func (t *PlanTask) checkReplacementParams(params map[string]any) error {
 	if t == nil {
 		return nil
 	}
-	return permconfirm.CheckLaunchParams(t.ExecutionDecisionID, t.PermissionConfirmation, taskRunDir(*t), t.Permission, params)
+	target, err := t.launchConfirmation()
+	if err != nil {
+		return err
+	}
+	return permconfirm.CheckLaunchParams(t.ExecutionDecisionID, target, taskRunDir(*t), t.Permission, params)
 }
 
 // Some runtimes omit the native mode. Interrupt a contradictory receipt

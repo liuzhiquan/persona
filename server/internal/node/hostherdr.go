@@ -5,14 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-// Node shim for the CLASSIC Herdr cluster, driven by agentexec/termhost/herdr/classic.
+// Node shim for the CLASSIC Herdr cluster, driven by node/agentexec/termhost/herdr/classic.
 // herdrHost wraps classic.Host, keeps the legacy lowercase c client field and promotes
 // every host method so the registry, call sites and white-box tests compile unchanged;
 // named-session/route/cache types are aliases. Process scan, PID-ns translation and the

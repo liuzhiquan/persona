@@ -4,8 +4,10 @@ import { registerModule } from "../../core/module-host";
 import { health } from "./module";
 import { healthRoute } from "./Health";
 import { href, parse } from "../../lib/router";
+import { optInModules } from "../../test/opt-in-modules";
 
 registerModule(health);
+optInModules("health");
 
 describe("entering Health", () => {
   it("preserves the home alias and conversation addresses", () => {

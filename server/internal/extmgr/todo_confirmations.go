@@ -230,7 +230,7 @@ func (h *Manager) todoConfirmationAction(ctx context.Context, api botport.Client
 			header[assistantwire.ExtensionHeader] = []string{strings.TrimPrefix(rec.Scope, "extension:")}
 		}
 		var out assistantwire.HTTPResponse
-		err = h.callAssistant(ctx, assistantwire.MethodHTTP, assistantwire.HTTPRequest{Method: http.MethodPost, Path: "/api/v1/todos/from-source", Header: header, Body: body}, &out)
+		err = h.callAssistant(ctx, assistantwire.MethodHTTP, assistantwire.HTTPRequest{Method: http.MethodPost, Path: assistantwire.PersonalTodoFromSourcePath, Header: header, Body: body}, &out)
 		var result assistantwire.SourceTodoReply
 		if err != nil || out.Status < 200 || out.Status >= 300 || json.Unmarshal(out.Body, &result) != nil || result.TodoID == "" {
 			return toast("error", i18n.T(lang, "todo-confirmation.retry"))

@@ -967,6 +967,10 @@ function discover(source, imports, line, offers, config, facts = {}) {
     if (local === "option" && !operation(fields)) entry.enumerationOf = selectContainerPlacement(node);
     entries.push(entry);
     if (kind === "button" && fields["data-ui-placement"]) entries.at(-1).preview = previewChoice(node, fields);
+    if (jsx(node)) {
+      const sample = previewZoneSample(node, kind, local, fields);
+      if (sample) entries.at(-1).previewSample = sample;
+    }
   }
   // Find the nearest <select data-ui-placement=…> container of an <option>. Options
   // carry no independent operation here; they are enumeration data of the selector.
@@ -1024,6 +1028,135 @@ function discover(source, imports, line, offers, config, facts = {}) {
     if (ts.isStringLiteralLike(key)) return { key: key.text, stable: true };
     return null;
   }
+  // Resolve a string literal directly or through local/module const bindings.
+  function moduleConstValues() {
+    const map = new Map();
+    for (const stmt of source.statements) {
+      if (!ts.isVariableStatement(stmt)) continue;
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer) map.set(decl.name.text, decl.initializer);
+      }
+    }
+    return map;
+  }
+  let topValues;
+  function resolveString(expr, values, depth = 0) {
+    if (!expr || depth > 4) return null;
+    const node = unwrap(expr);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isIdentifier(node)) {
+      const bound = values?.get(node.text) ?? (topValues ??= moduleConstValues()).get(node.text);
+      if (bound) return resolveString(bound, values, depth + 1);
+    }
+    return null;
+  }
+  function hasDisallowedProps(node, allowedHandlers) {
+    return opening(node).attributes.properties.some(
+      p => !p.name?.text || (p.name.text.startsWith("on") && !allowedHandlers.has(p.name.text)),
+    );
+  }
+  function isNoopFunction(expr) {
+    const node = unwrap(expr);
+    if (!node || (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node))) return false;
+    return ts.isBlock(node.body) && node.body.statements.length === 0;
+  }
+  function tracePreviewRegion(expr, values, depth = 0) {
+    if (!expr || depth > 10) return null;
+    const node = unwrap(expr);
+    if (ts.isCallExpression(node)) {
+      const callee = ref(node.expression);
+      if (callee === "regionsById.get" && node.arguments.length >= 1) return resolveString(node.arguments[0], values);
+      if (callee === "visibleForBar" && node.arguments.length >= 1) return tracePreviewRegion(node.arguments[0], values, depth + 1);
+      if (ts.isPropertyAccessExpression(node.expression) &&
+          /^(filter|slice)$/.test(node.expression.name.text)) {
+        return tracePreviewRegion(node.expression.expression, values, depth + 1);
+      }
+      return null;
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+      return tracePreviewRegion(node.left, values, depth + 1);
+    }
+    if (ts.isPropertyAccessExpression(node) && /^(exposed|overflow|items)$/.test(node.name.text)) {
+      return tracePreviewRegion(node.expression, values, depth + 1);
+    }
+    if (ts.isIdentifier(node)) {
+      const bound = values?.get(node.text);
+      if (bound) return tracePreviewRegion(bound, values, depth + 1);
+    }
+    return null;
+  }
+  function previewZoneRegion(zoneNode, values) {
+    if (!jsx(zoneNode) || ref(opening(zoneNode).tagName) !== "PreviewZone") return null;
+    if (imports.PreviewZone?.[0] !== "../previewShared" || imports.PreviewZone[1] !== "PreviewZone") return null;
+    const zf = props(zoneNode);
+    if (hasDisallowedProps(zoneNode, new Set(["onSelectZone"])) || ref(zf.onSelectZone) !== "onSelectZone") return null;
+    return resolveString(zf.regionId, values);
+  }
+  function previewZoneItemRegion(itemNode, values) {
+    if (!jsx(itemNode)) return null;
+    const tag = ref(opening(itemNode).tagName);
+    if (tag !== "div" && tag !== "button") return null;
+    const itemFields = props(itemNode);
+    const idAttr = itemFields["data-ui-placement"], click = itemFields.onClick;
+    if (!idAttr || !click || !ts.isCallExpression(click) || ref(click.expression) !== "pickItem" ||
+        click.arguments.length !== 2 || hasDisallowedProps(itemNode, new Set(["onClick"]))) return null;
+    if (tag === "button" && ref(itemFields.type) !== "button") return null;
+    if (imports.createPickItem?.[0] !== "../previewShared" || imports.createPickItem[1] !== "createPickItem") return null;
+    const picker = values.get("pickItem");
+    if (!picker || compact(picker) !== "createPickItem(onSelectItem)") return null;
+    const zoneNode = ts.findAncestor(itemNode.parent, p => jsx(p) && ref(opening(p).tagName) === "PreviewZone");
+    const zoneRegion = zoneNode ? previewZoneRegion(zoneNode, values) : null;
+    if (!zoneRegion || resolveString(click.arguments[0], values) !== zoneRegion) return null;
+    if (compact(click.arguments[1]) !== compact(idAttr)) return null;
+    // Verify the mapped item variable comes from regionsById.get(zoneRegion).
+    let cb = itemNode.parent;
+    while (cb && !ts.isArrowFunction(cb) && !ts.isFunctionExpression(cb)) cb = cb.parent;
+    if (!cb || !ts.isCallExpression(cb.parent) || !ts.isPropertyAccessExpression(cb.parent.expression) ||
+        cb.parent.expression.name.text !== "map") return null;
+    const paramName = cb.parameters[0]?.name?.text;
+    if (!paramName || compact(idAttr) !== `${paramName}.item.id`) return null;
+    return tracePreviewRegion(cb.parent.expression.expression, values) === zoneRegion ? zoneRegion : null;
+  }
+  function previewZoneSample(node, kind, local, fields) {
+    const scene = ts.findAncestor(node, p => functionNode(p) && p.name && /Scene$/.test(ref(p.name)));
+    if (!scene) return null;
+    const { values } = scope(scene.body);
+    if (kind === "mount" && local === "PreviewZone") {
+      const region = previewZoneRegion(node, values);
+      return region ? { role: "zone", region } : null;
+    }
+    if ((kind === "div" || kind === "button") && fields["data-ui-placement"]) {
+      const region = previewZoneItemRegion(node, values);
+      return region ? { role: "item", region } : null;
+    }
+    if (kind === "IconButton" && !hasDisallowedProps(node, new Set(["onClick"])) && isNoopFunction(fields.onClick)) {
+      const wrapper = ts.findAncestor(node.parent, p => jsx(p) && /^(?:div|button)$/.test(ref(opening(p).tagName)));
+      const region = wrapper ? previewZoneItemRegion(wrapper, values) : null;
+      return region ? { role: "icon", region } : null;
+    }
+    return null;
+  }
+  function workbenchRegionDescriptor(fields, list) {
+    if (list !== "WORKBENCH_REGIONS" || !ts.isStringLiteralLike(fields.id) ||
+        !fields.clients || !ts.isArrayLiteralExpression(fields.clients) ||
+        !fields.items || !ts.isArrayLiteralExpression(fields.items)) return null;
+    if (fields.click || fields.onSelect || fields.onClick || fields.onPress ||
+        fields.action || fields.run || fields.href || fields.role) return null;
+    const clients = [];
+    for (const el of fields.clients.elements) {
+      if (!ts.isStringLiteralLike(el)) return null;
+      clients.push(el.text);
+    }
+    const items = [];
+    for (const el of fields.items.elements) {
+      if (!ts.isObjectLiteralExpression(el)) return null;
+      const f = props(el);
+      if (!ts.isStringLiteralLike(f.id) || f.click || f.onSelect || f.onClick || f.onPress ||
+          f.action || f.run || f.href || f.role || f.hostProtected) return null;
+      items.push(f.id.text);
+    }
+    return { region: fields.id.text, clients, items };
+  }
   // The workbench renders a selectable sample of the registered entry.
   // Keep the button in the comparison and distinguish direct selection from execution.
   function previewChoice(node, fields) {
@@ -1034,7 +1167,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
         ref(fields.type) !== "button" ||
         opening(node).attributes.properties.some(p => !p.name?.text || (p.name.text.startsWith("on") && p.name.text !== "onClick"))) return;
     const scene = ts.findAncestor(node, functionNode);
-    if (ref(scene?.name) !== "ChatScene" || imports.createPickItem?.[0] !== "../previewShared" ||
+    if (!scene?.name || !/Scene$/.test(ref(scene.name)) || imports.createPickItem?.[0] !== "../previewShared" ||
         imports.createPickItem[1] !== "createPickItem") return;
     const gate = ts.findAncestor(node, branch);
     if (gate?.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken ||
@@ -1045,7 +1178,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
         !ts.isCallExpression(entry) || ref(entry.expression) !== "entryOf" || ref(entry.arguments[1]) !== id.text) return;
     const region = unwrap(values.get(ref(entry.arguments[0])));
     if (region && ts.isCallExpression(region) && ref(region.expression) === "regionsById.get" &&
-        ref(region.arguments[0]) === click.arguments[0].text) return [click.arguments[0].text, id.text];
+        resolveString(region.arguments[0], values) === click.arguments[0].text) return [click.arguments[0].text, id.text];
   }
   // True when an array literal is the dependency-array argument of a React hook
   // call (useMemo/useEffect/useCallback/…), as opposed to a list the hook returns.
@@ -1366,11 +1499,16 @@ function discover(source, imports, line, offers, config, facts = {}) {
           (fields.label || fields.title) && (fields.action || fields.run || fields.href || fields.role) ||
           lists.test(list) && (fields.key || fields.id || fields.value || fields.action || fields.run) ||
           fields.id && (fields.clients || fields.hosts || fields.surfaces || fields.positions)) {
+        const wbRegion = workbenchRegionDescriptor(fields, list);
         add(node, "item " + list, fields);
+        if (wbRegion) entries.at(-1).workbenchRegion = wbRegion;
         for (const prop of ["clients", "hosts", "surfaces", "positions", "platforms", "formFactors"]) {
           const values = fields[prop];
           if (values && ts.isArrayLiteralExpression(values))
-            for (const item of values.elements) add(item, prop + " " + key(fields, ["id", "key"]), {}, ref(item));
+            for (const item of values.elements) {
+              add(item, prop + " " + key(fields, ["id", "key"]), {}, ref(item));
+              if (wbRegion && prop === "clients") entries.at(-1).workbenchRegion = wbRegion;
+            }
         }
       }
     } else if (ts.isArrayLiteralExpression(node) || ts.isCallExpression(node) &&

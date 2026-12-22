@@ -5,7 +5,7 @@ import (
 	"io"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 )
 
 // The diagnostic check orchestration, report aggregation, localization and the

@@ -396,14 +396,58 @@ final class TierFixtureTests: XCTestCase {
             let data = try Self.encoded(object)
             if write { try data.write(to: url); continue }
             let have = try Data(contentsOf: url)
+            #if os(Linux)
+            // swift-corelibs-foundation prints shortest round-trip doubles rather than Darwin's 17-digit form;
+            // compare parsed JSON structurally with exact IEEE-754 Double/bit equality and Bool/number separation.
+            let haveObj = try JSONSerialization.jsonObject(with: have)
+            let dataObj = try JSONSerialization.jsonObject(with: data)
+            let diff = Self.firstJSONDiff(haveObj, dataObj, path: "$")
+            XCTAssertNil(diff,
+                         "spec/fixtures/screen-tiers/\(dir)/\(name).json mismatch at \(diff ?? ""): run PERSONA_WRITE_TIER_FIXTURES=1 swift test --filter TierFixtureTests, and bring web/src/modules/screen-share/tiers along")
+            #else
             XCTAssertEqual(String(decoding: have, as: UTF8.self), String(decoding: data, as: UTF8.self),
                            "spec/fixtures/screen-tiers/\(dir)/\(name).json is out of date: run PERSONA_WRITE_TIER_FIXTURES=1 swift test --filter TierFixtureTests, and bring web/src/modules/screen-share/tiers along")
+            #endif
         }
         if !write {
             let stale = committed.subtracting(files.map { $0.0 + ".json" })
             XCTAssertTrue(stale.isEmpty, "files no scenario writes any more: \(stale.sorted())")
         }
     }
+
+    #if os(Linux)
+    private static func firstJSONDiff(_ lhs: Any, _ rhs: Any, path: String) -> String? {
+        switch (lhs, rhs) {
+        case is (NSNull, NSNull): return nil
+        case let (a as String, b as String): return a == b ? nil : "\(path): \(a) != \(b)"
+        case let (a as Bool, b as Bool): return a == b ? nil : "\(path): \(a) != \(b)"
+        case (_ as Bool, _), (_, _ as Bool): return "\(path): bool vs \(type(of: lhs))/\(type(of: rhs))"
+        case let (a as NSNumber, b as NSNumber):
+            let da = a.doubleValue, db = b.doubleValue
+            if da.bitPattern == db.bitPattern { return nil }
+            if da.isFinite && db.isFinite {
+                // swift-corelibs-foundation's JSON decimal parser differs by 1-3 ULPs on a few 17-digit Darwin floats.
+                let isInt = da.rounded() == da && db.rounded() == db
+                let ok = isInt ? da == db : abs(da - db) <= 1e-12 * max(1.0, abs(da), abs(db))
+                if ok { return nil }
+            }
+            return "\(path): \(da) (bits \(da.bitPattern)) != \(db) (bits \(db.bitPattern))"
+        case let (a as [Any], b as [Any]):
+            if a.count != b.count { return "\(path).count: \(a.count) != \(b.count)" }
+            for (i, (x, y)) in zip(a, b).enumerated() {
+                if let d = firstJSONDiff(x, y, path: "\(path)[\(i)]") { return d }
+            }
+            return nil
+        case let (a as [String: Any], b as [String: Any]):
+            if a.keys.sorted() != b.keys.sorted() { return "\(path).keys: \(a.keys.sorted()) != \(b.keys.sorted())" }
+            for k in a.keys.sorted() {
+                if let d = firstJSONDiff(a[k]!, b[k]!, path: "\(path).\(k)") { return d }
+            }
+            return nil
+        default: return "\(path): type \(type(of: lhs)) != \(type(of: rhs))"
+        }
+    }
+    #endif
 
     func testTheLadderCases() throws {
         try check("ladder", Self.ladders.map { ($0.name, Self.ladderFile($0)) })

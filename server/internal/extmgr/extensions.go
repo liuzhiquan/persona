@@ -215,16 +215,28 @@ type hubExtension struct {
 func (p *hubExtension) healthy(ctx context.Context) bool { return p.proc != nil && p.proc.Healthy(ctx) }
 
 func (p *hubExtension) stop() {
+	p.stopGeneration(0)
+}
+
+// stopGeneration stops p only when it still runs gen (0 accepts any run). The package gate uses the compare-and-stop
+// form so a crash/restart between its receipt and the stop cannot leave an undrained new generation killed instead.
+func (p *hubExtension) stopGeneration(gen uint64) bool {
+	if p.proc != nil && gen != 0 && !p.proc.StopIfGeneration(gen) {
+		return false
+	}
+	if p.proc != nil && gen == 0 {
+		p.proc.Stop()
+	}
 	p.invalid.retire()
 	p.modelChannel.retire()
 	if p.proc != nil {
-		p.proc.Stop()
 		if release := p.proc.Spec().Release; release != nil {
 			release()
 		}
 	}
 	p.closeIdle()
 	p.recordingCaptureToken.Store(nil)
+	return true
 }
 
 type runtimeApplyLock struct {
@@ -263,6 +275,16 @@ type extensions struct {
 	// Registry callbacks may take a runtime lock, but must not acquire packageMu.
 	packageMu   sync.Mutex
 	storageGate storage.PerPluginGate
+	// packageWriterForDrain substitutes a process in focused package-replacement drain tests. Production uses the
+	// current hubExtension's host process.
+	packageWriterForDrain func(*hubExtension) packageWriterProcess
+	// packageRevisionForDrain substitutes the registry revision read in the same focused tests.
+	packageRevisionForDrain func(string) *extension.Extension
+	// packageSwaps holds the old revisions whose runtimes a package replacement has paused. applyRuntime does not
+	// restart that old revision while the barrier is held; the registry's new revision still starts normally.
+	packageSwaps map[string]*extension.Extension
+	// packageSwapBlocked records that an apply was skipped by a barrier, so abort can reconcile that settings change.
+	packageSwapBlocked map[string]bool
 
 	h            *Manager
 	ctx          context.Context
@@ -1104,6 +1126,10 @@ func recordingRuntimeEnabled(id string, storedEnabled bool) bool {
 
 func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom *extension.Extension) (*extension.Extension, *hubExtension) {
 	ctx = ps.runtimeContext(ctx)
+	if ps.packageSwapBlocksOldRuntime(id) {
+		// The replacement gate owns this stopped/paused old process until the package plan commits or aborts.
+		return nil, nil
+	}
 	var restore *pendingBackup
 	if rollbackFrom != nil {
 		if held, ok := ps.upgradeBackups.take(rollbackFrom.Record.StorageKey(), rollbackFrom.Record.Version, true); ok {
@@ -1729,6 +1755,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	}
 	byID := map[string]*proc.Conn{}
 	s.Handle = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		ctx = db.WithRole(ctx, db.PoolExtension) // whatever the program asks for never takes a request's connection
 		if !sameExtensionRevision(ps.reg.SnapshotExact(id), p) {
 			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "retired extension runtime"}
 		}
@@ -2322,7 +2349,7 @@ func (h *Manager) startMail() {
 
 func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *extension.Extension, method string, raw json.RawMessage) (any, error) {
 	h := ps.h
-	db, ok := h.store.(mailStore)
+	store, ok := h.store.(mailStore)
 	if !ok || h.mail == nil || !h.trustedMail(ctx, p) {
 		return nil, extension.ErrIdentity
 	}
@@ -2338,7 +2365,21 @@ func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *ex
 		MicrosoftClientID: sdkmail.OAuthClientID(h.cfg.Microsoft.ClientID),
 		MicrosoftRedirect: h.cfg.Microsoft.RedirectURI,
 	}
-	return mailhost.StoreCall(ctx, h.cfg.dir, db, h.secret, cfg, method, raw)
+	// Only the compiled built-in and a verified same-install predecessor keep the legacy global rows. A fresh
+	// marketplace package gets its own host-derived scope: its empty replacement can never wipe those accounts.
+	if !p.Record.TrustedBuiltin() {
+		provider, ok := store.(installationScopeStore)
+		if !ok || p.Record.InstalledAt.IsZero() {
+			return nil, extension.ErrIdentity
+		}
+		scope := db.ExtensionInstallationScope(p.Record.StorageKey(), p.Record.InstalledAt)
+		scoped, err := provider.ForInstallation(scope)
+		if err != nil {
+			return nil, err
+		}
+		return mailhost.StoreCall(ctx, "", scoped, h.secret, cfg, method, raw, scope)
+	}
+	return mailhost.StoreCall(ctx, h.cfg.dir, store, h.secret, cfg, method, raw)
 }
 
 func (h *Manager) syncMailConnector() bool {

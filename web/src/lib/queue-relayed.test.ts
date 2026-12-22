@@ -4,11 +4,11 @@ import { relayedFrom } from "./queue-relayed";
 
 describe("relayedFrom", () => {
   it("reads the title and the words of a conversation_send relay", () => {
-    expect(relayedFrom("来自「主对话」：帮我看下日程")).toEqual({ from: "主对话", text: "帮我看下日程", noWake: false });
+    expect(relayedFrom("来自「主对话」：帮我看下日程")).toEqual({ from: "主对话", text: "帮我看下日程", noWake: false, deferred: false });
   });
 
   it("trims the title", () => {
-    expect(relayedFrom("来自「  日报  」：汇总")).toEqual({ from: "日报", text: "汇总", noWake: false });
+    expect(relayedFrom("来自「  日报  」：汇总")).toEqual({ from: "日报", text: "汇总", noWake: false, deferred: false });
   });
 
   it("returns null for lines that are not a relay", () => {
@@ -27,18 +27,19 @@ describe("relayedFrom", () => {
     expect(relayedFrom("来自「主对话」：「用户追加：『看下日程』」：请处理")).toEqual({
       from: "主对话",
       text: "「用户追加：『看下日程』」：请处理",
-      noWake: false,
+      noWake: false, deferred: false,
     });
-    expect(relayedFrom("来自「主对话」：「甲」：乙")).toEqual({ from: "主对话", text: "「甲」：乙", noWake: false });
+    expect(relayedFrom("来自「主对话」：「甲」：乙")).toEqual({ from: "主对话", text: "「甲」：乙", noWake: false, deferred: false });
   });
 
   it("keeps newlines in the words", () => {
-    expect(relayedFrom("来自「主对话」：第一行\n第二行\n")).toEqual({ from: "主对话", text: "第一行\n第二行\n", noWake: false });
+    expect(relayedFrom("来自「主对话」：第一行\n第二行\n")).toEqual({ from: "主对话", text: "第一行\n第二行\n", noWake: false, deferred: false });
   });
 
-  it.each(["不唤醒", "稍后唤醒"])("reads %s as quiet only in the relay header", (marker) => {
-    const text = `来自「另一对话」（${marker}）：第一行\n第二行`;
-    expect(relayedFrom(`来自「  日报  」（${marker}）：${text}`)).toEqual({ from: "日报", text, noWake: true });
-    expect(relayedFrom(`来自「日报」：${text}`)).toEqual({ from: "日报", text, noWake: false });
+  it("classifies a no-wake marker separately from a deferred marker", () => {
+    const text = "来自「另一对话」（不唤醒）：第一行\n第二行";
+    expect(relayedFrom(`来自「  日报  」（不唤醒）：${text}`)).toEqual({ from: "日报", text, noWake: true, deferred: false });
+    expect(relayedFrom(`来自「  日报  」（稍后唤醒）：${text}`)).toEqual({ from: "日报", text, noWake: false, deferred: true });
+    expect(relayedFrom(`来自「日报」：${text}`)).toEqual({ from: "日报", text, noWake: false, deferred: false });
   });
 });

@@ -26,6 +26,12 @@ func taskWorkspaceLocalExecutor(pkg string) bool {
 	return under(pkg, "internal/taskworkspace/local") || under(pkg, "internal/node/taskworkspace/local")
 }
 
+// strictExecutionDomain preserves the pre-move scope of the typed-payload ratchet.
+// Device-plane recognition and import isolation still apply to every execution home.
+func strictExecutionDomain(pkg string) bool {
+	return slices.ContainsFunc(strictExecutionDomains, func(root string) bool { return under(pkg, root) })
+}
+
 // executionHomes pairs each logical execution home with its legacy top-level
 // path and its internal/node path. Both paths normalize to the same home during
 // the W10 hybrid window.
@@ -84,7 +90,9 @@ func executionImportProblems(files []goFile) []string {
 	var roots []string
 	rootSeen := make(map[string]bool)
 	for _, f := range files {
-		if executionDomain(f.pkg) || localExecutor(f.pkg) {
+		// Keep the pre-move import-graph scope: machineops/local was the local executor;
+		// its CLI/MCP root was not scanned as a strict execution domain.
+		if strictExecutionDomain(f.pkg) || localExecutor(f.pkg) {
 			// A package has one goFile per source file, but it is one traversal root.
 			if !rootSeen[f.pkg] {
 				rootSeen[f.pkg] = true
@@ -315,7 +323,7 @@ func executionUntypedMaps(file *ast.File) []token.Pos {
 
 func TestExecutionDomainsKeepPayloadsTyped(t *testing.T) {
 	for _, f := range serverGoFiles(t) {
-		if f.test || !(executionDomain(f.pkg) || taskWorkspaceLocalExecutor(f.pkg)) {
+		if f.test || !(strictExecutionDomain(f.pkg) || taskWorkspaceLocalExecutor(f.pkg)) {
 			continue
 		}
 		set := token.NewFileSet()

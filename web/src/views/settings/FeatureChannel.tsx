@@ -59,6 +59,7 @@ export const WEB_FEATURES: Readonly<Record<string, { title: string; field: strin
   terminal_local_output: { title: "settings-labs.terminal_local_output_title", field: "terminal-local-output/local_output" },
   health_workspace: { title: "settings-labs.health_workspace_title", field: "health-workspace/layout" },
   health_dashboard: { title: "settings-labs.health_dashboard_title", field: "health-dashboard/health-dashboard" },
+  staged_new_agent: { title: "settings-labs.staged_new_agent_title", field: "staged-new-agent/staged_new_agent" },
 };
 
 const BY_FIELD = new Map(Object.entries(WEB_FEATURES).map(([id, f]) => [f.field, id]));
@@ -71,7 +72,7 @@ const follows = (id: string) => Boolean(WEB_FEATURES[id]) && !BROWSER_FEATURES.h
  *  stage alone. */
 export const BROWSER_FEATURES: ReadonlySet<string> = new Set([
   "graph_narrow", "kb_topic_tree", "side_workspace", "session_insights", "selection_menu",
-  "terminal_local_output", "health_workspace", "health_dashboard",
+  "terminal_local_output", "health_workspace", "health_dashboard", "staged_new_agent",
 ]);
 
 interface Channels {

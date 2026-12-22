@@ -159,7 +159,7 @@ func (h *compactTypingHost) Prompt(_ context.Context, _ host.PaneRef, text strin
 func TestAHeldMessageIsReportedBeforeItGoesIn(t *testing.T) {
 	n := codexTestNode(t)
 	hub := withFakeHub(t, n)
-	_ = n.compactThenSendLockedOnce(t.Context(), "held-s1", "held", nil, sendOpts{ClientMsgID: "c-held"}) // no Agent runs it
+	_ = n.compactThenSend(t.Context(), "held-s1", "held", nil, sendOpts{ClientMsgID: "c-held"}, false) // no Agent runs it
 	c, _ := newCompactTestNode(cxReady, nil)
 	h := &compactTypingHost{compactTestHost: compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: cxReady}}
 	h.transcript = filepath.Join(t.TempDir(), "s1.jsonl")
@@ -168,7 +168,7 @@ func TestAHeldMessageIsReportedBeforeItGoesIn(t *testing.T) {
 	c.metas = map[string]quickMeta{h.transcript: {mtime: statFile(t, h.transcript, "").ModTime(), contextTokens: 99000, contextWindow: 100000}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	err := c.compactThenSendLocked(ctx, "s1", "inline", nil, sendOpts{ClientMsgID: "c-inline"})
+	err := c.compactThenSend(ctx, "s1", "inline", nil, sendOpts{ClientMsgID: "c-inline"}, true)
 	cliWait(t, "the held message's report", func() bool {
 		hub.mu.Lock()
 		defer hub.mu.Unlock()

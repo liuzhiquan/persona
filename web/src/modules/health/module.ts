@@ -11,6 +11,7 @@ import { HEALTH_INTAKE_UI } from "../../lib/health-intake-ui";
 export const health: ModuleDescriptor = {
   id: "health",
   feature: moduleFeature("health"),
+  defaultOff: true,
   title: () => t("sidebar.nav_health"),
   description: () => t("sidebar.nav_health_hint"),
   routes: [{ base: "health", aliases: [["tracks", "health"]], title: () => t("app.title_health") }],

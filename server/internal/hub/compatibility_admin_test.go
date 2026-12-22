@@ -1,22 +1,24 @@
 package hub
 
 import (
-	"github.com/nwverse/persona/server/internal/compat"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 func TestCompatibleAdminCookiePresenceAndPasswordChange(t *testing.T) {
 	names := compat.AdminCookieNames(false)
 	request := httptest.NewRequest("GET", "http://example.com/", nil)
 	request.AddCookie(&http.Cookie{Name: names[1], Value: "legacy"})
-	cookie, err := compatibleAdminCookie(request)
+	cookie, err := httpauth.CompatibleAdminCookie(request)
 	if err != nil || cookie.Value != "legacy" {
 		t.Fatal("legacy cookie was not read")
 	}
 	request.AddCookie(&http.Cookie{Name: names[0], Value: ""})
-	cookie, err = compatibleAdminCookie(request)
+	cookie, err = httpauth.CompatibleAdminCookie(request)
 	if err != nil || cookie.Value != "" {
 		t.Fatal("empty current cookie fell back to legacy credential")
 	}

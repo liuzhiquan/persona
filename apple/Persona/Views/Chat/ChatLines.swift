@@ -183,7 +183,7 @@ struct ChatLines {
                 !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
             }, needsAttention: { item in
                 item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
-            }) else {
+            }, keepsFormalReply: !detachBackground) else {
                 timeline.append(line)
                 continue
             }
@@ -221,6 +221,9 @@ struct ChatLines {
     var main = false
     /// The main conversation explicitly opted into folding routine relay replies.
     var foldRoutineRelayReplies = false
+    /// Main chat with background activity moved to Notifications (`main_background_to_notifications`): the hub keeps
+    /// its own fold rule there, so formal replies of background rounds stay folded.
+    var detachBackground = false
     var latestReplyNeedsAttention = false
     var openSupervision: Set<String> = []
     var openAllSupervision = false
@@ -249,10 +252,6 @@ struct ChatLines {
             session.work?.phase == "blocked"
     }
 
-    /// The sources whose rounds are background rounds: a supervising conversation's message, a follow-up, a scheduled
-    /// run, a scheduled task, an extension report or an automated notice (including an inbox auto-forward).
-    static let backgroundKinds: Set<String> = ["supervision", "conversation", "followup", "patrol", "scheduled_task", "extension", "notice"]
-
     /// The input's source when it starts a background round. A `followup` is one only as a scheduled follow-up (the hub
     /// titles those): Persona continuing the user's own work after a usage limit reset (`limit_continue`) or waking the
     /// chat for what it waits on (`wake`) carries the same source, and folding it would hide the answer to the user.
@@ -261,7 +260,7 @@ struct ChatLines {
         let injected = Injected.of(item)
         if injected?.kind == "task_notice", injected?.state != "done" { return nil }
         if let source = MessageSource.of(item) {
-            guard !source.ownerVisible, backgroundKinds.contains(source.kind) else { return nil }
+            guard !source.ownerVisible, MessageSource.automatedKinds.contains(source.kind) else { return nil }
             if source.kind == "followup" {
                 let state = injected?.state
                 if state == "limit_continue" || state == "limit_fallback" || state == "wake" { return nil }
@@ -333,8 +332,10 @@ struct ChatLines {
             let needsAttention: (Item) -> Bool = { item in
                 item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
             }
+            let keepsFormalReply = !(main && detachBackground)
             let supervisionVisible = Supervision.visible(evidence, results: results, live: running, showReply: showsReply,
-                                                         needsAttention: needsAttention, replyFallback: !(main && source == nil))
+                                                         needsAttention: needsAttention, replyFallback: !(main && source == nil),
+                                                         keepsFormalReply: keepsFormalReply)
             let policy = foldBackground
                 ? BackgroundFoldPolicy.evaluate(evidence, results: results, source: source, pending: activePending)
                 : BackgroundFoldPolicy.Evaluation(failVisible: false, forceFold: false, category: nil)
@@ -345,10 +346,10 @@ struct ChatLines {
                     // Running live tail, active cards, owner signals and terminal errors stay expanded (fail-visible).
                     visible = true
                 } else {
-                    // Plan A (#36137): every non-user round without an active owner demand folds, including a
-                    // substantive final reply, settled acceptance or dispatch summary; unknown provenance (nil)
-                    // fails closed and stays visible rather than hiding an unclassified round.
+                    // A formal reply is for the owner whoever started the round, so its end never takes it away
+                    // (#38608). Rounds without one fold (#36137); unknown provenance (nil) stays visible.
                     visible = policy.category == nil
+                        || keepsFormalReply && Supervision.hasVisibleFormalReply(evidence, results: results)
                 }
             } else {
                 visible = supervisionVisible
@@ -386,7 +387,8 @@ struct ChatLines {
             if case .turn(let turn) = block, turn.ordered.contains(where: \.isUserInput) {
                 flush()
                 if items.contains(where: {
-                    Injected.of($0)?.isSupervision == true || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
+                    !turn.continued.contains($0.id) &&
+                        (Injected.of($0)?.isSupervision == true || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true))
                 }) {
                     round = []
                 } else if foldBackground {
@@ -395,7 +397,8 @@ struct ChatLines {
                     for line in lines {
                         if let input = Self.inputStart(line) {
                             if source != nil, input.entry != entry { flush() }
-                            if round == nil, let item = input.item, let s = Self.backgroundSource(item) {
+                            if round == nil, let item = input.item, !turn.continued.contains(item.id),
+                               let s = Self.backgroundSource(item) {
                                 round = []
                                 source = s
                                 entry = item.entry
@@ -547,17 +550,7 @@ struct ChatLines {
         }
     }
 
-    static func transcriptItems(_ row: ChatRow) -> [Item] {
-        switch row {
-        case .user(let i), .assistant(let i), .thinking(let i), .notice(let i), .image(let i), .recap(let i), .backgroundFold(let i): return [i]
-        case .tools(let steps): return steps.flatMap { step in
-            switch step {
-            case .call(let call): return [call.use] + [call.result].compactMap { $0 }
-            case .thought(let i), .folded(let i), .planResult(let i): return [i]
-            }
-        }
-        }
-    }
+    static func transcriptItems(_ row: ChatRow) -> [Item] { row.items }
 
     private func flatLines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false,
                            following: ChatBlock? = nil) -> [ChatLine] {
@@ -1922,6 +1915,32 @@ enum ChatStackRow: Identifiable {
                 return false
             }
         }
+    }
+}
+
+/// How often the flipped stack was built again for each state of the list (#38608). Rows whose measured height keeps
+/// changing (tables, answer parts) can stay misplaced however often they are built, which rebuilt the whole list every
+/// second without end: after `limit` builds of one state it is left alone until the rows or the width change.
+nonisolated struct ListMendBudget {
+    nonisolated struct State: Equatable {
+        var conversation: SessionKey
+        var width: Int
+        var rows: [String]
+    }
+
+    static let limit = 2
+    /// States kept, the latest used last: a list flipping between a few states still runs out.
+    static let remembered = 8
+    private var spent: [(state: State, count: Int)] = []
+
+    /// Takes one build for `state`; false when it has none left.
+    mutating func spend(_ state: State) -> Bool {
+        var entry = spent.firstIndex { $0.state == state }.map { spent.remove(at: $0) } ?? (state: state, count: 0)
+        let allowed = entry.count < Self.limit
+        if allowed { entry.count += 1 }
+        spent.append(entry)
+        if spent.count > Self.remembered { spent.removeFirst() }
+        return allowed
     }
 }
 

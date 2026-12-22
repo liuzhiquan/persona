@@ -121,7 +121,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(item["properties"]["rules"]["maxLength"], 2000)
         # The repository mirror must accept the shipped shape (the exact == manifests gate).
         import sys
-        scripts_dir = Path(__file__).resolve().parents[3] / "scripts"
+        scripts_dir = Path(__file__).resolve().parents[3] / "scripts" / "extensions"
         sys.path.insert(0, str(scripts_dir))
         import config_form
         config_form.check(self.manifest)

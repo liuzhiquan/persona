@@ -32,35 +32,37 @@ type northStarRowOut struct {
 	Snapshot any    `json:"snapshot,omitempty"`
 }
 
-func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz string, now time.Time) (weeklyNorthStar, error) {
+// NorthStarWeeklyAt assembles the weekly readout with an explicit clock. NorthStarCommand passes time.Now; the
+// integration tests use fixed readings and inspect the same typed cells and week boundaries as the command.
+func NorthStarWeeklyAt(ctx context.Context, manager, hub *db.DB, date, tz string, now time.Time) (northstarweekly.Report, error) {
 	var stored struct {
 		Timezone string `json:"timezone"`
 	}
 	if _, err := manager.Setting(ctx, settingsKey, &stored); err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	loc := zoneOf(stored.Timezone)
 	if tz != "" {
 		l, err := time.LoadLocation(tz)
 		if err != nil {
-			return weeklyNorthStar{}, err
+			return northstarweekly.Report{}, err
 		}
 		loc = l
 	}
 	in, err := northstarweekly.NewInput(loc, date, now).Calendar()
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	days, err := northstarweekly.DailyReadouts(ctx, manager, hub, in)
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	finished := make([][]string, len(in.Weeks()))
 	finishedReady := true
 	for i, week := range in.Weeks() {
 		ids, ready, err := manager.NorthStarWeeklyFinishedTodos(ctx, week.Since(), week.Until())
 		if err != nil {
-			return weeklyNorthStar{}, err
+			return northstarweekly.Report{}, err
 		}
 		if !ready {
 			finishedReady = false
@@ -70,7 +72,7 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 	}
 	plans, plansReady, err := manager.NorthStarWeeklyTaskPlans(ctx)
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	own, ownErr := readOwnConfig(managerconf.DefaultFile(identity.HomeDir()))
 	reviewOn, dispatchOn := false, false
@@ -80,23 +82,23 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 	}
 	reviews, reviewsReady, err := manager.NorthStarWeeklyAutoReviews(ctx)
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	agents, agentsReady, err := manager.NorthStarWeeklyTodoAgents(ctx)
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	var dispatched []dispatchTask
 	if _, err := manager.Setting(ctx, dispatchSettingKey, &dispatched); err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	continuations, continuationsReady, err := manager.NorthStarWeeklyContinuations(ctx)
 	if err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 	archives := map[string]agentArchive{}
 	if _, err := manager.Setting(ctx, agentArchivesKey, &archives); err != nil {
-		return weeklyNorthStar{}, err
+		return northstarweekly.Report{}, err
 	}
 
 	in = in.Finished(finished, finishedReady).
@@ -109,6 +111,14 @@ func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz s
 		Features(reviewOn, ownErr == nil)
 
 	report, err := northstarweekly.Build(ctx, manager, in, days)
+	if err != nil {
+		return northstarweekly.Report{}, err
+	}
+	return report, nil
+}
+
+func northStarWeeklyCommand(ctx context.Context, manager, hub *db.DB, date, tz string, now time.Time) (weeklyNorthStar, error) {
+	report, err := NorthStarWeeklyAt(ctx, manager, hub, date, tz, now)
 	if err != nil {
 		return weeklyNorthStar{}, err
 	}

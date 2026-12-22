@@ -9,8 +9,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/node"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 )
 
 const agyProfileUsage = `  personad node agy-profile add <id> [--name <name>] [--priority <priority>]

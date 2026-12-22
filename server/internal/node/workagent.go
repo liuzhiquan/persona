@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -775,6 +775,9 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 		defer unlock()
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
+		if err := opts.checkTerminalCompact(ctx); err != nil {
+			return nil, err, true
+		}
 		if a.Agent == agyAgent && opts.ApplySwitch {
 			_ = n.state.loaded(ctx)
 			if ps := n.pendingSwitch(id); ps != nil && ps.Agent != "" {

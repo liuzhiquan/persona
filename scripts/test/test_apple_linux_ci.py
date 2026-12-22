@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -10,6 +9,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # scripts/test/, for fake_exe
+import fake_exe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/apple-linux.sh"
@@ -49,7 +50,9 @@ class AppleLinuxCITests(unittest.TestCase):
             "run_swift_package PersonaNavigationSchedules",
             "run_swift_package PersonaInputKit",
             "run_swift_package PersonaScreenCore",
+            "run_swift_package PersonaScreenKit",
             "run_swift_package PersonaCore",
+            "scripts/test/isolation-lint",
             "-warnings-as-errors",
         ):
             self.assertIn(marker, text)
@@ -59,9 +62,7 @@ class AppleLinuxCITests(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="apple-linux-test-") as tmp:
                 fake_bin = Path(tmp) / "bin"
                 fake_bin.mkdir()
-                uname = fake_bin / "uname"
-                uname.write_text("#!/bin/sh\necho Darwin\n", encoding="utf-8")
-                uname.chmod(uname.stat().st_mode | stat.S_IXUSR)
+                fake_exe.write(fake_bin / "uname", "#!/bin/sh\necho Darwin\n")
                 env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
                 res = subprocess.run(
                     [host_bash.bash(), str(SCRIPT), "guards"],

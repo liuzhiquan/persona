@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -201,7 +201,7 @@ func (n *Node) scrollback(ctx context.Context, pane string, lines int) (all []st
 // read sends at most 120 rows, and leaves blank ones out).
 const scrollbackScreenRoom = 250
 
-// aboveScreen delegates the output/screen alignment rule to agentexec/termhost (scrollback.go).
+// aboveScreen delegates the output/screen alignment rule to node/agentexec/termhost (scrollback.go).
 func aboveScreen(out, shown []string) []string { return termhost.AboveScreen(out, shown) }
 
 // pageBefore is the page of all right before the anchor (screenBefore) for a host that says where its kept output

@@ -456,15 +456,7 @@ describe("WorkbenchToolbar & WorkbenchSearch secondary scene integration", () =>
     const { navigation, layout, sidebar } = controller;
     return (
       <div ref={navigation.workbenchRef}>
-        <WorkbenchToolbar
-          controller={controller}
-          previewDark={false}
-          effectiveScale={1}
-          zoomPercent={100}
-          isViewModified={false}
-          onStepZoom={() => {}}
-          onResetView={() => {}}
-        />
+        <WorkbenchToolbar controller={controller} />
         <div data-testid="active-scene">{navigation.scene}</div>
         <InterfaceLayoutPreview
           assistantName={layout.assistantName}
@@ -482,13 +474,13 @@ describe("WorkbenchToolbar & WorkbenchSearch secondary scene integration", () =>
     );
   }
 
-  it("switches all 5 secondary scenes via the toolbar More menu and via WorkbenchSearch auto-scene navigation", async () => {
+  it("switches all 5 secondary scenes via the unified Scene dropdown and via WorkbenchSearch auto-scene navigation", async () => {
     await act(async () => {
       root.render(<Harness />);
     });
 
-    // 1. Switch through the compact More scenes menu in WorkbenchToolbar
-    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="uil-scene-more-trigger"]')!;
+    // 1. Switch through the unified Scene dropdown in WorkbenchToolbar
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="uil-scene-trigger"]')!;
     expect(trigger).not.toBeNull();
 
     const secondaryChecks: Array<{ scene: WorkbenchScene; testId: string }> = [
@@ -506,10 +498,11 @@ describe("WorkbenchToolbar & WorkbenchSearch secondary scene integration", () =>
       await act(async () => option.click());
       expect(host.querySelector('[data-testid="active-scene"]')?.textContent).toBe(scene);
       expect(host.querySelector(`[data-testid="${testId}"]`)).not.toBeNull();
-      expect(trigger.dataset.active).toBe("true");
+      expect(trigger.dataset.activeScene).toBe(scene);
     }
 
-    // Return to Chat via primary tab rail
+    // Return to Chat via unified Scene dropdown
+    await act(async () => trigger.click());
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-scene-btn="chat"]')!.click();
     });

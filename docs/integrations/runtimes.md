@@ -1215,7 +1215,7 @@ whole. `SYSTEM_MESSAGE` steps without that header, such as agy's injected "Remin
 notices never carry `wake`: when one wakes the agent after its reply, the generic `wake` notice described below still
 opens the new exchange with the resumed step, because a client may already hold the earlier notice. `invoke_subagent`
 cards take their description from `toolSummary`, else `Role`, else `TypeName`, and their prompt from `Subagents`,
-else `Prompt`. Panes read by the node (`server/internal/agentexec/agy/transcript/transcript.go`) do not map these yet.
+else `Prompt`. Panes read by the node (`server/internal/node/agentexec/agy/transcript/transcript.go`) do not map these yet.
 
 The companion can release the foreground while agy holds a native ACP prompt open. It can verify a streamed reply
 against the export after five seconds when the worker has background work, or use the verified export after ten
@@ -1452,7 +1452,7 @@ and the keychain item's dates for the same account, and stamping those replaced 
 companion reads the item's dates without its secret, and reads the secret (`-w`) only after the dates changed; it keeps
 only the hash. A secret that cannot be read falls back to `cdat` initially and recovers once `-w` succeeds; while `cdat`
 is unchanged, transient `-w` read failures preserve an already-resolved identity without advancing the cached dates and retry `-w` after a bounded cooldown (60 seconds). The warm model.run worker's key uses the same
-identity (`server/internal/agentexec/agy/account.go`; the node-only GOOS/keychain composition `agyEffectiveSignInStamp` lives in `server/internal/node/launchercheck.go`). The
+identity (`server/internal/node/agentexec/agy/account.go`; the node-only GOOS/keychain composition `agyEffectiveSignInStamp` lives in `server/internal/node/launchercheck.go`). The
 companion compares the stamp every 15 seconds while a process runs and before each call; a change makes the processes
 that started under the old stamp stale. A sign-in error such as "please sign in" marks the affected channel's
 processes stale at most once every five minutes. "Verification Required" only marks the reporting process.
@@ -1462,6 +1462,11 @@ reaper as soon as it is idle (no lease, request, permission card, running turn o
 next call that finds it idle; it is never replaced under a running turn. Interactive `agy` sessions in a terminal that
 are still on the old account keep writing it back; that is the CLI's behavior, and Persona follows whatever the CLI is
 signed in with at the time.
+
+For enforced read-only, Assistant write-boundary, Inbox and Guest workers, the companion supplies its own
+`--settings` before `acp`. It removes inherited settings, mode and skip-permissions options from the worker arguments,
+including single-dash and inline forms. Other options such as `--sandbox` stay in place. Ordinary workers keep their
+original arguments. Enforced read-only still requires a separate worker with the node's OS sandbox.
 
 Idle sessions can switch model, thinking level and permission mode through ACP. Native configuration updates determine
 the displayed model and effort. Each accepted field is published even if another field fails, and failures reach the caller.
@@ -1642,6 +1647,33 @@ the checkpoint. A runtime without checkpoint notifications releases waiting inpu
 a compaction close to the model's hard limit: one the node starts at an Assistant conversation's turn end below it
 lets input reach the queue at once, before the checkpoint (#35565;
 see `docs/assistant/assistant.md`, "Antigravity idle compaction").
+
+For a task already loaded on a local Antigravity ACP worker, `capabilities.idle_compact_if_full` lets
+`agent_send` and wait wakes request checked compaction with both `compact_if_full: true` and
+`require_idle_compact: true` on `session.send`. Without that announcement, managers send ordinary task input.
+Older managers send only `compact_if_full` on nearly full wakes. That flag alone remains best effort on Agy,
+including terminal panes and busy tasks. The companion confirms it has the worker and the node checks
+ownership and safe idle state. Older nodes or companions, remote agents, terminal panes, unmanaged
+sessions, tasks with a pending model change or a remapped rewind history, and busy or stopped tasks
+omit the capability. Ordinary sends keep their existing behavior.
+This capability grants neither a deferred send nor a resume.
+
+Under the input lock the node checks usage again. Below 85% or without a known window it sends directly.
+At 85% or above, it shares the idle compaction quota, cooldown and concurrency limit but skips the idle timer.
+The silent maintenance prompt carries a fresh `compaction_generation`. Only its matching
+`session.compaction.settled` with `generation`, `checkpoint: true` and no error allows delivery.
+Before writing the prompt, the companion reads the native trajectory tail on the loaded worker with
+`disableRehydration`. It starts at the last exported step so it can count native steps still waiting for
+export. An empty or partial response fails closed. Polling and settlement both require a completed checkpoint
+on the same history branch, past both boundaries, with a creation time at or after the prompt write began.
+A missing or ambiguous timestamp cannot authorize delivery.
+
+Both requests pin the worker, child process and loaded session through the actual ACP write. The final
+`session.send` carries `require_idle: true`, the original client message ID and, after compaction,
+`require_compaction_generation`. Only the loaded session that proved that generation can consume it.
+Compaction invalidates the Persona tool receipt. The companion can renew it with `session/resume` on
+that same live process with unchanged settings. It cannot start a replacement, reload an evicted session
+or replay a rejected prompt. A refusal before the write returns `compact_failed` with `delivered: "none"`.
 
 The prompt can stay open after the checkpoint, for example when a restart notice wakes the model and it leaves a
 background command running. Once exported work follows the checkpoint, the queued messages are steered into

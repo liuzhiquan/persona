@@ -25,7 +25,7 @@ const versionSubcommands = "go helm terraform gh cargo gcloud"
 
 func listed(list, name string) bool { return strings.Contains(" "+list+" ", " "+name+" ") }
 
-// MetadataQuery recognizes only complete queries with literal topic names.
+// MetadataQuery recognizes only complete queries with literal command and subcommand names.
 func MetadataQuery(w []string) bool {
 	if len(w) < 2 || len(w) > 5 || !BareName(w[0]) {
 		return false
@@ -38,7 +38,18 @@ func MetadataQuery(w []string) bool {
 	if len(w) == 2 && (last == "--version" || last == "--help") {
 		return true
 	}
-	return TopicHelp(w)
+	if listed(topicCommands, w[0]) {
+		return TopicHelp(w)
+	}
+	if last != "--help" || listed("run exec x dlx start test build apply destroy provisioner ssh scp proxy port-forward", w[1]) {
+		return false
+	}
+	for _, a := range w[1 : len(w)-1] {
+		if !sub.MatchString(a) {
+			return false
+		}
+	}
+	return true
 }
 
 // TopicHelp is the explicit help grammar of commands with subcommands.

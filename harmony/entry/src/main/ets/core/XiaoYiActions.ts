@@ -243,9 +243,11 @@ export const XIAOYI_PUSH_BODY_MAX: number = 8000;
 import {
   HUB_MODULES_MARKER,
   HUB_MODULE_PREFIX,
+  HEALTH_MODULE_FEATURE,
   RECORDING_MODULE_FEATURE,
   extractPublishedModules,
-  isHubModuleAllowed
+  isHubModuleAllowed,
+  isOptInHubModuleAllowed
 } from './HubModules.ts';
 import { sha256Hex } from './DraftSha256.ts';
 import { buildXiaoYiRouteUri, createXiaoYiRoute } from './XiaoYiRoutes.ts';
@@ -281,15 +283,25 @@ export function parseStoredHubModules(raw: string): string[] | null {
 }
 
 /**
- * Fail-closed recording module check matching upstream iOS `RecordingModule.allowance` (#15978 / #15985):
- * off ONLY when the Hub announces `modules` and lacks `module.recording` (live `features` takes precedence over
- * remembered `storedPublished`; an older Hub without `modules` or a Hub never heard from remains on).
+ * Strict opt-in recording module check aligned with Apple and Server:
+ * allowed ONLY when live `features` explicitly announces BOTH `modules` and `module.recording`.
+ * Offline, unshaken, switching, and older hubs without `modules` stay off (history stays read-only).
  */
 export function isRecordingModuleAllowed(
   features?: readonly string[],
-  storedPublished?: readonly string[] | null
+  _storedPublished?: readonly string[] | null
 ): boolean {
-  return isHubModuleAllowed(RECORDING_MODULE_FEATURE, features ?? [], storedPublished);
+  return isOptInHubModuleAllowed(RECORDING_MODULE_FEATURE, features ?? [], true);
+}
+
+/**
+ * Strict opt-in health module check aligned with Apple and Server:
+ * allowed ONLY when live `features` explicitly announces BOTH `modules` and `module.health`.
+ */
+export function isHealthModuleAllowed(
+  features?: readonly string[]
+): boolean {
+  return isOptInHubModuleAllowed(HEALTH_MODULE_FEATURE, features ?? [], true);
 }
 
 /** Plain-language recording refusal matching iOS `MeetingRecorder.startRefusal` (#15985) across en/zh-Hans/ja. */

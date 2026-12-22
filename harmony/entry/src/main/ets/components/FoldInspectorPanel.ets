@@ -1,7 +1,7 @@
 import type { SessionModelFacts } from '../core/ModelDisplay';
 import { sessionModelFacts } from '../core/ModelDisplay';
 import { WorkspacePlacementTabs } from './WorkspacePlacementTabs';
-import { LengthMetrics } from '@kit.ArkUI';
+import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { Motion } from '../design/Motion';
@@ -23,6 +23,8 @@ import type { UsageAccountUseLine } from '../models/MachineSubscriptionUsage';
 import { SessionWorkspace } from '../models/SessionWorkspace';
 import { ResourceRow, Wire } from '../models/Wire';
 import { sessionDisplayTitle } from '../core/SessionNaming';
+import { FoldPostureSessionSnapshot, foldInspectorWidth, inspectorTabIndex } from '../core/FoldPostureStress';
+import { ShellBannerMetrics, shellBannerMetrics } from '../models/ShellBannerMetrics';
 import type { FoldPostureKind } from '../core/FoldPosture';
 import { resolveFoldWorkspaceTarget } from '../core/WorkerWorkspaceSync';
 import {
@@ -68,6 +70,15 @@ interface FleetPulseCounts {
 interface MachineSessionSummary {
   needsYou: number;
   working: number;
+}
+
+// Keep only presentation state, never a board, live request or ResourceRow.
+const foldVisits = new WeakMap<ClientModel, FoldPostureSessionSnapshot>();
+
+class InspectorLayoutFrame extends FrameCallback {
+  private restore: () => void;
+  constructor(restore: () => void) { super(); this.restore = restore; }
+  onFrame(_time: number): void { this.restore(); }
 }
 
 /**
@@ -124,6 +135,15 @@ export struct FoldInspectorPanel {
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private liveView: NativeLiveView = nativeLiveView;
   @Local private floatWindow: NativeFloatWindow = nativeFloatWindow;
+  @Local private bannerMetrics: ShellBannerMetrics = shellBannerMetrics;
+  @Local private presenting: boolean = false;
+  private visit: FoldPostureSessionSnapshot | undefined = undefined;
+  private pulseScroller: Scroller = new Scroller();
+  private machinesScroller: Scroller = new Scroller();
+  private scrollingTab: number = -1;
+  private visitOwner: ClientModel | undefined = undefined;
+  @Local private visitGeneration: number = 0;
+  @Local private restoringSelection: string = '';
   @Local private rootWidth: number = 0;
   @Local private rootTopVp: number = -1;
   @Local private workbenchTab: number = 0;
@@ -153,13 +173,49 @@ export struct FoldInspectorPanel {
   @Local private swarmOwnerEpoch: number = 1;
   private swarmController: SwarmFoldPollController | undefined = undefined;
 
-  @Monitor('model', 'detailModel')
+  private get visitScope(): string {
+    const owner = this.activeOwner();
+    const key: [string, number] = [owner.scope(), owner.connectionGeneration()];
+    return JSON.stringify(key);
+  }
+
+  // connectionGeneration() is not @Trace. Re-read it via a computed owner signal
+  // (avoiding @Monitor paths into optional detailModel: ClientModel | undefined).
+  @Computed private get ownerSignalKey(): string {
+    const owner = this.activeOwner();
+    return owner.scope() + '|' + owner.profile.id + '|' + String(owner.connected);
+  }
+
+  @Monitor('model', 'detailModel', 'ownerSignalKey')
   swarmOwnerChanged(): void {
+    if (!this.visit || !this.bannerMetrics.ownsInspector(this.pulseScroller)) return;
+    if (this.visitOwner === this.activeOwner() && this.visit.scope === this.visitScope) return;
     this.swarmOwnerEpoch += 1;
+    this.beginVisit();
+    this.restoringSelection = '';
+    // Equal-sized visits need not trigger either Scroll's onAreaChange.
+    const epoch = this.swarmOwnerEpoch;
+    try {
+      this.getUIContext().postFrameCallback(new InspectorLayoutFrame((): void => {
+        if (!this.visit || epoch !== this.swarmOwnerEpoch) return;
+        this.restoreScroll(0, this.pulseScroller);
+        this.restoreScroll(2, this.machinesScroller);
+      }));
+    } catch (_) {
+      // Detached. The normal area callbacks restore on the next mount.
+    }
   }
 
   private swarmSelectionFromOwner(owner: ClientModel): SwarmSelectionInput | null {
-    const row = owner.selected;
+    let row = owner.selected;
+    // A remounted detail route can lag the roster by a frame. Resolve only
+    // against live rows from the same owner; a new explicit pick always wins.
+    const key = this.restoringSelection;
+    if (key && !row.id && !row.session) {
+      const match = owner.sessions.find((item: ResourceRow): boolean => item.key() === key) ||
+        owner.conversations.find((item: ResourceRow): boolean => item.key() === key);
+      if (match) row = match;
+    }
     if (!row || !((row.id || '').trim() || (row.session || '').trim())) return null;
     return { kind: row.kind, id: row.id, session: row.session, machine: row.machine, data: row.data() };
   }
@@ -214,18 +270,116 @@ export struct FoldInspectorPanel {
     return this.swarmController;
   }
 
+  private beginVisit(): void {
+    const owner = this.activeOwner();
+    if (!this.visit) this.bannerMetrics.attachInspector(this.pulseScroller);
+    this.scrollingTab = -1;
+    this.visitOwner = owner;
+    this.visitGeneration = owner.connectionGeneration();
+    const previous = foldVisits.get(owner);
+    const visit = previous && previous.scope === this.visitScope ? previous : new FoldPostureSessionSnapshot(this.visitScope);
+    this.visit = visit;
+    foldVisits.set(owner, visit);
+    // The parent also receives keyboard and continuation requests while we
+    // are unmounted. Its current tab wins over an earlier visit.
+    this.workbenchTab = inspectorTabIndex(this.initialTab);
+    const hasSelection = !!(owner.selected.id || owner.selected.session);
+    this.restoringSelection = visit.inspectorOpen && !hasSelection ? visit.swarmSelection : '';
+    visit.inspectorOpen = true;
+    visit.select(this.workbenchTab, hasSelection ? owner.selected.key() : visit.swarmSelection);
+    this.syncPanelBounds();
+  }
+
+  private availableWindowWidth(): number {
+    const nativeWidth = this.env.windowWidthVp;
+    return nativeWidth > 0 ? Math.min(this.windowWidthVp, nativeWidth) : this.windowWidthVp;
+  }
+
+  @Computed private get boundedPanelWidth(): number {
+    return foldInspectorWidth(this.panelWidth, this.availableWindowWidth(), this.masterWidthVp, this.detailMinVp);
+  }
+
+  @Monitor('boundedPanelWidth', 'windowWidthVp', 'env.windowWidthVp', 'env.foldStatus', 'env.foldDisplayMode', 'postureKind')
+  private syncPanelBounds(): void {
+    if (!this.visit || !this.bannerMetrics.ownsInspector(this.pulseScroller)) return;
+    const visible = this.visit.reconcile(this.availableWindowWidth(), this.env.foldStatus, this.env.foldDisplayMode);
+    this.presenting = visible && this.boundedPanelWidth > 0;
+    this.bannerMetrics.reserveInspector(this.pulseScroller, this.presenting ? this.boundedPanelWidth : 0);
+  }
+
+  @Monitor('presenting')
+  private panelVisibilityChanged(): void {
+    this.swarmController?.setVisible(this.presenting && this.workbenchTab === 0);
+  }
+
+  @Monitor('windowWidthVp', 'env.windowWidthVp', 'env.foldStatus', 'env.foldDisplayMode', 'postureKind')
+  private cancelStaleDrag(): void {
+    this.splitterDragging = false;
+    this.liveDragWidth = 0;
+    this.scrollingTab = -1;
+  }
+
+  private scrollSource(tab: number, source: ScrollSource): void {
+    // Momentum can continue after an owner swap. It may extend a tracked
+    // gesture but cannot start one in the incoming visit.
+    const momentum = source === ScrollSource.FLING || source === ScrollSource.SCROLL_BAR_FLING;
+    const user = source === ScrollSource.DRAG || source === ScrollSource.SCROLL_BAR || source === ScrollSource.OTHER_USER_INPUT;
+    this.scrollingTab = user || (momentum && this.scrollingTab === tab) ? tab : -1;
+  }
+
+  private rememberScroll(tab: number, scroller: Scroller): void {
+    if (!this.visit || !this.presenting || this.scrollingTab !== tab) return;
+    try {
+      const offset = scroller.currentOffset();
+      if (offset) this.visit.rememberScroll(tab, offset.yOffset);
+    } catch (_) {
+      // A detached Scroll may deliver one final callback during a tab flip.
+    }
+  }
+
+  // Retry on content growth: Pulse can become scrollable only after the live
+  // board arrives. Reflow and programmatic scrolls never replace user offsets.
+  private restoreScroll(tab: number, scroller: Scroller): void {
+    if (!this.visit || !this.presenting || this.workbenchTab !== tab || this.scrollingTab === tab) return;
+    const target = this.visit.scrollOffset(tab);
+    try {
+      const offset = scroller.currentOffset();
+      if (offset && Math.abs(offset.yOffset - target) > 0.5) {
+        scroller.scrollTo({ xOffset: 0, yOffset: target, animation: false });
+      }
+    } catch (_) {
+      // Retry after the next attached content or viewport measurement.
+    }
+  }
+
   aboutToAppear(): void {
-    this.workbenchTab = Math.max(0, Math.min(2, this.initialTab));
+    this.beginVisit();
     this.followedWorkerKey = this.followedSelectionKey;
     if (this.followedWorkerKey) this.lastNonEmptyWorkerKey = this.followedWorkerKey;
-    this.ensureSwarmController().mount(this.workbenchTab === 0);
+    this.ensureSwarmController().mount(this.presenting && this.workbenchTab === 0);
     if (this.workbenchTab === 2) {
       this.refreshMachinesTelemetry();
     }
     this.publishFleetSwarmPulse();
+    // Only the first poll may bridge an unbound detail route. Later polls
+    // must use the live selection, including an intentional deselection.
+    this.restoringSelection = '';
   }
 
   aboutToDisappear(): void {
+    // A visible panel can also be dismissed by a shortcut or its parent.
+    // A temporary fold hide or same-tick shrink (below the physical three-pane budget)
+    // retains intent; a late exit must not close a replacement.
+    if (this.visit && this.presenting && this.bannerMetrics.ownsInspector(this.pulseScroller) &&
+      this.boundedPanelWidth > 0 &&
+      this.visit.reconcile(this.availableWindowWidth(), this.env.foldStatus, this.env.foldDisplayMode)) {
+      this.visit.inspectorOpen = false;
+    }
+    this.bannerMetrics.releaseInspector(this.pulseScroller);
+    this.scrollingTab = -1;
+    this.visitOwner = undefined;
+    this.visit = undefined;
+    this.restoringSelection = '';
     if (this.swarmController) {
       this.swarmController.dispose();
     } else {
@@ -247,7 +401,7 @@ export struct FoldInspectorPanel {
     const owner = this.activeOwner();
     return swarmSelectionDigest(
       owner.scope(),
-      owner.connectionGeneration(),
+      this.visitGeneration,
       owner.connected,
       this.swarmSelectionFromOwner(owner),
       owner.demo,
@@ -257,6 +411,16 @@ export struct FoldInspectorPanel {
 
   @Monitor('swarmSelectionKey')
   swarmSelectionChanged(): void {
+    if (!this.visit || !this.bannerMetrics.ownsInspector(this.pulseScroller)) return;
+    if (this.visitOwner !== this.activeOwner() || this.visit.scope !== this.visitScope) return;
+    const row = this.activeOwner().selected;
+    this.restoringSelection = '';
+    const key = row.id || row.session ? row.key() : '';
+    if (this.visit.swarmSelection !== key) {
+      this.visit.select(this.workbenchTab, key);
+      this.scrollingTab = -1;
+      this.restoreScroll(0, this.pulseScroller);
+    }
     if (this.swarmController) {
       this.swarmController.onSelectionChanged();
     }
@@ -294,7 +458,7 @@ export struct FoldInspectorPanel {
 
   @Monitor('tabSignal', 'initialTab')
   externalTabChanged(): void {
-    const clamped = Math.max(0, Math.min(2, this.initialTab));
+    const clamped = inspectorTabIndex(this.initialTab);
     if (this.workbenchTab !== clamped) {
       this.workbenchTab = clamped;
     }
@@ -303,8 +467,10 @@ export struct FoldInspectorPanel {
   @Monitor('workbenchTab')
   workbenchTabChanged(): void {
     this.onTabChanged(this.workbenchTab);
+    if (this.visit) this.visit.activeTab = this.workbenchTab;
+    this.scrollingTab = -1;
     if (this.swarmController) {
-      this.swarmController.setVisible(this.workbenchTab === 0);
+      this.swarmController.setVisible(this.presenting && this.workbenchTab === 0);
     }
     if (this.workbenchTab === 1 && this.pendingWorkerReconcile) {
       this.applyWorkerWorkspaceSync();
@@ -599,7 +765,7 @@ export struct FoldInspectorPanel {
   }
 
   private effectivePanelWidth(): number {
-    return this.rootWidth > 0 ? this.rootWidth : this.panelWidth;
+    return this.rootWidth > 0 ? Math.min(this.rootWidth, this.boundedPanelWidth) : this.boundedPanelWidth;
   }
 
   @Computed get isCompactPane(): boolean {
@@ -608,6 +774,14 @@ export struct FoldInspectorPanel {
 
   private useCompactChipGrid(): boolean {
     return this.effectivePanelWidth() < 316 || this.env.fontScale >= 1.3;
+  }
+
+  private panelHeight(): Length {
+    const geometry = this.bannerMetrics.clearance();
+    if (geometry.inspectorHeightVp >= geometry.creaseBottomVp) {
+      return '100%';
+    }
+    return Math.max(0, geometry.inspectorHeightVp - Math.max(0, this.rootTopVp));
   }
 
   private headerTopInset(): number {
@@ -745,14 +919,18 @@ export struct FoldInspectorPanel {
   }
 
   @Builder modelInfo(label: string, value: string) {
-    Column({ space: Tokens.spaceXs }) {
-      Text(label).fontSize(Tokens.typeSize('label', this.isCompactPane))
-        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-        .fontColor(Colors.secondary)
-      Text(value).fontSize(Tokens.typeSize('label', this.isCompactPane)).fontFamily('monospace')
-        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-        .wordBreak(WordBreak.BREAK_ALL).fontColor(Colors.ink)
-    }.alignItems(HorizontalAlign.Start).width('100%')
+    if (value.length <= (this.isCompactPane ? 14 : 20) && !/\s/.test(value)) {
+      this.metaRow(label, value, true)
+    } else {
+      Column({ space: Tokens.spaceXs }) {
+        Text(label).fontSize(Tokens.typeSize('label', this.isCompactPane))
+          .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(Colors.secondary)
+        Text(value).fontSize(Tokens.typeSize('label', this.isCompactPane)).fontFamily('monospace')
+          .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+          .wordBreak(WordBreak.BREAK_ALL).fontColor(Colors.ink)
+      }.alignItems(HorizontalAlign.Start).width('100%')
+    }
   }
 
   @Builder metaRow(label: string, value: string, mono: boolean = false, startEllipsis: boolean = false) {
@@ -1327,7 +1505,7 @@ export struct FoldInspectorPanel {
   }
 
   @Builder pulseTabContent() {
-    Scroll() {
+    Scroll(this.pulseScroller) {
       Column({ space: Tokens.spaceM }) {
         if (this.urgentSession()) {
           this.urgentNeedsYouCard(this.urgentSession()!)
@@ -1406,7 +1584,12 @@ export struct FoldInspectorPanel {
         this.fleetPulseCard()
         this.tokenUsageQuickCard()
       }.width('100%').padding({ left: Tokens.spaceM, right: Tokens.spaceM, bottom: Tokens.spaceXl })
+        .onAreaChange(() => this.restoreScroll(0, this.pulseScroller))
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+      .onAreaChange(() => this.restoreScroll(0, this.pulseScroller))
+      .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource): void => this.scrollSource(0, source))
+      .onDidScroll(() => this.rememberScroll(0, this.pulseScroller))
+      .onScrollStop(() => { this.scrollingTab = -1; })
   }
 
   @Builder codeTabContent() {
@@ -1661,7 +1844,7 @@ export struct FoldInspectorPanel {
   }
 
   @Builder machinesTabContent() {
-    Scroll() {
+    Scroll(this.machinesScroller) {
       Column({ space: Tokens.spaceM }) {
         Column({ space: 10 }) {
           Row({ space: Tokens.spaceS }) {
@@ -1879,7 +2062,12 @@ export struct FoldInspectorPanel {
         }
         this.tokenUsageQuickCard()
       }.width('100%').padding({ left: Tokens.spaceM, right: Tokens.spaceM, bottom: Tokens.spaceXl })
+        .onAreaChange(() => this.restoreScroll(2, this.machinesScroller))
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+      .onAreaChange(() => this.restoreScroll(2, this.machinesScroller))
+      .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource): void => this.scrollSource(2, source))
+      .onDidScroll(() => this.rememberScroll(2, this.machinesScroller))
+      .onScrollStop(() => { this.scrollingTab = -1; })
   }
 
   private splitterDetentLabel(widthVp: number): string {
@@ -1917,16 +2105,18 @@ export struct FoldInspectorPanel {
         GestureMode.Parallel,
         PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 2 })
           .onActionStart(() => {
-            this.dragStartWidth = this.panelWidth;
-            this.lastDragWidth = this.panelWidth;
-            this.liveDragWidth = this.panelWidth;
+            if (!this.presenting) return;
+            this.dragStartWidth = this.boundedPanelWidth;
+            this.lastDragWidth = this.dragStartWidth;
+            this.liveDragWidth = this.dragStartWidth;
             this.splitterDragging = true;
             Haptics.tap();
           })
           .onActionUpdate((event: GestureEvent) => {
-            const bounds = computeInspectorWidthBounds(this.windowWidthVp, this.masterWidthVp, this.detailMinVp);
+            if (!this.splitterDragging || !this.presenting || !Number.isFinite(event.offsetX)) return;
+            const bounds = computeInspectorWidthBounds(this.availableWindowWidth(), this.masterWidthVp, this.detailMinVp);
             const candidate = this.dragStartWidth - event.offsetX;
-            const next = clampInspectorWidth(candidate, this.windowWidthVp, this.masterWidthVp, this.detailMinVp);
+            const next = clampInspectorWidth(candidate, this.availableWindowWidth(), this.masterWidthVp, this.detailMinVp);
             if (detectCrossedInspectorDetent(this.lastDragWidth, next, bounds) !== null) {
               Haptics.tick();
             }
@@ -1935,9 +2125,10 @@ export struct FoldInspectorPanel {
             this.onResizeWidth(next, false);
           })
           .onActionEnd(() => {
+            if (!this.splitterDragging || !this.presenting) return;
             const snapped = snapInspectorWidthOnRelease(
               this.lastDragWidth,
-              this.windowWidthVp,
+              this.availableWindowWidth(),
               this.masterWidthVp,
               this.detailMinVp
             );
@@ -1950,9 +2141,10 @@ export struct FoldInspectorPanel {
             this.onResizeWidth(snapped, true);
           })
           .onActionCancel(() => {
+            if (!this.splitterDragging || !this.presenting) return;
             const snapped = snapInspectorWidthOnRelease(
               this.lastDragWidth,
-              this.windowWidthVp,
+              this.availableWindowWidth(),
               this.masterWidthVp,
               this.detailMinVp
             );
@@ -2092,6 +2284,7 @@ export struct FoldInspectorPanel {
           .bindTips(tr('close'))
           .onClick(() => {
             Haptics.tap();
+            if (this.visit) this.visit.inspectorOpen = false;
             this.onClose();
           })
           .id('fold.inspector.close')
@@ -2126,19 +2319,22 @@ export struct FoldInspectorPanel {
           onDisappear: () => { this.limitSheetOpen = false; }
         })
     }
-    .width(this.panelWidth)
-    .height('100%')
+    .width(this.presenting ? this.boundedPanelWidth : 0)
+    .height(this.panelHeight())
+    .alignSelf(ItemAlign.Start)
+    .clip(true)
+    .visibility(this.presenting ? Visibility.Visible : Visibility.Hidden)
     .onAreaChange((_old: Area, area: Area) => {
       const w = Number(area.width);
       if (Number.isFinite(w) && w > 0 && Math.abs(w - this.rootWidth) > 1) {
         this.rootWidth = w;
       }
       const topY = Number(area.globalPosition.y);
-      if (Number.isFinite(topY) && topY >= 0 && Math.abs(topY - this.rootTopVp) > 0.5) {
+      if (Number.isFinite(topY) && topY >= 0 && topY !== this.rootTopVp) {
         this.rootTopVp = topY;
       }
     })
-    .transition(Motion.slideFade(this.env.reduceMotion, 0))
+    .transition(Motion.slideFade(this.env.reduceMotion || this.env.isFoldable, 0))
     .id('fold.inspector.panel')
   }
 }

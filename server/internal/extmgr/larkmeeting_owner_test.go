@@ -97,7 +97,7 @@ func (g *fakeOwnerGrants) OwnerToken(_ context.Context, owner, _, _ string) (str
 	return "u-token-" + owner, true, nil
 }
 
-func (g *fakeOwnerGrants) AskOwner(_ context.Context, owner, _ string, _ func()) (string, error) {
+func (g *fakeOwnerGrants) AskOwner(_ context.Context, owner string, _ [][]string, _ func()) (string, error) {
 	g.asked = append(g.asked, owner)
 	return "https://example.test/authorize", nil
 }
@@ -111,11 +111,11 @@ var _ ownerGrants = (*fakeOwnerGrants)(nil)
 
 func (g *fakeOwnerGrants) CanAskOwner(context.Context) bool          { return true }
 func (g *fakeOwnerGrants) CanAskOwnerInBrowser(context.Context) bool { return false }
-func (g *fakeOwnerGrants) AskOwnerInBrowser(context.Context, string, string, string) (string, error) {
+func (g *fakeOwnerGrants) AskOwnerInBrowser(context.Context, string, string, [][]string) (string, error) {
 	return "", nil
 }
 
-func (g *fakeOwnerGrants) OwnerAskLink(_ context.Context, owner, _ string) (string, bool) {
+func (g *fakeOwnerGrants) OwnerAskLink(_ context.Context, owner string, _ [][]string) (string, bool) {
 	g.asked = append(g.asked, owner)
 	return "", false
 }

@@ -1,7 +1,13 @@
 package persona.core.domain.tasks
 
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import persona.core.contracts.Item
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.MessageSource
+import persona.core.contracts.ProtocolCompatibility
 import persona.core.domain.isOwnMessage
 import persona.core.domain.sourceMetadata
 import persona.core.domain.sourceOf
@@ -48,32 +54,36 @@ data class AssistantConversation(
             var ownerReplyCandidate = false
             var inOwnerExchange = false
             val ownerInputIds = mutableSetOf<String>()
-            val ownerClientMessageIds = mutableSetOf<String>()
-            val ownerEntryPrefixes = mutableSetOf<String>()
+            var ownerClientMessageId = ""
+            var ownerSource: MessageSource? = null
+            var ownerRelayMessageId = ""
+            var ownerHasNonImage = false
+            var previousItem: Item? = null
             var absorbedRound: String? = null
             var round: String? = null
             items.sortedBy { it.seq }.forEach { item ->
                 val ownInput = !item.withdrawn && (item.kind == "text" || item.kind == "image") &&
                     item.toolUseId == null && isOwnMessage(item)
                 if (ownInput) {
-                    // Parts share a non-blank client id, or an entry prefix when either part is untagged.
-                    // Different explicit client ids still start a new exchange when an entry prefix is shared.
-                    val clientMessageId = item.clientMsgId?.takeIf { it.isNotBlank() }
-                    val entryPrefix = item.id.substringBefore('#').takeIf { it.isNotBlank() }
-                    val conflictingClientMessageId = clientMessageId != null && ownerClientMessageIds.isNotEmpty() &&
-                        clientMessageId !in ownerClientMessageIds
-                    // A genuine intervening input closes the exchange even if a later entry reuses its prefix.
-                    val sameExchange = inOwnerExchange && ownerInputIds.isNotEmpty() && !conflictingClientMessageId && (
-                        (clientMessageId != null && clientMessageId in ownerClientMessageIds) ||
-                            (entryPrefix != null && entryPrefix in ownerEntryPrefixes)
+                    // Match the server: record compatibility comes first, then multipart group membership.
+                    // An untagged continuation after a tagged send must be a plain image; the reverse requires images only.
+                    val clientMessageId = item.clientMsgId.orEmpty()
+                    val sameExchange = inOwnerExchange && ownerInputIds.isNotEmpty() &&
+                        previousItem?.let { sameTurnInputRecord(it, item) } == true &&
+                        sameTurnInputGroupMember(
+                            ownerClientMessageId, ownerSource, ownerRelayMessageId, ownerHasNonImage, item,
                         )
                     if (!sameExchange) {
                         ownerInputIds.clear()
-                        ownerClientMessageIds.clear()
-                        ownerEntryPrefixes.clear()
+                        ownerClientMessageId = ""
+                        ownerSource = null
+                        ownerRelayMessageId = ""
+                        ownerHasNonImage = false
                     }
-                    clientMessageId?.let(ownerClientMessageIds::add)
-                    entryPrefix?.let(ownerEntryPrefixes::add)
+                    if (ownerClientMessageId.isEmpty()) ownerClientMessageId = clientMessageId
+                    if (ownerSource == null) ownerSource = sourceOf(item)
+                    if (ownerRelayMessageId.isEmpty()) ownerRelayMessageId = turnInputRelayId(item.text.orEmpty())
+                    if (item.kind != "image") ownerHasNonImage = true
                     ownerInputIds += item.id
                     ownerAwaitingReply = true
                     ownerReplyCandidate = false
@@ -165,6 +175,7 @@ data class AssistantConversation(
                         if (ownerReplyCandidate) answeredAbsorbedRounds += id else answeredAbsorbedRounds -= id
                     }
                 }
+                previousItem = item
             }
             // ChatLines closes a tool-only owner turn at a non-queued supervision input and may emit EmptyResponse.
             // An absorbed final reply resolves that owner's fallback only; unrelated unanswered owners keep theirs.
@@ -397,6 +408,83 @@ data class AssistantConversation(
             return out
         }
     }
+}
+
+private fun isTurnInput(item: Item): Boolean = item.role == "user" && item.queued != true &&
+    item.toolUseId.isNullOrEmpty() && (item.kind == "text" || item.kind == "image")
+
+private fun turnInputPrefix(id: String): String {
+    val separator = id.lastIndexOf('#')
+    return if (separator > 0) id.substring(0, separator) else ""
+}
+
+/** The server's sameTurnInputRecord: sequence, entry and adjacent-record boundaries all apply before id matching. */
+private fun sameTurnInputRecord(previous: Item, candidate: Item): Boolean {
+    if (!isTurnInput(previous) || !isTurnInput(candidate)) return false
+    val previousPrefix = turnInputPrefix(previous.id)
+    val candidatePrefix = turnInputPrefix(candidate.id)
+    if (previous.seq > 0 && candidate.seq > 0) {
+        if (previous.seq != candidate.seq) return false
+        return previousPrefix.isEmpty() || candidatePrefix.isEmpty() || previousPrefix == candidatePrefix
+    }
+    return previous.seq == 0 && candidate.seq == 0 && previousPrefix.isNotEmpty() &&
+        previousPrefix == candidatePrefix && previous.id != candidate.id
+}
+
+/** The server's sameTurnInputGroupMember, including its tagged/untagged and provenance boundaries. */
+private fun sameTurnInputGroupMember(
+    groupClientMessageId: String,
+    groupSource: MessageSource?,
+    groupRelayMessageId: String,
+    groupHasNonImage: Boolean,
+    candidate: Item,
+): Boolean {
+    val candidateClientMessageId = candidate.clientMsgId.orEmpty()
+    val candidateSource = sourceOf(candidate)
+    val candidateRelayMessageId = turnInputRelayId(candidate.text.orEmpty())
+    when {
+        groupClientMessageId.isNotEmpty() && candidateClientMessageId.isNotEmpty() -> {
+            if (groupClientMessageId != candidateClientMessageId) return false
+        }
+        groupClientMessageId.isNotEmpty() -> {
+            if (candidate.kind != "image" || candidateSource != null || candidateRelayMessageId.isNotEmpty()) return false
+        }
+        candidateClientMessageId.isNotEmpty() -> {
+            if (groupHasNonImage || groupSource != null || groupRelayMessageId.isNotEmpty()) return false
+        }
+    }
+    if (groupRelayMessageId.isNotEmpty() && candidateRelayMessageId.isNotEmpty()) {
+        if (groupRelayMessageId != candidateRelayMessageId) return false
+    } else if (groupClientMessageId.isEmpty() && candidateClientMessageId.isEmpty()) {
+        if (groupRelayMessageId.isNotEmpty() && candidate.kind != "image") return false
+        if (candidateRelayMessageId.isNotEmpty() && groupHasNonImage) return false
+    }
+    if (groupSource != null && candidateSource != null) return groupSource == candidateSource
+    if (groupClientMessageId.isNotEmpty() || candidateClientMessageId.isNotEmpty()) return true
+    if (groupSource != null) return candidate.kind == "image"
+    if (candidateSource != null) return !groupHasNonImage
+    return true
+}
+
+private val turnInputSourceKind = Regex("\\bkind=\"message-source\"")
+
+/** Read RelayMessageID's metadata without treating malformed or owner-authored blocks as relay provenance. */
+private fun turnInputRelayId(raw: String): String {
+    val (blocks, _) = ProtocolCompatibility.findLeadingContextBlocks(raw)
+    for (block in blocks) {
+        if (!turnInputSourceKind.containsMatchIn(block.attributes)) continue
+        val metadata = runCatching {
+            JsonCodec.parseToJsonElement(block.body.trim()) as? JsonObject
+        }.getOrNull() ?: return ""
+        if (runCatching { JsonCodec.decodeFromJsonElement(MessageSource.serializer(), metadata) }.isFailure) return ""
+        val author = metadata["author"]
+        if (author != null && author !is JsonNull && (author as? JsonPrimitive)?.isString != true) return ""
+        if (author is JsonPrimitive && author.contentOrNull == "user") return ""
+        val relayId = metadata["relay_id"] ?: return ""
+        if (relayId is JsonNull) return ""
+        return (relayId as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull.orEmpty()
+    }
+    return ""
 }
 
 /** Display state for one supervision turn. Its reply, requests and work remain their own transcript rows. */

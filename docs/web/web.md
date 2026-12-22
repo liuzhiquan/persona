@@ -151,8 +151,20 @@ changes presentation only, not stored source text, decision options, submission 
 **The open tray's room.** An open tray and the composer share the chat dock. With enough content, the dock takes about half
 of the visible viewport without covering the conversation. The tray header (title, **All**, close) stays while only
 `[data-tray-list]` scrolls, so a plan card's sticky Start row stays at the list's bottom edge, not under the header.
-**All tasks** goes to To-dos. In an ordinary chat the list opens with this conversation's items selected by the hub.
-The main chat opens the all-work view so items from its other directions remain reachable.
+**All tasks** opens the Tasks page. In an ordinary chat it is that conversation's page (`/tasks?conversation=`, #32798):
+the tasks the hub relates to the conversation, in the trays' rows under the Tasks page's Active / Needs you / Done filters,
+with the conversation's name and **All tasks ›** on to the full list (`pages/related-tasks/RelatedTasksPage.tsx`).
+The tray header, the task dock's **All** capsule and the pipeline panel's **All tasks** all open it; a row opens the task,
+whose Back returns to the page. On a Manager without Core Tasks the same page draws the old To-dos address, read only.
+The hub files each row: its Core phase, through the Tasks page's own predicates (`isNeedsYouTaskPhase`, so Needs you is
+`needs_you` or `pending_review`), or its To-dos view where it has no Core phase; the page only tallies and orders the rows
+that read returns, because the counts `GET /api/v1/todos` answers cover the manager's whole list, not one conversation.
+The store's narrow Core copies update only the fields a summary carries, so a row keeps the read's view, Agents and
+progress (#38938). Those copies name no conversation and a store list can miss a row it failed to read, so whenever the
+store's task list changes the page re-reads its own list, silently: one read at a time (a change while one is out asks
+for one more after it), once the store is still for 800 ms but within 5 s of the first change, not while hidden, the old
+rows kept until the new ones arrive. New tasks join and deleted ones leave with it, or at once on a 404 (#38994).
+The main chat opens the full Tasks list so items from its other directions remain reachable.
 `python3 web/e2e/assistant-tray-room.py <preview URL> --shots <output directory>` checks synthetic data at wide (1280×900)
 and phone (390×844) widths, in light and dark: half-height dock, separate chat and tray, pinned header, reachable approval
 and Start, dismissal from the composer and outside the tray, and navigation to To-dos.
@@ -3359,49 +3371,8 @@ spans and sends them as `spans` in the same `POST /api/v1/telemetry/web`, at mos
   long counting took (`counts_us`; rules are counted again only when the number of sheets changes). Last come whether
   the page has shown the inbox (`inbox`, 0 or 1) and the seconds since the last route change and since the page
   loaded (`since_route_s`, `age_s`). Numbers only: no selector, font name or text. It exists because every forced
-  layout on a page once cost two to three times more after one visit to the inbox, and nothing outside the user's page
-  showed why.
-- **Style sheet bisect** (`lib/rum/sheet-bisect.ts`, #36547): a temporary diagnostic. Delete it, its call in
-  `lib/rum/rum.ts` and this entry once the cause is known. On one user's page every style pass and layout cost time in
-  proportion to the page's elements, already at rest, and about four times more per element after a visit to Tasks;
-  the mock hub showed neither.
-  - When: once a probe finds the number of style sheets changed, the next idle moment (or within 10 s) makes one run.
-    There are at most `BISECT_RUNS` (8) runs a page session, and only while the Sentry SDK runs, which sends it.
-  - How: one synchronous block, so no frame comes between and nothing on screen changes. It times a hidden box's style
-    pass and layout with every sheet on, then with each candidate sheet off in turn, putting each back. It stops before
-    a sheet that would likely end past `BISECT_BUDGET_MS` (150 ms) and says how many it left. Turning a sheet off and
-    back on restyles and lays out the page twice, so a run can end one sheet past the budget. On the mock, with the CPU
-    slowed four times, 10 sheets took 175 ms; without the slowdown 11 took 42 ms.
-  - Order: sheets not ours first, then our own, newest first. Sheets measured earlier in the page session are skipped.
-    The page's base styles (the entry sheet, the font faces, index.html's inline `<style>`) are never turned off.
-  - What leaves: the span `layout.sheets` (op `ui.probe`), with attributes under `persona.probe.`:
-    - the browser's brand (`chrome`, `edge`, `opera`, `brave`, `chromium` or `other`) and major version, from the
-      low-entropy client hints, when the browser has them;
-    - the run's number, the page's elements and sheets, the times with every sheet on, how many sheets it measured and
-      left, and how long the run took;
-    - for each sheet, under `sheet.<n>.`: its source (an own chunk's file name without the hash, or `other` for another
-      origin, an extension, an inline `<style>` or an adopted sheet), its kind (`link`, `style`, `adopted`), its rule
-      and `:has()` rule counts, and the times with it off. An inline `<style>` the app writes itself (`OWN_STYLE`) is
-      `own-style`.
-
-    No address, selector or text.
-  - The entry sheet's `:has()` rules (#36675): on a minute no sheet run is due, one run (at most `HAS_RUNS`, 6, a page
-    session; same idle moment, budget and single synchronous block). It turns each rule off by setting its selector to
-    one that matches nothing, then puts the rule's own selector back.
-    - The first run times the page with every `:has()` rule of the entry sheet off at once. When that saves neither
-      time a third (and at least 0.5 ms), the rules are not taken one by one.
-    - Otherwise the runs go through them one at a time, each run going on where the last stopped.
-    - Each run is a `layout.has_rules` span: the times with every rule on, the times with all of them off (first run),
-      and for each rule measured, under `rule.<k>.`, its number in the order the entry sheet has them and its times.
-      The number is read against the deployed build's entry sheet; no selector leaves the page.
-    - On the mock, with the CPU slowed four times, 14 rules took 152 ms in one run. Every selector came back as it was,
-      and no frame came between.
-  - What else is on the page (#36675): with each probe, a `layout.page` span, sent again only when what something else
-    added changes (at most 20 a page session). It carries counts only:
-    - elements outside the app's root, and of them the ones in no subtree React made;
-    - open shadow roots (the app makes none);
-    - style sheets, `<style>` elements and stylesheet `<link>` elements that are not the app's;
-    - the page's elements.
+  layout on a page once cost two to three times more after one visit to the inbox. The cause was `:has()` rules on the
+  page's root and the app shell (#38721, [the lesson](../lessons/web.md)).
 - **Build**: every span carries `build`, the hash in the file name of the page's entry script (`assets/main-<hash>.js`),
   which changes with any of the app's code; a tab still on an older page says so. A development build has none.
 - **Trace context**: a same-origin request under `/api/v1/` made during a sampled operation carries `traceparent`

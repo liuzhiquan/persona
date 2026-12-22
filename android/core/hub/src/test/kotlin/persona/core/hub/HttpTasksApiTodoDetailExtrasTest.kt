@@ -2,6 +2,7 @@ package persona.core.hub
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +22,7 @@ import org.junit.Test
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.TodoImageUpload
 import persona.core.contracts.TodoImagesNotSavedException
+import persona.core.contracts.api.RequestManager
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
 class HttpTasksApiTodoDetailExtrasTest {
@@ -39,6 +41,8 @@ class HttpTasksApiTodoDetailExtrasTest {
     fun createTodoWithImagesSendsOpIdAndVerifiesPersistedMetadata() = runBlocking {
         MockWebServer().use { server ->
             val api = apiFor(server)
+            // The N-1 hub lacks the Core create route, so the one proven router miss falls back to /todos.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
             server.enqueue(
                 MockResponse().setBody(
                     """
@@ -63,6 +67,10 @@ class HttpTasksApiTodoDetailExtrasTest {
             assertEquals("t-img-1", created.id)
             assertEquals(1, created.images.size)
 
+            val primary = server.takeRequest()
+            assertEquals("POST", primary.method)
+            assertEquals("/api/v1/tasks", primary.path)
+            assertEquals("op-123", primary.getHeader("X-Persona-Op-Id"))
             val req = server.takeRequest()
             assertEquals("POST", req.method)
             assertEquals("/api/v1/todos", req.path)
@@ -70,6 +78,8 @@ class HttpTasksApiTodoDetailExtrasTest {
             val body = JsonCodec.parseToJsonElement(req.body.readUtf8()).jsonObject
             assertEquals(1, body["images"]?.jsonArray?.size)
             assertEquals("img-1", body["images"]?.jsonArray?.get(0)?.jsonObject?.get("id")?.jsonPrimitive?.content)
+            // The rich legacy receipt already proves the images were saved: no detail GET and no DELETE.
+            assertEquals(2, server.requestCount)
         }
     }
 
@@ -78,7 +88,9 @@ class HttpTasksApiTodoDetailExtrasTest {
         MockWebServer().use { server ->
             val api = apiFor(server)
             // Older hub accepts POST /todos but ignores images field.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
             server.enqueue(MockResponse().setBody("""{"todo":{"id":"t-drop","title":"Dropped"}}"""))
+            // The legacy create receipt already establishes the domain, so compensation goes straight to /todos.
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             try {
                 api.createTodoWithImages(
@@ -90,11 +102,16 @@ class HttpTasksApiTodoDetailExtrasTest {
             } catch (e: TodoImagesNotSavedException) {
                 assertFalse(e.cleanupFailed)
             }
+            val postPrimary = server.takeRequest()
+            assertEquals("POST", postPrimary.method)
+            assertEquals("/api/v1/tasks", postPrimary.path)
             val postReq = server.takeRequest()
             assertEquals("POST", postReq.method)
+            assertEquals("/api/v1/todos", postReq.path)
             val delReq = server.takeRequest()
             assertEquals("DELETE", delReq.method)
-            assertEquals("/api/v1/tasks/t-drop", delReq.path)
+            assertEquals("/api/v1/todos/t-drop", delReq.path)
+            assertEquals(3, server.requestCount)
         }
     }
 
@@ -102,25 +119,37 @@ class HttpTasksApiTodoDetailExtrasTest {
     fun createTodoWithImagesRollbackTwinFallsBackToTodosWithExplicitOwner() = runBlocking {
         MockWebServer().use { server ->
             val api = apiFor(server)
-            // POST accepts the images payload but the persisted record omits them.
+            // Core accepts the create but its narrow TaskWritten receipt omits images.
             server.enqueue(
                 MockResponse().setBody(
-                    """{"todo":{"id":"t-drop-owner","manager":"mgr-rollback","title":"Dropped"}}""",
+                    """{"task":{"id":"t-drop-owner","manager":"mgr-rollback","title":"Dropped"}}""",
+                ),
+            )
+            // Image confirmation reads Core detail once; it also lacks the requested images.
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"task":{"id":"t-drop-owner","manager":"mgr-rollback","title":"Dropped","images":[]}}""",
                 ),
             )
             // N-1 hub has no /tasks delete twin: provable router 404 -> one /todos retry.
             server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             try {
-                api.createTodoWithImages(
-                    title = "Dropped",
-                    images = listOf(TodoImageUpload(id = "img-1", mime = "image/png", data = "iVBORw==", name = "shot.png")),
-                )
+                withContext(RequestManager("mgr-rollback")) {
+                    api.createTodoWithImages(
+                        title = "Dropped",
+                        images = listOf(TodoImageUpload(id = "img-1", mime = "image/png", data = "iVBORw==", name = "shot.png")),
+                    )
+                }
                 fail("Expected TodoImagesNotSavedException")
             } catch (e: TodoImagesNotSavedException) {
                 assertFalse(e.cleanupFailed)
             }
-            server.takeRequest() // POST /todos
+            server.takeRequest() // POST /tasks
+            val detail = server.takeRequest()
+            assertEquals("GET", detail.method)
+            assertEquals("/api/v1/tasks/t-drop-owner", detail.path)
+            assertEquals("mgr-rollback", detail.getHeader(ManagerHeader))
             val primary = server.takeRequest()
             assertEquals("DELETE", primary.method)
             assertEquals("/api/v1/tasks/t-drop-owner", primary.path)
@@ -129,7 +158,7 @@ class HttpTasksApiTodoDetailExtrasTest {
             assertEquals("DELETE", legacy.method)
             assertEquals("/api/v1/todos/t-drop-owner", legacy.path)
             assertEquals("mgr-rollback", legacy.getHeader(ManagerHeader))
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
         }
     }
 
@@ -137,7 +166,8 @@ class HttpTasksApiTodoDetailExtrasTest {
     fun createTodoWithImagesReportsCleanupFailureWhenDeleteFails() = runBlocking {
         MockWebServer().use { server ->
             val api = apiFor(server)
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"t-drop-2","title":"Dropped"}}"""))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t-drop-2","title":"Dropped"}}"""))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t-drop-2","title":"Dropped","images":[]}}"""))
             server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"boom"}"""))
             try {
                 api.createTodoWithImages(
@@ -149,6 +179,36 @@ class HttpTasksApiTodoDetailExtrasTest {
             } catch (e: TodoImagesNotSavedException) {
                 assertTrue(e.cleanupFailed)
             }
+            assertEquals("POST", server.takeRequest().method)
+            assertEquals("GET", server.takeRequest().method)
+            val cleanup = server.takeRequest()
+            assertEquals("DELETE", cleanup.method)
+            assertEquals("/api/v1/tasks/t-drop-2", cleanup.path)
+            // A 500 is a business/server failure and must not be replayed at the legacy prefix.
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    fun createTodoWithImagesDoesNotDeleteWhenDetailConfirmationIsUncertain() = runBlocking {
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t-uncertain","title":"Maybe saved"}}"""))
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"detail unavailable"}"""))
+            try {
+                api.createTodoWithImages(
+                    title = "Maybe saved",
+                    images = listOf(TodoImageUpload(id = "img-1", mime = "image/png", data = "iVBORw==")),
+                    operationId = "op-uncertain",
+                )
+                fail("Expected the uncertain detail read to abort compensation")
+            } catch (e: java.io.IOException) {
+                assertTrue(e.message.orEmpty().contains("confirm uploaded images"))
+            }
+            assertEquals("POST", server.takeRequest().method)
+            assertEquals("GET", server.takeRequest().method)
+            // No compensating DELETE: the create may actually have persisted the images.
+            assertEquals(2, server.requestCount)
         }
     }
 
@@ -214,51 +274,6 @@ class HttpTasksApiTodoDetailExtrasTest {
             val req = server.takeRequest()
             assertEquals("/api/v1/tasks/t1/images/missing", req.path)
             assertEquals(1, server.requestCount)
-        }
-    }
-
-    @Test
-    fun todoCausalTraceDecodesEventsAndDegradesGracefullyOn404Or409() = runBlocking {
-        MockWebServer().use { server ->
-            val api = apiFor(server)
-            server.enqueue(
-                MockResponse().setBody(
-                    """
-                    {
-                      "todo_id": "t1",
-                      "title": "Ship",
-                      "count": 1,
-                      "events": [
-                        {"id":"lifecycle:created","at":"2026-12-03T10:00:00Z","category":"lifecycle","kind":"created","summary":"To-do created"}
-                      ]
-                    }
-                    """.trimIndent(),
-                ),
-            )
-            val trace = api.todoCausalTrace("t1", manager = "mgr-work")!!
-            assertEquals("t1", trace.todoId)
-            assertEquals(1, trace.events.size)
-            val okReq = server.takeRequest()
-            assertEquals("/api/v1/todos/t1/trace", okReq.path)
-            assertEquals("mgr-work", okReq.getHeader(ManagerHeader))
-
-            // Older hub without /trace returns plain 404 -> null
-            server.enqueue(MockResponse().setResponseCode(404).setBody("404 page not found"))
-            assertNull(api.todoCausalTrace("t1"))
-
-            // Hub with todos_v2 disabled returns 409 -> null
-            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"todo causal trace requires todos_v2 to be enabled"}"""))
-            assertNull(api.todoCausalTrace("t1"))
-
-            // Missing todo on a supporting hub returns coded todo_not_found -> throws HubFailure
-            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"todo_not_found","error":"not found"}"""))
-            try {
-                api.todoCausalTrace("missing")
-                fail("Expected HubFailure for coded todo_not_found")
-            } catch (e: HubFailure) {
-                assertEquals(404, e.status)
-                assertEquals("todo_not_found", e.code)
-            }
         }
     }
 }

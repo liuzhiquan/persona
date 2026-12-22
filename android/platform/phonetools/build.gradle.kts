@@ -18,6 +18,7 @@ android {
 
 dependencies {
     implementation(project(":core:contracts"))
+    implementation(project(":core:moduleapi"))
     implementation(project(":core:navigation"))
     implementation(project(":core:designsystem"))
     implementation(libs.androidx.core)

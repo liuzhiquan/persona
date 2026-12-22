@@ -17,16 +17,16 @@ func TestEvolveProjectGuardsCasualAndSinglePRNoise(t *testing.T) {
 
 	// 1. Casual chat (P3 or casual tag) never auto-creates a standalone project.
 	casualByTag := &Chat{ID: "chat-banter", Name: "Weekend Lounge", Tagging: Tagging{Importance: "P2", Tags: []string{"#闲聊"}}}
-	if slug := e.evolveProject("Coffee Debate", "short", nil, "", casualByTag, true, "Talked about espresso", now); slug != "" {
+	if slug := e.evolveProject("Coffee Debate", "short", nil, "", casualByTag, true, "Talked about espresso", now, now); slug != "" {
 		t.Fatalf("casual-tagged chat created project %q, want empty", slug)
 	}
 	casualByP3 := &Chat{ID: "chat-p3", Name: "Notices", Tagging: Tagging{Importance: "P3"}}
-	if slug := e.evolveProject("Random Notice", "short", nil, "", casualByP3, true, "Minor notice", now); slug != "" {
+	if slug := e.evolveProject("Random Notice", "short", nil, "", casualByP3, true, "Minor notice", now, now); slug != "" {
 		t.Fatalf("P3 chat created project %q, want empty", slug)
 	}
 
 	// An already-existing project still receives matched updates even from a casual chat.
-	if slug := e.evolveProject("Persona", "long", nil, "", casualByTag, true, "Mentioned Persona launch", now); slug != "persona" {
+	if slug := e.evolveProject("Persona", "long", nil, "", casualByTag, true, "Mentioned Persona launch", now, now); slug != "persona" {
 		t.Fatalf("existing project in casual chat = %q, want persona", slug)
 	}
 
@@ -40,18 +40,18 @@ func TestEvolveProjectGuardsCasualAndSinglePRNoise(t *testing.T) {
 		"feat(ios): dark mode tweak",
 		"other-org/unknown-repo#77",
 	} {
-		if slug := e.evolveProject(noisy, "short", nil, "", workChat, true, "Discussed change", now); slug != "" {
+		if slug := e.evolveProject(noisy, "short", nil, "", workChat, true, "Discussed change", now, now); slug != "" {
 			t.Fatalf("single-PR/Issue fragment %q created project %q, want empty", noisy, slug)
 		}
 	}
 
 	// 3. Repo-scoped PR reference folds into the existing parent repository project instead of creating a new one.
-	if slug := e.evolveProject("nwverse/persona#21812", "short", nil, "", workChat, true, "Merged KB guard PR", now); slug != "persona" {
+	if slug := e.evolveProject("nwverse/persona#21812", "short", nil, "", workChat, true, "Merged KB guard PR", now, now); slug != "persona" {
 		t.Fatalf("repo PR ref = %q, want folded into persona", slug)
 	}
 
 	// 4. Genuine new work in a non-casual chat still creates a project when ProjectsExistingOnly is off.
-	if slug := e.evolveProject("Q4 Launch", "short", nil, "", workChat, true, "Kicked off launch plan", now); slug != "q4-launch" {
+	if slug := e.evolveProject("Q4 Launch", "short", nil, "", workChat, true, "Kicked off launch plan", now, now); slug != "q4-launch" {
 		t.Fatalf("legitimate project = %q, want q4-launch", slug)
 	}
 	if len(st.Projects()) != 2 {
@@ -71,11 +71,11 @@ func TestEvolveProjectExistingOnlyTopDownGovernance(t *testing.T) {
 	workChat := &Chat{ID: "chat-work", Name: "Work", Tagging: Tagging{Importance: "P1"}}
 
 	// Existing project is classified and updated normally.
-	if slug := e.evolveProject("Core Platform", "long", nil, "", workChat, true, "Updated roadmap", now); slug != "core-platform" {
+	if slug := e.evolveProject("Core Platform", "long", nil, "", workChat, true, "Updated roadmap", now, now); slug != "core-platform" {
 		t.Fatalf("existing project = %q, want core-platform", slug)
 	}
 	// Unmatched project is NOT auto-created under ProjectsExistingOnly.
-	if slug := e.evolveProject("Brand New Initiative", "short", nil, "", workChat, true, "Mentioned once", now); slug != "" {
+	if slug := e.evolveProject("Brand New Initiative", "short", nil, "", workChat, true, "Mentioned once", now, now); slug != "" {
 		t.Fatalf("existing-only mode auto-created %q, want empty", slug)
 	}
 	// Explicit user creation via Apply still works in top-down mode.

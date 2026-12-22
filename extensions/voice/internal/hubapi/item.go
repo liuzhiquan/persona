@@ -121,11 +121,16 @@ type TokenUsage struct {
 // MessageSource preserves an input's provenance without changing the model's role.
 // ConversationID is a stable session id, never a peer's display name (Item.From).
 type MessageSource struct {
-	Kind  string `json:"kind"`
-	Title string `json:"title,omitempty"`
+	Kind           string `json:"kind"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	Title          string `json:"title,omitempty"`
 	// Push is a scheduled input's delivery mode, persisted with the input so a queued user message cannot change it.
 	// "asked" suppresses that run's normal completion; absent keeps the existing every-answer behavior.
 	Push string `json:"push,omitempty"`
+	// OwnerSubscribed marks a source the owner asked to hear from (a routine, follow-up or watch), or a notice that
+	// carries their direct answer to a card. It is read-only metadata for deciding what reaches the owner; the runtime
+	// role is unchanged. Transcripts and clients written before the field lack it, and an absent key reads as false.
+	OwnerSubscribed bool `json:"owner_subscribed,omitempty"`
 }
 
 const (
@@ -134,7 +139,7 @@ const (
 	SourceConversation  = "conversation"
 	SourcePatrol        = "patrol"
 	SourceFollowup      = "followup"
-	SourceAutoContinue  = "auto-continue" // a hub-generated continuation after a transient error or usage-limit reset
+	SourceAutoContinue  = "auto-continue" // an automatic continuation of existing work, including after a non-owner refusal
 	SourceSupervision   = "supervision"
 	SourceNotice        = "notice"         // a notice relayed by Persona
 	SourceScheduledTask = "scheduled_task" // a scheduler outside Persona, e.g. a Codex heartbeat
@@ -154,6 +159,26 @@ const (
 	SourceOwnerWordsProgress = "owner_words_progress"
 )
 
+// SourceFromInjected upgrades existing metadata without guessing from ordinary text.
+func SourceFromInjected(in *Injected) *MessageSource {
+	if in == nil {
+		return nil
+	}
+	kind := ""
+	switch {
+	case in.Kind == InjectedFollowup && (in.State == "daily" || in.State == "interval"):
+		kind = SourcePatrol
+	case in.Kind == InjectedFollowup:
+		kind = SourceFollowup
+	case in.Kind == InjectedSystem && in.State == "supervise":
+		kind = SourceSupervision
+	}
+	if kind == "" {
+		return nil
+	}
+	return &MessageSource{Kind: kind, Title: in.Title}
+}
+
 // Injected says what a message Persona wrote for the model is, for the apps to show one line instead of it.
 type Injected struct {
 	// Level classifies supervision: info updates only, triage folds the turn, user is visible.
@@ -162,6 +187,7 @@ type Injected struct {
 	State   string `json:"state,omitempty"`   // task_notice: done|needs|interrupted|failed; followup: once|daily|interval|wake; system: lost_tasks|supervise|inbox|ask_answered|ask_expired|ask_closed|ask_todo_answered|ask_todo_defaulted|ask_todo_dropped; extension_event: info|warning|critical
 	Title   string `json:"title,omitempty"`   // the task's, the scheduled task's, the inbox item's, the extension event's, what a woken agent waits for, or a question's answers
 	Machine string `json:"machine,omitempty"` // task_notice: where its agent runs (a name)
+	TodoID  string `json:"todo_id,omitempty"` // task_notice: the task, when the hub can tell
 	Line    string `json:"line"`              // the one line to show
 	Detail  string `json:"detail,omitempty"`  // followup once|daily|interval: what the task asks; extension_event: event body/action hint
 }

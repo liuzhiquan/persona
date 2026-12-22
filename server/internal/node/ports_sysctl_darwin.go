@@ -2,7 +2,7 @@
 
 package node
 
-import "github.com/nwverse/persona/server/internal/machineops/local/portscan"
+import "github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 
 // darwinZombie is the kernel's state of a process that exited and was not reaped yet (sys/proc.h
 // SZOMB). The canonical value lives with the portscan table cache; this alias keeps the node's

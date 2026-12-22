@@ -23,11 +23,18 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phase,
 		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(cancelledAtOf(facts, phase)),
 		DueAt: utcPtr(facts.DueAt), Project: facts.Project,
+		SeenAt: utcPtr(facts.SeenAt), PartOf: assistantwire.TaskID(facts.PartOf),
 		EffectiveDirectionID:   wireids.ConversationID(facts.EffectiveDirectionID),
 		EffectiveDirectionName: facts.EffectiveDirectionName,
 		AskPending:             facts.Ask != nil,
 		Quiet:                  facts.Quiet,
 		Priority:               priorityOf(facts.Priority),
+	}
+	if facts.StartError != "" {
+		task.FailedStartSuperseded = assistantwire.FailedStartSupersededFalse
+		if facts.Superseded {
+			task.FailedStartSuperseded = assistantwire.FailedStartSupersededTrue
+		}
 	}
 	switch task.Phase {
 	case assistantwire.CoreTaskPhaseWaiting:
@@ -50,6 +57,25 @@ func WithoutEffectiveDirections(summary assistantwire.TaskSummary) assistantwire
 	summary.EffectiveDirectionID = ""
 	summary.EffectiveDirectionName = ""
 	return summary
+}
+
+// ShownTo is what a reader of rows, the tasks it may see, gets of each one's summary. The owner's apps get it whole. An
+// extension's token gets it without the direction pair (WithoutEffectiveDirections) and without a parent that is not one
+// of rows, so a subtask it sees never names a task it does not. idOf is a row's task id.
+func ShownTo[R any](extension bool, rows []R, idOf func(R) string) func(assistantwire.TaskSummary) assistantwire.TaskSummary {
+	if !extension {
+		return func(summary assistantwire.TaskSummary) assistantwire.TaskSummary { return summary }
+	}
+	shown := make(map[assistantwire.TaskID]bool, len(rows))
+	for _, row := range rows {
+		shown[assistantwire.TaskID(idOf(row))] = true
+	}
+	return func(summary assistantwire.TaskSummary) assistantwire.TaskSummary {
+		if !shown[summary.PartOf] {
+			summary.PartOf = ""
+		}
+		return WithoutEffectiveDirections(summary)
+	}
 }
 
 // utcTime normalizes a stored time to UTC and keeps the zero value zero so an optional date-time is omitted by
