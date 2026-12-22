@@ -333848,6 +333848,29 @@
         }
       }
     },
+    "Too many changes selected. Uncheck some before applying. One update can include at most 64 steps and 256 item changes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many changes selected. Uncheck some before applying. One update can include at most 64 steps and 256 item changes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选的改动过多，请先取消部分再应用。每次更新最多可包含 64 个步骤和 256 个条目变更。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択した変更が多すぎます。適用する前にいくつか解除してください。1 回の更新には最大 64 件の手順と 256 件の項目変更を含められます。"
+          }
+        }
+      }
+    },
     "Your Custom Settings (Unchecked to Keep)": {
       "extractionState": "manual",
       "localizations": {

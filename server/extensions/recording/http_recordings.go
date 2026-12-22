@@ -1,6 +1,7 @@
 package recordingext
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,25 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
+	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	recwire "github.com/nwverse/persona/server/extensions/recording/materialalgo/wire"
 )
 
-const maxRecordingJSON = 16 << 20
+const (
+	maxRecordingJSON = 16 << 20
+	maxSegmentsBody  = 1 << 20
+)
+
+// recordingDocs is the document operations used by the public HTTP API. The
+// concrete docwriter.Service is assembled once in newRuntimeApp.
+type recordingDocs interface {
+	PutRecording(context.Context, docwriter.PutRecordingRequest) (*docwriter.WriteOutcome, error)
+	AppendDay(context.Context, docwriter.AppendDayRequest) (*docwriter.WriteOutcome, error)
+	Rename(context.Context, docwriter.RenameRequest) (*docwriter.WriteOutcome, error)
+	SetAttendance(context.Context, string, string) error
+	AddPhoto(context.Context, string, docwriter.PhotoInput, bool) (*docwriter.PhotoOutcome, error)
+	DeletePhoto(context.Context, string, int) (*docwriter.DeleteOutcome, error)
+}
 
 type recordingAPI struct {
 	app *runtimeApp
@@ -79,7 +95,7 @@ type recordingUploadWire struct {
 	Complete         bool                         `json:"complete"`
 	Kind             docwriter.Kind               `json:"kind"`
 	Calendar         *recwire.Calendar            `json:"calendar,omitempty"`
-	Attendance       string                       `json:"attendance,omitempty"`
+	Attendance       json.RawMessage              `json:"attendance,omitempty"`
 	AttendingSession *docwriter.SessionRef        `json:"attending_session,omitempty"`
 	Private          *bool                        `json:"private,omitempty"`
 	Day              string                       `json:"day,omitempty"`
@@ -93,7 +109,7 @@ type putRecordingResponse struct {
 	ID                string `json:"id"`
 	Revision          int64  `json:"revision"`
 	Status            string `json:"status"`
-	Attendance        string `json:"attendance,omitempty"`
+	Attendance        string `json:"attendance"`
 	Stop              bool   `json:"stop,omitempty"`
 	Base              int64  `json:"base,omitempty"`
 	Next              int    `json:"next,omitempty"`
@@ -113,11 +129,14 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 	if in.EndedAt != nil {
 		endedAt = *in.EndedAt
 	}
+	attendance, attendanceBad := uploadAttendance(in.Attendance)
 	out, err := a.app.docs.PutRecording(r.Context(), docwriter.PutRecordingRequest{
-		ID:       docwriter.RecordID(r.PathValue("id")),
-		Duration: in.Duration,
-		EndedAt:  endedAt,
-		Complete: in.Complete,
+		ID:            docwriter.RecordID(r.PathValue("id")),
+		Duration:      in.Duration,
+		EndedAt:       endedAt,
+		Complete:      in.Complete,
+		Attendance:    attendance,
+		AttendanceBad: attendanceBad,
 		Upload: recwire.Upload{
 			Revision: in.Revision, StartedAt: in.StartedAt, Device: in.Device,
 			Kind: recwire.UploadKind(in.Kind), Segments: in.Segments,
@@ -132,21 +151,26 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := putRecordingResponse{
-		ID: r.PathValue("id"), Revision: out.Revision, Status: string(out.Status),
+		ID: r.PathValue("id"), Revision: out.MetaRevision, Status: string(out.Status),
+		Attendance: out.Attendance, AttendanceProblem: out.AttendanceProblem,
 		Stop: out.Stopped, Base: out.Base, Next: out.Next,
-	}
-	if in.Attendance != "" && in.Kind == docwriter.KindMeeting {
-		if err := a.app.docs.SetAttendance(r.Context(), r.PathValue("id"), in.Attendance); err != nil {
-			response.AttendanceProblem = "attendance_unavailable"
-		} else {
-			response.Attendance = strings.ToLower(strings.TrimSpace(in.Attendance))
-		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
+func uploadAttendance(raw json.RawMessage) (string, bool) {
+	if !givenJSON(raw) {
+		return "", false
+	}
+	var role string
+	if err := json.Unmarshal(raw, &role); err != nil {
+		return "", true
+	}
+	return role, false
+}
+
 type renameRequest struct {
-	Title string `json:"title"`
+	Title *string `json:"title"`
 }
 
 func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
@@ -154,8 +178,12 @@ func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
 	if !decodeRecordingJSON(w, r, &in, 64<<10) {
 		return
 	}
+	if in.Title == nil {
+		writeAPIError(w, http.StatusBadRequest, "bad_title", "title is required")
+		return
+	}
 	out, err := a.app.docs.Rename(r.Context(), docwriter.RenameRequest{
-		ID: docwriter.RecordID(r.PathValue("id")), Title: in.Title,
+		ID: docwriter.RecordID(r.PathValue("id")), Title: *in.Title,
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err != nil {
@@ -171,7 +199,7 @@ func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
 type appendRecordingRequest struct {
 	Base      int64                         `json:"base"`
 	Revision  int64                         `json:"revision"`
-	From      *int                          `json:"from"`
+	From      json.RawMessage               `json:"from"`
 	Segments  []recwire.Segment             `json:"segments"`
 	Duration  *float64                      `json:"duration,omitempty"`
 	EndedAt   *time.Time                    `json:"ended_at,omitempty"`
@@ -183,8 +211,18 @@ type appendRecordingRequest struct {
 
 func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
 	var in appendRecordingRequest
-	if !decodeRecordingJSON(w, r, &in, maxRecordingJSON) {
+	if !decodeRecordingJSON(w, r, &in, maxSegmentsBody) {
 		return
+	}
+	var from *int
+	if in.From != nil {
+		value, ok := livealgo.WholeNumber(in.From)
+		if !ok || value < 0 || value > 1<<31 {
+			writeAPIError(w, http.StatusBadRequest, "bad_from", "from must be a whole number from 0 through 2147483648")
+			return
+		}
+		n := int(value)
+		from = &n
 	}
 	var endedAt time.Time
 	if in.EndedAt != nil {
@@ -198,7 +236,7 @@ func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
 		ID: docwriter.RecordID(r.PathValue("id")), EndedAt: endedAt,
 		Title: in.Title, Complete: complete,
 		Append: recwire.Append{
-			Base: in.Base, Revision: in.Revision, From: in.From, Segments: in.Segments,
+			Base: in.Base, Revision: in.Revision, From: from, Segments: in.Segments,
 			Duration: in.Duration, Bookmarks: in.Bookmarks, Coverage: in.Coverage,
 		},
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
@@ -212,7 +250,7 @@ func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
 		Revision int64  `json:"revision"`
 		Next     int    `json:"next"`
 		Status   string `json:"status"`
-	}{ID: r.PathValue("id"), Revision: out.Revision, Next: out.Next, Status: string(out.Status)})
+	}{ID: r.PathValue("id"), Revision: out.MetaRevision, Next: out.Next, Status: string(out.Status)})
 }
 
 type attendanceRequest struct {
@@ -239,28 +277,22 @@ func (a *recordingAPI) handleAttendance(w http.ResponseWriter, r *http.Request) 
 	}{Attendance: attendance, CanSpeak: false})
 }
 
-type photoUploadRequest struct {
-	ID      string  `json:"id"`
-	At      float64 `json:"at"`
-	Mime    string  `json:"mime"`
-	Data    []byte  `json:"data"`
-	Width   int     `json:"width"`
-	Height  int     `json:"height"`
-	Digest  string  `json:"digest"`
-	Text    string  `json:"text"`
-	Caption string  `json:"caption"`
-}
-
 func (a *recordingAPI) handlePhotoAdd(w http.ResponseWriter, r *http.Request) {
 	var in photoUploadRequest
 	if !decodeRecordingJSON(w, r, &in, 2<<20) {
 		return
 	}
-	out, err := a.app.docs.AddPhoto(r.Context(), r.PathValue("id"), docwriter.PhotoInput{
-		ID: recwire.PhotoID(in.ID), At: in.At, Mime: recwire.MIME(in.Mime),
-		Data: in.Data, Width: in.Width, Height: in.Height, Digest: in.Digest,
-		Text: in.Text, Caption: in.Caption,
-	}, false)
+	photo, err := parsePhotoUpload(in)
+	if err != nil {
+		var bad *photoParseError
+		if errors.As(err, &bad) {
+			writeAPIError(w, http.StatusBadRequest, bad.code, bad.Error())
+			return
+		}
+		writeRecordingError(w, err)
+		return
+	}
+	out, err := a.app.docs.AddPhoto(r.Context(), r.PathValue("id"), photo, false)
 	if err != nil {
 		writeRecordingError(w, err)
 		return
@@ -290,18 +322,32 @@ func decodeRecordingJSON(w http.ResponseWriter, r *http.Request, dst any, limit 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(dst); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "bad_json", "request body must be valid JSON within the size limit")
+		writeJSONDecodeError(w, err)
 		return false
 	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeAPIError(w, http.StatusBadRequest, "bad_json", "request body must contain exactly one JSON value")
+		if err != nil {
+			writeJSONDecodeError(w, err)
+		} else {
+			writeAPIError(w, http.StatusBadRequest, "bad_json", "request body must contain exactly one JSON value")
+		}
 		return false
 	}
 	return true
 }
 
+func writeJSONDecodeError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "too_large", "request body exceeds the route's size limit")
+		return
+	}
+	writeAPIError(w, http.StatusBadRequest, "bad_json", "request body must be valid JSON within the size limit")
+}
+
 type recordingAPIError struct {
+	Code    string `json:"code"`
 	Error   string `json:"error"`
 	Message string `json:"message"`
 	Field   string `json:"field,omitempty"`
@@ -309,8 +355,12 @@ type recordingAPIError struct {
 	Next    int    `json:"next,omitempty"`
 }
 
+func newRecordingAPIError(code, message string) recordingAPIError {
+	return recordingAPIError{Code: code, Error: code, Message: message}
+}
+
 func writeAPIError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, recordingAPIError{Error: code, Message: message})
+	writeJSON(w, status, newRecordingAPIError(code, message))
 }
 
 func writeRecordingError(w http.ResponseWriter, err error) {
@@ -319,17 +369,17 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 	var full docwriter.DayFullError
 	switch {
 	case errors.As(err, &baseChanged):
-		writeJSON(w, http.StatusConflict, recordingAPIError{
-			Error: "base_changed", Message: err.Error(), Base: baseChanged.Base, Next: baseChanged.Next,
-		})
+		body := newRecordingAPIError("base_changed", err.Error())
+		body.Base, body.Next = baseChanged.Base, baseChanged.Next
+		writeJSON(w, http.StatusConflict, body)
 	case errors.As(err, &gap):
-		writeJSON(w, http.StatusConflict, recordingAPIError{
-			Error: "segments_gap", Message: err.Error(), Next: gap.Next,
-		})
+		body := newRecordingAPIError("segments_gap", err.Error())
+		body.Next = gap.Next
+		writeJSON(w, http.StatusConflict, body)
 	case errors.As(err, &full):
-		writeJSON(w, http.StatusRequestEntityTooLarge, recordingAPIError{
-			Error: "day_full", Message: err.Error(), Next: full.Next,
-		})
+		body := newRecordingAPIError("day_full", err.Error())
+		body.Next = full.Next
+		writeJSON(w, http.StatusRequestEntityTooLarge, body)
 	case errors.Is(err, docwriter.ErrNotFound), kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound:
 		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
 	case errors.Is(err, docwriter.ErrTranscriptExpired):
@@ -353,9 +403,9 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 		if errors.As(err, &typed) {
 			field = typed.Field
 		}
-		writeJSON(w, http.StatusConflict, recordingAPIError{
-			Error: "recording_conflict", Message: "recording revision or idempotency key conflict", Field: field,
-		})
+		body := newRecordingAPIError("recording_conflict", "recording revision or idempotency key conflict")
+		body.Field = field
+		writeJSON(w, http.StatusConflict, body)
 	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable:
 		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is read-only or unavailable")
 	default:

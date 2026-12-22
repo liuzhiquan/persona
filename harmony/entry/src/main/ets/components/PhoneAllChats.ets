@@ -11,6 +11,7 @@ import { Motion } from '../design/Motion';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -284,7 +285,7 @@ export struct PhoneAllChats {
       }
       if (marked > 0) {
         Haptics.success();
-        toastCenter.success(tr('batch_toast_chats_seen').replace('{count}', String(marked)));
+        toastCenter.success(formatCount(tr, 'batch_toast_chats_seen_one', 'batch_toast_chats_seen', marked));
         this.batchSelection = exitBatchSelection();
         this.shiftHeld = false;
         this.model.refresh().catch(() => {});
@@ -303,7 +304,7 @@ export struct PhoneAllChats {
     );
     if (!targets.length || this.batchBusy) return;
     this.getUIContext().showAlertDialog({
-      title: tr('batch_confirm_archive_chats_title').replace('{count}', String(targets.length)),
+      title: formatCount(tr, 'batch_confirm_archive_chats_title_one', 'batch_confirm_archive_chats_title', targets.length),
       message: tr('batch_confirm_archive_chats_message'),
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: {
@@ -329,7 +330,7 @@ export struct PhoneAllChats {
       }
       if (archived > 0) {
         Haptics.success();
-        toastCenter.success(tr('batch_toast_chats_archived').replace('{count}', String(archived)));
+        toastCenter.success(formatCount(tr, 'batch_toast_chats_archived_one', 'batch_toast_chats_archived', archived));
         this.batchSelection = exitBatchSelection();
         this.shiftHeld = false;
       }
@@ -359,7 +360,7 @@ export struct PhoneAllChats {
         void this.markConversationRowSeen(row).then((ok: boolean) => {
           if (ok) {
             Haptics.success();
-            toastCenter.success(tr('batch_toast_chats_seen').replace('{count}', '1'));
+            toastCenter.success(formatCount(tr, 'batch_toast_chats_seen_one', 'batch_toast_chats_seen', 1));
             this.model.refresh().catch(() => {});
           } else {
             Haptics.error();

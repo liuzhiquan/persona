@@ -84,7 +84,7 @@
     { "name": "engine_earlier_loading", "value": "以前の {engine} メッセージを読み込み中…" },
     { "name": "engine_load_more_earlier", "value": "以前の {engine} メッセージを読み込む" },
     { "name": "model_change_divider", "value": "{from} → {to}" },
-    { "name": "ultracode_subtitle", "value": "すべてのタスクをマルチエージェントの workflow で進めます · 使用量を大きく消費 · このセッションのみ" },
+    { "name": "ultracode_subtitle", "value": "このセッションのすべてのタスクを複数のエージェントで進めます。利用枠を多く消費します。" },
     { "name": "ultracode_pending", "value": "次のターンから有効" },
     { "name": "ultracode_pending_other", "value": "切り替えが待機中です。次のターンから有効" },
     { "name": "ultracode_node_outdated", "value": "このコンピューターの Persona が古いため、ultracode に対応していません。先に更新してください" },

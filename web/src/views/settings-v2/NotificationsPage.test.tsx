@@ -88,7 +88,10 @@ async function settleSoundQuietFold() {
   await flush();
 }
 
-function installNotificationFoldApi(prefs: Record<string, unknown> = {}) {
+function installNotificationFoldApi(
+  prefs: Record<string, unknown> = {},
+  urgentResponse?: Promise<Response>,
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -104,7 +107,7 @@ function installNotificationFoldApi(prefs: Record<string, unknown> = {}) {
       }
       if (url.includes("/push/ln-mode")) return json({ enabled: false });
       if (url.includes("/assistant/urgent-call")) {
-        return json({ can_write: true, settings: { ring_computers: false } });
+        return urgentResponse ?? json({ can_write: true, settings: { ring_computers: false } });
       }
       if (url.includes("/api/v1/messaging")) return json({ sources: [] });
       return json({});
@@ -420,6 +423,86 @@ describe("Settings v2 NotificationsPage", () => {
       expect(row, anchor).not.toBeNull();
       expect(row!.closest("[inert]"), anchor).toBeNull();
     }
+  });
+
+  it("reveals a delayed urgent-calls target from a direct link without undoing a manual fold", async () => {
+    let resolveUrgent!: (response: Response) => void;
+    const urgentResponse = new Promise<Response>((resolve) => {
+      resolveUrgent = resolve;
+    });
+    installNotificationFoldApi({}, urgentResponse);
+    await renderNotifications("/settings?tab=notifications#notify-urgent-computers");
+
+    // The parent has finished its first renders while the urgent-call request is still pending.
+    expectSoundQuietOpen(false);
+    expect(soundQuietGroup().querySelector('[data-settings-row="notify-urgent-computers"]')).toBeNull();
+
+    await act(async () => {
+      resolveUrgent(json({ can_write: true, settings: { ring_computers: false } }));
+      await urgentResponse;
+    });
+    await flush();
+
+    expectSoundQuietOpen(true);
+    const row = soundQuietGroup().querySelector('[data-settings-row="notify-urgent-computers"]');
+    const urgentSwitch = row?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(row).not.toBeNull();
+    expect(urgentSwitch).not.toBeNull();
+    expect(urgentSwitch!.closest("[inert]")).toBeNull();
+
+    await act(async () => soundQuietToggle().click());
+    await settleSoundQuietFold();
+    expectSoundQuietOpen(false);
+
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios).toHaveLength(3);
+    await act(async () => radios[2].click());
+    await flush();
+    expectSoundQuietOpen(false);
+  });
+
+  it("reveals a delayed urgent-calls target from a Settings search result", async () => {
+    await initI18n("zh-Hans");
+    let resolveUrgent!: (response: Response) => void;
+    const urgentResponse = new Promise<Response>((resolve) => {
+      resolveUrgent = resolve;
+    });
+    installNotificationFoldApi({}, urgentResponse);
+    await renderNotifications("/settings");
+
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        search,
+        t("settings-notifications.urgent_computers"),
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")].find(
+      (button) => button.textContent?.includes(t("settings-notifications.urgent_computers")),
+    );
+    expect(result).not.toBeUndefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=notifications#notify-urgent-computers");
+    expect(soundQuietGroup().querySelector('[data-settings-row="notify-urgent-computers"]')).toBeNull();
+    expectSoundQuietOpen(false);
+
+    await act(async () => {
+      resolveUrgent(json({ can_write: true, settings: { ring_computers: true } }));
+      await urgentResponse;
+    });
+    await flush();
+
+    expectSoundQuietOpen(true);
+    const urgentSwitch = soundQuietGroup().querySelector<HTMLButtonElement>(
+      '[data-settings-row="notify-urgent-computers"] [role="switch"]',
+    );
+    expect(urgentSwitch).not.toBeNull();
+    expect(urgentSwitch!.closest("[inert]")).toBeNull();
   });
 
   it("reveals Alert sound from a Settings search result", async () => {

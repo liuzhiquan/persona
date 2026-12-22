@@ -47,12 +47,14 @@ export function showKept(mid: string, sid: string, kept: UndeliveredMessage | un
   upsertSession({ ...row, undelivered: [...list, kept] }, { undelivered: true });
 }
 
-/** The kept messages to draw: not one the transcript has already (the row may lag behind the line). */
-export function shownUndelivered(row: Pick<Session, "undelivered"> | undefined, items: readonly Pick<Item, "client_msg_id">[], sending: readonly string[] = []): UndeliveredMessage[] {
+/** The kept messages to draw: not one the transcript has already (the row may lag behind the line). `wentIn` tells of a
+ *  message this page saw go in earlier: a page read or a fold that no longer holds its line does not take the delivery
+ *  back (#38608), so while the row only waits for it, or for its receipt, it is not drawn again as undelivered. */
+export function shownUndelivered(row: Pick<Session, "undelivered"> | undefined, items: readonly Pick<Item, "client_msg_id">[], sending: readonly string[] = [], wentIn?: (id: string) => boolean): UndeliveredMessage[] {
   const list = row?.undelivered ?? [];
   if (!list.length) return list;
   const landed = new Set([...items.map((i) => i.client_msg_id).filter(Boolean), ...sending]);
-  return list.filter((m) => !landed.has(m.id));
+  return list.filter((m) => !landed.has(m.id) && !((m.state === "waiting" || m.reason === "receipt_expired") && wentIn?.(m.id)));
 }
 
 /** The owner's bubble a kept message draws as: the same while its chunk loads as once it is in (ChatView). */

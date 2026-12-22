@@ -1,7 +1,7 @@
 import type { TaskStartRecovery } from './TaskStartRecovery';
 import { ClientModel } from './ClientModel';
 import { HubRepository, segment } from './HubRepository';
-import { taskAckRow, domainDetailRow, domainListRows, taskRowToWide } from './TaskRouteCompat';
+import { taskAckRow, domainDetailRow, readAllCursorPages, taskRowToWide } from './TaskRouteCompat';
 import { HttpFailure } from '../platform/HubTransport';
 import { todoDetailPatchAccepted } from './PhoneTodoDetailEditor';
 import { ResourceRow, Wire } from './Wire';
@@ -1693,20 +1693,27 @@ export class TodoWorkspace {
         if (!personalItems || !this.ownsListRequest(owner, revision)) return;
         items = personalItems;
       } else if (owner.source === 'core_tasks') {
-        // H1 domain cutover: Core tasks read the canonical /tasks collection. Sparse summaries
+        // H1 domain cutover: Core tasks read the canonical /tasks collection. Follow next_cursor to the full
+        // list (Core defaults to 50/page) so 50+ tasks are not truncated (#38498 MA P2 #3). Sparse summaries
         // are folded to the wide vocabulary; the board projection is loaded independently via
         // refreshBoard() from the task-workspace board endpoint rather than the legacy inline board.
-        const result = await owner.repo.call('/api/v1/tasks' + managerQuery(owner.managerId));
+        const tasksPath = '/api/v1/tasks' + managerQuery(owner.managerId);
+        const pages = await readAllCursorPages(tasksPath, (path: string): Promise<Record<string, Object>> =>
+          owner.repo.call(path));
         if (!this.ownsListRequest(owner, revision)) return;
-        items = domainListRows(result).map((item: Record<string, Object>) =>
+        const result = pages.pages[0] || {};
+        items = pages.rows.map((item: Record<string, Object>) =>
           new TodoWorkspaceItem(taskRowToWide(item), owner.managerId));
         this.hubCounts = owner.client.features.includes('todo_view') ? TodoHubCounts.read(result) : undefined;
         this.boardProjection = undefined;
         this.boardDue = undefined;
       } else {
-        const result = await owner.repo.call('/api/v1/todos' + managerQuery(owner.managerId));
+        const widePath = '/api/v1/todos' + managerQuery(owner.managerId);
+        const pages = await readAllCursorPages(widePath, (path: string): Promise<Record<string, Object>> =>
+          owner.repo.call(path));
         if (!this.ownsListRequest(owner, revision)) return;
-        items = Wire.rows(result, 'todos').map((item: Record<string, Object>) => new TodoWorkspaceItem(item, owner.managerId));
+        const result = pages.pages[0] || {};
+        items = pages.rows.map((item: Record<string, Object>) => new TodoWorkspaceItem(item, owner.managerId));
         this.hubCounts = owner.client.features.includes('todo_view') ? TodoHubCounts.read(result) : undefined;
         const inlineBoard = Wire.object(result, 'board');
         this.boardProjection = Array.isArray(inlineBoard['status_groups']) ? inlineBoard as Object as TodoBoardProjection : undefined;

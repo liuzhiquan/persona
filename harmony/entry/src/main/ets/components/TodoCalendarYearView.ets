@@ -1,5 +1,6 @@
 import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
+import { formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { isChineseLunarLocale, lunarYearHeading } from '../core/TodoCalendarLunar';
@@ -105,9 +106,8 @@ export struct TodoCalendarYearView {
       monthName = String(year) + '-' + String(monthIndex + 1);
     }
     const count = this.monthOpenCounts.get(String(year) + '-' + String(monthIndex + 1)) || 0;
-    return tr('phone_calendar_year_month_todos')
-      .replace('{month}', monthName)
-      .replace('{count}', String(count));
+    return formatCountWith(tr, 'phone_calendar_year_month_todos_one', 'phone_calendar_year_month_todos',
+      count, ['month'], [monthName]);
   }
 
   private monthGeometryKey(monthStartMs: number): string {

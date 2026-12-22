@@ -273,7 +273,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			}
 			needPreResolve := proto.FasterSpeed(strings.TrimSpace(task.Speed)) || strings.TrimSpace(task.Tier) != "" || task.Continues != ""
 			if (needPreResolve || ownerStarts(ctx) || preview.Resolved == nil) && (task.TodoID == "" || !s.taskStartOnWay(task.TodoID)) {
-				resolved, _, _, _, rerr := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, nil)
+				resolved, _, _, _, rerr := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, s.taskKeep(ctx, &preview))
 				if rerr == nil && needPreResolve {
 					preview.Launcher = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 					p.Tasks[i].Resolved = preview.Resolved

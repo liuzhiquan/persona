@@ -15,6 +15,7 @@ import {
 import { Colors } from '../design/Colors';
 import { PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
@@ -108,7 +109,7 @@ export struct ImportantTurnsSheet {
   private turnTitle(turn: HighlightTurnItem): string {
     if (turn.preview && turn.preview.trim()) return turn.preview.trim();
     if (typeof turn.attachments === 'number' && turn.attachments > 0) {
-      return tr('important_turns_attachments').replace('{count}', String(turn.attachments));
+      return formatCount(tr, 'important_turns_attachments_one', 'important_turns_attachments', turn.attachments);
     }
     return tr('important_turns_turn').replace('{index}', String(turn.ordinal));
   }
@@ -121,7 +122,7 @@ export struct ImportantTurnsSheet {
       parts.push(tr(highlightMarkLabelKey(mark)));
     }
     if (typeof turn.changedFiles === 'number' && turn.changedFiles > 0) {
-      parts.push(tr('important_turns_changed_files').replace('{count}', String(turn.changedFiles)));
+      parts.push(formatCount(tr, 'important_turns_changed_files_one', 'important_turns_changed_files', turn.changedFiles));
     }
     parts.push(this.turnTitle(turn));
     if (turn.answer) parts.push(turn.answer);
@@ -243,7 +244,7 @@ export struct ImportantTurnsSheet {
           if (changedFiles > 0) {
             PersonaStatusPill({
               tone: 'neutral',
-              label: tr('important_turns_changed_files').replace('{count}', String(changedFiles))
+              label: formatCount(tr, 'important_turns_changed_files_one', 'important_turns_changed_files', changedFiles)
             })
           }
         }

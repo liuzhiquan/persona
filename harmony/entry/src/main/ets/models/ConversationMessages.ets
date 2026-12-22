@@ -36,6 +36,7 @@ import type { SentQuotesSplit } from '../core/SentQuotes';
 import { codexWaitingComputerName, isCodexWaitingSession } from '../core/CodexWaiting';
 import { collectMissingReplyCatalogIds, computeMessageExchangeUsages, fetchCatalogPricesForIds, resolveEffectiveReplyUsage } from './ConversationWave38Support';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import type { ClientViewLease } from './ClientModel';
 import { Motion } from '../design/Motion';
@@ -777,12 +778,14 @@ export class ConversationMessages {
     const isAssistant = this.revisions.editConfirmNotice === 'assistant_baseline' ||
       this.isAssistantConversationRow();
     const count = this.revisions.editTurnsAfter;
-    const baseKey = isAssistant
-      ? (count > 0 ? 'edit_notice_assistant_turns' : 'edit_notice_assistant_single')
-      : (count > 0 ? 'edit_notice_agent_turns' : 'edit_notice_agent_single');
-    let text = tr(baseKey).replace('{count}', String(count));
+    let text = tr(isAssistant ? 'edit_notice_assistant_single' : 'edit_notice_agent_single');
+    if (count > 0) {
+      text = isAssistant
+        ? formatCount(tr, 'edit_notice_assistant_turns_one', 'edit_notice_assistant_turns', count)
+        : formatCount(tr, 'edit_notice_agent_turns_one', 'edit_notice_agent_turns', count);
+    }
     if (this.revisions.editHiddenBackgroundTurns > 0) {
-      text += ' ' + tr('edit_notice_hidden_turns').replace('{count}', String(this.revisions.editHiddenBackgroundTurns));
+      text += ' ' + formatCount(tr, 'edit_notice_hidden_turns_one', 'edit_notice_hidden_turns', this.revisions.editHiddenBackgroundTurns);
     }
     return text;
   }

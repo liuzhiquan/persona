@@ -367,20 +367,47 @@ public struct UIPlacementRecommendationPlan: Equatable, Sendable {
     /// is unavailable, or the selection would exceed the protocol's 256-confirmation or 64-operation limits.
     public func operations(selecting keys: Set<String>) -> [UIPlacementOp]? {
         guard available else { return nil }
-        let selected = changes.filter { keys.contains($0.id) }
+        let batch = selectedBatch(selecting: keys)
+        guard !batch.confirmations.isEmpty,
+              !Self.overBatchLimit(confirmationCount: batch.confirmations.count,
+                                   clearCount: batch.clears.count) else { return nil }
+        let adoption = UIPlacementAdoptRecommendation(
+            revision: revision, recommendationDigest: recommendationDigest, confirmed: batch.confirmations)
+        return [.adoptRecommendation(adoption)] + batch.clears
+    }
+
+    /// True when a non-empty selection cannot fit in one atomic patch under the protocol's operation and
+    /// confirmation limits. Empty selections return false; callers handle those separately.
+    public func exceedsBatchLimit(selecting keys: Set<String>) -> Bool {
+        var confirmationCount = 0
+        var clearCount = 0
+        for change in changes where keys.contains(change.id) {
+            confirmationCount += change.confirmations.count
+            if addsClearOperation(change) { clearCount += 1 }
+        }
+        return Self.overBatchLimit(confirmationCount: confirmationCount, clearCount: clearCount)
+    }
+
+    private func selectedBatch(selecting keys: Set<String>)
+        -> (confirmations: [UIPlacementConfirmation], clears: [UIPlacementOp]) {
         var confirmed: [UIPlacementConfirmation] = []
         var clears: [UIPlacementOp] = []
-        for change in selected {
+        for change in changes where keys.contains(change.id) {
             confirmed.append(contentsOf: change.confirmations)
-            if change.overwritesUserOverride, change.leaf != .binding, let target = change.confirmations.first?.target {
+            if addsClearOperation(change), let target = change.confirmations.first?.target {
                 clears.append(.clearOverride(UIPlacementClearOverride(target: target, leaf: change.leaf)))
             }
         }
-        guard !confirmed.isEmpty, confirmed.count <= Self.maxConfirmedLeaves,
-              1 + clears.count <= Self.maxOperations else { return nil }
-        let adoption = UIPlacementAdoptRecommendation(
-            revision: revision, recommendationDigest: recommendationDigest, confirmed: confirmed)
-        return [.adoptRecommendation(adoption)] + clears
+        return (confirmed, clears)
+    }
+
+    private func addsClearOperation(_ change: UIPlacementRecommendationChange) -> Bool {
+        change.overwritesUserOverride && change.leaf != .binding
+            && change.confirmations.first?.target != nil
+    }
+
+    private static func overBatchLimit(confirmationCount: Int, clearCount: Int) -> Bool {
+        confirmationCount > maxConfirmedLeaves || 1 + clearCount > maxOperations
     }
 }
 
@@ -768,11 +795,18 @@ public extension UIPlacementProjection {
         var changes: [UIPlacementRecommendationChange] = []
         func push(_ change: UIPlacementRecommendationChange) { changes.append(change) }
 
+        var baselineNamedIDs = Set<UIPlacementID>()
+        for bucket in baseLayers {
+            for entry in bucket.entries ?? [] { baselineNamedIDs.insert(entry.id) }
+            for id in bucket.order ?? [] { baselineNamedIDs.insert(id) }
+        }
+
         var recApplicableOrder: [UIPlacementID] = []
         for id in recOrder {
             guard region.contains(id), let recEntry = recEntries[id], let binding = recEntry.binding,
                   scope.implements(UIPlacementEntry(id: id, binding: binding)) else { continue }
             let choices = choicesByEntry[id]
+            let supportedVariants = region.entryVariants[id] ?? []
             var recVisAllowed: UIPlacementVisibility?
             if let visibility = recEntry.visibility, UIPlacementVisibility.all.contains(visibility),
                choices?.visibilities == nil || choices?.visibilities?.contains(visibility) == true {
@@ -802,7 +836,8 @@ public extension UIPlacementProjection {
                         overwritesUserOverride: hasEntryOverride(exactOverrides, id, .slot)))
                 }
                 if entryPresentation, let variant = recEntry.variant, !variant.rawValue.isEmpty,
-                   choices?.variants?.contains(variant) == true, variant != curEntry.variant,
+                   choices?.variants?.contains(variant) == true, supportedVariants.contains(variant),
+                   variant != curEntry.variant,
                    !hasEntryOverride(ancestorOverrides, id, .entryVariant) {
                     push(UIPlacementRecommendationChange(
                         regionId: regionId, entryId: id, leaf: .entryVariant, targetScope: clientScope,
@@ -819,13 +854,26 @@ public extension UIPlacementProjection {
             let baseVis = baseLayers.flatMap { $0.entries ?? [] }
                 .last { $0.id == id && $0.visibility != nil }?.visibility
             guard let seededVis = baseVis ?? recVisAllowed else { continue }
+            // Binding appends the entry server-side. In an ordered region, also confirm its recommended relative
+            // position when it has no baseline position yet and no ancestor/device order choice already owns it.
+            let hasOrderAnchor = recOrder.contains { other in
+                other != id && currentEntries[other] != nil
+            }
+            let supportsRelativeOrder = !region.defaultOrder.isEmpty || currentOrder.count > 1
+            let adoptsOrder = supportsRelativeOrder && hasOrderAnchor
+                && !baselineNamedIDs.contains(id)
+                && !hasOrderOverride(ancestorOverrides, id)
+                && !hasOrderOverride(exactOverrides, id)
             var confirmations = [UIPlacementConfirmation(target: entryTarget, leaf: .binding)]
+            if adoptsOrder {
+                confirmations.append(UIPlacementConfirmation(target: entryTarget, leaf: .order))
+            }
             if entryPresentation, let slot = recEntry.slot, !slot.rawValue.isEmpty,
                choices?.slots?.contains(slot) == true {
                 confirmations.append(UIPlacementConfirmation(target: entryTarget, leaf: .slot))
             }
             if entryPresentation, let variant = recEntry.variant, !variant.rawValue.isEmpty,
-               choices?.variants?.contains(variant) == true {
+               choices?.variants?.contains(variant) == true, supportedVariants.contains(variant) {
                 confirmations.append(UIPlacementConfirmation(target: entryTarget, leaf: .entryVariant))
             }
             push(UIPlacementRecommendationChange(

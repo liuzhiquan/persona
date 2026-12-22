@@ -11697,6 +11697,106 @@
       "value": "无法确认更改结果。请查看当前设置后再试。"
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "推荐布局更新"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "{count} 项布局变化"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "忽略此版本"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "请查看推荐更新。会替换你自定义选择的项目默认不勾选，只有手动选择后才会更新。"
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "将替换你的自定义选择。"
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "应用已选 {count} 项"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "请至少选择一项更新。"
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "一次选择的变化过多，请取消勾选几项后重试。"
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "布局项目"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "布局区域"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "未设置"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "新项目"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "当前：{value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "推荐：{value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "可用性"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "显示位置"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "顺序"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "固定项目数量"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "布局样式"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "位置"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "项目样式"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "缩进"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "固定显示"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "在“更多”中"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "撤销上次布局更改"
+    },
+    {
       "name": "topics_title",
       "value": "讨论主题"
     },

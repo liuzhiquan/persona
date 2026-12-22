@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
-	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 

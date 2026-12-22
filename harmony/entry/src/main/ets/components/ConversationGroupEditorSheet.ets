@@ -3,6 +3,7 @@ import type { GroupColor, GroupTagChoice } from '../core/ConversationGroups';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { ConversationGroupActions, GroupEditorTarget, recoloredGroupSnapshot } from '../models/AllChatActions';
 
@@ -76,7 +77,8 @@ export struct ConversationGroupEditorSheet {
   }
 
   private choiceLabel(choice: GroupTagChoice): string {
-    return tr('conversation_groups_quick_count').replace('{tag}', choice.tag).replace('{count}', String(choice.count));
+    return formatCountWith(tr, 'wave117_conversation_groups_quick_count_one', 'conversation_groups_quick_count',
+      choice.count, ['tag'], [choice.tag]);
   }
 
   build() {

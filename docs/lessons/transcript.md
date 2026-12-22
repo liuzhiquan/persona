@@ -8,6 +8,15 @@ An inline reference's trailer ends one text item. A forward can join another ite
 can cut it partway. Hide the trailer line in both cases. Global chat search also has to strip trailers from rows
 already in its index, before cutting snippets. Preserve the complete wire body for edit and replay.
 
+## Live pushes and folded reads must agree on what a reply is (#38608)
+
+The socket sends an automated round raw and a `fold_background=1` read sends it compressed. When the fold rule ignored
+the closing answer, a reply was readable while it streamed and vanished with the turn's end. When history reconciliation
+compared the two forms item by item, each refresh looked like a rewrite and replaced the page. Decide visibility from
+the closing reply and explicit receipts, not from what started the round, and compare a placeholder with the range it
+stands for. An app already installed cannot learn a new rule: give it a field it already obeys, on the display copy only.
+Such a field cannot be taken back, so set it only on a round that has ended, and never send it behind the app's cursor.
+
 ## Inline HTML is not one Markdown node (#9420)
 
 An inline script or style can have its tags in separate raw HTML nodes and its body in ordinary text, emphasis or code-span nodes. Track the hidden element across nodes when building searchable prose, but keep literal code examples and ordinary preview formatting. Render separate source fields independently so an unclosed tag in one cannot hide text from another; test the real search index, not only the text helper.
@@ -322,6 +331,8 @@ A view that fetches once per id cannot recover when the store puts the same id b
 
 ## A rollout line is told by its own top-level type (#3159)
 
+- Check every explicit input before scanning transcripts. Silently skipping a missing path made partial token
+  totals look complete. Report the argument position so the error can be shared without local paths (#38756).
 - Open UTF-8 exports with `utf-8-sig` so the decoder consumes an optional byte order mark at the start of each file.
   Otherwise the JSON parser rejects the first record, losing version metadata or leaving a line-one fixture empty (#35034).
 - A transcript directory named `[a]` selected its sibling `a` in both diagnostics. Escape each literal root before

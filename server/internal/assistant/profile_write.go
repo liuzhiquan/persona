@@ -612,7 +612,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, v.on(featurechannel.FeatureVisualAnswersLane2B())),
 			settings.BoolLock("health_strength_atlas", in.HealthStrengthAtlas, in.ExpectedHealthStrengthAtlas, v.on(featurechannel.FeatureHealthStrengthAtlas())),
 			settings.BoolLock("worktree_build_cache", in.WorktreeBuildCache, in.ExpectedWorktreeBuildCache, v.on(featurechannel.FeatureWorktreeBuildCache())),
-			settings.BoolLock("sidebar_derived_nav", in.SidebarDerivedNav, in.ExpectedSidebarDerivedNav, settings.BoolDefaultOn(v.SidebarDerivedNav))); err != nil {
+			settings.BoolLock("sidebar_derived_nav", in.SidebarDerivedNav, in.ExpectedSidebarDerivedNav, v.on(featurechannel.FeatureSidebarDerivedNav()))); err != nil {
 			return err
 		}
 		if len(in.WorkspaceRulesPatch) > 0 {
@@ -1065,6 +1065,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		s.todoRevisionChanged()
 	}
 	strengthAtlasChanged := settings.BoolOn(beforeTodoSettings.HealthStrengthAtlas) != settings.BoolOn(saved.HealthStrengthAtlas)
+	sidebarDerivedNavChanged := saved.on(featurechannel.FeatureSidebarDerivedNav()) != beforeTodoSettings.on(featurechannel.FeatureSidebarDerivedNav())
 	if notify || strengthAtlasChanged || retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
@@ -1076,8 +1077,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||
 		settings.VisualAnswersChanged(beforeTodoSettings.VisualAnswersDensity, saved.VisualAnswersDensity, beforeTodoSettings.IntelligentUIV1, saved.IntelligentUIV1, beforeTodoSettings.VisualAnswersLane2B, saved.VisualAnswersLane2B) ||
 		settings.BoolOn(saved.WorktreeBuildCache) != settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) ||
-		settings.BoolDefaultOn(saved.SidebarDerivedNav) != settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav) ||
-		saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() || saved.FeatureChannel != beforeTodoSettings.FeatureChannel {
+		sidebarDerivedNavChanged || (beforeTodoSettings.SidebarDerivedNav == nil) != (saved.SidebarDerivedNav == nil) || saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() || saved.FeatureChannel != beforeTodoSettings.FeatureChannel {
 		broadcastSettingsChanged(ctx, s)
 	}
 	if agyIdleAutoCompactOf(beforeTodoSettings) != agyIdleAutoCompactOf(saved) {
@@ -1086,8 +1086,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) != settings.BoolOn(saved.WorktreeBuildCache) {
 		s.logf("assistant: worktree_build_cache changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolOn(beforeTodoSettings.WorktreeBuildCache), settings.BoolOn(saved.WorktreeBuildCache), r.Header.Get("X-Persona-Client"))
 	}
-	if settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav) != settings.BoolDefaultOn(saved.SidebarDerivedNav) {
-		s.logf("assistant: sidebar_derived_nav changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolDefaultOn(beforeTodoSettings.SidebarDerivedNav), settings.BoolDefaultOn(saved.SidebarDerivedNav), r.Header.Get("X-Persona-Client"))
+	if sidebarDerivedNavChanged {
+		s.logf("assistant: sidebar_derived_nav changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", beforeTodoSettings.on(featurechannel.FeatureSidebarDerivedNav()), saved.on(featurechannel.FeatureSidebarDerivedNav()), r.Header.Get("X-Persona-Client"))
 	}
 	s.settingsChanged(ctx)
 	if schedulesPausedOf(beforeTodoSettings) != schedulesPausedOf(saved) {

@@ -6,6 +6,7 @@ import {
   moduleFeatureEnabled,
   personalItemToTodo,
   splitTodoPatchByDomain,
+  strictClosedManagerIds,
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
 } from "./todo-domain-wire";
@@ -141,5 +142,26 @@ describe("isPersonalDomainRow", () => {
     expect(isPersonalDomainRow({ audience: "human" })).toBe(true);
     expect(isPersonalDomainRow({ item_type: "task" })).toBe(false);
     expect(isPersonalDomainRow(undefined)).toBe(false);
+  });
+});
+
+describe("strictClosedManagerIds", () => {
+  it("orders the default first, then installed roster managers, row stamps and the local fallback without duplicates", () => {
+    const roster = {
+      default: "assistant",
+      managers: [
+        { id: "assistant" },
+        { id: "worker-a" },
+        { id: "installing", installing: "code" },
+      ],
+    };
+    expect(strictClosedManagerIds(roster, ["worker-a", "row-only", "assistant"], "assistant")).toEqual([
+      "assistant", "worker-a", "row-only",
+    ]);
+  });
+
+  it("falls back to row stamps and the local default before the roster lands", () => {
+    expect(strictClosedManagerIds(null, ["m-row"], "assistant")).toEqual(["m-row", "assistant"]);
+    expect(strictClosedManagerIds(undefined, [], "assistant")).toEqual(["assistant"]);
   });
 });

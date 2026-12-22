@@ -114,25 +114,22 @@ func (s *Service) projectRolePipelines(ctx context.Context, list []listedTodo, l
 		if p == nil {
 			continue
 		}
-		t, sum := list[i].Todo, rolepipeline.SummaryOf(p)
+		t, supState, ask := list[i].Todo, list[i].Todo.Supervision.state(list[i].Todo), (*assistantwire.TodoDecisionAsk)(nil)
+		if list[i].Ask != nil {
+			ask = &list[i].Ask.TodoDecisionAsk
+		}
 		var agents []proto.Session
 		if rolepipeline.ObservesLive(p) || p.State == assistantwire.RolePipelineNeedsUser {
 			agents = s.taskAgentsIn(ctx, t, lists)
 		}
-		decisionOpen := t.DoneAt == nil && (list[i].Ask != nil ||
-			t.Supervision != nil && t.Supervision.state(t) == reviewNeedsUser)
-		reworking := t.Supervision != nil && t.Supervision.state(t) == reviewRework
-		facts := rolepipeline.TaskFacts{
+		list[i].RolePipeline = rolepipeline.SummaryWithFacts(p, agents, now, rolepipeline.TaskFacts{
 			Done: t.DoneAt != nil, Cancelled: t.Cancelled(), StartFailed: t.StartError != "",
 			Waiting: t.WaitingKind != "" && t.WaitingKind != db.WaitingKindOwnerDecision && t.WaitingKind != db.WaitingKindOwnerAction ||
-				t.WaitState != nil && t.WaitState.WaitingOn != assistantwire.WaitUser || t.Supervision != nil && t.Supervision.state(t) == reviewParked,
+				t.WaitState != nil && t.WaitState.WaitingOn != assistantwire.WaitUser || supState == reviewParked,
 			TakenOver:    externalRunActive(t.ExternalRun),
-			DecisionOpen: decisionOpen, Reworking: reworking,
-			SessionActive: rolepipeline.HasActiveSession(p, agents, now),
-		}
-		sum.EffectiveState = rolepipeline.EffectiveState(p, facts, rolepipeline.ObserveSessions(p, agents, now))
-		rolepipeline.NormalizeSummarySeats(sum)
-		list[i].RolePipeline = sum
+			DecisionOpen: rolepipeline.OpenDecision(t.DoneAt != nil, list[i].decisionHidden(), supState == reviewNeedsUser, supState == reviewUserCheck, ask),
+			Reworking:    supState == reviewRework,
+		})
 	}
 }
 

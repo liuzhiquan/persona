@@ -25,6 +25,8 @@ export function sidebarActiveKey(route: Route, main?: string, from?: string): st
       return !r.sid || r.sid === main ? "persona" : `j:${r.sid}`;
     case "persona-new":
       return "j:new";
+    case "agent-new":
+      return "agent-new";
     case "module":
       return moduleNavKey(r);
     case "track":

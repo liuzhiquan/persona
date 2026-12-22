@@ -289,6 +289,7 @@
   "Layout.Recommendation.Safe": "Ready to apply: {0}",
   "Layout.Recommendation.CustomKept": "Custom settings kept: {0}",
   "Layout.Recommendation.Reassurance": "Only checked changes are applied together. You can undo this update afterward.",
+  "Layout.Recommendation.SelectionLimit": "Too many changes selected. Uncheck some before applying. One update can include at most 64 steps and 256 item changes.",
   "Layout.Recommendation.CustomSettings": "Your Custom Settings (Unchecked to Keep)",
   "Layout.Recommendation.Custom": "Customized",
   "Layout.Recommendation.Apply": "Apply Updates",

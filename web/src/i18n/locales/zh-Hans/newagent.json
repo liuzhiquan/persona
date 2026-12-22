@@ -143,5 +143,11 @@
   "machine_rec_hub_fallback_detail": "回退到 {name}（暂无其他可用电脑在线）· {summary}",
   "machine_rec_no_match": "当前没有在线电脑满足派发余量条件，可按需手动选择。",
   "machine_rec_manual_hint": "自动推荐 {name}",
-  "machine_rec_unavailable": "暂时未获取到实时余量，仍可正常选机。"
+  "machine_rec_unavailable": "暂时未获取到实时余量，仍可正常选机。",
+  "machine_rec_switch": "切换到 {name}",
+  "staged_subtitle": "从一条消息开始，发送后 Agent 就会开始工作。",
+  "choose_folder_pill": "选择目录",
+  "more_options": "更多选项",
+  "quick_empty_start": "直接打开",
+  "quick_empty_start_hint": "不发送首条消息，直接进入空会话"
 }

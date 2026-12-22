@@ -19,6 +19,8 @@ export function pageType(route: Route, search: string, modules: readonly string[
       return "assistant";
     case "persona-new":
       return "assistant.new";
+    case "agent-new":
+      return "agent.new";
     case "session":
     case "tab":
       return route.view ? `${route.name}.${route.view}` : route.name;

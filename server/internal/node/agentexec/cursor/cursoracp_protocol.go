@@ -27,10 +27,12 @@ const (
 
 	// RPC error codes returned by cursor-acp to the Node so the Node can decide
 	// whether to fall back to terminal mode or surface a direct refusal.
-	codeCursorACPUnavailable     = "cursor_acp_unavailable"
-	codeCursorACPHandshakeFailed = "cursor_acp_handshake_failed"
-	codeCursorACPAuthRequired    = "cursor_acp_auth_required"
-	codeCursorACPOpenElsewhere   = "session_open_elsewhere"
+	codeCursorACPUnavailable         = "cursor_acp_unavailable"
+	codeCursorACPHandshakeFailed     = "cursor_acp_handshake_failed"
+	codeCursorACPAuthRequired        = "cursor_acp_auth_required"
+	codeCursorACPOpenElsewhere       = "session_open_elsewhere"
+	codeCursorAssistantNeedsRecovery = "cursor_assistant_needs_recovery"
+	codeCursorACPStoreMissing        = "cursor_acp_store_missing"
 
 	cursorACPProtocolVersion = 1
 	cursorACPMaxLineBytes    = 16 << 20 // 16 MiB: available_commands_update and tool outputs can be large

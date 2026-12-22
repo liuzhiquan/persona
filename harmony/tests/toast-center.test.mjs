@@ -2,8 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/ToastCenter.ets') && specifier.startsWith('.')) {
+      return resolveArkTSImport(specifier, context.parentURL);
+    }
+    return next(specifier, context);
+  },
   load(url, context, next) {
     if (url.endsWith('/ToastCenter.ets')) {
       const source = readFileSync(new URL(url), 'utf8')

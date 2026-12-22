@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 // codexBoundaryTestCall sends one Codex write hook call for the process with key over the node socket, as
@@ -76,9 +77,6 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 			t.Errorf("%s without a policy: %+v, want refused as unverifiable", tc.tool, got)
 		}
 	}
-	if got := call("Bash", "read", "git status"); !got.Known() || !got.Allowed() {
-		t.Fatalf("a read-only command without a policy was blocked: %+v", got)
-	}
 	c.mu.Lock()
 	c.files["approval-edit"] = []string{outside}
 	c.mu.Unlock()
@@ -123,11 +121,18 @@ func TestCodexWriteBoundaryWithoutTheMainMark(t *testing.T) {
 	n.mu.Lock()
 	n.processes.Register("", c.key, p)
 	n.mu.Unlock()
-	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "read", "git status"); !got.Known() || !got.Allowed() {
-		t.Fatalf("a read-only command was blocked: %+v", got)
+	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "unconfined", "git status"); !got.Known() || got.Allowed() {
+		t.Fatalf("unconfined Bash went through: %+v", got)
 	}
-	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "write", "echo x > "+filepath.Join(repo, "a.cc")); !got.Known() || got.Allowed() {
-		t.Fatalf("a write outside went through: %+v", got)
+	defer ossandbox.SetSupportedForTest(func() bool { return true })()
+	p.writeLaunchPolicy.OSSandbox = true
+	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.OSSandbox = true })
+	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "Bash", "confined", "git status"); !got.Known() || !got.Allowed() {
+		t.Fatalf("OS-confined Bash was blocked: %+v", got)
+	}
+	patch := "*** Begin Patch\n*** Add File: " + filepath.Join(repo, "a.cc") + "\n+content\n*** End Patch"
+	if got := codexBoundaryTestCall(t, n, c.key, cwd, testThread, "active-turn", "apply_patch", "write", patch); !got.Known() || got.Allowed() {
+		t.Fatalf("a file write outside went through: %+v", got)
 	}
 }
 

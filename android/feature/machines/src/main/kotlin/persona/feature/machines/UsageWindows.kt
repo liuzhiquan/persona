@@ -1,11 +1,13 @@
 package persona.feature.machines
 
 import persona.core.contracts.api.UsageAccount
+import persona.core.contracts.api.UsageAccountUse
 import persona.core.contracts.api.UsageWindow
 import persona.core.contracts.parseTime
 import persona.core.domain.usage.usageAccountDisplay
 import persona.core.domain.usage.windowMinutes
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /*
@@ -134,6 +136,55 @@ internal fun resetIn(resetsAt: String?, now: Instant, zone: java.time.ZoneId = j
     val hours = mins / 60
     val days = hours / 24
     return if (days > 0) ResetIn.DaysHours(days, hours % 24) else ResetIn.Hours(hours)
+}
+
+/** The dot tone of an account's current use line, matching the web popover's green / amber / grey dots. */
+internal enum class UsageAccountUseTone { Active, Cooling, Standby }
+
+/**
+ * The one line under an Antigravity account saying how it is used now (the web's `accountUseLine`): where it works, that its
+ * used-up quota is cooling down, or that it stands by. [Active] carries the named machines and, when a parseable cooling reset
+ * is present, that reset; [Cooling] always carries its reset (a cooling state without one is hidden); [Standby] has no detail.
+ */
+internal sealed interface UsageAccountUseDisplay {
+    val tone: UsageAccountUseTone
+
+    data class Active(val machines: String, val coolingReset: ResetIn? = null) : UsageAccountUseDisplay {
+        override val tone = UsageAccountUseTone.Active
+    }
+
+    data class Cooling(val reset: ResetIn) : UsageAccountUseDisplay {
+        override val tone = UsageAccountUseTone.Cooling
+    }
+
+    data object Standby : UsageAccountUseDisplay {
+        override val tone = UsageAccountUseTone.Standby
+    }
+}
+
+/**
+ * Derive the current-use line for one account from its hub-reported [use] (docs/server/usage-windows.md). A null [use] says
+ * nothing; [accountsWithUse] is how many accounts in the same card carry a use, so standby is shown only when another account
+ * is listed with it (defaults-first: a single account stays as quiet as before). Unknown states and active-with-no-machine
+ * names are silent. The reset reuses [resetIn] so its wording is identical to every window reset.
+ */
+internal fun accountUseDisplay(
+    use: UsageAccountUse?,
+    accountsWithUse: Int,
+    now: Instant,
+    zone: ZoneId = ZoneId.systemDefault(),
+): UsageAccountUseDisplay? {
+    if (use == null) return null
+    val reset = use.coolingUntil?.let { resetIn(it, now, zone) }
+    return when (use.state) {
+        "active" -> {
+            val machines = use.activeOn.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+            if (machines.isEmpty()) null else UsageAccountUseDisplay.Active(machines, reset)
+        }
+        "cooling" -> reset?.let { UsageAccountUseDisplay.Cooling(it) }
+        "standby" -> if (accountsWithUse > 1) UsageAccountUseDisplay.Standby else null
+        else -> null
+    }
 }
 
 /**

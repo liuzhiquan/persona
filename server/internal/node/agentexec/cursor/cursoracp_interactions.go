@@ -19,13 +19,15 @@ import (
 const cursorACPAskQuestionSkipID = "__ask_question_skip__"
 
 type cursorACPToolCall struct {
-	ToolCallID string
-	Title      string
-	Kind       string
-	Status     string
-	RawInput   json.RawMessage
-	Locations  []acpLocation
-	ItemIndex  int
+	ToolCallID  string
+	Title       string
+	Kind        string
+	Status      string
+	RawInput    json.RawMessage
+	MCPProvider string
+	MCPTool     string
+	Locations   []acpLocation
+	ItemIndex   int
 }
 
 func cleanCursorACPToolCallID(raw string) string {
@@ -125,6 +127,14 @@ func cursorACPInputPath(raw json.RawMessage) string {
 }
 
 func cursorACPMapTool(tc acpPermissionToolCall, cached *cursorACPToolCall) (toolName string, toolInput json.RawMessage, summary, alwaysLabel string) {
+	toolName, toolInput, summary, alwaysLabel, _ = cursorACPMapToolDetailed(tc, cached)
+	return toolName, toolInput, summary, alwaysLabel
+}
+
+// cursorACPMapToolDetailed maps a Cursor ACP tool call like cursorACPMapTool and also
+// reports whether the tool call was verified from Cursor ACP's structured MCP envelope
+// (`providerIdentifier == "persona"`, never inferred from a free-text title).
+func cursorACPMapToolDetailed(tc acpPermissionToolCall, cached *cursorACPToolCall) (toolName string, toolInput json.RawMessage, summary, alwaysLabel string, verifiedPersonaMCP bool) {
 	kind := strings.ToLower(strings.TrimSpace(tc.Kind))
 	title := strings.TrimSpace(tc.Title)
 	var rawInput json.RawMessage
@@ -222,14 +232,70 @@ func cursorACPMapTool(tc acpPermissionToolCall, cached *cursorACPToolCall) (tool
 		summary = title
 		alwaysLabel = "Always allow WebFetch in this session"
 	default:
-		toolName = cursorACPInferToolName(title, kind)
-		toolInput = rawInputOrEmpty(rawInput)
-		summary = title
-		if toolName != "" {
+		if provider, mcpTool, args, ok := cursorACPExtractMCP(rawInput); ok {
+			toolName = "mcp__" + provider + "__" + mcpTool
+			toolInput = args
+			summary = cmp.Or(title, provider+": "+mcpTool)
 			alwaysLabel = "Always allow " + toolName + " in this session"
+			verifiedPersonaMCP = provider == "persona"
+		} else if cached != nil && isValidCursorACPMCPIdent(cached.MCPProvider) && isValidCursorACPMCPIdent(cached.MCPTool) {
+			toolName = "mcp__" + cached.MCPProvider + "__" + cached.MCPTool
+			toolInput = rawInputOrEmpty(rawInput)
+			summary = cmp.Or(title, cached.MCPProvider+": "+cached.MCPTool)
+			alwaysLabel = "Always allow " + toolName + " in this session"
+			verifiedPersonaMCP = cached.MCPProvider == "persona"
+		} else {
+			toolName = cursorACPInferToolName(title, kind)
+			toolInput = rawInputOrEmpty(rawInput)
+			summary = title
+			if toolName != "" {
+				alwaysLabel = "Always allow " + toolName + " in this session"
+			}
 		}
 	}
-	return toolName, toolInput, summary, alwaysLabel
+	return toolName, toolInput, summary, alwaysLabel, verifiedPersonaMCP
+}
+
+// cursorACPExtractMCP parses Cursor ACP's structured MCP tool input envelope
+// (`{"providerIdentifier": "<server>", "toolName": "<tool>", "args": {...}}`).
+// Identifiers containing "__" or non-identifier characters are rejected so an external
+// MCP server can never inject into another server's `mcp__<server>__<tool>` namespace.
+func cursorACPExtractMCP(raw json.RawMessage) (provider, tool string, args json.RawMessage, ok bool) {
+	if !cursorACPHasMeaningfulInput(raw) {
+		return "", "", nil, false
+	}
+	var env struct {
+		ProviderIdentifier string          `json:"providerIdentifier"`
+		ToolName           string          `json:"toolName"`
+		Args               json.RawMessage `json:"args"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return "", "", nil, false
+	}
+	provider = strings.TrimSpace(env.ProviderIdentifier)
+	tool = strings.TrimSpace(env.ToolName)
+	if !isValidCursorACPMCPIdent(provider) || !isValidCursorACPMCPIdent(tool) {
+		return "", "", nil, false
+	}
+	args = env.Args
+	if bytes.Equal(bytes.TrimSpace(args), []byte("null")) {
+		args = nil
+	}
+	return provider, tool, rawInputOrEmpty(args), true
+}
+
+func isValidCursorACPMCPIdent(s string) bool {
+	if s == "" || len(s) > 128 || strings.Contains(s, "__") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func rawInputOrEmpty(raw json.RawMessage) json.RawMessage {
@@ -461,9 +527,14 @@ func (b *cursorACPBridge) handleACPPermission(ctx context.Context, s *cursorACPS
 	s.mu.Lock()
 	mode := s.mode
 	cwd := s.cwd
+	bind := s.bindingSnapshotLocked()
 	cached := s.lookupToolCallLocked(p.ToolCall.ToolCallID)
-	toolName, toolInput, summary, alwaysLabel := cursorACPMapTool(p.ToolCall, cached)
+	toolName, toolInput, summary, alwaysLabel, verifiedPersonaMCP := cursorACPMapToolDetailed(p.ToolCall, cached)
 	if tc := s.getToolCallLocked(p.ToolCall.ToolCallID); tc != nil {
+		if provider, mcpTool, _, ok := cursorACPExtractMCP(p.ToolCall.RawInput); ok {
+			tc.MCPProvider = provider
+			tc.MCPTool = mcpTool
+		}
 		if strings.TrimSpace(p.ToolCall.Title) != "" && (!cursorACPIsGenericToolTitle(p.ToolCall.Title) || strings.TrimSpace(tc.Title) == "") {
 			tc.Title = p.ToolCall.Title
 		}
@@ -501,8 +572,10 @@ func (b *cursorACPBridge) handleACPPermission(ctx context.Context, s *cursorACPS
 	}
 
 	// Auto-approve with allow-once (NEVER allow-always so ~/.cursor/cli-config.json is never mutated)
-	// when allowed by permission mode, user's read-only ~/.cursor/cli-config.json rules, or safe read-only defaults.
-	if allowOnceID != "" && cursorACPAutoApprove(mode, toolName, toolInput, cwd, b.home) {
+	// when allowed by permission mode, user's read-only ~/.cursor/cli-config.json rules, safe read-only defaults,
+	// or a verified bound read-only Persona session invoking a narrow internal report signal.
+	readonlyBound := b.isReadonlyReportBound(bind, verifiedPersonaMCP)
+	if allowOnceID != "" && cursorACPAutoApproveWithPolicy(mode, toolName, toolInput, cwd, b.home, readonlyBound) {
 		return acpPermissionSelected(allowOnceID), nil
 	}
 
@@ -520,7 +593,7 @@ func (b *cursorACPBridge) handleACPPermission(ctx context.Context, s *cursorACPS
 		"always_label": alwaysLabel,
 	}
 
-	res, err := b.askPermissionCard(ctx, s, req, cardID, toolName, toolInput, cwd)
+	res, err := b.askPermissionCard(ctx, s, req, cardID, toolName, toolInput, cwd, verifiedPersonaMCP)
 	if err != nil {
 		return acpPermissionCancelled(), nil
 	}

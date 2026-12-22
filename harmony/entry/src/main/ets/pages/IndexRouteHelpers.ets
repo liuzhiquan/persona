@@ -337,7 +337,14 @@ export function dispatchPendingContinuation(host: IndexContinuationHost): void {
     model.clearPendingContinuationDraft();
     return;
   }
-  if (state.demoMode && !model.demo) model.useDemo();
+  if (state.demoMode && !model.demo) {
+    const pending = model.pendingContinuation;
+    model.useDemo(true).then((): void => {
+      // If navigation is still restoring, ShellRoutes consumes the pending state when ready.
+      if (host.model === model && model.demo && model.pendingContinuation === pending) dispatchPendingContinuation(host);
+    });
+    return;
+  }
   const currentScope = model.demo ? 'demo' : model.profile.id;
   const currentManager = model.demo ? '' : model.profile.manager;
   if (model.profile.id && (state.demoMode !== model.demo || state.profileScope !== currentScope || state.managerId !== currentManager)) {

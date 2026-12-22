@@ -834,6 +834,53 @@ func TestAnsweringDecisionCardLeavesNeedsUserAndPushesBlockedProjection(t *testi
 	if state, _ := sup["state"].(string); state == "needs_user" {
 		t.Fatalf("supervision stayed needs_user after answer: %+v", sup)
 	}
+
+	// Deferring (Later) or hiding a needs_user decision while a blocker puts the task in Waiting must also clear needs_user.
+	deferID := createReviewTodo(t, svc, "Defer decision while waiting on blocker")
+	var deferSeeded assistantwire.RolePipeline
+	if err := json.Unmarshal(needsUserPipeline(t, deferID, "sess_defer", now), &deferSeeded); err != nil {
+		t.Fatal(err)
+	}
+	st.seedPipeline(t, deferID, &deferSeeded)
+	if res := reviewTodo(t, svc, deferID, map[string]any{"verdict": "accepted", "user_check": true, "note": "Verify build"}); res.IsError {
+		t.Fatalf("accepted user_check: %s", toolResultText(res))
+	}
+	if uc := listProjectedTodo(t, svc, deferID); uc.RolePipeline == nil || uc.RolePipeline.EffectiveState != "blocked" {
+		t.Fatalf("user_check effective_state = %+v, want blocked", uc.RolePipeline)
+	}
+	if res := reviewTodo(t, svc, deferID, map[string]any{
+		"verdict": "needs_user", "why_owner": "priority", "prior_decision": "none",
+		"new_context": "Waiting on upstream", "reason": "Proceed now?", "recommend": "Wait",
+		"options":         []map[string]any{{"label": "Wait", "leads_to": "Hold"}, {"label": "Force", "leads_to": "Run"}},
+		"cost_of_waiting": "None",
+	}); res.IsError {
+		t.Fatalf("task_review needs_user: %s", toolResultText(res))
+	}
+	laterRaw, _ := json.Marshal(map[string]any{"round_at": readAcceptanceAsk(t, mem, deferID).UTC().Format(time.RFC3339Nano)})
+	laterReq := httptest.NewRequest(http.MethodPut, "/api/v1/todos/"+deferID+"/decision-later", strings.NewReader(string(laterRaw)))
+	laterReq.Header.Set(assistantwire.ManagerHeader, "assistant")
+	laterReq.Header.Set(assistantwire.RoleHeader, "full")
+	laterW := httptest.NewRecorder()
+	svc.ServeHTTP(laterW, laterReq)
+	if laterW.Code != http.StatusOK {
+		t.Fatalf("decision-later status=%d body=%s", laterW.Code, laterW.Body.String())
+	}
+	deferred := listProjectedTodo(t, svc, deferID)
+	if deferred.RolePipeline == nil || deferred.RolePipeline.EffectiveState != "blocked" {
+		t.Fatalf("deferred effective_state = %+v, want blocked", deferred.RolePipeline)
+	}
+	waitPatch := httptest.NewRequest(http.MethodPatch, "/api/v1/todos/"+deferID, strings.NewReader(`{"waiting_kind":"external","waiting_on":"PR merge"}`))
+	waitPatch.Header.Set(assistantwire.ManagerHeader, "assistant")
+	waitPatch.Header.Set(assistantwire.RoleHeader, "full")
+	waitW := httptest.NewRecorder()
+	svc.ServeHTTP(waitW, waitPatch)
+	if waitW.Code != http.StatusOK {
+		t.Fatalf("patch waiting_kind status=%d body=%s", waitW.Code, waitW.Body.String())
+	}
+	waitingProjected := listProjectedTodo(t, svc, deferID)
+	if waitingProjected.RolePipeline == nil || waitingProjected.RolePipeline.EffectiveState != "task_waiting" {
+		t.Fatalf("deferred waiting effective_state = %+v, want task_waiting", waitingProjected.RolePipeline)
+	}
 }
 
 func TestTaskReviewConflictStateChangeDoesNotFallBackToOrdinarySend(t *testing.T) {

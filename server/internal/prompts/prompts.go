@@ -120,6 +120,8 @@ var funcs = template.FuncMap{
 	"hasPrefix": strings.HasPrefix,
 	// ctx is text for inside a context block, unable to close it (ContextBody).
 	"ctx": ContextBody,
+	// acpInterruptedBody escapes tags used inside <persona-acp-interrupted> blocks losslessly.
+	"acpInterruptedBody": EscapeCursorACPInterruptedBody,
 	// guestBody is the block-outer visitor question: ctx escaping plus neutralization of client-parsed tags
 	// such as <attached_images> that a typed guest could otherwise forge (GuestQuestionBody).
 	"guestBody": GuestQuestionBody,

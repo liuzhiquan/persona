@@ -22,7 +22,7 @@ import { buildMachineTree, machineSessionOrder, machineSessionPresentation } fro
 import { followHinted } from "../../lib/hinted-read";
 import { isInFlightLaunch } from "../../lib/launch-handoff";
 import { machineWithHub } from "../../lib/mesh";
-import { launchDisplayEngine } from "../../lib/new-agent";
+import { launchDisplayEngine } from "../../lib/new-agent-open";
 import type { MenuNode } from "../../lib/node-actions";
 import { agentKey, isSpacePinned, pinnedSessions } from "../../lib/pins";
 import { firstAndCurrent } from "../../lib/persona-nav";

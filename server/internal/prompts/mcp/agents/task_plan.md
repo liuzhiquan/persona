@@ -157,7 +157,7 @@ wait_seconds observes one immediate inline dispatch ≤50s: completed(input's re
             "items": {
               "type": "string"
             },
-            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable {{if eq .Lang "en"}}English{{else}}Chinese{{end}}; guided writes only{{end}}"
+            "description": "{{if eq .Lang "ja"}}検証可能な完了条件（日本語）。{{else}}Checkable {{if eq .Lang "en"}}English{{else}}Chinese{{end}}{{end}}; guided writes only"
           },
           "goal": {
             "type": "string",

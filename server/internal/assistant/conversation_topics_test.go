@@ -15,10 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 var conversationTopicTestAt = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -75,41 +73,6 @@ func TestConversationTopicsPagedHistoryBudgetRewindsCoverage(t *testing.T) {
 	runtime.mu.Unlock()
 	if reads < 2 {
 		t.Fatalf("test input used %d page(s), want a paginated read", reads)
-	}
-}
-
-func TestConversationTopicsHistoryNotReadyClassification(t *testing.T) {
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		ctx := i18n.With(t.Context(), lang)
-		if !isConversationTopicHistoryNotReady(ctx, logicalRefusal(ctx, "missing_generation")) {
-			t.Fatalf("missing_generation (%s) not classified as transient history-not-ready", lang)
-		}
-		// Even a plain rpc.Error carrying the localized message or raw code is recognized.
-		if !isConversationTopicHistoryNotReady(ctx, &rpc.Error{Code: CodeBadRequest, Message: i18n.T(lang, "assistant-conversation_segments.missing_generation")}) {
-			t.Fatalf("localized rpc missing_generation (%s) not classified", lang)
-		}
-	}
-	for _, err := range []error{
-		errHistoryGenerationUnavailable,
-		fmt.Errorf("wrapped: %w", errHistoryGenerationUnavailable),
-		db.ErrConversationHistoryChanged,
-		db.ErrConversationSwitchBusy,
-		&rpc.Error{Code: "missing_generation", Message: "history not ready"},
-	} {
-		if !isConversationTopicHistoryNotReady(t.Context(), err) {
-			t.Fatalf("expected transient history-not-ready for %v", err)
-		}
-	}
-	for _, err := range []error{
-		nil,
-		errors.New("machine offline"),
-		logicalRefusal(t.Context(), "unavailable"),
-		db.ErrConversationDeleted,
-		&rpc.Error{Code: codeSessionNotFound, Message: "session not found"},
-	} {
-		if isConversationTopicHistoryNotReady(t.Context(), err) {
-			t.Fatalf("non-transient error %v misclassified as history-not-ready", err)
-		}
 	}
 }
 

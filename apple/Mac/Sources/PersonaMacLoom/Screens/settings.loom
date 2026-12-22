@@ -11,6 +11,7 @@ state secondaryLayout = []
 state openLayoutRegion = ""
 state savedPromptLayout = ["status": "loading", "assistant": "", "generation": 0, "prompts": []]
 state recommendation = ["available": false, "summary": "", "reviewing": false, "regions": [], "selected": 0,
+                        "overLimit": false, "limitMessage": "",
                         "reassurance": "", "customSettings": "", "applyTitle": "", "title": "", "status": "",
                         "busy": false, "undoAvailable": false, "undoTitle": "", "undoHint": "", "undoButton": "",
                         "undoBusy": false, "undoDisabled": true]
@@ -380,6 +381,10 @@ ZStack {
             VStack(spacing: 12, alignment: .leading) {
                 Text(recommendation.title ?? "").font(.headline).id("recommendation-sheet-title")
                 Text(recommendation.reassurance ?? "").font(.caption).color(.secondary)
+                if recommendation.overLimit == true {
+                    Text(recommendation.limitMessage ?? "").font(.caption).color(.orange)
+                        .id("recommendation-selection-limit")
+                }
                 if (recommendation.status ?? "") != "" {
                     Text(l10n(recommendation.status ?? "")).font(.caption).color(.orange).id("recommendation-dialog-status")
                 }
@@ -432,7 +437,7 @@ ZStack {
                     Button(l10n("Common.Cancel")) { emit("close") }.id("cancel-recommendation")
                     Button(recommendation.applyTitle ?? "") { emit("confirm") }
                         .background(.accent).color(.white)
-                        .disabled((recommendation.selected ?? 0) == 0 || recommendation.busy == true)
+                        .disabled((recommendation.selected ?? 0) == 0 || recommendation.overLimit == true || recommendation.busy == true)
                         .id("apply-recommendation")
                 }
             }.padding(20).frame(width: 520).background(.card).cornerRadius(12)

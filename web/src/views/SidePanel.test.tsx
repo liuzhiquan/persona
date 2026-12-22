@@ -217,12 +217,14 @@ describe("expanded side panel", () => {
     expect(expand().nextElementSibling).toBe(button(t("sidepanel.close")));
     act(() => expand().click());
     expect(panel().hasAttribute("data-panel-expanded")).toBe(true);
+    expect(panel().parentElement!.hasAttribute("data-main-covered")).toBe(true); // hides the page (SidePanel.css)
     expect(panel().style.getPropertyValue("--panel-room")).toBe("1100px");
     expect(restore().getAttribute("aria-pressed")).toBe("true");
     expect(resize()).toBeNull();
     expect(host.querySelector("main")).toBe(main);
     act(() => restore().click());
     expect(host.querySelector("main")).toBe(main);
+    expect(panel().parentElement!.hasAttribute("data-main-covered")).toBe(false);
     expect(draft.value).toBe("A message still in progress");
     expect(scroll.scrollTop).toBe(125);
     expect(panel().style.getPropertyValue("--panel-w")).toBe("480px");
@@ -276,6 +278,7 @@ describe("expanded side panel", () => {
     act(() => expand().click());
     act(() => button(t("sidepanel.close")).click());
     expect(panel()).toBeNull();
+    expect(host.querySelector("[data-main-covered]")).toBeNull();
     act(() => openPanel(file));
     expect(expand().getAttribute("aria-pressed")).toBe("false");
 

@@ -129,7 +129,7 @@ func TestCursorPaneReadsTheHookedConversation(t *testing.T) {
 	s := proto.Session{SessionID: id}
 	seen, linked := map[string]bool{}, map[string]string{}
 	n.decorateCursorPane(&s, id, a, seen, linked)
-	n.cursorPanes.setLinked(linked)
+	n.cursorPanes.SetLinked(linked)
 	if !seen[cursor.ECursorIDPrefix+cursorPaneConv] || s.Rev == 0 || s.LastText != "clean tree" || s.UpdatedAt.IsZero() {
 		t.Fatalf("row %+v seen %v", s, seen)
 	}
@@ -194,9 +194,7 @@ func TestCursorPaneGuessMustBeUnique(t *testing.T) {
 	}
 
 	// The pane's title now matches the new one: linked.
-	n.cursorPanes.mu.Lock()
-	delete(n.cursorPanes.guesses, cursorPane)
-	n.cursorPanes.mu.Unlock()
+	n.cursorPanes.ClearGuess(cursorPane)
 	_, a = cursorPaneAgent(proto.StatusIdle, "Project Review Assistant")
 	if native, got, ok := n.cursorPaneLink(id, a); !ok || native != cursorPaneConv || got != path {
 		t.Fatalf("guess = %q %q %v", native, got, ok)
@@ -205,9 +203,7 @@ func TestCursorPaneGuessMustBeUnique(t *testing.T) {
 	// A second fitting conversation makes it ambiguous: none.
 	const third = "77777777-7777-4777-8777-777777777777"
 	writeCursorPaneChat(t, root, cursorPaneCwd, third, "Project Review Assistant", launched.Add(2*time.Second), cursorLine("user", "twin"))
-	n.cursorPanes.mu.Lock()
-	delete(n.cursorPanes.guesses, cursorPane)
-	n.cursorPanes.mu.Unlock()
+	n.cursorPanes.ClearGuess(cursorPane)
 	if native, _, ok := n.cursorPaneLink(id, a); ok {
 		t.Fatalf("guessed %q among two candidates", native)
 	}
@@ -284,7 +280,7 @@ func TestCursorHookKindRejectsForeignPaths(t *testing.T) {
 	n, _ := testNode(t)
 	t.Setenv("PERSONA_CURSOR_HOME", "")
 	cursorHook(t, n, cursorPane, "beforeShellExecution", cursorPaneConv, &cursorHookExtra{TranscriptPath: new("/etc/" + cursorPaneConv + ".jsonl"), Command: "git status"})
-	r, ok := n.cursorPanes.report(cursorPane)
+	r, ok := n.cursorPanes.Report(cursorPane)
 	if !ok || r.Path() != "" || r.Command() != "git status" {
 		t.Fatalf("report = %+v", r)
 	}

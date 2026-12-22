@@ -38,6 +38,7 @@ import { ButtonStyles } from '../design/Controls';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import type { PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -528,7 +529,7 @@ export struct AssistantNotificationsPage {
 
   private runAccessibleText(run: HistoryRoutineRunRow): string {
     const title = run.taskTitle || tr('history_untitled_routine');
-    const countLabel = tr('history_run_all_done').replace('{count}', String(run.items.length));
+    const countLabel = formatCount(tr, 'history_run_all_done_one', 'history_run_all_done', run.items.length);
     const stateLabel = this.isRunExpanded(run.id) ? tr('control_expanded') : tr('control_collapsed');
     const exact = formatWhenExact(run.at || run.timestampMs, this.activeLocale());
     return [title, countLabel, stateLabel, exact].filter((s: string) => s.length > 0).join(', ');
@@ -987,7 +988,7 @@ export struct AssistantNotificationsPage {
             .alignItems(VerticalAlign.Center)
           }
 
-          Text(tr('history_run_all_done').replace('{count}', String(run.items.length)))
+          Text(formatCount(tr, 'history_run_all_done_one', 'history_run_all_done', run.items.length))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))

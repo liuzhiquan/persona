@@ -4,6 +4,7 @@ import { modelProviderOptionLabels } from '../core/ModelProviderLabels';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import {
@@ -413,7 +414,7 @@ export struct ModelProfilesSection {
 
   private changeSummary(profile: ModelProfile): string {
     if (profile.changes.length === 0) return tr('mp_matches_current');
-    return tr('mp_changes_count').replace('{count}', String(profile.changes.length));
+    return formatCount(tr, 'mp_changes_count_one', 'mp_changes_count', profile.changes.length);
   }
 
   private rollbackTargetName(undo: ModelProfileUndo, profiles: readonly ModelProfile[]): string {
@@ -952,7 +953,7 @@ export struct ModelProfileSheet {
               .fontColor(Colors.secondary)
           }
           Row({ space: Tokens.spaceS }) {
-            Text(profile.changes.length === 0 ? tr('mp_matches_current') : tr('mp_changes_count').replace('{count}', String(profile.changes.length)))
+            Text(profile.changes.length === 0 ? tr('mp_matches_current') : formatCount(tr, 'mp_changes_count_one', 'mp_changes_count', profile.changes.length))
               .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('bodyUi'))
               .maxFontScale(Tokens.typeMaxScale('bodyUi'))

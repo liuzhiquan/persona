@@ -60,6 +60,40 @@
       },
       "description": "Why an idle task is idle, worked out by the manager."
     },
+    "CoreTaskWorkingReason": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["starting", "running", "background", "reviewing"],
+      "description": "Why a working task is working (#38669). starting: its Agent is being started; running: an Agent, or Persona itself, works on it now; background: its Agent waits on its own background work; reviewing: its Agent reported the work done and the supervisor is checking it."
+    },
+    "CoreTaskWorking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": {"$ref": "#/$defs/CoreTaskWorkingReason"},
+        "since": {"type": "string", "format": "date-time", "description": "Since when: when the Agent began starting or went to the background, or when its report came in for review. Absent while it runs (what it last did is its session's own activity) and when nothing says."}
+      },
+      "description": "Why a working task is working, worked out by the manager from the same view as the phase."
+    },
+    "CoreTaskNeedsKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"],
+      "description": "What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin, steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret, form. A kind the manager does not know leaves needs out."
+    },
+    "CoreTaskNeeds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/CoreTaskNeedsKind"},
+        "since": {"type": "string", "format": "date-time", "description": "When the ask began. Absent when nothing stored says."}
+      },
+      "description": "What a needs_you task asks of the owner: its most urgent ask, the first the To-dos view lists."
+    },
     "CoreTaskPriority": {
       "type": "string",
       "x-enum": "closed",
@@ -79,6 +113,8 @@
         "updated_at": {"type": "string", "format": "date-time"},
         "wait": {"$ref": "task-wait.schema.json#/$defs/CoreTaskWait", "description": "The manager-selected wait when one is known."},
         "idle": {"$ref": "#/$defs/CoreTaskIdle", "description": "Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a client then shows the phase alone."},
+        "working": {"$ref": "#/$defs/CoreTaskWorking", "description": "Why the task is working, on a working task. Absent on other phases and from older managers: a client then shows the phase alone."},
+        "needs": {"$ref": "#/$defs/CoreTaskNeeds", "description": "What the task asks of the owner, on a needs_you task whose ask is known. Absent on other phases and from older managers: a client then shows the phase alone."},
         "role_pipeline": {"$ref": "#/$defs/RolePipelineSummary", "description": "The collaboration-role pipeline projection while that Labs switch is on; absent while it is off."},
         "created_at": {"type": "string", "format": "date-time", "description": "When the task was created. Absent when the stored row does not carry a creation time."},
         "done_at": {"type": "string", "format": "date-time", "description": "When the task was completed; absent while it is open or its completion time is not stored."},

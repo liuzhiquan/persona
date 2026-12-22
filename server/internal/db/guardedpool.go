@@ -860,22 +860,46 @@ func scoped(ctx context.Context, rp *rolePool, pcs []uintptr) (context.Context, 
 	return context.WithValue(ctx, txScopeKey{}, s), func() { s.done.Store(true) }
 }
 
-// poolTracer is every pool's ConnConfig.Tracer: a query inside a traced request is a span (query_spans.go). For a
-// guarded pool (rp) it also counts lock refusals and forgets a holder when its connection goes back (pgxpool calls
-// TraceRelease on every Release), and observes SQLSTATE 55P03 from both NOWAIT failures and lock_timeout.
-type poolTracer struct{ rp *rolePool }
+// poolTracer is every pool's ConnConfig.Tracer: a query, a batch or a CopyFrom inside a traced request is a span
+// (query_spans.go). For a guarded pool (rp) it also counts lock refusals and forgets a holder when its connection goes
+// back (pgxpool calls TraceRelease on every Release), and observes SQLSTATE 55P03 from both NOWAIT failures and
+// lock_timeout.
+type poolTracer struct {
+	rp *rolePool
+	// spans starts the statements' spans: nil is telemetry.DBQuery; a test records them instead.
+	spans spanStart
+}
+
+var _ interface {
+	pgx.QueryTracer
+	pgx.BatchTracer
+	pgx.CopyFromTracer
+	pgxpool.ReleaseTracer
+} = poolTracer{}
+
+func (t poolTracer) start() spanStart {
+	if t.spans != nil {
+		return t.spans
+	}
+	return telemetry.DBQuery
+}
 
 func (t poolTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return startQuerySpan(ctx, data.SQL)
+	return startQuerySpan(ctx, t.start(), data.SQL)
 }
 
 func (t poolTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	endQuerySpan(ctx, data)
+	t.countLockRefusal(data.Err)
+}
+
+// countLockRefusal counts err when it is Postgres refusing a lock (SQLSTATE 55P03) on a guarded pool.
+func (t poolTracer) countLockRefusal(err error) {
 	if t.rp == nil {
 		return
 	}
 	var pgErr *pgconn.PgError
-	if errors.As(data.Err, &pgErr) && pgErr.Code == "55P03" {
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
 		t.rp.guard.lockNotAvailable.Add(1)
 	}
 }
@@ -884,6 +908,29 @@ func (t poolTracer) TraceRelease(_ *pgxpool.Pool, data pgxpool.TraceReleaseData)
 	if t.rp != nil && data.Conn != nil {
 		t.rp.released(data.Conn)
 	}
+}
+
+func (t poolTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	return startBatchSpan(ctx, t.start(), data.Batch)
+}
+
+// TraceBatchQuery is also where rows read from a batch end: with a batch tracer pgx no longer calls TraceQueryEnd for
+// them, so their lock refusals are counted here.
+func (t poolTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	noteBatchQuery(ctx, data)
+	t.countLockRefusal(data.Err)
+}
+
+func (t poolTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
+	endBatchSpan(ctx, data)
+}
+
+func (t poolTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromStartData) context.Context {
+	return startCopySpan(ctx, t.start(), data.TableName)
+}
+
+func (t poolTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromEndData) {
+	endCopySpan(ctx, data)
 }
 
 // ---- the pgxpool.Pool methods the package uses ----

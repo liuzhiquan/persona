@@ -30,7 +30,7 @@
     },
     {
       "name": "urgent_call_oncall_header",
-      "value": "Oncall 触发"
+      "value": "值班来电触发"
     },
     {
       "name": "urgent_call_oncall_status_label",
@@ -50,15 +50,15 @@
     },
     {
       "name": "urgent_call_oncall_inactive_disabled",
-      "value": "Oncall 来电触发已关闭。"
+      "value": "值班来电触发已关闭。"
     },
     {
       "name": "urgent_call_oncall_inactive_no_senders",
-      "value": "请先添加受信任的 Oncall 机器人再启用升级来电。"
+      "value": "请先添加受信任的值班机器人，再启用升级来电。"
     },
     {
       "name": "urgent_call_oncall_candidates",
-      "value": "最近检测到 {count} 个候选 Oncall 机器人待确认"
+      "value": "最近发现 {count} 个值班机器人待确认"
     },
     {
       "name": "urgent_call_auto_tighten_header",
@@ -74,7 +74,7 @@
     },
     {
       "name": "urgent_call_error_oncall_severity",
-      "value": "最低 Oncall 级别必须为 P0 或 P1。"
+      "value": "最低值班告警级别必须为 P0 或 P1。"
     },
     {
       "name": "urgent_call_error_oncall_list",
@@ -82,7 +82,7 @@
     },
     {
       "name": "urgent_call_error_oncall_sender",
-      "value": "受信任 Oncall 机器人不能使用个人用户 open_id（ou_...）。"
+      "value": "受信任的值班机器人不能使用个人用户 open_id（ou_...）。"
     }
   ]
 }

@@ -289,6 +289,7 @@
   "Layout.Recommendation.Safe": "適用可能：{0} 件",
   "Layout.Recommendation.CustomKept": "カスタム設定を保持：{0} 件",
   "Layout.Recommendation.Reassurance": "チェックした変更のみをまとめて適用します。適用後もこの更新を取り消せます。",
+  "Layout.Recommendation.SelectionLimit": "選択した変更が多すぎます。適用する前にいくつか解除してください。1 回の更新には最大 64 件の手順と 256 件の項目変更を含められます。",
   "Layout.Recommendation.CustomSettings": "あなたのカスタム設定（保持するため未選択）",
   "Layout.Recommendation.Custom": "カスタム済み",
   "Layout.Recommendation.Apply": "更新を適用",

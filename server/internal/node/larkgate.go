@@ -143,7 +143,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 	ownerLocalCustomRules := len(effectivePolicy.Rules) > 0 &&
 		access.LocalNonInbox() &&
 		!n.assistantLarkInvalid() && n.isAssistantSession(session)
-	writeBoundary := n.writeBoundaryBash(ctx, snapshot, session, cwd, command)
+	writeBoundary := n.fileBoundaryDecision(ctx, session, cwd, "Bash", nil, nil)
 	writeRestricted := writeBoundary.Action() == writeboundary.Confirm || writeBoundary.Action() == writeboundary.Deny
 	downloadOpts := larkDownloadOpts{
 		Remote:      remote,
@@ -304,11 +304,8 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 	}
 	if writeRestricted {
 		if verdict, ok := evalCustomRule(); ok && verdict.Action() == proto.CommandGateActionDeny {
-			return larkCheckOutcome{decision: "deny", reason: cmdrules.FormatDenyReason(i18n.From(ctx), verdict.Rule()),
-				reasonCode: "custom_rule_denied"}, nil
+			return larkCheckOutcome{decision: "deny", reason: cmdrules.FormatDenyReason(i18n.From(ctx), verdict.Rule()), reasonCode: "custom_rule_denied"}, nil
 		}
-		// Connector policy still owns outward calls. Layer 1 may tighten the
-		// request but its approval never grants connector authority.
 		if len(v.Calls) > 0 || len(v.Unread) > 0 || v.CliWrite || v.Unknown {
 			writeBoundary = writeBoundary.AsDenied()
 		}
@@ -651,7 +648,7 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 			approvalID: res.ApprovalID,
 			reasonCode: res.Reason,
 		}
-		if ok && res.UserDenied() && !res.Pending {
+		if ok && res.UserDenied() && res.Reason == "" && !res.Pending {
 			out.userDenied = true
 			out.userNote = strings.TrimSpace(res.Message)
 		}

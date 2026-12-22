@@ -213,7 +213,8 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
       setBusy(false);
     }
   };
-  const blockedFinding = blocked ? (matchedSummary?.last_finding || currentAttempt?.summary || "") : "";
+  const attentionFinding = attention ? (matchedSummary?.last_finding || lastRework?.findings[0] || currentAttempt?.summary || "") : "";
+  const attentionHead = matchedSummary?.last_head || lastRework?.head || currentAttempt?.head || "";
   const needsInput = workflow && !stopped && (state === "needs_user" || turn?.waiting ||
     (state === "pending_review" && workflow.userCheck));
   return (
@@ -292,12 +293,10 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
           onSelect: () => void swapTo(r.role),
         }))} />
       )}
-      {!workflow && ((rework && lastRework && (lastRework.findings.length > 0 || lastRework.head)) || (blocked && blockedFinding)) && (
+      {!workflow && ((rework && lastRework && (lastRework.findings.length > 0 || lastRework.head)) || attentionFinding) && (
         <div data-role-pipeline-findings className="flex min-w-0 items-center gap-1.5 px-4 pb-1.5 text-xs text-orange">
-          {rework && lastRework?.head && <span className="shrink-0 font-mono text-ink-3">{shortHead(lastRework.head)}</span>}
-          {(blocked ? blockedFinding : lastRework?.findings[0]) && (
-            <span className="min-w-0 truncate">{blocked ? blockedFinding : lastRework?.findings[0]}</span>
-          )}
+          {attentionHead && <span className="shrink-0 font-mono text-ink-3">{shortHead(attentionHead)}</span>}
+          {attentionFinding && <span className="min-w-0 truncate">{attentionFinding}</span>}
         </div>
       )}
       {details && (

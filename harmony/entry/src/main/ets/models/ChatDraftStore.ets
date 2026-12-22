@@ -38,6 +38,11 @@ function savedForwardImages(raw:string):Record<string,Object>[] {
   return result;
 }
 function imageKey(target:string,id:string,index:number):string { return 'draftmedia:'+target+':'+id+':'+index; }
+// A structured chat target carries its own serialized Hub/manager tuple. It must agree
+// with the journal or receipt owner, even when a stored row is stale or malformed.
+function checkTargetScope(scope: string, target: string): void {
+  if (target.startsWith('[') && !target.startsWith('[' + JSON.stringify(scope) + ',')) throw new Error('scope_retired');
+}
 function removedMedia(target:string,before:string,after:string):string[] {
   const remaining=new Set<string>(savedForwardImages(after).map((f:Record<string,Object>)=>Wire.text(f,'id')));
   const keys:string[]=[];
@@ -104,6 +109,7 @@ export class ChatDraftStore {
   // Commit a definite held receipt before retiring its outbox copy, even if the owner switched chats or managers.
   async cacheHeldMessage(scope: string, target: string, owner: ResourceRow, id: string, held: Record<string, Object> | undefined, paired: () => boolean,
     action?: Record<string, Object>): Promise<void> {
+    checkTargetScope(scope, target);
     const key = 'snapshot:' + scope, original = Wire.record(JSON.parse(JSON.stringify(owner)) as Object);
     await this.transaction(key, async (epoch: number): Promise<void> => {
       const snapshot = decodeSessionSnapshot(await this.local.get(key)) || Wire.payload([], []);
@@ -136,10 +142,14 @@ export class ChatDraftStore {
   // The extension has one outstanding WAL slot. Keep its last receipt outside the draft:
   // a crash between the two databases must not reinsert text after an edit, send or clear.
   async acceptedShare(scope: string, token: string): Promise<boolean> {
-    return await this.local.get('share-receipt:' + scope) === token;
+    return !!token && await this.local.get('share-receipt:' + scope) === token;
   }
   async saveShare(target: string, draft: ChatDraft, scope: string, token: string, until: number): Promise<void> {
-    const key = 'draft:' + target;
+    checkTargetScope(scope, target);
+    // Legacy share callers supply a chat ID rather than a target tuple.
+    if (!scope.startsWith('[')) throw new Error('scope_retired');
+    const owned = target.startsWith('[') ? target : JSON.stringify([scope, 'conversation', '', target]);
+    const key = 'draft:' + owned;
     const values = new Map<string, string>();
     values.set(key, JSON.stringify(draft));
     values.set('share-receipt:' + scope, token);
@@ -179,15 +189,17 @@ export class ChatDraftStore {
     });
   }
   async forwardedImages(target:string,context:string,available:number,current:()=>boolean):Promise<Object[]> {
+    const key = 'draft:' + target, epoch = this.local.revision(key);
+    const admitted = (): boolean => current() && this.local.accepts(key, epoch);
     const result:Object[]=[];
     for(const file of savedForwardImages(context).slice(0,Math.max(0,available))) {
       let data='';
       for(let i=0;i<Wire.number(file,'chunks');i++){
-        if(!current())throw new Error('request_updated');
+        if(!admitted())throw new Error('request_updated');
         const part=await this.local.get(imageKey(target,Wire.text(file,'id'),i));if(!part)throw new Error('chat_attachment_storage_unavailable');
         data+=part;
       }
-      if(!current())throw new Error('request_updated');
+      if(!admitted())throw new Error('request_updated');
       result.push(Wire.payload(['mime','data'],[Wire.text(file,'mime'),data]));
     }
     return result;
@@ -254,7 +266,10 @@ export class ChatDraftStore {
     for (const id of Wire.strings(data, 'ids')) {
       const value = await this.local.get(key + ':' + id);
       if (!value) throw new Error('storage_unavailable');
-      entries.push(this.decodeEntry(Wire.record(JSON.parse(value) as Object)));
+      const entry = this.decodeEntry(Wire.record(JSON.parse(value) as Object));
+      if (entry.id !== id) throw new Error('storage_unavailable');
+      checkTargetScope(key.slice('outbox:'.length), entry.target);
+      entries.push(entry);
     }
     return entries;
   }
@@ -265,6 +280,7 @@ export class ChatDraftStore {
     const key = 'outbox:' + scope; return this.transaction(key, async (epoch: number): Promise<ChatOutboxEntry[]> => { const entries = await this.entries(key); entries.forEach((entry: ChatOutboxEntry) => entry.localEpoch = epoch); return entries; });
   }
   async stage(scope: string, entry: ChatOutboxEntry): Promise<void> {
+    checkTargetScope(scope, entry.target);
     const key = 'outbox:' + scope, captured = this.decodeEntry(Wire.record(JSON.parse(JSON.stringify(entry)) as Object));
     return this.transaction(key, async (epoch: number): Promise<void> => {
       let entries = await this.entries(key);

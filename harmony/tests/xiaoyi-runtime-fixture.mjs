@@ -94,21 +94,41 @@ function fixture() {
   };
   const f = { hub, store, rows, locked: false, calls: [], launches: [], closed: 0 };
   screenLock.isScreenLocked = async () => f.locked;
-  hub.local = { keys: (prefix, part) => [...store.keys()].filter(key => key.startsWith(prefix) && store.get(key).includes(part)),
+  hub.local = { keys: (prefix, part = '') => [...store.keys()].filter(key => key.startsWith(prefix) && (!part || (store.get(key) ?? '').includes(part))),
     open() {}, close() { f.closed++; }, remove: key => store.delete(key), get: key => store.get(key) ?? '',
-    put: (key, val) => store.set(key, val), revision: () => 0,
-    async updateRecords(key, epoch, values, deletions, current, expected) {
-      for (const [k, v] of expected) if ((store.get(k) ?? '') !== v) throw new Error('request_updated');
-      for (const [k, v] of values) store.set(k, v);
+    put: (key, val) => store.set(key, val), revision: () => 0, accepts: () => true,
+    profileSelectionSync: () => ({ registry: store.get('profiles') ?? '', selectionEpoch: store.get('selection_epoch') ?? '0' }),
+    profileSelection: async () => ({ registry: store.get('profiles') ?? '', selectionEpoch: store.get('selection_epoch') ?? '0' }),
+    async updateRecords(key, epoch, values, deletions, current, expected, _unique, selectionGuard) {
+      if (current && !current()) throw new Error('scope_retired');
+      if (selectionGuard) {
+        const sel = hub.local.profileSelectionSync();
+        if (sel.selectionEpoch !== selectionGuard.selectionEpoch || !selectionGuard.matches(sel.registry)) throw new Error('scope_retired');
+      }
+      if (expected) for (const [k, v] of expected) if ((store.get(k) ?? '') !== v) throw new Error('request_updated');
+      const apply = async () => {
+        for (const [k, v] of values) store.set(k, v);
+        for (const k of deletions) store.delete(k);
+      };
+      if (selectionGuard?.commitIfPaired) await selectionGuard.commitIfPaired(apply);
+      else await apply();
     } };
+  hub.vault = {
+    revision: () => 0,
+    pairingGeneration: async () => 'gen-1',
+    commitIfPaired: async (_id, _gen, commit) => { await commit(); },
+    removeIfMatches: async () => true
+  };
+  hub.opened = true;
   hub.effectiveLocale = () => 'en';
   hub.isRecordingModuleAllowed = async () => true;
   // Keep the real requestJson, including its last lock and cancellation check before transport.
   hub.openConnection = async (id, manager) => {
-    const owner = await hub.loadActiveProfile(id);
-    const selectedManager = owner.manager;
+    const snap = await hub.profileSnapshot(id);
+    const owner = snap.profile;
+    const selectedManager = snap.selectedManager;
     if (manager !== undefined) owner.manager = manager;
-    return { profile: owner, selectedManager, scope: scopeKey({ groupId: owner.id, managerId: owner.manager }), host: 'example.com',
+    return { ...snap, profile: owner, selectedManager, usedToken: 'tok-1', scope: scopeKey({ groupId: owner.id, managerId: owner.manager }), host: 'example.com',
       transport: { close() {}, async request(path, method, body, opId) {
         f.calls.push({ path, method, body, owner, opId });
         if (f.respond) {

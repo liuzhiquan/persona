@@ -20,7 +20,7 @@ import { setChatList, useChatList } from "../../../lib/agent-chat-list";
 import { SectionAdd } from "../../SectionAdd";
 import { AgentsAdd } from "../../agents/AgentsAdd";
 import { isSidebarAgent } from "../../../lib/sidebar-agent";
-import { launchDisplayEngine } from "../../../lib/new-agent";
+import { launchDisplayEngine } from "../../../lib/new-agent-open";
 import { storedValue, storeValue } from "../../../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
@@ -783,7 +783,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         {chats && (
           // a rule over each top-level section (Persona chats, Agents) parts them from what is above
           <PlacementDropZone target="chats" className="mt-2 border-t border-line pt-2">
-          <div ref={personaBlock}>
+          <div ref={personaBlock} data-conv-variant={convPlacement.variant}>
           <Section
             top
             // the rule above gives the room: no section gap over it

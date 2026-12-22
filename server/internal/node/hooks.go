@@ -13,8 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/hooks"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -261,21 +261,11 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		return nil, nil
 
 	case in.HookEventName == "PreToolUse" && (writeboundary.ToolKind(in.ToolName) == "file" || in.ToolName == "PowerShell"):
-		// A conversation started with the write boundary is checked as the main conversation even when the session
-		// state does not say so (writeBoundaryTarget). It waits for that state as Bash does: the state says where its
-		// own directories are; without it they are not writable.
 		if req.WriteBoundary {
 			_ = n.awaitStateLoaded(ctx)
 		}
-		decision := n.fileBoundaryDecision(ctx, sid, in.Cwd, in.ToolName, toolInput, nil)
-		if res, handled, _ := n.resolveWriteBoundary(ctx, ix, decision); handled {
-			if res.Allow != nil && *res.Allow && in.PermissionMode != proto.ModePlan {
-				return preToolDecision("allow", ""), nil
-			}
-			return preToolDecision("deny", res.Message), nil
-		}
-		if decision.Action() == writeboundary.Allow && in.PermissionMode != proto.ModePlan {
-			return preToolDecision("allow", ""), nil
+		if out, handled, _ := n.hookWriteBoundary(ctx, in, ix, toolInput); handled {
+			return out, nil
 		}
 		if in.ToolName == "PowerShell" {
 			return map[string]any{"continue": true}, nil
@@ -310,14 +300,13 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 				if out.decision == "deny" || (out.decision != "" && !req.WriteBoundary) {
 					return preToolDecision(out.decision, out.reason), nil
 				}
-				if out.decision == "" {
-					return nil, nil
+			}
+			if req.WriteBoundary {
+				if out, handled, err := n.hookWriteBoundary(ctx, in, ix, toolInput); handled || err != nil {
+					return out, err
 				}
 			}
-			if !req.WriteBoundary {
-				return nil, nil
-			}
-			return n.writeBoundaryBashOnly(ctx, in, ix) // a protected conversation is checked all the same
+			return nil, nil
 		}
 		return n.larkGateWithEdit(ctx, in, ix)
 
@@ -748,7 +737,7 @@ func (n *Node) enterActiveAsk(ctx context.Context, ix proto.Interaction) func() 
 	}
 }
 
-// fileRuleScope delegates the pure path-scope rule to internal/hooks.
+// fileRuleScope delegates the pure path-scope rule to internal/node/hooks.
 func fileRuleScope(name string, input json.RawMessage) string {
 	return hooks.FileRuleScope(name, input)
 }

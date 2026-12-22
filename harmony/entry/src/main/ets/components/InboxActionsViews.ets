@@ -24,6 +24,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -63,8 +64,9 @@ export struct InboxTriageBannerCard {
             Column({ space: Tokens.spaceXxs }) {
               Text(
                 (this.banner.sourceName
-                  ? tr('inbox_triage_waiting_source').replace('{count}', String(this.banner.count)).replace('{source}', this.banner.sourceName)
-                  : tr('inbox_triage_waiting_generic').replace('{count}', String(this.banner.count)))
+                  ? formatCountWith(tr, 'inbox_triage_waiting_source_one', 'inbox_triage_waiting_source',
+                    this.banner.count, ['source'], [this.banner.sourceName])
+                  : formatCount(tr, 'inbox_triage_waiting_generic_one', 'inbox_triage_waiting_generic', this.banner.count))
               )
                 .fontSize(Tokens.typeSize('secondary', this.compact))
                 .minFontScale(Tokens.typeMinScale('secondary'))

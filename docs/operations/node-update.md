@@ -129,11 +129,17 @@ node RPC:
 
 | Method | Parameters | Result / meaning |
 | --- | --- | --- |
-| `node.update.begin` | `size`, `sha256`, `version` | `id`, the received `offset`; the same target can be retried |
+| `node.update.begin` | `size`, `sha256`, `version`, optional `encoding` (`"gzip"`), `compressed_size`, `compressed_sha256` | `id`, the received `offset`; the same target can be retried. `size` and `sha256` always describe the uncompressed executable; when `encoding` is `"gzip"`, `offset` and chunks address the compressed byte stream |
 | `node.update.chunk` | `id`, `offset`, `data` (JSON base64) | the acknowledged `offset`; checks order and size |
 | `node.update.abort` | `id` | abandons an uncommitted staged transaction |
-| `node.update.commit` | `id`, optional `handoff_grace_seconds` | accepts the install after the integrity, self-test and idle checks pass; restarts only after the success response is written. The grace defaults to 60 seconds when omitted and zero preserves the indefinite natural-idle drain; older nodes ignore the field |
+| `node.update.commit` | `id`, optional `handoff_grace_seconds` | accepts the install after decompression (when `encoding` is `"gzip"`), integrity, self-test and idle checks pass; restarts only after the success response is written. The grace defaults to 60 seconds when omitted and zero preserves the indefinite natural-idle drain; older nodes ignore the field |
 | `node.update.confirm` | `version` | confirmation after the new node reconnects to the hub; must match the running version and the pending target; can be called repeatedly |
+
+### Compressed transfer (`node_update_gzip_v1`)
+
+To reduce transfer time over slow or high-RTT links, a node that supports gzip-compressed updates announces `node_update_gzip_v1` in `node.info.capabilities`. When the target node advertises `node_update_gzip_v1`, publishers (`devices` RPC deployment and `promote_node_release.py`) stream-compress the executable at gzip level 6 into a temporary file, send `encoding: "gzip"`, `compressed_size`, and `compressed_sha256` in `node.update.begin` (keeping `size` and `sha256` for the uncompressed executable), and chunk the compressed stream with the existing adaptive chunk sizer and resume offsets. On `node.update.commit`, the node verifies the compressed size and digest, stream-decompresses with a strict unpacked-size bound (`nodeupdate.MaxSize` and the declared `size`), verifies the uncompressed executable's size and SHA-256, and removes temporary staging files on any mismatch or corruption before touching the installed executable.
+
+When a target node does not advertise `node_update_gzip_v1` (or runs a pre-handshake build), publishers omit the compression fields and fall back to the raw uncompressed stream; new nodes receiving `node.update.begin` without `encoding` likewise accept raw bytes. Because the currently running node process must already have decompression support to advertise `node_update_gzip_v1`, compression takes effect starting with the **next** release after a node is upgraded to a build carrying this capability—any in-flight transfer to an older node continues using raw bytes.
 
 The node determines the install target from the real executable and its symlinks; the hub cannot name an arbitrary path to overwrite through parameters. The new file is staged in the same directory and checked for size, SHA-256, OS / architecture and the output of running `version`; then the old version is kept and the file is replaced atomically. A corrupt, truncated or wrong-version file never replaces the existing program. Integrity checking follows the existing release trust model; no new release signing requirement is added. On a Mac whose node has a code signing certificate set up, the checked file is signed before the swap and the transaction records the signed file's sha256 ([mac-node-signing.md](mac-node-signing.md)).
 

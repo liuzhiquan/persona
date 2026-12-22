@@ -112,7 +112,11 @@ async function scenario(response = [202, recorded]) {
     if (method === 'POST' && (url.pathname.endsWith('/asks/' + 'ask-1' + '/answer') || url.pathname.includes('/asks/'))) return state.askReply ?? [200, recorded];
     if (method !== 'GET') throw Error('unexpected write: ' + method + ' ' + url.pathname);
     if (url.pathname === '/api/v1/todos') return [200, {todos: state.todos}];
-    if (url.pathname === `/api/v1/todos/${task}` || url.pathname === `/api/v1/tasks/${task}`) return [200, {todo: state.foreignTodo}];
+    if (url.pathname === `/api/v1/todos/${task}` || url.pathname === `/api/v1/tasks/${task}`) {
+      // #38498 MA P2 #8: the canonical /tasks detail answers {task}; the feed's cross-manager
+      // reconciliation must decode it via domainDetailRow rather than only {todo}.
+      return [200, {[state.foreignEnvelope || 'todo']: state.foreignTodo}];
+    }
     if (url.pathname.endsWith('/feed')) {
       const key = `${c.headers['X-Persona-Manager']} ${url.pathname}`;
       return [200, {items: state.feeds ? state.feeds.get(key) ?? [] : state.feed}];
@@ -289,4 +293,22 @@ test('brief row renders distinct, localized feedback for operation, recording, r
   for (const [outcome, key] of Object.entries(expected)) assert.equal(presentation.briefOutcomeTextKey(outcome), key);
   const component = readFileSync(new URL('../entry/src/main/ets/components/BriefRowActions.ets', import.meta.url), 'utf8');
   assert.match(component, /tr\(briefOutcomeTextKey\(this\.outcome\)\)/);
+});
+
+test('#38498 P2-8 a non-local brief receipt decoded from the canonical {task} envelope still reconciles', async () => {
+  const s = await scenario();
+  s.state.todos = [];
+  await s.feed.refresh();
+  const target = new ResourceRow(task, 'Remote task', 'todo'); target.group = 'account-a'; target.manager = 'other';
+  s.client.todos = [target];
+  // The canonical /tasks/{id} completion read answers {task} (not the legacy {todo}).
+  s.state.foreignEnvelope = 'task';
+  // The exact blocked round is already the authoritative receipt; act() performs the completion read and
+  // must decode the {task} envelope through domainDetailRow to reconcile it. A {todo}-only decode would yield
+  // no row and leave the outcome pending/empty, which is the #38498 P2-8 regression.
+  s.state.foreignTodo = {...todo, ask: blockedAsk};
+  await s.act();
+  assert.equal(s.outcome(), 'recorded_blocked');
+  const reads = s.calls.filter(c => c.method === 'GET' && c.url.pathname === `/api/v1/tasks/${task}`);
+  assert.ok(reads.length > 0, 'the canonical tasks detail path must be read');
 });

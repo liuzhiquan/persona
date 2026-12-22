@@ -73,7 +73,7 @@ import type { A2AOperation, A2ASelection } from '../core/XiaoYiA2AEngine';
 import type { A2AReplayStore, QuestionClaim } from '../core/XiaoYiA2AReplay';
 import { conversationKey, releaseQuestion, reserveQuestion } from '../core/XiaoYiA2AReplay';
 import { validA2AId } from '../core/XiaoYiIntentCatalog';
-import { XiaoYiRoute, buildXiaoYiRouteUri, createXiaoYiRoute, sanitizeHttpUrl } from '../core/XiaoYiRoutes';
+import { type XiaoYiRoute, buildXiaoYiRouteUri, createXiaoYiRoute, sanitizeHttpUrl } from '../core/XiaoYiRoutes';
 import { loadAgentSetups, RecentAgentSetup } from '../models/AgentLaunchChoices';
 import { intakeAmount, intakeRoute } from '../models/HealthIntake';
 import { HubProfile, Wire } from '../models/Wire';
@@ -83,6 +83,7 @@ import { CredentialVault } from '../platform/CredentialVault';
 import { Pairing } from '../platform/Pairing';
 import { EndpointConfig, HttpFailure, HubTransport } from '../platform/HubTransport';
 import { LocalStore } from '../platform/LocalStore';
+import type { ProfileSelection } from '../platform/LocalStore';
 
 const HEALTH_QUERY: string = '?space=health';
 const MAX_A2A_CONTEXTS: number = 64;
@@ -262,11 +263,20 @@ export interface HeadlessVoiceCaptureResult {
 
 type SshRouteMode = 'none' | 'fallback' | 'required';
 
-interface ActiveHubConnection {
+interface ActiveProfileSnapshot {
   profile: HubProfile;
-  scope: string;
   // Snapshot the selection before resolving a legacy manager or routing a root request.
   selectedManager: string;
+  activeId: string;
+  selectionEpoch: string;
+  credentialRevision: number;
+  pairingGeneration: string;
+  storageEpoch: number;
+}
+
+interface ActiveHubConnection extends ActiveProfileSnapshot {
+  usedToken: string;
+  scope: string;
   host: string;
   sshFallback: boolean;
   transport: HubTransport;
@@ -593,20 +603,17 @@ export class HeadlessHubService implements A2AReplayStore {
   }
 
   private async loadActiveProfile(requestedProfileId: string = ''): Promise<HubProfile> {
+    return (await this.profileSnapshot(requestedProfileId)).profile;
+  }
+
+  private async profileSnapshot(requestedProfileId: string = ''): Promise<ActiveProfileSnapshot> {
     await this.ensureOpen();
-    const saved = Wire.parse(await this.local.get('profiles'));
-    const profiles = Wire.rows(saved, 'profiles').map((item: Record<string, Object>): HubProfile => {
-      const profile = new HubProfile(Wire.text(item, 'id'), Wire.text(item, 'name'), Wire.text(item, 'baseUrl'));
-      profile.addresses = Wire.strings(item, 'addresses');
-      profile.viaAddresses = Wire.strings(item, 'viaAddresses');
-      profile.manualAddressOrder = Wire.bool(item, 'manualAddressOrder');
-      profile.hubId = Wire.text(item, 'hubId');
-      profile.pin = Wire.text(item, 'pin');
-      if (Wire.has(item, 'manager') && typeof item['manager'] !== 'string') throw new HeadlessHubFailure('xiaoyi_needs_screen');
-      profile.manager = Wire.text(item, 'manager');
-      return profile;
-    });
-    const activeId = requestedProfileId || Wire.text(saved, 'active');
+    const selection = await this.local.profileSelection();
+    const saved = Wire.parse(selection.registry);
+    const active = Wire.text(saved, 'active');
+    if (active === 'demo') throw new HeadlessHubFailure('xiaoyi_not_paired');
+    const profiles = this.parseProfiles(saved);
+    const activeId = requestedProfileId || active;
     const matches = profiles.filter((p: HubProfile): boolean => p.id === activeId);
     if (matches.length > 1) throw ambiguous(matches.map((p: HubProfile): string => p.manager || p.id));
     if (!matches.length && !requestedProfileId && profiles.length > 1) {
@@ -617,7 +624,70 @@ export class HeadlessHubService implements A2AReplayStore {
       (selected.manager && !validXiaoYiId(selected.manager))) {
       throw new HeadlessHubFailure('xiaoyi_not_paired');
     }
-    return selected;
+    return {
+      profile: selected, selectedManager: selected.manager, activeId: active, selectionEpoch: selection.selectionEpoch,
+      credentialRevision: this.vault.revision(selected.id),
+      pairingGeneration: await this.vault.pairingGeneration(selected.id),
+      storageEpoch: this.local.revision(this.hubModulesKey(selected.id))
+    };
+  }
+
+  private parseProfiles(saved: Record<string, Object>): HubProfile[] {
+    return Wire.rows(saved, 'profiles').map((item: Record<string, Object>): HubProfile => {
+      const profile = new HubProfile(Wire.text(item, 'id'), Wire.text(item, 'name'), Wire.text(item, 'baseUrl'));
+      profile.addresses = Wire.strings(item, 'addresses');
+      profile.viaAddresses = Wire.strings(item, 'viaAddresses');
+      profile.manualAddressOrder = Wire.bool(item, 'manualAddressOrder');
+      profile.hubId = Wire.text(item, 'hubId');
+      profile.pin = Wire.text(item, 'pin');
+      if (Wire.has(item, 'manager') && typeof item['manager'] !== 'string') throw new HeadlessHubFailure('xiaoyi_needs_screen');
+      profile.manager = Wire.text(item, 'manager');
+      return profile;
+    });
+  }
+
+  private current(owner: ActiveProfileSnapshot): boolean {
+    const id = owner.profile.id;
+    return this.vault.revision(id) === owner.credentialRevision && this.local.accepts(this.hubModulesKey(id), owner.storageEpoch);
+  }
+
+  private matchesProfile(owner: ActiveProfileSnapshot, registry: string): boolean {
+    try {
+      const saved = Wire.parse(registry), prior = owner.profile;
+      if (Wire.text(saved, 'active') !== owner.activeId) return false;
+      const matches = this.parseProfiles(saved).filter((p: HubProfile): boolean => p.id === prior.id);
+      if (matches.length !== 1) return false;
+      const profile = matches[0];
+      return profile.hubId === prior.hubId && profile.manager === owner.selectedManager &&
+        profile.baseUrl === prior.baseUrl && profile.pin === prior.pin && profile.manualAddressOrder === prior.manualAddressOrder &&
+        JSON.stringify(profile.addresses) === JSON.stringify(prior.addresses) &&
+        JSON.stringify(profile.viaAddresses) === JSON.stringify(prior.viaAddresses);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private ownsSelection(owner: ActiveProfileSnapshot, selection: ProfileSelection): boolean {
+    return selection.selectionEpoch === owner.selectionEpoch && this.current(owner) && this.matchesProfile(owner, selection.registry);
+  }
+
+  private async checkCurrent(conn: ActiveHubConnection): Promise<void> {
+    try {
+      const generation = await this.vault.pairingGeneration(conn.profile.id);
+      if (generation && generation === conn.pairingGeneration && this.ownsSelection(conn, this.local.profileSelectionSync())) return;
+    } catch (_) { /* Unreadable ownership cannot admit a request or its result. */ }
+    throw new HeadlessHubFailure('xiaoyi_auth_expired', conn.host);
+  }
+
+  private async saveResult(owner: ActiveProfileSnapshot, key: string, value?: string): Promise<void> {
+    const values = new Map<string, string>();
+    if (value !== undefined) values.set(key, value);
+    await this.local.updateRecords(key, owner.storageEpoch, values, value === undefined ? [key] : [],
+      (): boolean => this.current(owner), undefined, undefined, {
+        selectionEpoch: owner.selectionEpoch, matches: (registry: string): boolean => this.matchesProfile(owner, registry),
+        commitIfPaired: (commit: () => Promise<void>): Promise<void> =>
+          this.vault.commitIfPaired(owner.profile.id, owner.pairingGeneration, commit)
+      });
   }
 
   private workspace(profile: HubProfile, manager: string = profile.manager): string {
@@ -700,10 +770,9 @@ export class HeadlessHubService implements A2AReplayStore {
     }
   }
 
-  private async saveStoredHubModules(hubId: string, published: string[] | null): Promise<void> {
-    if (!hubId) return;
+  private async saveStoredHubModules(conn: ActiveHubConnection, published: string[] | null): Promise<void> {
     try {
-      await this.local.put(this.hubModulesKey(hubId), serializeStoredHubModules(published));
+      await this.saveResult(conn, this.hubModulesKey(conn.profile.id), serializeStoredHubModules(published));
     } catch (_) {
       // Non-fatal cache update.
     }
@@ -738,7 +807,7 @@ export class HeadlessHubService implements A2AReplayStore {
       if (health) {
         const liveFeatures = Wire.strings(health, 'features');
         if (liveFeatures.length > 0) {
-          await this.saveStoredHubModules(profile.id, extractPublishedModules(liveFeatures));
+          await this.saveStoredHubModules(conn, extractPublishedModules(liveFeatures));
           return isRecordingModuleAllowed(liveFeatures);
         }
       }
@@ -787,8 +856,9 @@ export class HeadlessHubService implements A2AReplayStore {
   }
 
   private async openConnection(requestedProfileId: string = '', managerOverride?: string, root: boolean = false): Promise<ActiveHubConnection> {
-    const profile = await this.loadActiveProfile(requestedProfileId);
-    const selectedManager = profile.manager;
+    const owner = await this.profileSnapshot(requestedProfileId);
+    const profile = owner.profile;
+    const selectedManager = owner.selectedManager;
     if (managerOverride !== undefined && managerOverride !== profile.manager) {
       if (!root || managerOverride !== '') throw ambiguous([profile.manager, managerOverride]);
       // Only hub health and intake use the root endpoint instead of the selected manager.
@@ -804,7 +874,7 @@ export class HeadlessHubService implements A2AReplayStore {
     try {
       token = await this.vault.get(profile.id, (restored: HubAccess | undefined) => {
         access = restored;
-      });
+      }, owner.pairingGeneration);
     } catch (_) {
       throw new HeadlessHubFailure('xiaoyi_auth_expired', host);
     }
@@ -815,7 +885,7 @@ export class HeadlessHubService implements A2AReplayStore {
     let activeUrl = profile.baseUrl;
     let activePin = profile.pin;
     let activeIsVia = false;
-    if (viaList.length > 0 && typeof Pairing.reachableRoute === 'function') {
+    if (viaList.length > 0) {
       try {
         const route = await Pairing.reachableRoute(
           profile.baseUrl,
@@ -823,7 +893,9 @@ export class HeadlessHubService implements A2AReplayStore {
           viaList,
           profile.hubId || profile.id,
           profile.pin,
-          (): boolean => true,
+          (): boolean => {
+            try { return this.ownsSelection(owner, this.local.profileSelectionSync()); } catch (_) { return false; }
+          },
           access,
           true,
           profile.manualAddressOrder
@@ -862,6 +934,12 @@ export class HeadlessHubService implements A2AReplayStore {
       scope: scopeKey({ groupId: profile.id, managerId: manager }),
       host: host,
       sshFallback: sshMode === 'fallback',
+      usedToken: token,
+      activeId: owner.activeId,
+      selectionEpoch: owner.selectionEpoch,
+      credentialRevision: owner.credentialRevision,
+      pairingGeneration: owner.pairingGeneration,
+      storageEpoch: owner.storageEpoch,
       transport: new HubTransport(config)
     };
   }
@@ -873,6 +951,8 @@ export class HeadlessHubService implements A2AReplayStore {
     body?: Record<string, Object>,
     opId: string = ''
   ): Promise<Record<string, Object>> {
+    const id = conn.profile.id;
+    const payload = body !== undefined ? JSON.stringify(body) : '';
     if (method !== 'GET') {
       // Do not dispatch a delayed action after a Hub or manager switch.
       const ownedCancel = path.endsWith('/interrupt') && conn.isCancelled?.() === true;
@@ -886,13 +966,19 @@ export class HeadlessHubService implements A2AReplayStore {
         if (conn.isCancelled?.()) throw new HeadlessHubFailure('xiaoyi_cancelled');
       }
     }
+    await this.checkCurrent(conn);
     try {
-      const payload = body !== undefined ? JSON.stringify(body) : '';
       const raw = await conn.transport.request(path, method, payload, opId);
+      await this.checkCurrent(conn);
       const response = Wire.parse(raw);
       assertResponseScope(response, conn.profile);
       return response;
     } catch (error) {
+      await this.checkCurrent(conn);
+      if (error instanceof HttpFailure && error.status === 401 && !error.code.startsWith('cloudflare_access_')) {
+        conn.transport.close();
+        await this.vault.removeIfMatches(id, conn.usedToken, conn.pairingGeneration).catch((): void => {});
+      }
       const mapped = mapHttpError(error as Error, conn.host);
       if (conn.sshFallback && mapped.code === 'xiaoyi_offline') {
         throw new HeadlessHubFailure('xiaoyi_ssh_open_app', conn.host);
@@ -1056,7 +1142,7 @@ export class HeadlessHubService implements A2AReplayStore {
       }
       if (contextId) {
         this.contextOwners.set(contextId, conn.scope);
-        await this.writeContext(contextId, machineId, sessionId, conn.scope);
+        await this.writeContext(contextId, machineId, sessionId, conn, conn.scope);
       }
 
       const timeoutMs = options?.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
@@ -1527,13 +1613,8 @@ export class HeadlessHubService implements A2AReplayStore {
     }
   }
 
-  private async saveOutbox(scope: string, items: XiaoYiPushItem[]): Promise<void> {
-    const key = this.pushOutboxKey(scope);
-    if (items.length === 0) {
-      await this.local.remove(key);
-      return;
-    }
-    await this.local.put(key, JSON.stringify(items));
+  private async saveOutbox(conn: ActiveHubConnection, items: XiaoYiPushItem[]): Promise<void> {
+    await this.saveResult(conn, this.pushOutboxKey(conn.scope), items.length ? JSON.stringify(items) : undefined);
   }
 
   async pushSubscriptionItem(title: string, body: string, app: string = '', link: string = ''): Promise<HeadlessPushResult> {
@@ -1564,7 +1645,7 @@ export class HeadlessHubService implements A2AReplayStore {
         );
         const sentKeys = new Set<string>(batch.map((entry: XiaoYiPushItem): string => entry.key));
         const remaining = merged.filter((entry: XiaoYiPushItem): boolean => !sentKeys.has(entry.key));
-        await this.saveOutbox(conn.scope, remaining);
+        await this.saveOutbox(conn, remaining);
         const sub = Wire.object(res, 'subscription');
         const hasDest = Wire.bool(sub, 'to_inbox') || Wire.bool(sub, 'to_kb');
         return {
@@ -1575,9 +1656,10 @@ export class HeadlessHubService implements A2AReplayStore {
           queuedCount: remaining.length
         };
       } catch (error) {
+        if (!this.current(conn)) throw new HeadlessHubFailure('xiaoyi_auth_expired', conn.host);
         if (isTransientPushError(error as Error)) {
           await this.requireUnlocked();
-          await this.saveOutbox(conn.scope, merged);
+          await this.saveOutbox(conn, merged);
           return {
             status: 'queued',
             deepLinkUri: deepLinkUri,
@@ -1650,11 +1732,11 @@ export class HeadlessHubService implements A2AReplayStore {
   }
 
   async setContextConversation(contextId: string, machineId: string, sessionId: string): Promise<void> {
-    const profile = await this.loadActiveProfile();
-    await this.writeContext(contextId, machineId, sessionId, scopeKey({ groupId: profile.id, managerId: profile.manager }));
+    const owner = await this.profileSnapshot();
+    await this.writeContext(contextId, machineId, sessionId, owner, scopeKey({ groupId: owner.profile.id, managerId: owner.profile.manager }));
   }
 
-  private async writeContext(contextId: string, machineId: string, sessionId: string, scope: string): Promise<void> {
+  private async writeContext(contextId: string, machineId: string, sessionId: string, owner: ActiveProfileSnapshot, scope: string): Promise<void> {
     if (!validA2AId(contextId) || !validXiaoYiId(machineId) || !validXiaoYiId(sessionId)) return;
     try {
       const key = this.contextMapKey(scope);
@@ -1674,7 +1756,7 @@ export class HeadlessHubService implements A2AReplayStore {
           if (validA2AId(k)) nextMap[k] = map[k];
         }
       }
-      await this.local.put(key, JSON.stringify(nextMap));
+      await this.saveResult(owner, key, JSON.stringify(nextMap));
     } catch (_) {
       // Non-fatal persistence failure.
     }

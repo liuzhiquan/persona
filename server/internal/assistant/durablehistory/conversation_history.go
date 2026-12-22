@@ -622,7 +622,9 @@ func finalizeItems(items []proto.Item, p Params, tailTruncated bool) []proto.Ite
 		if p.FoldClasses != "" {
 			items = transcript.FoldBackgroundSelected(items, opts, selectedFoldClasses(p.FoldClasses))
 		} else {
-			items = transcript.FoldBackground(items, opts)
+			// A round still running, or cut off by the page's end, may yet finish silently: its latest words stay unmarked.
+			settled := !tailTruncated && !transcript.TailRoundLive(items)
+			items = transcript.MarkFormalReplies(transcript.FoldBackground(items, opts), settled)
 		}
 	}
 	if p.FoldWork && p.After == nil && p.Through == nil {

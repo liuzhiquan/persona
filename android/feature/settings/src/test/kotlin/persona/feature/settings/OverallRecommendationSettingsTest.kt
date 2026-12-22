@@ -32,7 +32,12 @@ import persona.core.contracts.generated.UIPlacementBinding
 import persona.core.contracts.generated.UIPlacementBucket
 import persona.core.contracts.generated.UIPlacementClearOverride
 import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementEntryChoices
+import persona.core.contracts.generated.UIPlacementEntryVariantID
 import persona.core.contracts.generated.UIPlacementID
+import persona.core.contracts.generated.UIPlacementIndent
+import persona.core.contracts.generated.UIPlacementIndentAnchor
+import persona.core.contracts.generated.UIPlacementIndentChoices
 import persona.core.contracts.generated.UIPlacementLayout
 import persona.core.contracts.generated.UIPlacementManagerID
 import persona.core.contracts.generated.UIPlacementOwnerKind
@@ -42,6 +47,7 @@ import persona.core.contracts.generated.UIPlacementRecommendation
 import persona.core.contracts.generated.UIPlacementRegionID
 import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementSlotID
 import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.PersonaTheme
 
@@ -60,11 +66,24 @@ class OverallRecommendationSettingsTest {
     private val overridden = UIPlacementID("core/conversation.files")
     private val safe = UIPlacementID("core/conversation.new-chat")
 
-    private fun entry(id: UIPlacementID, visibility: UIPlacementVisibility) = UIPlacementEntry(
+    private fun entry(
+        id: UIPlacementID,
+        visibility: UIPlacementVisibility,
+        slot: UIPlacementSlotID? = null,
+        variant: UIPlacementEntryVariantID? = null,
+    ) = UIPlacementEntry(
         id = id,
         binding = UIPlacementBinding(hosts = listOf("android")),
         visibility = visibility,
+        slot = slot,
+        variant = variant,
     )
+
+    private fun bucket(
+        region: UIPlacementRegionID,
+        entries: List<UIPlacementEntry>,
+        indent: UIPlacementIndent? = null,
+    ) = UIPlacementBucket(scope = global, regionId = region, entries = entries, indent = indent)
 
     private fun snapshot(digest: String = "digest-1"): UIPlacementSnapshot {
         val baseline = listOf(
@@ -193,6 +212,96 @@ class OverallRecommendationSettingsTest {
         val clear = patch.operations[1] as UIPlacementClearOverride
         assertEquals(overridden, clear.target.id)
         assertEquals(client, clear.target.scope)
+    }
+
+    @Test fun previewShowsNativeActionNamesAndLocalizedPresentationValues() {
+        val messageRegion = UIPlacementRegionID("core/message.footer")
+        val composerRegion = UIPlacementRegionID("core/composer.actions")
+        val copy = UIPlacementID("core/message.copy")
+        val attachments = UIPlacementID("core/composer.open-attachments")
+        val model = UIPlacementID("core/composer.model")
+        val composerSlot = UIPlacementSlotID("in-composer")
+        val bottomBarSlot = UIPlacementSlotID("bottom-bar")
+        val fullVariant = UIPlacementEntryVariantID("full")
+        val compactVariant = UIPlacementEntryVariantID("compact")
+        val recommendation = listOf(
+            bucket(
+                region, listOf(entry(safe, UIPlacementVisibility.More)),
+                indent = UIPlacementIndent(2, 4, UIPlacementIndentAnchor.Dot),
+            ),
+            bucket(messageRegion, listOf(entry(copy, UIPlacementVisibility.Hidden))),
+            bucket(
+                composerRegion,
+                listOf(
+                    entry(attachments, UIPlacementVisibility.Hidden),
+                    entry(model, UIPlacementVisibility.More, bottomBarSlot, compactVariant),
+                ),
+            ),
+        )
+        val baseline = listOf(
+            bucket(
+                region, listOf(entry(safe, UIPlacementVisibility.Pinned)),
+                indent = UIPlacementIndent(1, 1, UIPlacementIndentAnchor.Disclosure),
+            ),
+            bucket(messageRegion, listOf(entry(copy, UIPlacementVisibility.Pinned))),
+            bucket(
+                composerRegion,
+                listOf(
+                    entry(attachments, UIPlacementVisibility.Pinned),
+                    entry(model, UIPlacementVisibility.Pinned, composerSlot, fullVariant),
+                ),
+            ),
+        )
+        val snapshot = UIPlacementSnapshot(
+            layout = UIPlacementLayout(owner, UIPlacementRevision("rev-1"), baseline, emptyList()),
+            recommendation = UIPlacementRecommendation(
+                digest = "digest-1",
+                baseline = recommendation,
+                entryChoices = listOf(
+                    UIPlacementEntryChoices(
+                        scope = client,
+                        regionId = composerRegion,
+                        id = model,
+                        slots = listOf(composerSlot, bottomBarSlot),
+                        variants = listOf(fullVariant, compactVariant),
+                    ),
+                ),
+                indentChoices = listOf(
+                    UIPlacementIndentChoices(
+                        scope = client,
+                        regionId = region,
+                        minHeadingUnits = 0,
+                        maxHeadingUnits = 4,
+                        defaultHeadingUnits = 1,
+                        minRowUnits = 0,
+                        maxRowUnits = 4,
+                        defaultRowUnits = 1,
+                        anchors = UIPlacementIndentAnchor.ALL,
+                        defaultAnchor = UIPlacementIndentAnchor.Disclosure,
+                    ),
+                ),
+            ),
+            entryPresentation = true,
+        )
+        render(FakeEditor(snapshot))
+
+        rule.onNodeWithText("Recommended layout updates").performClick()
+        rule.onNodeWithText("New chat · Visibility").assertExists()
+        rule.onNodeWithText("Copy · Visibility").assertExists()
+        rule.onNodeWithText("Add attachments and quick messages · Visibility").assertExists()
+        rule.onNodeWithText("Model · Placement").assertExists()
+        rule.onNodeWithText("Model · Action style").assertExists()
+        rule.onNodeWithText("Composer row → Bottom bar").assertExists()
+        rule.onNodeWithText("Full name → Compact").assertExists()
+        rule.onNodeWithText("Headings 2, messages 4 · Status dot", substring = true).assertExists()
+
+        rule.onNodeWithText("New Chat", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Open Attachments", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("new-chat", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("open-attachments", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("in-composer", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("bottom-bar", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("2:4:dot", substring = true).assertDoesNotExist()
     }
 
     @Test fun ignoringSuppressesOnlyTheCurrentDigestAndNewRecommendationsResurface() {

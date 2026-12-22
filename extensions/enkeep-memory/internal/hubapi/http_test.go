@@ -98,11 +98,31 @@ func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"interaction": map[string]any{"id": "c4", "machine_id": "m1", "session_id": "s-work", "kind": "question", "created_at": t("1"),
 				"questions": []map[string]any{{"question": "older one"}}}, "status": "dismissed"},
 		}}
+	case "/api/v1/tasks":
+		w.Header().Set(ext.TaskOwnerRowsHeader, "1")
+		body = map[string]any{"tasks": []map[string]any{
+			{"id": "t1", "title": "ship project-x", "created_at": t("2"), "updated_at": t("3"), "done_at": t("3")},
+			{"id": "t2", "title": "health todo", "created_at": t("2"), "updated_at": t("3")},
+		}}
+	case "/api/v1/tasks/t1":
+		body = map[string]any{"task": map[string]any{
+			"id": "t1", "title": "ship project-x", "created_at": t("2"), "updated_at": t("3"),
+			"done_at": t("3"), "done_reason": "merged",
+		}}
+	case "/api/v1/tasks/t2":
+		body = map[string]any{"task": map[string]any{
+			"id": "t2", "title": "health todo", "created_at": t("2"), "updated_at": t("3"),
+			"spaces": []map[string]any{{"space": "health"}},
+		}}
+	case personalItemsPath:
+		body = map[string]any{"items": []any{}}
 	case "/api/v1/todos":
 		body = map[string]any{"todos": []map[string]any{
 			{"id": "t1", "title": "ship project-x", "created_at": t("2"), "updated_at": t("3"), "done_at": t("3"), "done_reason": "merged"},
 			{"id": "t2", "title": "health todo", "created_at": t("2"), "updated_at": t("3"), "spaces": []map[string]any{{"space": "health"}}},
 		}}
+	case "/api/v1/tasks/t1/decisions":
+		body = map[string]any{"decisions": []map[string]any{{"question": "which branch?", "choice": "main", "reason": "small change", "source": "card", "created_at": t("3")}}}
 	case "/api/v1/todos/t1/decisions":
 		body = map[string]any{"decisions": []map[string]any{{"question": "which branch?", "choice": "main", "reason": "small change", "source": "card", "created_at": t("3")}}}
 	case "/api/v1/assistant":
@@ -248,7 +268,7 @@ func TestHTTPInteractionsFiltered(t *testing.T) {
 }
 
 func TestHTTPScopesAndWaits(t *testing.T) {
-	f := &fakeHub{deny: map[string]string{"/api/v1/todos": "todos.read", "/api/v1/assistant": "assistant.ask"}}
+	f := &fakeHub{deny: map[string]string{"/api/v1/tasks": "todos.read", "/api/v1/assistant": "assistant.ask"}}
 	h := newHTTP(t, f)
 	if _, err := h.Todos(context.Background(), time.Time{}); !errors.Is(err, ErrNoScope) {
 		t.Errorf("403 with a scope: %v", err)
@@ -276,7 +296,7 @@ func TestHTTPTodosAboutNotify(t *testing.T) {
 	if err != nil || len(ds) != 1 || ds[0].Choice != "main" || ds[0].By != "card" {
 		t.Fatalf("decisions: %+v %v", ds, err)
 	}
-	if q := f.asked("/api/v1/todos/t1/decisions"); q[0].Get("all") != "1" {
+	if q := f.asked("/api/v1/tasks/t1/decisions"); q[0].Get("all") != "1" {
 		t.Errorf("decisions query: %v", q)
 	}
 	about, err := h.AboutMe(context.Background())

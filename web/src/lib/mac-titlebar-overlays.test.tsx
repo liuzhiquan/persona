@@ -129,9 +129,19 @@ describe("overlays keep below the macOS titlebar", () => {
     expect(placeMenu(near, 200, { ...auto, side: "top" }).top).toBeGreaterThanOrEqual(MAC_TITLEBAR_PX);
   });
 
+  // A :has() on the page's root or the shell is checked on every change some :has() argument could match, a browser
+  // extension's included, and then restyles what any :has() rule names below it (docs/lessons/web.md, #38721).
+  it("keeps :has() off the root and the shell, and any-element descendants out of the task sheet's :has() rules", () => {
+    const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const path of ["../styles.css", "../views/shell/overlays/SidePanel.css", "../views/tasks/task-detail.css"]) {
+      expect(read(path)).not.toMatch(/(?:^|[\s,(}])(?::root|html|body|#root|\[data-(?:app|admin)-shell\])(?:\[[^\]]*\]|\.[\w-]+)*:has\(/m);
+    }
+    expect(read("../views/tasks/task-detail.css")).not.toMatch(/:has\([^{,]*\)\s*[>+~]?\s*(?:\*|:(?:first|last|nth|only|not))/);
+  });
+
   it("makes overlays no-drag and reserves the strip in the stylesheet", () => {
     const css = readFileSync(resolve(__dirname, "../styles.css"), "utf8");
-    const windowedRoot = ':root:has(:is([data-app-shell], [data-admin-shell])[data-mac-chrome="windowed"])';
+    const windowedRoot = ":root[data-mac-windowed]";
     expect(css).toContain(`${windowedRoot} {\n  --mac-titlebar-inset: ${MAC_TITLEBAR_PX}px;\n}`);
     const noDrag = css.slice(css.indexOf(`${windowedRoot} :is(`));
     const selector = noDrag.slice(0, noDrag.indexOf("{"));

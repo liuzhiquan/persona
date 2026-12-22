@@ -7,6 +7,7 @@ import { ResourceRow } from '../models/Wire';
 import { PhoneSearchIndex, PhoneChatMatch, localChatMatches, mergeChatMatches } from '../models/PhoneChatSearch';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 
 @ComponentV2
@@ -80,7 +81,9 @@ export struct PhoneConversationSearch {
         .constraintSize({minHeight:35}).padding(2).margin({left:12,right:12,top:3,bottom:5}).width('92%').backgroundColor(Colors.control).borderRadius(18)
       List() {
         if (this.rows.length && this.query.trim()) ListItem() {
-          Text(tr(this.agents ? 'project_agent_count' : 'phone_search_conversation_count').replace('{count}',String(this.rows.length)))
+          Text(this.agents
+            ? formatCount(tr, 'wave117_project_agent_count_one', 'project_agent_count', this.rows.length)
+            : formatCount(tr, 'phone_search_conversation_count_one', 'phone_search_conversation_count', this.rows.length))
             .fontSize(13).maxFontScale(Tokens.interfaceScaleFor(13)).minFontScale(Tokens.typeMinScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).width('100%')
             .height(this.assistantDrawer ? this.sidebarSize(35.7,43) : undefined)
             .padding({left:this.assistantDrawer ? 20 : 15,right:12,top:7,bottom:5}).id('phone_search.count')

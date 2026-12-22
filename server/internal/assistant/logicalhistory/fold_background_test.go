@@ -18,7 +18,7 @@ func logicalBackgroundRound() []proto.Item {
 		{ID: "u1", Seq: 1, TS: ts(1), Role: "user", Kind: proto.KindText, Text: "patrol",
 			Source:   &proto.MessageSource{Kind: proto.SourcePatrol, Title: "routine"},
 			Injected: &proto.Injected{Kind: proto.InjectedFollowup, State: "daily"}},
-		{ID: "a2", Seq: 2, TS: ts(2), Role: "assistant", Kind: proto.KindText, Text: "checked"},
+		{ID: "a2", Seq: 2, TS: ts(2), Role: "assistant", Kind: proto.KindText, Text: "checked", Narration: true},
 		{ID: "d3", Seq: 3, TS: ts(3), Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 10, Source: "test"}},
 	}
 }

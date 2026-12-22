@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 )
@@ -119,7 +119,7 @@ func (n *Node) setAgyLiveReplies(on bool) {
 }
 
 // pluginFiles builds a hook plugin's manifest and hooks.json. The hashing and
-// file layout live in internal/hooks (PluginFiles); the node keeps its indented
+// file layout live in internal/node/hooks (PluginFiles); the node keeps its indented
 // JSON formatting via marshalJSON.
 func pluginFiles(name, description string, hooksPayload any) (map[string][]byte, error) {
 	return hooks.PluginFiles(name, description, hooksPayload, marshalJSON)

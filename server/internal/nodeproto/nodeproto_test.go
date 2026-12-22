@@ -234,3 +234,15 @@ func TestStopLossSyncOptionalAndControlLane(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeUpdateGzipCapabilityAnnouncedAndOptional(t *testing.T) {
+	if NodeUpdateGzip != "node_update_gzip_v1" {
+		t.Fatalf("NodeUpdateGzip = %q, want node_update_gzip_v1", NodeUpdateGzip)
+	}
+	if !slices.Contains(Announced, NodeUpdateGzip) {
+		t.Fatalf("Announced lacks %q", NodeUpdateGzip)
+	}
+	if slices.Contains(Required, NodeUpdateGzip) {
+		t.Fatalf("%q must be optional, never in Required", NodeUpdateGzip)
+	}
+}

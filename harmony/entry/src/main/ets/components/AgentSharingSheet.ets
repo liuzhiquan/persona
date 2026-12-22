@@ -76,6 +76,7 @@ import {
 import { Colors } from '../design/Colors';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -1384,7 +1385,7 @@ export struct AgentSharingSheet {
       }
       this.shareLinkControl(item.share_id, copyableShareUrl(item.public_url, item.status), item.status, true)
       Row({ space: Tokens.spaceS }) {
-        Text(tr('share_item_messages').replace('{count}', String(item.selection.count)) +
+        Text(formatCount(tr, 'share_item_messages_one', 'share_item_messages', item.selection.count) +
           (item.expires_at ? ' · ' + tr('sharing_until').replace('{date}', item.expires_at.slice(0, 10)) : ''))
           .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
           .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.secondary).layoutWeight(1)
@@ -1419,7 +1420,7 @@ export struct AgentSharingSheet {
       if (this.showOld) {
         ForEach(this.oldLinks(), (item: ShareMetadata) => {
           Text(tr('share_status_' + item.status) + ' · ' +
-            tr('share_item_messages').replace('{count}', String(item.selection.count)) + ' · ' + item.expires_at.slice(0, 10))
+            formatCount(tr, 'share_item_messages_one', 'share_item_messages', item.selection.count) + ' · ' + item.expires_at.slice(0, 10))
             .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.secondary)
             .id('agent_share.past.' + item.share_id)
@@ -1743,10 +1744,17 @@ export struct AgentSharingSheet {
                   .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
                   .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab)).fontWeight(FontWeight.Medium)
                   .fontColor(Colors.ink).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                PersonaSectionLabel({
-                  text: tr('share_summary_heading'),
-                  trailing: tr('share_item_messages').replace('{count}', String(this.catalog.total_messages))
-                })
+                if (!isSingularCount(this.catalog.total_messages)) {
+                  PersonaSectionLabel({
+                    text: tr('share_summary_heading'),
+                    trailing: tr('share_item_messages').replace('{count}', String(this.catalog.total_messages))
+                  })
+                } else {
+                  PersonaSectionLabel({
+                    text: tr('share_summary_heading'),
+                    trailing: tr('share_item_messages_one').replace('{count}', String(this.catalog.total_messages))
+                  })
+                }
                 if (this.summaryTimeRangeText()) {
                   Text(this.summaryTimeRangeText())
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -1845,7 +1853,7 @@ export struct AgentSharingSheet {
               }
               Column({ space: Tokens.spaceS }) {
                 Row({ space: Tokens.spaceS }) {
-                  Text(tr('share_item_messages').replace('{count}', String(this.editingShare.selection.count)))
+                  Text(formatCount(tr, 'share_item_messages_one', 'share_item_messages', this.editingShare.selection.count))
                     .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('cardTitle'))
                     .maxFontScale(Tokens.typeMaxScale('cardTitle'))

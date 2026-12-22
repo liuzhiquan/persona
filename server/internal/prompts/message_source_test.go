@@ -184,6 +184,33 @@ func TestDeliveredSource(t *testing.T) {
 	}
 }
 
+func TestRuntimeRefusalSource(t *testing.T) {
+	const body = "Persona command policy blocked the command (not a manual user rejection):\nWriting to this path is blocked.\nDo not retry the blocked command. Choose a compliant alternative or explain this restriction to the user."
+	const tagged = "<persona-context kind=\"message-source\" title=\"\">\n{\"kind\":\"auto-continue\"}\n</persona-context>\n" + body
+	source := &proto.MessageSource{Kind: proto.SourceAutoContinue}
+	if MessageSourceText(body, source) != tagged {
+		t.Fatal("the runtime and server must use the same source envelope")
+	}
+	for _, tc := range []struct {
+		name string
+		text string
+		want *proto.MessageSource
+	}{
+		{"runtime follow-up", tagged, source},
+		{"owner repeating the policy prose", body, nil},
+		{"owner pasting the full envelope", ProtectUserMessage(tagged), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DeliveredSource(tc.text); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("DeliveredSource = %+v, want %+v", got, tc.want)
+			}
+			if got := ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: tc.text}); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ItemSource = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A relay written before the rename still names its sending conversation (#22100): without this it would have no
 // provenance at all and read as the owner's own words. Only the product word may differ.
 func TestRelayFromBeforeTheRename(t *testing.T) {

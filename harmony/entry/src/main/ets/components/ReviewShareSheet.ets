@@ -16,6 +16,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import type { ClientModel } from '../models/ClientModel';
@@ -469,7 +470,7 @@ export struct ReviewShareSheet {
             if (this.localAssetCount > 0) {
               Row({ space: Tokens.spaceS }) {
                 SymbolGlyph($r('sys.symbol.link')).fontSize(Tokens.cappedFontVp('secondary', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.secondary]).accessibilityLevel('no')
-                Text(tr('review_share_assets_detected').replace('{count}', String(this.localAssetCount)))
+                Text(formatCount(tr, 'review_share_assets_detected_one', 'review_share_assets_detected', this.localAssetCount).replace('(s)', 's'))
                   .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))

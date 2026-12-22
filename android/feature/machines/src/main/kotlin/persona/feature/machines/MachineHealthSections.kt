@@ -1,13 +1,16 @@
 package persona.feature.machines
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -272,14 +275,16 @@ private fun BrowserSteps(steps: List<Pair<Boolean, String>>) {
 internal fun usagePercent(percent: Double) = "${percent.coerceIn(0.0, 100.0).toInt()}%"
 
 @Composable
-private fun resetText(resetsAt: String?, now: Instant): String? = when (val r = resetIn(resetsAt, now)) {
-    null -> null
+private fun formatResetIn(r: ResetIn): String = when (r) {
     ResetIn.Due -> stringResource(R.string.machines_usage_due)
     is ResetIn.Minutes -> stringResource(R.string.machines_usage_reset_in, stringResource(R.string.machines_usage_minutes, r.m))
     is ResetIn.Hours -> stringResource(R.string.machines_usage_reset_in, stringResource(R.string.machines_usage_hours, r.h))
     is ResetIn.DaysHours -> stringResource(R.string.machines_usage_reset_in, stringResource(R.string.machines_usage_days_hours, r.d, r.h))
     is ResetIn.Clock -> stringResource(R.string.machines_usage_reset_at, LocalizedFormats.format(r.at, LocalizedFormats.TIME, currentLocale))
 }
+
+@Composable
+private fun resetText(resetsAt: String?, now: Instant): String? = resetIn(resetsAt, now)?.let { formatResetIn(it) }
 
 @Composable
 private fun sampleAge(iso: String, now: Instant): String {
@@ -368,13 +373,17 @@ private fun UsageProviderCard(group: UsageProviderGroup, now: Instant, scale: Us
             group.newestSampledAt?.let { Text(sampleAge(it.toString(), now), style = PersonaTheme.type.caption, color = palette.ink3, maxLines = 1) }
         }
         // The hub's ids can repeat (two accounts without a reset time, #5304), so the position keeps the keys apart.
-        group.accounts.forEachIndexed { index, account -> key("$index-${account.id}") { UsageAccountBlock(account, now, scale) } }
+        // How many accounts carry a current-use reading decides whether a single standby account stays quiet (#34632).
+        val accountsWithUse = group.accounts.count { it.use != null }
+        group.accounts.forEachIndexed { index, account ->
+            key("$index-${account.id}") { UsageAccountBlock(account, now, scale, accountsWithUse) }
+        }
         UsageResetChart(group, now)
     }
 }
 
 @Composable
-private fun UsageAccountBlock(a: UsageAccount, now: Instant, scale: UsagePercentScale) {
+private fun UsageAccountBlock(a: UsageAccount, now: Instant, scale: UsagePercentScale, accountsWithUse: Int = 0) {
     val palette = PersonaTheme.palette
     val display = usageAccountDisplay(a)
     // The computers that read it by name; never "this computer", which reads as the phone in hand (#1907).
@@ -392,8 +401,49 @@ private fun UsageAccountBlock(a: UsageAccount, now: Instant, scale: UsagePercent
         }
         val line = listOfNotNull(display.planNote.takeIf { it.isNotEmpty() }, sources.takeIf { it.isNotEmpty() }?.joinToString(" · ")).joinToString(" · ")
         if (line.isNotEmpty()) Text(line, style = PersonaTheme.type.caption, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        accountUseDisplay(a.use, accountsWithUse, now)?.let { UsageAccountUseRow(it) }
         problemText(a.problem)?.let { Text(stringResource(it), style = PersonaTheme.type.caption, color = palette.cautionText) }
         orderedWindows(a).forEach { WindowRow(it, now, a.stale, scale) }
+    }
+}
+
+/**
+ * The current-use line under an Antigravity account (#34632, the web popover's `accountUseLine`): a decorative dot in the
+ * state's tone (active green, cooling amber, standby quiet grey) followed by the plain-language status. The dot has no
+ * content description of its own; the text is the whole accessible label. The text may wrap to two lines so a large-font
+ * reset time is never clipped.
+ */
+@Composable
+private fun UsageAccountUseRow(display: UsageAccountUseDisplay) {
+    val palette = PersonaTheme.palette
+    val dotColor = when (display) {
+        is UsageAccountUseDisplay.Active -> palette.tone(Tone.Positive).dot
+        is UsageAccountUseDisplay.Cooling -> palette.tone(Tone.Caution).dot
+        UsageAccountUseDisplay.Standby -> palette.ink3
+    }
+    val text = when (display) {
+        is UsageAccountUseDisplay.Active -> {
+            val reset = display.coolingReset?.let { formatResetIn(it) }
+            if (reset != null) stringResource(R.string.machines_usage_use_active_cooling, display.machines, reset)
+            else stringResource(R.string.machines_usage_use_active, display.machines)
+        }
+        is UsageAccountUseDisplay.Cooling ->
+            stringResource(R.string.machines_usage_use_cooling, formatResetIn(display.reset))
+        UsageAccountUseDisplay.Standby -> stringResource(R.string.machines_usage_use_standby)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        Box(Modifier.size(Tokens.Size.dotS).clip(CircleShape).background(dotColor))
+        Text(
+            text,
+            Modifier.weight(1f),
+            style = PersonaTheme.type.caption,
+            color = palette.ink2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

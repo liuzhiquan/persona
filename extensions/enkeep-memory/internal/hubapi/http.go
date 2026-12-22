@@ -62,6 +62,7 @@ type apiError struct {
 	Code   string `json:"code"`
 	Scope  string `json:"scope"`
 	Reason string `json:"reason"`
+	Body   []byte `json:"-"`
 }
 
 func (e *apiError) Error() string { return fmt.Sprintf("hub %d %s: %s", e.Status, e.Code, e.Msg) }
@@ -144,6 +145,16 @@ func (h *HTTP) do(ctx context.Context, kind, method, path string, q url.Values, 
 }
 
 func (h *HTTP) doBuf(ctx context.Context, kind, method, path string, q url.Values, body any, out any, buf *[]byte) (int, error) {
+	n, _, err := h.doBufHeader(ctx, kind, method, path, q, body, out, buf)
+	return n, err
+}
+
+func (h *HTTP) getHeader(ctx context.Context, kind, path string, q url.Values, out any) (http.Header, error) {
+	_, header, err := h.doBufHeader(ctx, kind, http.MethodGet, path, q, nil, out, nil)
+	return header, err
+}
+
+func (h *HTTP) doBufHeader(ctx context.Context, kind, method, path string, q url.Values, body any, out any, buf *[]byte) (int, http.Header, error) {
 	u := strings.TrimRight(h.Base, "/") + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -152,13 +163,13 @@ func (h *HTTP) doBuf(ctx context.Context, kind, method, path string, q url.Value
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+h.Token)
 	req.Header.Set("Accept", "application/json")
@@ -171,12 +182,12 @@ func (h *HTTP) doBuf(ctx context.Context, kind, method, path string, q url.Value
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := readResponseBody(resp.Body, buf)
 	if err != nil {
-		return 0, err
+		return 0, resp.Header, err
 	}
 	n := len(raw)
 	h.mu.Lock()
@@ -186,14 +197,14 @@ func (h *HTTP) doBuf(ctx context.Context, kind, method, path string, q url.Value
 	h.bytes[kind] += n
 	h.mu.Unlock()
 	if resp.StatusCode >= 300 {
-		e := &apiError{Status: resp.StatusCode}
+		e := &apiError{Status: resp.StatusCode, Body: raw}
 		_ = json.Unmarshal(raw, e)
-		return n, mapStatus(e)
+		return n, resp.Header, mapStatus(e)
 	}
 	if out == nil {
-		return n, nil
+		return n, resp.Header, nil
 	}
-	return n, json.Unmarshal(raw, out)
+	return n, resp.Header, json.Unmarshal(raw, out)
 }
 
 // mapStatus turns a refusal into what the curator records: 403 for a scope not granted is ErrNoScope (so is a
@@ -203,9 +214,12 @@ func mapStatus(e *apiError) error {
 	switch {
 	case e.Status == http.StatusForbidden && (e.Scope != "" || e.Code == "permission_denied"):
 		return fmt.Errorf("%w: %s", ErrNoScope, e.Scope)
-	case e.Status == http.StatusNotFound && e.Code == "not_found" && strings.Contains(e.Msg, "route"),
-		e.Status == http.StatusMethodNotAllowed:
+	case e.Status == http.StatusNotFound && e.Code == "not_found" && strings.Contains(e.Msg, "route"):
 		return errNoRoute
+	case e.Status == http.StatusMethodNotAllowed:
+		// Keep the typed response so strict twin-route classification can
+		// inspect the body; errors.Is(err, errNoRoute) still holds.
+		return fmt.Errorf("%w: %w", errNoRoute, e)
 	}
 	return e
 }
@@ -797,7 +811,14 @@ func (h *HTTP) Interactions(ctx context.Context, q InteractionsQuery) ([]Interac
 	return out, nil
 }
 
-// hubTodo is assistant.Todo as GET /api/v1/todos lists it (the fields read here).
+const (
+	tasksPath         = "/api/v1/tasks"
+	personalItemsPath = "/api/v1/modules/personal-todos/items"
+)
+
+// hubTodo is the task/detail shape read here. The legacy /todos list filled the
+// lifecycle reasons directly; strict Task list rows do not, so Todos hydrates
+// the rows in the requested window through GET /tasks/{id}.
 type hubTodo struct {
 	ID              string     `json:"id"`
 	Title           string     `json:"title"`
@@ -816,35 +837,200 @@ type hubTodo struct {
 	} `json:"spaces"`
 }
 
-// Todos lists the to-dos updated at or after since, every space's.
+type hubPersonalTodo struct {
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	Created    time.Time  `json:"created_at"`
+	Updated    time.Time  `json:"updated_at"`
+	DoneAt     *time.Time `json:"done_at"`
+	RestoredAt *time.Time `json:"restored_at"`
+}
+
+// Todos lists the to-dos updated at or after since, every visible space's.
+// Core Tasks (including owner_rows interaction rows) and personal checklist
+// items are read separately and deduplicated by ID. An N-1 hub without the
+// honoring Tasks list falls back once to the complete legacy ledger; a missing
+// personal module simply contributes no personal rows. Any other incomplete
+// read returns an error rather than a silently shortened history.
 func (h *HTTP) Todos(ctx context.Context, since time.Time) ([]Todo, error) {
+	tasks, honored, err := h.listTaskTodos(ctx)
+	if err != nil {
+		if !taskRouteAbsent(err) {
+			return nil, err
+		}
+		return h.legacyTodos(ctx, since)
+	}
+	if !honored {
+		return h.legacyTodos(ctx, since)
+	}
+
+	personal, err := h.listPersonalTodos(ctx)
+	if err != nil && !taskRouteAbsent(err) && !errors.Is(err, errNoRoute) {
+		return nil, err
+	}
+
+	seen := make(map[string]bool, len(tasks)+len(personal))
+	out := make([]Todo, 0, len(tasks)+len(personal))
+	for _, task := range tasks {
+		if task.Updated.Before(since) || seen[task.ID] {
+			continue
+		}
+		seen[task.ID] = true
+		// List projections omit close reasons and reopened_at. Only rows in
+		// the requested window need the extra detail read.
+		visible, err := h.hydrateTaskTodo(ctx, &task)
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
+			continue
+		}
+		out = append(out, todoFromHub(task))
+	}
+	for _, item := range personal {
+		if item.Updated.Before(since) || seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		out = append(out, todoFromPersonal(item))
+	}
+	return out, nil
+}
+
+// listTaskTodos pages the complete owner ledger. The marker is required on
+// every page: an N-1 hub that ignores include=owner_rows would otherwise give
+// a partial set, so the caller discards all pages and uses /todos.
+func (h *HTTP) listTaskTodos(ctx context.Context) ([]hubTodo, bool, error) {
+	var all []hubTodo
+	cursor := ""
+	for {
+		q := url.Values{"include": {ext.TaskIncludeOwnerRows}, "limit": {"200"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var page struct {
+			Tasks      []hubTodo `json:"tasks"`
+			NextCursor string    `json:"next_cursor"`
+		}
+		header, err := h.getHeader(ctx, "todos", tasksPath, q, &page)
+		if err != nil {
+			return nil, false, err
+		}
+		if header.Get(ext.TaskOwnerRowsHeader) != "1" {
+			return nil, false, nil
+		}
+		all = append(all, page.Tasks...)
+		if page.NextCursor == "" {
+			return all, true, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+func (h *HTTP) listPersonalTodos(ctx context.Context) ([]hubPersonalTodo, error) {
+	var page struct {
+		Items []hubPersonalTodo `json:"items"`
+	}
+	if err := h.get(ctx, "todos", personalItemsPath, nil, &page); err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
+// hydrateTaskTodo fills the detail-only lifecycle fields. It returns false for
+// a business 404: the row disappeared or is not visible at detail scope, and no
+// partial replacement is synthesized. Transport, scope and server errors fail
+// the whole read so the source is not recorded as a complete empty/short set.
+func (h *HTTP) hydrateTaskTodo(ctx context.Context, task *hubTodo) (bool, error) {
+	var envelope struct {
+		Task json.RawMessage `json:"task"`
+	}
+	err := h.get(ctx, "todos", tasksPath+"/"+url.PathEscape(task.ID), nil, &envelope)
+	if err == nil {
+		if len(envelope.Task) == 0 || json.Unmarshal(envelope.Task, task) != nil {
+			return false, fmt.Errorf("hub returned an invalid task detail for %s", task.ID)
+		}
+		return true, nil
+	}
+	if taskRouteAbsent(err) {
+		var legacy struct {
+			Todo json.RawMessage `json:"todo"`
+		}
+		if legacyErr := h.get(ctx, "todos", "/api/v1/todos/"+url.PathEscape(task.ID), nil, &legacy); legacyErr == nil {
+			if len(legacy.Todo) == 0 || json.Unmarshal(legacy.Todo, task) != nil {
+				return false, fmt.Errorf("hub returned an invalid legacy todo detail for %s", task.ID)
+			}
+			return true, nil
+		} else if businessNotFound(legacyErr) {
+			return false, nil
+		} else {
+			return false, legacyErr
+		}
+	}
+	if businessNotFound(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func businessNotFound(err error) bool {
+	var apiErr *apiError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && !taskRouteAbsent(err)
+}
+
+func taskRouteAbsent(err error) bool {
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return ext.PreHandlerRouteAbsent(apiErr.Status, "", "", apiErr.Body)
+}
+
+func (h *HTTP) legacyTodos(ctx context.Context, since time.Time) ([]Todo, error) {
 	var r struct {
 		Todos []hubTodo `json:"todos"`
 	}
 	if err := h.get(ctx, "todos", "/api/v1/todos", nil, &r); err != nil {
 		return nil, err
 	}
-	var out []Todo
+	out := make([]Todo, 0, len(r.Todos))
 	for _, t := range r.Todos {
 		if t.Updated.Before(since) {
 			continue
 		}
-		x := Todo{ID: t.ID, Title: t.Title, Project: t.Project, Updated: t.Updated, Created: t.Created, Kind: t.Kind}
-		switch {
-		case t.CancelledAt != nil:
-			x.Outcome, x.Closed, x.Reason = "cancelled", *t.CancelledAt, t.CancelledReason
-		case t.DoneAt != nil:
-			x.Done, x.Outcome, x.Closed, x.Reason, x.By = true, "done", *t.DoneAt, t.DoneReason, t.DoneBy
-		}
-		if t.ReopenedAt != nil {
-			x.Reopened = 1
-		}
-		out = append(out, x)
+		out = append(out, todoFromHub(t))
 	}
 	return out, nil
 }
 
-// TodoDecisions reads a to-do's decisions, superseded ones included (all=1), oldest first.
+func todoFromHub(t hubTodo) Todo {
+	x := Todo{ID: t.ID, Title: t.Title, Project: t.Project, Updated: t.Updated, Created: t.Created, Kind: t.Kind}
+	switch {
+	case t.CancelledAt != nil:
+		x.Outcome, x.Closed, x.Reason = "cancelled", *t.CancelledAt, t.CancelledReason
+	case t.DoneAt != nil:
+		x.Done, x.Outcome, x.Closed, x.Reason, x.By = true, "done", *t.DoneAt, t.DoneReason, t.DoneBy
+	}
+	if t.ReopenedAt != nil {
+		x.Reopened = 1
+	}
+	return x
+}
+
+func todoFromPersonal(t hubPersonalTodo) Todo {
+	x := Todo{ID: t.ID, Title: t.Title, Updated: t.Updated, Created: t.Created}
+	if t.DoneAt != nil {
+		x.Done, x.Outcome, x.Closed = true, "done", *t.DoneAt
+	}
+	if t.RestoredAt != nil {
+		x.Reopened = 1
+	}
+	return x
+}
+
+// TodoDecisions reads a task's decisions, superseded ones included (all=1),
+// oldest first. The canonical Core route serves both Task and personal-row IDs;
+// only a proven absent route is retried once on the legacy prefix.
 func (h *HTTP) TodoDecisions(ctx context.Context, id string) ([]Decision, error) {
 	var r struct {
 		Decisions []struct {
@@ -856,7 +1042,12 @@ func (h *HTTP) TodoDecisions(ctx context.Context, id string) ([]Decision, error)
 			Created      time.Time `json:"created_at"`
 		} `json:"decisions"`
 	}
-	if err := h.get(ctx, "decisions", "/api/v1/todos/"+url.PathEscape(id)+"/decisions", url.Values{"all": {"1"}}, &r); err != nil {
+	escaped := url.PathEscape(id)
+	err := h.get(ctx, "decisions", tasksPath+"/"+escaped+"/decisions", url.Values{"all": {"1"}}, &r)
+	if taskRouteAbsent(err) {
+		err = h.get(ctx, "decisions", "/api/v1/todos/"+escaped+"/decisions", url.Values{"all": {"1"}}, &r)
+	}
+	if err != nil {
 		return nil, err
 	}
 	var out []Decision

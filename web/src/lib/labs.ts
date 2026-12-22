@@ -81,27 +81,38 @@ export const SIDEBAR_DERIVED_NAV_KEY = "persona.labs.sidebar_derived_nav";
 
 const sidebarDerivedNavListeners = new Set<() => void>();
 
-/** Whether the 3-tab Assistant sidebar & derived work navigation is enabled in this browser (#25221): on by default, off only when explicitly reverted. */
-export function sidebarDerivedNav(): boolean {
+/** Whether the 3-tab Assistant sidebar & derived work navigation lab is explicitly set in this browser (`null` when unset). */
+export function localSidebarDerivedNavChoice(): boolean | null {
   try {
-    return localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) !== "0";
+    const raw = localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY);
+    return raw === "1" ? true : raw === "0" ? false : null;
   } catch {
-    return true;
+    return null;
   }
 }
 
-export function writeSidebarDerivedNav(on: boolean): boolean {
-  return storePreference(SIDEBAR_DERIVED_NAV_KEY, on ? null : "0", sidebarDerivedNavListeners);
+/** Whether the 3-tab Assistant sidebar & derived work navigation is enabled locally in this browser (false when unset). */
+export function sidebarDerivedNav(): boolean {
+  return localSidebarDerivedNavChoice() === true;
+}
+
+export function writeSidebarDerivedNav(on: boolean | null): boolean {
+  return storePreference(
+    SIDEBAR_DERIVED_NAV_KEY,
+    on === null ? null : on ? "1" : "0",
+    sidebarDerivedNavListeners,
+  );
 }
 
 export function subscribeSidebarDerivedNav(listener: () => void): () => void {
   return subscribePreference(SIDEBAR_DERIVED_NAV_KEY, sidebarDerivedNavListeners, () => listener());
 }
 
-/** Whether the 3-tab Assistant sidebar & derived work navigation is active: respects saved Interface Layout variants, otherwise follows assistant.sidebar_derived_nav or the local rollback opt-out (on by default). */
+/** Whether the 3-tab Assistant sidebar & derived work navigation is active: respects saved Interface Layout variants (never switching uncustomized existing layouts silently), otherwise follows assistant.sidebar_derived_nav or the local browser preference. */
 export function useSidebarDerivedNav(): boolean {
   const server = useStore((s) => s.assistant?.sidebar_derived_nav);
-  const local = useSyncExternalStore(subscribeSidebarDerivedNav, sidebarDerivedNav, () => true);
+  const features = useStore((s) => s.assistant?.features);
+  const localChoice = useSyncExternalStore(subscribeSidebarDerivedNav, localSidebarDerivedNavChoice, () => null);
   const placements = usePublicUIPlacements();
   const narrow = useMedia(NARROW);
   const scope = webUIPlacementScope(narrow ? "compact" : "regular");
@@ -111,7 +122,14 @@ export function useSidebarDerivedNav(): boolean {
   if (override?.variant === "default" || override?.variant === "compact") return false;
   const effective = effectiveUIPlacements(placements, scope).find((bucket) => bucket.region_id === region);
   if (effective?.variant === "default" || effective?.variant === "compact") return false;
-  return typeof server === "boolean" ? server : local;
+  if (effective?.variant === "three-column") {
+    const serverDecision = features?.find((f) => f.id === "sidebar_derived_nav");
+    if (serverDecision?.source === "override") return serverDecision.effective;
+    if (server === undefined && localChoice === false) return false;
+    if (!serverDecision && server === false) return false;
+    return true;
+  }
+  return typeof server === "boolean" ? server : localChoice === true;
 }
 
 // Settings › Labs: graph cards that stay readable at phone width. Local to this browser (localStorage), off by

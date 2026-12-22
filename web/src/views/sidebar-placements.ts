@@ -28,7 +28,7 @@ export function normalizeSidebarHeaderVariant(variant?: string): SidebarHeaderVa
 }
 
 export function normalizeSidebarConversationVariant(variant?: string): SidebarConversationVariant {
-  return variant === "default" || variant === "compact" ? variant : "three-column";
+  return variant === "three-column" || variant === "compact" ? variant : "default";
 }
 
 export function normalizeSidebarSpacesVariant(variant?: string): SidebarSpacesVariant {
@@ -318,7 +318,7 @@ export interface ProjectedSidebarConversations {
   recentLimit: number;
   /** Raw projected placement limit when available (`undefined` if unconfigured). */
   limit?: number;
-  /** Effective sidebar conversation layout style (`"three-column"` by default). */
+  /** Effective sidebar conversation layout style (`"default"` until initialized or opted into `"three-column"` / `"compact"`). */
   variant: SidebarConversationVariant;
   /** Effective scoped list indentation in 4px units and alignment anchor. */
   indent: SidebarConversationIndent;
@@ -340,7 +340,7 @@ export const DEFAULT_SIDEBAR_CONVERSATIONS: ProjectedSidebarConversations = {
   showDirectionDetails: true,
   rowDisplay: DEFAULT_ROW_DISPLAY,
   recentLimit: RECENT_DEFAULT,
-  variant: "three-column",
+  variant: "default",
   indent: DEFAULT_SIDEBAR_CONVERSATION_INDENT,
 };
 

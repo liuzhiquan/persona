@@ -517,6 +517,24 @@ func TestBriefOfAssistantInitiatedWork(t *testing.T) {
 	}
 }
 
+func TestBriefOriginAfterPolicyContinuation(t *testing.T) {
+	s, f, asked := briefService(t, "What is on my calendar today?")
+	owner := proto.Item{ID: "owner", Seq: 1, TS: asked, Role: "user", Kind: proto.KindText, Text: "What is on my calendar today?"}
+	wake := proto.Item{ID: "wake", Seq: 2, Role: "system", Kind: proto.KindNotice, Wake: true, Text: "Background task update"}
+	continuation := proto.Item{ID: "policy", Seq: 3, Role: "user", Kind: proto.KindText,
+		Text: prompts.MessageSourceText("Choose a compliant alternative.", &proto.MessageSource{Kind: proto.SourceAutoContinue})}
+	f.setItems(owner, wake, continuation)
+	if got := s.briefOrigin(t.Context(), "server", "conv1"); got.StartedBy != briefByAssistant || got.Trigger != "wake" || got.Request != nil {
+		t.Fatalf("origin = %+v, want a wake without an owner request", got)
+	}
+
+	f.setItems(owner, continuation)
+	if got := s.briefOrigin(t.Context(), "server", "conv1"); got.StartedBy != briefByOwner || got.Request == nil ||
+		got.Request.Text != owner.Text || got.Request.MessageID != owner.ID {
+		t.Fatalf("origin = %+v with request %+v, want owner message %q from %q", got, got.Request, owner.Text, owner.ID)
+	}
+}
+
 // A scope change is an entry in the brief's log that applies the new criteria; the brief itself stays. One that adds a
 // step only the owner may allow is refused unless the owner's message started the turn; agent_supervise on one's own
 // task goes through the same log. The change is in the next briefing, once.

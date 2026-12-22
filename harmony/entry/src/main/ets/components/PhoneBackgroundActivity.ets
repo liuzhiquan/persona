@@ -23,6 +23,7 @@ import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { TodoWorkspacePage } from './TodoWorkspacePage';
 import { Colors } from '../design/Colors';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -750,8 +751,8 @@ export struct PhoneBackgroundActivity {
 
   private unifiedSummaryLabel(): string {
     const summary = this.unifiedSummary;
-    if (!summary || summary.total <= 0) return tr('activity_record');
-    return tr('bg_unified_summary').replace('{count}', String(summary.total));
+    if (!summary || !Number.isFinite(summary.total) || summary.total <= 0) return tr('activity_record');
+    return formatCount(tr, 'bg_unified_summary_one', 'bg_unified_summary', summary.total);
   }
 
   // One compact coalesced row for every heterogeneous background contribution in the loaded tail.

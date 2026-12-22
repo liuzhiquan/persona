@@ -242,22 +242,22 @@ func (d *decoder) command(w assistantwire.UIPlacementOp) uiplacements.Command {
 		position := read(d, uiplacements.ParseTimelinePosition(string(w.Position)))
 		return uiplacements.NewSetTimelinePosition(uiplacements.ParseScope(w.Scope.String()), class, position)
 	case assistantwire.UIPlacementOpSetTimelineScene:
-		disclosure := opt.None[uiplacements.Label]()
+		disclosure := opt.None[uiplacements.TimelineDisclosure]()
 		if w.InitialDisclosure != "" {
 			disclosure = opt.Some(read(d, uiplacements.ParseTimelineDisclosure(string(w.InitialDisclosure))))
 		}
-		grouping := opt.None[uiplacements.Label]()
+		grouping := opt.None[uiplacements.TimelineGrouping]()
 		if w.Grouping != "" {
 			grouping = opt.Some(read(d, uiplacements.ParseTimelineGrouping(string(w.Grouping))))
 		}
-		style := opt.None[uiplacements.Label]()
+		style := opt.None[uiplacements.TimelineStyle]()
 		if w.Style != "" {
 			style = opt.Some(read(d, uiplacements.ParseTimelineStyle(string(w.Style))))
 		}
 		scene := uiplacements.NewTimelineScene(disclosure, grouping, style)
 		return uiplacements.NewSetTimelineScene(uiplacements.ParseScope(w.Scope.String()), scene)
 	case assistantwire.UIPlacementOpClearTimelineOverride:
-		class := opt.None[uiplacements.Label]()
+		class := opt.None[uiplacements.TimelineClass]()
 		if w.ClassID != "" {
 			class = opt.Some(read(d, uiplacements.ParseTimelineClass(string(w.ClassID))))
 		}
@@ -266,7 +266,7 @@ func (d *decoder) command(w assistantwire.UIPlacementOp) uiplacements.Command {
 			leaf = string(*w.TimelineLeaf)
 		}
 		return uiplacements.NewClearTimelineOverride(
-			uiplacements.ParseScope(w.Scope.String()), uiplacements.ParseLabel(leaf), class)
+			uiplacements.ParseScope(w.Scope.String()), read(d, uiplacements.ParseTimelineLeaf(leaf)), class)
 	}
 	if w.Target == nil {
 		d.err = errors.New("UI placements: missing operation target")

@@ -71,7 +71,7 @@ import {
   type SettingsSection,
 } from "../settings/nav";
 import { CompactRowHints, Group, Row, SettingsHint } from "../settings/SettingsParts";
-import { SettingsTocLayout } from "../settings/SettingsToc";
+import { SETTINGS_TOC_REVEAL_EVENT, SettingsTocLayout } from "../settings/SettingsToc";
 import { useWebShells } from "../settings/WebShellPicker";
 import { AssistantScopeBar } from "./AssistantScopeBar";
 import { CategoryContent, type CategoryNavigationOptions } from "./CategoryContent";
@@ -342,6 +342,17 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   }, [loc, routeCategory, resolvedRoute?.anchor, listed, streamActive, integrationUnavailable]);
 
   const navigateCategory = (cat: V2CategoryId, opts?: CategoryNavigationOptions) => {
+    // An explicit anchored pick overrides a manual fold even when the URL is unchanged.
+    // A different paginated category reveals from its hash after it mounts.
+    if (opts?.anchor && (streamActive || cat === routeCategory)) {
+      const page = streamActive
+        ? scroller.current?.querySelector(`[data-settings-v2-stream-section="${cat}"]`)
+        : scroller.current;
+      const target = page?.querySelector<HTMLElement>(
+        `[data-settings-group="${opts.anchor}"], [data-settings-row="${opts.anchor}"], [data-settings-chapter="${opts.anchor}"], [id="${opts.anchor}"]`,
+      );
+      target?.closest<HTMLElement>("[data-settings-advanced]")?.dispatchEvent(new Event(SETTINGS_TOC_REVEAL_EVENT));
+    }
     setLayoutReturn(cat === "interface-layout" ? null : (opts?.returnToLayout ?? null));
     const to = buildV2Href(cat, opts);
     const fullTo = BASE + to;

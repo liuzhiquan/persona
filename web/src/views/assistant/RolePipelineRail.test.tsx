@@ -310,3 +310,24 @@ it("hides current and sent-back stage markers while the task is waiting or close
     expect(host.querySelector("[data-role-pipeline-state]")?.getAttribute("data-role-pipeline-state")).toBe(effective);
   }
 });
+
+it("shows the blocking finding and head inside the rail when needs_user is active without rework history", async () => {
+  const p: RolePipeline = { ...running, state: "needs_user", current: 1, revision: 9, updated_at: "2026-12-14T01:00:00Z" };
+  const live = {
+    state: "needs_user", effective_state: "needs_user", revision: 9, current: 1, total: 2, rework_rounds: 0, max_rework_rounds: 2,
+    last_head: "9e9d47fcb51234567890abcdef1234567890abcd",
+    last_finding: "阻塞 1 | 核验旧请求可覆盖后一次人工标定",
+    stages: [
+      { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+      { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), current: true, sent_back: true },
+    ],
+    updated_at: p.updated_at,
+  };
+  reads.pipeline.mockResolvedValue(p);
+  Object.assign(getState(), { todos: [{ ...linked(), role_pipeline: live } as Todo], sessions: {} });
+  await act(async () => { root.render(<RolePipelineRail todoId="todo_1" />); });
+  const finding = host.querySelector("[data-role-pipeline-findings]");
+  expect(finding).not.toBeNull();
+  expect(finding?.textContent).toContain("9e9d47fcb5");
+  expect(finding?.textContent).toContain("阻塞 1 | 核验旧请求可覆盖后一次人工标定");
+});

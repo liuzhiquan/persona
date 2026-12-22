@@ -74,8 +74,6 @@ type Host interface {
 	Knowledge() *knowledge.Component
 	// LogicalIndex is the logical conversations by machine and session, as last read.
 	LogicalIndex() (map[[2]string]*db.LogicalConversation, error)
-	// ManagerID is this manager's id, as its conversation links name it.
-	ManagerID() string
 	// Models is the assistant's models, for the preferences pass's model.
 	Models() *models.Component
 	// OriginBlocked is the origin isolation of a sent row or a source (session on machine), failing closed: the
@@ -93,31 +91,28 @@ type Host interface {
 	QueryInboxConfig(ctx context.Context) (assistantwire.InboxConfig, error)
 	// ReadNotedSpaces is the space noted for each of the conversations ids, by id, with the store's error.
 	ReadNotedSpaces(ctx context.Context, ids []string) (map[string]string, error)
-	// SameMachine says whether a and b name the same computer.
-	SameMachine(a string, b string) bool
-	// SessionBusy says whether a turn is running in session on machine.
-	SessionBusy(ctx context.Context, machine string, session string) bool
 	// ShadowedAssistant says whether conversation id on machine is an assistant conversation another row shadows, by
 	// the settings when it runs.
 	ShadowedAssistant(ctx context.Context, machine string, id string) bool
-	// SpaceCwd is the directory of space ("" the assistant's own) on d; "" for a space that has none there.
-	SpaceCwd(ctx context.Context, d assistantwire.Device, space string) string
-	// UserText is the text the owner typed in item it, as a conversation's extension reads it; false for anything
-	// else (tools, notices, injected context, relayed and automated messages).
-	UserText(it proto.Item) (string, bool)
 }
 
 // Component is the memory dreaming. Persistent state lives in the store, while activeRuns and activeUndos track
 // in-process operations so periodic recovery does not abort a live approval or double-execute an in-flight undo.
 type Component struct {
 	host        Host
+	background  *Background
 	inFlightMu  sync.Mutex
 	activeRuns  map[assistantwire.MemoryDreamOperationID]int
 	activeUndos map[assistantwire.MemoryDreamOperationID]int
 }
 
-// New is the memory dreaming on h.
-func New(h Host) *Component { return &Component{host: h} }
+// New is the memory dreaming on h. It starts no goroutine: review routes, history and provenance stay available
+// without Background, which the composition root starts only for idle generation.
+func New(h Host) *Component {
+	c := &Component{host: h}
+	c.background = newBackground(c)
+	return c
+}
 
 func (c *Component) trackInFlightRun(id assistantwire.MemoryDreamOperationID) func() {
 	if id == "" {

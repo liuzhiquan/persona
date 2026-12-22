@@ -11697,6 +11697,106 @@
       "value": "変更を確認できませんでした。現在の設定を確認してから再試行してください。"
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "おすすめのレイアウト更新"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "レイアウトの変更 {count} 件"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "この版を非表示"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "おすすめの更新を確認してください。自分でカスタマイズした内容を置き換える変更は、明示的に選択しない限り適用されません。"
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "カスタム設定を置き換えます。"
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "選択した {count} 件を適用"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "適用する更新を1件以上選択してください。"
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "選択した変更が多すぎます。いくつか解除してからもう一度お試しください。"
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "レイアウト項目"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "レイアウト領域"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "未設定"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "新しい項目"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "現在：{value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "おすすめ：{value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "利用可否"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "表示位置"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "順序"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "固定表示の上限"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "レイアウトスタイル"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "位置"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "項目スタイル"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "インデント"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "固定表示"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "「その他」に表示"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "最後のレイアウト変更を元に戻す"
+    },
+    {
       "name": "topics_title",
       "value": "話題の整理"
     },

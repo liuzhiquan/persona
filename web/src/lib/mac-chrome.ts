@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { DesktopWindowChrome } from "./desktop-types";
 
 export const DEFAULT_MAC_CHROME: DesktopWindowChrome = { unifiedTitlebar: false, fullScreen: false, focused: true };
@@ -58,6 +58,19 @@ const getModeSnapshot = () => macChromeMode(getSnapshot());
 /** Subscribes only to `"windowed" | "fullscreen" | undefined` so window focus/blur churn never re-renders the shell. */
 export const useMacChromeMode = (): "windowed" | "fullscreen" | undefined =>
   useSyncExternalStore(subscribe, getModeSnapshot, () => undefined);
+
+/** The mode for the shell itself (the app's, Hub Admin's): while windowed and shown, <html> has `data-mac-windowed`
+ *  too, for the overlays outside the shell (styles.css). */
+export function useShellChromeMode(): "windowed" | "fullscreen" | undefined {
+  const mode = useMacChromeMode();
+  useLayoutEffect(() => {
+    if (mode !== "windowed") return;
+    const root = document.documentElement;
+    root.toggleAttribute("data-mac-windowed", true);
+    return () => void root.toggleAttribute("data-mac-windowed", false);
+  }, [mode]);
+  return mode;
+}
 
 /** Height of the macOS unified titlebar strip (styles.css: the sidebar's drag strip, the main header's 45 px): the
  *  traffic lights draw over it and Electron treats it as the window's drag area whatever is stacked above it. */

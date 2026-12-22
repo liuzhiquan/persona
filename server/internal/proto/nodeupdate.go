@@ -7,11 +7,21 @@ const (
 	MaxNodeUpdateHandoffGraceSeconds     = 86400
 )
 
-// NodeUpdateBeginParams describes the uncompressed executable, never an archive.
+const (
+	NodeUpdateEncodingGzip = "gzip"
+)
+
+// NodeUpdateBeginParams describes a node executable update transaction.
+// Size and SHA256 always describe the uncompressed executable, never an archive.
+// When Encoding is "gzip" (negotiated via node_update_gzip_v1), chunks carry the
+// gzip-compressed stream described by CompressedSize and CompressedSHA256.
 type NodeUpdateBeginParams struct {
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
-	Version string `json:"version"`
+	Size             int64  `json:"size"`
+	SHA256           string `json:"sha256"`
+	Version          string `json:"version"`
+	Encoding         string `json:"encoding,omitempty"`
+	CompressedSize   int64  `json:"compressed_size,omitempty"`
+	CompressedSHA256 string `json:"compressed_sha256,omitempty"`
 }
 type NodeUpdateBeginResult struct {
 	ID     string `json:"id"`

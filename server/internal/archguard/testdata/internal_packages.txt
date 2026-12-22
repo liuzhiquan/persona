@@ -428,7 +428,6 @@ internal/guestworkspace legacy
 internal/healthhost legacy
 internal/herdr legacy
 internal/herdrcore legacy
-internal/hooks legacy
 internal/host legacy
 internal/hub legacy
 internal/hubcli legacy
@@ -498,6 +497,7 @@ internal/node/computerport refactor-split Wave 8 P2 W8-2a (#33387) strongly type
 internal/node/echomatch legacy
 internal/node/engineport legacy
 internal/node/execpolicy refactor-split Wave 10 W10-2a (#33387) re-home device-plane execution policy leaf domain under internal/node
+internal/node/hooks refactor-split Wave 10 W10-2f (#33387) re-home the hook receipt, wire, read-only guard and report-index execution domain from internal/hooks under internal/node
 internal/node/hubwatch legacy
 internal/node/imessageport legacy
 internal/node/iphoneport legacy

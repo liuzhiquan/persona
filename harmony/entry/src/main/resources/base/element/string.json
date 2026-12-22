@@ -11697,6 +11697,106 @@
       "value": "We couldn’t confirm the change. Check the current setting before trying again."
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "Recommended layout update"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "{count} layout changes"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "Ignore this version"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "Review the recommended updates. Changes that replace your custom choices stay unselected unless you choose them."
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "Replaces your custom choice."
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "Apply {count} selected"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "Select at least one update to apply."
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "Too many selected changes for one update. Deselect a few and try again."
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "Layout item"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "Layout area"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "Not set"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "New item"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "Now: {value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "Recommended: {value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "Availability"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "Visibility"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "Order"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "Pinned item limit"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "Layout style"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "Position"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "Item style"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "Indentation"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "Pinned"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "In More"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "Undo last layout change"
+    },
+    {
       "name": "topics_title",
       "value": "What we talked about"
     },

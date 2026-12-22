@@ -255,10 +255,10 @@ func DenyResolution(lang i18n.Lang, kind string, r *proto.Resolution) string {
 	return Deny(lang, kind, actor, note)
 }
 
-// ReadonlyPolicyText is the child-facing instruction for a capability denial. The plan-exit and write cases differ:
+// readonlyPolicyText is the child-facing instruction for a capability denial. The plan-exit and write cases differ:
 // a plan denial must not tell the Agent to keep planning when it was refused for a write. Both are localized with the
 // receipt prefix and label, so no English-only prompt is appended after a localized "Feedback:" label.
-func ReadonlyPolicyText(lang i18n.Lang, reason string) string {
+func readonlyPolicyText(lang i18n.Lang, reason string) string {
 	if reason == "readonly_plan_exit" {
 		return i18n.T(lang, "agent-receipts.readonly_plan_exit_feedback")
 	}
@@ -268,14 +268,15 @@ func ReadonlyPolicyText(lang i18n.Lang, reason string) string {
 // PolicyDenyResolution builds the pre-card capability-policy denial for kind (KindPlan or KindPermission): the card
 // is refused before it is created, carries the policy instruction as the feedback/message, and stamps the
 // policy-attributed receipt the node hook renders verbatim. Keeping the proto.Resolution construction here keeps
-// the root card route to a single call per verdict.
-func PolicyDenyResolution(lang i18n.Lang, kind, policyText string) proto.Resolution {
+// the root card route to a single call per verdict. Reason distinguishes the policy text from owner feedback.
+func PolicyDenyResolution(lang i18n.Lang, kind, reason string) proto.Resolution {
+	policyText := readonlyPolicyText(lang, reason)
 	receipt := Deny(lang, kind, ActorPolicy, policyText)
 	deny := false
 	if kind == KindPlan {
-		return proto.Resolution{Approve: &deny, Feedback: policyText, ReceiptMessage: receipt}
+		return proto.Resolution{Approve: &deny, Feedback: policyText, ReceiptMessage: receipt, Reason: reason}
 	}
-	return proto.Resolution{Allow: &deny, Message: policyText, ReceiptMessage: receipt}
+	return proto.Resolution{Allow: &deny, Message: policyText, ReceiptMessage: receipt, Reason: reason}
 }
 
 // StampDenyResolution stamps r.ReceiptMessage with the rendered denial receipt for kind when the interaction call

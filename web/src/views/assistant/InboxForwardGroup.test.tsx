@@ -108,7 +108,7 @@ describe("isInboxAutoForward & parseInboxAutoForward (#19486)", () => {
     ];
     const rows = (original: string, promoted: boolean) => groupAssistantLines(displayLines(chatLines([
       { id: "notice#0", seq: 1, ts: iso(1), role: "user", kind: "text", text: original, source: { kind: "notice", title: "Task Review" } },
-      { id: "answer#0", seq: 2, ts: iso(2), role: "assistant", kind: "text", text: "The review is ready.", supervision_user: promoted },
+      { id: "answer#0", seq: 2, ts: iso(2), role: "assistant", kind: "text", text: "The review is ready.", supervision_user: promoted, narration: !promoted },
     ], { main: true, background: true, pushGrading: true }), feed));
     const visibleIds = (grouped: ReturnType<typeof groupAssistantLines>) => grouped.flatMap((row) =>
       row.kind === "feed" ? [row.item.id] : row.kind === "inbox_forward_run" ? row.items.map((item) => item.id) : []);

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"time"
-
-	"github.com/nwverse/persona/server/extensions/recording/kbport"
 )
 
 func (a *recordingAPI) registerAudioRoutes() {
@@ -46,16 +44,16 @@ func formatRecordingTime(value time.Time) string {
 }
 
 func writeDayAudioError(w http.ResponseWriter, err error) {
-	var bridge *kbport.Error
+	var bridge interface{ Code() string }
 	if !errors.As(err, &bridge) {
 		writeRecordingError(w, err)
 		return
 	}
 	switch bridge.Code() {
 	case "not_found":
-		writeAPIError(w, http.StatusNotFound, "not_found", "recording was not found")
+		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
 	case "no_day_audio":
-		writeAPIError(w, http.StatusConflict, "no_day_audio", "recording has no active day-audio window")
+		writeAPIError(w, http.StatusNotFound, "no_day_audio", "recording has no active day-audio window")
 	case "audio_changed":
 		writeAPIError(w, http.StatusConflict, "audio_changed", "day-audio spans changed since they were read")
 	case "final":

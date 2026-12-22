@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { managerHeaderFor } from "./manager-choice";
 import { loadOlderClosed } from "../features/tasks/closed-history";
+import { resetRoster, setRoster } from "./managers";
 import { todoID } from "./ids-wire";
 import { applyMachine, dropAnswered, endInteraction, getState, hubHas, larkOn, putTodo, refresh, refreshAssistant, refreshTodos, reset, setSpacesSupported } from "./store";
 import type { TodoBoardProjection } from "./todo-board-wire";
@@ -511,6 +512,190 @@ describe("待回答的卡片：刷新不复活已结束的卡片 (#1673)", () =>
   it("没有答案（交回电脑、已过期）只收起卡片", () => {
     endInteraction("ix_q");
     expect(getState().answered).toEqual({});
+  });
+});
+
+describe("strict /tasks backbone owner_rows and closed cursors (#34745 review regressions)", () => {
+  const ownerMarker = { "X-Persona-Tasks-Owner-Rows": "1" };
+  const taskRow = (id: string, manager = "assistant", phase = "idle") => ({
+    id, manager, title: id, phase, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+  });
+
+  beforeEach(() => {
+    reset();
+    resetRoster();
+    getState().features = ["tasks_contracts_v1"];
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true }] });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetRoster();
+    reset();
+  });
+
+  it("sends include=owner_rows on active pages, honors the marker and keeps standalone concern/ask rows", async () => {
+    const requested: string[] = [];
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://hub");
+      requested.push(u.pathname + u.search);
+      if (u.searchParams.get("filter") === "active") {
+        return Response.json({
+          tasks: [taskRow("todo_real"), taskRow("todo_concern_1"), taskRow("todo_ask_1")],
+          next_cursor: undefined,
+        }, { headers: ownerMarker });
+      }
+      if (u.searchParams.get("filter") === "closed") {
+        return Response.json({ tasks: [], next_cursor: undefined }, { headers: ownerMarker });
+      }
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    await refreshTodos();
+
+    expect(requested.some((q) => q.includes("/tasks?") && q.includes("filter=active") && q.includes("include=owner_rows"))).toBe(true);
+    const ids = getState().todos.map((t) => t.id);
+    expect(ids).toContain("todo_concern_1");
+    expect(ids).toContain("todo_ask_1");
+    expect(ids).toContain("todo_real");
+    // The honored strict path never replays the legacy ledger.
+    expect(requested.some((q) => q.includes("/api/v1/todos"))).toBe(false);
+  });
+
+  it("repeats include=owner_rows on every active cursor page so the cursor projection stays valid", async () => {
+    const queries: string[] = [];
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://hub");
+      queries.push(u.search);
+      if (u.searchParams.get("cursor") === "page-2") {
+        return Response.json({ tasks: [taskRow("todo_p2")] }, { headers: ownerMarker });
+      }
+      if (u.searchParams.get("filter") === "active") {
+        return Response.json({ tasks: [taskRow("todo_p1")], next_cursor: "page-2" }, { headers: ownerMarker });
+      }
+      return Response.json({ tasks: [] }, { headers: ownerMarker });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    await refreshTodos();
+
+    const activeQueries = queries.filter((q) => q.includes("filter=active"));
+    expect(activeQueries).toHaveLength(2);
+    expect(activeQueries.every((q) => q.includes("include=owner_rows"))).toBe(true);
+    expect(getState().todos.map((t) => t.id)).toEqual(expect.arrayContaining(["todo_p1", "todo_p2"]));
+  });
+
+  it("falls back to the full /todos ledger once when the owner_rows honor marker is absent", async () => {
+    // Real legacy /todos cursors are base64 JSON {created_at,id}; the dialect detector routes them to /todos even
+    // though the capability gate advertises the strict domain.
+    const legacyCursor = Buffer.from(JSON.stringify({ created_at: "2026-10-01T00:00:00Z", id: "todo_boundary" })).toString("base64url");
+    const requested: string[] = [];
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://hub");
+      requested.push(u.pathname + u.search);
+      if (u.pathname === "/api/v1/tasks" && u.searchParams.get("filter") === "active") {
+        // An N-1 hub ignores include and answers the default pure projection without the marker.
+        return Response.json({ tasks: [taskRow("todo_pure_only")] });
+      }
+      if (u.pathname === "/api/v1/todos") {
+        if (u.searchParams.get("cursor") === legacyCursor) {
+          return Response.json({ todos: [{ id: "todo_legacy_older", title: "older", created_at: "", updated_at: "", done_at: "2026-10-01T00:00:00Z" }], has_more: false });
+        }
+        return Response.json({ todos: [
+          { id: "todo_pure_only", title: "pure", created_at: "", updated_at: "" },
+          { id: "todo_concern_legacy", title: "concern", kind: "concern", created_at: "", updated_at: "" },
+          { id: "todo_ask_legacy", title: "ask", created_at: "", updated_at: "" },
+        ], closed_cursors: { assistant: { next_cursor: legacyCursor, has_more: true } } });
+      }
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    await refreshTodos();
+
+    const taskActive = requested.filter((q) => q.includes("filter=active"));
+    expect(taskActive).toHaveLength(1);
+    expect(requested.filter((q) => q.includes("/api/v1/todos?"))).toHaveLength(1);
+    const ids = getState().todos.map((t) => t.id);
+    expect(ids).toContain("todo_concern_legacy");
+    expect(ids).toContain("todo_ask_legacy");
+    expect(ids).toContain("todo_pure_only");
+    // The fallback seeds legacy-dialect cursors; history must replay them on /todos, never /tasks.
+    expect(getState().closedCursors.assistant).toEqual({ next_cursor: legacyCursor, has_more: true });
+
+    await loadOlderClosed("assistant");
+    const history = requested.find((q) => q.includes(`cursor=${legacyCursor}`));
+    expect(history).toBeTruthy();
+    expect(history).toContain("/api/v1/todos?");
+    expect(history).not.toContain("/api/v1/tasks");
+    expect(getState().todos.map((t) => t.id)).toContain("todo_legacy_older");
+  });
+
+  it("seeds per-manager closed cursors from stamped closed windows and lets loadOlderClosed page them", async () => {
+    const requests: { path: string; manager: string | null }[] = [];
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input), "http://hub");
+      const manager = new Headers(init?.headers).get("X-Persona-Manager");
+      requests.push({ path: u.pathname + u.search, manager });
+      if (u.searchParams.get("filter") === "active") {
+        return Response.json({ tasks: [taskRow("todo_open")] }, { headers: ownerMarker });
+      }
+      if (u.searchParams.get("filter") === "closed" && !u.searchParams.get("cursor")) {
+        return Response.json({
+          tasks: [taskRow("todo_closed_1", "assistant", "done")],
+          next_cursor: "closed-older-1",
+        }, { headers: ownerMarker });
+      }
+      if (u.searchParams.get("cursor") === "closed-older-1") {
+        return Response.json({ tasks: [taskRow("todo_closed_2", "assistant", "done")] });
+      }
+      return Response.json({ tasks: [] }, { headers: ownerMarker });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    await refreshTodos();
+    expect(getState().closedCursors.assistant).toEqual({ next_cursor: "closed-older-1", has_more: true });
+
+    await loadOlderClosed("assistant");
+    const history = requests.find((r) => r.path.includes("cursor=closed-older-1"));
+    expect(history).toBeTruthy();
+    expect(history?.path).toContain("filter=closed");
+    expect(history?.path).toContain("limit=50");
+    expect(history?.manager).toBe("assistant");
+    expect(getState().todos.map((t) => t.id)).toContain("todo_closed_2");
+    // The strict load advances to the terminal page because the second answer carries no cursor.
+    expect(getState().closedCursors.assistant).toEqual({ next_cursor: "", has_more: false });
+  });
+
+  it("seeds a closed cursor for every roster manager independently", async () => {
+    setRoster({
+      default: "assistant",
+      managers: [
+        { id: "assistant", name: "Default", online: true, tasks_contracts_v1: true },
+        { id: "worker-a", name: "A", online: true, tasks_contracts_v1: true },
+      ],
+    });
+    const managers: (string | null)[] = [];
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input), "http://hub");
+      managers.push(new Headers(init?.headers).get("X-Persona-Manager"));
+      if (u.searchParams.get("filter") === "active") {
+        return Response.json({ tasks: [] }, { headers: ownerMarker });
+      }
+      if (u.searchParams.get("filter") === "closed") {
+        const manager = new Headers(init?.headers).get("X-Persona-Manager");
+        return Response.json({ tasks: [], next_cursor: `cursor-${manager}` }, { headers: ownerMarker });
+      }
+      return Response.json({ tasks: [] }, { headers: ownerMarker });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    await refreshTodos();
+
+    expect(managers.filter(Boolean).sort()).toEqual(["assistant", "worker-a"]);
+    expect(getState().closedCursors.assistant).toEqual({ next_cursor: "cursor-assistant", has_more: true });
+    expect(getState().closedCursors["worker-a"]).toEqual({ next_cursor: "cursor-worker-a", has_more: true });
   });
 });
 

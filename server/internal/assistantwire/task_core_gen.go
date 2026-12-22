@@ -126,6 +126,105 @@ type CoreTaskIdle struct {
 	Since time.Time `json:"since,omitzero"`
 }
 
+// CoreTaskWorkingReason: why a working task is working (#38669). starting: its Agent is being started; running: an
+// Agent, or Persona itself, works on it now; background: its Agent waits on its own background work; reviewing: its
+// Agent reported the work done and the supervisor is checking it.
+// A value this side does not know keeps its raw string and is not Valid.
+type CoreTaskWorkingReason string
+
+const (
+	CoreTaskWorkingReasonStarting   CoreTaskWorkingReason = "starting"
+	CoreTaskWorkingReasonRunning    CoreTaskWorkingReason = "running"
+	CoreTaskWorkingReasonBackground CoreTaskWorkingReason = "background"
+	CoreTaskWorkingReasonReviewing  CoreTaskWorkingReason = "reviewing"
+)
+
+// CoreTaskWorkingReasons are the values of CoreTaskWorkingReason, in order.
+var CoreTaskWorkingReasons = []CoreTaskWorkingReason{CoreTaskWorkingReasonStarting, CoreTaskWorkingReasonRunning, CoreTaskWorkingReasonBackground, CoreTaskWorkingReasonReviewing}
+
+// Valid reports whether v is one of CoreTaskWorkingReasons.
+func (v CoreTaskWorkingReason) Valid() bool {
+	switch v {
+	case CoreTaskWorkingReasonStarting, CoreTaskWorkingReasonRunning, CoreTaskWorkingReasonBackground, CoreTaskWorkingReasonReviewing:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *CoreTaskWorkingReason) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = CoreTaskWorkingReason(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("CoreTaskWorkingReason", raw)
+	}
+	return nil
+}
+
+// CoreTaskWorking: why a working task is working, worked out by the manager from the same view as the phase.
+type CoreTaskWorking struct {
+	Reason CoreTaskWorkingReason `json:"reason"`
+	// Since when: when the Agent began starting or went to the background, or when its report came in for review. Absent
+	// while it runs (what it last did is its session's own activity) and when nothing says.
+	Since time.Time `json:"since,omitzero"`
+}
+
+// CoreTaskNeedsKind: what a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks
+// (todo-view.schema.json OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that
+// failed), signin, steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a
+// tool), secret, form. A kind the manager does not know leaves needs out.
+// A value this side does not know keeps its raw string and is not Valid.
+type CoreTaskNeedsKind string
+
+const (
+	CoreTaskNeedsKindDecision      CoreTaskNeedsKind = "decision"
+	CoreTaskNeedsKindVerify        CoreTaskNeedsKind = "verify"
+	CoreTaskNeedsKindRetry         CoreTaskNeedsKind = "retry"
+	CoreTaskNeedsKindSignin        CoreTaskNeedsKind = "signin"
+	CoreTaskNeedsKindStepsProposed CoreTaskNeedsKind = "steps_proposed"
+	CoreTaskNeedsKindDuplicate     CoreTaskNeedsKind = "duplicate"
+	CoreTaskNeedsKindQuestion      CoreTaskNeedsKind = "question"
+	CoreTaskNeedsKindPlan          CoreTaskNeedsKind = "plan"
+	CoreTaskNeedsKindTool          CoreTaskNeedsKind = "tool"
+	CoreTaskNeedsKindSecret        CoreTaskNeedsKind = "secret"
+	CoreTaskNeedsKindForm          CoreTaskNeedsKind = "form"
+)
+
+// CoreTaskNeedsKinds are the values of CoreTaskNeedsKind, in order.
+var CoreTaskNeedsKinds = []CoreTaskNeedsKind{CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm}
+
+// Valid reports whether v is one of CoreTaskNeedsKinds.
+func (v CoreTaskNeedsKind) Valid() bool {
+	switch v {
+	case CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *CoreTaskNeedsKind) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = CoreTaskNeedsKind(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("CoreTaskNeedsKind", raw)
+	}
+	return nil
+}
+
+// CoreTaskNeeds: what a needs_you task asks of the owner: its most urgent ask, the first the To-dos view lists.
+type CoreTaskNeeds struct {
+	Kind CoreTaskNeedsKind `json:"kind"`
+	// When the ask began. Absent when nothing stored says.
+	Since time.Time `json:"since,omitzero"`
+}
+
 // CoreTaskPriority: the task's priority level. The todos.priority column stores only the empty string (the normal
 // default), high or low (constraint todos_priority_known); the write parser also accepts the explicit alias normal
 // and folds it to the empty string. The projection maps the empty stored value to the zero value so the field is
@@ -176,6 +275,12 @@ type TaskSummary struct {
 	// Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a
 	// client then shows the phase alone.
 	Idle *CoreTaskIdle `json:"idle,omitempty"`
+	// Why the task is working, on a working task. Absent on other phases and from older managers: a client then shows
+	// the phase alone.
+	Working *CoreTaskWorking `json:"working,omitempty"`
+	// What the task asks of the owner, on a needs_you task whose ask is known. Absent on other phases and from older
+	// managers: a client then shows the phase alone.
+	Needs *CoreTaskNeeds `json:"needs,omitempty"`
 	// The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
 	RolePipeline *RolePipelineSummary `json:"role_pipeline,omitempty"`
 	// When the task was created. Absent when the stored row does not carry a creation time.
@@ -479,6 +584,8 @@ type RolePipelineSummary struct {
 // taskCoreDefs makes a value of each definition, for tests that read examples by definition name.
 var taskCoreDefs = map[string]func() any{
 	"CoreTaskIdle":             func() any { return new(CoreTaskIdle) },
+	"CoreTaskWorking":          func() any { return new(CoreTaskWorking) },
+	"CoreTaskNeeds":            func() any { return new(CoreTaskNeeds) },
 	"TaskSummary":              func() any { return new(TaskSummary) },
 	"TaskListCounts":           func() any { return new(TaskListCounts) },
 	"TaskList":                 func() any { return new(TaskList) },

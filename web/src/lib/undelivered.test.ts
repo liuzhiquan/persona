@@ -26,6 +26,11 @@ describe("undelivered messages (#10194)", () => {
     expect(shownUndelivered(row, [{ client_msg_id: "a" }, {}]).map((m) => m.id)).toEqual(["b"]);
     expect(shownUndelivered(undefined, [])).toEqual([]);
     expect(shownUndelivered(row, [], ["b"]).map((m) => m.id)).toEqual(["a"]); // still drawn as sending here
+    // once seen going in, a page without its line does not call it undelivered again, unless its send failed (#38608)
+    expect(shownUndelivered(row, [], [], () => true).map((m) => m.id)).toEqual(["b"]);
+    const expired = { undelivered: [{ ...row.undelivered[1]!, reason: "receipt_expired" as const }] };
+    expect(shownUndelivered(expired, [], [], () => true)).toEqual([]);
+    expect(shownUndelivered(expired, [], [], () => false)).toHaveLength(1);
   });
 });
 

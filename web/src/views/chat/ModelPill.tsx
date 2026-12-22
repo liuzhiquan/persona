@@ -30,7 +30,7 @@ import {
   agentCatalogScope, assistantCatalogScope, assistantLaunchers, machineLauncherList, modelList, pendingView, pillView, readAgentLauncherNames, readAssistantLaunchers, readForPanel, readModels, readMainDefault, mainDefault, readSuperviseDefault, sessionModelHost, useRevisionReread, sessionSwitches, superviseDefault, useModelLists, currentModelRow, type PillSetup,
 } from "../../lib/session-models";
 import { turnErrorFix, type TurnFix } from "../../lib/readiness";
-import { launchModelForSession } from "../../lib/new-agent";
+import { launchModelForSession } from "../../lib/new-agent-open";
 import { speedId, startSpeedTier } from "../../lib/session-speed";
 import { LazyComposerQuotaRing } from "./LazyComposerQuotaRing";
 import { getSession, hubHas, useStore } from "../../lib/store";

@@ -159,11 +159,11 @@
   "code_projects_hint": "Agents のグループ分けに「コードプロジェクト」を追加します。Agent は作業中のプロジェクトに表示されます。現在のタスクが一つのプロジェクトに結び付くアシスタントの会話もそこに表示され、それ以外は「その他の会話」に残ります。",
   "code_projects_activation": "エージェントのグループ分けコントロールで「コードプロジェクト」を選ぶとすぐに有効になります。それまでは現在のグループ分けのままです。",
   "code_projects_rollback": "このスイッチをオフにするか、別のグループ分けを選ぶと以前の配置に戻ります。会話、エージェント、ピン、タグ、アーカイブ、ToDo は変更されません。",
-  "sidebar_derived_nav_title": "従来の3タブなしのサイドバーに戻す",
-  "sidebar_derived_nav_hint": "3タブ構成のサイドバー（チャット・割り当てタスク・ローカル）はメイン UI と画面レイアウトの既定になりました。オンにすると従来の1列サイドバーに戻します。",
+  "sidebar_derived_nav_title": "サイドバーで会話と作業を分ける",
+  "sidebar_derived_nav_hint": "メインチャットを上部に固定し、サイドバーを「チャット」「タスク」「ローカル」の3タブに分けて派生ポップオーバーや戻るリンクを表示します。新規レイアウトでは3タブが既定となり、既存のレイアウトはそのまま保持されます。",
   "sidebar_derived_nav_scope": "すべてのデバイスの、現在選択中のアシスタントに適用されます。",
   "sidebar_derived_nav_activation": "サイドバー、ToDoの詳細、開いているチャットにすぐ反映されます。",
-  "sidebar_derived_nav_rollback": "このスイッチをオフに戻すか、画面レイアウトで「3タブ」を選ぶと3タブ表示に戻ります。会話や ToDo、セッションは変更されません。",
+  "sidebar_derived_nav_rollback": "オフにするか画面レイアウトで「標準」「コンパクト」を選ぶと従来の1列サイドバーに戻ります。会話や ToDo、セッションは変更されません。",
   "sidebar_derived_nav_saved": "保存しました。接続中のブラウザーにすぐ反映されます。",
   "sidebar_derived_click_popover_title": "チャット行のクリックで派生作業ポップオーバーを開く",
   "sidebar_derived_click_popover_hint": "オン（既定）：チャット行をクリックするとチャットを開き、派生エージェントと関連ToDoのポップオーバーも表示します。オフ：クリックではチャットだけを開き、ポップオーバーは行末の派生数エントリから開きます。",
@@ -342,5 +342,9 @@
   "online_meetings_activation": "オンにすると会議ページにすぐ反映されます。カードは Persona サーバーがオンライン会議に参加できるときだけ表示されます。",
   "online_meetings_rollback": "オフにするとカードは再び非表示になります。予約はそのまま残り、アシスタントは予約した会議に引き続き参加します。",
   "online_meetings_loading": "Persona サーバーからレイアウト設定を読み込んでいます。",
-  "online_meetings_unsupported": "オンライン会議カードに対応する Persona サーバーが必要です。"
+  "online_meetings_unsupported": "オンライン会議カードに対応する Persona サーバーが必要です。",
+  "staged_new_agent_title": "フルページの新規 Agent 作成画面",
+  "staged_new_agent_hint": "Agents の + で、ターミナルのメニューや設定ダイアログを介さずに新しい会話を開きます。入力欄の下でコンピューターとフォルダーを選べます。",
+  "staged_new_agent_activation": "このブラウザーですぐに有効になり、次回「新規 Agent」を開いたときから適用されます。",
+  "staged_new_agent_rollback": "いつでもオフにして従来のモーダル画面に戻せます。下書きや最近の設定は保持されます。"
 }

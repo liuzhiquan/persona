@@ -278,6 +278,12 @@ type PutRecordingRequest struct {
 	Duration float64
 	// Complete reports whether the recorder finished.
 	Complete bool
+	// Attendance is the upload's top-level main-chat role. It is normalized by
+	// the writer; an empty value and "off" both mean no attendance.
+	Attendance string
+	// AttendanceBad reports a non-string attendance value, which legacy upload
+	// decoding treats as an unknown role rather than invalid JSON.
+	AttendanceBad bool
 	// IdempotencyKey replays the same commit after a lost response.
 	IdempotencyKey string
 }
@@ -288,11 +294,20 @@ type PutRecordingRequest struct {
 // (title, minutes, day recap) and never trigger work inside this package.
 type WriteOutcome struct {
 	DomainID kbdoc.DomainID
+	// Revision is the kbdoc/CAS record revision after the operation.
 	Revision int64
-	Created  bool
-	Changed  bool
-	Replayed bool
-	Status   RecordingStatus
+	// MetaRevision is the authoritative client-visible meta.revision after the
+	// operation, including a stale or no-op result. It is not a CAS revision.
+	MetaRevision int64
+	Created      bool
+	Changed      bool
+	Replayed     bool
+	Status       RecordingStatus
+
+	// Attendance is the role in effect after the operation ("off" when none),
+	// and AttendanceProblem describes an invalid upload attendance field.
+	Attendance        string
+	AttendanceProblem string
 
 	// Day protocol read-outs (mirror RecordingPut.Base/Next).
 	Base int64

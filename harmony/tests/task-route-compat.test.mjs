@@ -142,9 +142,12 @@ test('legacyPathForTaskPath reverses the migrated twins with query preservation 
   // Handoff plural twin: GET stays plural, POST reverses to singular.
   assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1/handoffs', 'GET'), '/api/v1/todos/todo-1/handoffs');
   assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1/handoffs', 'POST'), '/api/v1/todos/todo-1/handoff');
-  // Bare item writes reverse for the Widget toggle; bare GET does not (envelope differs).
+  // Bare item writes reverse for the Widget toggle; bare GET detail now also reverses for the N-1
+  // Hub/Manager fallback (#38498 MA P2 #7) because every detail consumer decodes {task}/{todo}.
   assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1?manager=w', 'PATCH'), '/api/v1/todos/todo-1?manager=w');
-  assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1', 'GET'), undefined);
+  assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1', 'GET'), '/api/v1/todos/todo-1');
+  assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1?manager=w', 'GET'), '/api/v1/todos/todo-1?manager=w');
+  assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1', 'HEAD'), '/api/v1/todos/todo-1');
   // H1: the bare collection GET moved to /tasks as primary and may strict-fallback to the wide
   // /todos ledger on an N-1 Hub; collection POST create still has no legacy twin here.
   assert.equal(legacyPathForTaskPath('/api/v1/tasks', 'GET'), '/api/v1/todos');

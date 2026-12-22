@@ -53,7 +53,7 @@ function fixture(data = new Map()) {
     scope, generation: 1, selectionGeneration: 0, chatVisibilityRevision: 0, echoedMessages: new Set(),
     cancelDraftTimer() {}, async persistDraft() {}, closeTranscript() {}, releaseTerminal() {}, clearPendingDecisions() {},
     feedbackChanged() {}, async restoreOutbox() {}, async loadOfflineQueueForCurrentChat() {}, messaging: { flushDeferredWithdrawnRestore() {} },
-    async restoreCachedTranscript() {}, applyPendingShareDraft() {}, isChat: () => true, connectionGeneration: () => 1, owns: (g, s) => g === 1 && s === scope(),
+    async restoreCachedTranscript() {}, applyPendingShareDraft() {}, isChat: () => true, connectionGeneration: () => 1, pairingRevision: () => 0, owns: (g, s) => g === 1 && s === scope(),
     target(selected = this.selected) { return selected.id === row.id ? target : 'elsewhere'; }, imageLimits: () => ({ requestBytes: 4000000 }), draftTimer: -1,
     draft: '', sourceContext: '', draftRevision: '', repo() { return this.repository; }
   });

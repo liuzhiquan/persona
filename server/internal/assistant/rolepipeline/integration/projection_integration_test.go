@@ -478,6 +478,9 @@ func TestTodoListProjectsNeedsUserOnlyForOpenDecisions(t *testing.T) {
 			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
 		{id: "t_needs_done", want: "closed", todo: db.TodoRow{DoneAt: &doneAt},
 			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
+		{id: "t_needs_user_check", want: "blocked",
+			sup:     &db.TodoSupervisionRow{TodoID: "t_needs_user_check", Supervisor: "conv1", State: "user_check", Reviews: json.RawMessage("[]"), UpdatedAt: now},
+			session: proto.Session{State: proto.StateIdle, Status: "idle"}},
 	}
 	todos := make([]db.TodoRow, 0, len(seeds))
 	agents := make([]db.TodoAgentRow, 0, len(seeds))
@@ -541,5 +544,69 @@ func TestTodoListProjectsNeedsUserOnlyForOpenDecisions(t *testing.T) {
 	rp, _ := detail["role_pipeline"].(map[string]any)
 	if rp == nil || rp["effective_state"] != "blocked" {
 		t.Fatalf("blocked detail projection = %+v", detail["role_pipeline"])
+	}
+}
+
+func TestCoreTaskPipelineSummaryReconcilesOwnPlacementNotWaitingChildRollup(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	off, on := false, true
+	mem := &platformtest.MemStore{}
+	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
+		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	todos := []db.TodoRow{
+		{ID: "t_parent_own", Title: "Parent task", Origin: "conv1", CreatedAt: now.Add(-time.Hour), UpdatedAt: now},
+		{ID: "t_child_wait", Title: "Waiting child", Origin: "conv1", PartOf: "t_parent_own", WaitingKind: db.WaitingKindExternal, WaitingOn: "PR merge", CreatedAt: now.Add(-time.Hour), UpdatedAt: now},
+	}
+	agents := []db.TodoAgentRow{{TodoID: "t_parent_own", MachineID: "server", SessionID: "sess_parent", LinkedAt: now}}
+	pipelines := map[string][]byte{"t_parent_own": needsUserPipeline(t, "t_parent_own", "sess_parent", now)}
+	hub := &roleTestHub{}
+	hub.setSessions([]proto.Session{{MachineID: "server", SessionID: "sess_parent", Title: "Task", Cwd: "/code", State: proto.StateIdle, Status: "idle"}})
+	st := newRoleStore(todos, agents, pipelines)
+	st.MemStore = mem
+	svc := assistant.New(assistant.Options{
+		Hub: hub, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {},
+		Modules: kernel.Builtin(), ID: "assistant",
+	})
+	put := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"collaboration_roles":true,"tasks_kernel":true}`))
+	put.Header.Set(assistantwire.ManagerHeader, "assistant")
+	put.Header.Set(assistantwire.RoleHeader, "full")
+	putW := httptest.NewRecorder()
+	svc.ServeHTTP(putW, put)
+	if putW.Code != http.StatusOK {
+		t.Fatalf("enable collaboration roles + tasks kernel: status=%d body=%s", putW.Code, putW.Body.String())
+	}
+
+	parentRow := listProjectedTodo(t, svc, "t_parent_own")
+	if parentRow.RolePipeline == nil || parentRow.RolePipeline.EffectiveState != string(assistantwire.RolePipelineEffectiveStateTaskWaiting) {
+		t.Fatalf("list row effective_state = %+v, want %q from waiting child rollup", parentRow.RolePipeline, assistantwire.RolePipelineEffectiveStateTaskWaiting)
+	}
+
+	tasksReq := httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil)
+	tasksReq.Header.Set(assistantwire.ManagerHeader, "assistant")
+	tasksRec := httptest.NewRecorder()
+	svc.ServeHTTP(tasksRec, tasksReq)
+	if tasksRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/tasks status=%d body=%s", tasksRec.Code, tasksRec.Body.String())
+	}
+	var taskList assistantwire.TaskList
+	if err := json.Unmarshal(tasksRec.Body.Bytes(), &taskList); err != nil {
+		t.Fatalf("decode tasks: %v", err)
+	}
+	var parentTask *assistantwire.TaskSummary
+	for i := range taskList.Tasks {
+		if taskList.Tasks[i].ID == "t_parent_own" {
+			parentTask = &taskList.Tasks[i]
+			break
+		}
+	}
+	if parentTask == nil || parentTask.RolePipeline == nil {
+		t.Fatalf("missing Core task summary for t_parent_own: %+v", taskList.Tasks)
+	}
+	if parentTask.RolePipeline.EffectiveState != assistantwire.RolePipelineEffectiveStateBlocked {
+		t.Fatalf("Core task effective_state = %q, want %q from parent's own placement", parentTask.RolePipeline.EffectiveState, assistantwire.RolePipelineEffectiveStateBlocked)
 	}
 }

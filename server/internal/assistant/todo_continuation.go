@@ -401,19 +401,19 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 	agent := s.models().LauncherAgent(ctx, task.Machine, launcher)
 	model := strings.TrimSpace(task.Model)
 	tier := task.Tier
-	if task.Resolved != nil {
-		launcher = cmp.Or(task.Resolved.LegacyLauncher, task.Resolved.Runtime, launcher)
-		agent = cmp.Or(task.Resolved.Runtime, agent)
-		model = cmp.Or(task.Resolved.EffectiveModel(), model)
-		tier = cmp.Or(task.Resolved.Preset, tier)
-	} else if task.Tier != "" {
-		resolved, _, _, _, err := s.resolvePlanTask(ctx, task, launchadapt.DraftFromTaskPlan, s.taskKeep(ctx, task))
+	if keep := s.taskKeep(ctx, task); keep != nil || (task.Resolved == nil && task.Tier != "") {
+		resolved, _, _, _, err := s.resolvePlanTask(ctx, task, launchadapt.DraftFromTaskPlan, keep)
 		if err != nil {
 			return nil, err
 		}
 		launcher, agent = cmp.Or(resolved.LegacyLauncher, resolved.Runtime, launcher), cmp.Or(resolved.Runtime, agent)
 		model = cmp.Or(resolved.EffectiveModel(), model)
 		tier = cmp.Or(resolved.Preset, tier)
+	} else if task.Resolved != nil {
+		launcher = cmp.Or(task.Resolved.LegacyLauncher, task.Resolved.Runtime, launcher)
+		agent = cmp.Or(task.Resolved.Runtime, agent)
+		model = cmp.Or(task.Resolved.EffectiveModel(), model)
+		tier = cmp.Or(task.Resolved.Preset, tier)
 	}
 	opID, refresh := task.HandoffOperationID, false
 	if opID == "" {

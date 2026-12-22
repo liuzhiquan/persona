@@ -117,3 +117,14 @@ export function useQueueEntries(session: Session, pending: QueueCandidate[], mem
   };
   return { rows, accepted, planEdit };
 }
+
+/** Keep local sends tied to the server's queue when the queue strip is hidden. */
+export function QueueAcceptance({ session, pending, memory, onAccepted }: {
+  session: Session;
+  pending: QueueCandidate[];
+  memory: RefObject<QueueSnapshot | undefined>;
+  onAccepted: (ids: string[]) => void;
+}) {
+  useQueueEntries(session, pending, memory, onAccepted);
+  return null;
+}

@@ -672,6 +672,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			releaseEnv()
 		} else {
 			bindEnv(id)
+			if main && isAgy {
+				writeboundary.StoreConfinement(&h.writeSandboxed, id, writeProfile.ConfinementKey())
+			}
 			if n.state != nil {
 				if persisted, ok := n.state.get(id); ok {
 					st = persisted
@@ -944,6 +947,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	sendAutoDegraded := false
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)
+	if main && isAgy && !writeProfile.Sandboxed() {
+		h.writeSandboxed.Delete(id)
+	}
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.send", id)
 	err := telemetry.NodeSendOf(ctx).Runtime(&said, func() error { return h.peer.Call(cctx, "session.send", params, &said) })
 	if err != nil && revision && !revisionDeferred && supportsPolicy && !isGuest && rpcCode(err) == assistantwire.CodeConversationBusy {
@@ -1060,6 +1066,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		n.clearAgyStopped(id, sentAt)
 	}
 	queued := runtimeAnswerFlag(said, "queued")
+	if main && isAgy && !queued && params["steer"] != true {
+		writeboundary.StoreConfinement(&h.writeSandboxed, id, writeProfile.ConfinementKey())
+	}
 	if queued {
 		if !command {
 			n.ttft.disarmOwned(ttftKey, h.serial, ttftGen, sentAt)

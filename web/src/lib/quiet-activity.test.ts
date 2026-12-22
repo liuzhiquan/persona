@@ -13,6 +13,8 @@ const input = item(1, "user", "text", { text: raw });
 const finish = item(2, "assistant", "tool_use", { tool_name: "mcp__persona__supervision_finish", tool_use_id: "finish", tool_input: { visibility: "silent" } });
 const receipt = item(3, "user", "tool_result", { tool_use_id: "finish", text: '{"visibility":"silent","level":"triage"}' });
 const answer = item(4, "assistant", "text", { text: "The fictional checks are complete." });
+/** Words a round may end on and still fold: a formal reply keeps it on the main timeline (#38608). */
+const progress: Item = { ...answer, narration: true };
 const next = item(8, "user", "text", { text: "A separate real request" });
 const feed = (id: string, kind: FeedItem["kind"], seconds: number): FeedItem => ({ id, kind, conversation: "main", at: at(seconds) });
 const doneTodo = (id: string): Todo => ({ id, title: id, created_at: at(0), updated_at: at(0), done_at: at(1) });
@@ -43,7 +45,7 @@ describe("Background activity projection", () => {
       [[input, finish], true],
       [throughFinish, true],
       [throughFinish, false],
-      [[input, finish, { ...receipt, is_error: true, text: "Silent finish rejected." }, answer], false],
+      [[input, finish, { ...receipt, is_error: true, text: "Silent finish rejected." }, progress], false],
       [[input, item(2, "assistant", "tool_use", { tool_name: "Read" })], false],
     ] as const) {
       const split = splitBackgroundActivity(chatLines([...items], { main: true, live }), [taskCard], undefined, settlement);
@@ -60,7 +62,7 @@ describe("Background activity projection", () => {
     const image = item(8, "user", "image", { id: "i8#1", image: { mime: "image/png", lazy: true } });
     const realReply = item(9, "assistant", "text", { text: "The requested result." });
     const ownerCard = feed("owner-card", "task", 8);
-    const split = splitBackgroundActivity(chatLines([input, finish, { ...receipt, is_error: true }, answer, queued, image, realReply], { main: true }), [ownerCard]);
+    const split = splitBackgroundActivity(chatLines([input, finish, { ...receipt, is_error: true }, progress, queued, image, realReply], { main: true }), [ownerCard]);
     expect(split.timeline).toMatchObject([{ kind: "segment", seg: { user: { text: queued.text, images: [image] }, answer: realReply } }]);
     expect(split.timelineFeed).toEqual([ownerCard]);
     expect(split.activity).toHaveLength(1);
@@ -68,9 +70,18 @@ describe("Background activity projection", () => {
 
   it("uses a typed supervision source when an older history page lacks the injected heading", () => {
     const sourceInput = { ...input, source: { kind: "supervision" }, text: "Check the fictional task." };
-    const split = splitBackgroundActivity(chatLines([sourceInput, answer], { main: true }), []);
+    const split = splitBackgroundActivity(chatLines([sourceInput, progress], { main: true }), []);
     expect(split.timeline).toEqual([]);
     expect(split.activity).toHaveLength(1);
+  });
+
+  it("keeps a formal reply on the timeline when the silent finish was refused (#38608)", () => {
+    const refused = { ...receipt, is_error: true, text: "Silent finish rejected." };
+    for (const items of [[input, answer], [input, finish, refused, answer], [input, answer, finish, refused]]) {
+      const split = splitBackgroundActivity(chatLines(items, { main: true }), []);
+      expect(split.timeline).toMatchObject([{ kind: "segment", seg: { answer: { text: answer.text } } }]);
+      expect(split.activity).toEqual([]);
+    }
   });
 
   it("keeps a user-level wake and a pending user question visible", () => {

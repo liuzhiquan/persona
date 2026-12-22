@@ -2457,7 +2457,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "検証可能な完了条件（日本語）。"
+                "description": "検証可能な完了条件（日本語）。; guided writes only"
               },
               "goal": {
                 "type": "string",

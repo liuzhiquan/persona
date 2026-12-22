@@ -226,6 +226,10 @@
     <string name="machines_usage_scale_used">Used</string>
     <string name="machines_usage_scale_remaining">Remaining</string>
     <string name="machines_usage_scale_label">Display mode</string>
+    <string name="machines_usage_use_active">In use on %1$s</string>
+    <string name="machines_usage_use_active_cooling">In use on %1$s · quota used up · %2$s</string>
+    <string name="machines_usage_use_standby">Standby</string>
+    <string name="machines_usage_use_cooling">Quota used up · %1$s</string>
     <string name="machines_usage_stale_age">Out of date · %1$s</string>
     <string name="machines_usage_pace_over">Ahead of pace</string>
     <string name="machines_usage_pace_under">Behind pace</string>

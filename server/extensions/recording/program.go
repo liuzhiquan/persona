@@ -117,7 +117,7 @@ func (g *recordingGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
-	_, _ = w.Write([]byte(`{"error":"recording_http_not_declared"}`))
+	_, _ = w.Write([]byte(`{"code":"recording_http_not_declared","error":"recording_http_not_declared"}`))
 }
 
 func isCapturePath(path string) bool {
@@ -137,6 +137,7 @@ func validBearer(header, token string) bool {
 }
 
 type gatewayError struct {
+	Code    string `json:"code"`
 	Error   string `json:"error"`
 	Message string `json:"message"`
 }
@@ -144,7 +145,7 @@ type gatewayError struct {
 func writeGatewayError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = writeJSONValue(w, gatewayError{Error: code, Message: message})
+	_ = writeJSONValue(w, gatewayError{Code: code, Error: code, Message: message})
 }
 
 func (g *recordingGateway) drainRPC(ctx context.Context, req wire.DrainParams) (wire.DrainResult, error) {

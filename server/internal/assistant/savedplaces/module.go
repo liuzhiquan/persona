@@ -7,28 +7,33 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 )
 
-// ListToolName is the read-only saved-places tool this module answers. Its description and schema stay in
-// internal/prompts (mcp/places) and its name stays in package assistant's tool list; the kernel module only answers
-// it, behind the checks package assistant runs on every call.
-const ListToolName = "list_places"
+const (
+	// ListToolName is the read-only saved-places tool. Its description and schema stay in internal/prompts
+	// (mcp/places) and its name stays in package assistant's tool list; the component only answers it, behind the
+	// checks package assistant runs on every call.
+	ListToolName = "list_places"
+	// SaveToolName adds or changes a saved place after the user confirmed it. It follows the same checks as
+	// list_places and reaches the same Component instance and lock as the routes.
+	SaveToolName = "save_place"
+)
 
-// Module is the saved places as a module of the assistant's kernel ("saved-places"): it answers list_places through
-// the same Component the root's routes and save_place use, so the book and the Host are one boundary.
-type Module struct{ c *Component }
+// Name is the component's module name in the kernel registry.
+func (c *Component) Name() seam.ModuleName { return seam.NewModuleName("saved-places") }
 
-// NewModule is the kernel module for c.
-func NewModule(c *Component) Module { return Module{c: c} }
-
-// Name is the module's name in the kernel.
-func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved-places") }
-
-// Register registers list_places. The caller's identity, visibility and Inbox policy are checked by package assistant
-// before the call reaches the kernel; the answer here only reads the places.
-func (m Module) Register(k seam.Kernel) {
-	k.Tool(seam.NewTool(ListToolName, m.answerList))
+// Register adds the saved places' four HTTP routes and both tools through k, once, while assistant.New runs. The
+// caller's identity, visibility and Inbox policy are checked by package assistant before a tool reaches the kernel.
+func (c *Component) Register(k seam.Kernel) {
+	c.routes(k)
+	k.Tool(seam.NewTool(ListToolName, c.answerList))
+	k.Tool(seam.NewTool(SaveToolName, c.answerSave))
 }
 
 // answerList adapts the tool's raw arguments (list_places takes none) to ListTool.
-func (m Module) answerList(ctx context.Context, _ json.RawMessage) (string, error) {
-	return m.c.ListTool(ctx)
+func (c *Component) answerList(ctx context.Context, _ json.RawMessage) (string, error) {
+	return c.ListTool(ctx)
+}
+
+// answerSave adapts save_place's raw arguments to SaveTool.
+func (c *Component) answerSave(ctx context.Context, args json.RawMessage) (string, error) {
+	return c.SaveTool(ctx, args)
 }

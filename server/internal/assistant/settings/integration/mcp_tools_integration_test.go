@@ -97,6 +97,60 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 	}
 }
 
+func TestMCPDiscoveryDowngradedAssistantUsesAgentFold(t *testing.T) {
+	hub := newBatchTestHub("en", false)
+	store := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	req := json.RawMessage(`{"assistant":true,"session_id":"ordinary","with_sota_surface":true,"with_sota_surface_scene":true}`)
+	decode := func() (folding bool, sota any, tools []struct {
+		Name         string `json:"name"`
+		DeferLoading bool   `json:"defer_loading"`
+	}) {
+		t.Helper()
+		out, handled, err := s.NodeRequest(t.Context(), "other-machine", assistantwire.NodeMCPTools, req)
+		if err != nil || !handled {
+			t.Fatalf("downgraded discovery: handled=%v, %v", handled, err)
+		}
+		body, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Folding     bool `json:"folding"`
+			SOTASurface any  `json:"sota_surface"`
+			Tools       []struct {
+				Name         string `json:"name"`
+				DeferLoading bool   `json:"defer_loading"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(body, &reply); err != nil {
+			t.Fatalf("decode reply: %v", err)
+		}
+		return reply.Folding, reply.SOTASurface, reply.Tools
+	}
+	folding, sota, tools := decode()
+	if !folding || sota != nil || len(tools) == 0 {
+		t.Fatalf("downgraded folded reply: folding=%v sota=%v tools=%d", folding, sota, len(tools))
+	}
+	for _, tool := range tools {
+		if tool.Name == "ask_user" || tool.Name == "task_plan" {
+			t.Fatalf("downgraded agent list exposed assistant tool %s", tool.Name)
+		}
+	}
+	if err := s.SaveToolFolding(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	folding, sota, tools = decode()
+	if folding || sota != nil {
+		t.Fatalf("downgraded unfolded reply: folding=%v sota=%v", folding, sota)
+	}
+	for _, tool := range tools {
+		if tool.DeferLoading {
+			t.Fatalf("downgraded unfolded agent tool %s should not have defer_loading", tool.Name)
+		}
+	}
+}
+
 // TestSettingsV2ShellWriteGuards covers the contract left after the settings_v2
 // boolean shell graduated with the protocol-2 floor. The opt-out 409 and its
 // explicit-manager target gate are retired, so a boolean compat write is accepted

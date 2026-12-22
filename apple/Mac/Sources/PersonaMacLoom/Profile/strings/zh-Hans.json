@@ -289,6 +289,7 @@
   "Layout.Recommendation.Safe": "可安全应用：{0} 项",
   "Layout.Recommendation.CustomKept": "已保留自定义：{0} 项",
   "Layout.Recommendation.Reassurance": "仅会一次性应用勾选的变更；应用后可随时撤销本次更新。",
+  "Layout.Recommendation.SelectionLimit": "勾选的改动过多，请先取消部分再应用。每次更新最多可包含 64 个步骤和 256 个条目变更。",
   "Layout.Recommendation.CustomSettings": "你的个人自定义（默认不勾选以保留）",
   "Layout.Recommendation.Custom": "已自定义",
   "Layout.Recommendation.Apply": "应用更新",

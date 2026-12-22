@@ -31,7 +31,7 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		return c
 	}
 	h := logicalHistoryHost{s, s, s}
-	s.branches.CompareAndSwap(nil, logicalhistory.New(h, h, logicalhistory.WithPendingInteractions(s.pendingInteractionsForSession), logicalhistory.WithOpenPlanIDs(s.openPlanIDsForSession)))
+	s.branches.CompareAndSwap(nil, logicalhistory.New(h, h, logicalhistory.WithPendingInteractions(s.pendingInteractionsForSession), logicalhistory.WithOpenPlanIDs(s.openPlanIDsForSession), logicalhistory.WithReplyMarks(s.mainBackgroundFolded, func(ctx context.Context) bool { return s.settings(ctx).mainBackgroundToNotifications() })))
 	return s.branches.Load()
 }
 

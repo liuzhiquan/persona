@@ -28,6 +28,8 @@ const item = (seq: number, role: Item["role"], kind: Item["kind"], extra: Partia
   id: `x${++id}#0`, seq, ts: at(seq), role, kind, ...extra,
 });
 const answer = (seq: number, text = "The fictional checks are complete.") => item(seq, "assistant", "text", { text });
+/** Words a round may end on and still fold: a formal reply keeps it on the main timeline (#38608). */
+const progress = (seq: number, text = "Checking the fictional release.") => item(seq, "assistant", "text", { text, narration: true });
 const call = (seq: number, name: string, tool_input: Record<string, unknown> = {}) =>
   item(seq, "assistant", "tool_use", { tool_name: `mcp__persona__${name}`, tool_use_id: `call${seq}`, tool_input });
 const result = (seq: number, use: Item, text = "{}", is_error = false) =>
@@ -113,16 +115,16 @@ describe("owner card answer rounds", () => {
   it("recovers the server's historical card receipt with and without stored source context", () => {
     const metadata = `<persona-context kind="message-source">\n${JSON.stringify(cardNotice)}\n</persona-context>\n\n`;
     for (const text of [cardAnswer, partialCardAnswer, metadata + cardAnswer, ...retryPreludes.map((line) => `${line}\n\n${cardAnswer}`)]) {
-      expect(roundOf([cardInput(text), answer(2)], cardNotice)).toBeUndefined();
+      expect(roundOf([cardInput(text), progress(2)], cardNotice)).toBeUndefined();
     }
-    expect(roundOf([cardInput(cardAnswer, { client_msg_id: `segment-once:relay-${"a".repeat(24)}-retry` }), answer(2)], cardNotice)).toBeUndefined();
+    expect(roundOf([cardInput(cardAnswer, { client_msg_id: `segment-once:relay-${"a".repeat(24)}-retry` }), progress(2)], cardNotice)).toBeUndefined();
   });
 
   it("requires the real receipt and rejects user text and system-only endings", () => {
     for (const text of [closedCard, expiredCard, expiredAfterUserSpoke, `> ${cardAnswer}`, `Quoted words\n\n${cardAnswer}`,
       `${cardAnswer}\nThis was pasted afterwards.`, cardAnswer.replace(" → ", ": "),
       `<persona-context kind="message-source">{"author":"user"}</persona-context>\n${cardAnswer}`]) {
-      expect(roundOf([cardInput(text), answer(2)], cardNotice)).toBe("notice");
+      expect(roundOf([cardInput(text), progress(2)], cardNotice)).toBe("notice");
     }
     expect(roundOf([cardInput(cardAnswer, { client_msg_id: "user-message" })], cardNotice)).toBe("notice");
     const relayId = `relay-${"a".repeat(24)}`;
@@ -139,7 +141,7 @@ describe("owner card answer rounds", () => {
       const working = chatLines([input, answer(2, "I have started.")], { ...opts, live: true });
       expect(working).toMatchObject([{ kind: "segment", live: true, seg: { answer: { text: "I have started." } } }]);
       const finish = call(2, "supervision_finish", { visibility: "silent" });
-      const lines = chatLines([input, finish, result(3, finish, '{"visibility":"silent"}'), answer(4), supervision(5), answer(6)], opts);
+      const lines = chatLines([input, finish, result(3, finish, '{"visibility":"silent"}'), answer(4), supervision(5), progress(6)], opts);
       expect(lines[0]).toMatchObject({ kind: "segment", seg: { user: { source: cardNotice }, answer: { text: "The fictional checks are complete." } } });
       if (opts.pushGrading) expect(lines[1]).toMatchObject({ kind: "supervision", foldCategory: "supervision" });
     }
@@ -181,7 +183,7 @@ describe("backgroundFoldCategory", () => {
       injected: { kind: "followup", state: "once", ...(title === undefined ? {} : { title }), line: "Follow-up" },
       source: { kind: "followup", ...(title === undefined ? {} : { title }) },
     });
-    expect(backgroundFoldCategory({ items: [input, answer(2)], source: input.source }, { leaderFocused: true })).toBeUndefined();
+    expect(backgroundFoldCategory({ items: [input, progress(2)], source: input.source }, { leaderFocused: true })).toBeUndefined();
     expect(kinds(chatLines([input, answer(2)], { background: true, main: false }))).toEqual(["segment"]);
   });
 
@@ -191,63 +193,63 @@ describe("backgroundFoldCategory", () => {
       injected: { kind: "followup", state, title: "Existing request", line: "Continue existing work" },
       source: { kind: "followup", title: "Existing request" },
     });
-    expect(backgroundFoldCategory({ items: [input, answer(2)], source: input.source }, { leaderFocused: true })).toBeUndefined();
+    expect(backgroundFoldCategory({ items: [input, progress(2)], source: input.source }, { leaderFocused: true })).toBeUndefined();
     expect(kinds(chatLines([input, answer(2)], { background: true, main: false }))).toEqual(["segment"]);
   });
 
   it("still folds a titled scheduled follow-up that does not continue own work", () => {
     const input = scheduled(1, "followup");
-    expect(backgroundFoldCategory({ items: [input, answer(2)], source: input.source }, { leaderFocused: true })).toBe("patrol");
+    expect(backgroundFoldCategory({ items: [input, progress(2)], source: input.source }, { leaderFocused: true })).toBe("patrol");
   });
 
   it.each(["patrol", "followup"] as const)("keeps an owner-subscribed %s round visible", (kind) => {
-    expect(roundOf([scheduled(1, kind, "asked"), answer(2)], { kind, push: "asked" })).toBe("patrol");
-    expect(roundOf([scheduled(1, kind, "asked"), answer(2)], { kind, push: "asked", owner_subscribed: true })).toBeUndefined();
+    expect(roundOf([scheduled(1, kind, "asked"), progress(2)], { kind, push: "asked" })).toBe("patrol");
+    expect(roundOf([scheduled(1, kind, "asked"), progress(2)], { kind, push: "asked", owner_subscribed: true })).toBeUndefined();
     // Explicit subscription also outranks a quiet-run receipt.
     const [use, receipt] = quietReceipt(2);
-    expect(roundOf([scheduled(1, kind), use, receipt, answer(4)], { kind, owner_subscribed: true })).toBeUndefined();
+    expect(roundOf([scheduled(1, kind), use, receipt, progress(4)], { kind, owner_subscribed: true })).toBeUndefined();
   });
 
   it("keeps an owner-quoted relay visible without relying on the legacy text marker", () => {
-    expect(roundOf([relayed(1), answer(2)], { kind: "conversation" })).toBe("conversation");
-    expect(roundOf([relayed(1), answer(2)], { kind: "conversation", owner_quoted: true })).toBeUndefined();
+    expect(roundOf([relayed(1), progress(2)], { kind: "conversation" })).toBe("conversation");
+    expect(roundOf([relayed(1), progress(2)], { kind: "conversation", owner_quoted: true })).toBeUndefined();
   });
 
   it("preserves legacy heuristics when both owner booleans are false or absent", () => {
     for (const flags of [{}, { owner_subscribed: false, owner_quoted: false }]) {
-      expect(roundOf([relayed(1), answer(2)], { kind: "conversation", ...flags })).toBe("conversation");
+      expect(roundOf([relayed(1), progress(2)], { kind: "conversation", ...flags })).toBe("conversation");
       // Historical records still use the canonical text fallback when the field is missing or false.
-      expect(roundOf([relayed(1, "Check the release.", true), answer(2)], { kind: "conversation", ...flags })).toBeUndefined();
-      expect(roundOf([scheduled(1, "patrol", "asked"), answer(2)], { kind: "patrol", push: "asked", ...flags })).toBe("patrol");
+      expect(roundOf([relayed(1, "Check the release.", true), progress(2)], { kind: "conversation", ...flags })).toBeUndefined();
+      expect(roundOf([scheduled(1, "patrol", "asked"), progress(2)], { kind: "patrol", push: "asked", ...flags })).toBe("patrol");
       // Plan A (#36137): routine patrols without owner_subscribed fold by default, matching server fold_background.go.
-      expect(roundOf([scheduled(1, "patrol"), answer(2)], { kind: "patrol", ...flags })).toBe("patrol");
-      expect(roundOf([scheduled(1, "scheduled_task"), answer(2)], { kind: "scheduled_task", ...flags })).toBe("scheduled_task");
+      expect(roundOf([scheduled(1, "patrol"), progress(2)], { kind: "patrol", ...flags })).toBe("patrol");
+      expect(roundOf([scheduled(1, "scheduled_task"), progress(2)], { kind: "scheduled_task", ...flags })).toBe("scheduled_task");
       const [use, receipt] = quietReceipt(2);
-      expect(roundOf([scheduled(1, "patrol"), use, receipt, answer(4)], { kind: "patrol", ...flags })).toBe("patrol");
+      expect(roundOf([scheduled(1, "patrol"), use, receipt, progress(4)], { kind: "patrol", ...flags })).toBe("patrol");
     }
   });
 
   it("folds an unpromoted supervision round, running or done", () => {
-    expect(roundOf([supervision(1), answer(2)], { kind: "supervision" })).toBe("supervision");
-    const lines = chatLines([supervision(1), answer(2)], on);
+    expect(roundOf([supervision(1), progress(2)], { kind: "supervision" })).toBe("supervision");
+    const lines = chatLines([supervision(1), progress(2)], on);
     expect(category(lines)).toBe("supervision");
   });
 
   it("folds a relay's progress news but keeps one carrying the owner's quoted request", () => {
-    expect(roundOf([relayed(1), answer(2)], { kind: "conversation" })).toBe("conversation");
-    expect(roundOf([relayed(1, "Check the release.", true), answer(2)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([relayed(1), progress(2)], { kind: "conversation" })).toBe("conversation");
+    expect(roundOf([relayed(1, "Check the release.", true), progress(2)], { kind: "conversation" })).toBeUndefined();
   });
 
   it("folds patrol and titled follow-up rounds by default unless owner-subscribed or untitled/continuing own work (#36137)", () => {
-    expect(roundOf([scheduled(1, "patrol", "asked"), answer(2)], { kind: "patrol", title: "Morning brief", push: "asked" })).toBe("patrol");
-    expect(roundOf([scheduled(1, "followup", "asked"), answer(2)], { kind: "followup", title: "Morning brief", push: "asked" })).toBe("patrol");
-    expect(roundOf([scheduled(1, "patrol"), answer(2)], { kind: "patrol", title: "Morning brief" })).toBe("patrol");
-    expect(roundOf([scheduled(1, "followup"), answer(2)], { kind: "followup", title: "Morning brief" })).toBe("patrol");
+    expect(roundOf([scheduled(1, "patrol", "asked"), progress(2)], { kind: "patrol", title: "Morning brief", push: "asked" })).toBe("patrol");
+    expect(roundOf([scheduled(1, "followup", "asked"), progress(2)], { kind: "followup", title: "Morning brief", push: "asked" })).toBe("patrol");
+    expect(roundOf([scheduled(1, "patrol"), progress(2)], { kind: "patrol", title: "Morning brief" })).toBe("patrol");
+    expect(roundOf([scheduled(1, "followup"), progress(2)], { kind: "followup", title: "Morning brief" })).toBe("patrol");
     // An untitled follow-up without an injected marker may be the owner's own reminder: fail closed.
     const untitled = item(1, "user", "text", { text: "Remind me", source: { kind: "followup" } });
-    expect(roundOf([untitled, answer(2)], untitled.source)).toBeUndefined();
+    expect(roundOf([untitled, progress(2)], untitled.source)).toBeUndefined();
     const [use, receipt] = quietReceipt(2);
-    expect(roundOf([scheduled(1, "patrol"), use, receipt, answer(4)], { kind: "patrol", title: "Morning brief" })).toBe("patrol");
+    expect(roundOf([scheduled(1, "patrol"), use, receipt, progress(4)], { kind: "patrol", title: "Morning brief" })).toBe("patrol");
   });
 
   it("uses the inner tool and arguments for full background folding", () => {
@@ -265,31 +267,32 @@ describe("backgroundFoldCategory", () => {
   it("aligns task_review boundaries with server Plan A (#36137): autonomous accepted folds, owner-facing & incomplete fail visible", () => {
     // Ordinary autonomous accepted closeout (without background:true receipt) folds into background activity.
     const accepted = call(2, "task_review", { verdict: "accepted", note: "All checks passed." });
-    expect(roundOf([relayed(1), accepted, result(3, accepted, "{}"), answer(4)], { kind: "conversation" })).toBe("conversation");
-    expect(kinds(chatLines([relayed(1), accepted, result(3, accepted, "{}"), answer(4)], on))).toEqual(["supervision"]);
+    expect(roundOf([relayed(1), accepted, result(3, accepted, "{}"), progress(4)], { kind: "conversation" })).toBe("conversation");
+    expect(kinds(chatLines([relayed(1), accepted, result(3, accepted, "{}"), progress(4)], on))).toEqual(["supervision"]);
+    expect(kinds(chatLines([relayed(1), accepted, result(3, accepted, "{}"), answer(4)], on))).toEqual(["segment"]);
 
     // user_check:true, needs_user, escalated parked/rework, and truncated/incomplete inputs stay fail-visible.
     const checked = call(2, "task_review", { verdict: "accepted", user_check: true });
-    expect(roundOf([relayed(1), checked, result(3, checked, "{}"), answer(4)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([relayed(1), checked, result(3, checked, "{}"), progress(4)], { kind: "conversation" })).toBeUndefined();
     expect(kinds(chatLines([relayed(1), checked, result(3, checked, "{}"), answer(4)], on))).toEqual(["segment"]);
 
     const needsUser = call(2, "task_review", { verdict: "needs_user" });
-    expect(roundOf([relayed(1), needsUser, result(3, needsUser, '{"background":true}'), answer(4)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([relayed(1), needsUser, result(3, needsUser, '{"background":true}'), progress(4)], { kind: "conversation" })).toBeUndefined();
 
     const escalatedRework = call(2, "task_review", { verdict: "rework" });
-    expect(roundOf([relayed(1), escalatedRework, result(3, escalatedRework, "waits for the user"), answer(4)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([relayed(1), escalatedRework, result(3, escalatedRework, "waits for the user"), progress(4)], { kind: "conversation" })).toBeUndefined();
     const internalRework = call(2, "task_review", { verdict: "rework" });
-    expect(roundOf([relayed(1), internalRework, result(3, internalRework, '{"background":true}'), answer(4)], { kind: "conversation" })).toBe("conversation");
+    expect(roundOf([relayed(1), internalRework, result(3, internalRework, '{"background":true}'), progress(4)], { kind: "conversation" })).toBe("conversation");
 
     const incomplete = { ...call(2, "task_review", {}), stored: { complete: false } };
-    expect(roundOf([relayed(1), incomplete, result(3, incomplete, "{}", true), answer(4)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([relayed(1), incomplete, result(3, incomplete, "{}", true), progress(4)], { kind: "conversation" })).toBeUndefined();
   });
 
   it("fails visible when an accepted/parked/rework task_review lacks a complete paired result (#36137)", () => {
     const source = { kind: "conversation" as const };
     // An accepted call with no paired tool_result (partial load window / receipt not persisted) is an unpaired call.
     const acceptedNoResult = call(2, "task_review", { verdict: "accepted", note: "done" });
-    expect(roundOf([relayed(1), acceptedNoResult, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), acceptedNoResult, progress(4)], source)).toBeUndefined();
     const noResultSplit = splitBackgroundActivity(chatLines([relayed(1), acceptedNoResult, answer(4)], on), []);
     expect(noResultSplit.activity).toHaveLength(0);
     expect(noResultSplit.timeline.length).toBeGreaterThan(0);
@@ -297,33 +300,33 @@ describe("backgroundFoldCategory", () => {
     // A paired but truncated receipt (stored.complete=false or full_size) is incomplete and must stay visible.
     const acceptedCut = call(2, "task_review", { verdict: "accepted" });
     const cutResult = { ...result(3, acceptedCut, '{"ok":true'), stored: { complete: false } };
-    expect(roundOf([relayed(1), acceptedCut, cutResult, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), acceptedCut, cutResult, progress(4)], source)).toBeUndefined();
     const acceptedFull = call(2, "task_review", { verdict: "accepted" });
     const fullResult = { ...result(3, acceptedFull, "{}"), full_size: 123456 };
-    expect(roundOf([relayed(1), acceptedFull, fullResult, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), acceptedFull, fullResult, progress(4)], source)).toBeUndefined();
 
     // A truncated error receipt also fails closed (the generic error skip must not hide it).
     const acceptedCutError = call(2, "task_review", { verdict: "accepted" });
     const cutError = { ...result(3, acceptedCutError, "boom", true), stored: { complete: false } };
-    expect(roundOf([relayed(1), acceptedCutError, cutError, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), acceptedCutError, cutError, progress(4)], source)).toBeUndefined();
 
     // Complete, non-error receipts fold under Plan A: an empty object and plain-text receipts are valid.
     for (const receipt of ["{}", "Accepted autonomously.", '{"ok":true,"verdict":"accepted"}']) {
       const accepted = call(2, "task_review", { verdict: "accepted", note: "All checks passed." });
-      expect(roundOf([relayed(1), accepted, result(3, accepted, receipt), answer(4)], source)).toBe("conversation");
+      expect(roundOf([relayed(1), accepted, result(3, accepted, receipt), progress(4)], source)).toBe("conversation");
     }
 
     // parked/rework without a result hit the same unpaired boundary; a complete non-escalating receipt still folds.
     const parkedNoResult = call(2, "task_review", { verdict: "parked" });
-    expect(roundOf([relayed(1), parkedNoResult, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), parkedNoResult, progress(4)], source)).toBeUndefined();
     const reworkNoResult = call(2, "task_review", { verdict: "rework" });
-    expect(roundOf([relayed(1), reworkNoResult, answer(4)], source)).toBeUndefined();
+    expect(roundOf([relayed(1), reworkNoResult, progress(4)], source)).toBeUndefined();
     const parkedSettled = call(2, "task_review", { verdict: "parked" });
-    expect(roundOf([relayed(1), parkedSettled, result(3, parkedSettled, '{"background":true}'), answer(4)], source)).toBe("conversation");
+    expect(roundOf([relayed(1), parkedSettled, result(3, parkedSettled, '{"background":true}'), progress(4)], source)).toBe("conversation");
 
     // Strict detach also fails closed on a missing result for an accepted verdict.
     const strictAccepted = call(2, "task_review", { verdict: "accepted" });
-    expect(backgroundFoldCategory({ items: [relayed(1), strictAccepted, answer(4)], source }, { strictDetach: true })).toBeUndefined();
+    expect(backgroundFoldCategory({ items: [relayed(1), strictAccepted, progress(4)], source }, { strictDetach: true })).toBeUndefined();
   });
 
   it("keeps an unsourced main-triage task_review visible through the legacy activity path when unpaired/truncated (#36137 rework)", () => {
@@ -391,14 +394,14 @@ describe("backgroundFoldCategory", () => {
   );
 
   it("folds an external scheduled task, the extension's info events, and done task notices", () => {
-    expect(roundOf([scheduled(1, "scheduled_task"), answer(2)], { kind: "scheduled_task", title: "codex heartbeat" })).toBe("scheduled_task");
-    expect(roundOf([extensionEvent(1, "info"), answer(2)])).toBe("extension");
-    expect(roundOf([extensionEvent(1, "warning"), answer(2)])).toBeUndefined();
-    expect(roundOf([extensionEvent(1, "critical"), answer(2)])).toBeUndefined();
-    expect(roundOf([taskNotice(1, "done"), answer(2)])).toBe("notice");
+    expect(roundOf([scheduled(1, "scheduled_task"), progress(2)], { kind: "scheduled_task", title: "codex heartbeat" })).toBe("scheduled_task");
+    expect(roundOf([extensionEvent(1, "info"), progress(2)])).toBe("extension");
+    expect(roundOf([extensionEvent(1, "warning"), progress(2)])).toBeUndefined();
+    expect(roundOf([extensionEvent(1, "critical"), progress(2)])).toBeUndefined();
+    expect(roundOf([taskNotice(1, "done"), progress(2)])).toBe("notice");
     for (const state of ["needs", "failed", "interrupted"] as const) {
       const input = { ...taskNotice(1, state), source: cardNotice };
-      expect(roundOf([input, answer(2)], cardNotice)).toBeUndefined();
+      expect(roundOf([input, progress(2)], cardNotice)).toBeUndefined();
       expect(kinds(chatLines([input], on))).toEqual(["segment"]);
     }
   });
@@ -441,7 +444,7 @@ describe("backgroundFoldCategory", () => {
     expect(roundOf([relayed(1), review, result(3, review, '{"background":true}')], { kind: "conversation" })).toBeUndefined();
     const silentFinish = call(2, "supervision_finish", { visibility: "silent" });
     const userFinish = result(3, silentFinish, '{"visibility":"user"}');
-    expect(roundOf([supervision(1), silentFinish, userFinish, answer(4)], { kind: "supervision" })).toBeUndefined();
+    expect(roundOf([supervision(1), silentFinish, userFinish, progress(4)], { kind: "supervision" })).toBeUndefined();
     // The model_refusal, interruption and terminal API error notices all keep the round on the main screen.
     const refusal = item(2, "system", "notice", { text: "refused", model_refusal: { kind: "refusal", reason: "safety" } as never });
     expect(roundOf([relayed(1), refusal], { kind: "conversation" })).toBeUndefined();
@@ -474,22 +477,22 @@ describe("backgroundFoldCategory", () => {
 
   it("reads item.supervision_user and the client-only supervisionUser as promotions", () => {
     const wire = { ...relayed(1), supervision_user: true };
-    expect(roundOf([wire, answer(2)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([wire, progress(2)], { kind: "conversation" })).toBeUndefined();
     const camel = { ...relayed(1), supervisionUser: true };
-    expect(roundOf([camel, answer(2)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([camel, progress(2)], { kind: "conversation" })).toBeUndefined();
     const folded = { ...relayed(1), fold: { items: 2, tools: 1, thoughts: 0, through_seq: 4, supervision_user: true } };
-    expect(roundOf([folded, answer(2)], { kind: "conversation" })).toBeUndefined();
+    expect(roundOf([folded, progress(2)], { kind: "conversation" })).toBeUndefined();
   });
 });
 
 describe("chatLines full-caliber folding", () => {
   const cases: [string, () => Item[]][] = [
-    ["supervision", () => [supervision(1), answer(2)]],
-    ["conversation", () => [relayed(1), answer(2)]],
-    ["patrol", () => [scheduled(1, "patrol", "asked"), answer(2)]],
-    ["scheduled_task", () => [scheduled(1, "scheduled_task"), answer(2)]],
-    ["extension", () => [extensionEvent(1, "info"), answer(2)]],
-    ["notice", () => [taskNotice(1, "done"), answer(2)]],
+    ["supervision", () => [supervision(1), progress(2)]],
+    ["conversation", () => [relayed(1), progress(2)]],
+    ["patrol", () => [scheduled(1, "patrol", "asked"), progress(2)]],
+    ["scheduled_task", () => [scheduled(1, "scheduled_task"), progress(2)]],
+    ["extension", () => [extensionEvent(1, "info"), progress(2)]],
+    ["notice", () => [taskNotice(1, "done"), progress(2)]],
   ];
 
   it("folds every category when pushGrading is on, and the drawer keeps one line each", () => {
@@ -521,13 +524,13 @@ describe("chatLines full-caliber folding", () => {
     // The older main rules never fold a scheduled task, an extension event or a done task notice when push grading is off.
     for (const name of ["patrol", "scheduled_task", "extension", "notice"]) {
       const build = cases.find(([n]) => n === name)![1];
-      const lines = chatLines([...build(), next(9)], off);
+      const lines = chatLines([build()[0]!, answer(2), next(9)], off);
       expect(lines.some((l) => l.kind === "supervision"), `${name} stays visible`).toBe(false);
     }
     // A sourced supervision round folds on the older path; a routine conversation relay now folds too (the retired
     // fold_routine_relay_replies opt-in is merged into the default background fold).
-    expect(kinds(chatLines([supervision(1), answer(2), next(9)], off))).toEqual(["supervision", "segment"]);
-    expect(kinds(chatLines([relayed(1), answer(2), next(9)], off))).toEqual(["supervision", "segment"]);
+    expect(kinds(chatLines([supervision(1), progress(2), next(9)], off))).toEqual(["supervision", "segment"]);
+    expect(kinds(chatLines([relayed(1), progress(2), next(9)], off))).toEqual(["supervision", "segment"]);
   });
 
   it("with main_background_folded off folds nothing", () => {
@@ -536,7 +539,7 @@ describe("chatLines full-caliber folding", () => {
   });
 
   it("folds an unmarked patrol under Plan A while keeping owner-subscribed patrols and notify_user rounds visible", () => {
-    const routinePatrol = chatLines([scheduled(1, "patrol"), answer(2), next(9)], on);
+    const routinePatrol = chatLines([scheduled(1, "patrol"), progress(2), next(9)], on);
     expect(kinds(routinePatrol)).toEqual(["supervision", "segment"]);
     const subscribed = chatLines([
       { ...scheduled(1, "patrol"), source: { kind: "patrol", title: "Morning brief", owner_subscribed: true } },
@@ -552,7 +555,7 @@ describe("chatLines full-caliber folding", () => {
   it("aligns notify_user through chatLines: plain and quoted P1 stay, an explicit P1 without the owner's words folds", () => {
     const round = (input: Record<string, unknown>) => {
       const notify = call(2, "notify_user", input);
-      return chatLines([relayed(1), notify, result(3, notify, "{}"), answer(4), next(9)], on);
+      return chatLines([relayed(1), notify, result(3, notify, "{}"), progress(4), next(9)], on);
     };
     // A plain notice rings the owner: the round stays on the main screen through chatLines.
     expect(kinds(round({ title: "Done", body: "The release is out" })).includes("supervision")).toBe(false);
@@ -565,8 +568,9 @@ describe("chatLines full-caliber folding", () => {
   });
 
   it("never folds the round holding the reply the session needs attended (latestReplyNeedsAttention)", () => {
-    // A relayed round whose answer is the latest text, with the session blocked or errored but no pending card.
-    const items = [relayed(1), answer(2), next(9)];
+    // A relayed round whose silent finish the session's blocked or errored state outranks, with no pending card.
+    const finish = call(2, "supervision_finish", { visibility: "silent" });
+    const items = [relayed(1), finish, result(3, finish, '{"visibility":"silent"}'), answer(4), next(9)];
     const folded = chatLines(items, routine);
     expect(kinds(folded)).toEqual(["supervision", "segment"]);
     const kept = chatLines(items, { ...routine, latestReplyNeedsAttention: true });
@@ -585,7 +589,7 @@ describe("chatLines full-caliber folding", () => {
 
 describe("quiet-activity with full-caliber rounds", () => {
   it("moves each folded round's task/routed/answered feed into background activity", () => {
-    const items = [relayed(1), answer(2), scheduled(8, "scheduled_task"), answer(9), next(15)];
+    const items = [relayed(1), progress(2), scheduled(8, "scheduled_task"), progress(9), next(15)];
     const lines = chatLines(items, routine);
     const feed: FeedItem[] = [
       { id: "before", kind: "task", conversation: "main", at: at(0) },
@@ -606,26 +610,26 @@ describe("quiet-activity with full-caliber rounds", () => {
 describe("a finished relay round's substantive reply with push grading on", () => {
   const delivery = "The fictional release is out: build 42 passed every check and the notes are published.";
 
-  it("folds a finished substantive relay round into the conversation group by default, keeping the reply replayable", () => {
-    const relayAnswers = (lines: ReturnType<typeof chatLines>) =>
-      lines.flatMap((l) => l.kind === "supervision" ? l.lines.flatMap((c) => c.kind === "segment" ? [c.seg.answer] : []) : []);
-    const lines = chatLines([relayed(1), answer(2, delivery), next(9)], on);
-    // Phase 3B merged the old fold_routine_relay_replies opt-in into the default fold: the relay round collapses into
-    // a conversation background group, while the owner's separate real request stays its own visible segment.
-    expect(kinds(lines)).toEqual(["supervision", "segment"]);
-    expect(lines[0]).toMatchObject({ kind: "supervision", foldCategory: "conversation" });
-    expect(relayAnswers(lines)).toContainEqual(expect.objectContaining({ text: delivery }));
-    // The same with tool work before the reply folds as one group too.
-    const look = call(2, "todo_get", { id: "t-1" });
-    const worked = chatLines([relayed(1), look, result(3, look, "{}"), answer(4, delivery), next(9)], on);
-    expect(kinds(worked)).toEqual(["supervision", "segment"]);
-    expect(relayAnswers(worked)).toContainEqual(expect.objectContaining({ text: delivery }));
+  it("keeps a finished round's formal reply on the main timeline whoever started it (#38608)", () => {
+    const look = call(3, "todo_get", { id: "t-1" });
+    for (const [name, build] of [
+      ["relay", () => [relayed(1)]], ["supervision", () => [supervision(1)]], ["patrol", () => [scheduled(1, "patrol", "asked")]],
+      ["scheduled task", () => [scheduled(1, "scheduled_task")]], ["extension", () => [extensionEvent(1, "info")]],
+      ["notice", () => [taskNotice(1, "done")]],
+    ] as [string, () => Item[]][]) {
+      for (const opts of [on, off, routine]) for (const work of [[], [progress(2), look, result(4, look, "{}")]]) {
+        const lines = chatLines([...build(), ...work, answer(5, delivery), next(9)], opts);
+        expect(kinds(lines), name).toEqual(["segment", "segment"]);
+        expect(lines[0], name).toMatchObject({ seg: { answer: { text: delivery } } });
+        expect(splitBackgroundActivity(lines, []).activity, name).toHaveLength(0);
+      }
+    }
   });
 
-  it("folds routine relay replies under the default full fold without a separate opt-in", () => {
-    const lines = chatLines([relayed(1), answer(2, delivery), next(9)], routine);
+  it("folds a round whose last words come before more work", () => {
+    const look = call(3, "todo_get", { id: "t-1" });
+    const lines = chatLines([relayed(1), answer(2, "Looking it up."), look, result(4, look, "{}"), next(9)], on);
     expect(kinds(lines)).toEqual(["supervision", "segment"]);
-    expect(category(lines)).toBe("conversation");
   });
 
   it("keeps running live tail round visible while folding settled narration, tool-only, or empty routine relay work", () => {
@@ -641,7 +645,7 @@ describe("a finished relay round's substantive reply with push grading on", () =
   it("collapses a settled ask_user background round through chatLines while keeping an active one visible", () => {
     const ask = call(2, "ask_user", { question: "Approve deploy?" });
     const receipt = result(3, ask, '{"interaction_id":"ix-99"}');
-    const items = [supervision(1), ask, receipt, answer(4, "Deploy approved and completed."), next(9)];
+    const items = [supervision(1), ask, receipt, progress(4, "Deploy approved and completed."), next(9)];
     // Active interaction: stays open (fail-visible).
     const activeLines = chatLines(items, { ...on, activePending: { activeInteractionIds: new Set(["ix-99"]) } });
     expect(kinds(activeLines)).toEqual(["segment", "segment"]);
@@ -651,28 +655,16 @@ describe("a finished relay round's substantive reply with push grading on", () =
     expect(category(settledLines)).toBe("settled_approval");
   });
 
-  it("keeps a round that settled silent or graded itself background news folded", () => {
+  it("keeps a round that settled silent folded, and background news without a formal reply", () => {
     const finish = call(2, "supervision_finish", { visibility: "silent" });
     expect(category(chatLines([relayed(1), finish, result(3, finish, '{"visibility":"silent"}'), answer(4, delivery), next(9)], on))).toBe("conversation");
     const news = call(2, "notify_user", { title: "Status", body: "Progress news", push_level: "P1" });
-    expect(category(chatLines([relayed(1), news, result(3, news, "{}"), answer(4, delivery), next(9)], on))).toBe("conversation");
-    // A failed P1 notice graded nothing: the round still folds under the unified default, but the failed call and the
-    // reply remain inside the group so the failure is recoverable on expand rather than dropped.
-    const failed = chatLines([relayed(1), news, result(3, news, "boom", true), answer(4, delivery), next(9)], on);
+    expect(category(chatLines([relayed(1), news, result(3, news, "{}"), progress(4), next(9)], on))).toBe("conversation");
+    // A failed P1 notice graded nothing: the round still folds under the unified default, but the failed call stays
+    // inside the group so the failure is recoverable on expand rather than dropped.
+    const failed = chatLines([relayed(1), news, result(3, news, "boom", true), progress(4), next(9)], on);
     expect(kinds(failed)).toEqual(["supervision", "segment"]);
-    const folded = failed[0];
-    expect(folded.kind === "supervision" && JSON.stringify(folded.lines)).toContain("boom");
-    expect(folded.kind === "supervision" && folded.lines.flatMap((l) => l.kind === "segment" ? [l.seg.answer?.text] : [])).toContain(delivery);
-  });
-
-  it("changes no other category: supervision, asked patrol, scheduled task, extension info and done notices still fold", () => {
-    for (const build of [
-      () => [supervision(1), answer(2, delivery)],
-      () => [scheduled(1, "patrol", "asked"), answer(2, delivery)],
-      () => [scheduled(1, "scheduled_task"), answer(2, delivery)],
-      () => [extensionEvent(1, "info"), answer(2, delivery)],
-      () => [taskNotice(1, "done"), answer(2, delivery)],
-    ]) expect(kinds(chatLines([...build(), next(9)], on))).toEqual(["supervision", "segment"]);
+    expect(failed[0]!.kind === "supervision" && JSON.stringify(failed[0]!.lines)).toContain("boom");
   });
 });
 
@@ -1157,7 +1149,7 @@ describe("shared main-chat-background fixture parity (#24004)", () => {
     const mixedDefault = projectChatLines([
       { ...relayed(1, "First relay"), id: "m2#0" },
       { ...item(1, "user", "text", { text: relayEnvelope('<persona-context kind="owner-request" message_id="m-2">\nQuoted\n</persona-context>\n') }), id: "m2#1", source: { kind: "conversation", title: "Lead" } },
-      answer(2, "Handled."),
+      progress(2, "Handling it."),
     ], defaultOpts).lines;
     expect(mixedDefault.some((l) => l.kind === "supervision")).toBe(true);
 
@@ -1469,7 +1461,7 @@ describe("shared main-chat-background fixture parity (#24004)", () => {
     // 39. P2-11: default-off splitBackgroundActivity preserves exact millisecond boundary parity.
     const subMsDefaultLines = projectChatLines([
       { ...relayed(1, "Routine"), ts: "2026-12-19T10:00:00.000500Z" },
-      { ...answer(2, "Done."), ts: "2026-12-19T10:00:01.000000Z" },
+      { ...progress(2, "Done."), ts: "2026-12-19T10:00:01.000000Z" },
     ], defaultOpts).lines;
     const subMsFeed: FeedItem[] = [
       { id: "same-ms-earlier-ns", conversation: "main", kind: "routed", at: "2026-12-19T10:00:00.000100Z", body: { from: "assistant", summary: "Same ms" } },
@@ -1521,13 +1513,12 @@ describe("shared main-chat-background fixture parity (#24004)", () => {
     ], detachOpts).lines, []).activity).toHaveLength(0);
 
     // 45. M08: default-off multipart sourced m#0 + untagged m#1 stays one sourced segment. Under the Phase 3B
-    // unified default fold (#35466) the routine relay collapses into one supervision group (the old substantive-reply
-    // inline carve-out and fold_routine_relay_replies opt-in retired); the multipart entry remains a single segment
-    // inside that group and both parts plus the answer stay replayable.
+    // unified default fold (#35466) a routine relay without a formal reply (#38608) collapses into one supervision group; the multipart entry remains a single segment
+    // inside that group and both parts plus its words stay replayable.
     const multipartDefault = projectChatLines([
       { ...relayed(1, "Part 1"), id: "mp1#0" },
       { id: "mp1#1", seq: 1, ts: at(1), role: "user", kind: "text", text: "Part 2 continuation" },
-      answer(2, "Handled."),
+      progress(2, "Handled."),
     ], defaultOpts).lines;
     const multipartSupervision = multipartDefault.filter((l) => l.kind === "supervision");
     expect(multipartSupervision).toHaveLength(1);

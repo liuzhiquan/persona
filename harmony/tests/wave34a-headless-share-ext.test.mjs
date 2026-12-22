@@ -687,7 +687,7 @@ test('7. Review regressions: authority-@ / double-encoded traversal / host-file 
   assert.match(forgetProfile, /this\.host\.forgetShareTargets\(id\)[\s\S]*this\.host\.publishDirectory\(\)/);
   const forgetBlock = clientSrc.match(/  private forgetShareTargets\([\s\S]*?\n  \}/)[0];
   assert.match(forgetBlock, /this\.pendingShareHandoff = undefined/);
-  assert.match(forgetBlock, /this\.clearPendingShareDraft\(\)/);
+  assert.match(forgetBlock, /this\.clearPendingShareDraft\(/);
   assert.match(forgetBlock, /this\.pendingShareTodo = undefined/);
   assert.doesNotMatch(clientSrc, /consumedShareHandoffTokens/);
 

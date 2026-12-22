@@ -5,6 +5,7 @@ import { PhoneStyle } from '../design/PhoneStyle';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { hubCredentialOrigin } from '../platform/HubTransport';
@@ -819,7 +820,7 @@ export struct PostPairingNetworkSheet {
               Row() {
                 PersonaStatusPill({
                   tone: 'working',
-                  label: tr('mesh_via_qr_included').replace('{count}', String(this.pairCode.via.length))
+                  label: formatCount(tr, 'mesh_via_qr_included_one', 'mesh_via_qr_included_other', this.pairCode.via.length)
                 })
               }
               .width('100%')

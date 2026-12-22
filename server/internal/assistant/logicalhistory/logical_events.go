@@ -88,6 +88,7 @@ func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		}
 		for root := range roots {
 			if list, known := sessions(root); known {
+				s.settleReplyMarks(root, list)
 				s.w.SetSessions(root, list)
 			}
 		}
@@ -148,6 +149,7 @@ func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
 	if c.Deleted || !found || !s.w.PhysicalSameMachine(a.MachineID, machine) || a.SessionID != sid {
 		return false
 	}
+	var live []proto.Item
 	if event == "session.items" {
 		var page durablehistory.Page
 		if json.Unmarshal(raw, &page) != nil {
@@ -160,7 +162,11 @@ func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		}
 		if !histguard.ProjectItemsPayload(p, page.Items, page.FromSeq, page.ToSeq, page.CommittedToSeq, a.Offset, c.History, c.ClearFloorSeq,
 			func(it proto.Item) (proto.Item, bool, error) {
-				return logread.Project(a, it, c.MachineID, c.SessionID, c.History)
+				projected, visible, err := logread.Project(a, it, c.MachineID, c.SessionID, c.History)
+				if err == nil && visible {
+					live = append(live, projected)
+				}
+				return projected, visible, err
 			}, func(from, to int) (int, int, error) { return logread.Span(a, from, to) }) {
 			return false
 		}
@@ -170,6 +176,7 @@ func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		return false
 	}
 	if s.w.NodeEvent(c.MachineID, event, projected) {
+		projected = s.markLiveReplies(c.MachineID, c.SessionID, c.History, p, live, projected)
 		s.host.Hub().Tell(devicewire.EventNode, devicewire.NodeEvent{MachineID: c.MachineID, Event: event, Params: projected})
 	}
 	return false

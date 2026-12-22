@@ -17,6 +17,46 @@ export const TASK_CONTRACTS_FEATURE = "tasks_contracts_v1";
 export const PERSONAL_TODOS_MODULE_FEATURE = "module.personal-todos";
 /** The hub hello feature that advertises the Task Workspace module. */
 export const TASK_WORKSPACE_MODULE_FEATURE = "module.task-workspace";
+/**
+ * Closed value of the `include` query parameter that adds standalone concern and expired-ask owner rows. It must match
+ * the server's `assistantwire.TaskIncludeOwnerRows`; a cursor minted with it only replays with the same value.
+ */
+export const TASK_INCLUDE_OWNER_ROWS = "owner_rows";
+/**
+ * Response header the server sets to `1` when a `/tasks` answer honored `include=owner_rows`. The hub's merged read
+ * sets it only while every aggregated manager honored it; an N-1 peer answers without it and the backbone falls back
+ * to the full legacy `/todos` ledger. Matches `assistantwire.TaskOwnerRowsHeader`.
+ */
+export const TASK_OWNER_ROWS_HEADER = "X-Persona-Tasks-Owner-Rows";
+
+/** Structural roster shape the closed-window fan-out needs (kept structural to avoid a type cycle). */
+export interface StrictClosedRoster {
+  default?: string;
+  managers: readonly { id: string; installing?: string }[];
+}
+
+/**
+ * Manager ids the strict backbone seeds per-manager closed cursors for, in stable order: the roster's default first,
+ * then every installed roster manager, then managers stamped on the merged active rows (covers a roster read that has
+ * not landed yet), and finally the local default. Duplicates are removed.
+ */
+export function strictClosedManagerIds(
+  roster: StrictClosedRoster | null | undefined,
+  rowManagers: readonly (string | undefined)[],
+  fallbackDefault: string,
+): string[] {
+  const ids: string[] = [];
+  const add = (id?: string | null) => {
+    if (id && !ids.includes(id)) ids.push(id);
+  };
+  add(roster?.default);
+  for (const manager of roster?.managers ?? []) {
+    if (!manager.installing) add(manager.id);
+  }
+  for (const manager of rowManagers) add(manager);
+  add(fallbackDefault);
+  return ids;
+}
 
 /**
  * Whether the merged backbone may use the strict `/tasks` domain. The hub publishes `tasks_contracts_v1` only when

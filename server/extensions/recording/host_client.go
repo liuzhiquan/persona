@@ -39,7 +39,7 @@ type runtimeApp struct {
 	sessions   *sessionport.Client
 	audio      *audioport.Client
 	transcribe *transcribeport.Client
-	docs       *docwriter.Service
+	docs       recordingDocs
 	summaries  *summarywriter.Service
 	rooms      *meetingroom.Service
 	capture    *capturelive.Service

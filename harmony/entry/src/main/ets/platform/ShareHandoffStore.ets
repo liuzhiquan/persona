@@ -347,11 +347,11 @@ export async function loadShareTargetsFromLocalStore(context: common.Context): P
   try {
     if (!canIUse('SystemCapability.DistributedDataManager.RelationalStore.Core')) return buildDefaultShareTargets();
     await local.open(context);
-    const saved = Wire.parse(await local.get('profiles'));
+    const registry = await local.get('profiles'), saved = Wire.parse(registry);
     const profileRows = Wire.rows(saved, 'profiles');
     const activeId = Wire.text(saved, 'active');
-    let activeRow = profileRows.find((item: Record<string, Object>): boolean => Wire.text(item, 'id') === activeId);
-    if (!activeRow && profileRows.length > 0) activeRow = profileRows[0];
+    if (!activeId || activeId === 'demo') return buildDefaultShareTargets();
+    const activeRow = profileRows.find((item: Record<string, Object>): boolean => Wire.text(item, 'id') === activeId);
 
     const profileId = activeRow ? Wire.text(activeRow, 'id') : '';
     const profileName = activeRow ? Wire.text(activeRow, 'name', profileId) : '';
@@ -361,6 +361,7 @@ export async function loadShareTargetsFromLocalStore(context: common.Context): P
     if (profileId) {
       const scope = scopeKey({ groupId: profileId, managerId: managerId });
       const snapRaw = await local.get('snapshot:' + scope);
+      if (await local.get('profiles') !== registry) return buildDefaultShareTargets();
       const snap = decodeSessionSnapshot(snapRaw);
       if (snap) {
         const rows = Wire.rows(snap, 'sessions');

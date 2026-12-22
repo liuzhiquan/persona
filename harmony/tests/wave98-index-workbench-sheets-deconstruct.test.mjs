@@ -568,6 +568,7 @@ test('navigation during receiveForward sends once without selecting or editing t
       draftContexts: methods.draftContexts
     };
     Object.assign(owner, { selected: {}, target: row => row ? targetKey : '', views: new Map([['v', liveView]]),
+      pairingRevision: () => 0,
       receiveForward: methods.receiveForward, draftContexts: methods.draftContexts,
       quarantineForward: methods.quarantineForward, suppressForward: methods.suppressForward });
     owner.createAgent = async () => ({ id: 'accepted', machine: 'a', kind: 'session' });
@@ -627,6 +628,7 @@ test('acknowledge prunes delivered transfer from a live view even when storage a
     draftContexts: methods.draftContexts
   };
   Object.assign(owner, { selected: {}, target: row => row ? targetKey : '', views: new Map([['v', liveView]]),
+      pairingRevision: () => 0,
       receiveForward: methods.receiveForward, draftContexts: methods.draftContexts,
       quarantineForward: methods.quarantineForward, suppressForward: methods.suppressForward });
   const ack = await owner.receiveForward({ id: 'accepted', machine: 'a', kind: 'session' }, [{ msg: 'sent' }], [], 'transfer-a', () => true, true);

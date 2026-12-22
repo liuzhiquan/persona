@@ -770,7 +770,17 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // The 6C-2A shell relocation is import/path-only and carries no budget change;
 // resolving this conflict keeps main's 490_609. The merged tree (Node 24.20.0)
 // measures en 486,944 / ja 489,042 / zh-Hans 487,696, under this ceiling.
-export const FIRST_SCREEN_BUDGET = 490_609;
+// #33472: bounded chat catch-up adds send, empty-turn and transcript read hooks. Tracking and retries load on demand.
+// Paired builds against main 3a9e0dbbf6 measure en 488,523 B, ja 490,520 B, zh-Hans 489,207 B on main and
+// en 489,129 B, ja 491,126 B, zh-Hans 489,813 B on the branch (+606 B each). Move the ceiling to measured ja plus
+// the standard 10 B of room: 490,609 -> 491,136 (+527). Accounting only. The counting rule is unchanged and #18108
+// still owns reclamation.
+// #38730: after decoupling ChatView from WorkspaceTabs and lib/workspace.ts (-1,009 B ja, eliminating the 20
+// non-startup sidepanel.* i18n keys from #34861) and dropping dead lib-new-agent.start_failed from startup-namespaces,
+// cumulative post-3a9e0dbbf6 main additions (#38646, #38713, #38700, #34861, #38702) measure en 489,610 B,
+// ja 491,599 B, zh-Hans 490,278 B. Re-baseline ceiling to measured ja + 11 B: 491,136 -> 491,610 (+474). #18108
+// still owns reclamation.
+export const FIRST_SCREEN_BUDGET = 491_610;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

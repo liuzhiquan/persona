@@ -26,6 +26,7 @@ import { collectAllFleetSwarmEntries, summarizeActiveFleetSwarms } from '../core
 import type { SwarmFleetRowInput } from '../core/SwarmFoldInspector';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
@@ -434,7 +435,7 @@ export struct ShellHoverDeck {
           .backgroundColor(Colors.selection)
           .borderRadius(Tokens.capsule)
         if (this.hoverFlexContext.swarmCount > 0) {
-          Text(tr('swarm_fleet_active_tally')
+          Text(tr(isSingularCount(this.hoverFlexContext.swarmWorkerCount) ? 'swarm_fleet_active_tally_one' : 'swarm_fleet_active_tally')
             .replace(/\{count\}/g, String(this.hoverFlexContext.swarmCount))
             .replace(/\{working\}/g, String(this.hoverFlexContext.swarmWorkingCount))
             .replace(/\{total\}/g, String(this.hoverFlexContext.swarmWorkerCount)))

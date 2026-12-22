@@ -41,7 +41,7 @@
     { "name": "inbox_folder_path_placeholder", "value": "例如 work/alerts/engine" },
     { "name": "inbox_folder_path_hint", "value": "使用 / 分隔多级目录（最多 6 级、每级 40 字符、总长 200 字节）。" },
     { "name": "inbox_folder_unfile_action", "value": "移出文件夹" },
-    { "name": "inbox_folder_auto_classify_action", "value": "重新交给 AI 分类" },
+    { "name": "inbox_folder_auto_classify_action", "value": "用 AI 重新分类" },
     { "name": "inbox_folder_by_user", "value": "手动归类" },
     { "name": "inbox_folder_by_model", "value": "AI 归类" },
     { "name": "inbox_folder_settings_title", "value": "文件夹设置" },

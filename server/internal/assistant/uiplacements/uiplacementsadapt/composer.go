@@ -165,7 +165,13 @@ func (row storedLayout) prepareMoves(layout uiplacements.Layout, rec uiplacement
 	if view.Revision == "" {
 		return layout, nil
 	}
-	return restore(view)
+	rebuilt, err := restore(view)
+	if err != nil {
+		return layout, err
+	}
+	// restore only reads the legacy sheets. Carry the timeline decoded from the same row so a mixed composer and
+	// timeline batch cannot decide against an empty section and overwrite the stored baseline, overrides or adoption.
+	return rebuilt.WithTimelineFrom(layout), nil
 }
 
 func (row storedLayout) statusIDs() map[assistantwire.UIPlacementID]bool {

@@ -393,5 +393,11 @@ const UnreadableScript = "Refused: this script names the apps it operates by exp
 	"cannot be checked. Name each one with a literal cua.getApp(\"…\") or cua.launch(\"…\"), or use steps."
 
 // Unchecked is what the model is told when the windows on the screen could not be read to check.
-const Unchecked = "Nothing was done: the Mac's windows could not be read to check for System Settings or a " +
-	"permission prompt. Try again shortly."
+const Unchecked = unchecked + ". Try again shortly."
+
+const unchecked = "Nothing was done: the Mac's windows could not be read to check for System Settings or a permission prompt"
+
+// UncheckedBecause is Unchecked with what the failed read said.
+func UncheckedBecause(cause string) string {
+	return unchecked + " (" + cause + "). Try again shortly."
+}

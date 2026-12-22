@@ -13,8 +13,8 @@ func TestWriterScanPendingPartialAndRecovery(t *testing.T) {
 	first.Hold("old", "home", "", true)
 	first.Endpoints["old"] = "stale"
 	before, ok := first.Finish(1, true, nil, nil, nil, nil)
-	if !ok || before.Incomplete(1, nil) || !before.Incomplete(2, &before) {
-		t.Fatal("pending discovery did not fence the previous snapshot")
+	if !ok || before.Incomplete(1, nil) || before.Incomplete(2, &before) {
+		t.Fatal("a routine rescan in flight retired the last complete snapshot")
 	}
 	partial := NewWriterScan(2)
 	partial.Hold("new", "home", "", true)
@@ -114,5 +114,44 @@ func TestWriterScanDiscoveryTransitions(t *testing.T) {
 	state, ok = NewWriterScan(latest).Finish(latest, true, nil, nil, nil, nil)
 	if !ok || state.Incomplete(latest, nil) || !state.Incomplete(latest, &disabled) {
 		t.Fatal("fresh evidence did not replace the disabled snapshot")
+	}
+}
+
+func TestWriterScanRoutineRescanKeepsCompleteSnapshot(t *testing.T) {
+	var none WriterSnapshot
+	if none.Incomplete(0, nil) || !none.Incomplete(1, nil) || !none.Incomplete(1, &none) {
+		t.Fatal("first scan must stay incomplete until it finishes, and only once one is pending")
+	}
+	complete, ok := NewWriterScan(1).Finish(1, true, nil, nil, nil, nil)
+	if !ok || complete.Incomplete(1, nil) {
+		t.Fatal("complete scan reported incomplete")
+	}
+	// Scan 2 has started (latest=2) but not finished: the list is still complete.
+	if complete.Incomplete(2, nil) || complete.Incomplete(2, &complete) {
+		t.Fatal("routine rescan in flight flipped a complete snapshot to incomplete")
+	}
+	// A list that began before scan 2 finished is not valid afterwards.
+	next, ok := NewWriterScan(2).Finish(2, true, nil, nil, nil, nil)
+	if !ok || next.Incomplete(2, nil) || !next.Incomplete(2, &complete) {
+		t.Fatal("snapshot replaced during a list was accepted")
+	}
+	// A scan superseded by a newer one cannot publish, so the newest snapshot stays.
+	if _, ok := NewWriterScan(3).Finish(4, true, nil, nil, nil, nil); ok || next.Incomplete(4, nil) {
+		t.Fatal("superseded scan published or fenced the current snapshot")
+	}
+	// A failed scan stays incomplete while the next routine rescan is in flight.
+	failed, ok := NewWriterScan(4).Finish(4, false, nil, nil, nil, nil)
+	if !ok || !failed.Incomplete(4, nil) || !failed.Incomplete(5, nil) {
+		t.Fatal("failed scan lost its fence during the next rescan")
+	}
+	// Re-enabling discovery owes a fresh sample, also across a rescan in flight.
+	var cfg proto.CodexConfig
+	off, on := false, true
+	latest := uint64(5)
+	state := next
+	state.ConfigureDiscovery(&latest, &cfg, &off, map[string]string{}, map[string]bool{})
+	state.ConfigureDiscovery(&latest, &cfg, &on, map[string]string{}, map[string]bool{})
+	if latest != 7 || !state.Incomplete(latest, nil) || !state.Incomplete(latest+1, nil) {
+		t.Fatal("re-enabled discovery was treated as complete before its first scan")
 	}
 }

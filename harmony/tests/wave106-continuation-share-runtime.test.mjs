@@ -28,9 +28,11 @@ const runtime = {
       if (args[0] === runtime.failKey) throw new Error('write failure');
       db.prepare(sql).run(...args);
     },
-    async querySql(sql, args) {
-      const row = db.prepare(sql).get(...args);
-      return { goToFirstRow: () => !!row, getString: () => row.v ?? row.value, close() {} };
+    async querySql(sql, args = []) {
+      const rows = db.prepare(sql).all(...args);
+      let index = -1;
+      return { goToFirstRow: () => (index = 0) < rows.length, goToNextRow: () => ++index < rows.length,
+        getString: column => Object.values(rows[index])[column], close() {} };
     },
     async close() {}
   },
@@ -59,8 +61,7 @@ const stubs = new Map([
   ['../models/Wire', 'export const Wire = { record: value => value || {} };'],
   ['../core/SessionSnapshot', 'export const decodeSessionSnapshot = () => undefined;'],
   ['./Wire', 'export class ResourceRow {} export const Wire = {};'],
-  ['../platform/SessionSnapshotWorker', 'export const packSessionSnapshot = () => undefined;'],
-  ['../core/WidgetCards', 'export const WIDGET_STORE_NAME = "test";']
+  ['../platform/SessionSnapshotWorker', 'export const packSessionSnapshot = () => undefined;']
 ]);
 globalThis.__wave106 = runtime;
 globalThis.canIUse = () => true;
@@ -390,7 +391,7 @@ test('failed target preparation and failed persistence both permit retry; only a
   const model = Object.assign(new Client(), {
     profile: { id: 'hub-a', manager: 'mgr-1' }, mainId: 'main', selected: { id: 'main', kind: 'conversation' },
     messaging: { flushDeferredWithdrawnRestore() {} }, draftRevision: 'original', pairingRevision: () => 0,
-    pendingShareHandoffRevision: 0, draft: 'Earlier', section: 0, scope: () => 'hub-a', connectionGeneration: () => 1,
+    pendingShareHandoffRevision: 0, draft: 'Earlier', section: 0, scope: () => JSON.stringify(['hub-a', 'mgr-1']), connectionGeneration: () => 1,
     prepareShareHandoffTarget: async () => { throw new Error('temporarily offline'); },
     local: localStore, target: () => 'main'
   });
@@ -431,14 +432,15 @@ test('failed target preparation and failed persistence both permit retry; only a
   await new Promise(setImmediate);
   assert.equal(model.draft, 'Earlier\n\nReview me');
   assert.equal(model.draftLoading, false);
-  assert.equal(JSON.parse(records.get('draft:main')).text, model.draft);
-  assert.equal(JSON.parse(records.get('draft:main')).revision, model.draftRevision);
-  assert.equal(records.get('share-receipt:hub-a'), review.token);
+  const draftKey = 'draft:' + JSON.stringify([model.scope(), 'conversation', '', 'main']);
+  assert.equal(JSON.parse(records.get(draftKey)).text, model.draft);
+  assert.equal(JSON.parse(records.get(draftKey)).revision, model.draftRevision);
+  assert.equal(records.get('share-receipt:' + model.scope()), review.token);
   assert.equal(JSON.parse(wal()).token, review.token);
   // After a successful save and failed acknowledgement, a cleared composer must stay clear.
   runtime.failKey = '';
   model.draft = '';
-  records.delete('draft:main');
+  records.delete(draftKey);
   assert.equal(await store.claimPendingShareHandoff(ctx, review.token), undefined);
   t.mock.timers.tick(saving.until - Date.now());
   runtime.failKey = flow.SHARE_HANDOFF_CONSUMED_KEY;
@@ -448,7 +450,7 @@ test('failed target preparation and failed persistence both permit retry; only a
   t.mock.timers.tick(replay.until - Date.now());
   await attempt();
   assert.equal(model.draft, '');
-  assert.equal(records.has('draft:main'), false);
+  assert.equal(records.has(draftKey), false);
   assert.equal(wal(), '');
   assert.equal(await store.stageShareHandoff(ctx, review), false);
 });
@@ -459,7 +461,7 @@ test('a committed share follows a retained draft across reconnect but not a repl
     const saved = Promise.withResolvers();
     const local = { revision: () => 0, accepts: () => true, updateRecords: () => saved.promise };
     const model = Object.assign(new Client(), {
-      local, scope: () => 'owner', target: () => model.chat, pairingRevision: () => model.pairing,
+      local, scope: () => JSON.stringify(['owner', '']), target: () => model.chat, pairingRevision: () => model.pairing,
       selectionGeneration: 1, chat: 'main', pairing: 1, draft: 'Before', draftRevision: 'original'
     });
     const claim = { envelope: envelope('retained'), until: Date.now() + 60000, acknowledge: async () => true };
@@ -506,7 +508,7 @@ test('a foreground reader reclaims its own expired lease after slow chat load, b
   const client = Object.assign(new Client(), {
     profile: { id: reader.profileId, manager: reader.managerId }, profiles: [{ id: reader.profileId }],
     workspaceStatus: () => 'offline', ready: true, pendingShareHandoffRevision: 0,
-    local: { get: async () => '' }, scope: () => 'hub-a', draft: '', draftLoading: true,
+    local: { get: async () => '' }, scope: () => 'hub-a', pairingRevision: () => 0, draft: '', draftLoading: true,
     mainId: 'main', selected: { id: 'main', kind: 'conversation' }
   });
   const source = 'class Ability { ' + etsSection('entryability/EntryAbility', '  private consumeShareHandoffOnResume(',

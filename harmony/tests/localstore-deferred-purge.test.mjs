@@ -91,7 +91,7 @@ registerHooks({
 
 const { LocalStore } = await import('../entry/src/main/ets/platform/LocalStore.ets');
 
-test('LocalStore.purgeHub called before open() deletes pre-unpair SQLite rows when opened, even after allowHub()', async (t) => {
+test('LocalStore.purgeHub without a context reports failure and drains pending rows on open, even after allowHub()', async (t) => {
   const dbName = 'deferred_purge_test.db';
   t.after(() => {
     const db = dbs.get(dbName);
@@ -115,7 +115,7 @@ test('LocalStore.purgeHub called before open() deletes pre-unpair SQLite rows wh
 
   // Forget Hub A on an unopened LocalStore instance, then re-pair Hub A before opening the DB again.
   const store2 = new LocalStore(dbName, true);
-  await store2.purgeHub('hub-a');
+  await assert.rejects(store2.purgeHub('hub-a'), /storage_unavailable/);
   store2.allowHub('hub-a');
   await store2.open({});
 

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -62,6 +63,15 @@ func loadCursorCLIConfigPermissions(home, cwd string) cursorCLIConfigPermissions
 }
 
 func cursorACPAutoApprove(mode, toolName string, toolInput json.RawMessage, cwd, home string) bool {
+	return cursorACPAutoApproveWithPolicy(mode, toolName, toolInput, cwd, home, false)
+}
+
+// cursorACPAutoApproveWithPolicy evaluates Cursor ACP auto-approval rules. When
+// readonlyReportBound is true (verified by Node as a live, bound read-only Persona
+// session invoking a structured Persona MCP tool), pure internal completion/handoff
+// report signals (report_to_supervisor, a2a_report) are also auto-approved in plan mode
+// unless explicitly denied by cli-config.json.
+func cursorACPAutoApproveWithPolicy(mode, toolName string, toolInput json.RawMessage, cwd, home string, readonlyReportBound bool) bool {
 	mode = normalizeCursorACPMode(mode)
 	// 1. bypassPermissions (Allow all): approve every request with allow-once.
 	if mode == proto.ModeBypass {
@@ -107,9 +117,35 @@ func cursorACPAutoApprove(mode, toolName string, toolInput json.RawMessage, cwd,
 		}
 		return cursorACPReadOnlyBash(unwrapShell(cmd), cwd, home)
 	}
+
+	// 5. Narrow internal completion/handoff signal exemption for verified bound read-only
+	//    Persona sessions in plan mode (never writable modes, never unbound sessions,
+	//    never non-report Persona MCP tools, never external MCP servers).
+	if mode == proto.ModePlan && readonlyReportBound && cursorACPIsReadonlyInternalReportTool(toolName) {
+		return true
+	}
 	return false
 }
 
+// cursorACPIsReadonlyInternalReportTool reports whether toolName is one of Persona's
+// pure internal completion/handoff reporting MCP tools (report_to_supervisor, a2a_report).
+// Folded meta-tools (persona_tool_call), state-mutating todo tools, orchestration tools,
+// outbound messaging, external MCP servers, and bare tool names all return false.
+// Note: assistantwire.ReadonlyReportToolNames is intentionally wider (8 tools) because
+// Codex's sandbox-external MCP helper uses it for catalog advertisement; Cursor ACP
+// auto-approval stays deliberately narrowed to these two report signals only.
+func cursorACPIsReadonlyInternalReportTool(toolName string) bool {
+	inner, ok := compat.PersonaMCPTool(strings.TrimSpace(toolName))
+	if !ok {
+		return false
+	}
+	return inner == "report_to_supervisor" || inner == "a2a_report"
+}
+
+// cursorACPReadOnlyBash proves that a Bash command is strictly local and read-only.
+// It reuses inboxLocalReadOnlyBash directly and also permits two benign shell idioms
+// that Cursor models routinely chain with read-only checks: `cd <path-within-cwd>`
+// and literal-only `echo`/`printf` (no expansions, no file-writing redirects).
 func cursorACPReadOnlyBash(cmd, cwd, home string) bool {
 	if localBashReadOnly(home, cmd, cwd, cwd) {
 		return true

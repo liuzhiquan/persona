@@ -159,6 +159,18 @@ func TestStampDenyResolution(t *testing.T) {
 	}
 }
 
+func TestPolicyDenyResolutionCarriesReason(t *testing.T) {
+	for _, tc := range []struct{ kind, reason string }{
+		{KindPlan, "readonly_plan_exit"},
+		{KindPermission, "readonly_write"},
+	} {
+		got := PolicyDenyResolution(i18n.En, tc.kind, tc.reason)
+		if got.Reason != tc.reason || got.ReceiptMessage == "" || got.Feedback == "" && got.Message == "" {
+			t.Errorf("%s policy denial = %+v", tc.kind, got)
+		}
+	}
+}
+
 func TestAttributionCoversEveryDecisionAndLocale(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		for _, kind := range []string{KindPlan, KindPermission, KindQuestion} {

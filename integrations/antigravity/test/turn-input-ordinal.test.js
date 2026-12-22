@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { stepsToItems } from '../lib/map.js'
 import { capturePendingInput } from '../lib/prompt-session.js'
 import { reconcileExportedInputOrdinal } from '../lib/turn-lifecycle.js'
 
@@ -41,6 +42,18 @@ test('a repeated prompt needs a distinct reply, a later timestamp or an expired 
   assert.equal(match([retry], '', 20_000), 2)
   assert.equal(match([retry, input(5, 'Continue', 11_500)], '', 20_000), 3)
   assert.equal(match([input(4, 'Continue', 9_999)], '', 20_000), 3)
+})
+
+test('a tagged refusal matches its native export and keeps provenance in the projected item', () => {
+  const body = 'Persona command policy blocked the command. Choose a compliant alternative.'
+  const followUp = '<persona-context kind="message-source" title="">\n{"kind":"auto-continue"}\n</persona-context>\n' + body
+  const bare = input(4, body, 10_200)
+  const exported = { ...input(5, `<USER_REQUEST>\n${followUp}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>clock</ADDITIONAL_METADATA>`, 10_200), source: 'USER_EXPLICIT' }
+  const prompt = cursor(followUp, input(4, 'Skipped.', 9_000), input(5, 'Skipped too.', 9_100))
+  assert.equal(reconcileExportedInputOrdinal(prompt, [bare], '', 11_000, 1), 4)
+  assert.equal(reconcileExportedInputOrdinal(prompt, [bare, exported], '', 11_000, 1), 3)
+  const { items } = stepsToItems([bare, exported])
+  assert.deepEqual(items.map(item => [item.role, item.text]), [['user', body], ['user', followUp]])
 })
 
 test('an image-only prompt requires a timestamp and cannot claim a text input', () => {

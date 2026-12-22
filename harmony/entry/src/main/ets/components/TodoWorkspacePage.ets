@@ -45,6 +45,7 @@ import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { TODO_HUB_SECTIONS, todoHubLabel } from '../models/TodoHubView';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Tokens } from '../design/Tokens';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { MarkdownText } from './MarkdownText';
 import { PhoneTodoDetailForm } from './PhoneTodoDetailForm';
@@ -1482,7 +1483,7 @@ export struct TodoWorkspacePage {
       }
       if (updated > 0) {
         Haptics.success();
-        toastCenter.success(tr('batch_toast_todos_updated').replace('{count}', String(updated)));
+        toastCenter.success(formatCount(tr, 'batch_toast_todos_updated_one', 'batch_toast_todos_updated', updated));
         this.batchSelection = exitBatchSelection();
         this.batchRescheduleOpen = false;
         this.shiftHeld = false;
@@ -1569,8 +1570,9 @@ export struct TodoWorkspacePage {
       const summary = summarizeBatchExecution(applied.length, failedIds.length);
       if (summary.kind === 'all_succeeded') {
         Haptics.success();
-        const msg = (isClear ? tr('todo_batch_rescheduled_cleared_toast') : tr('batch_toast_todos_rescheduled'))
-          .replace('{count}', String(summary.succeeded));
+        const msg = isClear
+          ? formatCount(tr, 'todo_batch_rescheduled_cleared_toast_one', 'todo_batch_rescheduled_cleared_toast', summary.succeeded)
+          : formatCount(tr, 'batch_toast_todos_rescheduled_one', 'batch_toast_todos_rescheduled', summary.succeeded);
         const undoSnapshot = applied.slice();
         toastCenter.success(msg, tr('ks_undo'), () => {
           void this.undoTodoBatchReschedule(undoSnapshot, generation, scope);
@@ -1689,7 +1691,7 @@ export struct TodoWorkspacePage {
       manager: todo.manager || manager
     }));
     this.getUIContext().showAlertDialog({
-      title: tr('todo_batch_delete_confirm_title').replace('{count}', String(targets.length)),
+      title: formatCount(tr, 'todo_batch_delete_confirm_title_one', 'todo_batch_delete_confirm_title', targets.length),
       message: tr('todo_batch_delete_confirm_message'),
       autoCancel: true,
       alignment: DialogAlignment.Center,
@@ -1740,7 +1742,7 @@ export struct TodoWorkspacePage {
     this.workspace.holdBatchDelete(batch);
     Haptics.warning();
     toastCenter.success(
-      tr('todo_batch_deleted_toast').replace('{count}', String(batch.length)),
+      formatCount(tr, 'todo_batch_deleted_toast_one', 'todo_batch_deleted_toast', batch.length),
       tr('ks_undo'),
       () => {
         if (this.batchDeletePendingItems === batch) {
@@ -1786,7 +1788,7 @@ export struct TodoWorkspacePage {
       const detail = lastError ? trError(lastError) : '';
       toastCenter.error(detail && detail !== tr('failed')
         ? detail
-        : tr('todo_batch_delete_failed_toast').replace('{count}', String(summary.failed)));
+        : formatCount(tr, 'todo_batch_delete_failed_toast_one', 'todo_batch_delete_failed_toast', summary.failed));
     } else if (summary.kind === 'all_succeeded' && this.pageAvailable && this.workspace.hasDueBuckets() && this.visible) {
       void this.workspace.refresh().catch(() => undefined);
     }
@@ -3299,7 +3301,7 @@ export struct TodoWorkspacePage {
   }
   private filterCountLabel(key:string):string {
     const count = this.workspace.dueFilterCount(key, this.clock, this.weekStart);
-    return tr('phone_todo_filter_count').replace('{count}',String(count));
+    return formatCount(tr, 'phone_todo_filter_count_one', 'phone_todo_filter_count', count);
   }
   @Builder phoneFilters() {
     Menu() {
@@ -3514,8 +3516,8 @@ export struct TodoWorkspacePage {
       if (this.hiddenWaitingCount) Column({space:4}) {
         Row({space:8}) {
           SymbolGlyph(Symbols.inbox).fontSize('16vp').fontColor([Colors.needs])
-          Text(tr('phone_todo_waiting_hidden').replace('{count}',String(this.hiddenWaitingCount))
-            .replace('{filter}',this.dueFilterLabel(this.workspace.dueFilter)))
+          Text(formatCountWith(tr, 'phone_todo_waiting_hidden_one', 'phone_todo_waiting_hidden',
+            this.hiddenWaitingCount, ['filter'], [this.dueFilterLabel(this.workspace.dueFilter)]))
             .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontFeature(Tokens.tabularNumerals).fontColor(Colors.ink).layoutWeight(1)
         }.width('100%')

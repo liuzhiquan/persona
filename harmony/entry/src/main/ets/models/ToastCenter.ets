@@ -1,3 +1,5 @@
+import { formatCount } from '../core/LocalePluralize';
+
 /**
  * App-wide floating toast capsule state matching iOS `Toasts.swift`.
  */
@@ -57,6 +59,11 @@ export class ToastCenter {
       this.timer = -1;
       if (this.current?.id === id) this.current = undefined;
     }, delay);
+  }
+
+  // Resolve the message when the batch finishes, even if the toast waits for a chat to open.
+  batchHandoffNotice(tr: (key: string) => string, count: number): string {
+    return formatCount(tr, 'batch_toast_handoff_ready_one', 'batch_toast_handoff_ready', count);
   }
 
   info(message: string, actionTitle: string = '', onAction?: () => void): void {

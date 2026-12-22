@@ -23,11 +23,11 @@ import persona.core.contracts.generated.UIPlacementVisibility
 /** The built-in curated layout preset the hub-public recommendation catalog may advertise. */
 val CompactFocusPresetId: UIPlacementPresetID = UIPlacementPresetID("compact_focus")
 
-/** The one product-wide leaf the preset writes at global scope instead of the client scope. */
-private val GlobalProductSwitchEntryIds: Set<UIPlacementID> =
+/** The one product-wide leaf that is planned at global scope instead of the client scope. */
+internal val GlobalProductSwitchEntryIds: Set<UIPlacementID> =
     setOf(UIPlacementID("core/message.background-activity"))
 
-private val GlobalScope = UIPlacementScope("global")
+internal val GlobalPlacementScope = UIPlacementScope("global")
 
 /**
  * Historical Android scopes older builds wrote product-wide leaves into (`compact`/`regular` form buckets and the
@@ -160,7 +160,7 @@ fun planCompactFocusPreset(
 
             val entryId = presetEntry.id
             val globalSwitch = entryId in GlobalProductSwitchEntryIds
-            val leafScope = if (globalSwitch) GlobalScope else targetScope
+            val leafScope = if (globalSwitch) GlobalPlacementScope else targetScope
             // Binding adoption is per host. The global switch's recommendation binding must actually host Android;
             // matching a bare "global" scope only checks that the binding has any host, which would accept a
             // legacy web-only global binding as already adopted on Android.
@@ -260,7 +260,7 @@ private fun planGlobalSwitchLeaf(
     changes: MutableList<UIPlacementPresetChange>,
     leafOps: MutableList<UIPlacementOp>,
 ) {
-    val globalBucket = mergeLayoutBuckets(snapshot, listOf(GlobalScope), regionId)
+    val globalBucket = mergeLayoutBuckets(snapshot, listOf(GlobalPlacementScope), regionId)
     // A global bucket has no host prefix, so its raw entry visibility projects to every host; but binding
     // adoption is host-specific. A legacy global binding that lists only web therefore still carries the
     // effective value while not counting as an adopted Android binding.
@@ -279,20 +279,20 @@ private fun planGlobalSwitchLeaf(
 
     if (needsAdoption) {
         adoptionConfirmations += UIPlacementConfirmation(
-            target = UIPlacementTarget(scope = GlobalScope, regionId = regionId, id = entryId),
+            target = UIPlacementTarget(scope = GlobalPlacementScope, regionId = regionId, id = entryId),
             leaf = UIPlacementLeaf.Binding,
         )
     }
 
     val currentEffective = mergeLayoutBuckets(snapshot, currentLayers, regionId).entries[entryId]
         ?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
-    val overwritesOverride = hasUserVisibilityOverride(snapshot, listOf(GlobalScope), regionId, entryId) ||
+    val overwritesOverride = hasUserVisibilityOverride(snapshot, listOf(GlobalPlacementScope), regionId, entryId) ||
         shadows.isNotEmpty()
     changes += UIPlacementPresetChange(
         regionId = regionId,
         leaf = UIPlacementLeaf.Visibility,
         entryId = entryId,
-        targetScope = GlobalScope,
+        targetScope = GlobalPlacementScope,
         currentValue = currentEffective?.raw,
         targetValue = targetVisibility.raw,
         overwritesUserOverride = overwritesOverride,
@@ -302,7 +302,7 @@ private fun planGlobalSwitchLeaf(
 
     if (globalDiffers) {
         leafOps += UIPlacementSetVisibility(
-            target = UIPlacementTarget(scope = GlobalScope, regionId = regionId, id = entryId),
+            target = UIPlacementTarget(scope = GlobalPlacementScope, regionId = regionId, id = entryId),
             visibility = targetVisibility,
         )
     }
@@ -338,10 +338,10 @@ private data class MergedBucket(
 /** Scope precedence chain for a client scope: global -> shared form -> client. Unknown scopes have no layers. */
 internal fun uiPlacementScopeLayers(scope: UIPlacementScope): List<UIPlacementScope> {
     val raw = scope.raw
-    if (raw == GlobalScope.raw) return listOf(scope)
-    if (raw == "compact" || raw == "regular") return listOf(GlobalScope, scope)
+    if (raw == GlobalPlacementScope.raw) return listOf(scope)
+    if (raw == "compact" || raw == "regular") return listOf(GlobalPlacementScope, scope)
     val match = ClientScopePattern.matchEntire(raw) ?: return emptyList()
-    return listOf(GlobalScope, UIPlacementScope(match.groupValues[1]), scope)
+    return listOf(GlobalPlacementScope, UIPlacementScope(match.groupValues[1]), scope)
 }
 
 /** Merge the accepted baseline then override buckets along [layers], later leaves winning per field. */

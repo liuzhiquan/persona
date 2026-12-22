@@ -99,10 +99,10 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 	database := todoTestDB(t)
 	e := newRouteEnv(t, database, true)
 	ix := askPermission("ix1", "worker-1")
-	ix.ToolInput = []byte(`{"command":"gh pr comment 12 --body done"}`) // in the user's name: theirs, not the leader's
+	ix.Kind, ix.ToolName, ix.ToolInput, ix.Plan = proto.IxPlan, "ExitPlanMode", nil, "Delete the old user records."
 	got := e.raise(ix)
 	n := e.noticeWith("lead1", "interaction_id=ix1")
-	if !strings.Contains(n, "，权限，session_id=worker-1") || !strings.Contains(n, "Bash") {
+	if !strings.Contains(n, "session_id=worker-1") || !strings.Contains(n, "Delete the old user records.") {
 		t.Fatalf("the leader's message:\n%s", n)
 	}
 	if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
@@ -132,8 +132,8 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 		t.Fatal("escalated again what the user was told of")
 	}
 	yes := true
-	mustDo(t, e.s.resolve("ix1", proto.Resolution{Allow: &yes}))
-	if r := answerOf(t, got); r.Allow == nil || !*r.Allow {
+	mustDo(t, e.s.resolve("ix1", proto.Resolution{Approve: &yes}))
+	if r := answerOf(t, got); r.Approve == nil || !*r.Approve {
 		t.Fatalf("the agent got %+v", r)
 	}
 	var list []db.TodoDecisionRow
@@ -456,35 +456,37 @@ func TestSupervisorDecidesAnApprovalWithoutADeadline(t *testing.T) {
 	}
 }
 
-// What would go out in the user's name, spend money or delete, and a card with a form, stay the user's: the
-// supervisor cannot allow them and is told to escalate; the card stays pending for the user.
+// Hard owner-only cards go straight to the owner with task context and P0 classification; supervisors cannot allow them,
+// while ordinary permissions still route to the supervisor.
 func TestSupervisorCannotAnswerTheUsersApprovals(t *testing.T) {
-	e := newRouteEnv(t, nil, true)
-	comment := askPermission("ix1", "worker-1")
-	comment.ToolInput = []byte(`{"command":"gh pr comment 12 --body fixed"}`)
-	e.raise(comment)
-	e.noticeWith("lead1", "interaction_id=ix1")
-	if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
-		"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") || !strings.Contains(err.Error(), "ask_escalate") {
-		t.Fatalf("the leader allowed a comment in the user's name: %v", err)
+	e, no := newRouteEnv(t, nil, true), false
+	cases := []proto.Interaction{
+		{ID: "ix1", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", ToolInput: []byte(`{"command":"gh pr comment 12 --body fixed"}`)}, {ID: "ix2", MachineID: "mac", SessionID: "worker-2", Kind: proto.IxPermission, ToolName: "Bash", Fields: []proto.Field{{Key: "password", Label: "Password", Secret: true}}},
+		{ID: "ix3", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: proto.SecretHandoffTool}, {ID: "ix4", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: proto.SecretRunTool}, {ID: "ix5", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", OwnerProposal: true}, {ID: "ix6", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", DecisionClass: proto.DecisionMoney}, {ID: "ix7", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", Reversible: &no},
 	}
-	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
-		"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") {
-		t.Fatalf("the main conversation allowed a comment in the user's name: %v", err)
-	}
-	form := askPermission("ix2", "worker-2")
-	form.Fields = []proto.Field{{Key: "password", Label: "Password", Secret: true}}
-	e.raise(form)
-	if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-2",
-		"interaction_id": "ix2", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") {
-		t.Fatalf("the leader allowed a card with a password form: %v", err)
-	}
-	for _, id := range []string{"ix1", "ix2"} {
-		if _, pending := e.s.pendingIx(id); !pending {
-			t.Fatalf("card %s was answered", id)
+	for _, ix := range cases {
+		e.raise(ix)
+		waitFor(t, "direct "+ix.ID, func() bool { return e.pushesOf(ix.ID) == 1 })
+		_, pending := e.s.pendingIx(ix.ID)
+		if shown := e.lastShown(ix.ID); !pending || shown.Delegating || shown.TaskTitle != e.todo.Title || !shown.DecisionClass.Valid() || e.s.restoreRoute(t.Context(), ix) {
+			t.Fatalf("%s direct card = %+v pending=%v", ix.ID, shown, pending)
+		}
+		if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") {
+			t.Fatalf("lead1 allowed %s: %v", ix.ID, err)
 		}
 	}
+	e.raise(askPermission("ix_ord", "worker-1"))
+	e.noticeWith("lead1", "interaction_id=ix_ord")
+	legacy := proto.Interaction{ID: "ix_legacy", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", ToolInput: cases[0].ToolInput}
+	e.s.fleet.mu.Lock()
+	e.s.fleet.interactions[legacy.ID] = &pending{ix: legacy, done: make(chan proto.Resolution, 1), route: &askRoute{todo: e.todo.ID, ladder: []string{"lead1", "conv1"}, step: 1, parked: true, since: time.Now().Add(-2 * askHoldFor), held: time.Now().Add(-2 * askHoldFor)}}
+	e.s.fleet.mu.Unlock()
+	e.s.askTick(time.Now())
+	waitFor(t, "legacy fallback", func() bool { return e.pushesOf(legacy.ID) == 1 && len(workEventsOf(e.s, "ask_owner_fallback")) == 1 })
 	e.settle()
+	if got := e.lastShown(legacy.ID); got.Delegating || got.DecisionClass != proto.DecisionOutward || e.pushesOf("ix_ord") != 0 || len(workEventsOf(e.s, "ask_direct_owner")) != len(cases) {
+		t.Fatalf("fallback=%+v ord=%d events=%d", got, e.pushesOf("ix_ord"), len(workEventsOf(e.s, "ask_direct_owner")))
+	}
 }
 
 // Denying an owner-only approval executes nothing, so the supervisor answers it directly. Only an affirmative answer
@@ -499,10 +501,14 @@ func TestSupervisorDeniesOwnerOnlyApproval(t *testing.T) {
 			if kind == proto.IxPlan {
 				ix.Kind, ix.ToolName, ix.ToolInput, ix.Plan = proto.IxPlan, "ExitPlanMode", nil, "Delete the old user records."
 			}
-			answered := e.raise(ix)
-			e.noticeWith("lead1", "interaction_id=ix1")
+			answered, wantPushes := e.raise(ix), map[string]int{proto.IxPlan: 0, proto.IxPermission: 1}[kind]
+			if kind == proto.IxPlan {
+				e.noticeWith("lead1", "interaction_id=ix1")
+			} else {
+				waitFor(t, "direct owner push", func() bool { return e.pushesOf(ix.ID) == 1 })
+			}
 			if _, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
-				"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") || !strings.Contains(err.Error(), "ask_escalate") {
+				"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") || (kind == proto.IxPlan && !strings.Contains(err.Error(), "ask_escalate")) {
 				t.Fatalf("the supervisor allowed an owner-only %s: %v", kind, err)
 			}
 			reason := "Do not perform this action."
@@ -529,8 +535,8 @@ func TestSupervisorDeniesOwnerOnlyApproval(t *testing.T) {
 				t.Fatal("the denied card is still pending")
 			}
 			e.settle()
-			if n := e.pushesOf(ix.ID); n != 0 {
-				t.Fatalf("the denied card rang the owner %d times", n)
+			if n := e.pushesOf(ix.ID); n != wantPushes {
+				t.Fatalf("the denied card rang the owner %d times, want %d", n, wantPushes)
 			}
 		})
 	}
@@ -1194,7 +1200,6 @@ func TestAskEscalatePreservesLongMultiParagraphReason(t *testing.T) {
 	database := todoTestDB(t)
 	e := newRouteEnv(t, database, true)
 	ix := askPermission("ix_long", "worker-1")
-	ix.ToolInput = []byte(`{"command":"gh pr comment 12 --body done"}`)
 	_ = e.raise(ix)
 	_ = e.noticeWith("lead1", "interaction_id=ix_long")
 	para1 := "Context: " + strings.Repeat("a", 150)

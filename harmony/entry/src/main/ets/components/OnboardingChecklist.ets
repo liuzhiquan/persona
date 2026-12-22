@@ -20,6 +20,7 @@ import { Motion } from '../design/Motion';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -443,7 +444,7 @@ export struct ChecklistSettingsRow {
           .flexShrink(0)
 
           Column({ space: Tokens.spaceXxs }) {
-            Text(tr('craft_onboarding_steps_left').replace('{count}', String(this.state.remainingCount)))
+            Text(formatCount(tr, 'wave117_craft_onboarding_steps_left_one', 'craft_onboarding_steps_left', this.state.remainingCount))
               .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('cardTitle'))
               .maxFontScale(Tokens.typeMaxScale('cardTitle'))
@@ -490,7 +491,7 @@ export struct ChecklistSettingsRow {
         ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.pressed = pressed; });
       })
       .accessibilityGroup(true)
-      .accessibilityText(tr('craft_onboarding_steps_left').replace('{count}', String(this.state.remainingCount)) + ' · ' + this.summaryText())
+      .accessibilityText(formatCount(tr, 'wave117_craft_onboarding_steps_left_one', 'craft_onboarding_steps_left', this.state.remainingCount) + ' · ' + this.summaryText())
       .onClick(() => {
         Haptics.tap();
         this.onOpen();

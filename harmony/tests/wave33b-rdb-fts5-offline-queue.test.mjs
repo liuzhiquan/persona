@@ -163,29 +163,42 @@ registerHooks({
             async getRdbStore(_ctx, config) {
               if (globalThis.__w33bArchiveFactory) return globalThis.__w33bArchiveFactory(config.name);
               const data = new Map();
+              const runQuery = (sql, args = []) => {
+                let rows = [];
+                if (sql.startsWith('SELECT COALESCE(')) {
+                  rows = [[data.get('profiles') ?? '', data.get('selection_epoch') ?? '0']];
+                } else if (sql === 'SELECT key FROM client_state') {
+                  rows = Array.from(data.keys()).map(k => [k]);
+                } else if (sql.startsWith('SELECT key FROM client_state WHERE key >= ? AND key < ?')) {
+                  rows = Array.from(data.keys()).filter(k => k >= args[0] && k < args[1]).map(k => [k]);
+                } else if (sql.startsWith('SELECT value FROM client_state WHERE key = ?')) {
+                  if (data.has(args[0])) rows = [[data.get(args[0])]];
+                } else if (sql.startsWith('SELECT key FROM client_state WHERE substr(key,1,length(?)) = ?')) {
+                  rows = Array.from(data.entries())
+                    .filter(([k, v]) => k.startsWith(args[0]) && (!args[2] || v.includes(args[2])))
+                    .map(([k]) => [k]);
+                }
+                let idx = -1;
+                return {
+                  goToFirstRow() { if (!rows.length) return false; idx = 0; return true; },
+                  goToNextRow() { if (idx + 1 >= rows.length) return false; idx++; return true; },
+                  getString(i) { return rows[idx]?.[i] ?? ''; },
+                  close() {}
+                };
+              };
               return {
                 async executeSql(sql, args = []) {
                   if (sql.startsWith('CREATE TABLE')) return;
                   if (sql.startsWith('INSERT OR REPLACE INTO client_state')) data.set(args[0], args[1]);
-                  else if (sql.startsWith('DELETE FROM client_state WHERE key = ? AND value = ?')) {
+                  else if (sql.startsWith('INSERT OR IGNORE INTO client_state(key, value) SELECT ?, value FROM client_state WHERE key = ?')) {
+                    if (!data.has(args[0]) && data.has(args[1])) data.set(args[0], data.get(args[1]));
+                  } else if (sql.startsWith('DELETE FROM client_state WHERE key = ? AND value = ?')) {
                     if (data.get(args[0]) === args[1]) data.delete(args[0]);
                   } else if (sql.startsWith('DELETE FROM client_state WHERE key = ?')) data.delete(args[0]);
                 },
                 async insert(_t, row) { data.set(row.key, row.value); },
-                async querySql(sql, args = []) {
-                  let rows = [];
-                  if (sql === 'SELECT key FROM client_state') rows = Array.from(data.keys()).map(k => [k]);
-                  else if (sql.startsWith('SELECT value FROM client_state WHERE key = ?')) {
-                    if (data.has(args[0])) rows = [[data.get(args[0])]];
-                  }
-                  let idx = -1;
-                  return {
-                    goToFirstRow() { if (!rows.length) return false; idx = 0; return true; },
-                    goToNextRow() { if (idx + 1 >= rows.length) return false; idx++; return true; },
-                    getString(i) { return rows[idx]?.[i] ?? ''; },
-                    close() {}
-                  };
-                },
+                async querySql(sql, args = []) { return runQuery(sql, args); },
+                querySqlSync(sql, args = []) { return runQuery(sql, args); },
                 async beginTransaction() {},
                 async commit() {},
                 async rollBack() {},
@@ -254,10 +267,18 @@ registerHooks({
         format: 'module',
         shortCircuit: true,
         source: `
-          export class CredentialVault { async get() { return null; } async put() {} async remove() {} }
+          export class CredentialVault {
+            revision() { return 0; }
+            async pairingGeneration() { return 'gen-1'; }
+            async commitIfPaired(_id, _gen, commit) { await commit(); }
+            async removeIfMatches() { return true; }
+            async get() { return null; }
+            async put() {}
+            async remove() {}
+          }
           export class LocalAiBridge { allowHub(){} async initialize(){} async release(){} async purgeHub(){} async indexImage(){return false;} async searchImages(){return [];} async answerFromArchive(){return {query:'',answer:'',engine:'extractive_fallback',citations:[],promptBytes:0,redactionCount:0,rejectedCrossScopeCount:0,truncated:false};} getDiagnostics(){return {localChatModelSupported:false,ragSupported:false,retrievalSupported:false,visionSearchSupported:false,activeRagEngine:'extractive_fallback',indexedImageCount:0,lastError:''};} }
           export class ConfidentialVault { probeCapability(){return {capability:'SystemCapability.Security.ConfidentialSpace',capabilitySupported:false,enclaveAppConfigured:false,assetStoreReady:false,mode:'asset_store_fallback',lastProbeError:''};} async remove(){} async redactForLocalInference(_h,t){return {redactedText:t,redactionCount:0,categories:[],mode:'asset_store_fallback',enclaveUsed:false,fallbackReason:''};} }
-          export const nativePushKit = { diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
+          export const nativePushKit = { forgetHub() {}, diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
           export class SshTunnel { initialize() {} stop() {} async bind() {} async acquire() { return undefined; } async forget() {} }
           export class Pairing { static async reachable(p) { return p; } }
           export class PairingTarget {}

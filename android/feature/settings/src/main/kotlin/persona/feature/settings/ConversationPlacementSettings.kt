@@ -335,6 +335,7 @@ internal fun OverallRecommendationUpdateItem(editor: UIPlacementEditor) {
                     Modifier.fillMaxWidth().heightIn(max = Tokens.Size.box280)
                         .verticalScroll(rememberScrollState()),
                 ) {
+                    val nativeEntryLabels = conversationEntryLabels(state, form)
                     plan.regions.forEach { region ->
                         Text(
                             overallRegionTitle(region.regionId),
@@ -347,7 +348,7 @@ internal fun OverallRecommendationUpdateItem(editor: UIPlacementEditor) {
                                 JGroupItem(GroupPosition.of(index, region.changes.size)) {
                                     val checked = change.key in selectedKeys
                                     JRow(
-                                        overallChangeTitle(change),
+                                        overallChangeTitle(change, nativeEntryLabels),
                                         modifier = Modifier.testTag("overall-change-row-${change.key}"),
                                         subtitle = overallChangeSubtitle(change),
                                         titleLines = 2,
@@ -461,8 +462,31 @@ private fun overallRegionTitle(regionId: UIPlacementRegionID): String {
     return if (resource != null) stringResource(resource) else regionId.raw.removePrefix("core/")
 }
 
+/**
+ * Labels from the sections the app actually renders. This keeps dynamic saved-prompt names and native action names
+ * identical to the main placement editor; [knownOverallEntryLabel] covers previews and test hosts that do not provide
+ * the conversation surfaces.
+ */
 @Composable
-private fun overallChangeTitle(change: UIPlacementRecommendationChange): String {
+private fun conversationEntryLabels(
+    state: UIPlacementEditorState,
+    form: UIPlacementFormFactor,
+): Map<UIPlacementID, String> {
+    val placements = LocalConversationPlacements.current ?: return emptyMap()
+    val sections = mutableListOf<PlacementSection?>()
+    sections += placements.header(state, form)
+    sections += placements.messages(state, form)
+    sections += placements.composer(state, form)
+    sections += placements.processBlocks(state, form)
+    if (placements.hasPrompts()) sections += placements.prompts(form)?.options
+    return sections.filterNotNull().flatMap { it.rows }.associate { it.id to it.title }
+}
+
+@Composable
+private fun overallChangeTitle(
+    change: UIPlacementRecommendationChange,
+    nativeEntryLabels: Map<UIPlacementID, String>,
+): String {
     val leaf = stringResource(
         when (change.leaf) {
             UIPlacementLeaf.Binding -> R.string.settings_layout_recommendation_leaf_binding
@@ -478,12 +502,14 @@ private fun overallChangeTitle(change: UIPlacementRecommendationChange): String 
     )
     val entryId = change.entryId ?: return leaf
     val secondary = SecondaryAction.entries.firstOrNull { it.id == entryId }
-    val entryName = if (secondary != null) {
-        stringResource(secondary.layoutLabel)
-    } else if (entryId.raw == "core/message.background-activity") {
-        stringResource(R.string.settings_layout_background_activity)
-    } else {
-        entryId.raw.substringAfterLast('.').substringAfterLast('/')
+    val knownLabel = knownOverallEntryLabel(entryId)
+    val entryName = when {
+        nativeEntryLabels[entryId] != null -> nativeEntryLabels.getValue(entryId)
+        secondary != null -> stringResource(secondary.layoutLabel)
+        knownLabel != null -> stringResource(knownLabel)
+        entryId.raw.startsWith(SavedPromptEntryPrefix) ->
+            stringResource(R.string.settings_layout_entry_saved_prompt)
+        else -> entryId.raw.substringAfterLast('.').substringAfterLast('/')
             .split('-', '_').joinToString(" ") { part ->
                 part.replaceFirstChar { character ->
                     if (character.isLowerCase()) character.titlecase() else character.toString()
@@ -493,10 +519,49 @@ private fun overallChangeTitle(change: UIPlacementRecommendationChange): String 
     return stringResource(R.string.settings_layout_recommendation_change_title, entryName, leaf)
 }
 
+/** Native conversation actions cannot be referenced from this feature module, so keep their settings labels here. */
+private fun knownOverallEntryLabel(entryId: UIPlacementID): Int? = when (entryId.raw) {
+    "core/conversation.session-overview" -> R.string.settings_layout_entry_session_overview
+    "core/conversation.files" -> R.string.settings_layout_entry_files
+    "core/conversation.new-chat" -> R.string.settings_layout_entry_new_chat
+    "core/conversation.share" -> R.string.settings_layout_entry_share_conversation
+    "core/conversation.find" -> R.string.settings_layout_entry_search
+    "core/conversation.knowledge" -> R.string.settings_layout_entry_knowledge
+    "core/conversation.rename" -> R.string.settings_layout_entry_rename
+    "core/conversation.topics" -> R.string.settings_layout_entry_conversation_review
+    "core/conversation.terminal" -> R.string.settings_layout_entry_terminal
+    "core/message.copy" -> R.string.settings_layout_entry_copy
+    "core/message.translate" -> R.string.settings_layout_entry_translate
+    "core/message.select-text" -> R.string.settings_layout_entry_select
+    "core/message.quote" -> R.string.settings_layout_entry_quote
+    "core/message.forward" -> R.string.settings_layout_entry_forward
+    "core/message.share-image" -> R.string.settings_layout_entry_share
+    "core/message.star" -> R.string.settings_layout_entry_star
+    "core/message.use-as-context" -> R.string.settings_layout_entry_use_as_context
+    "core/message.edit" -> R.string.settings_layout_entry_edit
+    "core/message.fork" -> R.string.settings_layout_entry_fork
+    "core/message.rewind-conversation" -> R.string.settings_layout_entry_rewind
+    "core/message.rewind-code" -> R.string.settings_layout_entry_rewind_code
+    "core/message.delete" -> R.string.settings_layout_entry_delete
+    "core/message.turn-usage" -> R.string.settings_layout_entry_request_details
+    "core/message.background-activity" -> R.string.settings_layout_background_activity
+    "core/composer.open-attachments" -> R.string.settings_layout_entry_add_attachments
+    "core/composer.attach-local" -> R.string.settings_layout_entry_attach_local
+    "core/composer.reference-file" -> R.string.settings_layout_entry_reference_file
+    "core/composer.reference-session" -> R.string.settings_layout_entry_reference_session
+    "core/composer.expand" -> persona.core.designsystem.R.string.designsystem_composer_expand
+    "core/composer.model" -> R.string.settings_layout_entry_model
+    "module/voice/dictation" -> R.string.settings_layout_entry_dictate
+    else -> null
+}
+
+private const val BackgroundActivityEntryId = "core/message.background-activity"
+private const val SavedPromptEntryPrefix = "saved-prompt/fill_draft/"
+
 @Composable
 private fun overallChangeSubtitle(change: UIPlacementRecommendationChange): String {
-    val current = recommendationValueLabel(change.currentValue) ?: "—"
-    val recommended = recommendationValueLabel(change.recommendedValue)
+    val current = recommendationValueLabel(change, change.currentValue) ?: "—"
+    val recommended = recommendationValueLabel(change, change.recommendedValue)
     val values = if (recommended != null) "$current → $recommended" else current
     return if (change.overwritesUserOverride) {
         "$values\n${stringResource(R.string.settings_layout_recommendation_update_override)}"
@@ -506,12 +571,73 @@ private fun overallChangeSubtitle(change: UIPlacementRecommendationChange): Stri
 }
 
 @Composable
-private fun recommendationValueLabel(value: String?): String? = when (value) {
-    null -> null
-    "pinned" -> stringResource(R.string.settings_layout_pinned)
-    "more" -> stringResource(R.string.settings_layout_more)
-    "hidden" -> stringResource(R.string.settings_layout_hidden)
-    else -> value
+private fun recommendationValueLabel(
+    change: UIPlacementRecommendationChange,
+    value: String?,
+): String? {
+    if (value == null) return null
+    if (value == "pinned" || value == "more" || value == "hidden") {
+        if (change.entryId?.raw == BackgroundActivityEntryId) {
+            return when (value) {
+                "pinned" -> stringResource(R.string.settings_layout_background_expanded)
+                "hidden" -> stringResource(R.string.settings_layout_background_collapsed)
+                else -> stringResource(R.string.settings_layout_more)
+            }
+        }
+        return when (value) {
+            "pinned" -> stringResource(R.string.settings_layout_pinned)
+            "more" -> stringResource(R.string.settings_layout_more)
+            else -> stringResource(R.string.settings_layout_hidden)
+        }
+    }
+    return when (change.leaf) {
+        UIPlacementLeaf.Slot -> when (value) {
+            "in-composer" -> stringResource(R.string.settings_layout_recommendation_value_slot_composer)
+            "bottom-bar" -> stringResource(R.string.settings_layout_recommendation_value_slot_bottom_bar)
+            else -> value
+        }
+        UIPlacementLeaf.EntryVariant, UIPlacementLeaf.Variant -> when (value) {
+            "full" -> if (change.entryId?.raw == "core/composer.model") {
+                stringResource(R.string.settings_layout_model_full)
+            } else {
+                stringResource(R.string.settings_layout_recommendation_value_full)
+            }
+            "compact" -> stringResource(R.string.settings_layout_model_compact)
+            "icon-label" -> stringResource(R.string.settings_layout_recommendation_value_icon_label)
+            "icon" -> stringResource(R.string.settings_layout_recommendation_value_icon)
+            "label" -> stringResource(R.string.settings_layout_recommendation_value_label)
+            "summary" -> stringResource(R.string.settings_layout_recommendation_value_summary)
+            "percent" -> stringResource(R.string.settings_layout_recommendation_value_percent)
+            "bar" -> stringResource(R.string.settings_layout_recommendation_value_bar)
+            "ring" -> stringResource(R.string.settings_layout_recommendation_value_ring)
+            "workspace-branch" ->
+                stringResource(R.string.settings_layout_recommendation_value_workspace_branch)
+            "branch" -> stringResource(R.string.settings_layout_recommendation_value_branch)
+            "default" -> stringResource(R.string.settings_layout_recommendation_value_default)
+            "comfortable" -> stringResource(R.string.settings_layout_recommendation_value_comfortable)
+            "labeled" -> stringResource(R.string.settings_layout_recommendation_value_labeled)
+            else -> value
+        }
+        UIPlacementLeaf.Indent -> {
+            val parts = value.split(':')
+            val heading = parts.getOrNull(0)?.toIntOrNull()
+            val row = parts.getOrNull(1)?.toIntOrNull()
+            val anchor = when (parts.getOrNull(2)) {
+                "disclosure" -> stringResource(R.string.settings_layout_recommendation_value_indent_disclosure)
+                "dot" -> stringResource(R.string.settings_layout_recommendation_value_indent_dot)
+                else -> null
+            }
+            if (heading != null && row != null && anchor != null) {
+                stringResource(R.string.settings_layout_recommendation_value_indent, heading, row, anchor)
+            } else {
+                value
+            }
+        }
+        UIPlacementLeaf.Order -> value.toIntOrNull()?.let {
+            stringResource(R.string.settings_layout_recommendation_value_position, it)
+        } ?: value
+        else -> value
+    }
 }
 
 /**

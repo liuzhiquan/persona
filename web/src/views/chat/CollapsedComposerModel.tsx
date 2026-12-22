@@ -7,7 +7,7 @@ import { useStore } from "../../lib/store";
 import { usePickedEffort, usePickedLauncher, usePickedModel, usePickedServiceTier, usePickedStartMachine } from "../../lib/assistant-chat";
 import { isBackgroundSupervisor } from "../../lib/background-supervisor";
 import { executionMachineId } from "../../lib/mesh";
-import { launchModelForSession } from "../../lib/new-agent";
+import { launchModelForSession } from "../../lib/new-agent-open";
 import { sessionLauncher } from "../../lib/model-switch";
 import {
   ASSISTANT_MODEL_PICK_FEATURE,

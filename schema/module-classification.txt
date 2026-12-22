@@ -396,6 +396,7 @@ go server/internal/assistant/kbtools core
 go server/internal/assistant/keptwatch core
 go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core
+go server/internal/assistant/kernel/assembly core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/knowledge core
 go server/internal/assistant/knowledge/recordingview core
@@ -812,11 +813,6 @@ go server/internal/imessagewire core
 go server/internal/healthhost core
 go server/internal/herdr core
 go server/internal/herdrcore core
-go server/internal/hooks core
-go server/internal/hooks/hookreceipt core
-go server/internal/hooks/hookwire core
-go server/internal/hooks/readonlyguard core
-go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/artifactrules core
@@ -960,6 +956,11 @@ go server/internal/node/computerport core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
 go server/internal/node/execpolicy core
+go server/internal/node/hooks core
+go server/internal/node/hooks/hookreceipt core
+go server/internal/node/hooks/hookwire core
+go server/internal/node/hooks/readonlyguard core
+go server/internal/node/hooks/reportindex core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
@@ -1290,6 +1291,7 @@ web web/src/lib/testdata core
 web web/src/modules core
 web web/src/pages core
 web web/src/pages/background-ai core
+web web/src/pages/staged-new-agent core
 web web/src/sharing core
 web web/src/showcase core
 web web/src/showcase/images core

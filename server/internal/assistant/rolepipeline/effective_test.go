@@ -459,3 +459,57 @@ func TestNormalizeSummarySeatsClearsMarkersOnSettledEffectiveStates(t *testing.T
 		t.Fatalf("attention markers were cleared: %+v", kept.Stages[0])
 	}
 }
+
+func TestOpenDecisionAndReconcileProjectedSummary(t *testing.T) {
+	decide := &assistantwire.TodoDecisionAsk{Outcome: "decide"}
+	verifyOnly := &assistantwire.TodoDecisionAsk{Outcome: ""}
+	tests := []struct {
+		name                        string
+		done, hidden, needsUser, uc bool
+		ask                         *assistantwire.TodoDecisionAsk
+		want                        bool
+	}{
+		{"sup needs_user", false, false, true, false, nil, true},
+		{"ask decide", false, false, false, false, decide, true},
+		{"done hides decision", true, false, true, false, decide, false},
+		{"dismissed or later hides decision", false, true, true, false, decide, false},
+		{"user_check verify prompt excluded", false, false, false, true, verifyOnly, false},
+		{"user_check decide kept", false, false, false, true, decide, true},
+	}
+	for _, tc := range tests {
+		if got := OpenDecision(tc.done, tc.hidden, tc.needsUser, tc.uc, tc.ask); got != tc.want {
+			t.Errorf("%s: OpenDecision = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	sum := &assistantwire.RolePipelineSummary{
+		EffectiveState: assistantwire.RolePipelineEffectiveStateNeedsUser,
+		Current:        1,
+		Stages:         []assistantwire.RolePipelineSummaryStage{{ID: "review", Current: true, SentBack: true, VerifySeats: []assistantwire.RolePipelineSummarySeat{{Role: "@review", State: assistantwire.RolePipelineSeatStateRunning}}}},
+		LastSwap:       &assistantwire.RolePipelineSummarySwap{FromRole: "@dev", ToRole: "@fast"},
+	}
+	rowCopy := ReconciledSummary(sum, assistantwire.TodoSummary{Section: assistantwire.TodoListSectionWaiting}, nil)
+	if sum.EffectiveState != assistantwire.RolePipelineEffectiveStateNeedsUser || !sum.Stages[0].Current || sum.Stages[0].VerifySeats[0].State != assistantwire.RolePipelineSeatStateRunning {
+		t.Fatalf("ReconciledSummary mutated source: %+v", sum)
+	}
+	if rowCopy.EffectiveState != assistantwire.RolePipelineEffectiveStateTaskWaiting || rowCopy.Stages[0].Current || rowCopy.Stages[0].SentBack || rowCopy.Stages[0].VerifySeats[0].State != assistantwire.RolePipelineSeatStatePending {
+		t.Fatalf("ReconciledSummary waiting copy = %+v", rowCopy)
+	}
+	if ReconciledSummary(nil, assistantwire.TodoSummary{}, nil) != nil {
+		t.Fatal("ReconciledSummary(nil) != nil")
+	}
+	ReconcileProjectedSummary(sum, assistantwire.TodoSummary{Section: assistantwire.TodoListSectionWaiting}, nil)
+	if sum.EffectiveState != assistantwire.RolePipelineEffectiveStateTaskWaiting || sum.Stages[0].Current || sum.Stages[0].SentBack {
+		t.Fatalf("waiting view reconciliation = %+v", sum)
+	}
+	settled := &assistantwire.RolePipelineSummary{EffectiveState: assistantwire.RolePipelineEffectiveStateClosed}
+	ReconcileProjectedSummary(settled, assistantwire.TodoSummary{Section: assistantwire.TodoListSectionWaiting}, nil)
+	if settled.EffectiveState != assistantwire.RolePipelineEffectiveStateClosed {
+		t.Fatalf("settled summary changed: %+v", settled)
+	}
+	limited := &assistantwire.RolePipelineSummary{EffectiveState: assistantwire.RolePipelineEffectiveStateUsageLimit}
+	ReconcileProjectedSummary(limited, assistantwire.TodoSummary{Section: assistantwire.TodoListSectionWaiting, Reason: assistantwire.TodoReasonUsageLimit}, nil)
+	if limited.EffectiveState != assistantwire.RolePipelineEffectiveStateUsageLimit {
+		t.Fatalf("usage_limit summary changed: %+v", limited)
+	}
+}

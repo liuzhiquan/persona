@@ -8,6 +8,7 @@ import { Motion } from '../design/Motion';
 import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { ButtonStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
@@ -371,7 +372,7 @@ export struct MachineDirectory {
       name = (c.family === 'macos' ? 'macOS' : os) + (Wire.text(c.system,'version') ? ' '+Wire.text(c.system,'version') : '');
     }
     const cores = Wire.number(c.system,'cores'), memory = Wire.number(c.system,'memory');
-    return [name,cores ? tr('machine_cpu_cores').replace('{count}',String(cores)) : '',memory ? machineBytes(memory) : '']
+    return [name,cores ? formatCount(tr, 'machine_cpu_cores_one', 'machine_cpu_cores', cores) : '',memory ? machineBytes(memory) : '']
       .filter((v:string) => !!v).join(' · ') || Wire.text(c.raw,'hostname') || Wire.text(c.raw,'ssh_host');
   }
   private osColor(c:ComputerCard): ResourceColor {
@@ -639,11 +640,7 @@ export struct MachineDirectory {
     }
   }
   private waitingAgentsLabel(count: number): string {
-    const template = tr('machine_waiting_agents');
-    if (count === 1 && /\{count\}\s+agents\s+need\s+you/i.test(template)) {
-      return template.replace(/\{count\}\s+agents\s+need\s+you/i, '1 agent needs you');
-    }
-    return template.replace('{count}', String(count));
+    return formatCount(tr, 'machine_waiting_agents_one', 'machine_waiting_agents', count);
   }
   @Builder homeStatus() {
     Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(16),cross:LengthMetrics.vp(4)}}) {
@@ -807,7 +804,7 @@ export struct MachineDirectory {
     const cores = Wire.number(c.system,'cores'), disk = percentOf(diskUsed,diskTotal);
     const loadValue = this.latest(m,'load');
     const loadPerCore = loadValue >= 0 && cores > 0 ? tr('machine_load_per_core').replace('{per}',(loadValue/cores).toFixed(1)) : '';
-    const loadDetail = [loadPerCore, cores ? tr('machine_cpu_cores').replace('{count}',String(cores)) : ''].filter((v:string) => !!v).join(' · ');
+    const loadDetail = [loadPerCore, cores ? formatCount(tr, 'machine_cpu_cores_one', 'machine_cpu_cores', cores) : ''].filter((v:string) => !!v).join(' · ');
     const tiles = [
       new LiveMetric('cpu','CPU',this.present('cpu',cpu),'',cpu,this.tint('cpu'),'machine_high_cpu'),
       new LiveMetric('mem',this.label('mem'),this.present('mem',mem),this.metricDetail(m,'mem'),mem,this.tint('mem'),'machine_low_memory'),

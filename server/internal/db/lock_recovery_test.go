@@ -155,3 +155,40 @@ func TestPoolLockWaitMetricsAndRecovery(t *testing.T) {
 		t.Fatalf("conversation after released switch cleanup: c=%+v err=%v", c, err)
 	}
 }
+
+// A lock refusal in rows read from a batch is counted like any other query's: once the pool's tracer has a batch
+// tracer, pgx ends those rows there and not in TraceQueryEnd (#38629).
+func TestLockRefusalInABatchsRowsIsCounted(t *testing.T) {
+	d, _ := guardedTestDB(t, ManagerSet, WithMaxConns(1))
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "server", "lock-batch", "lock-batch-source", "claude", "history-1"); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := pgx.Connect(ctx, os.Getenv("PERSONA_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close(context.Background())
+	tx, err := blocker.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	const lock = `SELECT epoch FROM logical_conversations WHERE machine_id='server' AND session_id='lock-batch' FOR UPDATE`
+	var epoch int64
+	if err := tx.QueryRow(ctx, lock).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
+	var b pgx.Batch
+	b.Queue(lock + ` NOWAIT`)
+	res := d.pool.SendBatch(ctx, &b)
+	err = res.QueryRow().Scan(&epoch)
+	_ = res.Close()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("a locked row read through a batch = %v, want SQLSTATE 55P03", err)
+	}
+	if got := d.PoolStats().LockNotAvailableTotal; got != 1 {
+		t.Fatalf("lock-not-available total = %d, want 1", got)
+	}
+}

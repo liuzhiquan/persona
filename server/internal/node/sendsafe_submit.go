@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -191,9 +192,22 @@ const guideTries = 2
 // the final watch, including a guide retry's, saw the prompt. A missing pane requires an echo, as do routes that
 // require proof of user input (#5965).
 func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt time.Time, watch *promptWatch) (bool, error) {
+	// A partial echo can confirm delivery. Only a new, exact enqueue that still
+	// waits in this transcript earns a queue receipt, even on an outside tmux pane.
+	confirmed := func(w *promptWatch) bool {
+		if !w.took() {
+			return false
+		}
+		if w.enqueued != "" && w.enqueued == transcript.StripAutomaticPromptContext(strings.TrimSpace(text)) && n.transcriptPath(id) == w.path {
+			if st, err := os.Stat(w.path); err == nil && slices.Contains(n.metaNow(w.path, st).queue, w.enqueued) {
+				markSendQueued(ctx)
+			}
+		}
+		return true
+	}
 	finished := func(err error) (bool, error) {
 		n.refreshFinishedHerdrPane(pane)
-		if watch.took() {
+		if confirmed(watch) {
 			return true, nil
 		}
 		return false, uncertain(err)
@@ -209,7 +223,7 @@ func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt t
 		plain := screen.Plain(s) // no screen: as before, nothing says it was lost
 		guide := screen.Guide(plain)
 		if guide == "" {
-			return watch.took(), nil
+			return confirmed(watch), nil
 		}
 		head := screen.DialogHead(plain)
 		if n.logger != nil {
@@ -221,7 +235,7 @@ func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt t
 			}
 			return false, uncertain(fmt.Errorf(guideStuckMessage, clipDialog(head, 120)))
 		}
-		if watch.took() {
+		if confirmed(watch) {
 			return true, nil // it went in before the guide opened
 		}
 		if n.transcriptPath(id) == "" || try == guideTries {
@@ -251,7 +265,7 @@ func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt t
 			// the retry is proven to have typed nothing (deliveryRefusal) can a late transcript record on the original
 			// watch confirm delivery without hiding a possible duplicate paste from the retry.
 			if r := deliveryRefusal(err); r != nil {
-				if priorWatch.took() {
+				if confirmed(priorWatch) {
 					return true, nil
 				}
 				dialog := clipDialog(head, 120)
@@ -283,11 +297,12 @@ const (
 // the typing, so nothing written earlier counts (the previous message, a notification), and with no tail limit (a
 // prompt with images is megabytes of base64 on one line: the tail a quick read takes never holds it whole, #6428).
 type promptWatch struct {
-	path string
-	off  int64
-	rest []byte // the start of a line not written whole yet
-	want []rune // the prompt's words (echoWords)
-	seen bool
+	path     string
+	off      int64
+	rest     []byte // the start of a line not written whole yet
+	want     []rune // the prompt's words (echoWords)
+	seen     bool
+	enqueued string // projected text of the matching enqueue, empty for a user line
 	// after filters rows when startup must attach after the transcript file appears; older matching prompts are not delivery.
 	after time.Time
 	lost  bool // the file shrank: written anew, its lines are no longer what came after the typing
@@ -394,11 +409,16 @@ func (w *promptWatch) isPrompt(line []byte) bool {
 	default:
 		return false
 	}
-	if len(w.want) == 0 {
-		return image
-	}
 	k := min(len(w.want), promptWords)
-	return len(words) >= k && string(words[:k]) == string(w.want[:k])
+	match := k == 0 && image || k > 0 && len(words) >= k && string(words[:k]) == string(w.want[:k])
+	if match && e.Type == "queue-operation" {
+		var meta transcript.Meta
+		transcript.ParseLine(0, line, &meta)
+		if len(meta.Queue) == 1 {
+			w.enqueued = meta.Queue[0]
+		}
+	}
+	return match
 }
 
 // declineGuide presses Esc once on the guide at the bottom of pane and waits up to noticeSettle for it to go; an
