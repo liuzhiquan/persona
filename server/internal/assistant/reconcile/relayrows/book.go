@@ -72,6 +72,7 @@ type Book struct {
 	split         bool // rows are written; false folds them back into head
 	migrated      bool // head holds no per-conversation section
 	version       int64
+	commitGen     int64
 	epoch         int64
 	invalidateGen int64
 	rows          map[string]row  // by settings key, head included
@@ -179,6 +180,7 @@ func (b *Book) Invalidate() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.version++
+	b.commitGen++
 	b.invalidateGen++
 	b.staged = nil
 	for key, r := range b.rows {
@@ -189,7 +191,7 @@ func (b *Book) Invalidate() {
 func (b *Book) current() (epoch, version int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.epoch, b.version
+	return b.epoch, b.commitGen
 }
 
 // SettingWithRevision reads head and every row in one statement snapshot without
@@ -257,6 +259,7 @@ func (b *Book) readAndInstall(ctx context.Context, head string, out any, install
 	}
 	if install {
 		b.installSnapshotLocked(snap)
+		b.commitGen++
 		b.staged = nil
 	} else if b.epoch == ioEpoch {
 		b.staged = snap
@@ -346,6 +349,7 @@ func (b *Book) applied(snap *stagedSnapshot, revs map[string]int64, values map[s
 		b.keepFresh(key, row{rev: revs[key], val: v.(json.RawMessage)})
 	}
 	b.version++
+	b.commitGen++
 	if !b.split { // folded: head alone is the document again
 		rev := b.rows[b.head].rev
 		b.store, b.rows, b.staged = nil, nil, nil

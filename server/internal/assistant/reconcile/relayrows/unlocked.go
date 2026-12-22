@@ -1,6 +1,7 @@
 package relayrows
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,10 +163,11 @@ func KeepInFlight[S any](b *Book, fresh, live S, merge func(base, target, cur S)
 // *loaded is cleared under mu before releasing the stripe lock so the caller forces
 // a reload from the store. If rows are not ready and fallback is non-nil, fallback
 // runs under mu and applies the same uncertain-write rule. If an out-of-band
-// Invalidate occurred while the primary commit was in flight, AdmitUnlocked performs
-// a best-effort follow-up flush after publishing the committed mutation; a failure
-// of that follow-up flush is passed to onPostCommitErr (if non-nil) rather than
-// misreporting the already-durable admission as failed.
+// Invalidate occurred while the primary commit was in flight, AdmitUnlocked preserves
+// the post-Invalidate persisted baseline and performs a best-effort follow-up flush
+// after publishing the committed mutation; retryable follow-up failures are passed to
+// onPostCommitErr (if non-nil), whereas reload or non-retryable failures reread the
+// row and return ErrReloaded unless the committed mutation is still stored.
 func AdmitUnlocked[S any](
 	ctx context.Context,
 	b *Book,
@@ -307,43 +309,110 @@ func AdmitUnlocked[S any](
 			if existing.rev < nextRev {
 				*loaded = false
 			}
+			if verifyCommittedRow(ctx, s, mu, &muHeld, key, conv, nextRev, candVal, stageBase, cand, merge) {
+				return nil
+			}
+			return ErrReloaded
+		}
+		if nowInvGen == ioInvGen && existing.rev >= nextRev {
 			return nil
 		}
-		if existing.rev >= nextRev {
-			return nil
-		}
+		beforeFollowUp := clone(*persisted)
 		*live = merge(stageBase, cand, *live)
-		_ = copyConversation(persisted, &cand, conv)
-		if nowInvGen != ioInvGen {
-			beforeFollowUp := clone(*persisted)
-			_, verBefore := b.current()
-			mu.Unlock()
-			muHeld = false
-			ferr := b.flushLocked(ctx, key, func() (json.RawMessage, bool) {
-				mu.Lock()
-				defer mu.Unlock()
-				if !*loaded || b.epochNow() != epoch {
-					return nil, false
-				}
-				raw, rerr := section(live, conv)
-				if rerr == nil {
-					_ = copyConversation(persisted, live, conv)
-				}
-				return raw, rerr == nil
-			})
+		if nowInvGen == ioInvGen {
+			_ = copyConversation(persisted, &cand, conv)
+			return nil
+		}
+		_, verBefore := b.current()
+		mu.Unlock()
+		muHeld = false
+		ferr := b.flushLocked(ctx, key, func() (json.RawMessage, bool) {
 			mu.Lock()
-			muHeld = true
-			if ferr != nil {
-				curEpoch, curVer := b.current()
-				if curEpoch == epoch && curVer == verBefore {
-					_ = copyConversation(persisted, &beforeFollowUp, conv)
+			defer mu.Unlock()
+			if !*loaded || b.epochNow() != epoch {
+				return nil, false
+			}
+			raw, rerr := section(live, conv)
+			if rerr == nil {
+				_ = copyConversation(persisted, live, conv)
+			}
+			return raw, rerr == nil
+		})
+		mu.Lock()
+		muHeld = true
+		if ferr != nil {
+			curEpoch, curVer := b.current()
+			if curEpoch == epoch && curVer == verBefore {
+				_ = copyConversation(persisted, &beforeFollowUp, conv)
+			}
+			retryable := db.IsTransientWriteError(ferr) || errors.Is(ferr, db.ErrWriterLeaseLost)
+			if !*loaded || curEpoch != epoch || !retryable {
+				if verifyCommittedRow(ctx, s, mu, &muHeld, key, conv, nextRev, candVal, stageBase, cand, merge) {
+					return nil
 				}
-				if onPostCommitErr != nil {
-					onPostCommitErr(ferr)
+				if curEpoch == epoch && *loaded {
+					*loaded = false
 				}
+				return ErrReloaded
+			}
+			if onPostCommitErr != nil {
+				onPostCommitErr(ferr)
 			}
 		}
 		return nil
 	}
 	return ErrConflict
+}
+
+// verifyCommittedRow rereads key from s without holding mu and verifies under mu that
+// the stored row still contains the committed (stageBase -> cand) delta for conv.
+func verifyCommittedRow[S any](
+	ctx context.Context,
+	s Store,
+	mu sync.Locker,
+	muHeld *bool,
+	key, conv string,
+	nextRev int64,
+	candVal []byte,
+	stageBase, cand S,
+	merge func(base, target, cur S) S,
+) bool {
+	if *muHeld {
+		mu.Unlock()
+		*muHeld = false
+	}
+	var cur json.RawMessage
+	freshRev, ok, rerr := s.SettingWithRevision(ctx, key, &cur)
+	mu.Lock()
+	*muHeld = true
+	if rerr != nil {
+		return false
+	}
+	curVal := canonical(cur)
+	if ok && freshRev == nextRev && bytes.Equal(curVal, candVal) {
+		return true
+	}
+	if !ok || freshRev == 0 {
+		return string(candVal) == empty
+	}
+	var freshDoc, convBase, convCand S
+	if err := applySection(&freshDoc, conv, curVal); err != nil {
+		return false
+	}
+	if err := copyConversation(&convBase, &stageBase, conv); err != nil {
+		return false
+	}
+	if err := copyConversation(&convCand, &cand, conv); err != nil {
+		return false
+	}
+	freshRaw, ferr := section(&freshDoc, conv)
+	if ferr != nil {
+		return false
+	}
+	merged := merge(convBase, convCand, freshDoc)
+	mergedRaw, merr := section(&merged, conv)
+	if merr != nil {
+		return false
+	}
+	return bytes.Equal(canonical(mergedRaw), canonical(freshRaw))
 }
