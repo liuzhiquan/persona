@@ -109,7 +109,7 @@ WHERE key IN ('sessions.archived', 'assistant.acceptance', 'assistant.todo_stage
 
 Conversation relay state can be stored one settings row per conversation (`assistant.relay.conv:<conversation id>`),
 with only the cross-conversation sections left in `assistant.relay`, so a message or owner reply writes its own
-conversation's row instead of the whole document (`server/internal/assistant/relayrows`).
+conversation's row instead of the whole document (`server/internal/assistant/reconcile/relayrows`).
 
 1. Deploy the reader to both slots with `PERSONA_RELAY_ROW_WRITES` unset. Every such build reads both shapes; an older
    manager's writes to `assistant.relay` are merged with the rows, and its queue entries follow theirs.
