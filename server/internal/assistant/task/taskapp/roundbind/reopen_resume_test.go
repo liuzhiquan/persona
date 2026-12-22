@@ -161,14 +161,24 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	if !ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return false, nil }, nil, func() { cleared = true }) || !cleared {
 		t.Fatalf("missing active agent with nothing unjudged must clear marker: cleared=%v", cleared)
 	}
-	// Listed stopped agent with unreadable transcript or open turn promotes marker to real start (does not clear).
+	// Listed live idle agent with transient unreadable transcript keeps marker (no false promotion/re-judge);
+	// listed offline read-only history with unreadable transcript, or any stopped agent with open turn, promotes marker.
+	offlineRO := proto.Session{SessionID: "s1", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: now, Capabilities: &proto.SessionCapabilities{Read: true}}
 	cleared, promoted = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
 			return "", false, false, false, false, false, nil
 		},
+		nil, nil, func() { promoted = true }, func() { cleared = true }) || promoted || cleared {
+		t.Fatalf("unreadable live idle agent must keep marker without promoting: promoted=%v cleared=%v", promoted, cleared)
+	}
+	cleared, promoted = false, false
+	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{offlineRO}, nil,
+		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, false, nil
+		},
 		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
-		t.Fatalf("unreadable listed stopped agent: promoted=%v cleared=%v", promoted, cleared)
+		t.Fatalf("unreadable offline read-only history agent: promoted=%v cleared=%v", promoted, cleared)
 	}
 	cleared, promoted = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,

@@ -175,7 +175,7 @@ func ConfirmUnconfirmedIdle(
 		}
 		endKey, closed, awaitingAnswer, matchesLedger, _, read, items := readTurn(c)
 		if !read {
-			if promoteStart != nil {
+			if promoteStart != nil && c.Status == proto.StatusOffline && (c.Capabilities == nil || !c.Capabilities.Send) {
 				promoteStart()
 			}
 			return false
