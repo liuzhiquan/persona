@@ -3,19 +3,30 @@ import Foundation
 /// Which files beside an .html page its preview reads when the page's scripts and network are both on (docs/apple/ios.md
 /// 「File viewer」, spec/fixtures/html-preview-reads): files below one of `roots` with no folder or file name below that
 /// root starting with a dot, of a kind a web page loads (`HTMLPageSite.types`). The roots are the page's folder and the
-/// conversation's folder; that one only when it is absolute (`~` read against the home folder), the computer's home
-/// folder is known, and it is neither `/` nor the home folder nor above it. The computer checks the same read again with
-/// links followed (`file/download`'s `within`, given `roots`).
+/// conversation's folder. The page's folder reaches only the files directly in it when it is `/`, the home folder or
+/// above it. The conversation's folder counts only when it is absolute (`~` read against the home folder), the
+/// computer's home folder is known, and it is none of those. The computer checks the same read again with links
+/// followed (`file/download`'s `within`, given `folders`).
 public nonisolated struct HTMLReadScope: Sendable, Equatable {
-    /// Absolute, clean folders, the page's folder first.
-    public let roots: [String]
+    /// A folder the page may read in, absolute and clean, and whether its subfolders too.
+    public struct Root: Sendable, Equatable {
+        public let folder: String
+        public let subfolders: Bool
+    }
+
+    /// The page's folder first.
+    public let roots: [Root]
+
+    /// The roots' folders, for `within`.
+    public var folders: [String] { roots.map(\.folder) }
 
     /// `page`: the page's path on the computer; `cwd`: the conversation's folder; `home`: the computer's home folder.
     public init(page: String, cwd: String?, home: String?) {
-        var roots = [Self.clean(((Self.expand(page, home) ?? page) as NSString).deletingLastPathComponent)]
+        let pageFolder = Self.clean(((Self.expand(page, home) ?? page) as NSString).deletingLastPathComponent)
+        var roots = [Root(folder: pageFolder, subfolders: !Self.wide(pageFolder, home))]
         if let home, let folder = Self.expand(cwd, home), folder.hasPrefix("/") {
-            let c = Self.clean(folder), h = Self.clean(home)
-            if c != "/", c != h, !h.hasPrefix(c + "/"), !roots.contains(c) { roots.append(c) }
+            let c = Self.clean(folder)
+            if !Self.wide(c, home), c != pageFolder { roots.append(Root(folder: c, subfolders: true)) }
         }
         self.roots = roots
     }
@@ -24,11 +35,20 @@ public nonisolated struct HTMLReadScope: Sendable, Equatable {
     public func reads(_ path: String) -> Bool {
         guard HTMLPageSite.types.contains((path as NSString).pathExtension.lowercased()) else { return false }
         return roots.contains { root in
-            let prefix = root == "/" ? "/" : root + "/"
+            let prefix = root.folder == "/" ? "/" : root.folder + "/"
             guard path.hasPrefix(prefix) else { return false }
             let below = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+            guard root.subfolders || below.count == 1 else { return false }
             return !below.isEmpty && below.allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") }
         }
+    }
+
+    /// `/`, the home folder or a folder above it (only `/` when the home folder is unknown).
+    static func wide(_ folder: String, _ home: String?) -> Bool {
+        if folder == "/" { return true }
+        guard let home else { return false }
+        let h = clean(home)
+        return folder == h || h.hasPrefix(folder + "/")
     }
 
     /// `path` with a leading `~` written as `home`.

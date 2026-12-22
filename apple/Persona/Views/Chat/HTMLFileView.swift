@@ -49,7 +49,7 @@ struct HTMLFileView: View {
         }
         .task(id: [html, String(open)]) {
             let scope = open ? HTMLReadScope(page: path, cwd: cwd, home: home) : nil
-            let result = await HTMLResources.inline(html, dir: dir, scope: scope, fetch: fetch(scope?.roots ?? []))
+            let result = await HTMLResources.inline(html, dir: dir, scope: scope, fetch: fetch(scope?.folders ?? []))
             page = Shown(result: result, open: scope != nil)
         }
     }

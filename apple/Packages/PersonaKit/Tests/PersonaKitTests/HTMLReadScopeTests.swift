@@ -23,8 +23,12 @@ struct HTMLReadScopeTests {
                 let ref: String
                 let dir: String?
             }
+            struct Root: Decodable {
+                let folder: String
+                let subfolders: Bool
+            }
             struct Expected: Decodable {
-                let roots: [String]
+                let roots: [Root]
                 let path: String
                 let read: Bool
             }
@@ -51,7 +55,8 @@ struct HTMLReadScopeTests {
             let scope = HTMLReadScope(page: c.input.page, cwd: c.input.cwd, home: c.input.home)
             let dir = c.input.dir ?? ((HTMLReadScope.expand(c.input.page, c.input.home) ?? c.input.page) as NSString).deletingLastPathComponent
             let path = HTMLResources.resolve(dir, c.input.ref)
-            #expect(scope.roots == c.expected.roots, "\(c.name): roots")
+            #expect(scope.roots.map(\.folder) == c.expected.roots.map(\.folder), "\(c.name): roots")
+            #expect(scope.roots.map(\.subfolders) == c.expected.roots.map(\.subfolders), "\(c.name): subfolders")
             #expect(path == c.expected.path, "\(c.name): path")
             #expect(scope.reads(path) == c.expected.read, "\(c.name): read")
         }
