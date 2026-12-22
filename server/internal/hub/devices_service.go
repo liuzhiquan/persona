@@ -8,7 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -81,6 +80,3 @@ func (h *Hub) pairConnector(ctx context.Context, pairLink, id, address, proxyURL
 }
 
 const kindService = "service"
-
-// validProxy checks a socks5:// proxy for a service machine (the manager dials through it).
-func validProxy(proxyURL string) error { return httpauth.ValidProxy(proxyURL) }
