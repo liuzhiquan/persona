@@ -1210,10 +1210,15 @@ manager (the one `session.user_spoke` goes to) in a hub → assistant event of i
 is a new message), which replays its first send's receipt, carries `duplicate: true`. Where the node does not report
 which message each turn runs, the manager keeps a place in the line for each input with no third-party content: sent
 while a turn is seen running, when it is sent; sent while none is, when the node answers it `queued: true`
-(`assistant.send`, `session.send_once`, whose answer the hub passes on as the node gave it, `{}` for an id it sent
-already) or reports it queued, where its send stood (an input it knows no send of, a picture with no words, ahead of
-the line's first mark). Only an answer saying the input was not queued, or a duplicate, takes a place out before a turn
-start takes it; the same text sent again with no id is another input, and the answers to its sends come in the order
+(`assistant.send`, `session.send_once`, whose answer the hub passes on as the node gave it) or reports it queued,
+where its send stood (an input it knows no send of ahead of the line's first mark). That answer or report comes over
+another connection than the session list, so it may come after turn starts took the marks of messages sent after the
+input: the last mark they took comes back to the head of the line, from the turn that runs still or from one that
+ended. Until it comes, and for good where it never does, a third-party message's own turn can run without its mark.
+Only an answer saying the input was not queued takes a place out before a turn start takes it. A repeat's answer
+(`duplicate`, or the hub's `sent_before` for an id it sent already) is about its first send, which may still wait: the
+place stays unless it says that one was not queued. A held input's place goes to the head of the line when the node
+says it goes in. The same text sent again with no id is another input, and the answers to its sends come in the order
 they went. A place marks
 nothing: it carries no content taint. The queue a session row shows
 (`Session.Queued`) only keeps a mark: a turn end while it shows an input queued (within two hours) gives the mark back,

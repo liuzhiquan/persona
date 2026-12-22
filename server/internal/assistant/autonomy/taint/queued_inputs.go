@@ -53,8 +53,9 @@ type pendingSends struct {
 // with none gets one (placeQueuedLocked); answered not queued (an answer that says so: the runtime took it at once),
 // its place goes, and the start it waited out passes to what stood behind it; an answer that does not say leaves it (the
 // input may wait behind a turn). A repeat's answer (duplicate: nothing new went in) is its first send's: queued, that
-// one may still wait, and takes the place its lost answer would have given it. Words sent again with no id are answered
-// in the order they went: an answer is the oldest send's still waiting for one, kept (pendLocked) or in the line.
+// one may still wait, and takes the place its lost answer would have given it; sent_before does not say, so it may too.
+// Words sent again with no id are answered in the order they went: an answer is the oldest send's still waiting for one,
+// kept (pendLocked) or in the line.
 func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.RawMessage, now time.Time) {
 	if e == nil || p == nil {
 		return
@@ -64,8 +65,9 @@ func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.Ra
 	text, _ := p["text"].(string)
 	source, _ := p["message_source"].(*proto.MessageSource)
 	var answer struct {
-		Queued    *bool `json:"queued"` // missing: the node did not say
-		Duplicate bool  `json:"duplicate"`
+		Queued     *bool `json:"queued"` // missing: the node did not say
+		Duplicate  bool  `json:"duplicate"`
+		SentBefore bool  `json:"sent_before"` // the hub's (session.send_once): a repeat it sent nothing for
 	}
 	key := handledHumanToken(turnMessageID(p), text)
 	if session == "" || key == "" || DetectExternalDataTurn(text, source, source != nil && source.Kind == proto.SourceMeeting) != "" ||
@@ -84,12 +86,12 @@ func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.Ra
 		i = -1 // the same words sent before, while no turn was seen running, are answered first: this answer is theirs
 	}
 	k := ranKey{session: session, id: key}
-	switch queued := answer.Queued != nil && *answer.Queued; {
+	switch queued := answer.Queued != nil && *answer.Queued || answer.SentBefore; {
 	case answer.Queued != nil && !queued && i >= 0:
 		line = dropPlace(line, i)
 	case i >= 0:
 		line[i].tried = true
-	case answer.Queued != nil && !queued, answer.Duplicate && !e.pendingBeforeLocked(k, e.extDataSeq+1, now):
+	case answer.Queued != nil && !queued, (answer.Duplicate || answer.SentBefore) && !e.pendingBeforeLocked(k, e.extDataSeq+1, now):
 		e.pendingLocked(k, now) // the send is answered: not pending any more, and a repeat's first send was before
 	case queued && (!strings.HasPrefix(key, "id:") || !slices.ContainsFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) })):
 		line = e.placeQueuedLocked(machine, session, key, line, true, now) // a text sent again is another input

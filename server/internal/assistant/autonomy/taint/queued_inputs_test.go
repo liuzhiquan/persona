@@ -230,12 +230,13 @@ func TestTheOwnersMessageHeldBehindACompactionKeepsItsPlace(t *testing.T) {
 }
 
 // The answer to an input's send was lost, and the manager sends it again under its id: the node answers the repeat with
-// the first send's receipt. Queued, the first send may still wait ahead of a third-party message sent after it, so the
+// the first send's receipt, or the hub that it sent it before. Queued, or not said, the first send may still wait ahead of a third-party message sent after it, so the
 // input keeps its place and the message's own turn is tainted. Not queued, nothing waits ahead of the message.
 func TestARepeatOfAnInputWhoseAnswerWasLostKeepsItsPlace(t *testing.T) {
 	for _, running := range []bool{true, false} {
 		for answer, turns := range map[string][]bool{
 			`{"queued":true,"duplicate":true}`:  {true, true, false}, // the input's, the message's own, the next
+			`{"sent_before":true}`:              {true, true, false}, // the hub's: it does not say
 			`{"queued":false,"duplicate":true}`: {true, false},       // the message's own, the next
 		} {
 			t.Run(fmt.Sprintf("running=%v/%s", running, answer), func(t *testing.T) {
