@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestLedgerClassCSnapshotRoundTripKeepsKeysIsolated(t *testing.T) {
@@ -98,5 +99,42 @@ func TestLedgerFollowCountsAndSingleDueRetry(t *testing.T) {
 	}
 	if !l.Unfollow("m1", "s1") || l.Followers("m1", "s1") != 0 {
 		t.Fatal("the last follower did not release the conversation")
+	}
+}
+
+func TestLedgerFirstCatchUpAfterHoldRecordsNewOccurrence(t *testing.T) {
+	var l channelpace.Ledger
+	l.HoldAnnounced("held")
+	at := time.Unix(200, 0).UTC()
+	result := l.CatchUp([]proto.Interaction{
+		{ID: "held", CreatedAt: at.Add(-time.Second)},
+		{ID: "fresh", CreatedAt: at},
+	}, nil)
+	if got := l.AnnouncedAt("fresh"); !got.Equal(at) {
+		t.Fatalf("catch-up recorded fresh occurrence at %s, want %s", got, at)
+	}
+	if len(result.Pending()) != 2 {
+		t.Fatalf("catch-up pending interactions = %d, want 2", len(result.Pending()))
+	}
+}
+
+func TestLedgerConnectedCatchUpDoesNotDowngradeAnnouncement(t *testing.T) {
+	var l channelpace.Ledger
+	l.CatchUp(nil, nil) // The first snapshot establishes the connected baseline.
+	newer := proto.Interaction{ID: "ix_current", CreatedAt: time.Unix(300, 0).UTC()}
+	if !l.AcceptAnnouncement(newer) {
+		t.Fatal("the initial announcement was not accepted")
+	}
+	older := newer
+	older.CreatedAt = newer.CreatedAt.Add(-time.Second)
+	result := l.CatchUp([]proto.Interaction{older}, nil)
+	if got := l.AnnouncedAt(newer.ID); !got.Equal(newer.CreatedAt) {
+		t.Fatalf("stale catch-up downgraded occurrence to %s, want %s", got, newer.CreatedAt)
+	}
+	if missed := result.Missed(); len(missed) != 0 {
+		t.Fatalf("stale catch-up queued %d old cards", len(missed))
+	}
+	if pending := result.Pending()[newer.ID]; !pending.CreatedAt.Equal(newer.CreatedAt) {
+		t.Fatalf("pending occurrence was downgraded to %s", pending.CreatedAt)
 	}
 }

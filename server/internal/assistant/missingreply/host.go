@@ -123,3 +123,8 @@ func NewHost(base platform.Base, lookup platform.SessionLookup, opts ...Option) 
 	}
 	return funcHost{Base: base, SessionLookup: lookup, e: e}
 }
+
+// NewWired builds the component from the shared base/lookup and injected root edges.
+func NewWired(base platform.Base, lookup platform.SessionLookup, opts ...Option) *Component {
+	return New(NewHost(base, lookup, opts...))
+}

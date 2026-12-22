@@ -92,11 +92,6 @@ type adminOwnerShare struct {
 	ExpiresAt         time.Time `json:"expires_at"`
 }
 
-// adminOwnerManager is the canonical owner-overview manager row declared in
-// hub/publicshare (SHARE-1); the root keeps the historical name as an alias so
-// the JSON wire shape and the global wire-type counts are unchanged.
-type adminOwnerManager = publicshare.AdminOwnerManager
-
 type adminOwnerSubjectDetail struct {
 	OwnerSubject string              `json:"owner_subject"`
 	Label        string              `json:"label"`
@@ -138,11 +133,11 @@ type adminSessionAttributionAudit struct {
 }
 
 type adminOwnerOverviewResponse struct {
-	Subjects          []adminOwnerSubjectDetail      `json:"subjects"`
-	Managers          []adminOwnerManager            `json:"managers"`
-	EnrollmentAudits  []adminOwnerEnrollmentAudit    `json:"enrollment_audits,omitempty"`
-	AttributionAudits []adminSessionAttributionAudit `json:"attribution_audits,omitempty"`
-	InventoryPartial  bool                           `json:"inventory_partial,omitempty"`
+	Subjects          []adminOwnerSubjectDetail       `json:"subjects"`
+	Managers          []publicshare.AdminOwnerManager `json:"managers"`
+	EnrollmentAudits  []adminOwnerEnrollmentAudit     `json:"enrollment_audits,omitempty"`
+	AttributionAudits []adminSessionAttributionAudit  `json:"attribution_audits,omitempty"`
+	InventoryPartial  bool                            `json:"inventory_partial,omitempty"`
 }
 
 // managerInventorySession is the canonical inventory row declared in
@@ -225,7 +220,7 @@ func (h *Hub) sharingCapableManagers() []string {
 
 func (h *Hub) fetchManagerSharingInventory(ctx context.Context, managerID, adminHash, machineID string, includeShares bool) (managerInventoryResponse, bool) {
 	var out managerInventoryResponse
-	if managerID == "" || !h.shareManagerCapable(managerID) {
+	if managerID == "" || !h.sharing().ShareManagerCapable(managerID) {
 		return out, false
 	}
 	q := url.Values{}
@@ -606,7 +601,7 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 			}
 		}
 
-		overviewManagers := h.adminOverviewManagers(r.Context(), issuer, labelBySub)
+		overviewManagers := h.sharing().AdminOverviewManagers(r.Context(), issuer, labelBySub)
 
 		writeJSON(w, adminOwnerOverviewResponse{
 			Subjects:          details,
@@ -703,5 +698,4 @@ func (h *Hub) adminOwnerRoutes(mux *http.ServeMux) {
 		h.sendRevocations(newlyReachable(nil, h.meshView()))
 		writeJSON(w, out)
 	}))
-	h.adminAssistantShareRoutes(mux)
 }

@@ -155,9 +155,9 @@ func A2AStopped(sess proto.Session) bool {
 	return false
 }
 
-// A2AIdle reports whether sess is live, not starting, has no queued input, and is idle/done.
+// A2AIdle reports whether sess is live, not starting, not compacting, has no queued input, and is idle/done.
 func A2AIdle(sess proto.Session) bool {
-	return !sess.Starting && len(sess.Queued) == 0 && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone)
+	return !sess.Starting && !sess.Compaction.Running() && len(sess.Queued) == 0 && (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone)
 }
 
 // A2ACannotDeliverReason returns a truthful waiting reason when sess cannot accept or be woken right now.

@@ -254,7 +254,7 @@ func (s *Service) withStandingMemoryWith(ctx context.Context, machine, session, 
 	snapshot = appendSnapshotSection(snapshot, s.standingMemorySectionWith(ctx, machine, session, dedup))
 	// Space contexts return before the direction snapshot adds its rulebooks.
 	if seat, _ := s.activeSupervisor(ctx, session); seat.IsSpace() {
-		snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
+		snapshot = appendSnapshotSection(snapshot, s.rulebooks().LeaderSection(ctx, machine, session, dedup, s.ownersPersonal, normalizeMemoryLine))
 	}
 	return snapshot
 }

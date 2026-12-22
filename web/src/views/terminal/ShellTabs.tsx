@@ -29,6 +29,7 @@ import {
   TERMINAL_CLOSE_TAB,
   TERMINAL_RENAME_TAB,
 } from "./terminal-actions-placements";
+import { shellTabPillClass } from "./TerminalAtoms";
 
 // ── what a tab's menu does ───────────────────────────────
 
@@ -306,13 +307,12 @@ export function Strip({ mid, shells, shownId, pending, big, fine, items }: {
                 e.stopPropagation();
               }
             }}
-            className={cx(
-              "group/tab flex shrink-0 items-center rounded-chip transition-[background-color,color,opacity] duration-150",
-              big ? "h-11" : "h-7",
-              on ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink",
-              s.closing && "opacity-50",
-              menu?.id === s.id && !on && "bg-hover text-ink",
-            )}
+            className={shellTabPillClass({
+              active: on,
+              big,
+              closing: s.closing,
+              menuOpen: menu?.id === s.id,
+            })}
           >
             <a
               href={href(to)}

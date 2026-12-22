@@ -122,12 +122,8 @@ func TestNotifyQuestionPreviewHasNoOneTapOptionsAcrossHubVersions(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.current {
-				if out == nil || out.devices != 1 {
-					t.Fatalf("input push outcome = %+v, want one device", out)
-				}
-			} else if out != nil {
-				t.Fatalf("allowed reminder outcome = %+v, want nil", out)
+			if out == nil || out.devices != 1 {
+				t.Fatalf("allowed reminder push outcome = %+v, want one device", out)
 			}
 			var payload map[string]any
 			raw := phone.calls(t, 1)[0].Body
@@ -161,9 +157,7 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-// NotifyInput, NotifyDecide, and NotifyReply return &pushOutcome{held} when suppressed so notify.request reports
-// held/reason consistently across all notification kinds. A decision or reply that was not held returns nil (no
-// devices key); a card that was not held reports where its push went (#14736).
+// NotifyInput, NotifyDecide, and NotifyReply always return a non-nil outcome carrying held/reason and explicit devices (#14736).
 func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 	h, f := gradingHub(t)
 	if err := h.push.setPushGrading(context.Background(), true); err != nil {
@@ -190,7 +184,7 @@ func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 		Interaction: &ixHeld,
 		Level:       assistantwire.LevelP1,
 	})
-	if resInputHeld["ok"] != true || resInputHeld["held"] != true || resInputHeld["reason"] != interceptReasonP1 {
+	if resInputHeld["ok"] != true || resInputHeld["held"] != true || resInputHeld["reason"] != interceptReasonP1 || resInputHeld["devices"] != float64(0) {
 		t.Fatalf("held NotifyInput reply = %#v, want ok/held/%s", resInputHeld, interceptReasonP1)
 	}
 	if *attempts != 0 {
@@ -209,39 +203,36 @@ func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outInputAllowed == nil || outInputAllowed.held != "" || outInputAllowed.devices != 1 {
-		t.Fatalf("allowed NotifyInput outcome = %+v, want one device and not held", outInputAllowed)
-	}
-	if res := notifyAnswer(outInputAllowed); !res.OK || res.Held || res.Reason != "" || res.Devices == nil || *res.Devices != 1 {
-		t.Fatalf("allowed NotifyInput answer = %s, want ok with one device", must(json.Marshal(res)))
+	if res := notifyAnswer(outInputAllowed); outInputAllowed == nil || outInputAllowed.held != "" || outInputAllowed.devices != 1 || !res.OK || res.Held || res.Reason != "" || res.Devices == nil || *res.Devices != 1 {
+		t.Fatalf("allowed NotifyInput outcome = %+v answer = %+v, want one device and not held", outInputAllowed, res)
 	}
 	if *attempts != 1 {
 		t.Fatalf("allowed NotifyInput attempts = %d, want 1", *attempts)
 	}
 
-	// NotifyDecide: first push delivers (nil outcome), duplicate within 12h returns held=ln_dedup_12h over the bus.
+	// NotifyDecide: first push delivers a nonzero device count; duplicate within 12h returns held=ln_dedup_12h over the bus.
 	askedAt := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	dec1 := todoDecision("td_outcome", askedAt, assistantwire.TodoPushDecide)
 	outDec1, err := h.deliverPushFrom(assistantwire.AssistantID, dec1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outDec1 != nil {
-		t.Fatalf("allowed NotifyDecide outcome = %+v, want nil", outDec1)
+	if res := notifyAnswer(outDec1); outDec1 == nil || outDec1.held != "" || outDec1.devices != 1 || !res.OK || res.Devices == nil || *res.Devices != 1 || res.Held || res.Reason != "" {
+		t.Fatalf("allowed NotifyDecide outcome = %+v answer = %+v, want one device and not held", outDec1, res)
 	}
 	if *attempts != 2 {
 		t.Fatalf("allowed NotifyDecide attempts = %d, want 2", *attempts)
 	}
 	dec2 := todoDecision("td_outcome", askedAt.Add(time.Minute), assistantwire.TodoPushDecide)
 	resDecDedup := gradingNotifyBusCall(t, h, dec2)
-	if resDecDedup["ok"] != true || resDecDedup["held"] != true || resDecDedup["reason"] != interceptReasonDedup {
+	if resDecDedup["ok"] != true || resDecDedup["held"] != true || resDecDedup["reason"] != interceptReasonDedup || resDecDedup["devices"] != float64(0) {
 		t.Fatalf("deduped NotifyDecide reply = %#v, want ok/held/%s", resDecDedup, interceptReasonDedup)
 	}
 	if *attempts != 2 {
 		t.Fatalf("deduped NotifyDecide alerted, attempts = %d, want 2", *attempts)
 	}
 
-	// NotifyReply: normal reply delivers (nil outcome); when held by immersive attention mode, returns held/reason.
+	// NotifyReply: normal reply delivers a nonzero device count; held reply/decide outcomes carry zero devices.
 	outReplyOK, err := h.deliverPushFrom(assistantwire.AssistantID, assistantwire.Notification{
 		ID:         "ntf_reply_ok",
 		Kind:       assistantwire.NotifyReply,
@@ -253,8 +244,8 @@ func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outReplyOK != nil {
-		t.Fatalf("allowed NotifyReply outcome = %+v, want nil", outReplyOK)
+	if res := notifyAnswer(outReplyOK); outReplyOK == nil || outReplyOK.held != "" || outReplyOK.devices != 1 || !res.OK || res.Devices == nil || *res.Devices != 1 || res.Held || res.Reason != "" {
+		t.Fatalf("allowed NotifyReply outcome = %+v answer = %+v, want one device and not held", outReplyOK, res)
 	}
 	if *attempts != 3 {
 		t.Fatalf("allowed NotifyReply attempts = %d, want 3", *attempts)
@@ -269,11 +260,11 @@ func TestNotifyInputAndDecideReturnHeldOutcome(t *testing.T) {
 		Body:       "Another question",
 		RelatedKey: "reply:s1@2",
 	})
-	if resReplyHeld["ok"] != true || resReplyHeld["held"] != true || resReplyHeld["reason"] != assistantwire.AttentionReasonImmersiveHeld {
+	if resReplyHeld["ok"] != true || resReplyHeld["held"] != true || resReplyHeld["reason"] != assistantwire.AttentionReasonImmersiveHeld || resReplyHeld["devices"] != float64(0) {
 		t.Fatalf("held NotifyReply reply = %#v, want ok/held/%s", resReplyHeld, assistantwire.AttentionReasonImmersiveHeld)
 	}
 	resDecHeld := gradingNotifyBusCall(t, h, todoDecision("td_outcome_immersive", askedAt, assistantwire.TodoPushDecide))
-	if resDecHeld["ok"] != true || resDecHeld["held"] != true || resDecHeld["reason"] != assistantwire.AttentionReasonImmersiveHeld {
+	if resDecHeld["ok"] != true || resDecHeld["held"] != true || resDecHeld["reason"] != assistantwire.AttentionReasonImmersiveHeld || resDecHeld["devices"] != float64(0) {
 		t.Fatalf("held NotifyDecide reply = %#v, want ok/held/%s", resDecHeld, assistantwire.AttentionReasonImmersiveHeld)
 	}
 	if *attempts != 3 {

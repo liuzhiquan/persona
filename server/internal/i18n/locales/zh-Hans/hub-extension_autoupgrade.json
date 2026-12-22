@@ -28,6 +28,7 @@
   "upgraded_body": "{name} 升级到了 {version}",
   "not_from_market": "只有从扩展市场装的扩展会自动升级",
   "prepare_failed": "扩展还没准备好升级：{why}",
+  "drain_failed": "旧程序未能确认所有写入都已完成，因此没有替换这个扩展：{why}",
   "backup_failed": "数据没能备份，而这个扩展要求升级前必须备份：{why}",
   "not_running": "它的程序没在运行",
   "rollback_failed": "回滚未能提交，扩展可能仍停留在新版本。在你检查之前，已暂停它的自动升级。",

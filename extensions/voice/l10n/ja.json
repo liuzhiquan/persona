@@ -1,10 +1,10 @@
 {
   "name": "リアルタイム音声",
-  "description": "GPT-Live 互換のリアルタイムサービスを通じて、アプリ内で Persona とリアルタイム音声会話ができます。設定でサービスアドレスと Key を入力して有効化します。",
+  "description": "アプリで Persona とリアルタイム音声で会話できます。音声は GPT-Live 互換のリアルタイムサービスから届きます。サービスのアドレスとキーを入力して拡張機能をオンにすると、manager.json に書いた上流もそのまま使えます。",
   "configuration": {
     "url": {
       "title": "サービスアドレス",
-      "description": "GPT-Live 互換のセッションアドレス（wss://<ホスト>/v1/live）。ws:// はキーが平文で送信されるため信頼できる LAN でだけ使ってください。"
+      "description": "セッションまたはチャット API のアドレス。リアルタイムプロトコルは wss://<ホスト>/v1/live（信頼できる LAN のみ ws://）、パイプラインは http(s)://<ホスト>/v1"
     },
     "name": {
       "title": "名前",
@@ -15,7 +15,8 @@
       "choices": {
         "live": "GPT-Live",
         "codex": "Codex（gpt-live-1-codex）",
-        "realtime": "OpenAI Realtime（gpt-realtime）"
+        "realtime": "OpenAI Realtime（gpt-realtime）",
+        "pipeline": "OpenAI 互換パイプライン（STT + チャット LLM + TTS）"
       }
     },
     "models": {
@@ -37,11 +38,23 @@
     },
     "archive_machine": {
       "title": "通話を保存するコンピューター",
-      "description": "このパッケージはまだ通話を保存しません（拡張機能はまだコンピューターにファイルを書けません）。設定は保持されます。コンピューターを選ぶと、通話が終了するたびに双方の発話を順番とタイムスタンプ付きで1つの Markdown ファイルとしてそのコンピューターに保存します。hub には保存しません。未選択なら保存しません。"
+      "description": "コンピューターを選ぶと、通話が終了するたびに双方の発話を順番とタイムスタンプ付きで1つの Markdown ファイルとしてそのコンピューターに保存します。Persona サーバーには保存しません。未選択なら保存しません。"
     },
     "archive_dir": {
       "title": "保存ディレクトリ",
-      "description": "このパッケージはまだ通話を保存しません。そのコンピューター上のディレクトリで、~/ 始まりまたは絶対パス。空欄は ~/PersonaCalls です。"
+      "description": "そのコンピューター上のディレクトリで、~/ 始まりまたは絶対パス。空欄は ~/PersonaCalls です。"
+    },
+    "stt_url": {
+      "title": "STT エンドポイント",
+      "description": "パイプラインプロトコルで使う OpenAI 互換の音声認識アドレス（http:// または https://、ベース URL または完全な …/v1/audio/transcriptions）"
+    },
+    "stt_model": {
+      "title": "STT モデル",
+      "description": "STT エンドポイントに送るモデル名。空の場合は \"whisper-1\" を送信します"
+    },
+    "stt_format": {
+      "title": "音声認識の形式",
+      "description": "音声認識エンドポイントの形式。DeepSeek を使う場合は deepseek を選びます"
     },
     "tts_url": {
       "title": "TTS エンドポイント",
@@ -51,6 +64,10 @@
       "title": "TTS モデル",
       "description": "TTS エンドポイントに送るモデル名。空の場合は \"default\" を送信します"
     },
+    "tts_format": {
+      "title": "音声合成の形式",
+      "description": "音声合成エンドポイントの形式。DeepSeek を使う場合は deepseek を選びます"
+    },
     "tts_default_voice": {
       "title": "TTS の既定の声",
       "description": "アプリで声が未選択、または TTS エンドポイントの一覧にない場合に使われる既定の声 ID"
@@ -58,6 +75,10 @@
     "tts_sample_rate": {
       "title": "TTS サンプルレート",
       "description": "TTS エンドポイントがサンプルレートヘッダーを返さない場合の省略可能な PCM サンプルレート（8000〜48000 Hz）"
+    },
+    "tts_send_language": {
+      "title": "TTS に返答言語を送信",
+      "description": "オン（既定）にすると、外部 TTS リクエストに任意の返答言語ヒント（ja や zh など）を添え、漢字だけの語句も正しい読み方で発話します。オフにすると送信しません。TTS エンドポイントを設定している場合のみ有効です"
     },
     "avatar_url": {
       "title": "アバターサービス",
@@ -80,13 +101,25 @@
     },
     "avatar_video": {
       "title": "アバターの映像",
-      "description": "サービスに求める映像の長辺とフレームレート。例: 720@25（既定）"
+      "description": "サービスに求める映像のサイズとフレームレート。長辺だけなら例: 720@25（既定）、幅x高さ（16 の倍数）なら例: 448x768@25"
+    },
+    "avatar_listen": {
+      "title": "アバターの聞き手の反応",
+      "description": "アバターが画面に出ているあいだ、同じサービスのもう一つのセッションがあなたの話だけを聞き、話し終えた直後、返事が始まる前にアバターを反応させます（うなずき、ほほえみ）。接続時間で課金され、1 回の通話あたり約 70% 増えます。既定ではオフで、下に挙げたモデルでだけ始まります。"
+    },
+    "avatar_listen_models": {
+      "title": "聞き手の反応に使うモデル",
+      "description": "黙って聞くことが確かめられたモデル。モデル名か サービス/モデル名 で書きます。このどれかを使う通話でだけ聞き手の反応が始まります。"
     }
   },
   "secrets": {
     "key": {
       "title": "API Key",
-      "description": "Authorization: Bearer として上記のサービスアドレスに送信されます。"
+      "description": "Authorization: Bearer として上記のサービスアドレスに送信されます。キー不要のローカル接続やパイプラインプロトコルでは省略できます。"
+    },
+    "stt_key": {
+      "title": "STT API キー",
+      "description": "省略可能な API キー。Authorization: Bearer として上の STT アドレスに送信されます"
     },
     "tts_key": {
       "title": "TTS API キー",

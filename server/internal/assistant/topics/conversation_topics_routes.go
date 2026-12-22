@@ -258,6 +258,7 @@ func WriteError(w http.ResponseWriter, err error) {
 }
 
 func (c *Component) Routes() {
+	c.tensionBriefRoutes()
 	c.host.Handle("GET /api/v1/assistant/conversations/{id}/topics", func(w http.ResponseWriter, r *http.Request) {
 		ctx := c.host.WithRequestDeviceMemo(r.Context())
 		id := r.PathValue("id")
@@ -434,6 +435,7 @@ func (c *Component) Routes() {
 		c.conversationTopicsClearBackoff(resolved.Key)
 		c.conversationTopicsChanged(resolved.Key, snapshot.Board.Version)
 		c.conversationTopicsDirty(resolved.Key)
+		c.forwardResolvedTopic(ctx, resolved, topic, in.Resolution, requestrole.OwnFullDevice(r))
 		apierr.WriteJSON(w, c.conversationTopicsRead(ctx, resolved, snapshot))
 	})
 }

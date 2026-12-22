@@ -18,10 +18,10 @@ import (
 // the permissions computed from the same snapshot. Only declarative kinds have
 // an extension owner, and a missing owner never grants access.
 type Kind struct {
-	slug, title, owner, disabled string
-	config                       assistantwire.TrackKindConfig
-	revision                     int64
-	builtin, extension           bool
+	slug, title, owner, installation, disabled string
+	config                                     assistantwire.TrackKindConfig
+	revision                                   int64
+	builtin, extension                         bool
 }
 
 func (k Kind) Slug() string                          { return k.slug }
@@ -32,6 +32,15 @@ func (k Kind) Extension() bool                       { return k.extension }
 func (k Kind) Revision() int64                       { return k.revision }
 func (k Kind) Disabled() string                      { return k.disabled }
 func (k Kind) OwnedBy(ext string) bool               { return k.extension && k.owner != "" && k.owner == ext }
+
+// SpaceBinding returns the verified owner and installation generation a new track of this kind must pin. It is
+// available only for an enabled extension contribution whose manager supplied a live generation.
+func (k Kind) SpaceBinding() (extension, installation string, ok bool) {
+	if !k.extension || k.disabled != "" || k.owner == "" || k.installation == "" {
+		return "", "", false
+	}
+	return k.owner, k.installation, true
+}
 
 // Kinds retains the precedence of built-ins, enabled extension kinds and
 // user-defined kinds. Disabled rows stay visible in settings.
@@ -67,9 +76,11 @@ func (kinds Kinds) WithExtensions(ctx context.Context, ext extensionKinds, built
 		logf("track kinds: extensions: %v", err)
 		return kinds, false
 	}
+	installations := devicelist.ExtensionTrackKindInstallations(raw)
 	complete := devicelist.ParseExtensionTrackKinds(raw, builtins, identity.ValidTrackSlug, logf, func(id, title, owner string, rawCfg assistantwire.TrackKindConfig) {
 		cfg, err := normalize(rawCfg)
-		k := Kind{slug: id, title: title, config: cfg, extension: true, owner: owner, revision: 1}
+		k := Kind{slug: id, title: title, config: cfg, extension: true, owner: owner,
+			installation: installations[owner+"/"+id], revision: 1}
 		if err != nil {
 			k.disabled = "invalid"
 			logf("track kinds: extension kind %q: %v", id, err)

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
-	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,16 +40,8 @@ type feedClearWindow struct {
 type feedClearWindowKey struct{}
 
 func (s *Service) feedClearWindow(ctx context.Context, conversation string, before bool, now time.Time) (feedClearWindow, error) {
-	window := feedClearWindow{now: now}
-	st, ok := s.store().(logicalhistory.LogicalConversationStore)
-	if !ok {
-		return window, nil
-	}
-	c, err := st.LogicalConversation(ctx, s.settings(ctx).MachineID, conversation)
-	if err == nil && c != nil && c.ClearFloorAt != nil {
-		window.at, window.before = c.ClearFloorAt, before
-	}
-	return window, err
+	at, err := feedwindow.ClearFloorAt(ctx, s.store(), s.settings(ctx).MachineID, conversation)
+	return feedClearWindow{at: at, now: now, before: at != nil && before}, err
 }
 
 // pagedFeed is a page of the conversation's feed (feed.Component.Page) in the clear window tasks.go's route puts in
@@ -235,8 +227,15 @@ func (h feedHost) SessionTodos(want map[[2]string]bool) map[[2]string][]string {
 	return held
 }
 
+// Shown presents a page of a paged or open-feed read. Those reads cover a clipped window or a clear floor, so the
+// inbox's send and filing facts are projected onto the response only: a read of old, cleared data must not repair
+// stored rows. Full and raw reads keep shownFeed's durable reconciliation.
 func (h feedHost) Shown(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
-	return h.s.shownFeed(ctx, conversation, items)
+	for i, item := range items {
+		items[i] = h.s.presentFeedItem(ctx, readTaskNotice(item), nil)
+	}
+	items = feed.PresentMessageCards(ctx, items, h.s.inboxCardDoneAt)
+	return h.s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
 }
 
 func (h feedHost) TodoOpen(id string) bool {

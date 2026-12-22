@@ -187,7 +187,7 @@ func readWebShellCookie(r *http.Request) (ext, id string, ok bool) {
 		raw = unescaped
 	}
 	if id, local := strings.CutPrefix(raw, "local/"); local {
-		return "local", id, localWebShellID.MatchString(id)
+		return "local", id, webasset.LocalShellID.MatchString(id)
 	}
 	ext, id, ok = extension.ParseWebShellKey(raw)
 	return ext, id, ok && ext != "local"
@@ -368,7 +368,8 @@ func webShellCacheKey(managerID string, ref extwire.WebShellRef, shellID string)
 
 func (h *Hub) findWebShell(ctx context.Context, ext, id string) (*cachedWebShell, bool) {
 	if ext == "local" {
-		if shell := h.openLocalWebShell(id); shell != nil {
+		if fsys, closeFS, ok := webasset.OpenLocalShell(h.cfg.dir, id); ok {
+			shell := &cachedWebShell{selector: "local/" + id, fs: fsys, tags: &rootTags{}, close: closeFS}
 			return shell, true
 		}
 		// An existing extension called "local" can still serve its shells.

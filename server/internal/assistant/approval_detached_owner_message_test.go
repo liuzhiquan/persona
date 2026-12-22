@@ -409,7 +409,7 @@ func TestClarifyFailureDoesNotDetachAndClarifySuccessDetachesSiblingCard(t *test
 		ft.f.mu.Lock()
 		ft.f.failSendOnce = map[string]error{"mac/s1": errors.New("synthetic send refusal")}
 		ft.f.mu.Unlock()
-		if err := ft.s.clarify(context.Background(), primaryIx.ID, "Why?", "clarify-fail-1", nil); err == nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), primaryIx.ID, "Why?", "clarify-fail-1", nil, nil); err == nil {
 			t.Fatal("expected clarify to fail on failSendOnce")
 		}
 		synctest.Wait()
@@ -428,7 +428,7 @@ func TestClarifyFailureDoesNotDetachAndClarifySuccessDetachesSiblingCard(t *test
 		ft.f.mu.Lock()
 		ft.f.failSendOnce = nil
 		ft.f.mu.Unlock()
-		if err := ft.s.clarify(context.Background(), primaryIx.ID, "Why run this?", "clarify-ok-1", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), primaryIx.ID, "Why run this?", "clarify-ok-1", nil, nil); err != nil {
 			t.Fatalf("clarify: %v", err)
 		}
 		synctest.Wait()
@@ -480,14 +480,14 @@ func TestOwnerMessageBeforeTimerStartsDetachesOnceRegistered(t *testing.T) {
 		ft.s.fleet.mu.Unlock()
 
 		// Owner speaks before startPreparedTimer has bumped decisionGen.
-		ft.s.detachPendingApprovalsOnOwnerMessage("mac", "s1")
+		clarifyFlow.DetachPendingOnOwnerMessage(clarifyPortFor(ft.s), "mac", "s1")
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := ft.s.awaitPrepared(context.Background(), p, false)
+			_, err := resolveFlow.AwaitPrepared(resolvePortFor(ft.s), context.Background(), p, false)
 			done <- err
 		}()
-		ft.s.startPreparedTimer(p)
+		clarifyFlow.StartPreparedTimer(clarifyPortFor(ft.s), p)
 		synctest.Wait()
 
 		select {

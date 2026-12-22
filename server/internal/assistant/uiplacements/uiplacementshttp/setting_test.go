@@ -95,7 +95,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 	mux := http.NewServeMux()
 	Routes(muxBinder(mux), "layouts", store, publish, UpgradeBaseline)
 	read := func() w.UIPlacementState {
-		return response[w.UIPlacementState](t, uiPlacementRequest(mux, "GET", presentationPath, owner.HubScope, "full", nil), 200)
+		return response[w.UIPlacementState](t, uiPlacementRequest(mux, "GET", composerSlotsPath, owner.HubScope, "full", nil), 200)
 	}
 	check := func(vis w.UIPlacementVisibility, first w.UIPlacementID) {
 		t.Helper()
@@ -127,7 +127,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 	}
 	apply(prepare("reset", json.RawMessage(`{"scope":"web:compact","region_id":"core/composer.actions"}`)))
 	model = composerEntry(composerBucket(read().Effective, "web:compact", "core/composer.actions"), "core/composer.model")
-	if model.Slot != "in-composer" || model.Variant != "full" {
+	if model.Slot != "in-composer-right" || model.Variant != "full" {
 		t.Fatalf("reset defaults: %+v", model)
 	}
 	apply(prepare("set", patch))

@@ -32,6 +32,12 @@ import (
 func serveRecallExtensionForTest() {
 	logFile := os.Getenv("PERSONA_TEST_RECALL_LOG")
 	_ = pserve.Serve(context.Background(), os.Stdin, os.Stdout, pserve.Program{ID: os.Getenv("PERSONA_TEST_RECALL_ID"), Version: cmp.Or(os.Getenv("PERSONA_TEST_RECALL_VERSION"), "1.0.0"),
+		Drain: func(_ context.Context, req extension.DrainParams) (extension.DrainResult, error) {
+			if req.Action == extension.DrainActionResume {
+				return extension.DrainResult{Resumed: true}, nil
+			}
+			return extension.DrainResult{Drained: true, SafeToCutover: true}, nil
+		},
 		Namespaces: map[string]pserve.Handler{"connector": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 			id := pserve.Contribution(params)
 			switch method {

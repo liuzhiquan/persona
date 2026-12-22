@@ -96,7 +96,16 @@
         },
         {
           "value": {
-            "collaboration_roles": false
+            "collaboration_roles": false,
+            "main": "main-1",
+            "background_supervisor": "bg",
+            "leaders": ["lead-x"]
+          },
+          "delayMs": 5
+        },
+        {
+          "value": {
+            "todos": []
           },
           "delayMs": 5
         }

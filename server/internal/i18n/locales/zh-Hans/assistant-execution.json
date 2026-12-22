@@ -79,6 +79,7 @@
   "refusal_launcher_unknown": "这台电脑上没有启动器「{launcher}」。",
   "refusal_machine_no_candidate": "目前没有在线且可运行此次启动的电脑。",
   "notice_pair_switched_readonly": "已跳过无法强制只读的 {skipped}，改由 {runtime} / {channel} 运行。",
+  "notice_readonly_fallback": "[只读回退：首选 {preferred} 无法在此主机强制只读；改用 {actual}]",
   "notice_pair_switched_signed_out": "{skipped} 未登录，已切换到 {runtime} / {channel}。",
   "notice_pair_switched_unhealthy": "已跳过不健康的 {skipped}，改由 {runtime} / {channel} 运行。",
   "notice_pair_used_unhealthy": "尽管近期有健康告警，仍按 {runtime} / {channel} 启动。",

@@ -7,6 +7,8 @@ import { lazyPage } from "../lib/lazy-page";
 import { cx } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 
+export const SIDEBAR_ROW_DISPLAY_BASE = "touch-hit relative z-10 flex size-5 shrink-0 items-center justify-center rounded-chip border border-line-strong transition-[background-color,color,transform] duration-150 active:scale-[0.94] pointer-coarse:size-7";
+
 const LazyRowDisplayMenu = lazyPage(() => import("./SidebarDisplayMenus").then((m) => m.SidebarRowDisplayMenu));
 
 const preloadRowMenu = () => void LazyRowDisplayMenu.preload().catch(() => {});
@@ -43,7 +45,7 @@ export const SidebarRowDisplayButton = memo(function SidebarRowDisplayButton({
           setAnchor((cur) => (cur ? null : el));
         }}
         className={cx(
-          "touch-hit relative z-10 flex size-5 shrink-0 items-center justify-center rounded-chip border border-line-strong transition-[background-color,color,transform] duration-150 active:scale-[0.94] pointer-coarse:size-7",
+          SIDEBAR_ROW_DISPLAY_BASE,
           open ? "bg-hover-2 text-ink" : "bg-hover text-ink-2 hover:bg-hover-2 hover:text-ink dark:bg-field",
           className,
         )}

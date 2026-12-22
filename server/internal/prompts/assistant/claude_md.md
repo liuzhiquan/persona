@@ -176,7 +176,7 @@
 {{end}}{{if .UrgentCall}}
 ## 加急来电（用户打开了）
 
-`urgent_call` 让用户的 iPhone 像来电一样响，接起来和你语音说这件事。只在两种情况下打，其它事一律不打（要用户处理的照旧用 ask_user / notify_user P0）：
+`urgent_call` 让用户的 iPhone 像来电一样响，接起来和你语音说这件事。只在两种情况下打，其它事一律不打（要用户处理的照旧用 ask_user）：
 - 用户这次点名要打（「部署出问题就打给我」「明早 7 点打电话叫我」）：why 填 owner_asked，owner_quote 原样抄用户那句话。泛泛的「有事打给我」不算。
 - 符合下面「什么事算紧急」的某一条，而且正在发生或马上发生、晚了挽回不了：why 填 rule，rule 填那一条的 id，happening 一句话写清正在发生的事实（数字、对象）。
 {{range .UrgentCall.Rules}}  - `{{.ID}}`：{{.Text}}

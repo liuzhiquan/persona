@@ -237,8 +237,13 @@ type acpConfigOptionValue struct {
 	Name  string `json:"name"`
 }
 
+type acpPromptUsage struct {
+	OutputTokens int `json:"outputTokens,omitempty"`
+}
+
 type acpPromptResult struct {
-	StopReason string `json:"stopReason"`
+	StopReason string          `json:"stopReason"`
+	Usage      *acpPromptUsage `json:"usage,omitempty"`
 }
 
 type acpSessionUpdateParams struct {

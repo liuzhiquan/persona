@@ -48,7 +48,9 @@ func (c *connector) program() ext.Program {
 	handle := c.methods(manifest).For(id)
 	return ext.Program{
 		ID: id, Version: manifest.Version, Manifest: gh.Manifest,
+		Drain: c.drain.Handler(),
 		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+			c.drain.Enable(in != nil && slices.Contains(in.Hub.Capabilities, wire.HubCapabilityExtensionDrain))
 			if in.Info().ID != id {
 				return nil, ext.NoContribution(in.Info().ID)
 			}
@@ -61,6 +63,11 @@ func (c *connector) program() ext.Program {
 			return map[string]any{"connectors": manifest.Contributes.Connectors}, nil
 		},
 		Namespaces: map[string]ext.Handler{ext.ConnectorNamespace: func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			finish, ok := c.drain.Begin()
+			if !ok {
+				return nil, errors.New("github is draining for package replacement")
+			}
+			defer finish()
 			if c.life == nil && method != "logout" {
 				return nil, ext.NoContribution(id)
 			}

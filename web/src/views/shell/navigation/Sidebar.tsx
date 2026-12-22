@@ -1,12 +1,11 @@
 import { useSidebarDerivedNav } from "../../../lib/labs";
 import {
-  resetHighlightsUnsupportedForTest as resetAgentChunkHighlightsUnsupported,
   setAgentReposLoaderForTest as setAgentChunkReposLoader,
   setHighlightsLoaderForTest as setAgentChunkHighlightsLoader,
 } from "../../agents/agent-chunk-loaders";
 import { pendingPlanCounts } from "../../../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../../../lib/feed";
-import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, useSelectiveOnlyUnread, type AgentSort, type AgentsDisplay } from "../../../lib/agents-display";
+import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useSelectiveOnlyUnread, type AgentSort, type AgentsDisplay } from "../../../lib/agents-display";
 import { priorityOrder, priorityTrees, useActivityDates, useActivityPhases, useActivityRanks, useStabilizedActivityOrder } from "../../../lib/agent-sort";
 import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../../../lib/smart-agent-sort";
 import { endSplitDrag, startSplitDrag } from "../../../lib/split-drag";
@@ -21,6 +20,7 @@ import { SectionAdd } from "../../SectionAdd";
 import { AgentsAdd } from "../../agents/AgentsAdd";
 import { isSidebarAgent } from "../../../lib/sidebar-agent";
 import { launchDisplayEngine } from "../../../lib/new-agent-open";
+import { markHighlightsUnsupported, useHighlightsEnabled, useShownGrouping } from "../../../lib/agents-grouping";
 import { storedValue, storeValue } from "../../../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
@@ -31,8 +31,7 @@ import { AGENT_FILTERS, agentFilter, applyFilter, arrangeSpaces, extendKept, fil
 import type { AgentDimensionFilters, AgentFacetCounts } from "../../../lib/agent-chatlist-filter";
 import { DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters, pagedFilterOf, setAgentListFilters, useAgentListFilters } from "../../../lib/agent-list-filters";
 import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost, chatListParts, filterChipsShown, type AgentFilterMenuControl, useAgentFilterMenu } from "../../agents/AgentFilterEntry";
-import { agentGrouping, AGENT_GROUPINGS, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../../../lib/agent-groups";
-import { onCredentialChange } from "../../../lib/api";
+import { AGENT_GROUPINGS, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../../../lib/agent-groups";
 import { isMuted } from "../../../lib/session-actions";
 import { engineName } from "../../../lib/engine-names";
 import { heldOrderFor, holdNotedSeen, noteShownUnseen, releaseAllSeen, releaseSeen, useSeenVisit } from "../../../lib/seen-rows";
@@ -98,7 +97,7 @@ import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
 import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
 import { useSidewaysRow } from "../../../ui/use-sideways-row";
 import { FoldScope, LocateGeneration, useFolded } from "../../../lib/use-folded";
-import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../../../lib/sidebar-api";
+import { AGENTS_FOLD, chooseAgentGrouping, leaveHighlights, onGrouping, pagedAgentList, setWorkspaceTree } from "../../../lib/sidebar-api";
 import { SidebarLocateContext, useSidebarLocate, useSidebarLocateContext } from "../../../lib/sidebar-locate";
 import { CODE_PROJECTS_GROUPING, setCodeProjectsView, useCodeProjectsEnabled, useCodeProjectsView } from "../../../lib/code-projects-preferences";
 import { projectConversations } from "../../../lib/sidebar-code-projects";
@@ -169,7 +168,8 @@ import {
   projectSidebarHeader,
   type ProjectedSidebarAgents,
 } from "../../sidebar-placements";
-import { SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED, SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
+import { SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
+import { SIDEBAR_HEADER_BTN_BASE as SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED_BASE as SIDEBAR_HEADER_LABELED } from "../../SidebarAtoms";
 // Declared in the files split out of this one; re-exported so the files that import them from here stay as they are.
 export { useNavPages, type NavPage } from "../../SidebarParts";
 export { AgentRow, PersonaRow, SessionRow, ShellRow } from "./SidebarRows";
@@ -566,18 +566,14 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
   const directionIds = useMemo(() => directions.map((d) => d.id), [directions]);
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
-    void import("../../../lib/leader-order-save").then((m) => {
-      const merged = m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders);
-      return m.saveLeaderOrder(merged);
-    }).catch(() => {});
+    void import("../../../lib/leader-order-save").then((m) => m.saveLeaderOrder(m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders))).catch(() => {});
   }, []);
   const onReorderOrthogonalPins = useCallback((visibleOrder: string[]) => {
     void import("../../../lib/leader-order-save").then((m) => {
       m.savePinnedOrder(manager, visibleOrder);
       const dirOnly = visibleOrder.filter((id) => leaders.includes(id));
       if (directionsOrder === "manual" && dirOnly.length > 1) {
-        const merged = m.mergeHiddenLeaders(dirOnly, getState().assistant?.leaders);
-        return m.saveLeaderOrder(merged);
+        return m.saveLeaderOrder(m.mergeHiddenLeaders(dirOnly, getState().assistant?.leaders));
       }
     }).catch(() => {});
   }, [manager, leaders, directionsOrder]);
@@ -953,11 +949,11 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         )}
 
         {/* kept mounted once opened (lazyDialog), so closing plays its way out instead of vanishing */}
-        <AllChatsPopover open={allChats !== null} onClose={closeAllChats} anchor={allChats} main={mainChat.main} chats={listedChats} background={assistant?.background_supervisor} taskChats={taskChats} activeKey={activeKey} routeOf={chatRoute} />
+        <AllChatsPopover open={allChats !== null} onClose={closeAllChats} anchor={allChats} main={mainChat.main} chats={listedChats} background={assistant?.background_supervisor} taskChats={taskChats} counts={counts} mainWaiting={mainChat.badge} mainBackground={mainChat.background} activeKey={activeKey} routeOf={chatRoute} />
 
         <PersonalAgents reg={reg} hover={hover} activeKey={activeKey} go={go} />
 
-        {active && agentsPlacement.showSection && (showPending ? <PlacementDropZone target="agents"><PendingAgents route={route} reg={reg} hover={hover} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} agentsPlacement={agentsPlacement} onShowAgents={workBrowserReady && codeProjectsLabs && !agentsPageInDrawer ? showAgentBrowser : undefined} onCodeProjects={codeProjectsLabs && chats && !agentsPageInDrawer ? () => { setChatList(false); setCodeProjectsView(true); setAgentBrowser(true); } : undefined} /></PlacementDropZone>
+        {active && agentsPlacement.showSection && (showPending ? <PlacementDropZone target="agents"><PendingAgents route={route} reg={reg} hover={hover} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} agentsPlacement={agentsPlacement} onShowAgents={workBrowserReady && codeProjectsLabs && !agentsPageInDrawer ? showAgentBrowser : undefined} onCodeProjects={codeProjectsLabs && chats && !agentsPageInDrawer ? () => { setChatList(false); setWorkspaceTree(false); setCodeProjectsView(true); setAgentBrowser(true); } : undefined} /></PlacementDropZone>
           : !agentsPageInDrawer && <PlacementDropZone target="agents" className="mt-4 border-t border-line pt-2"><AgentsBlock reg={reg} hover={hover} activeKey={revealKey} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} workspaceActions={workspaceActions} foldable catalogNow={agentBrowser} showPendingChoice={workBrowserReady && codeProjectsLabs} onShowPending={showPendingBrowser} agentsPlacement={agentsPlacement} conversations={chats ? (codeProjects ? ungroupedChats : NO_CONVERSATIONS) : undefined} renderConversation={(c) => conversationRow(c, false)} arrangeConversationDown={canArrangeRecent ? arrangeDown : undefined} preloadConversationArrange={canArrangeRecent ? preloadHoldArrange : undefined} /></PlacementDropZone>)}
         {active && !agentsPlacement.showSection && showPending && !agentsPageInDrawer && (
           <>
@@ -1257,32 +1253,7 @@ function TodosUnread() {
   return <ListError text={t("sidebar.todos_read_failed")} original={error || undefined} onRetry={() => void refreshTodos()} />;
 }
 
-let highlightsUnsupported = false;
-const highlightsSupportListeners = new Set<() => void>();
-const readHighlightsUnsupported = () => highlightsUnsupported;
-const subHighlightsUnsupported = (f: () => void) => { highlightsSupportListeners.add(f); return () => { highlightsSupportListeners.delete(f); }; };
-function markHighlightsUnsupported() {
-  if (highlightsUnsupported) return;
-  highlightsUnsupported = true;
-  highlightsSupportListeners.forEach((f) => f());
-}
-onCredentialChange(() => {
-  if (!highlightsUnsupported) return;
-  highlightsUnsupported = false;
-  highlightsSupportListeners.forEach((f) => f());
-});
-/** Tests: clear any cached 404 fallback state for the Highlights endpoint. */
-export function resetHighlightsUnsupportedForTest() {
-  highlightsUnsupported = false;
-  highlightsSupportListeners.forEach((f) => f());
-  resetAgentChunkHighlightsUnsupported();
-}
-function useHighlightsEnabled(): boolean {
-  const on = useStore((s) => s.assistant?.agents_highlights === true);
-  const unsupported = useSyncExternalStore(subHighlightsUnsupported, readHighlightsUnsupported, () => false);
-  return on && !unsupported;
-}
-
+export { resetHighlightsUnsupportedForTest } from "../../../lib/agents-grouping";
 type HighlightsMod = typeof import("../../agents/HighlightsList");
 let highlightsLoader: () => Promise<HighlightsMod> = () => import("../../agents/HighlightsList");
 let loadedHighlights: HighlightsMod | null = null;
@@ -1334,40 +1305,29 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
   // paged one would only load), whatever features an earlier login left (audit item 36)
   const hubUnreachable = useHubUnreachable();
   const pins = useStore((s) => s.pins);
-  const highlightsEnabled = useHighlightsEnabled();
   const dimFilters = useAgentListFilters();
   const chatList = useChatList();
   const displayValue = useAgentsDisplay().value;
-  const [local, setGrouping] = useState(() => storedValue("persona.agentGrouping"));
   const codeProjectsEnabled = useCodeProjectsEnabled();
   const storedCodeProjectsView = useCodeProjectsView();
-  useEffect(() => onGrouping((g) => {
-    setCodeProjectsView(false);
-    setGrouping(g);
-  }), []);
-  // the hub's grouping, one arrangement on every device (#18750); one this browser does not offer keeps its own
-  const hubGrouping = useHubGrouping();
-  const stored = hubGrouping && AGENT_GROUPINGS.some((x) => x.key === hubGrouping) ? hubGrouping : local;
-  const fallbackGrouping = agentGrouping(storedValue(PREVIOUS_GROUPING_KEY));
-  const grouping: AgentGrouping = stored === "highlights" ? (highlightsEnabled ? "highlights" : fallbackGrouping) : agentGrouping(stored);
+  useEffect(() => onGrouping(() => void setCodeProjectsView(false)), []);
+  const { grouping, ordinary: fallbackGrouping } = useShownGrouping();
   const display: AgentsDisplayProps = { dimFilters, chatList, displayValue };
   const chooseGrouping = useCallback<ChooseSidebarGrouping>((g) => {
     if (g === CODE_PROJECTS_GROUPING) {
+      setWorkspaceTree(false);
       setCodeProjectsView(true);
       props.hover(null);
       return;
     }
     if (g === "pending") {
+      setWorkspaceTree(false);
       setCodeProjectsView(false);
       props.onShowPending?.();
       props.hover(null);
       return;
     }
-    setCodeProjectsView(false);
-    if (g !== "highlights") storeValue(PREVIOUS_GROUPING_KEY, g);
-    storeValue("persona.agentGrouping", g);
-    setGrouping(g);
-    if (g !== "highlights") shareGrouping(g);
+    chooseAgentGrouping(g);
     // By to-do while its to-dos cannot be read (shown by status): the tap reads them again, as the note's Retry does
     const { todosError, todos } = getState();
     if (g === "todo" && todosError !== null && todos.length === 0) void refreshTodos();
@@ -1393,7 +1353,7 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
   const shown: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : ordinaryShown;
   // One set of groupings either way (#6662): the paged list draws them all but By repository, whose worktree level needs
   // every session, and By to-do only on a hub that lists sessions by to-do; pins need the complete list too.
-  const pageable = shown !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
+  const pageable = shown !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored: grouping, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
   // The paged list is a chunk of its own, asked for as the block shows, before the hub has answered; the last list
   // stays until it is in.
   const answered = useStore((s) => s.loaded);
@@ -1413,7 +1373,6 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
         {...display}
         hubUnreachable={hubUnreachable}
         chooseGrouping={chooseGrouping}
-        fallbackGrouping={fallbackGrouping}
         availableGroupings={availableGroupings}
       />
     );
@@ -1426,11 +1385,10 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
 
 function HighlightsAgentsBlock({
   reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, foldable = false,
-  hubUnreachable, chooseGrouping, fallbackGrouping, dimFilters, displayValue, availableGroupings, agentsPlacement = DEFAULT_SIDEBAR_AGENTS,
+  hubUnreachable, chooseGrouping, dimFilters, displayValue, availableGroupings, agentsPlacement = DEFAULT_SIDEBAR_AGENTS,
 }: AgentsBlockProps & AgentsDisplayProps & {
   hubUnreachable: boolean;
   chooseGrouping: ChooseSidebarGrouping;
-  fallbackGrouping: OrdinaryAgentGrouping;
 }) {
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
@@ -1452,11 +1410,11 @@ function HighlightsAgentsBlock({
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), block: foldable ? { folded, toggle: toggleBlock } : undefined });
   const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: "highlights", onChoose: chooseGrouping } })];
   const { mod, error, retry } = useHighlightsModule(!folded);
-  const onViewAll = useCallback(() => chooseGrouping(fallbackGrouping), [chooseGrouping, fallbackGrouping]);
+  const onViewAll = useCallback(() => { leaveHighlights(); hover(null); }, [hover]);
   const onUnsupported = useCallback(() => {
     markHighlightsUnsupported();
-    chooseGrouping(fallbackGrouping);
-  }, [chooseGrouping, fallbackGrouping]);
+    leaveHighlights();
+  }, []);
   const clearQuery = useCallback(() => setAgentListFilters({ ...dimFilters, query: "" }), [dimFilters]);
 
   return (
@@ -1624,9 +1582,6 @@ type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 /** The ⋯'s items, the paged list's as the complete list's (#6662), after the Filter and Collapse all / Expand all rows
  *  each list puts first (#6447, 2026-12-02). The order and the row style are the hub's where it keeps them (#18750, #18851); the compact Filter is always available. */
 function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces, grouping }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption; grouping?: GroupingChoice }): MenuItem[] {
-  // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
-  const sortable = true;
-  const hasDisplay = sortable || Boolean(emptyWorkspaces);
   const items: MenuItem[] = [
     // the grouping, first among the ways the list is laid out (the owner, 2026-12-04: off the title row, into the ⋯)
     ...(grouping && grouping.groupings.length > 1 ? [
@@ -1645,7 +1600,7 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
       { key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: true, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } },
     ] : []),
     ...(archives ? [
-      { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
+      { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: true, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
     ] : []),
   ];
   return items;
@@ -2110,7 +2065,12 @@ function useAgentReposModule(enabled: boolean): { mod: AgentReposMod | null; err
     let live = true;
     const req = (loadingAgentRepos ??= agentReposLoader().then((m) => { loadedAgentRepos = m; return m; }));
     req.then(
-      (m) => { if (live) { setError(null); setMod(m); } },
+      (m) => {
+        if (live) {
+          setError(null);
+          setMod(m);
+        }
+      },
       (err: unknown) => {
         if (loadingAgentRepos === req) loadingAgentRepos = null;
         if (reloadForStaleChunk(err)) return;
@@ -2153,10 +2113,10 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
   const botmuxHidden = useBotmuxHidden();
-  const locateQuickTarget = locateReq?.session ? getSession(locateReq.session.machineId, locateReq.session.sessionId) : undefined;
+  const locateTarget = locateReq?.session ? getSession(locateReq.session.machineId, locateReq.session.sessionId) : undefined;
   const quickHidden = Boolean(
     locateReq?.session && (
-      (botmuxHidden && locateQuickTarget && isBotmux(locateQuickTarget))
+      (botmuxHidden && locateTarget && isBotmux(locateTarget))
       || (dimFilters.machines.length > 0 && !dimFilters.machines.includes(locateReq.session.machineId))
     ),
   );

@@ -289,7 +289,7 @@ final class EngineHistoryController {
     }
 
     nonisolated static func merge(existing: [Item], incoming: [Item]) -> [Item] {
-        var byID: [String: Item] = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        var byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         for item in incoming {
             byID[item.id] = item
         }

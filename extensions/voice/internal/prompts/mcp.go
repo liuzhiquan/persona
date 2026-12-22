@@ -30,7 +30,12 @@ type MCPData struct {
 	Lang                 string
 	InheritSpawnDefaults bool
 	CollaborationRoles   bool
+	ExecutionPools       bool
 	Sota                 bool
+	// CoveredByTask renders the covered_by_todo_id argument into task_review (#31238). Default false keeps the
+	// historical schema byte-for-byte; the assistant passes the owner's covered_by_task setting.
+	CoveredByTask           bool
+	ExternalDeploymentWaits bool
 }
 
 func mcpForLanguage(lang string) map[string]MCPTool {

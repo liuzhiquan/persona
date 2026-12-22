@@ -115,8 +115,10 @@ type directionTreeBook struct {
 	wakeTimer *time.Timer
 	// sessions and machines: the directions' sessions in the tree told last, and their computers (directionSessionsOn).
 	// A build that cannot place sessions keeps those (directionTree).
-	sessions map[string][]directionSession
-	machines map[string]bool
+	sessions  map[string][]directionSession
+	machines  map[string]bool
+	flight    todolist.InFlight[string, *directionTreeResult]
+	hotFlight todolist.InFlight[string, []byte]
 }
 
 type directionTreeResult struct {
@@ -147,8 +149,20 @@ func (s *Service) directionTreeRoutes() {
 		}
 		_, scoped := ctx.Value(extensionReaderKey{}).(extensionGrant)
 		if hot || scoped {
+			convHomes := !scoped && r.URL.Query().Get("conversation_homes") == "1"
+			if hot && !scoped {
+				key := r.URL.Query().Get("closed_window") + "|" + r.URL.Query().Get("conversation_homes")
+				todolist.ServeJSONFlight(w, r, &s.dtree.hotFlight, key, func(flightCtx context.Context) (any, error) {
+					tree := s.directionTree(flightCtx, now)
+					if !convHomes {
+						return tree.legacyProjection(), nil
+					}
+					return tree, nil
+				})
+				return
+			}
 			tree := s.directionTree(ctx, now)
-			if !scoped && r.URL.Query().Get("conversation_homes") == "1" {
+			if convHomes {
 				apierr.WriteJSON(w, tree)
 			} else {
 				apierr.WriteJSON(w, tree.legacyProjection())
@@ -183,6 +197,8 @@ func (s *Service) directionTreeSoon() {
 	b.gen++
 	s.directionTreeScheduleLocked()
 	b.mu.Unlock()
+	b.flight.Invalidate()
+	b.hotFlight.Invalidate()
 }
 
 func (s *Service) directionTreeScheduleLocked() {
@@ -322,6 +338,20 @@ func (s *Service) directionTreeSync(ctx context.Context) {
 
 // directionTreeRead shares the wire payload between reads and syncs, bounding retries under continuous invalidations.
 func (s *Service) directionTreeRead(ctx context.Context) *directionTreeResult {
+	b := &s.dtree
+	if result := s.directionTreeCached(ctx); result != nil {
+		return result
+	}
+	res, _, err := b.flight.Do(ctx, "default", func(flightCtx context.Context) (*directionTreeResult, error) {
+		return s.directionTreeReadUncoalesced(flightCtx), nil
+	})
+	if err != nil {
+		return nil
+	}
+	return res
+}
+
+func (s *Service) directionTreeReadUncoalesced(ctx context.Context) *directionTreeResult {
 	b := &s.dtree
 	if result := s.directionTreeCached(ctx); result != nil {
 		return result
@@ -514,10 +544,16 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 			out.Directions[i].SessionID = d.Outside.SessionID
 		}
 	}
+	if ctx.Err() != nil {
+		return directionTree{}, directionTreeResult{}
+	}
 	var groups map[string][]directionSession
 	err := errors.Join(rulesErr, originErr)
 	if err == nil {
 		groups, err = tb.directionSessionGroups(ctx, rules, origins, conversations, !scoped, look)
+	}
+	if ctx.Err() != nil {
+		return directionTree{}, directionTreeResult{}
 	}
 	if err != nil {
 		// Keep last-known direction sessions when placement could not be read, minus current task followers.
@@ -1086,7 +1122,7 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 		v := tb.views[t.ID]
 		tb.index(t)
 		tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
-		if projectionViewCountsAsOpen(v) {
+		if projectionViewCountsAsOpen(v) && v.Reason != assistantwire.TodoReasonCanWait {
 			tb.open = append(tb.open, t.ID)
 		}
 	}

@@ -131,7 +131,7 @@ func (h *Hub) adminNow() time.Time {
 func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handler {
 	open := http.NewServeMux()   // before signing in
 	closed := http.NewServeMux() // signed in
-	h.adminAuthRoutes(open, closed)
+	h.adminCore().RegisterAuthRoutes(open, closed)
 	h.adminHubRoutes(closed)
 	h.adminMachineRoutes(closed)
 	h.adminLinkSwitchRoutes(closed)   // relayed to the computer's manager (link_switch.go)
@@ -139,9 +139,10 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 	h.adminDeviceRoutes(closed)
 	h.adminPasswordLoginRoutes(closed)
 	h.adminOwnerRoutes(closed)
-	h.adminShareRoutes(closed)
+	h.sharing().RegisterAdminShareRoutes(closed)
+	h.sharing().RegisterAdminSessionRoutes(closed)
 	h.adminArtifactRoutes(closed)
-	h.adminNetworkRoutes(closed)
+	h.adminCore().RegisterNetworkRoutes(closed)
 	h.adminExtensionRoutes(closed)
 	// Hub mesh (docs/archive/operations/plan-hub-mesh.md 2.7): /peers and /routes, from the mesh's own file.
 	h.registerPeerAdmin(closed)

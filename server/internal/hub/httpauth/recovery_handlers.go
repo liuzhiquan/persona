@@ -16,6 +16,34 @@ type RecoveryService interface {
 	Verify(context.Context, string) (recoveryops.Check, error)
 }
 
+// RecoveryDeps binds the recovery routes to their hub host. Service is read per request so tests and startup can
+// replace the inventory; Principal returns the authenticated device id and whether it has full credentials.
+type RecoveryDeps = recoveryDeps
+
+type recoveryDeps struct {
+	Service   func() RecoveryService
+	Principal func(*http.Request) (actor string, full bool)
+	Logf      func(format string, args ...any)
+}
+
+// RegisterRecoveryRoutes mounts hub installation administration on the protected app API mux. There is deliberately
+// no create, restore, drill, download or key route: a running hub cannot quiesce the whole installation, and no
+// reauth boundary authorizes exporting a bundle's private keys.
+func RegisterRecoveryRoutes(api *http.ServeMux, d RecoveryDeps) {
+	api.HandleFunc("GET /api/v1/hub/recovery", func(w http.ResponseWriter, r *http.Request) {
+		actor, full := d.Principal(r)
+		ServeRecoveryOverview(w, r, d.Service(), actor, full, d.Logf)
+	})
+	api.HandleFunc("POST /api/v1/hub/recovery/bundles/{id}/inspect", func(w http.ResponseWriter, r *http.Request) {
+		actor, full := d.Principal(r)
+		ServeRecoveryBundleCheck(w, r, "inspect", d.Service().Inspect, actor, full, d.Logf)
+	})
+	api.HandleFunc("POST /api/v1/hub/recovery/bundles/{id}/verify", func(w http.ResponseWriter, r *http.Request) {
+		actor, full := d.Principal(r)
+		ServeRecoveryBundleCheck(w, r, "verify", d.Service().Verify, actor, full, d.Logf)
+	})
+}
+
 // ServeRecoveryOverview serves GET /api/v1/hub/recovery.
 func ServeRecoveryOverview(w http.ResponseWriter, r *http.Request, svc RecoveryService, actor string, full bool, logf func(string, ...any)) {
 	if !recoveryAllowed(w, actor, full, "overview", logf) {

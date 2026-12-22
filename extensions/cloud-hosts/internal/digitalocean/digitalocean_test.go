@@ -418,6 +418,66 @@ func TestActions(t *testing.T) {
 	}
 }
 
+// TestActionWithoutConfirmationFails holds a write action whose answer carries no usable action object to a
+// failure: DigitalOcean answered 201 but nothing confirms the action, and the request may have reached it.
+func TestActionWithoutConfirmationFails(t *testing.T) {
+	answers := []struct {
+		name string
+		body string
+	}{
+		{"empty response", `{}`},
+		{"empty action", `{"action":{}}`},
+		{"zero action id", `{"action":{"id":0,"status":"in-progress"}}`},
+		{"negative action id", `{"action":{"id":-7,"status":"in-progress"}}`},
+	}
+	kinds := []struct {
+		kind wire.CloudActionKind
+		name string
+	}{
+		{wire.CloudActionKindStart, ""},
+		{wire.CloudActionKindStop, ""},
+		{wire.CloudActionKindReboot, ""},
+		{wire.CloudActionKindHardReset, ""},
+		{wire.CloudActionKindForceStop, ""},
+		{wire.CloudActionKindSnapshotCreate, "nightly"},
+	}
+	for _, ans := range answers {
+		for _, k := range kinds {
+			t.Run(ans.name+"/"+string(k.kind), func(t *testing.T) {
+				f, srv := newFake(t)
+				f.add(tokenAlpha, droplet1(42, "web-1", "active", "203.0.113.10"))
+				f.canned["POST /v2/droplets/42/actions"] = canned{http.StatusCreated, ans.body}
+				a := newAdapter(t, srv, tokenAlpha)
+
+				_, err := a.Action(context.Background(), core.Action{Ref: ref42, Kind: k.kind, Name: k.name, Locale: "en"})
+				if err == nil {
+					t.Fatal("missing action confirmation reported success")
+				}
+				if got := coretest.Code(err); got != wire.CloudErrorCodeFailed {
+					t.Fatalf("code %s (%v)", got, err)
+				}
+				if e := core.AsError(err); e.Transient {
+					t.Fatal("uncertain write marked transient; the hub would replay it")
+				}
+				coretest.NoLeak(t, err.Error(), secrets...)
+
+				// The hub records the failure under the request id and does not replay the write.
+				sent := f.count("POST /v2/droplets/42/actions")
+				p := coretest.Provider(a, nil, secrets...)
+				params := wire.CloudActionParams{Instance: ref42, Action: k.kind, Name: k.name, RequestID: "no-action"}
+				for range 2 {
+					if _, err := p.Action(context.Background(), params); coretest.Code(err) != wire.CloudErrorCodeFailed {
+						t.Fatalf("provider: %v", err)
+					}
+				}
+				if n := f.count("POST /v2/droplets/42/actions") - sent; n != 1 {
+					t.Fatalf("provider sent the write %d times, want 1", n)
+				}
+			})
+		}
+	}
+}
+
 func TestUnsupported(t *testing.T) {
 	f, srv := newFake(t)
 	a := newAdapter(t, srv, tokenAlpha)

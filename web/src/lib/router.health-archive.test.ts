@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The read-only Health archive route keeps a message link's ?at= (lib/health-archive.ts): the address a starred
 // message or a copied `/s/…?at=` link is moved to while the module is off. The enabled module owns it unchanged.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { optInModules } from "../test/opt-in-modules";
 // registers the feature modules, the health page among them (docs/web/web.md "Modules")
 import { MODULES } from "../modules";
 import { setModuleSwitchedOff } from "../core/module-switch";
@@ -9,6 +10,7 @@ import { parse, routePath } from "./router";
 
 const HEALTH = MODULES.some((m) => m.id === "health");
 
+beforeEach(() => optInModules("health"));
 afterEach(() => setModuleSwitchedOff("health", false));
 
 describe("a space chat opened at a message", () => {

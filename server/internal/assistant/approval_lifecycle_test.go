@@ -28,27 +28,27 @@ func TestClarificationTurnsCoverOnlyTheirAcceptedQuestions(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	preparedTestConversation(ft)
 	done := startPreparedTest(t, ft, "ix_answer_turns", "", nil)
-	if err := ft.s.clarify(context.Background(), "ix_answer_turns", "First question", "owner-turn-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_answer_turns", "First question", "owner-turn-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
 	ref := SessionRef{MachineID: "mac", SessionID: "s1"}
 	// The tool turn that produced the card may end after clarification. It is not
 	// the answer turn and must not restart the original decision timer.
-	ft.s.approvalAnswerTurnEnded(ref)
+	clarifyFlow.TurnEnded(clarifyPortFor(ft.s), ref.MachineID, ref.SessionID)
 	if paused, _, _, _ := preparedPauseState(ft, "ix_answer_turns"); !paused {
 		t.Fatal("the original tool turn ended the clarification pause")
 	}
-	ft.s.approvalAnswerTurnStarted(ref)
-	if err := ft.s.clarify(context.Background(), "ix_answer_turns", "Question during the answer", "owner-turn-2", nil); err != nil {
+	clarifyFlow.TurnStarted(clarifyPortFor(ft.s), ref.MachineID, ref.SessionID)
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_answer_turns", "Question during the answer", "owner-turn-2", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	ft.s.approvalAnswerTurnEnded(ref)
+	clarifyFlow.TurnEnded(clarifyPortFor(ft.s), ref.MachineID, ref.SessionID)
 	if paused, accepted, answered, _ := preparedPauseState(ft, "ix_answer_turns"); !paused || accepted != 2 || answered != 1 {
 		t.Fatalf("first answer turn covered a question accepted during it: paused=%v accepted=%d answered=%d", paused, accepted, answered)
 	}
-	ft.s.approvalAnswerTurnStarted(ref)
-	ft.s.approvalAnswerTurnEnded(ref)
+	clarifyFlow.TurnStarted(clarifyPortFor(ft.s), ref.MachineID, ref.SessionID)
+	clarifyFlow.TurnEnded(clarifyPortFor(ft.s), ref.MachineID, ref.SessionID)
 	if paused, accepted, answered, _ := preparedPauseState(ft, "ix_answer_turns"); paused || accepted != 2 || answered != 2 {
 		t.Fatalf("next answer turn did not cover the queued question: paused=%v accepted=%d answered=%d", paused, accepted, answered)
 	}
@@ -79,7 +79,7 @@ func TestClarificationQuestionWinsExpiryRaceWithoutLosingCard(t *testing.T) {
 	})
 	questionDone := make(chan error, 1)
 	go func() {
-		questionDone <- ft.s.clarify(context.Background(), "ix_question_expiry_race", "Question racing expiry", "owner-expiry-race", nil)
+		questionDone <- clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_question_expiry_race", "Question racing expiry", "owner-expiry-race", nil, nil)
 	}()
 	<-started
 	ft.s.fleet.mu.Lock()
@@ -87,7 +87,7 @@ func TestClarificationQuestionWinsExpiryRaceWithoutLosingCard(t *testing.T) {
 	ft.s.fleet.mu.Unlock()
 	expired := make(chan struct{})
 	go func() {
-		ft.s.expirePrepared(p)
+		clarifyFlow.ExpirePrepared(clarifyPortFor(ft.s), p)
 		close(expired)
 	}()
 	select {
@@ -133,7 +133,7 @@ func TestClarificationLosesToClaimedAllowWithoutSending(t *testing.T) {
 	resolved := make(chan error, 1)
 	go func() { resolved <- ft.s.resolve("ix_allow_question_race", proto.Resolution{Allow: &allow}) }()
 	<-applyStarted
-	if err := ft.s.clarify(context.Background(), "ix_allow_question_race", "Too late", "owner-after-allow", nil); !errors.Is(err, errClarifyUnavailable) {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_allow_question_race", "Too late", "owner-after-allow", nil, nil); !errors.Is(err, errClarifyUnavailable) {
 		t.Fatalf("question after final claim = %v", err)
 	}
 	if got := len(ownerQuestionSends(ft)); got != 0 {
@@ -162,7 +162,7 @@ func TestClarifyDeletedConversationReturnsVisibleErrorWithoutFallback(t *testing
 		t.Fatal(err)
 	}
 	done := startPreparedTest(t, ft, "ix_deleted_origin", "", nil)
-	if err := ft.s.clarify(context.Background(), "ix_deleted_origin", "Will this go elsewhere?", "owner-deleted-origin", nil); convCode(err) != "conversation_deleted" {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_deleted_origin", "Will this go elsewhere?", "owner-deleted-origin", nil, nil); convCode(err) != "conversation_deleted" {
 		t.Fatalf("deleted-origin clarification error = %v", err)
 	}
 	if got := len(ownerQuestionSends(ft)); got != 0 {
@@ -191,7 +191,7 @@ func TestClarifyArchivedConversationExplicitlyReopensSameConversation(t *testing
 	}
 	done := startPreparedTest(t, ft, "ix_archived_origin", "", nil)
 	question := "Reopen this exact conversation"
-	if err := ft.s.clarify(context.Background(), "ix_archived_origin", question, "owner-archived-origin", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_archived_origin", question, "owner-archived-origin", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -236,7 +236,7 @@ func TestClarifyEndedRoomReturnsVisibleError(t *testing.T) {
 		_, ok := r.s.pendingIx("ix_ended_room")
 		return ok
 	})
-	if err := r.s.clarify(context.Background(), "ix_ended_room", "Can you answer here?", "owner-ended-room", nil); !isCode(err, CodeMeetingEnded) {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(r.s), context.Background(), "ix_ended_room", "Can you answer here?", "owner-ended-room", nil, nil); !isCode(err, CodeMeetingEnded) {
 		t.Fatalf("ended-room clarification error = %v", err)
 	}
 	r.f.mu.Lock()
@@ -293,7 +293,7 @@ func TestClarificationResumesFromObservedSessionTurns(t *testing.T) {
 		_, ok := ft.s.pendingIx("ix_observed_turns")
 		return ok
 	})
-	if err := ft.s.clarify(context.Background(), "ix_observed_turns", "Why this branch?", "owner-observed-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_observed_turns", "Why this branch?", "owner-observed-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -316,7 +316,7 @@ func TestClarificationResumesFromObservedSessionTurns(t *testing.T) {
 		paused, accepted, answered, _ := preparedPauseState(ft, "ix_observed_turns")
 		return !paused && accepted == 1 && answered == 1
 	})
-	if _, ok := ft.s.approvalNudgeDeadline(proto.Interaction{ID: "ix_observed_turns"}); !ok {
+	if _, ok := clarifyFlow.NudgeDeadline(clarifyPortFor(ft.s), proto.Interaction{ID: "ix_observed_turns"}); !ok {
 		t.Fatal("approvalNudgeDeadline remained paused after answer turn ended")
 	}
 
@@ -352,7 +352,7 @@ func TestClarificationResumesWhenAnswerTurnRacesSendOnce(t *testing.T) {
 	})
 
 	done := startPreparedTest(t, ft, "ix_sendonce_race", "", nil)
-	if err := ft.s.clarify(context.Background(), "ix_sendonce_race", "First racing question", "owner-race-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_sendonce_race", "First racing question", "owner-race-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -377,7 +377,7 @@ func TestClarificationResumesWhenAnswerTurnRacesSendOnce(t *testing.T) {
 		return map[string]any{}, nil
 	})
 
-	if err := ft.s.clarify(context.Background(), "ix_sendonce_race", "Second fast question", "owner-race-2", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_sendonce_race", "Second fast question", "owner-race-2", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if paused, accepted, answered, _ := preparedPauseState(ft, "ix_sendonce_race"); paused || accepted != 2 || answered != 2 {
@@ -392,7 +392,7 @@ func TestClarificationResumesWhenAnswerTurnRacesSendOnce(t *testing.T) {
 		ft.f.sentOnce = append(ft.f.sentOnce, p)
 		return map[string]any{}, nil
 	})
-	if err := ft.s.clarify(context.Background(), "ix_sendonce_race", "Third queued question", "owner-race-3", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_sendonce_race", "Third queued question", "owner-race-3", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.f.answerNode(DeviceSessionSendOnce, func(_ string, raw json.RawMessage) (any, error) {
@@ -405,7 +405,7 @@ func TestClarificationResumesWhenAnswerTurnRacesSendOnce(t *testing.T) {
 		drainInOrder(t, ft.s)
 		return map[string]any{}, nil
 	})
-	if err := ft.s.clarify(context.Background(), "ix_sendonce_race", "Fourth queued question", "owner-race-4", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_sendonce_race", "Fourth queued question", "owner-race-4", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.sessions("mac", sess(proto.StatusDone))
@@ -444,7 +444,7 @@ func TestClarificationResumesForHeadlessContinuousWorkingTurn(t *testing.T) {
 	drainInOrder(t, ft.s)
 
 	done := startPreparedTest(t, ft, "ix_headless_working", "", nil)
-	if err := ft.s.clarify(context.Background(), "ix_headless_working", "Which repo will this touch?", "owner-headless-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_headless_working", "Which repo will this touch?", "owner-headless-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -456,7 +456,7 @@ func TestClarificationResumesForHeadlessContinuousWorkingTurn(t *testing.T) {
 	if paused, accepted, answered, _ := preparedPauseState(ft, "ix_headless_working"); paused || accepted != 1 || answered != 1 {
 		t.Fatalf("headless continuous working turn did not resume pause: paused=%v accepted=%d answered=%d", paused, accepted, answered)
 	}
-	if _, ok := ft.s.approvalNudgeDeadline(proto.Interaction{ID: "ix_headless_working"}); !ok {
+	if _, ok := clarifyFlow.NudgeDeadline(clarifyPortFor(ft.s), proto.Interaction{ID: "ix_headless_working"}); !ok {
 		t.Fatal("approvalNudgeDeadline remained paused after headless answer turn ended")
 	}
 
@@ -464,12 +464,12 @@ func TestClarificationResumesForHeadlessContinuousWorkingTurn(t *testing.T) {
 	// asks a follow-up question while that turn is already StatusWorking -> single StatusDone resumes too.
 	ft.sessions("mac", sess(proto.StatusWorking))
 	drainInOrder(t, ft.s)
-	if err := ft.s.clarify(context.Background(), "ix_headless_working", "Follow-up during active turn", "owner-headless-2", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_headless_working", "Follow-up during active turn", "owner-headless-2", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A third question submitted while question 2's clarification turn is already active must still wait
 	// for the next turn per docs/assistant/approval-clarification.md.
-	if err := ft.s.clarify(context.Background(), "ix_headless_working", "Queued behind answer turn", "owner-headless-3", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_headless_working", "Queued behind answer turn", "owner-headless-3", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.sessions("mac", sess(proto.StatusDone))
@@ -509,7 +509,7 @@ func TestClarificationResumesFromOfflineAndUnknownSessionTurns(t *testing.T) {
 	drainInOrder(t, ft.s)
 
 	done := startPreparedTest(t, ft, "ix_offline_resume", "", nil)
-	if err := ft.s.clarify(context.Background(), "ix_offline_resume", "Reopen and explain", "owner-offline-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_offline_resume", "Reopen and explain", "owner-offline-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -525,7 +525,7 @@ func TestClarificationResumesFromOfflineAndUnknownSessionTurns(t *testing.T) {
 	// Non-working StatusUnknown -> StatusWorking (was idle before unknown) must also resume.
 	ft.sessions("mac", sess(proto.StatusUnknown))
 	drainInOrder(t, ft.s)
-	if err := ft.s.clarify(context.Background(), "ix_offline_resume", "Explain after unknown", "owner-offline-2", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_offline_resume", "Explain after unknown", "owner-offline-2", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.sessions("mac", sess(proto.StatusWorking))
@@ -538,12 +538,12 @@ func TestClarificationResumesFromOfflineAndUnknownSessionTurns(t *testing.T) {
 
 	// Working -> StatusUnknown -> StatusWorking blip (wasWorking=true) must NOT treat the same turn
 	// as a brand-new turn that covers a follow-up question accepted mid-turn.
-	if err := ft.s.clarify(context.Background(), "ix_offline_resume", "Question 3", "owner-offline-3", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_offline_resume", "Question 3", "owner-offline-3", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.sessions("mac", sess(proto.StatusWorking))
 	drainInOrder(t, ft.s)
-	if err := ft.s.clarify(context.Background(), "ix_offline_resume", "Question 4 during turn 3", "owner-offline-4", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_offline_resume", "Question 4 during turn 3", "owner-offline-4", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ft.sessions("mac", sess(proto.StatusUnknown))
@@ -605,7 +605,7 @@ func TestClarificationTurnEndOrderSurvivesDelayedTurnEnded(t *testing.T) {
 		_, ok := ft.s.pendingIx("ix_delayed_turn_end")
 		return ok
 	})
-	if err := ft.s.clarify(context.Background(), "ix_delayed_turn_end", "Explain this action", "owner-order-1", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_delayed_turn_end", "Explain this action", "owner-order-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)

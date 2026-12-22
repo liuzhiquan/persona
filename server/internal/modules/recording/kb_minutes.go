@@ -35,6 +35,7 @@ func (s *Recordings) minutesWritten(ctx context.Context, r recordingwire.Recordi
 	set := s.settings(ctx)
 	n := Notification{ID: "ntf_minutes_" + string(r.ID) + "_" + strconv.Itoa(m.Version), Kind: NotifyPush, Title: title, Body: body,
 		DeviceID: set.MachineID, SessionID: set.Main, RecordingID: string(r.ID)}
+	ctx = recordingwire.WithCardSource(ctx, cardMinutesReady)
 	res, err := s.h.Notify(ctx, n)
 	if err != nil {
 		s.logf("assistant: minutes push: %v", err)

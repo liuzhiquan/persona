@@ -18,12 +18,12 @@ import type { UIPlace } from "../../../lib/extension-ui-slots";
 import { toggleExtensionPanel } from "../../../lib/panel";
 import { NavPageIcon } from "../../extensions/NavPageIcon";
 import type { EvidenceSnippet } from "../../../lib/agent-chatlist-filter";
-import { storedValue } from "../../../lib/compatibility";
+import { useShownGrouping } from "../../../lib/agents-grouping";
 import { useScope } from "../../../lib/current-assistant";
 import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
 import { supportsPagedAgents } from "../../../lib/runtime-list";
 import { SESSIONS_TODO_FEATURE } from "../../../lib/session-groups";
-import { GROUPING_KEY, pagedAgentList } from "../../../lib/sidebar-api";
+import { pagedAgentList } from "../../../lib/sidebar-api";
 import { filterAgentList } from "../../../lib/agent-list-filters";
 import { noteArchived } from "../../../lib/agent-archives";
 import { conversationPage } from "../../../lib/conversation-page";
@@ -42,6 +42,9 @@ import type { AssistantInfo, Interaction, Machine, Session } from "../../../lib/
 import { AgentMark, SessionMark } from "../../../ui/AgentMark";
 import { CARD_OUT, EASE, EXIT_MS, IconButton, Kbd, toast, useExit } from "../../../ui/atoms";
 import { StatusMark } from "../../../ui/StatusMark";
+import { useLeftDraft } from "../../../lib/drafts";
+import { draftLine } from "../../../lib/row-line";
+import { SecondLine } from "../../../ui/SecondLine";
 import { Icon } from "../../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../../ui/overlay";
 import { useCloseOnBack } from "../../../lib/back-close";
@@ -95,6 +98,13 @@ type Row =
 const ROW_TITLE = "block truncate text-[13px] font-medium text-ink";
 const ROW_DETAIL = "block truncate text-[11.5px] text-ink-3";
 const ROW_END = "shrink-0 text-[11px] text-ink-3";
+
+/** A Persona chat's line under its title: the words left unsent in its box while some wait, as on its sidebar row
+ *  (#38161), else what it said last (`meta`). */
+function ChatDetail({ s, meta }: { s: Session; meta: string }) {
+  const draft = draftLine(useLeftDraft(`${s.machine_id}/${s.session_id}`));
+  return draft ? <SecondLine line={draft} draft className={ROW_DETAIL} /> : <span className={ROW_DETAIL}>{meta}</span>;
+}
 
 /** A group's heading above its first row ("Inbox", "Go to"), in a label's capitals; `asWritten`: one that holds a name
  *  (the pane's, the space's), which capitals would rewrite. */
@@ -408,6 +418,7 @@ function DefaultPaletteSources(props: PaletteProps) {
   const defaultFeatures = useStore((s) => s.features);
   const defaultTodosSupported = useStore((s) => s.todosSupported);
   const several = useScope().several;
+  const { grouping: shownGrouping } = useShownGrouping();
   const defaultBindings = useBindings();
   const defaultInboxItems = useInbox((s) => s.fullPending ? [] : s.items, false);
   const { all: defaultPages, prefs: sidebarPrefs, sidePanels: defaultSidePanels } = useNavPages(false);
@@ -419,7 +430,7 @@ function DefaultPaletteSources(props: PaletteProps) {
     byTodo: features.includes(SESSIONS_TODO_FEATURE),
     todosSupported,
     pins,
-    stored: storedValue(GROUPING_KEY),
+    stored: shownGrouping,
     several,
   });
   const hasControlledQuery = props.query !== undefined;
@@ -1275,6 +1286,8 @@ function PaletteView({
                     <span className={ROW_DETAIL} data-said>
                       {(found.marks?.(h.said.snippet, h.said.ranges, phone ? "phone" : "wide") ?? [[h.said.snippet, false] as [string, boolean]]).map(([words, match], k) => (match ? <mark key={k} className="rounded-[3px] bg-accent-tint text-ink">{words}</mark> : <span key={k}>{words}</span>))}
                     </span>
+                  ) : h.assistant ? (
+                    <ChatDetail s={h.s} meta={meta} />
                   ) : (
                     <span className={ROW_DETAIL}>{meta}</span>
                   )}

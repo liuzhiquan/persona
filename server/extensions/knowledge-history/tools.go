@@ -97,9 +97,13 @@ func (s *Driver) Call(ctx context.Context, name string, args json.RawMessage) (s
 		return b.String(), nil
 	case "kb_history_resume":
 		var a struct {
-			Source          string `json:"source"`
-			Slow            bool   `json:"slow"`
-			RequeueDeferred bool   `json:"requeue_deferred"`
+			Source string `json:"source"`
+			// Slow is a pointer so an explicit normal resume (slow:false) can clear adaptive backoff while an
+			// omitted slow keeps the old, conservative pacing state.
+			Slow            *bool `json:"slow"`
+			ResetBackoff    *bool `json:"reset_backoff"`
+			Reset           *bool `json:"reset"` // short programmatic alias for ResetBackoff
+			RequeueDeferred bool  `json:"requeue_deferred"`
 		}
 		_ = json.Unmarshal(args, &a)
 		if a.Source == "" {
@@ -109,7 +113,19 @@ func (s *Driver) Call(ctx context.Context, name string, args json.RawMessage) (s
 		if msg != "" {
 			return msg, nil
 		}
-		return s.historyResume(ctx, l, e, sources[0], a.Slow, a.RequeueDeferred)
+		slow := a.Slow != nil && *a.Slow
+		var resetBackoff bool
+		switch {
+		case slow: // the two-hour slow start wins over a reset request
+			resetBackoff = false
+		case a.ResetBackoff != nil:
+			resetBackoff = *a.ResetBackoff
+		case a.Reset != nil:
+			resetBackoff = *a.Reset
+		default:
+			resetBackoff = a.Slow != nil && !*a.Slow
+		}
+		return s.historyResume(ctx, l, e, sources[0], slow, resetBackoff, a.RequeueDeferred)
 	}
 	return "", fmt.Errorf("no tool %q", name)
 }
@@ -504,9 +520,10 @@ func (s *Driver) historyStop(ctx context.Context, l Language, e Assets, words st
 }
 
 // historyResume approves the source's plan as the selection reads it now, removes STOP and, with slow, keeps the
-// slowest pace for two hours. requeue (optional, for older callers) also puts every deferred conversation back into
-// the active queue at its preserved cursor.
-func (s *Driver) historyResume(ctx context.Context, l Language, e Assets, src history.KBHistorySource, slow bool, requeue ...bool) (string, error) {
+// slowest pace for two hours. resetBackoff restores the base interval and clears local resting deadlines, but never
+// a source-requested pause or scheduled quiet hours. requeue (optional, for older callers) also puts every deferred
+// conversation back into the active queue at its preserved cursor.
+func (s *Driver) historyResume(ctx context.Context, l Language, e Assets, src history.KBHistorySource, slow, resetBackoff bool, requeue ...bool) (string, error) {
 	data := e.DataDir()
 	p, ok, err := e.LoadPlan(src.Name)
 	if err != nil {
@@ -560,7 +577,10 @@ func (s *Driver) historyResume(ctx context.Context, l Language, e Assets, src hi
 	changeStatus(data, src.Name, func(st *sourceStatus) {
 		// slow: the slowest pace for two hours from the first call (it may come later: a quiet period, a rest).
 		st.SlowUntil, st.SlowPending = time.Time{}, slow
-		if st.Pace != nil { // a person looked: the two hours of pausing count from now; rests asked for still hold
+		if resetBackoff {
+			st.resetAdaptiveBackoff()
+		}
+		if st.Pace != nil { // a person looked: the two hours of pausing count from now; source pauses and quiet hours still hold
 			st.Pace.PausedSince = time.Time{}
 		}
 		if st.LocalPace != nil {

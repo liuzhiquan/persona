@@ -486,3 +486,118 @@ describe("ExtensionMarket localized tags", () => {
     expect(host.textContent).not.toContain("硬盘清理");
   });
 });
+
+describe("MarketCatalog starter pack discovery and official offline retry", () => {
+  const signedOfficial = (extra: Partial<Market> = {}): Market =>
+    market("official", {
+      spec: "github:nwverse/persona-extensions",
+      name: "官方扩展",
+      official: true,
+      signature: { state: "signed", key_id: "k1" },
+      ...extra,
+    });
+
+  const essentialsItem = (extra: Partial<CatalogItem> = {}): CatalogItem => ({
+    market: "official",
+    market_name: "官方扩展",
+    id: "essentials-pack",
+    name: "常用合集",
+    version: "0.1.0",
+    kind: "extension_pack",
+    pack_member_count: 6,
+    description: "一次装好六个日常常用的官方扩展。",
+    ...extra,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    catalog.impl = null;
+    localStorage.clear();
+  });
+
+  it("pins StarterPackCard on Full edition official signed essentials-pack, opens on preview, and persists dismissal", async () => {
+    const onOpen = vi.fn();
+    catalog.value = {
+      edition: "full",
+      markets: [signedOfficial(), market("team")],
+      extensions: [essentialsItem()],
+    } satisfies Catalog;
+
+    act(() => root.render(<MarketCatalog onBack={() => {}} onOpen={onOpen} onManageMarkets={() => {}} />));
+    await flush();
+
+    const card = host.querySelector('[data-testid="starter-pack-card"]');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain("常用合集");
+    expect(card!.textContent).toContain("含 6 个常用扩展");
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="starter-pack-preview"]')!.click());
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "essentials-pack", market: "official" }));
+
+    // Switching away from the official market hides the card.
+    act(() => (button("team") as HTMLElement).click());
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+
+    // Switching back to All restores it until dismissed.
+    act(() => (button("全部") as HTMLElement).click());
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).not.toBeNull();
+
+    // Dismiss hides and persists across remounts.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="starter-pack-dismiss"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    act(() => root.render(<MarketCatalog onBack={() => {}} onOpen={onOpen} onManageMarkets={() => {}} />));
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+  });
+
+  it("hides StarterPackCard on core edition, omitted edition, or legacy starter-pack", async () => {
+    const cases: Catalog[] = [
+      { edition: "core", markets: [signedOfficial()], extensions: [essentialsItem()] },
+      { markets: [signedOfficial()], extensions: [essentialsItem()] },
+      {
+        edition: "full",
+        markets: [signedOfficial()],
+        extensions: [essentialsItem({ id: "starter-pack", name: "Starter Pack", tags: ["starter"] })],
+      },
+    ];
+    for (const value of cases) {
+      catalog.value = value;
+      act(() => root.render(<MarketCatalog onBack={() => {}} onOpen={() => {}} onManageMarkets={() => {}} />));
+      await flush();
+      expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+    }
+  });
+
+  it("offers an inline Retry button beside the official market offline hint", async () => {
+    const calls: Array<{ refresh?: boolean }> = [];
+    catalog.impl = async (_q, _m, refresh) => {
+      calls.push({ refresh });
+      return {
+        edition: "full",
+        markets: [signedOfficial({ error: "network unreachable" })],
+        extensions: [],
+      } satisfies Catalog;
+    };
+
+    act(() => root.render(<MarketCatalog onBack={() => {}} onOpen={() => {}} onManageMarkets={() => {}} />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="official-market-retry"]');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn!.textContent).toContain("重试");
+
+    act(() => retryBtn!.click());
+    await flush();
+    expect(calls.some((c) => c.refresh === true)).toBe(true);
+  });
+});

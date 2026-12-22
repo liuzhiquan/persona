@@ -36,5 +36,6 @@
   "error_failed": "Couldn't change the answer: {error}",
   "supervisor_held": "Supervisor handling",
   "supervisor_held_hint": "The task's supervisor decides this card. It will be passed to you if it needs you.",
+  "supervisor_held_permission": "The agent wants to use {tool}",
   "supervisor_held_refused": "The task's supervisor is handling this card. It will be passed to you if it needs you"
 }

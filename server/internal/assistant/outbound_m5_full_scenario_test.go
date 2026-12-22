@@ -963,17 +963,12 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 		}
 		h.Service.todos.mu.Unlock()
 		now := h.Service.oneShotNow()
-		h.Service.oneShot.mu.Lock()
-		if h.Service.oneShot.grants == nil {
-			h.Service.oneShot.grants = map[string]*compositeOneShotGrant{}
-		}
-		h.Service.oneShot.grants["os_m5_guard"] = &compositeOneShotGrant{
+		h.Service.oneShot.SeedGrant(compositeOneShotGrant{
 			ID: "os_m5_guard", TodoID: "td_1", DecisionID: "dec_1", HubMachine: "server", OriginSession: "s1",
 			Channel: "larkcli", Identity: "bot", Target: targetGroup,
 			NormalizedText: normalizeCompositeMessageText(exactText), IssuedAt: now,
 			ExpiresAt: now.Add(compositeOneShotTTL),
-		}
-		h.Service.oneShot.mu.Unlock()
+		})
 
 		blockedPayloads := []map[string]any{
 			{"channel": "larkcli", "target": targetGroup, "text": exactText, "reply_to": "om_example_parent_1", "idempotency_key": "os-rep-1"},

@@ -119,6 +119,9 @@ func (n *Node) prepareClaudeTakeover(ctx context.Context, id string) (*proto.Cla
 	if err := n.state.loaded(ctx); err != nil {
 		return nil, err
 	}
+	if n.isVisitorSession(id) {
+		return nil, claudeTakeoverRefusal("unsupported")
+	}
 	src, err := n.claudeTakeoverSource(id)
 	if err != nil {
 		return nil, err

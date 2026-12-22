@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"math"
 	"slices"
 	"time"
@@ -109,7 +110,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			}
 			s.inOrder(func() {
 				if approvalStart {
-					s.approvalAnswerTurnStarted(ref)
+					clarifyFlow.TurnStarted(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 				}
 				s.turnStartedObserved(context.Background(), ref, newTurn, row)
 			}) // after the items that came before it
@@ -184,7 +185,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.conversationAttention().Refresh(sess, mainSession, mainMachine)
 	}
 	if len(list) > 0 && (len(before) == 0 || reconnected) {
-		go s.missingReply().Recheck(context.Background(), machine, list, s.relays.timings().maxTurn)
+		go missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).Recheck(context.Background(), machine, list, s.relays.timings().maxTurn)
 	}
 	if len(list) > 0 && reconnected {
 		s.invalidateMachineProofs(machine)
@@ -246,7 +247,7 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	// A new assistant conversation is named after its first turn; a task from one may be done. After the items of the turn (a channel's answer is read from them). Advance approval clarification turn state synchronously inside inOrder so a delayed TurnEnded goroutine (for example blocked in A2AReady) cannot race out of order against a subsequent turn-start.
 	endCtx := context.WithValue(context.WithValue(ctx, supervisionEndKey{}, end), approvalEndHandledKey{}, true)
 	s.inOrder(func() {
-		tells := s.approvalAnswerTurnEndedSync(ref)
+		tells := clarifyFlow.TurnEndedSync(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 		go func() {
 			for _, ix := range tells {
 				s.show(ix)
@@ -378,7 +379,9 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
 		if sess.Compaction.Running() {
-			next[sess.SessionID] = before[sess.SessionID]
+			p := before[sess.SessionID]
+			p.A2AIdle = false // clear so compaction completion triggers a2aRecipientIdle (#33727)
+			next[sess.SessionID] = p
 			continue
 		}
 		lastNonPlan, ro := cardanswer.TrackSessionPlanMode(before[sess.SessionID].LastNonPlanMode, sess.PermissionMode, sess.ReadOnlyReason)
@@ -395,9 +398,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	}
 	for i := range unsure {
 		p := next[unsure[i].SessionID]
-		p.Status = proto.StatusUnknown
-		p.WorkingBeforeUnknown = false
-		p.ReconnectedBeforeUnknown = false
+		p.Status, p.WorkingBeforeUnknown, p.ReconnectedBeforeUnknown = proto.StatusUnknown, false, false
 		next[unsure[i].SessionID] = p
 	}
 	s.fleet.mu.Lock()
@@ -663,8 +664,8 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	// A done turn nobody has seen is Just finished when it ended after this (#9751).
 	finishedSince := time.Now().Add(-justFinishedFor(s.triageCfg(context.Background())))
 	dir := m.assistantCwd() // once, not a path.Join for each row
-	asks := s.fleet.asks.reader(machine, complete)
-	defer asks.done()
+	asks := s.fleet.asks.Reader(machine, complete)
+	defer asks.Done()
 	suggested := s.hubSuggestions(machine)
 	quiet := s.quietMarks(machine)       // turns of task Agents that had no output (silent_turns.go)
 	upstream := s.upstreamMarks(machine) // consecutive no-work upstream 5xx turns (fleet_upstream.go)
@@ -878,6 +879,9 @@ func (s *Service) listedRowLedger(ctx context.Context, machine string, row proto
 
 // listedSessions are the sessions machine's node lists, each as the apps get it (listedSession, for the whole list, folded as the last complete list was): sessions without the rows only the archive keeps, for a reader of what runs on a machine. Those rows are offline, and every record of the machine is one (they only grow). Without the fleet in this process it is sessions, archive rows and all.
 func (s *Service) listedSessions(ctx context.Context, machine string) ([]proto.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !s.fleetOn() || machine == DeviceAll {
 		return s.sessions(ctx, machine)
 	}
@@ -890,8 +894,11 @@ func (s *Service) listedSessions(ctx context.Context, machine string) ([]proto.S
 	if !known {
 		return nil, errUnknownSessionList
 	}
-	list, err := s.archivedListed(context.Background(), m.ID, list, mark)
+	list, err := s.archivedListed(ctx, m.ID, list, mark)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		s.logf("load agent archives: %v", err)
 	}
 	for i := range list {
@@ -911,7 +918,7 @@ func (s *Service) decorateTodos(mid string, list []proto.Session) {
 }
 
 // todoWorkSource yields the todo fields the conversation-work projection reads. The caller holds s.todos.mu.
-func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
+func todoWorkSource(todos map[string]*Todo, held func(string) (bool, time.Time)) convworkapply.TodoSource {
 	return func(yield convworkapply.TodoYield) {
 		for _, t := range todos {
 			if t == nil {
@@ -921,7 +928,8 @@ func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
 			if t.Supervision != nil {
 				supervision = t.Supervision.State
 			}
-			yield(t.ID, t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, supervision)
+			h, until := held(t.ID)
+			yield(t.ID, t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, supervision, h, until)
 		}
 	}
 }
@@ -929,7 +937,7 @@ func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
 func (s *Service) withTodoWorkSource(fn func(uint64, convworkapply.TodoSource)) {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	fn(s.todos.gen.Load(), todoWorkSource(s.todos.todos))
+	fn(s.todos.gen.Load(), todoWorkSource(s.todos.todos, s.waitsForBriefing))
 }
 
 func (s *Service) buildTodoIndexSnapshotLocked() fleetinventory.TodoIndexSnapshot {

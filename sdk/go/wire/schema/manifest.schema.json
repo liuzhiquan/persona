@@ -184,7 +184,8 @@
       "properties": {
         "backup": {"type": "string", "enum": ["auto", "required"], "description": "auto (the default): the upgrade goes ahead when the snapshot fails; required: no snapshot, no upgrade."},
         "prepare": {"type": "boolean", "description": "Before the snapshot the hub calls upgrade.prepare on the installed version's program; an error stops the upgrade."},
-        "health_check": {"type": "boolean", "description": "Once the new version is up the hub calls its upgrade.health; an error rolls the upgrade back and restores the snapshot."}
+        "health_check": {"type": "boolean", "description": "Once the new version is up the hub calls its upgrade.health; an error rolls the upgrade back and restores the snapshot."},
+        "writer_drain": {"type": "boolean", "description": "Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running instance and manifest revision. Storage, connector, channel and node declarations imply the same requirement."}
       }
     },
     "Dependency": {

@@ -1,0 +1,4 @@
+{
+  "name": "邮件",
+  "description": "连接 Gmail、Outlook 及其他 IMAP/SMTP 邮箱。让 Persona 搜索、阅读、整理和移动邮件，或起草并发送邮件；发送前可预览内容并确认。每 6 分钟检查一次新邮件。"
+}

@@ -72,9 +72,10 @@ func isPhysicalSecretOrForm(ix proto.Interaction) bool {
 }
 
 // credentialOrLockWrite reports an extension write whose action name touches credentials
-// (connectorwire.SensitiveWriteName: secret, token, password, key, login, pin…) or opens a physical lock or alarm
-// (unlock, disarm). Autonomous mode keeps the owner's card for it whatever the extension's manifest (confirm_always or
-// not) or its SKILL.md says, as EvaluatePhoneWrite does for phone_home_control locks.
+// (connectorwire.SensitiveWriteName: secret, password, oauth…, or a token or key it creates, rotates, sets or deletes)
+// or opens a physical lock or alarm (unlock, disarm). Autonomous mode keeps the owner's card for it whatever the
+// extension's manifest (confirm_always or not) or its SKILL.md says, as EvaluatePhoneWrite does for
+// phone_home_control locks.
 func credentialOrLockWrite(inner string) bool {
 	if connectorwire.SensitiveWriteName(inner) {
 		return true

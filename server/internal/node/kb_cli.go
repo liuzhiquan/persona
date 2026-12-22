@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -26,7 +25,7 @@ func (n *Node) handleKBCLI(ctx context.Context, req sockRequest) kbCLISockReply 
 	switch req.Kind {
 	case assistantwire.MethodKBSearch, assistantwire.MethodKBList, assistantwire.MethodKBGet, assistantwire.MethodKBCLIPutDoc:
 	default:
-		return kbCLISockReply{OK: false, Code: bus.CodeInvalidParams, Error: "unknown knowledge-base CLI kind"}
+		return kbCLISockReply{OK: false, Code: "invalid_params", Error: "unknown knowledge-base CLI kind"}
 	}
 	if n.peer == nil {
 		return kbCLISockReply{OK: false, Code: "unavailable", Error: "this node is not connected to a hub"}

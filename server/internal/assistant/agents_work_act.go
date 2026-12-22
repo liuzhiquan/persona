@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -516,7 +517,7 @@ func (s *Service) workAnswerCommit(ctx context.Context, id string, r proto.Resol
 		return false, nil
 	}
 	if r.Cancel && !r.IsQuestionCancel() {
-		return true, errInvalidQuestionCancel
+		return true, cardanswer.ErrInvalidQuestionCancel
 	}
 	if r.SelectedSender != "" {
 		return true, errInvalidSenderSelection
@@ -644,7 +645,23 @@ func (s *Service) workAnswerCommit(ctx context.Context, id string, r proto.Resol
 		text = render()
 	}
 	if err := s.sendWorkAnswer(ctx, ix, r, text); err != nil {
-		s.workAnswerFailed(ix, err)
+		// A transport failure reports to the responsible conversation: no owner permission evidence, and the answer
+		// is never resent.
+		fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		to, _ := s.nonOwnerCardTarget(fctx, ix.MachineID, ix.SessionID)
+		if to != "" && to != ix.SessionID {
+			notice := workT(s.lang(fctx), "answer_delivery_failed", i18n.Args{
+				"card": ix.ID, "session": ix.SessionTitle, "error": clip(oneLine(err.Error()), 300),
+			})
+			msg := relayMsg{OnceID: "work-answer-failed:" + ix.ID, From: workCardTool, FromTitle: ix.SessionTitle,
+				Tool: workCardTool, Text: notice, At: time.Now().UTC(), Internal: true}
+			if _, qerr := s.queueRelayDurable(to, msg); qerr != nil {
+				s.logf("work card %s: could not record delivery failure notice: %v", ix.ID, qerr)
+			} else {
+				s.drainAfter(s.conversationMachine(fctx, to, ""), to, 0)
+			}
+		}
+		cancel()
 		if sessionNotFound(err) {
 			// Its computer has no such session any more (deleted there, or listed under another id since): put up again,
 			// the card could never be answered. It goes, and the answer with it (#6709).

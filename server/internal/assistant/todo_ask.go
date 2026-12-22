@@ -217,7 +217,7 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 					for i := range a.VisualEvidence.Screenshots {
 						shot := &a.VisualEvidence.Screenshots[i]
 						if shot.FileIndex > 0 {
-							shot.ImageURL = "/api/v1/todos/" + url.PathEscape(w.todo) + "/images/decision-" +
+							shot.ImageURL = "/api/v1/tasks/" + url.PathEscape(w.todo) + "/images/decision-" +
 								w.ask.AskedAt.UTC().Format(time.RFC3339Nano) + "-" + strconv.Itoa(shot.FileIndex-1)
 						}
 					}
@@ -288,13 +288,29 @@ func askRisk(a *acceptAsk, agents []TodoAgent) string {
 	return assistantwire.OwnerAskRiskSafe
 }
 
+// waitsForBriefing reports whether task id's decision is held for a briefing at the current Can wait SLA and when
+// that hold ends (zero when aging is disabled).
+func (s *Service) waitsForBriefing(id string) (bool, time.Time) {
+	a, ok := s.askCopy(id)
+	if !ok || !heldForBriefing(&a) {
+		return false, time.Time{}
+	}
+	cfg, _ := s.cachedSettingsRead()
+	h := cfg.todosV2CanWaitSLAHours()
+	return projection.CanWaitHeld(a.AskedAt, time.Now(), h, h == 0)
+}
+
 // askChanged: a to-do's ask came up, was taken or ended: the apps read the to-dos again ({"type":"todos"}) and the board
 // follows.
-func (s *Service) askChanged(context.Context) {
+func (s *Service) askChanged(ctx context.Context) {
+	s.todos.workCache.Invalidate()
 	s.trevision.changed()
 	s.todosPushSoon() // with the rest of the write that changed it
 	s.boardChanged()
 	s.directionTreeSoon()
+	if s.todosLoaded() && s.originWorkChanged() {
+		s.publish(context.WithoutCancel(ctx))
+	}
 }
 
 // pushDecision pushes task id's decision that waits for the owner and recommends an option (a "decide" push): what is to
@@ -370,12 +386,14 @@ func (s *Service) pushDecisionAbout(ctx context.Context, id string, overdueRound
 		n.Title, n.Body = s.redactedNotice(ctx, l, space)
 		n.Todo.Options, n.Todo.Lockscreen = nil, assistantwire.OwnerAskLockscreenOpenOnly
 	}
-	res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
+	cardSource := decisionCardSource(a.WhyOwner)
+	notifyCtx := withCardLedger(ctx, cardSource, n.SessionID)
+	res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
 	if err != nil {
 		s.logf("task %s: decision push: %v", id, err)
 		return false, err
 	}
-	s.noteCardResult(ctx, decisionCardSource(a.WhyOwner), n, res)
+	s.noteCardResult(notifyCtx, cardSource, n, res)
 	return true, nil
 }
 

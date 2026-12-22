@@ -1,6 +1,6 @@
 package node
 
-import "github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
+import "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 
 // privateSocket is the node shell for the hardened Windows control-socket
 // check extracted into codexdaemon (W9-A5a).

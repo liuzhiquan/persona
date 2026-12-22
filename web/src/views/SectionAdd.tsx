@@ -5,6 +5,8 @@ import { cx } from "../ui/atoms";
 import { Icon, type IconName } from "../ui/icons";
 import type { GoFn } from "./SidebarParts";
 
+export const SECTION_ADD_BASE = "touch-hit relative z-10 flex size-5 shrink-0 items-center justify-center rounded-[5px] hover:bg-hover hover:text-ink-2";
+
 export interface SectionAddViewProps {
   label: string;
   icon?: IconName;
@@ -125,7 +127,7 @@ export function SectionAddView({
   disabled,
   placementId,
 }: SectionAddViewProps) {
-  const cls = cx("touch-hit relative z-10 flex size-5 shrink-0 items-center justify-center rounded-[5px] hover:bg-hover hover:text-ink-2", className, active ? "bg-hover text-ink" : "text-ink-3");
+  const cls = cx(SECTION_ADD_BASE, className, active ? "bg-hover text-ink" : "text-ink-3");
   const icon = iconNode ?? <Icon name={name} size={12} stroke={2} />;
   if (linkHref !== undefined) {
     return (

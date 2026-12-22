@@ -5,7 +5,7 @@
 // Loaded only once there is a group, so the first screen stays as it was.
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../i18n";
-import { hue } from "../lib/extension-ui-colors";
+import { tagGroupBarStyle as barStyle, tagGroupCapsuleStyle as capsuleStyle } from "./SidebarLazyAtoms";
 import type { ConversationTagGroup } from "../lib/conversation-groups";
 import { moveGroupTo, tagGroupFoldedCounts } from "../lib/conversation-group-actions";
 import type { LeaderCounts } from "../lib/direction-names";
@@ -35,16 +35,6 @@ export interface SidebarTagGroupsProps {
 const GROUP_DRAG_MIME = "application/x-persona-conversation-group";
 // Inline, as the pinned directions' drop line (SidebarDirections.tsx): no new classes in the first-screen stylesheet.
 const DROP_LINE: CSSProperties = { position: "absolute", left: 8, right: 8, height: 2, borderRadius: 1, background: "var(--color-accent)", zIndex: 2, pointerEvents: "none" };
-const capsuleStyle = (color: string): CSSProperties => ({ background: `color-mix(in srgb, ${hue(color)} 18%, transparent)` });
-const barStyle = (color: string, offset: number): CSSProperties => ({
-  position: "absolute",
-  left: `max(1px, calc(var(--conv-row-indent, 12px) - ${offset}px))`,
-  top: 3,
-  bottom: 3,
-  width: 2,
-  borderRadius: 1,
-  background: hue(color),
-});
 
 const groupWrites = () => import("../lib/conversation-groups-save");
 

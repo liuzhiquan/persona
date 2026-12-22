@@ -53,7 +53,7 @@ export interface LocateTargetOptions {
   isHidden?: boolean;
 }
 
-type ToolbarMenu = "locate" | "previewHost" | "scope" | "copy" | "history" | "restore";
+type ToolbarMenu = "locate" | "scene" | "previewHost" | "scope" | "tools" | "copy" | "history" | "restore";
 
 function escapeAttrValue(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -153,8 +153,10 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
 
   const workbenchRef = useRef<HTMLDivElement>(null);
   const locateRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<HTMLDivElement>(null);
   const previewHostRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const copyRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLDivElement>(null);
@@ -217,12 +219,12 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
       setFloatBar(null);
       setRegionPopover(null);
       const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
+      const anchorEl = toolsRef.current ?? (name === "history" ? historyRef.current : restoreRef.current);
+      const rect = anchorEl?.getBoundingClientRect();
       if (name === "history") {
-        const rect = historyRef.current?.getBoundingClientRect();
-        setHistoryAlignRight(Boolean(rect && rect.left + 372 > viewportWidth - 12));
+        setHistoryAlignRight(toolsRef.current ? true : Boolean(rect && rect.left + 372 > viewportWidth - 12));
       } else {
-        const rect = restoreRef.current?.getBoundingClientRect();
-        setRestoreAlignRight(Boolean(rect && rect.left + 360 > viewportWidth - 12));
+        setRestoreAlignRight(toolsRef.current ? true : Boolean(rect && rect.left + 360 > viewportWidth - 12));
       }
     }
     setMenu((current) => (current === name ? null : name));
@@ -231,6 +233,20 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
   const selectEditingScope = useCallback(
     (scope: UIPlacementScope) => {
       setEditingScope(scope);
+      const raw = scope as string;
+      const sep = raw.indexOf(":");
+      if (sep >= 0) {
+        const host = raw.slice(0, sep);
+        const vp = raw.slice(sep + 1);
+        if ((PREVIEW_HOST_OPTIONS as readonly string[]).includes(host)) {
+          setPreviewHost(host as PreviewHost);
+        }
+        if (vp === "regular" || vp === "compact") {
+          setPreviewViewport(vp);
+        }
+      } else if (raw === "regular" || raw === "compact") {
+        setPreviewViewport(raw);
+      }
       closeMenu("scope");
     },
     [closeMenu],
@@ -326,11 +342,13 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
       const target = e.target as Node | null;
       const menuRefs = {
         locate: locateRef,
+        scene: sceneRef,
         previewHost: previewHostRef,
         scope: scopeRef,
-        copy: copyRef,
-        history: historyRef,
-        restore: restoreRef,
+        tools: toolsRef,
+        copy: toolsRef,
+        history: toolsRef,
+        restore: toolsRef,
       };
       const menuRef = menu && menuRefs[menu];
       if (menu && menuRef?.current && target && !menuRef.current.contains(target)) closeMenu(menu);
@@ -671,14 +689,18 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
       toggleMenu,
       closeMenu,
       locateRef,
+      sceneRef,
       previewHostRef,
       scopeRef,
+      toolsRef,
       copyRef,
       historyRef,
       restoreRef,
       locateOpen: menu === "locate",
+      sceneMenuOpen: menu === "scene",
       previewHostOpen: menu === "previewHost",
       scopeMenuOpen: menu === "scope",
+      toolsMenuOpen: menu === "tools",
       copyMenuOpen: menu === "copy",
       historyOpen,
       historyAlignRight,

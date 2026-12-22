@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"slices"
 	"strings"
 	"testing"
@@ -177,11 +178,11 @@ func TestMCPWaitInteractionKindOverride(t *testing.T) {
 	defer ft.s.endMCPWait(outer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
 	ctx := mcpwait.WithInteractionKind(outer, "ix_native", proto.MCPWaitApproval)
-	resumeNative := pushMCPInteraction(ctx, proto.Interaction{ID: "ix_native", Kind: proto.IxQuestion})
+	resumeNative := mcpwaitreport.PushInteraction(ctx, proto.Interaction{ID: "ix_native", Kind: proto.IxQuestion})
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
 	resumeNative()
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeEnum := pushMCPInteraction(ctx, proto.Interaction{ID: "ix_enum", Kind: proto.IxQuestion})
+	resumeEnum := mcpwaitreport.PushInteraction(ctx, proto.Interaction{ID: "ix_enum", Kind: proto.IxQuestion})
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitAnswer)
 	resumeEnum()
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
@@ -359,3 +360,15 @@ func TestMCPCallOpIDDedupEndToEnd(t *testing.T) {
 		t.Fatalf("dedup wiring: r1=%+v r2=%+v rOther=%+v runs=%d", r1, r2, rOther, runs)
 	}
 }
+
+func (s *Service) mcpWaitContext(ctx context.Context, machine, callID string, enabled bool) context.Context {
+	var notify func(devicewire.NodeEvent)
+	if n, ok := s.logicalHistory().PhysicalDevices().(interface{ Notify(devicewire.NodeEvent) }); ok {
+		notify = n.Notify
+	}
+	return s.mcpWaits.Open(ctx, notify, machine, callID, enabled)
+}
+func (s *Service) mcpWaitElicitContext(ctx context.Context, callID string) context.Context {
+	return s.mcpWaits.Join(ctx, callID)
+}
+func (s *Service) endMCPWait(ctx context.Context) { s.mcpWaits.End(ctx) }

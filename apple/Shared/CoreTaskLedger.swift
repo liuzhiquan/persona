@@ -1,8 +1,8 @@
 import Foundation
 import PersonaWire
 
-/// A strict-domain write the target domain does not support. Someday is part of Personal To-dos only; a Core Task
-/// refuses it locally instead of sending a request the Personal To-dos module would reject.
+/// A strict-domain write the target domain does not support. A Core Task refuses a new Someday deferral locally instead
+/// of sending a request the Personal To-dos module would reject; clearing an older deferral uses the legacy route.
 nonisolated struct TodoDomainUnsupportedError: LocalizedError, Equatable, Sendable {
     let operation: String
 
@@ -19,15 +19,22 @@ nonisolated struct TodoDomainUnsupportedError: LocalizedError, Equatable, Sendab
 }
 
 nonisolated extension TodoItem {
-    /// Project editing is a Core Task field; the Personal To-dos module rejects it.
-    var allowsProjectEdit: Bool { domain == .task }
-    /// Someday is a Personal To-dos field; Core Tasks have no Someday write route.
-    var allowsSomedayAction: Bool { domain == .personal }
+    /// Project editing is a Core Task field on a strict dual-domain Hub. The legacy `/todos` route also accepted it on
+    /// personal rows, so an N-1 Hub keeps the action for every row.
+    var allowsProjectEdit: Bool { domain == .task || usesLegacyTodoRoutes }
+    /// Someday belongs to Personal To-dos on a strict Hub. An existing Core deferral may still be cleared, and the legacy
+    /// route still allows new deferrals on Agent rows.
+    var allowsSomedayAction: Bool { canSetSomeday || hasActiveSomeday() }
+    var canSetSomeday: Bool { domain == .personal || usesLegacyTodoRoutes }
+
+    mutating func applyTaskRouteFeatures(_ routes: TaskRouteFeatures) {
+        usesLegacyTodoRoutes = routes.personalTodosRoute == .legacy
+    }
 
     /// Fold a Core Task list summary (`GET /api/v1/tasks`) onto this row. The summary owns the scalar fields it carries;
     /// everything the narrow list contract omits (`agents`, `supervision`, `ask`, `delivery`, `origin`, `check`, the
     /// notes, views and other detail fields) stays from the row loaded before.
-    func mergingCoreSummary(_ summary: TodoItem) -> TodoItem {
+    func mergingCoreSummary(_ summary: TodoItem, routes: TaskRouteFeatures = .coreV2) -> TodoItem {
         var out = self
         out.title = summary.title
         out.createdAt = summary.createdAt ?? out.createdAt
@@ -35,27 +42,29 @@ nonisolated extension TodoItem {
         out.doneAt = summary.doneAt
         out.cancelledAt = summary.cancelledAt
         out.dueAt = summary.dueAt
-        out.priority = summary.priority
+        if routes.tasksSummaryV2 {
+            out.priority = summary.priority
+            out.quiet = summary.quiet
+        }
         out.manager = summary.manager ?? out.manager
         out.project = summary.project
-        out.quiet = summary.quiet
         out.wait = summary.wait
         out.rolePipeline = summary.rolePipeline
         out.effectiveDirectionID = summary.effectiveDirectionID
         out.corePhase = summary.corePhase ?? out.corePhase
-        if let askPending = summary.askPending {
-            out.askPending = askPending
-            // The list's `ask_pending` is authoritative: an ask that is no longer open must not stay on the row.
-            if !askPending { out.ask = nil }
-        }
+        // `ask_pending` is omitempty: on an authoritative Core summary its absence means no open decision.
+        out.askPending = summary.askPending ?? false
+        if out.askPending != true { out.ask = nil }
         out.itemType = .task
         out.coreWriteReceipt = false
+        out.applyTaskRouteFeatures(routes)
         return out
     }
 
     /// Fold a committed Core Task write receipt (`TaskWritten`, narrow scalars only) onto this row, preserving the rich
-    /// detail fields and the existing views. The write's title, notes, lifecycle clocks and v2 scalars are authoritative.
-    func mergingCoreWrite(_ written: TodoItem) -> TodoItem {
+    /// detail fields and the existing views. The write's title, notes, lifecycle clocks and v2 scalars are authoritative
+    /// only when the Manager advertised the capability that carries them.
+    func mergingCoreWrite(_ written: TodoItem, routes: TaskRouteFeatures = .coreV2) -> TodoItem {
         var out = self
         out.title = written.title
         out.notes = written.notes
@@ -64,22 +73,25 @@ nonisolated extension TodoItem {
         out.doneAt = written.doneAt
         out.reopenedAt = written.reopenedAt ?? out.reopenedAt
         out.seenAt = written.seenAt ?? out.seenAt
-        out.cancelledAt = written.cancelledAt
-        out.dueAt = written.dueAt
-        out.priority = written.priority
+        if routes.tasksWriteAckV2 {
+            out.cancelledAt = written.cancelledAt
+            out.dueAt = written.dueAt
+            out.priority = written.priority
+            out.project = written.project
+        }
         out.manager = written.manager ?? out.manager
-        out.project = written.project
         out.quiet = written.quiet
         out.itemType = .task
         out.coreWriteReceipt = false
         out.keepListClassification(from: self)
+        out.applyTaskRouteFeatures(routes)
         return out
     }
 
     /// Fold a fetched Core Task detail row over this row. The detail is authoritative for the rich fields it carries
     /// (notes, agents, supervision, ask, delivery, origin, checks, waits); fields the Core detail contract does not
-    /// send stay from the list row loaded before.
-    func mergingCoreDetail(_ detail: TodoItem) -> TodoItem {
+    /// send stay from the list or legacy cache row loaded before.
+    func mergingCoreDetail(_ detail: TodoItem, routes: TaskRouteFeatures = .coreV2) -> TodoItem {
         var out = detail
         out.manager = detail.manager ?? manager
         out.keepListClassification(from: self)
@@ -96,9 +108,24 @@ nonisolated extension TodoItem {
         out.goalReview = detail.goalReview ?? goalReview
         out.spaces = detail.spaces ?? spaces
         out.corePhase = detail.corePhase ?? corePhase
-        out.askPending = detail.askPending ?? askPending
+        out.askPending = detail.askPending ?? (detail.ask == nil ? false : true)
+        if out.askPending != true { out.ask = nil }
         out.wait = detail.wait?.mappingCoreKind
+        out.origin = detail.origin ?? origin
+        out.planID = detail.planID ?? planID
+        out.prURL = detail.prURL ?? prURL
+        out.prStatus = detail.prStatus ?? prStatus
+        out.otherPRs = detail.otherPRs ?? otherPRs
+        out.stage = detail.stage ?? stage
+        out.stageKind = detail.stageKind ?? stageKind
+        out.lineage = detail.lineage ?? lineage
+        out.partOf = detail.partOf ?? partOf
+        out.after = detail.after ?? after
+        out.prerequisites = detail.prerequisites ?? prerequisites
+        out.rolePipeline = detail.rolePipeline ?? rolePipeline
+        out.effectiveDirectionID = detail.effectiveDirectionID ?? effectiveDirectionID
         out.coreWriteReceipt = false
+        out.applyTaskRouteFeatures(routes)
         return out
     }
 }
@@ -146,22 +173,41 @@ nonisolated extension CoreTaskWait {
 /// `done_at`, `cancelled_at` and the detail row's supervision/ask when one was fetched. Fields a derived view cannot
 /// compute (line, rank, steps, next change) are carried from the previous view so a refresh never erases loaded state.
 nonisolated enum CoreTaskViewBuilder {
-    static func view(for item: TodoItem, previous: TodoSummary? = nil) -> TodoSummary {
-        let placed = placement(for: item)
+    static func view(for item: TodoItem, previous: TodoSummary? = nil, interactions: [Interaction] = [],
+                     now: Date = .now) -> TodoSummary {
+        let runtime = runtimeAsks(for: item, interactions: interactions)
+        let placed = placement(for: item, hasRuntimeAsk: !runtime.isEmpty, now: now)
         let closed = placed.phase == .done
-        let asks = closed ? nil : asks(for: item)
+        let asks = closed ? nil : asks(for: item, runtime: runtime, previous: previous)
+        var line = previous?.line
+        var since = previous?.since
+        if !closed, let ask = runtime.first {
+            // A cold start has no previous server line. Build the same run-ask line the server would send so the row
+            // names the approval or question instead of falling back to a generic state.
+            line = TodoLine(key: TodoLineKey.agentAsks.rawValue,
+                            args: ["run": ask.run?.title ?? "", "text": ask.text ?? ""])
+            since = ask.id.split(separator: "@").last.map(String.init) ?? since
+        } else if line?.key == TodoLineKey.agentAsks.rawValue {
+            // A resolved runtime card must not leave the old Agent asks line behind.
+            line = nil
+            since = nil
+        }
+        if placed.section == .someday {
+            line = TodoLine(key: TodoLineKey.someday.rawValue)
+            since = nil
+        }
         var view = TodoSummary(
             phase: placed.phase,
             section: placed.section,
             reason: placed.reason,
-            line: previous?.line,
-            since: previous?.since,
+            line: line,
+            since: since,
             nextChangeAt: previous?.nextChangeAt,
             rank: previous?.rank ?? 0,
             seen: previous?.seen,
             inactive: previous?.inactive,
             canWait: placed.section == .canWait ? true : nil,
-            asks: asks ?? ((!closed && item.askPending == true) ? previous?.asks : nil),
+            asks: asks,
             steps: previous?.steps
         )
         if view.section == .needsYou, item.ask?.isForBriefing == true, previous?.canWait == true {
@@ -170,7 +216,8 @@ nonisolated enum CoreTaskViewBuilder {
         return view
     }
 
-    private static func placement(for item: TodoItem) -> (phase: TodoPhase, section: TodoListSection, reason: TodoReason) {
+    private static func placement(for item: TodoItem, hasRuntimeAsk: Bool,
+                                  now: Date) -> (phase: TodoPhase, section: TodoListSection, reason: TodoReason) {
         let raw = item.corePhase
         let closed = raw == "done" || raw == "cancelled" || item.isCancelled || (raw == nil && item.doneAt != nil)
         if closed {
@@ -188,17 +235,18 @@ nonisolated enum CoreTaskViewBuilder {
         if raw == "waiting" || item.wait != nil {
             return (.waiting, .waiting, .parked)
         }
-        let hasAsk = decisionAsk(for: item) != nil
+        let decision = decisionAsk(for: item)
+        let hasAsk = decision != nil || hasRuntimeAsk
         let ownerNeeds = raw == "needs_you" || item.askPending == true || hasAsk || item.waitsForOwner
             || item.reviewState == .needsUser || item.delivery?.waitsForOwner == true
         if ownerNeeds {
-            if let ask = item.ask, ask.isForBriefing, hasAsk {
+            if let ask = item.ask, ask.isForBriefing, decision != nil {
                 return (.needsYou, .canWait, .canWait)
             }
             let reason: TodoReason
             if item.failedToStart {
                 reason = .failedStart
-            } else if hasAsk || item.waitsForOwner || item.reviewState == .needsUser || item.delivery?.waitsForOwner == true {
+            } else if decision != nil || item.waitsForOwner || item.reviewState == .needsUser || item.delivery?.waitsForOwner == true {
                 reason = .ownerDecides
             } else {
                 reason = .agentAsks
@@ -207,6 +255,9 @@ nonisolated enum CoreTaskViewBuilder {
         }
         if item.failedToStart {
             return (.todo, .todo, .failedStart)
+        }
+        if item.hasActiveSomeday(now: now) {
+            return (.someday, .someday, .deferred)
         }
         return (.todo, .todo, .rest)
     }
@@ -218,8 +269,8 @@ nonisolated enum CoreTaskViewBuilder {
         return isDecision ? ask : nil
     }
 
-    private static func asks(for item: TodoItem) -> [OwnerAsk]? {
-        var out: [OwnerAsk] = []
+    private static func asks(for item: TodoItem, runtime: [OwnerAsk], previous: TodoSummary?) -> [OwnerAsk]? {
+        var out = runtime
         if let ask = decisionAsk(for: item) {
             let safe = ask.risk == OwnerAskRisk.safe
             let risk = safe ? OwnerAskRisk.safe : OwnerAskRisk.open
@@ -254,7 +305,72 @@ nonisolated enum CoreTaskViewBuilder {
                 lockscreen: OwnerAskLockscreen.answer
             ))
         }
+        // A narrow summary can arrive before its detail. Keep only the previous owned decision in that case; run asks
+        // always come from the current pending-interaction set and disappear as soon as their card does.
+        if item.askPending == true, !item.decisionDismissed, decisionAsk(for: item) == nil {
+            let ids = Set(out.map(\.id))
+            for ask in previous?.asks ?? [] where ask.home == OwnerAskHome.todo && ask.kind == OwnerAskKind.decision {
+                if !ids.contains(ask.id) { out.append(ask) }
+            }
+        }
         return out.isEmpty ? nil : out
+    }
+
+    /// The pending cards of this task's linked runs, oldest first. A folded child or side session belongs to the parent
+    /// link just as it does in the server's projection.
+    private static func runtimeAsks(for item: TodoItem, interactions: [Interaction]) -> [OwnerAsk] {
+        var out: [(date: Date, id: String, ask: OwnerAsk)] = []
+        for agent in item.agents where agent.releasedAt == nil && agent.dismissedAt == nil
+            && (agent.startError ?? "").isEmpty {
+            let cards = interactions.filter { interaction in
+                guard !interaction.isDisplayMirror, interaction.answerableHere else { return false }
+                if interaction.machineID == agent.machineID && interaction.sessionID == agent.sessionID { return true }
+                if interaction.foldedUnder == agent.sessionID,
+                   (interaction.foldedUnderMachineID?.isEmpty == false ? interaction.foldedUnderMachineID! : interaction.machineID) == agent.machineID {
+                    return true
+                }
+                return interaction.foldedSide == agent.sessionID && interaction.machineID == agent.machineID
+            }.sorted { a, b in
+                let ad = a.createdAt ?? .distantPast, bd = b.createdAt ?? .distantPast
+                return ad == bd ? a.id < b.id : ad < bd
+            }
+            guard let interaction = cards.first else { continue }
+            let secret = interaction.secret == true || interaction.isSecretRun
+                || (interaction.fields ?? []).contains { $0.secret == true }
+            let kind: String
+            if secret {
+                kind = OwnerAskKind.secret
+            } else if !(interaction.fields ?? []).isEmpty || interaction.kind == .elicitation {
+                kind = OwnerAskKind.form
+            } else if interaction.kind == .permission {
+                kind = OwnerAskKind.tool
+            } else if interaction.kind == .plan {
+                kind = OwnerAskKind.plan
+            } else {
+                kind = OwnerAskKind.question
+            }
+            let text = interaction.questions?.compactMap(\.question).first { !$0.isEmpty }
+                ?? nonEmpty(interaction.summary) ?? nonEmpty(interaction.reason)
+            let stamp = interaction.createdAtWire ?? interaction.id
+            let ask = OwnerAsk(
+                id: "run:\(agent.machineID)/\(agent.sessionID)@\(stamp)",
+                kind: kind,
+                home: OwnerAskHome.run,
+                text: text,
+                run: TodoRunRef(machineId: MachineID(agent.machineID), sessionId: SessionID(agent.sessionID),
+                                title: agent.title),
+                risk: OwnerAskRisk.open,
+                lockscreen: OwnerAskLockscreen.openOnly,
+                interaction: InteractionID(interaction.id)
+            )
+            out.append((interaction.createdAt ?? .distantPast, interaction.id, ask))
+        }
+        return out.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }.map(\.ask)
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        return text
     }
 
     nonisolated(unsafe) private static let retryStampFormat: ISO8601DateFormatter = {

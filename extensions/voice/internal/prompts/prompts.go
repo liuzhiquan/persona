@@ -109,10 +109,19 @@ var funcs = template.FuncMap{
 	"hasPrefix": strings.HasPrefix,
 	// ctx is text for inside a context block, unable to close it (ContextBody).
 	"ctx": ContextBody,
+	// acpInterruptedBody escapes tags used inside <persona-acp-interrupted> blocks losslessly.
+	"acpInterruptedBody": EscapeCursorACPInterruptedBody,
+	// guestBody is the block-outer visitor question: ctx escaping plus neutralization of client-parsed tags
+	// such as <attached_images> that a typed guest could otherwise forge (GuestQuestionBody).
+	"guestBody": GuestQuestionBody,
 	// quote is untrusted one-line text as a JSON string with no '<', '>' or line break left in it (QuoteUntrusted).
 	"quote": QuoteUntrusted,
 	// output is an agent's words for inside an <agent_output> block, unable to open or close one (AgentOutput).
 	"output": AgentOutput,
+	// handoffText is caller-supplied contract text for inside a <todo-handoff> block, unable to open or close it.
+	"handoffText": func(s string) string {
+		return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
+	},
 	// styleSample makes an untrusted owner style sample safe inside an isolated delimiter block (StyleSampleBody).
 	"styleSample": func(tag, s string) string { return StyleSampleBody(s, tag) },
 	// indent puts by before every line and ends with one newline.
@@ -137,4 +146,20 @@ var funcs = template.FuncMap{
 		}
 		return list
 	},
+	// outputLanguage normalizes an owner/interface language code or native name into an English language name.
+	"outputLanguage": outputLanguage,
+}
+
+func outputLanguage(language string) string {
+	trimmed := strings.TrimSpace(language)
+	switch strings.ToLower(trimmed) {
+	case "", "zh", "zh-hans", "zh-cn", "chinese", "simplified chinese", "中文", "简体中文": // i18n-ignore: language aliases
+		return "Simplified Chinese"
+	case "en", "english":
+		return "English"
+	case "ja", "japanese", "日本語": // i18n-ignore: language aliases
+		return "Japanese"
+	default:
+		return trimmed
+	}
 }

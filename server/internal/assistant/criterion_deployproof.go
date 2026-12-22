@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/update"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -18,7 +20,11 @@ func (s *Service) observeCriterionDeployment(ctx context.Context, build, hub str
 		}
 	}
 	s.todos.mu.RUnlock()
-	list := s.deployedListFor(hub)
+	paths := s.deploy.listPaths
+	if paths == nil {
+		paths = update.DeployedCommitPaths(identity.HomeDir())
+	}
+	list := s.deploy.files.For(hub, paths)
 	states := map[string]assistantwire.CriterionObservedState{}
 	reads := 0
 	for _, task := range tasks {

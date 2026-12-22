@@ -13,6 +13,7 @@ internal/assistant/approvaldurable/journal_flow.go JournalFlow.lookupSummary bac
 internal/assistant/fleet.go guard answers a store that does not keep a fleet table, which panics on it, as errNoTable
 internal/assistant/knowledge/kb.go Component.guarded logs a panic with its stack, so one malformed message does not stop the knowledge-base loop
 internal/assistant/launcher_import_tool.go the launcher_import confidentiality boundary catches RPC/store panics so discovered credentials are never formatted into outer recovery or model errors
+internal/assistant/logicalhistory/contextbudget/contextbudget.go a message's live context is read on its own goroutine, past the RPC peer's recovery, so a panic there is logged with its stack and answers that one request as an error instead of ending the manager (#38846)
 internal/assistant/managerhost/peers.go Manager reports an extension host construction, lifecycle or device callback panic without stopping Assistant or Devices
 internal/assistant/models/profile_trial.go a model-routing trial logs its panic, so a trial can never fail or alter the real dispatch
 internal/assistant/modruntime/routes.go register turns ServeMux's panic on a conflicting module route into the error that leaves the module out

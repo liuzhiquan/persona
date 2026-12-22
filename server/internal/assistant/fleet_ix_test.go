@@ -899,7 +899,7 @@ func TestFinishPreparedCannotFinishReplacement(t *testing.T) {
 	}}
 	replacement := &pending{ix: second, done: make(chan proto.Resolution, 1)}
 	putPending(ft.s, replacement)
-	if err := ft.s.finishPrepared(old, "expired"); err != nil {
+	if err := resolveFlow.FinishPrepared(resolvePortFor(ft.s), old, "expired"); err != nil {
 		t.Fatal(err)
 	}
 	ft.s.fleet.mu.Lock()

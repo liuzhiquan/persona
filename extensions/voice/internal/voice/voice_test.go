@@ -232,9 +232,6 @@ func testPlugin(t *testing.T, cfg Config, hub *httptest.Server) *Plugin {
 		w = os.Stderr
 	}
 	pl := New(cfg, hub.URL, "hubtoken", log.New(w, t.Name()+": ", 0))
-	if h, ok := fakeHubs.Load(hub.URL); ok { // the hub tells its link of what changes (agent.changed)
-		h.(*fakeHub).attach(pl.link)
-	}
 	// Its conversations are over (their apps hung up first: cleanups run last first) before the test's tunables are
 	// set back and the next test sets its own: their loops read them.
 	t.Cleanup(func() {
@@ -354,7 +351,7 @@ func TestLiveDialectTools(t *testing.T) {
 	a.until(ofType("ready"))
 	start := up.next("session.start")["session"].(map[string]any)
 	tools, _ := start["tools"].([]any)
-	if len(tools) != 4 || tools[0].(map[string]any)["name"] != "search_knowledge" {
+	if len(tools) != len(toolNames) || tools[0].(map[string]any)["name"] != "search_knowledge" { // #33179: the read-only tools too
 		t.Fatalf("tools: %v", start["tools"])
 	}
 	a.until(func(f map[string]any) bool {

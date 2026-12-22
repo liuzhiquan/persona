@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"io"
 	"net"
 	"strings"
@@ -109,4 +110,14 @@ func TestNodeSilentErrorSaysTheLastReport(t *testing.T) {
 	if got := s.nodeSilent("gone", DeviceSessionItems, context.DeadlineExceeded).Error(); !strings.Contains(got, "no report from it is known") {
 		t.Fatalf("error without a sample: %q", got)
 	}
+}
+
+func (s *Service) nodeSilent(device, method string, err error) error {
+	lastReport := time.Duration(-1)
+	if s.devs != nil {
+		if _, sample, _ := s.devs.MachineResources(device); sample != nil && !sample.ObservedAt().IsZero() {
+			lastReport = max(time.Since(sample.ObservedAt()), 0)
+		}
+	}
+	return toolnodewait.NewSilentError(err, s.machineName(device), method, s.toolNodeWait, lastReport)
 }

@@ -99,6 +99,8 @@ export function useStatusControls(entry?: ComposerEntry) {
   return { entries, variants, wants };
 }
 
+import { AGENT_STATUS_ITEM_CLASS } from "../../chat/ChatControlAtoms";
+
 function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem, entry, leading, trailing }: AgentStatusLineProps) {
   const { entries, variants, wants } = useStatusControls(entry);
   const isAssistant = Boolean(assistant || session.assistant);
@@ -124,7 +126,7 @@ function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompac
       {placeVariant !== "compact" && place.branch && <span className="min-w-0 truncate">{place.branch}</span>}
     </>
   );
-  const placeClass = "flex min-w-0 items-center gap-1 whitespace-nowrap text-submeta text-ink-3";
+  const placeClass = AGENT_STATUS_ITEM_CLASS;
   const placeNode = place && (session.repo_root || session.worktree || session.current_worktree || session.current_cwd ? (
     <button
       type="button"

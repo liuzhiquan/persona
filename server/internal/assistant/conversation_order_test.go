@@ -42,12 +42,3 @@ func TestConversationOrderSetting(t *testing.T) {
 		t.Fatalf("empty order restores activity time: %d %v", code, out)
 	}
 }
-
-func TestNormalizeConversationOrderBounds(t *testing.T) {
-	if got, err := normalizeConversationOrder([]string{"", " a ", "a", "b"}); err != nil || !reflect.DeepEqual(got, []string{"a", "b"}) {
-		t.Fatalf("normalize: %v %v", got, err)
-	}
-	if _, err := normalizeConversationOrder(make([]string, conversationOrderMax+1)); err == nil {
-		t.Fatal("oversized order accepted")
-	}
-}

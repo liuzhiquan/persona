@@ -34,6 +34,8 @@ type avatarLink interface {
 	clearBuffer(answered func(ok bool)) error
 	// requestKeyframe asks the avatar's video track for a keyframe (PLI).
 	requestKeyframe()
+	// videoSize is the size of the video the service said it will send when it started (zero: it did not say).
+	videoSize() avatarVideoSize
 	// close ends the session: the dialect's end, the avatar removed from the room, the room deleted, the extension
 	// gone from it. Best effort, bounded in time.
 	close()
@@ -75,20 +77,25 @@ type avatarOp struct {
 	rate int
 	// clear numbers an opClear (avatarStage.clears).
 	clear uint64
+	// ctl is an opControl's message (avatar_controls.go).
+	ctl *avatarCtlMsg
 }
 
 const (
-	opOpen  = iota // begin turn's stream
-	opWrite        // write pcm to it
-	opEnd          // close it
-	opClear        // lk.clear_buffer, numbered clear
-	opClose        // end the session (the last op; what was queued before it is dropped)
+	opOpen    = iota // begin turn's stream
+	opWrite          // write pcm to it
+	opEnd            // close it
+	opClear          // lk.clear_buffer, numbered clear
+	opControl        // a control message (avatar_controls.go), sent without waiting for its answer
+	opClose          // end the session (the last op; what was queued before it is dropped)
 )
 
 // avatarSender does a session's network work in order, off conversation.mu: a reply's stream opened, written and
 // closed, a clear's lk.clear_buffer (after the cut replies' streams; sent without waiting for its answer, which comes
-// back through ev.cleared), the session's end. Its queue is unbounded: what goes in is a reply's PCM, made as
-// fast as the TTS makes it, and the stream writes do not wait for the avatar (avatar_livekit.go "F1").
+// back through ev.cleared), a control message (right before the stream of the reply it belongs to, so that it lands on
+// that reply's first audio; its answer comes back to the message), the session's end. Its queue is unbounded: what
+// goes in is a reply's PCM, made as fast as the TTS makes it, and the stream writes do not wait for the avatar
+// (avatar_livekit.go "F1").
 type avatarSender struct {
 	link avatarLink
 	ev   avatarEvents
@@ -182,6 +189,16 @@ func (s *avatarSender) run() {
 				if err := s.link.clearBuffer(answered); err != nil {
 					s.logf("avatar: lk.clear_buffer was not sent: %v", err)
 					answered(false)
+				}
+			case opControl:
+				m := op.ctl
+				cl, ok := s.link.(avatarControlLink)
+				if !ok {
+					m.answered(avatarCtlAnswer{err: "not sent"})
+					break
+				}
+				if err := cl.control(m.method, m.payload, m.answered); err != nil {
+					m.answered(avatarCtlAnswer{err: "not sent"})
 				}
 			case opClose:
 				for t, st := range streams {

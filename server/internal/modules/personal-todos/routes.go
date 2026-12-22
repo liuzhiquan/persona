@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -17,10 +18,17 @@ import (
 )
 
 type service struct {
-	port modapi.PersonalTodoPort
-	logf func(string, ...any)
+	port   modapi.PersonalTodoPort
+	source personalTodoSource
+	logf   func(string, ...any)
 	// now is the clock the list's due buckets read; nil is the machine's.
 	now func() time.Time
+}
+
+// personalTodoSource is the optional idempotent source command the same ledger implements. It stays a module-local
+// capability assertion because the public module port only grows through the extension SDK's own review.
+type personalTodoSource interface {
+	CreateFromSource(ctx context.Context, scope string, in assistantwire.SourceTodoRequest) (assistantwire.SourceTodoReply, error)
 }
 
 func (s service) clock() time.Time {
@@ -76,6 +84,11 @@ func (s service) readRoute(next http.HandlerFunc) http.HandlerFunc {
 	return s.roleRoute(next, func(r *http.Request) bool { return roleAllowed(r, "full", "extension") })
 }
 
+// writeRoute admits the owner and a scoped extension for source creation and item content writes.
+func (s service) writeRoute(next http.HandlerFunc) http.HandlerFunc {
+	return s.roleRoute(next, func(r *http.Request) bool { return roleAllowed(r, "full", "extension") })
+}
+
 func (s service) list(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	// Only a valid extension role (readRoute already scope-checked it) gets the HideFromExtensions scope.
@@ -87,7 +100,7 @@ func (s service) list(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	due := dueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
+	due := modapi.PersonalTodoDueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
 	result.Due = &due
 	writeJSON(w, http.StatusOK, result)
 }
@@ -120,8 +133,51 @@ func (s service) create(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	item, err := s.port.Create(r.Context(), in.Title, in.Notes, in.PersonalTodoPlan)
+	ctx := r.Context()
+	if role, _, valid := assistantwire.SingleRoleHeader(r); valid && role == "extension" {
+		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
+	}
+	item, err := s.port.Create(ctx, in.Title, in.Notes, in.PersonalTodoPlan)
 	s.answerItem(w, http.StatusCreated, item, err)
+}
+
+func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
+	if s.source == nil {
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	var in assistantwire.SourceTodoRequest
+	if err := decodeBody(w, r, &in); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	scope, ok := sourceScope(r)
+	if !ok {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
+	reply, err := s.source.CreateFromSource(r.Context(), scope, in)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reply)
+}
+
+// sourceScope derives idempotency scope only from the authenticated role and extension identity.
+func sourceScope(r *http.Request) (string, bool) {
+	role, present, valid := assistantwire.SingleRoleHeader(r)
+	if !valid {
+		return "", false
+	}
+	if !present || role == "full" {
+		return "owner", true
+	}
+	extension := strings.TrimSpace(r.Header.Get(assistantwire.ExtensionHeader))
+	if role != "extension" || extension == "" {
+		return "", false
+	}
+	return "extension:" + extension, true
 }
 
 func (s service) edit(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +186,11 @@ func (s service) edit(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	item, err := s.port.Edit(r.Context(), itemID(r), in)
+	ctx := r.Context()
+	if role, _, valid := assistantwire.SingleRoleHeader(r); valid && role == "extension" {
+		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
+	}
+	item, err := s.port.Edit(ctx, itemID(r), in)
 	s.answerItem(w, http.StatusOK, item, err)
 }
 
@@ -232,6 +292,8 @@ func (s service) fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, modapi.ErrPersonalTodoNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, modapi.ErrPersonalTodoSourceGone):
+		status = http.StatusGone
 	case errors.Is(err, modapi.ErrPersonalTodoInvalid):
 		status = http.StatusBadRequest
 	case errors.Is(err, modapi.ErrPersonalTodoConflict):

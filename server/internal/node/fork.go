@@ -130,6 +130,9 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
 		return "", false, refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
 	}
+	if n.isVisitorSession(id) {
+		return "", false, refusal("fork_unsupported", "Visitor sessions cannot be forked", nil)
+	}
 	if h, _, _ := n.runtimes.belongs(id); h != nil {
 		if o.asideOf != "" {
 			return "", false, refusal("fork_unsupported", "A side chat of a runtime's conversation is not supported yet", nil)

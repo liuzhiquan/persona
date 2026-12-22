@@ -657,10 +657,11 @@ func (u *extensionUpgrades) install(ctx context.Context, p *extension.Extension,
 		err = i18n.Err("hub-extension_autoupgrade.package_more_permissions")
 	}
 	backedUp := false
+	var swap *packageSwapDrain
 	if err == nil { // its data is kept first (extension_upgrade_backup.go)
 		h.extensions.packageMu.Lock()
 		defer h.extensions.packageMu.Unlock()
-		if err = h.extensions.backupBeforeUpgrade(ctx, p, pv.Manifest, up.To); err != nil {
+		if swap, err = h.extensions.backupBeforeUpgrade(ctx, p, pv.Manifest, up.To); err != nil {
 			reg.Discard(pv.ID)
 		} else {
 			backedUp = true
@@ -691,9 +692,10 @@ func (u *extensionUpgrades) install(ctx context.Context, p *extension.Extension,
 			delete(u.inflight, key)
 			u.mu.Unlock()
 			if backedUp {
-				h.extensions.restartAfterUpgradeFailed(id) // the old version, stopped for its backup
+				h.extensions.restartAfterUpgradeFailed(id, swap) // the old version, stopped for its backup
 			}
 		} else {
+			swap.Complete() // the registry change has started the new revision; lift the old-revision barrier
 			go h.settle(context.WithoutCancel(ctx), op, np, true)
 		}
 	}

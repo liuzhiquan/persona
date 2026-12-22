@@ -99,6 +99,7 @@ func TestSafeClassifier(t *testing.T) {
 		{"chained read-only", `git status -sb && git diff --stat`},
 		{"pwd", `pwd`},
 		{"wc", `wc -l server/internal/assistant/tasks_placement.go`},
+		{"custom CLI subcommand help", `mycorp-cli db --help`},
 	}
 	for _, tc := range allowed {
 		t.Run("allow/"+tc.name, func(t *testing.T) {
@@ -115,6 +116,9 @@ func TestSafeClassifier(t *testing.T) {
 	}{
 		{"empty", ``},
 		{"whitespace", `   `},
+		{"custom CLI short help", `mycorp-cli db -h`},
+		{"custom CLI dangerous subcommand", `mycorp-cli run db --help`},
+		{"custom CLI malformed subcommand", `mycorp-cli db/value --help`},
 		{"git commit", `git commit -m "wip"`},
 		{"git push", `git push origin main`},
 		{"git checkout", `git checkout main`},

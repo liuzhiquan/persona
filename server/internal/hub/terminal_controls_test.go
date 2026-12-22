@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -18,57 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// A body's strings are read as JSON reads them, keys and values, in every value of the body: a control character
-// other than newline, carriage return and tab in any of them is found; a body that is not JSON, or is cut short, is
-// an error.
-func TestTerminalControls(t *testing.T) {
-	str := func(s string) string {
-		b, _ := json.Marshal(s)
-		return string(b)
-	}
-	for _, c := range []struct {
-		name, body string
-		found      bool
-	}{
-		{"plain text", `{"text":"carry on with the plan"}`, false},
-		{"CJK", `{"text":"继续，按计划来"}`, false},
-		{"emoji", `{"text":"done 🎉"}`, false},
-		{"an escaped emoji", `{"text":"\ud83d\ude00"}`, false},
-		{"newline, carriage return and tab", `{"text":"a\nb\r\nc\td"}`, false},
-		{"numbers, booleans and null", `{"n":1.5,"ok":true,"none":null,"list":[1,2]}`, false},
-		{"no body", ``, false},
-		{"two values", `{"text":"a"} {"text":"b"}`, false},
-		{"escape", `{"text":"\u001b"}`, true},
-		{"an escape sequence", `{"text":` + str("go on\x1b[0m") + `}`, true},
-		{"DEL", `{"text":` + str("a\x7fb") + `}`, true},
-		{"DEL as it is", "{\"text\":\"a\x7fb\"}", true},
-		{"U+009B", `{"text":"\u009b"}`, true},
-		{"U+009B as it is", `{"text":"` + "\u009b" + `"}`, true},
-		{"NUL", `{"text":"\u0000"}`, true},
-		{"a key spelled in another case", `{"Text":"\u001b"}`, true},
-		{"a key", `{"\u001b":"x"}`, true},
-		{"deep in the body", `{"attachments":[{"name":"a\u001bb"}]}`, true},
-		{"a second value", `{"text":"ok"} {"text":"\u001b"}`, true},
-		{"a body that is a string", `"\u001b"`, true},
-	} {
-		found, err := terminalControls([]byte(c.body))
-		if err != nil || found != c.found {
-			t.Errorf("%s: %v %v, want %v", c.name, found, err, c.found)
-		}
-	}
-	for _, body := range []string{`{"text":"a`, `{"text":"ok"`, `[`, `{"text":"ok"} x`, "{\"text\":\"\x1b\"}", `{"a" "b"}`} {
-		if found, err := terminalControls([]byte(body)); err == nil {
-			t.Errorf("%q: read (%v)", body, found)
-		}
-	}
-	for r := rune(0); r <= 0x2000; r++ {
-		want := (r < 0x20 || r >= 0x7f && r <= 0x9f) && r != '\n' && r != '\r' && r != '\t'
-		if isTerminalControl(r) != want || want != (unicode.IsControl(r) && !strings.ContainsRune("\n\r\t", r)) {
-			t.Errorf("U+%04X: %v, want %v", r, isTerminalControl(r), want)
-		}
-	}
-}
 
 // An extension's token may not send terminal control characters on any route that puts what it sends into an agent's
 // terminal or keeps it for an agent's prompt, not even to a chat its extension opened: refused before the machine or

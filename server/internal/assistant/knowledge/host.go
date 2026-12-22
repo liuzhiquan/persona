@@ -9,6 +9,7 @@ package knowledge
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
@@ -105,6 +106,8 @@ type Options struct {
 	Dir string
 	// KeyDir holds handles.key, the key of the senders' identity hints (kb/handles.go); "": none are kept.
 	KeyDir string
+	// ResidentSpace answers for track-owned recordings in the resident phone-sync routes; nil when unavailable.
+	ResidentSpace ResidentSpaceHost
 }
 
 // Component is the assistant's knowledge base: its engine, loop, routes and bus methods, with the state that was the
@@ -123,6 +126,12 @@ type Component struct {
 	ui           knowledgeuihost.Layer
 	historyHost  HistoryProvider
 	historyBound bool
+	// recordingResidentMu guards the old writer's ?now=1 handler and per-id first-upload gates used by the resident
+	// phone-sync endpoints (recording_routes_c5c2.go).
+	recordingResidentMu  sync.RWMutex
+	recordingLegacy      map[string]http.HandlerFunc
+	recordingUploadGates map[string]*recordingUploadGate
+	residentSpace        ResidentSpaceHost
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).
@@ -132,5 +141,6 @@ func New(h Host, o Options) *Component {
 	c.kb.wake = make(chan struct{}, 1)
 	c.kbHistoryInit()
 	c.kb.dir, c.kb.keyDir = o.Dir, o.KeyDir
+	c.residentSpace = o.ResidentSpace
 	return c
 }

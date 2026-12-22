@@ -33,7 +33,13 @@ cleanup() {
   printf 'Hub image smoke finished (exit %s)\n' "$status"
 }
 trap cleanup EXIT
-ci_run 'Container privacy' 180 python3 scripts/privacy_check.py
+# The full-tree scan grew with the tracked tree: the v0.25.0 stable smoke lane
+# finished it in 96.6s, but the same scan on the 0.25.0-beta.3 source took 628s
+# in the Android release lane (same ubuntu-latest pool) and the old 180s budget
+# killed it deterministically twice (issue #38944). 900s leaves cold-runner
+# headroom without changing the strict scan itself; the smoke job's 45min
+# timeout still covers image build + scan + compose smoke.
+ci_run 'Container privacy' 900 python3 scripts/privacy_check.py
 if [ "${CI_IMAGE_PREBUILT:-0}" != 1 ]; then
   ci_run 'Hub image build (amd64)' 2400 docker buildx build --load --platform linux/amd64 \
     --build-arg "VERSION=$version" --build-arg NODE_PLATFORMS=linux/amd64 -t "$image" .

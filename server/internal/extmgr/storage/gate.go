@@ -11,7 +11,7 @@ import (
 
 const (
 	// DefaultMaxReadsPerPlugin caps concurrent read-only storage operations per
-	// installation before borrowing foreground Postgres connections.
+	// installation before borrowing Postgres connections.
 	DefaultMaxReadsPerPlugin = 4
 	// DefaultMaxQueuedPerPlugin caps queued callers waiting for a plugin's lane
 	// before fast-failing with ErrBusy without touching Postgres.
@@ -34,7 +34,7 @@ type pluginLane struct {
 
 // PerPluginGate serializes write operations per installation (single-flight) and
 // bounds concurrent read operations per installation in memory, fast-failing
-// excessive bursts with ErrBusy before borrowing foreground Postgres connections.
+// excessive bursts with ErrBusy before borrowing Postgres connections.
 // Its zero value is ready for use with the package defaults.
 type PerPluginGate struct {
 	mu          sync.Mutex
@@ -215,6 +215,20 @@ func Load(data json.RawMessage) (State, error) {
 		return state, ErrCorrupt
 	}
 	return state, state.Validate()
+}
+
+// BindRun is the update that makes run the space's active one. It fences the previous
+// run's queue leases as unknown and changes nothing when run is active already.
+func BindRun(run string) func(json.RawMessage, string) (json.RawMessage, any, bool, error) {
+	return func(raw json.RawMessage, previousRun string) (json.RawMessage, any, bool, error) {
+		state, err := Load(raw)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		state.ReplaceRun(run)
+		next, err := json.Marshal(state)
+		return next, nil, previousRun != run, err
+	}
 }
 
 // CallUpdate runs one guest call on the stored document. A call that

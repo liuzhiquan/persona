@@ -78,7 +78,7 @@ def _items():
 
 
 def _due(items, now=None):
-    """The list's `due` (#24893), as the module answers it (server/internal/modules/personal-todos/due.go, the To-dos
+    """The list's `due` (#24893), as the module answers it (server/internal/modapi/personal_todos_due.go, the To-dos
     board's rule): the active items (not done, not set aside for Someday past now) in overdue / due_today / later, in
     this machine's zone (the simulator's and the browser's), with the next moment one changes bucket."""
     now = now or datetime.now().astimezone()

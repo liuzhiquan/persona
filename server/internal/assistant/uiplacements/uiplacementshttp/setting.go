@@ -89,12 +89,12 @@ func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage,
 }
 
 func readPresentation(raw json.RawMessage) (w.UIPlacementState, error) {
-	return uiplacementsadapt.Read(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true}, presentationRecommendation(publicRecommendation()))
+	return uiplacementsadapt.Read(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true, ComposerSlots: true}, presentationRecommendation(publicRecommendation(), true))
 }
 
 // presentationPlacementView is the EntryPresentation view every persona_settings read/edit uses.
 func presentationPlacementView() placementView {
-	return placementView{recommendation: presentationRecommendation(publicRecommendation()), unified: true}
+	return placementView{recommendation: presentationRecommendation(publicRecommendation(), true), unified: true, composerSlots: true}
 }
 
 // A restore may remove a newly adopted binding. Only the exact previous row can
@@ -155,7 +155,7 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 		p.stored = rebound.Stored
 	} else {
 		req := w.UIPlacementPatch{Owner: p.owner, Revision: p.base, Operations: ops}
-		result, err := uiplacementsadapt.Patch(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true}, state.Recommendation, req, p.next)
+		result, err := uiplacementsadapt.Patch(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true, ComposerSlots: true}, state.Recommendation, req, p.next)
 		if err != nil {
 			return nil, err
 		}

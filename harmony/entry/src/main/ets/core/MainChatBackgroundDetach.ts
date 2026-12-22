@@ -2719,6 +2719,7 @@ export interface ScheduledRunSummaryEntry {
   readonly id: string;
   readonly failed?: boolean;
   readonly quiet?: boolean;
+  readonly settledSuccess?: boolean;
   readonly completedAt?: string;
   readonly summary?: string;
 }
@@ -2733,6 +2734,15 @@ export interface ScheduledRunPartition {
   readonly attention: ScheduledRunSummaryEntry[];
   readonly quiet: ScheduledRunSummaryEntry[];
   readonly failOpenAllVisible: boolean;
+}
+
+export interface RoutineRunOutcomeProjection {
+  readonly partition: ScheduledRunPartition;
+  readonly orderedIds: string[];
+  readonly attentionCount: number;
+  readonly failedCount: number;
+  readonly unseenAckableCount: number;
+  readonly latestAckableIso: string;
 }
 
 export function partitionScheduledRunOutcomes(
@@ -2768,4 +2778,65 @@ export function partitionScheduledRunOutcomes(
     return compareIsoNano(b.completedAt, a.completedAt);
   });
   return { attention: attention, quiet: quiet, failOpenAllVisible: failOpenAllVisible };
+}
+
+/**
+ * Attention-first projection for Scheduled Tasks recent runs: keeps failed and unseen outcomes at
+ * the top and computes the latest confirmed settled non-quiet success timestamp safe to acknowledge
+ * via `POST /api/v1/assistant/notifications/seen { surface: 'routines', observed_at }`.
+ */
+export function projectRoutineRunOutcomes(
+  runs: readonly ScheduledRunSummaryEntry[],
+  routinesSeenAt: string,
+  completeness?: ScheduledRunCompleteness
+): RoutineRunOutcomeProjection {
+  const partition = partitionScheduledRunOutcomes(runs, routinesSeenAt, completeness);
+  const orderedIds: string[] = [];
+  let failedCount = 0;
+  let unseenAckableCount = 0;
+  let latestAckableIso: string | undefined;
+  const seenWatermark = parseIsoParts(routinesSeenAt) ? routinesSeenAt.trim() : '';
+
+  for (let i = 0; i < partition.attention.length; i++) {
+    const run = partition.attention[i];
+    orderedIds.push(run.id);
+    if (run.failed === true) {
+      failedCount++;
+      continue;
+    }
+    if (run.quiet === true || run.settledSuccess !== true) continue;
+    const ts = typeof run.completedAt === 'string' && parseIsoParts(run.completedAt) ? run.completedAt.trim() : '';
+    if (!ts) continue;
+    if (!seenWatermark || compareIsoNano(ts, seenWatermark) > 0) {
+      unseenAckableCount++;
+      latestAckableIso = maxIsoNano(latestAckableIso, ts);
+    }
+  }
+  for (let i = 0; i < partition.quiet.length; i++) {
+    orderedIds.push(partition.quiet[i].id);
+  }
+  return {
+    partition: partition,
+    orderedIds: orderedIds,
+    attentionCount: partition.attention.length,
+    failedCount: failedCount,
+    unseenAckableCount: unseenAckableCount,
+    latestAckableIso: latestAckableIso || ''
+  };
+}
+
+/**
+ * Returns the monotonic `observed_at` ISO timestamp when opening a specific scheduled run should
+ * advance `routines_seen_at`, or `''` for failed, quiet, in-flight, or already-seen runs.
+ */
+export function ackableTimestampForRoutineRun(
+  run: ScheduledRunSummaryEntry,
+  routinesSeenAt: string
+): string {
+  if (run.failed === true || run.quiet === true || run.settledSuccess !== true) return '';
+  const ts = typeof run.completedAt === 'string' && parseIsoParts(run.completedAt) ? run.completedAt.trim() : '';
+  if (!ts) return '';
+  const seenWatermark = parseIsoParts(routinesSeenAt) ? routinesSeenAt.trim() : '';
+  if (seenWatermark && compareIsoNano(ts, seenWatermark) <= 0) return '';
+  return ts;
 }

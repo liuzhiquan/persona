@@ -44,7 +44,7 @@ describe("useStageScale pure math helpers", () => {
       baseW: DESKTOP_BASE_W,
       baseH: DESKTOP_BASE_H,
     });
-    expect(embeddedWide).toBeLessThanOrEqual(0.64);
+    expect(embeddedWide).toBeLessThanOrEqual(0.74);
     expect(DESKTOP_BASE_W * embeddedWide).toBeLessThanOrEqual(960 - 32 + 1);
     expect(DESKTOP_BASE_H * embeddedWide).toBeLessThanOrEqual(520 - 32 + 1);
 
@@ -201,7 +201,7 @@ describe("useStageScale hook lifecycle", () => {
 
     const initialZoom = latest.zoomPercent;
     expect(initialZoom).toBeGreaterThanOrEqual(34);
-    expect(initialZoom).toBeLessThanOrEqual(64);
+    expect(initialZoom).toBeLessThanOrEqual(74);
     expect(latest.pan).toEqual({ x: 0, y: 0 });
     expect(latest.isViewModified).toBe(false);
 

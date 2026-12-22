@@ -188,9 +188,7 @@ func (l *Ledger) FollowKeys() [][2]string {
 func (l *Ledger) CatchUp(interactions []proto.Interaction, asks []*channel.Ask) CatchUpResult {
 	first := !l.connected
 	l.connected = true
-	if l.announced == nil {
-		l.announced, l.announcedOccurrence = EnsureAnnounceMaps(l.announced, l.announcedOccurrence)
-	}
+	l.announced, l.announcedOccurrence = EnsureAnnounceMaps(l.announced, l.announcedOccurrence)
 	return ReconcileCatchUp(first, interactions, asks, l.announced, l.announcedOccurrence, l.endedOccurrence)
 }
 

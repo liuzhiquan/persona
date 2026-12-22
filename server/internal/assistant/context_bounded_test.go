@@ -145,3 +145,28 @@ func BenchmarkTierLookup(b *testing.B) {
 		}
 	}
 }
+
+// A message's context waits on many locks that a database write can hold for seconds (here the schedule's). It still
+// answers far inside the computer's own 8 second wait, with the last context.
+func TestContextAnswersWhileALockIsHeld(t *testing.T) {
+	s, _ := boundedService(t)
+	ask := func() (ContextResult, time.Duration) {
+		start := time.Now()
+		out, ok, err := s.logicalHistory().AnswerNode(t.Context(), "server", assistantwire.MethodContext, []byte(`{"session_id":"main"}`), s.machineTrust)
+		if err != nil || !ok {
+			t.Fatalf("context: %v %v", ok, err)
+		}
+		return out.(ContextResult), time.Since(start)
+	}
+	if first, _ := ask(); first.Text == "" || first.Revision == 0 {
+		t.Fatalf("no context to begin with: %+v", first)
+	}
+	s.schedule().SchedState().Mu.Lock()
+	if held, took := ask(); took > 3500*time.Millisecond || held.Text == "" || held.Revision != 0 {
+		t.Errorf("behind a held lock: %s, revision %d, %q", took, held.Revision, held.Text)
+	}
+	s.schedule().SchedState().Mu.Unlock()
+	for fresh, _ := ask(); fresh.Revision == 0; fresh, _ = ask() { // the held read ends, and new ones start again
+		<-time.After(5 * time.Millisecond)
+	}
+}

@@ -375,7 +375,7 @@ describe("Phase 12-8C: 1:1 Studio canvas previews in ChatScene & PreviewSidebar"
 
     const spacesDefault = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.sidebar-spaces"]')!;
     expect(spacesDefault.getAttribute("data-ui-variant")).toBe("icon-label");
-    expect(spacesDefault.className).toContain("uil-preview-nav-row");
+    expect(spacesDefault.className).toContain("sidebar-row");
 
     const usageDefault = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.sidebar-usage"]')!;
     expect(usageDefault.getAttribute("data-usage-variant")).toBe("summary");

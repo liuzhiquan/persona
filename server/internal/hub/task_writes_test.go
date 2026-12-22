@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,12 +18,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/db/dbtest"
-	"github.com/nwverse/persona/server/internal/extwire"
 )
 
 func taskHTTP(t *testing.T, mux http.Handler, method, path, token, manager, op, body string, status int) string {
@@ -39,7 +38,6 @@ func taskHTTP(t *testing.T, mux http.Handler, method, path, token, manager, op, 
 	}
 	return w.Body.String()
 }
-
 func TestCoreTaskWritesRouteByManager(t *testing.T) {
 	h := newTestHub(t)
 	h.bus.idents = newMemManagerStore()
@@ -176,6 +174,10 @@ func TestCoreTaskWritesRouteByManager(t *testing.T) {
 		t.Fatalf("Inbox link did not reach the selected Manager: %s", got)
 	}
 	taskHTTP(t, mux, http.MethodPost, inboxPath, extensionToken, team, "", linkInbox, http.StatusForbidden)
+	h.noteTodoOwner("restored-team", team)
+	if got := taskHTTP(t, mux, http.MethodPut, "/api/v1/tasks/restored-team/restored", h.cfg.Token, "", "", "{}", http.StatusOK); !strings.Contains(got, `"manager":"`+team+`"`) {
+		t.Fatalf("restore did not reach owner %s: %s", team, got)
+	}
 	if err := current.call(assistantwire.MethodSnapshot, assistantwire.Snapshot{Epoch: "inbox-writer", Seq: 2}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +188,6 @@ func TestCoreTaskWritesRouteByManager(t *testing.T) {
 		t.Fatalf("opt-out changed the accepted receipt: %s", got)
 	}
 }
-
 func TestCoreTaskWriteReceiptsAndLegacyClientsOverPostgres(t *testing.T) {
 	base := os.Getenv(dbtest.Env)
 	if base == "" {
@@ -274,7 +275,6 @@ func TestCoreTaskWriteReceiptsAndLegacyClientsOverPostgres(t *testing.T) {
 		t.Fatalf("legacy edit changed the create receipt: %s", again)
 	}
 	assertReceipt(coreOp, first)
-
 	// HarmonyOS's text-only create with an op ID still returns the legacy todo
 	// envelope. iOS image creates keep their original durable replay.
 	const textOp = "d0000000-0000-4000-8000-000000000022"
@@ -298,7 +298,6 @@ func TestCoreTaskWriteReceiptsAndLegacyClientsOverPostgres(t *testing.T) {
 		t.Fatalf("legacy image replay changed the receipt: %s", again)
 	}
 	assertReceipt(imageOp, image)
-
 	// Either client can restore a decision deferred by the other using the same receipt.
 	round := fmt.Sprintf(`{"round_at":%q}`, now.Format(time.RFC3339Nano))
 	laterPath := "/" + askTask + "/decision-later"

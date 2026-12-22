@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/hub/setuproutestest"
+	"github.com/nwverse/persona/server/internal/hub/routeowner/setuproutestest"
 )
 
 // The shared HTTP benchmark needs only the discard writer on Windows. Its

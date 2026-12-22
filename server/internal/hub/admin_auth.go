@@ -9,9 +9,8 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
-// Administrator password/session auth and the open/closed admin route registration. The handlers and the argon2
-// password core moved to hub/httpauth; this file keeps the exact route string literals in the root package (the
-// route ownership guard parses root *.go) and the root method names the rest of the hub and white-box tests use.
+// Administrator password/session auth adapters. The handlers, route registration and argon2 password core live in
+// hub/httpauth; these are the root method names the rest of the hub and white-box tests use.
 
 // adminStore is the root view of the admin persistence surface (the httpauth.AdminStore alias shape).
 type adminStore = httpauth.AdminStore
@@ -94,19 +93,6 @@ func (h *Hub) httpSecurity() httpauth.SecurityView {
 
 func (h *Hub) adminRateLimited(w http.ResponseWriter, r *http.Request) bool {
 	return h.adminCore().RateLimited(w, r)
-}
-
-// adminAuthRoutes registers the open (pre-sign-in) and closed (signed-in) admin routes with the exact literals.
-// The component handlers resolve the store themselves (the original withStore wrapper is internal to them).
-func (h *Hub) adminAuthRoutes(open, closed *http.ServeMux) {
-	a := h.adminCore()
-	open.HandleFunc("GET /api/v1/admin/state", a.HandleState)
-	open.HandleFunc("POST /api/v1/admin/setup", a.HandleSetup)
-	open.HandleFunc("POST /api/v1/admin/login", a.HandleLogin)
-	open.HandleFunc("POST /api/v1/admin/logout", a.HandleLogout)
-	h.setupCodeRoute(open)
-	open.HandleFunc("POST /api/v1/admin/reload", a.HandleReload)
-	closed.HandleFunc("POST /api/v1/admin/password", a.HandlePassword)
 }
 
 // Access-scope rules live in hub/httpauth/admin_access.go. The root keeps the adminScope adapter, the ifacePrefix

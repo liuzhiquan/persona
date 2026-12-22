@@ -567,6 +567,7 @@ class GroupRoutingTest {
                 var activeService: AgentCreationService? = service()
                 val fileCalls = mutableListOf<String>()
                 val files = object : SessionFiles {
+                    override suspend fun directory(machineId: String, cwd: String, path: String) = error("unused")
                     override suspend fun stat(machineId: String, cwd: String, paths: List<String>): SessionPathStats {
                         fileCalls += "stat:$machineId"
                         return SessionPathStats()
@@ -579,6 +580,9 @@ class GroupRoutingTest {
                         fileCalls += "status:$machineId"
                         return SessionGitStatus(true, root = cwd, branch = "main")
                     }
+                    override suspend fun diff(machineId: String, cwd: String, path: String, staged: Boolean) = error("unused")
+                    override suspend fun log(machineId: String, cwd: String, skip: Int, limit: Int) = error("unused")
+                    override suspend fun show(machineId: String, cwd: String, hash: String) = error("unused")
                 }
                 val bindings = ChatAppBindings(hub, scope, unused(), connection, unused(), composer, unused(), unused(),
                     sender, files = files, worktrees = { activeService })

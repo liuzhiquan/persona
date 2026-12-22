@@ -83,19 +83,19 @@ func (c *Component) Texts(ctx context.Context, texts []string, target string) ([
 }
 
 func (c *Component) translateTextsLimit(ctx context.Context, texts []string, target string, limit int) ([]string, error) {
-	fingerprint, err := c.Fingerprint(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.translateTextsForModel(ctx, texts, target, limit, fingerprint)
-}
-
-// translateTextsForModel translates with the caller-resolved model fingerprint.
-func (c *Component) translateTextsForModel(ctx context.Context, texts []string, target string, limit int, fingerprint string) ([]string, error) {
 	lang, ok := assistantwire.TranslateLanguages[target]
 	if !ok {
 		return nil, i18n.ErrEnglish("inbox-errors.translation_target", i18n.Args{"target": strconv.Quote(target)})
 	}
+	fingerprint, err := c.Fingerprint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.translateTextsForModel(ctx, texts, target, lang, limit, fingerprint)
+}
+
+// translateTextsForModel translates with the caller-resolved target language and model fingerprint.
+func (c *Component) translateTextsForModel(ctx context.Context, texts []string, target, lang string, limit int, fingerprint string) ([]string, error) {
 	out := make([]string, len(texts))
 	source := make([]string, len(texts))
 	var todo []int

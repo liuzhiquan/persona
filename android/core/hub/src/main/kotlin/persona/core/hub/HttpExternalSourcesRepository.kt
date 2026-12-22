@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -28,6 +29,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.DirectionDetailRead
 import persona.core.contracts.api.DirectionFilingResult
 import persona.core.contracts.api.DirectionNotesConflictException
@@ -47,9 +49,37 @@ import persona.core.contracts.api.ExternalSourcesApi
 import persona.core.contracts.api.ExternalSummaryRange
 import persona.core.contracts.api.ExternalSummaryWindow
 import persona.core.contracts.api.ExternalTodoInfo
+import persona.core.contracts.api.ExternalTodoView
 import persona.core.contracts.api.ManagerRoster
+import persona.core.contracts.api.PersonalTodosModule
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.isExternalBatchPolicyUnsupported
+
+/** Narrow Core task-list page: the pickers consume identity, lifecycle and direction only. */
+private data class ExternalCoreTaskPage(
+    val tasks: List<ExternalCoreTodo> = emptyList(),
+    val nextCursor: String? = null,
+)
+
+private data class ExternalCoreTodo(
+    val id: String,
+    val manager: String? = null,
+    val title: String = "",
+    val phase: String? = null,
+    val doneAt: String? = null,
+    val cancelledAt: String? = null,
+    val directionId: String? = null,
+    val effectiveDirectionId: String? = null,
+)
+
+/** Personal To-do list row; the user-defined `section` is a label, not the Core list section. */
+private data class ExternalPersonalTodo(
+    val id: String,
+    val title: String = "",
+    val doneAt: String? = null,
+    val somedayUntil: String? = null,
+    val scheduleOnly: Boolean = false,
+)
 
 /**
  * Hub HTTP client for external source bindings, channel default policies, effective policy previews,
@@ -109,13 +139,23 @@ class HttpExternalSourcesRepository private constructor(
     private suspend fun effectiveManager(): String? =
         pinnedManager ?: currentCoroutineContext()[RequestManager]?.id
 
+    private data class RawReply(val text: String, val ownerRows: Boolean)
+
     private suspend fun callRaw(
         path: String,
         method: String = "GET",
         body: JsonElement? = null,
-    ): String {
+        managerOverride: String? = null,
+    ): String = callRawReply(path, method, body, managerOverride).text
+
+    private suspend fun callRawReply(
+        path: String,
+        method: String = "GET",
+        body: JsonElement? = null,
+        managerOverride: String? = null,
+    ): RawReply {
         checkScope()
-        val manager = effectiveManager()
+        val manager = managerOverride ?: effectiveManager()
         val headers = if (!manager.isNullOrBlank()) mapOf(ManagerHeader to manager) else emptyMap()
         val requestBody = body?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
         val runCall: suspend () -> Response = { execute(path, method, requestBody, headers) }
@@ -127,16 +167,15 @@ class HttpExternalSourcesRepository private constructor(
         return response.use { res ->
             checkScope()
             if (!res.isSuccessful) throw HubFailure.from(res)
-            res.body?.string().orEmpty()
+            RawReply(
+                text = res.body?.string().orEmpty(),
+                ownerRows = res.header(TASKS_OWNER_ROWS_HEADER) == "1" ||
+                    res.header(TASK_OWNER_ROWS_HEADER_SINGULAR) == "1",
+            )
         }
     }
 
-    private suspend fun callJsonObject(
-        path: String,
-        method: String = "GET",
-        body: JsonElement? = null,
-    ): JsonObject {
-        val text = callRaw(path, method, body)
+    private suspend fun parseJsonObject(text: String): JsonObject {
         if (text.isBlank()) return JsonObject(emptyMap())
         val parsed = withContext(dispatcher) {
             try {
@@ -148,6 +187,13 @@ class HttpExternalSourcesRepository private constructor(
         checkScope()
         return parsed
     }
+
+    private suspend fun callJsonObject(
+        path: String,
+        method: String = "GET",
+        body: JsonElement? = null,
+        managerOverride: String? = null,
+    ): JsonObject = parseJsonObject(callRaw(path, method, body, managerOverride))
 
     private suspend inline fun <reified T> decode(text: String): T {
         val decoded = withContext(dispatcher) {
@@ -349,9 +395,115 @@ class HttpExternalSourcesRepository private constructor(
     }
 
     override suspend fun todos(): List<ExternalTodoInfo> {
-        val manager = effectiveManager()
+        // A non-null blank manager is an explicit pin to the default assistant; only a null manager is unscoped.
+        val scopedManager = effectiveManager()
+        val manager = scopedManager?.takeIf { it.isNotBlank() }
+        val personalManager = manager ?: scopedManager?.let { ManagerRoster.ASSISTANT_MANAGER }
+        val core = try {
+            readCoreTodos(manager)
+        } catch (failure: HubFailure) {
+            // Only a provable pre-handler router miss may cross prefixes. Business 404/403/409/5xx and timeouts
+            // propagate instead of issuing a second read under the legacy name.
+            if (failure.allowsLegacyTodosFallback()) null else throw failure
+        }
+        val rows = if (core == null) {
+            // The legacy ledger already contains Personal rows, so this is the single complete fallback read.
+            readLegacyTodos(manager)
+        } else {
+            val coreIds = core.mapTo(HashSet()) { it.id }
+            core + personalTargets(personalManager).flatMap { target ->
+                readPersonalTodos(target, coreIds)
+            }
+        }
+        if (scopedManager == null) return rows
+        val targetManager = scopedManager.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+        return rows.filter { row ->
+            val owner = row.manager?.trim()?.takeIf { it.isNotEmpty() } ?: ManagerRoster.ASSISTANT_MANAGER
+            owner == targetManager
+        }
+    }
+
+    /** An unscoped list covers every installed manager; a pinned source reads only that manager's Personal items. */
+    private fun personalTargets(manager: String?): List<String?> {
+        if (manager != null) return listOf(manager)
+        val roster = AssistantManagerChoice.roster() ?: return listOf(null)
+        val installed = roster.installed
+        if (installed.isEmpty()) return listOf(null)
+        return installed.filter { entry ->
+            entry.moduleFeatures?.let { PersonalTodosModule.FEATURE in it } ?: true
+        }.map { it.id }
+    }
+
+    /**
+     * Pages the Core task ledger with the owner-rows opt-in. Returns null when any page lacks the honoring marker:
+     * an older manager ignored `include=owner_rows`, so the caller discards the partial set and reads `/todos` once.
+     */
+    private suspend fun readCoreTodos(defaultManager: String?): List<ExternalTodoInfo>? {
+        val rows = ArrayList<ExternalCoreTodo>()
+        val visitedCursors = HashSet<String>()
+        var cursor: String? = null
+        while (true) {
+            val query = buildMap {
+                put("include", TASK_OWNER_ROWS_INCLUDE)
+                put("limit", TASK_PAGE_LIMIT)
+                cursor?.takeIf { it.isNotBlank() }?.let { put("cursor", it) }
+            }
+            val reply = callRawReply(buildApiPath(listOf("tasks"), query))
+            if (!reply.ownerRows) return null
+            val page = parseCoreTaskPage(parseJsonObject(reply.text))
+            rows.addAll(page.tasks)
+            val next = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+            if (!visitedCursors.add(next)) {
+                throw HubFailure(HubError.Protocol, message = "Repeated task page cursor")
+            }
+            cursor = next
+        }
+        return rows.map { it.toExternalTodoInfo(defaultManager) }
+    }
+
+    private suspend fun readLegacyTodos(defaultManager: String?): List<ExternalTodoInfo> {
         val obj = callJsonObject(buildApiPath(listOf("todos")))
         val list = obj["todos"] as? JsonArray ?: return emptyList()
+        return decodeExternalTodos(list).map { row ->
+            if (row.manager.isNullOrBlank() && defaultManager != null) row.copy(manager = defaultManager) else row
+        }
+    }
+
+    /** Personal items are manager-scoped and add only rows the Core task pages do not already carry. */
+    private suspend fun readPersonalTodos(target: String?, coreIds: Set<String>): List<ExternalTodoInfo> {
+        val owner = target ?: ManagerRoster.ASSISTANT_MANAGER
+        val path = buildApiPath(listOf("modules", PersonalTodosModule.ID, "items"))
+        val obj = try {
+            callJsonObject(path, managerOverride = target)
+        } catch (failure: HubFailure) {
+            // Router-standard 404/405 or 501 means the optional module is not served. Any other failure, including
+            // a handler's business 404, 403, 409, 5xx or timeout, must not be mistaken for "module off".
+            if (failure.isPersonalRouteAbsent()) return emptyList()
+            throw failure
+        }
+        val items = when (val value = obj["items"]) {
+            null -> return emptyList()
+            is JsonArray -> value
+            else -> throw HubFailure(HubError.Protocol)
+        }
+        val decoded = items.map { element ->
+            val row = element.dtoObject()
+            ExternalPersonalTodo(
+                id = row.requiredString("id"),
+                title = row.stringOrDefault("title", ""),
+                doneAt = row.optionalString("done_at"),
+                somedayUntil = row.optionalString("someday_until"),
+                scheduleOnly = row.booleanOrDefault("schedule_only", false),
+            )
+        }
+        checkScope()
+        return decoded.mapNotNull { item ->
+            // A schedule-only item is the Personal projection of a Core task; including it would duplicate that row.
+            if (item.scheduleOnly || item.id in coreIds) null else item.toExternalTodoInfo(owner)
+        }
+    }
+
+    private suspend fun decodeExternalTodos(list: JsonArray): List<ExternalTodoInfo> {
         val decoded = withContext(dispatcher) {
             try {
                 JsonCodec.decodeFromJsonElement(ListSerializer(ExternalTodoInfo.serializer()), list)
@@ -360,13 +512,118 @@ class HttpExternalSourcesRepository private constructor(
             }
         }
         checkScope()
-        if (manager == null) return decoded
-        val targetManager = manager.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
-        return decoded.filter { row ->
-            val owner = row.manager?.trim()?.takeIf { it.isNotEmpty() } ?: ManagerRoster.ASSISTANT_MANAGER
-            owner == targetManager
-        }
+        return decoded
     }
+
+    private fun parseCoreTaskPage(obj: JsonObject): ExternalCoreTaskPage {
+        val tasks = when (val value = obj["tasks"]) {
+            null -> emptyList()
+            is JsonArray -> value.map { element ->
+                val row = element.dtoObject()
+                ExternalCoreTodo(
+                    id = row.requiredString("id"),
+                    manager = row.optionalString("manager"),
+                    title = row.stringOrDefault("title", ""),
+                    phase = row.optionalString("phase"),
+                    doneAt = row.optionalString("done_at"),
+                    cancelledAt = row.optionalString("cancelled_at"),
+                    directionId = row.optionalString("direction_id"),
+                    effectiveDirectionId = row.optionalString("effective_direction_id"),
+                )
+            }
+            else -> throw HubFailure(HubError.Protocol)
+        }
+        return ExternalCoreTaskPage(
+            tasks = tasks,
+            nextCursor = obj.optionalString("next_cursor"),
+        )
+    }
+
+    private fun JsonElement.dtoObject(): JsonObject =
+        this as? JsonObject ?: throw HubFailure(HubError.Protocol)
+
+    private fun JsonObject.requiredString(name: String): String {
+        if (!containsKey(name) || this[name] is JsonNull) throw HubFailure(HubError.Protocol)
+        return optionalString(name) ?: throw HubFailure(HubError.Protocol)
+    }
+
+    private fun JsonObject.stringOrDefault(name: String, default: String): String =
+        if (containsKey(name)) requiredString(name) else default
+
+    private fun JsonObject.optionalString(name: String): String? {
+        val value = this[name] ?: return null
+        if (value is JsonNull) return null
+        val primitive = value as? JsonPrimitive ?: throw HubFailure(HubError.Protocol)
+        if (!primitive.isString) throw HubFailure(HubError.Protocol)
+        return primitive.content
+    }
+
+    private fun JsonObject.booleanOrDefault(name: String, default: Boolean): Boolean {
+        if (!containsKey(name)) return default
+        val primitive = this[name] as? JsonPrimitive ?: throw HubFailure(HubError.Protocol)
+        return primitive.booleanOrNull ?: throw HubFailure(HubError.Protocol)
+    }
+
+    private fun ExternalCoreTodo.toExternalTodoInfo(defaultManager: String?): ExternalTodoInfo = ExternalTodoInfo(
+        id = id,
+        title = title,
+        doneAt = doneAt?.takeIf(String::isNotBlank),
+        cancelledAt = cancelledAt?.takeIf(String::isNotBlank),
+        status = if (phase?.trim() == "cancelled") "cancelled" else null,
+        manager = manager?.trim()?.takeIf(String::isNotEmpty) ?: defaultManager ?: ManagerRoster.ASSISTANT_MANAGER,
+        directionId = directionId?.takeIf(String::isNotBlank),
+        effectiveDirectionId = effectiveDirectionId?.takeIf(String::isNotBlank),
+        view = coreTodoView(phase),
+    )
+
+    private fun ExternalPersonalTodo.toExternalTodoInfo(owner: String): ExternalTodoInfo {
+        val done = !doneAt.isNullOrBlank()
+        val someday = !somedayUntil.isNullOrBlank()
+        val phase = when {
+            done -> "done"
+            someday -> "someday"
+            else -> "todo"
+        }
+        return ExternalTodoInfo(
+            id = id,
+            title = title,
+            doneAt = doneAt?.takeIf(String::isNotBlank),
+            manager = owner,
+            somedayUntil = somedayUntil?.takeIf(String::isNotBlank),
+            view = ExternalTodoView(section = phase, phase = phase),
+        )
+    }
+
+    /** Maps the closed Core execution phases onto the legacy To-do view vocabulary the pickers understand. */
+    private fun coreTodoView(rawPhase: String?): ExternalTodoView = when (rawPhase?.trim()) {
+        "needs_you" -> ExternalTodoView(section = "needs_you", phase = "needs_you")
+        "working" -> ExternalTodoView(section = "working", phase = "working")
+        "waiting" -> ExternalTodoView(section = "waiting", phase = "waiting")
+        "pending_review", "ready" -> ExternalTodoView(section = "just_finished", phase = "ready")
+        "someday" -> ExternalTodoView(section = "someday", phase = "someday")
+        "done", "cancelled" -> ExternalTodoView(section = "done", phase = "done")
+        else -> ExternalTodoView(section = "todo", phase = "todo")
+    }
+
+    /** A router pre-handler miss/method mismatch is the only failure that permits one legacy ledger read. */
+    private fun HubFailure.allowsLegacyTodosFallback(): Boolean = isProvenPreHandlerRouteAbsent()
+
+    /** The same strict pre-handler proof used by the task twin reads; a domain sentence with `not_found` is not a miss. */
+    private fun HubFailure.isProvenPreHandlerRouteAbsent(): Boolean {
+        if (status == 404) {
+            val standardMessage = message.trim() in ROUTER_STANDARD_NOT_FOUND_MESSAGES ||
+                body?.trim().orEmpty() in ROUTER_STANDARD_NOT_FOUND_MESSAGES
+            if (code.isNullOrEmpty()) return standardMessage
+            return code == ROUTER_NOT_FOUND_CODE && standardMessage
+        }
+        if (status != 405) return false
+        if (code.isNullOrEmpty()) return body?.trim() == ROUTER_PLAIN_METHOD_NOT_ALLOWED
+        return code == ROUTER_METHOD_NOT_ALLOWED_CODE &&
+            message.trim() in ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES
+    }
+
+    private fun HubFailure.isPersonalRouteAbsent(): Boolean =
+        status == 501 || isProvenPreHandlerRouteAbsent()
 
     override suspend fun readDirectionDetail(
         id: String,
@@ -460,6 +717,23 @@ class HttpExternalSourcesRepository private constructor(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val WHITESPACE_REGEX = Regex("\\s+")
+
+        private const val TASKS_OWNER_ROWS_HEADER = "X-Persona-Tasks-Owner-Rows"
+        private const val TASK_OWNER_ROWS_HEADER_SINGULAR = "X-Persona-Task-Owner-Rows"
+        private const val TASK_OWNER_ROWS_INCLUDE = "owner_rows"
+        private const val TASK_PAGE_LIMIT = "100"
+        private const val ROUTER_NOT_FOUND_CODE = "not_found"
+        private const val ROUTER_METHOD_NOT_ALLOWED_CODE = "method_not_allowed"
+        private const val ROUTER_PLAIN_METHOD_NOT_ALLOWED = "Method Not Allowed"
+
+        // The hub router's exact standard status text (localized by the request language), never a handler's
+        // domain sentence. These are the only 405 answers that prove no business handler ran.
+        private val ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES = setOf(
+            ROUTER_PLAIN_METHOD_NOT_ALLOWED,
+            "This operation is not supported.",
+            "当前操作不受支持。", // i18n-ignore: hub router zh-Hans standard 405 body
+            "この操作はサポートされていません。", // i18n-ignore: hub router ja standard 405 body
+        )
 
         private fun canonicalBatchKey(ref: ExternalRef): String = buildJsonArray {
             add(kotlinx.serialization.json.JsonPrimitive(ref.provider))

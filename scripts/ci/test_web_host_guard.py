@@ -1874,9 +1874,10 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_conversation_row_callers_still_reject_bare_marks(self):
-        for path in ("web/src/views/shell/navigation/SidebarRows.tsx", "web/src/views/shell/navigation/AllChatsPopover.tsx"):
+        # All Persona chats draws the sidebar's own row (#38161): a mark beside that row is still a new one
+        for path, anchor in (("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations("),
+                             ("web/src/views/shell/navigation/AllChatsPopover.tsx", "<SessionRow\n")):
             source = (ROOT / path).read_text(encoding="utf-8")
-            anchor = "{renderConversationRowDecorations("
             self.assertEqual(source.count(anchor), 1)
             for mark in ('<Icon name="target" />', '<PrioritySignal />'):
                 with self.subTest(path=path, mark=mark):
@@ -1923,8 +1924,8 @@ export function TypeSelect({ types, value, onChange }) {
              "onClick={openDirection} data-direction-indicator", "conversation-row/react/bindings/renderConversationRowDecorations"),
             ("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/link"),
-            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
-             "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/AllChatsPopover"),
+            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "<SessionRow\n",
+             "<span onClick={openDirection} /><SessionRow\n", "row-actions/react/bindings/AllChatsPopover"),
             ("web/src/views/AgentRowMenu.tsx", "onSelect: () => onRename(s)", "onSelect: null", "context-menu"),
             ("web/src/views/extensions/ExtensionPlaces.tsx", "onLinkClick(e, to)", "exportCard(e, to)", "bindings/head"),
             ("desktop/src/live.ts", 'action: "hang-up"', 'action: "share"', "liveMenu"),
@@ -2091,7 +2092,8 @@ export function TypeSelect({ types, value, onChange }) {
         seam_sources = {"web/src/views/chat/chat-surface.tsx"}
         # ChatView statically mounts SwarmBoardSlot, which lazy-mounts SwarmBoardBar; the lazy edge is resolved
         # from the same snapshot and both modules are part of the real header reachability graph (#34453).
-        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx"}
+        # MessageActions lazy-mounts MessageOutlineSlot the same way, once its placement is visible (#39086).
+        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx", CHAT + "MessageOutlineSlot.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |

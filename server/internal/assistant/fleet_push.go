@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -98,7 +100,10 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		return
 	}
 	sess, ok := s.decoratedSession(machine, id)
-	if ok && s.completionChildrenRunning(machine, sess) {
+	if ok && donealert.ChildrenRunning(sess, func(keep func(*proto.Session) bool) []proto.Session {
+		running, _ := s.nodeSessionsWhere(machine, keep)
+		return running
+	}, backgroundRunning) {
 		// Only the completion decision uses this copy; session state and reports stay intact.
 		sess.Background = append([]proto.BackgroundTask{{ID: "completion-children", Kind: proto.BackgroundTaskKindAgent}}, sess.Background...)
 	}
@@ -211,7 +216,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if s.quietBackgroundReply(machine, sess) {
 		return
 	}
-	if s.finishedDuplicate(machine, sess) {
+	if s.fleet.stopSigs.FinishedDuplicate(machine, sess) {
 		return
 	}
 	// An Agent's turn on a supervised task (#8270): its supervisor follows the stop up (the done judge, supervision
@@ -490,7 +495,7 @@ func (s *Service) deliverCard(source string, n Notification) { s.deliverCardThen
 // deliverCardThen is deliverCard that calls after, off the caller's way too, with the hub's answer to the push request
 // (or the error that says there was none) once it is in: for a caller that records the push with what became of it.
 func (s *Service) deliverCardThen(source string, n Notification, after func(ctx context.Context, res NotifyResult, err error)) {
-	if !cardPush(n) && n.CardID == "" && n.Interaction == nil && n.Level != assistantwire.LevelP0 && s.autopullQuietTurnActive(n.DeviceID, n.SessionID) {
+	if !trackdispatch.CardPush(n) && n.CardID == "" && n.Interaction == nil && n.Level != assistantwire.LevelP0 && s.autopullQuietTurnActive(n.DeviceID, n.SessionID) {
 		if after != nil {
 			after(context.Background(), NotifyResult{Held: true, Reason: autopullQuietHeldReason}, nil)
 		}
@@ -505,9 +510,11 @@ func (s *Service) deliverCardThen(source string, n Notification, after func(ctx 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		s.capTrackPush(ctx, &n) // a track's push_cap (track_attention.go); never a card's
+		s.notifyGate().CapPush(ctx, &n) // a track's push_cap; never a card's
 		n.GateClass = cardGateClass(source, n)
-		res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
+		owner := s.supervisingOwner(ctx, n)
+		notifyCtx := withCardLedger(ctx, cmp.Or(source, cardUntagged), owner)
+		res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
 		if n.Interaction != nil && n.Interaction.ToolName == proto.SecretHandoffTool {
 			s.noteHandoffPush(n.Interaction.ID, res, err) // what an expired hand-off says (secret_handoff.go)
 		}
@@ -515,7 +522,7 @@ func (s *Service) deliverCardThen(source string, n Notification, after func(ctx 
 			s.logf("assistant: push: %v", err)
 		} else {
 			// Off the caller's way, no lock of theirs is held: the owner may be read from the to-dos.
-			s.noteCardOwnerResult(ctx, source, s.supervisingOwner(ctx, n), res)
+			s.noteCardOwnerResult(notifyCtx, source, owner, n.ID, res)
 		}
 		if after != nil {
 			after(ctx, res, err)

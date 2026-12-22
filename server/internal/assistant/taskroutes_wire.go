@@ -110,6 +110,29 @@ func (s *Service) writeTaskReply(w http.ResponseWriter, t Todo) {
 	apierr.WriteJSON(w, assistantwire.TaskWriteReply{Task: s.taskWritten(t)})
 }
 
+// restoreTask is the Core task twin of the legacy inactive restore. Personal checklist rows use their module route.
+func (s *Service) restoreTask(w http.ResponseWriter, r *http.Request) {
+	if !s.markAllowed(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	current, ok := s.todoNow(id)
+	if !ok || !taskapp.ClassifyTodo(todoRowOf(current), false, workspaceHasTaskWork(current, false)).HasTask() {
+		writeTaskNotFound(w)
+		return
+	}
+	t, err := s.restoreTodo(r.Context(), id)
+	if errors.Is(err, db.ErrTodoNotFound) {
+		writeTaskNotFound(w)
+		return
+	}
+	if err != nil {
+		apierr.Write(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.writeTaskReply(w, t)
+}
+
 // CommitInboxTask uses the same request topology lock and book publication as other task creation.
 func (s *Service) CommitInboxTask(ctx context.Context, row db.TodoRow, commit func(context.Context, db.TodoRow) error) (assistantwire.TaskWritten, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {

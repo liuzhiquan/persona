@@ -1,0 +1,4 @@
+{
+  "name": "Outbound style",
+  "description": "Context-aware outbound message style engine: dialect and group-review aware rewrites with deterministic guards and fail-open spacing normalization."
+}

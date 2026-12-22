@@ -26,7 +26,18 @@ func (h *Manager) isModuleAlias(id string) bool {
 // The effective manifest and runtime continue to enforce those choices.
 func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension) extension.VerifiedProvenance {
 	m := p.Full
-	if !h.isModuleAlias(m.ID) || !m.Runtime.SpeaksRPC() {
+	if !m.Runtime.SpeaksRPC() {
+		return extension.VerifiedProvenance{}
+	}
+	// Mail is a reserved connector rather than a module alias. A fresh official package may provide it and use
+	// its isolated store; this verifies public contribution provenance only, never legacy global-data access.
+	if m.ID == mailID {
+		if mailHandoff(m) && p.Record.Remote == nil && officialPackage(p.Record, h.signedMarketSpec(ctx)) {
+			return extension.OfficialSigned()
+		}
+		return extension.VerifiedProvenance{}
+	}
+	if !h.isModuleAlias(m.ID) {
 		return extension.VerifiedProvenance{}
 	}
 	for _, alias := range modapi.ExtensionAliases() {

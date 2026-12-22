@@ -15,6 +15,9 @@ import { formatTokens } from "../../lib/tokens";
 import { formatCost, parseUsage, turnCost, usageLines, usageTotals, usePrices } from "../../lib/turn-cost";
 import { cx, EASE, EXIT_MS, useExit } from "../../ui/atoms";
 import { placeMenu, useEscapeClose } from "../../ui/overlay";
+
+export const TURN_USAGE_TEXT_BASE = "relative top-[0.5px] inline-flex h-6 cursor-default items-center whitespace-nowrap text-[12px]";
+export const TURN_USAGE_COMPACT_CLASS = "h-5 rounded-chip bg-field/70 px-1.5 text-submeta font-medium tabular-nums text-ink-2 transition-colors hover:bg-hover hover:text-ink";
 import type { TurnUsageVariant } from "./message-footer-placements";
 import { TurnUsageDetails } from "./TurnUsageDetails";
 
@@ -31,10 +34,6 @@ const CARD_MARGIN = 12;
 const CARD_GAP = 4;
 const TIP_GAP = 6;
 const EDGE = 8;
-
-/** The bar's text after the time: cindy's 12 px, the time's color, 6 px after it, half a pixel down to line up with
- *  the icons; on the touch row it follows the row's own gap. */
-const TEXT = "relative top-[0.5px] inline-flex h-6 cursor-default items-center whitespace-nowrap text-[12px]";
 
 export function TurnUsage({ usage: key, ms, ttftMs, persona, model, touch, variant, onOpen, onPriced }: {
   /** lib/turn-usage.ts usageKey. */
@@ -126,11 +125,7 @@ function UsageTrigger({ label, fullLabel, compact, lines, details, title, tip, t
       <button
         ref={button}
         type="button"
-        className={cx(
-          TEXT,
-          touch ? "touch-hit text-ink-3" : "ml-1.5",
-          compact && "h-5 rounded-chip bg-field/70 px-1.5 text-submeta font-medium tabular-nums text-ink-2 transition-colors hover:bg-hover hover:text-ink",
-        )}
+        className={cx(TURN_USAGE_TEXT_BASE, touch ? "touch-hit text-ink-3" : "ml-1.5", compact && TURN_USAGE_COMPACT_CLASS)}
         data-turn-usage={tip ? "tokens" : "cost"}
         data-turn-usage-variant={compact ? "compact" : undefined}
         aria-label={fullLabel}

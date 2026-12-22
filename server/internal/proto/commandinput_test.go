@@ -22,7 +22,31 @@ func TestCommandPrompt(t *testing.T) {
 		{"Project name:", "Project name:", false, true},
 		{"请输入验证码：", "请输入验证码：", true, true},
 		{"プロジェクト名？", "プロジェクト名？", false, true},
+		{"Choose [1/2]", "Choose [1/2]", false, true},
+		{"Pick a profile (1/3) ", "Pick a profile (1/3)", false, true},
+		{"Disk is 90% full, continue? [y/N] ", "Disk is 90% full, continue? [y/N]", false, true},
+		{"Remove the 45% (450/1000) already copied? (yes/no)", "Remove the 45% (450/1000) already copied? (yes/no)", false, true},
+		{"Fill to what level? [80%] ", "Fill to what level? [80%]", false, true},
+		{"Compression level [80%]: ", "Compression level [80%]:", false, true},
+		{"tests/test_b.py::test_c[small] Continue? [y/N] ", "tests/test_b.py::test_c[small] Continue? [y/N]", false, true}, // pytest -s: the test asks
+		{"tests/test_b.py::test_c[a[0]] Continue? [y/N] ", "tests/test_b.py::test_c[a[0]] Continue? [y/N]", false, true},
+		{"tests/test_b.py::test_c[small] Password: ", "tests/test_b.py::test_c[small] Password:", true, true},
+		{"tests/test_b.py::test_c[small] Choose[1/2]", "tests/test_b.py::test_c[small] Choose[1/2]", false, true},
+		{"tests/test_b.py::test_plain Choose[1/2]", "tests/test_b.py::test_plain Choose[1/2]", false, true},
+		{"Run tests/test_b.py::test_c[small]? [y/N] ", "Run tests/test_b.py::test_c[small]? [y/N]", false, true},
 		{"  45% |#####     | 1.2 GB/2.7 GB", "", false, false},
+		{"tests/test_orders.py ....                                            [ 37%]", "", false, false}, // pytest (#39026)
+		{"tests/test_orders.py::test_total PASSED                              [100%]", "", false, false},
+		{"......                                                               [  5%] ", "", false, false},
+		{"Copying files (37%)", "", false, false},
+		{"Copying files (37.5 %)", "", false, false},
+		{"Receiving objects:  45% (450/1000)", "", false, false}, // git
+		{"tests/test_b.py::test_c[small] ", "", false, false},    // pytest -v while the test runs (#39026)
+		{"tests/test_b.py::TestX::TestInner::test_c[two words-1] ", "", false, false},
+		{"tests/test_b.py::test_c[a[0]] ", "", false, false},
+		{"tests/test_b.py::test_c[Continue? [y/N]] ", "", false, false},
+		{"tests/test_b.py::test_c[] ", "", false, false},
+		{"[gw1] [ 50%] PASSED tests/test_b.py::test_c[small] ", "", false, false}, // pytest-xdist
 		{"Downloading model", "", false, false},
 		{"", "", false, false},
 		{"   ", "", false, false},

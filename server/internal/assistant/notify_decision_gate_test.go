@@ -190,26 +190,23 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 2 {
 		t.Fatalf("reused owner_quote phone_notify called AppPhone a second time: got %d calls, want 2", len(calls))
 	}
-	res = s.mcpCall(ctx, "server", "agent-1", "phone_notify", json.RawMessage(`{"title":"Urgent failure","body":"Disk full","push_level":"P0"}`), false) // 8 uncapped P0: calls AppPhone
+	res = s.mcpCall(ctx, "server", "agent-1", "phone_notify", json.RawMessage(`{"title":"Urgent failure","body":"Disk full","push_level":"P0"}`), false) // 8 uncapped self-declared P0: held by the gate
 	if res.IsError {
 		t.Fatalf("P0 phone_notify failed: %+v", res)
 	}
 	calls = f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall)
-	if len(calls) != 3 {
-		t.Fatalf("P0 phone_notify calls = %d, want 3", len(calls))
+	if len(calls) != 2 {
+		t.Fatalf("P0 phone_notify calls = %d, want 2", len(calls))
 	}
-	if forwardedArgs, _ := calls[2]["args"].(map[string]any); forwardedArgs["push_level"] != nil {
-		t.Fatalf("push_level leaked into AppPhone args: %+v", forwardedArgs)
-	}
-	s.waitWorkEvents() // Exactly the 3 allowed phone_notify calls count as north-star interruptions.
+	s.waitWorkEvents() // Exactly the 2 allowed phone_notify calls count as north-star interruptions.
 	ns, err = s.northStar().ReadWindow(ctx, before, time.Now().UTC().Add(time.Second), time.Time{}, time.UTC, time.Time{})
 	if err != nil {
 		t.Fatalf("ReadWindow after allowed calls: %v", err)
 	}
-	if got := ns.Interruptions.Categories[northstar.CategoryNotifyUser].Count; got != 3 {
-		t.Fatalf("north-star notify_user count = %d, want 3 (only delivered phone_notify calls)", got)
+	if got := ns.Interruptions.Categories[northstar.CategoryNotifyUser].Count; got != 2 {
+		t.Fatalf("north-star notify_user count = %d, want 2 (only delivered phone_notify calls)", got)
 	}
-	items := getTestNotifications(t, s) // All 9 calls (6 suppressed + 3 delivered) are in assistant.notifications with accurate held + held_reason.
+	items := getTestNotifications(t, s) // All 9 calls (7 suppressed + 2 delivered) are in assistant.notifications with accurate held + held_reason.
 	if len(items) != 9 {
 		t.Fatalf("notification log len = %d, want 9: %+v", len(items), items)
 	}
@@ -222,7 +219,7 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 			cappedRec = &items[i]
 		}
 	}
-	for _, suppressed := range []string{"Progress", "Build log", "Patrol note", "Forged", "Staging again"} {
+	for _, suppressed := range []string{"Progress", "Build log", "Patrol note", "Forged", "Staging again", "Urgent failure"} {
 		rec, ok := byTitle[suppressed]
 		if !ok {
 			t.Fatalf("missing suppressed phone_notify %q in notification log: %+v", suppressed, items)
@@ -235,7 +232,7 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 	if cappedRec == nil || !cappedRec.Held || cappedRec.HeldReason != assistantwire.PushHeldDecisionGate || cappedRec.Source != "phone_notify" || cappedRec.Space != "qa-k" || cappedRec.Title == "Capped alert" {
 		t.Fatalf("capped-chat suppressed phone_notify = %+v, want redacted held record in space qa-k", cappedRec)
 	}
-	for _, delivered := range []string{"Lunch time", "Staging ready", "Urgent failure"} {
+	for _, delivered := range []string{"Lunch time", "Staging ready"} {
 		rec, ok := byTitle[delivered]
 		if !ok {
 			t.Fatalf("missing delivered phone_notify %q in notification log", delivered)
@@ -246,8 +243,7 @@ func TestPhoneNotifyDecisionGateAndPushCap(t *testing.T) {
 	}
 }
 
-// Verify cardGateClass across all three ringing classes (1-6 decision + ask_user + needs_user + escalated,
-// category 7 owner-subscribed alerts/reminders, P0) vs category-0 non-actionable pushes.
+// Verify cardGateClass across ringing classes (1-6 decisions, category 7 subscribed, P0) vs category-0 silent pushes.
 func TestCardGateClassCoversAllCategories(t *testing.T) {
 	for _, src := range []string{
 		cardSecretForm, cardAgentSecretForm, cardOutboundWrite, cardLeaderNeedsUser,
@@ -337,6 +333,7 @@ func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 	f.hello.Locale = "en"
 	f.hello.QuietPush = true
 	f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "main-chat", Assistant: true, Title: "Persona"}}
+	f.sentItems = map[string][]proto.Item{"main-chat": {{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when Urgent arrives", TS: time.Now().UTC().Add(-2 * time.Minute)}, {Seq: 2, Role: "user", Kind: proto.KindText, Text: "Notify me when Audible arrives", TS: time.Now().UTC().Add(-2 * time.Minute)}}}
 	f.answerApp(assistantwire.AppPhone, assistantwire.PhoneCall, func(json.RawMessage) (any, error) {
 		return proto.TextResult(`{"scheduled":true,"delay_seconds":0}`, false), nil
 	})
@@ -355,7 +352,7 @@ func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 		if err := s.attentionMode().PutMode(ctx, assistantwire.Attention{Mode: tc.mode, Until: until, SetBy: assistantwire.AttentionByUser, SetAt: now}); err != nil {
 			t.Fatal(err)
 		}
-		raw := json.RawMessage(`{"title":"` + tc.title + `","body":"Delivery","push_level":"P0","hush":` + tc.modelHush + `}`)
+		raw := json.RawMessage(`{"title":"` + tc.title + `","body":"Delivery","push_level":"P0","owner_quote":"Notify me when ` + tc.title + ` arrives","hush":` + tc.modelHush + `}`)
 		if res := s.mcpCall(ctx, "server", "main-chat", "phone_notify", raw, true); res.IsError {
 			t.Fatalf("%s phone_notify failed: %+v", tc.mode, res)
 		}
@@ -370,7 +367,7 @@ func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 	}
 }
 
-// With grading ON (QuietPush), main-chat phone_notify is no looser than off: unrequested calls and forged quote held (quote_unverified); scheduled, verified quote, and uncapped P0 call AppPhone.
+// With grading ON (QuietPush), main-chat phone_notify is no looser than off: unrequested calls, forged quote (quote_unverified), and self-declared P0 without a verified source are held; scheduled and verified quote call AppPhone.
 func TestPhoneNotifyMainChatGateWhenPushGradingOn(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -439,12 +436,12 @@ func TestPhoneNotifyMainChatGateWhenPushGradingOn(t *testing.T) {
 	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 2 {
 		t.Fatalf("reused owner_quote phone_notify called AppPhone twice: %d", len(calls))
 	}
-	res = s.mcpCall(ctx, "server", "main-chat", "phone_notify", json.RawMessage(`{"title":"Disk full","body":"99% used","push_level":"P0"}`), true) // 5. Explicit P0 -> calls AppPhone!
+	res = s.mcpCall(ctx, "server", "main-chat", "phone_notify", json.RawMessage(`{"title":"Disk full","body":"99% used","push_level":"P0"}`), true) // 5. Unverified P0 -> held ln_p1_held!
 	if res.IsError {
 		t.Fatalf("P0 phone_notify errored: %+v", res)
 	}
-	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 3 {
-		t.Fatalf("P0 phone_notify calls = %d, want 3", len(calls))
+	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 2 {
+		t.Fatalf("P0 phone_notify calls = %d, want 2", len(calls))
 	}
 	items := getTestNotifications(t, s)
 	byTitle := map[string]assistantwire.NotificationRecord{}
@@ -463,21 +460,21 @@ func TestPhoneNotifyMainChatGateWhenPushGradingOn(t *testing.T) {
 	if rec := byTitle["Backup note 2"]; !rec.Held || rec.HeldReason != assistantwire.PushHeldDecisionGateQuoteUsed {
 		t.Fatalf("Backup note 2 = %+v, want Held=true HeldReason=%q", rec, assistantwire.PushHeldDecisionGateQuoteUsed)
 	}
-	for _, delivered := range []string{"Lunch time", "Backup done", "Disk full"} {
+	for _, delivered := range []string{"Lunch time", "Backup done"} {
 		if rec := byTitle[delivered]; rec.Held {
 			t.Fatalf("%q unexpectedly marked Held=true (%q)", delivered, rec.HeldReason)
 		}
 	}
 }
 
-// Suppressed non-Asked category-0 pushes (e.g. housekeeping memory_merge via memorymerge_wire.go) also land in assistant.notifications with held=true and their decision-gate held_reason.
+// Suppressed non-Asked category-0 pushes (e.g. housekeeping memory_merge from its kernel-assembled loop) also land in assistant.notifications with held=true and their decision-gate held_reason.
 func TestSuppressedCategoryZeroPushRecordedInNotificationsLog(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
 	zero := 0
 	f.notifyResult = NotifyResult{OK: true, Held: true, Reason: assistantwire.PushHeldDecisionGate, Devices: &zero}
 	s := newTestService(t, f)
-	memoryMergeHost{s, s}.TellMerged(ctx, Notification{Subtitle: "Persona", DeviceID: "mac", SessionID: "main-conv", Title: "Memory merged", Body: "Merged 2 entries.", Level: assistantwire.LevelP1})
+	s.push(withCard(ctx, cardMemoryMerge), Notification{Subtitle: "Persona", DeviceID: "mac", SessionID: "main-conv", Title: "Memory merged", Body: "Merged 2 entries.", Level: assistantwire.LevelP1})
 	items := getTestNotifications(t, s)
 	if len(items) != 1 || !items[0].Held || items[0].HeldReason != assistantwire.PushHeldDecisionGate || items[0].Source != cardMemoryMerge {
 		t.Fatalf("suppressed housekeeping notification = %+v, want Held=true HeldReason=%q Source=%q", items, assistantwire.PushHeldDecisionGate, cardMemoryMerge)

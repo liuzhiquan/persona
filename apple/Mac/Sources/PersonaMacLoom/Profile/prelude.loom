@@ -269,3 +269,25 @@ component RolePipelineDock(
         }.padding(h: 12, v: 6).id("pipeline-dock")
     }
 }
+
+component PendingTaskRow(task) {
+    HStack(spacing: 8) {
+        Image("exclamationmark.circle").frame(width: 14, height: 14).color(.orange)
+        Text(task.title ?? "").font(.callout).lineLimit(1).grow()
+        Button(l10n("Common.Open")) { emit("openPending", task.id) }.id("pending-open-\(task.id)")
+    }.padding(h: 10, v: 6).background(.card).cornerRadius(8)
+        .onTap { emit("openPending", task.id) }.id("pending-\(task.id)")
+        .accessibilityLabel(task.title ?? "")
+}
+
+component PendingTasksStrip(tasks) {
+    if count(tasks) > 0 {
+        VStack(spacing: 6, alignment: .leading) {
+            HStack(spacing: 8) {
+                Pill(text: l10n("Nav.NeedsYou"), tone: "orange")
+                Text(l10n("Sidebar.NeedsYou", count(tasks))).font(.caption).color(.secondary)
+            }
+            for task in tasks key task.id { PendingTaskRow(task: task) }
+        }.padding(h: 12, v: 8).fillWidth().background(.surface).id("pending-tasks")
+    }
+}

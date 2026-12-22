@@ -56,7 +56,7 @@ func (ps *extensions) secretsCall(ctx context.Context, program *extension.Extens
 		return nil, storeError(ctx, err)
 	}
 	defer release()
-	call, cancel := context.WithTimeout(ctx, 5*time.Second)
+	call, cancel := context.WithTimeout(db.WithRole(ctx, db.PoolExtension), 5*time.Second)
 	defer cancel()
 	var result any
 	err = backend.Transaction(call, func(tx pgx.Tx) error {

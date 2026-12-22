@@ -92,6 +92,20 @@
     "security_types": [
       32
     ],
+    "screen_video": {
+      "version": 35,
+      "codecs": [
+        "machine.Desktop.ScreenVideo.Codecs[0]"
+      ],
+      "permission": "machine.Desktop.ScreenVideo.Permission",
+      "asked": true,
+      "x264": "machine.Desktop.ScreenVideo.X264",
+      "helper": {
+        "version": "machine.Desktop.ScreenVideo.Helper.Version",
+        "sha256": "machine.Desktop.ScreenVideo.Helper.SHA256",
+        "managed": "machine.Desktop.ScreenVideo.Helper.Managed"
+      }
+    },
     "checked": "2026-11-28T16:13:23Z"
   },
   "computer": {
@@ -137,7 +151,12 @@
       ],
       "permission": "machine.Computer.ScreenVideo.Permission",
       "asked": true,
-      "x264": "machine.Computer.ScreenVideo.X264"
+      "x264": "machine.Computer.ScreenVideo.X264",
+      "helper": {
+        "version": "machine.Computer.ScreenVideo.Helper.Version",
+        "sha256": "machine.Computer.ScreenVideo.Helper.SHA256",
+        "managed": "machine.Computer.ScreenVideo.Helper.Managed"
+      }
     },
     "screen_input": {
       "version": 36,
@@ -158,6 +177,8 @@
     "analytics": "machine.Browser.Analytics",
     "ready": true,
     "note": "machine.Browser.Note",
+    "backend": "machine.Browser.Backend",
+    "screen_path": "machine.Browser.ScreenPath",
     "screen_sharing": true,
     "displays": [
       {
@@ -187,7 +208,12 @@
       ],
       "permission": "machine.Browser.ScreenVideo.Permission",
       "asked": true,
-      "x264": "machine.Browser.ScreenVideo.X264"
+      "x264": "machine.Browser.ScreenVideo.X264",
+      "helper": {
+        "version": "machine.Browser.ScreenVideo.Helper.Version",
+        "sha256": "machine.Browser.ScreenVideo.Helper.SHA256",
+        "managed": "machine.Browser.ScreenVideo.Helper.Managed"
+      }
     },
     "screen_input": {
       "version": 35,

@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/todoids"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -149,7 +149,7 @@ func todoListSums(answers []listAnswer) map[string]json.RawMessage {
 		}
 	}
 	out := make(map[string]json.RawMessage)
-	if sum, ok := sumTodoCounts(counts); ok {
+	if sum, ok := todoids.Sum(counts); ok {
 		out["counts"] = sum
 	}
 	if merged, ok := mergeSharedBlockers(blockers); ok {
@@ -440,78 +440,6 @@ func mergeSharedBlockers(all []json.RawMessage) (json.RawMessage, bool) {
 	return b, err == nil
 }
 
-// sumTodoCounts adds up the counts objects of all (each answer's; anything not an object, null included, is none):
-// one as it was sent, else member by member over the raw JSON (sumMembers), so a member a newer manager adds, which this
-// hub does not know, is passed on or added up too rather than dropped. False when none is an object.
-func sumTodoCounts(all []json.RawMessage) (json.RawMessage, bool) {
-	var objs []map[string]json.RawMessage
-	var first json.RawMessage
-	for _, raw := range all {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(raw, &m) != nil || m == nil {
-			continue
-		}
-		if first == nil {
-			first = raw
-		}
-		objs = append(objs, m)
-	}
-	switch len(objs) {
-	case 0:
-		return nil, false
-	case 1:
-		return first, true
-	}
-	out, err := json.Marshal(sumMembers(objs))
-	return out, err == nil
-}
-
-// sumMembers is objs added up member by member: a member that is an integer in the first object that has it is the sum
-// of the integers the objects hold there; one that is an object, those objects added up so (sections, by key); any
-// other, the first's as it is. The same objects in the same order give the same members.
-func sumMembers(objs []map[string]json.RawMessage) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	for _, o := range objs {
-		for k, v := range o {
-			if _, done := out[k]; done {
-				continue
-			}
-			v = bytes.TrimSpace(v)
-			switch {
-			case len(v) > 0 && v[0] == '{':
-				var subs []map[string]json.RawMessage
-				for _, o := range objs {
-					var m map[string]json.RawMessage
-					if json.Unmarshal(o[k], &m) == nil && m != nil {
-						subs = append(subs, m)
-					}
-				}
-				if b, err := json.Marshal(sumMembers(subs)); err == nil {
-					v = b
-				}
-			default:
-				if _, isInt := jsonInteger(v); isInt {
-					var n int64
-					for _, o := range objs {
-						if i, ok := jsonInteger(o[k]); ok {
-							n += i
-						}
-					}
-					v = strconv.AppendInt(nil, n, 10)
-				}
-			}
-			out[k] = v
-		}
-	}
-	return out
-}
-
-// jsonInteger is raw as an integer, when it is one.
-func jsonInteger(raw json.RawMessage) (int64, bool) {
-	n, err := strconv.ParseInt(string(bytes.TrimSpace(raw)), 10, 64)
-	return n, err == nil
-}
-
 // mergedMember is the top-level member name of a, one answer of a list merged under key, as the merge reads it; false
 // when a has none, or is no answer the merge takes (not 2xx, not a JSON object, its list not an array).
 func mergedMember(a *listAnswer, key, name string) (json.RawMessage, bool) {
@@ -595,7 +523,7 @@ func (h *Hub) mergeTodoPlaces(w http.ResponseWriter, r *http.Request) {
 				own = append(own, stampManager(raw, id))
 				continue
 			}
-			n, _ := jsonInteger(pl["needs_you"])
+			n, _ := todoids.Integer(pl["needs_you"])
 			if i := slices.IndexFunc(fixed, func(f joined) bool { return f.id == head.ID }); i >= 0 {
 				fixed[i].needsYou += n
 				continue
@@ -616,7 +544,7 @@ func (h *Hub) mergeTodoPlaces(w http.ResponseWriter, r *http.Request) {
 		}
 		top["places"], _ = json.Marshal(append(out, own...))
 		delete(top, "counts")
-		if c, ok := sumTodoCounts(counts); ok {
+		if c, ok := todoids.Sum(counts); ok {
 			top["counts"] = c
 		}
 		writeJSON(w, top)

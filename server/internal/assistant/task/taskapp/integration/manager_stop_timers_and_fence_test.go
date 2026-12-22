@@ -469,7 +469,9 @@ func TestManagerStopCancelsParkDeployParkReplyAndPRFollowupSweeps(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		parkAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+		// The park starts after createStopGateTodo linked the task's Agent: reconcileContinuationPark ends a park
+		// older than an active Agent's link as a replacement round's (#35234), before any sweep could read it.
+		parkAt := time.Now().UTC().Format(time.RFC3339Nano)
 		for _, r := range rows {
 			if r.TodoID == todoID {
 				r.State = "parked"
@@ -529,7 +531,7 @@ func TestManagerStopCancelsParkDeployParkReplyAndPRFollowupSweeps(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		parkAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+		parkAt := time.Now().UTC().Format(time.RFC3339Nano) // after the Agent's link, as in park_deploy
 		sentAt := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
 		watch := connectorwire.LarkReplyWatch{
 			Source: "larkcli", Brand: "feishu", AppID: "cli_a1234567890",

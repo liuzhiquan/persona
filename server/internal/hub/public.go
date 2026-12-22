@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,8 +18,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hubedge"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/netaddr"
+	"github.com/nwverse/persona/server/internal/netproxy"
 )
 
 type publicState struct {
@@ -81,7 +85,7 @@ func (h *Hub) startPublic(ctx context.Context) error {
 	if err := h.initHubID(ctx); err != nil {
 		return err
 	}
-	if err := h.cfg.checkPlaintextLoopbackOnly(); err != nil {
+	if err := netproxy.CheckPlaintextLoopbackOnly(h.cfg.Security.PlaintextLoopbackOnly, h.cfg.Public.TLSListen); err != nil {
 		return err
 	}
 	if err := h.cfg.checkPreview(); err != nil {
@@ -318,7 +322,7 @@ func (h *Hub) publicLoop(ctx context.Context) {
 // connections. Closing them earlier forces new handshakes for those requests.
 const publicHTTPIdleTimeout = 310 * time.Second
 
-// newHubHTTPServer: no ReadTimeout or WriteTimeout, which would cut WebSockets and long uploads; idleBodies bounds the
+// newHubHTTPServer: no ReadTimeout or WriteTimeout, which would cut WebSockets and long uploads; hubedge.IdleBodies bounds the
 // waits for a request body instead (bodyidle.go).
 func newHubHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
@@ -395,7 +399,7 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		stopTests = func() {}
 		return err
 	}
-	handler := idleBodies(h.routes()) // a body that stops coming is answered and let go (bodyidle.go)
+	handler := hubedge.IdleBodies(h.routes()) // a body that stops coming is answered and let go (bodyidle.go)
 	plain := newHubHTTPServer(h.cfg.Listen, handler)
 	plain.BaseContext = func(net.Listener) context.Context { return requestCtx }
 	if p := h.public.proxy; p != nil && p.public {
@@ -610,3 +614,38 @@ func addressNotLocal(addr string, interfaceAddrs func() ([]net.Addr, error)) (st
 	}
 	return host, true
 }
+
+// containerHost is what Docker names a container's host by default: its id, which says nothing to a person.
+var containerHost = lazyre.New(`^[0-9a-f]{12}([0-9a-f]{52})?$`)
+
+// hubName is what people see this hub as (docs/archive/operations/plan-hub-mesh.md 2.6; the link sends it to the Mac menu bar,
+// docs/operations/link.md): hub.json's name (as the admin UI last set it: configuredHubName, live); else defaultHubName.
+func (h *Hub) hubName() string {
+	if h.cfg == nil { // a bare hub in unit tests
+		return "hub"
+	}
+	if n := oneLine(h.configuredHubName()); n != "" {
+		return clip(n, 64)
+	}
+	return h.defaultHubName()
+}
+
+// defaultHubName is the short host name of its machine; in a container, whose host name is its id,
+// hub-<the first 6 characters of hub_id>.
+func (h *Hub) defaultHubName() string {
+	hostname := os.Hostname
+	if h.hostname != nil {
+		hostname = h.hostname
+	}
+	host, _ := hostname()
+	short := strings.TrimSpace(strings.Split(host, ".")[0])
+	if short == "" || short == "localhost" || containerHost.MatchString(strings.ToLower(short)) || identity.Getenv("PERSONA_LOCAL_NODE") == "0" {
+		id := h.hubID()
+		return "hub-" + id[:min(6, len(id))]
+	}
+	return short
+}
+
+// meshHubCount is how many hubs of the mesh group this hub is in are online, itself included (1 without peers); the
+// links hear it again when it changes (meshViewChanged, sendLinkEndpoints).
+func (h *Hub) meshHubCount() int { return reachableHubs(h.meshView()) }

@@ -1,0 +1,657 @@
+package memorybridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/extmgr"
+)
+
+type fakeMemory struct {
+	mu            sync.Mutex
+	briefCalls    int
+	feedbackCalls int
+	briefErr      error
+	feedbackErr   error
+	briefResult   wire.MemoryTensionBriefResult
+	feedbackMode  string
+	zeroReceipt   bool
+	feedback      []wire.MemoryLedgerFeedbackParams
+	briefParams   []wire.MemoryTensionBriefParams
+}
+
+func (f *fakeMemory) MemoryTensionBrief(_ context.Context, _ string, p wire.MemoryTensionBriefParams) (wire.MemoryTensionBriefResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.briefCalls++
+	f.briefParams = append(f.briefParams, p)
+	return f.briefResult, f.briefErr
+}
+
+func (f *fakeMemory) MemoryLedgerFeedback(_ context.Context, _ string, p wire.MemoryLedgerFeedbackParams) (wire.MemoryLedgerFeedbackResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.feedbackCalls++
+	f.feedback = append(f.feedback, p)
+	if f.feedbackErr != nil {
+		return wire.MemoryLedgerFeedbackResult{}, f.feedbackErr
+	}
+	mode := f.feedbackMode
+	if mode == "" {
+		mode = "shadow"
+	}
+	if f.zeroReceipt {
+		return wire.MemoryLedgerFeedbackResult{BatchID: p.BatchID, Mode: "on"}, nil
+	}
+	return wire.MemoryLedgerFeedbackResult{
+		BatchID:  p.BatchID,
+		Mode:     mode,
+		Accepted: len(p.Events),
+	}, nil
+}
+
+func (f *fakeMemory) feedbackCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.feedbackCalls
+}
+
+func (f *fakeMemory) firstFeedback(t *testing.T) wire.MemoryLedgerFeedbackParams {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.feedback) == 0 {
+		t.Fatal("no feedback request")
+	}
+	return f.feedback[0]
+}
+
+type fakeReceipts struct {
+	mu        sync.Mutex
+	values    map[string]json.RawMessage
+	readErr   error
+	writeErr  error
+	readCalls int
+}
+
+func newFakeReceipts() *fakeReceipts {
+	return &fakeReceipts{values: map[string]json.RawMessage{}}
+}
+
+func (s *fakeReceipts) Setting(_ context.Context, key string, out any) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readCalls++
+	if s.readErr != nil {
+		return false, s.readErr
+	}
+	raw, ok := s.values[key]
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(raw, out)
+}
+
+func (s *fakeReceipts) PutSetting(_ context.Context, key string, value any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	s.values[key] = raw
+	return nil
+}
+
+var testNow = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+func newTestService(mem Memory, store ReceiptStore, opts ...Option) *Service {
+	base := []Option{
+		WithClock(func() time.Time { return testNow }),
+		WithSpaceHidden(func(_ context.Context, space string) bool { return space == "hidden" }),
+		WithSourceAuthorizer(func(_ context.Context, _ string, refs []string) bool {
+			for _, ref := range refs {
+				if ref == "chats/denied" {
+					return false
+				}
+			}
+			return true
+		}),
+	}
+	base = append(base, opts...)
+	return New(func() Memory { return mem }, store, nil, base...)
+}
+
+func testDomain(space string) string {
+	switch space {
+	case "":
+		return "general"
+	case "health", "life":
+		return space
+	default:
+		return "work"
+	}
+}
+
+func readGrant(t *testing.T, space, conversation string) SpaceGrant {
+	t.Helper()
+	grant, err := AuthorizeRead(nil, space, testDomain(space), conversation, true, true, false, false, false)
+	if err != nil {
+		t.Fatalf("authorize read: %v", err)
+	}
+	return grant
+}
+
+func testGrant(space, conversation string, private bool) SpaceGrant {
+	return SpaceGrant{space: space, domain: testDomain(space), conversationID: conversation, ownerPrivate: private, valid: true}
+}
+
+func testDecision(t *testing.T, grant SpaceGrant, resolution string, verified bool) Decision {
+	t.Helper()
+	quote := ""
+	if verified {
+		quote = resolution
+	}
+	d, err := NewDecision(grant, "topic-1", "Keep the release scope", resolution, quote, verified, testNow.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("new decision: %v", err)
+	}
+	return d
+}
+
+func stringPointer(s string) *string { return &s }
+
+func TestAuthorizeReadFailClosed(t *testing.T) {
+	tests := []struct {
+		name         string
+		requested    *string
+		space        string
+		domain       string
+		conversation string
+		known        bool
+		ownerDevice  bool
+		guest        bool
+		background   bool
+		outward      bool
+		wantAllowed  bool
+		wantPrivate  bool
+	}{
+		{name: "owner main", space: "", conversation: "conv-main", known: true, ownerDevice: true, wantAllowed: true, wantPrivate: true},
+		{name: "matching work space", requested: stringPointer("work"), space: "work", conversation: "conv-1", known: true, ownerDevice: true, wantAllowed: true},
+		{name: "life space is private", space: "life", conversation: "conv-1", known: true, ownerDevice: true, wantAllowed: true, wantPrivate: true},
+		{name: "outward life is not private", space: "life", conversation: "conv-1", known: true, ownerDevice: true, outward: true, wantAllowed: true},
+		{name: "cross space", requested: stringPointer("other"), space: "work", conversation: "conv-1", known: true, ownerDevice: true},
+		{name: "unknown space", space: "work", conversation: "conv-1", known: false, ownerDevice: true},
+		{name: "answer only", space: "work", conversation: "conv-1", known: true},
+		{name: "guest conversation", space: "work", conversation: "conv-1", known: true, ownerDevice: true, guest: true},
+		{name: "background conversation", space: "work", conversation: "conv-1", known: true, ownerDevice: true, background: true},
+		{name: "missing conversation", space: "work", conversation: " ", known: true, ownerDevice: true},
+		{name: "health slug", space: "health", conversation: "conv-1", known: true, ownerDevice: true},
+		{name: "health configured domain", space: "work", domain: "health", conversation: "conv-1", known: true, ownerDevice: true},
+		{name: "unknown future domain", space: "work", domain: "future-domain", conversation: "conv-1", known: true, ownerDevice: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			domain := tc.domain
+			if domain == "" {
+				domain = testDomain(tc.space)
+			}
+			grant, err := AuthorizeRead(tc.requested, tc.space, domain, tc.conversation, tc.known, tc.ownerDevice, tc.guest, tc.background, tc.outward)
+			if tc.wantAllowed {
+				if err != nil || !grant.valid {
+					t.Fatalf("allowed request refused: %v", err)
+				}
+				if grant.ownerPrivate != tc.wantPrivate {
+					t.Fatalf("ownerPrivate=%v, want %v", grant.ownerPrivate, tc.wantPrivate)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSpaceDenied) || grant.valid {
+				t.Fatalf("refused request returned grant=%+v err=%v", grant, err)
+			}
+		})
+	}
+}
+
+func TestAuthorizeSystemSpaceRejectsGuestsAndBackground(t *testing.T) {
+	if _, err := AuthorizeSystemSpace("work", "work", "conv-1", true, false, false, false); err != nil {
+		t.Fatalf("normal delayed trigger: %v", err)
+	}
+	for _, tc := range []struct {
+		name       string
+		guest      bool
+		background bool
+		space      string
+		domain     string
+	}{
+		{name: "guest", guest: true, space: "work", domain: "work"},
+		{name: "background", background: true, space: "work", domain: "work"},
+		{name: "health slug", space: "health", domain: "health"},
+		{name: "health domain", space: "work", domain: "health"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := AuthorizeSystemSpace(tc.space, tc.domain, "conv-1", true, tc.guest, tc.background, false); !errors.Is(err, ErrSpaceDenied) {
+				t.Fatalf("got %v, want ErrSpaceDenied", err)
+			}
+		})
+	}
+}
+
+func TestBriefFiltersAndCapsAnalogies(t *testing.T) {
+	valid := func(id string) wire.MemoryTensionBriefAnalogy {
+		return wire.MemoryTensionBriefAnalogy{FrameID: wire.MemoryFrameID(id), OriginSpace: "work", OriginDomain: "work",
+			MismatchRisk: "may not transfer", SourceRefs: []string{"chats/allowed"}}
+	}
+	mem := &fakeMemory{briefResult: wire.MemoryTensionBriefResult{
+		Mode:   "on",
+		Status: wire.MemoryTensionBriefStatusOk,
+		Analogies: []wire.MemoryTensionBriefAnalogy{
+			{FrameID: "hidden-origin", OriginSpace: "hidden", OriginDomain: "work", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}},
+			{FrameID: "denied-ref", OriginSpace: "work", OriginDomain: "work", MismatchRisk: "risk", SourceRefs: []string{"chats/denied"}},
+			{FrameID: "no-ref", OriginSpace: "work", OriginDomain: "work", MismatchRisk: "risk"},
+			{FrameID: "life", OriginSpace: "work", OriginDomain: "life", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}},
+			{FrameID: "health-domain", OriginSpace: "work", OriginDomain: "health", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}},
+			{FrameID: "missing-risk", OriginSpace: "work", OriginDomain: "work", SourceRefs: []string{"chats/allowed"}},
+			valid("keep-1"), valid("keep-2"), valid("keep-3"),
+		},
+	}}
+	svc := newTestService(mem, newFakeReceipts())
+	grant := readGrant(t, "work", "conv-1")
+	result, status, err := svc.Brief(context.Background(), grant, "Should we keep the current release scope?")
+	if err != nil || status != BriefOK {
+		t.Fatalf("brief status=%q err=%v", status, err)
+	}
+	if len(result.Analogies) != 2 || result.Analogies[0].FrameID != "keep-1" || result.Analogies[1].FrameID != "keep-2" {
+		t.Fatalf("unexpected capped/filtered analogies: %+v", result.Analogies)
+	}
+	params := mem.briefParams[0]
+	if params.Space != "work" || string(params.SessionID) != "conv-1" || params.Domain != wire.MemoryBriefDomainWork || params.IsOwnerPrivateSpace {
+		t.Fatalf("unexpected request coordinates: %+v", params)
+	}
+}
+
+func TestBriefWithoutSourceAuthorizerDowngradesToNoAnalogy(t *testing.T) {
+	mem := &fakeMemory{briefResult: wire.MemoryTensionBriefResult{
+		Mode:   "on",
+		Status: wire.MemoryTensionBriefStatusOk,
+		Analogies: []wire.MemoryTensionBriefAnalogy{
+			{FrameID: "unknown-scheme", OriginSpace: "work", OriginDomain: "work", MismatchRisk: "risk", SourceRefs: []string{"opaque-handle"}},
+		},
+	}}
+	svc := newTestService(mem, newFakeReceipts(), WithSourceAuthorizer(nil))
+	result, status, err := svc.Brief(context.Background(), readGrant(t, "work", "conv-1"), "current question")
+	if err != nil || status != BriefOK {
+		t.Fatalf("status=%q err=%v", status, err)
+	}
+	if len(result.Analogies) != 0 || result.Status != wire.MemoryTensionBriefStatusNoAnalogy || result.Bytes == 0 {
+		t.Fatalf("unverified result was not downgraded: %+v", result)
+	}
+}
+
+func TestBriefLifeVisibilityFollowsPrivateSpace(t *testing.T) {
+	analogies := []wire.MemoryTensionBriefAnalogy{
+		{FrameID: "life", OriginSpace: "work", OriginDomain: "life", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}},
+		{FrameID: "work", OriginSpace: "work", OriginDomain: "work", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}},
+	}
+	mem := &fakeMemory{briefResult: wire.MemoryTensionBriefResult{Mode: "on", Status: wire.MemoryTensionBriefStatusOk, Analogies: analogies}}
+	svc := newTestService(mem, newFakeReceipts())
+	result, _, err := svc.Brief(context.Background(), testGrant("work", "conv-1", false), "current question")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Analogies) != 1 || result.Analogies[0].FrameID != "work" {
+		t.Fatalf("life entry leaked into a named work space: %+v", result.Analogies)
+	}
+
+	privateMem := &fakeMemory{briefResult: wire.MemoryTensionBriefResult{Mode: "on", Status: wire.MemoryTensionBriefStatusOk, Analogies: analogies}}
+	privateSvc := newTestService(privateMem, newFakeReceipts())
+	privateResult, _, err := privateSvc.Brief(context.Background(), readGrant(t, "", "conv-main"), "current question")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(privateResult.Analogies) != 2 {
+		t.Fatalf("private main lost an authorized life analogy: %+v", privateResult.Analogies)
+	}
+}
+
+func TestBriefRejectsUnknownAndNonOKStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     wire.MemoryTensionBriefStatus
+		wantStatus string
+	}{
+		{name: "unknown future", status: "future-status", wantStatus: BriefDegraded},
+		{name: "no analogy", status: wire.MemoryTensionBriefStatusNoAnalogy, wantStatus: BriefOK},
+		{name: "shadow empty", status: wire.MemoryTensionBriefStatusShadowEmpty, wantStatus: BriefOK},
+		{name: "degraded", status: wire.MemoryTensionBriefStatusDegraded, wantStatus: BriefOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := &fakeMemory{briefResult: wire.MemoryTensionBriefResult{
+				Mode: "on", Status: tc.status,
+				Analogies: []wire.MemoryTensionBriefAnalogy{{FrameID: "must-not-render", OriginSpace: "work", OriginDomain: "work",
+					MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}}},
+			}}
+			svc := newTestService(mem, newFakeReceipts())
+			result, status, err := svc.Brief(context.Background(), readGrant(t, "work", "conv-1"), "current question")
+			if err != nil || status != tc.wantStatus {
+				t.Fatalf("status=%q err=%v", status, err)
+			}
+			if len(result.Analogies) != 0 || result.Bytes == 0 {
+				t.Fatalf("non-ok status kept analogies or stale bytes: %+v", result)
+			}
+		})
+	}
+}
+
+func TestBriefDowngradeAndModeCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		mode       string
+		wantStatus string
+		wantCalls  int
+	}{
+		{name: "missing provider", err: extmgr.ErrMemoryProviderMissing, wantStatus: BriefDisabled, wantCalls: 1},
+		{name: "undeclared", err: extmgr.ErrMemoryMethodUndeclared, wantStatus: BriefDisabled, wantCalls: 1},
+		{name: "unknown method", err: extmgr.ErrMemoryMethodUnknown, wantStatus: BriefDisabled, wantCalls: 1},
+		{name: "timeout", err: errors.New("deadline exceeded"), wantStatus: BriefDegraded, wantCalls: 1},
+		{name: "off", mode: "off", wantStatus: BriefDisabled, wantCalls: 1},
+		{name: "unknown future mode", mode: "future-mode", wantStatus: BriefDegraded, wantCalls: 1},
+		{name: "shadow", mode: "shadow", wantStatus: BriefOK, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := &fakeMemory{briefErr: tc.err, briefResult: wire.MemoryTensionBriefResult{
+				Mode:      tc.mode,
+				Status:    wire.MemoryTensionBriefStatusOk,
+				Analogies: []wire.MemoryTensionBriefAnalogy{{FrameID: "a", OriginSpace: "work", OriginDomain: "work", MismatchRisk: "risk", SourceRefs: []string{"chats/allowed"}}},
+			}}
+			svc := newTestService(mem, newFakeReceipts())
+			result, status, err := svc.Brief(context.Background(), readGrant(t, "work", "conv-1"), "current question")
+			if err != nil || status != tc.wantStatus {
+				t.Fatalf("status=%q err=%v, want %q", status, err, tc.wantStatus)
+			}
+			if mem.briefCalls != tc.wantCalls {
+				t.Fatalf("calls=%d want %d", mem.briefCalls, tc.wantCalls)
+			}
+			if status != BriefOK && len(result.Analogies) != 0 {
+				t.Fatalf("non-OK mode kept analogies: %+v", result.Analogies)
+			}
+		})
+	}
+}
+
+func TestBriefDeniesHiddenHealthAndShortFork(t *testing.T) {
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	if _, _, err := svc.Brief(context.Background(), readGrant(t, "hidden", "conv-1"), "current question"); !errors.Is(err, ErrSpaceDenied) {
+		t.Fatalf("hidden space err=%v", err)
+	}
+	if _, _, err := svc.Brief(context.Background(), testGrant("health", "conv-1", true), "current question"); !errors.Is(err, ErrSpaceDenied) {
+		t.Fatalf("health space err=%v", err)
+	}
+	if _, _, err := svc.Brief(context.Background(), readGrant(t, "work", "conv-1"), "ok"); !errors.Is(err, ErrInvalidFork) {
+		t.Fatalf("short fork err=%v", err)
+	}
+	if mem.briefCalls != 0 {
+		t.Fatalf("provider called for refused requests: %d", mem.briefCalls)
+	}
+}
+
+func TestFeedbackReplayIsIdempotentAcrossServiceRestart(t *testing.T) {
+	mem := &fakeMemory{}
+	store := newFakeReceipts()
+	svc := newTestService(mem, store)
+	grant := readGrant(t, "work", "conv-1")
+	decision := testDecision(t, grant, "Ship the smaller patch.", false)
+
+	sent, replayed, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision})
+	if err != nil || sent != 1 || replayed != 0 {
+		t.Fatalf("first record sent=%d replayed=%d err=%v", sent, replayed, err)
+	}
+	first := mem.firstFeedback(t)
+	if first.Trigger != wire.MemoryFeedbackTrigger(TriggerTopicClose) || len(first.Events) != 1 {
+		t.Fatalf("unexpected first batch: %+v", first)
+	}
+	if first.Auth.HubVerified || first.Auth.ActorRole != wire.MemoryFeedbackActorRoleAssistant {
+		t.Fatalf("unverified decision claimed owner provenance: %+v", first.Auth)
+	}
+	event := first.Events[0]
+	if event.EventType != wire.MemoryFeedbackEventTypeConfirmedDecision || event.OriginSpace != "work" ||
+		len(event.IdempotencyKey) < 16 || event.ConfirmedDecision.Proposition != "Ship the smaller patch." {
+		t.Fatalf("unexpected event: %+v", event)
+	}
+
+	sent, replayed, err = svc.Record(context.Background(), TriggerTopicClose, []Decision{decision})
+	if err != nil || sent != 0 || replayed != 1 || mem.feedbackCount() != 1 {
+		t.Fatalf("replay sent=%d replayed=%d calls=%d err=%v", sent, replayed, mem.feedbackCount(), err)
+	}
+
+	restarted := newTestService(mem, store)
+	sent, replayed, err = restarted.Record(context.Background(), TriggerPreCompact, []Decision{decision})
+	if err != nil || sent != 0 || replayed != 1 || mem.feedbackCount() != 1 {
+		t.Fatalf("restart replay sent=%d replayed=%d calls=%d err=%v", sent, replayed, mem.feedbackCount(), err)
+	}
+
+	changed := testDecision(t, grant, "Ship the larger patch with a feature flag.", false)
+	sent, replayed, err = restarted.Record(context.Background(), TriggerTopicClose, []Decision{changed})
+	if err != nil || sent != 1 || replayed != 0 {
+		t.Fatalf("changed conclusion sent=%d replayed=%d err=%v", sent, replayed, err)
+	}
+	second := mem.feedback[1]
+	if second.Events[0].IdempotencyKey == event.IdempotencyKey || second.BatchID == first.BatchID {
+		t.Fatalf("changed conclusion reused identity: first=%+v second=%+v", first, second)
+	}
+}
+
+func TestRecordDeduplicatesRepeatedDecisionInOneBatch(t *testing.T) {
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "One event per conclusion.", false)
+	sent, replayed, err := svc.Record(context.Background(), TriggerPreCompact, []Decision{decision, decision})
+	if err != nil || sent != 1 || replayed != 1 {
+		t.Fatalf("sent=%d replayed=%d err=%v", sent, replayed, err)
+	}
+	if len(mem.firstFeedback(t).Events) != 1 {
+		t.Fatalf("duplicate event was sent in one batch")
+	}
+}
+
+func TestRecordOnlyAllowsDelayedTriggers(t *testing.T) {
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "Resolve the release question.", false)
+	if _, _, err := svc.Record(context.Background(), "explicit_confirm", []Decision{decision}); !errors.Is(err, ErrInvalidTrigger) {
+		t.Fatalf("explicit_confirm err=%v", err)
+	}
+	if _, _, err := svc.Record(context.Background(), TriggerPreCompact, []Decision{decision}); err != nil {
+		t.Fatalf("pre_compact: %v", err)
+	}
+	if got := mem.firstFeedback(t).Trigger; got != wire.MemoryFeedbackTrigger(TriggerPreCompact) {
+		t.Fatalf("trigger=%q", got)
+	}
+}
+
+func TestVerifiedOwnerFeedbackRequiresQuote(t *testing.T) {
+	grant := readGrant(t, "work", "conv-1")
+	if _, err := NewDecision(grant, "topic-1", " \n\t ", "resolution", "", false, testNow); !errors.Is(err, ErrInvalidDecision) {
+		t.Fatalf("blank normalized title err=%v", err)
+	}
+	if _, err := NewDecision(grant, "topic-1", "title", "resolution", "", true, testNow); !errors.Is(err, ErrOwnerQuoteRequired) {
+		t.Fatalf("missing quote err=%v", err)
+	}
+	if _, err := NewDecision(grant, "topic-1", "title", "resolution", " \n\t ", true, testNow); !errors.Is(err, ErrOwnerQuoteRequired) {
+		t.Fatalf("blank normalized quote err=%v", err)
+	}
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	decision := testDecision(t, grant, "Owner chose the smaller patch.", true)
+	if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); err != nil {
+		t.Fatal(err)
+	}
+	params := mem.firstFeedback(t)
+	if !params.Auth.HubVerified || params.Auth.ActorRole != wire.MemoryFeedbackActorRoleOwner ||
+		params.Auth.OriginType != wire.MemoryFeedbackOriginTypeDirectUserTurn || params.Events[0].OwnerQuote == "" {
+		t.Fatalf("verified provenance not carried: %+v %+v", params.Auth, params.Events[0])
+	}
+}
+
+func TestZeroReceiptIsNotCompletion(t *testing.T) {
+	mem := &fakeMemory{zeroReceipt: true}
+	svc := newTestService(mem, newFakeReceipts())
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "A valid conclusion.", false)
+	if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); !errors.Is(err, extmgr.ErrMemoryResponseInvalid) {
+		t.Fatalf("zero receipt err=%v", err)
+	}
+	if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); !errors.Is(err, extmgr.ErrMemoryResponseInvalid) {
+		t.Fatalf("retry did not run after zero receipt: %v", err)
+	}
+	if mem.feedbackCount() != 2 {
+		t.Fatalf("calls=%d, want a retry after the invalid receipt", mem.feedbackCount())
+	}
+}
+
+func TestSessionGateIsPerConversationAndCancelable(t *testing.T) {
+	svc := newTestService(&fakeMemory{}, newFakeReceipts())
+	releaseOne, err := svc.acquireSession(context.Background(), "conv-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOne()
+	releaseTwo, err := svc.acquireSession(context.Background(), "conv-2")
+	if err != nil {
+		t.Fatalf("unrelated conversation blocked: %v", err)
+	}
+	releaseTwo()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.acquireSession(ctx, "conv-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled wait err=%v", err)
+	}
+}
+
+func TestProviderFailureRetriesSameBatchAndEventKeys(t *testing.T) {
+	mem := &fakeMemory{feedbackErr: errors.New("deadline exceeded")}
+	store := newFakeReceipts()
+	svc := newTestService(mem, store)
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "Retry the same conclusion.", false)
+	if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); err == nil {
+		t.Fatal("expected provider error")
+	}
+	first := mem.firstFeedback(t)
+	mem.mu.Lock()
+	mem.feedbackErr = nil
+	mem.mu.Unlock()
+	sent, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision})
+	if err != nil || sent != 1 {
+		t.Fatalf("retry sent=%d err=%v", sent, err)
+	}
+	second := mem.feedback[1]
+	if second.BatchID != first.BatchID || second.Events[0].IdempotencyKey != first.Events[0].IdempotencyKey {
+		t.Fatalf("retry changed identity: first=%s/%s second=%s/%s",
+			first.BatchID, first.Events[0].IdempotencyKey, second.BatchID, second.Events[0].IdempotencyKey)
+	}
+}
+
+func TestUndeclaredProviderAndOffModeAreSilentAndCompatible(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		mode string
+	}{
+		{name: "undeclared", err: extmgr.ErrMemoryMethodUndeclared},
+		{name: "unknown", err: extmgr.ErrMemoryMethodUnknown},
+		{name: "missing", err: extmgr.ErrMemoryProviderMissing},
+		{name: "off", mode: "off"},
+		{name: "future mode", mode: "future"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := &fakeMemory{feedbackErr: tc.err, feedbackMode: tc.mode}
+			svc := newTestService(mem, newFakeReceipts())
+			decision := testDecision(t, readGrant(t, "work", "conv-1"), "Compatibility conclusion.", false)
+			if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); err != nil {
+				t.Fatalf("silent downgrade returned error: %v", err)
+			}
+		})
+	}
+}
+
+func TestReceiptReadFailureStopsBeforeProviderCall(t *testing.T) {
+	mem := &fakeMemory{}
+	store := newFakeReceipts()
+	store.readErr = errors.New("database unavailable")
+	svc := newTestService(mem, store)
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "Do not dispatch without an audit read.", false)
+	if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); !errors.Is(err, ErrAuditUnavailable) {
+		t.Fatalf("err=%v, want ErrAuditUnavailable", err)
+	}
+	if mem.feedbackCount() != 0 {
+		t.Fatalf("provider called %d times without receipt read", mem.feedbackCount())
+	}
+}
+
+func TestRecordSkipsHiddenAndHealthSpaces(t *testing.T) {
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	for _, grant := range []SpaceGrant{
+		readGrant(t, "hidden", "conv-1"),
+		testGrant("health", "conv-1", true),
+		testGrant("life", "conv-1", false),
+	} {
+		decision := testDecision(t, grant, "A conclusion that must not leave this space.", false)
+		if _, _, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision}); err != nil {
+			t.Fatalf("skip must be silent: %v", err)
+		}
+	}
+	if mem.feedbackCount() != 0 {
+		t.Fatalf("provider called for blocked spaces: %d", mem.feedbackCount())
+	}
+}
+
+func TestConcurrentReplayDispatchesOnce(t *testing.T) {
+	mem := &fakeMemory{}
+	svc := newTestService(mem, newFakeReceipts())
+	decision := testDecision(t, readGrant(t, "work", "conv-1"), "Only one concurrent dispatch.", false)
+	const callers = 12
+	start := make(chan struct{})
+	results := make(chan struct {
+		sent, replayed int
+		err            error
+	}, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			sent, replayed, err := svc.Record(context.Background(), TriggerTopicClose, []Decision{decision})
+			results <- struct {
+				sent     int
+				replayed int
+				err      error
+			}{sent, replayed, err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	sent, replayed := 0, 0
+	for result := range results {
+		if result.err != nil {
+			t.Errorf("concurrent record: %v", result.err)
+		}
+		sent += result.sent
+		replayed += result.replayed
+	}
+	if mem.feedbackCount() != 1 || sent != 1 || replayed != callers-1 {
+		t.Fatalf("calls=%d sent=%d replayed=%d", mem.feedbackCount(), sent, replayed)
+	}
+}

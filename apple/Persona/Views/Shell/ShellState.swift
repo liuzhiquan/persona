@@ -145,7 +145,8 @@ import SwiftUI
         agentsBuilt = page == 1
         assistantBuilt = page == 0
         pager.slide(to: page, animated: false)
-        pager.settled = { [unowned self] slot in
+        pager.settled = { [weak self] slot in
+            guard let self else { return }
             // The slots after the last page are the pins and More, which are not pages: a drag that settles on one
             // shows it instead of selecting a page (#25697, #24480's third batch).
             if slot == moreSlot {
@@ -160,7 +161,8 @@ import SwiftUI
                 select(self.page(atSlot: slot))
             }
         }
-        pager.began = { [unowned self] in
+        pager.began = { [weak self] in
+            guard let self else { return }
             agentsBuilt = true; assistantBuilt = true
             // The pages, not the slots: in the Tab Bar layout the last slot is More, which is not a page (#25697).
             if placeCount > 2 { messagesBuilt = true }

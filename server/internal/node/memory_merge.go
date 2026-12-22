@@ -179,7 +179,7 @@ func (n *Node) mergedMemoryDir(cwd string) string {
 // and any directory but the assistant's own.
 func (n *Node) conversationMemoryDir(id, cwd string) string {
 	isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
-	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox {
+	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox || n.isVisitorSession(id) {
 		return ""
 	}
 	return n.memoryForUse(cwd)

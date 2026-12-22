@@ -30,6 +30,48 @@ function snapshot(actions: boolean, status: boolean): PublicPlacements {
 }
 
 describe("ComposerLayoutPlan", () => {
+  it("legacy non-unified mode applies the status limit only to historical status controls, including explicit zero", () => {
+    const base = snapshot(true, true);
+    const withLimit = (limit: number) => ({
+      ...base,
+      layout: {
+        ...base.layout,
+        baseline: base.layout.baseline.map((bucket) =>
+          bucket.region_id === COMPOSER_STATUS_BAR_REGION ? { ...bucket, limit } : bucket),
+      },
+    });
+    const capped = resolveComposerLayout(withLimit(1), "regular");
+    expect(names(capped.bottomBar.filter(({ id }) => statusIds.includes(id.replace("core/composer.", ""))))).toHaveLength(1);
+    expect(names(capped.overflow.filter(({ id }) => statusIds.includes(id.replace("core/composer.", ""))))).toHaveLength(2);
+
+    const zero = resolveComposerLayout(withLimit(0), "regular");
+    expect(zero.bottomBar.some(({ id }) => statusIds.includes(id.replace("core/composer.", "")))).toBe(false);
+    expect(names(zero.overflow)).toEqual(expect.arrayContaining(statusIds));
+
+    // No limit keeps all adopted status controls in the bottom bar.
+    expect(names(resolveComposerLayout(base, "regular").bottomBar)).toEqual(expect.arrayContaining(statusIds));
+  });
+
+  it("unified mode applies the actions limit to every merged composer item, including explicit zero", () => {
+    const base = snapshot(true, true);
+    const mergedIds = [...statusIds, ...actionIds];
+    const unified = (limit: number) => ({
+      ...base,
+      effective: [{
+        scope: regular, region_id: COMPOSER_ACTIONS_REGION,
+        entries: mergedIds.map(entry), limit,
+      }],
+    });
+
+    const capped = resolveComposerLayout(unified(2), "regular");
+    expect([...capped.inComposer, ...capped.bottomBar]).toHaveLength(2);
+    expect(names(capped.overflow).filter((id) => mergedIds.includes(id))).toHaveLength(mergedIds.length - 2);
+
+    const zero = resolveComposerLayout(unified(0), "regular");
+    expect(zero.inComposer).toEqual([]);
+    expect(zero.bottomBar).toEqual([]);
+    expect(names(zero.overflow)).toEqual(expect.arrayContaining(mergedIds));
+  });
   it.each([[false, false], [true, false], [false, true], [true, true]])(
     "keeps both scenes in place on upgrade and variant-only edits (actions: %s, status: %s)", (actions, status) => {
       const legacy = snapshot(actions, status);

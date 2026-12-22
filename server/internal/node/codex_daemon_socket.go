@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 )
 
 const codexDaemonRestartInterval = codexdaemon.RestartInterval

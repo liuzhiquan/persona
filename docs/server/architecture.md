@@ -121,7 +121,7 @@ WebSocket routes (`assistantwire.SocketRoutes`: a meeting's audio socket, `docs/
 
 `server/internal/hub/architecture_guard_test.go` pins down what the hub looks like now and fails if it grows in the wrong direction:
 
-- **Routes the hub answers itself** = `testdata/hub_routes_allowed.txt` (registered in the hub package with a string literal, or a loop over a literal string list, and not in the forwarding tables: the three above, plus `assistantwire.InboxRoutes`, `assistantwire.SocketRoutes`, `devicewire.ShareRoutes`, `devicewire.MetricsRoutes`, `devicewire.TransferRoutes`, `devicewire.UsageRoutes` and `devicewire.AdminUsageRoutes`). A loop over any other name fails the guard. New business endpoints go in a manager,
+- **Routes the hub answers itself** = `testdata/hub_routes_allowed.txt` (registered by the root package or a directly mounted hub subpackage registrar listed in `mountedRouteSourceDirs`, with a string literal, or a loop over a literal string list, and not in the forwarding tables: the three above, plus `assistantwire.InboxRoutes`, `assistantwire.SocketRoutes`, `devicewire.ShareRoutes`, `devicewire.MetricsRoutes`, `devicewire.TransferRoutes`, `devicewire.UsageRoutes` and `devicewire.AdminUsageRoutes`). A loop over any other name fails the guard. New business endpoints go in a manager,
   and the route is added to the matching forwarding table; only routes that truly belong to the hub (connections, pairing / auth, admin, push delivery, relays) get a line added to the list by hand. Removing a route means removing its line too (extra lines fail as well).
   While a piece of business logic is being moved into a manager, its line can be marked `# moving to the manager` at the end, and the line is removed once the move is done (usage windows `docs/server/usage-windows.md` ("Who owns this") and the workspace board `docs/web/workspace-board.md` ("Who owns the board") have both been moved).
 - **Dependencies**: the hub's dependencies must not include manager packages (`assistant`, `assistantskills`, `devices`, `extmgr`, `extension/host`, `agents`, `mail`, `office`, `feishubot`, `wechat`, `node`, `mcpserver`),
@@ -159,7 +159,7 @@ Persona enforces the following boundaries against parent-domain cookie tossing:
 
 - **App auth and public sharing do not use cookies**: the web App stores its bearer token in origin-isolated `localStorage` (`web/src/lib/api.ts`) and sends `Authorization: Bearer …`; the public share viewer authenticates via URL capability tokens and `server/internal/shareproxy/shareproxy.go` strips inbound `Cookie` and rejects upstream `Set-Cookie`; isolated dev previews already use host-only `__Host-persona_preview` (`server/internal/hub/preview_origin.go`).
 - **`__Host-` prefix over HTTPS**: every cookie the hub accepts over HTTPS uses the `__Host-` prefix (`Secure`, `Path=/`, no `Domain` attribute), which browsers refuse to accept from any sibling subdomain:
-  - Hub admin session (`server/internal/hub/admin_auth.go`, `server/internal/hub/compatibility_admin.go`, `server/internal/compat/legacy.go`): `__Host-persona_admin` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, host-only; [admin.md](../operations/admin.md) ("Admin password and sessions")).
+  - Hub admin session (`server/internal/hub/admin_auth.go`, `server/internal/hub/httpauth/admin_service.go`, `server/internal/compat/legacy.go`): `__Host-persona_admin` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, host-only; [admin.md](../operations/admin.md) ("Admin password and sessions")).
   - Web shell selection (`server/internal/hub/web_shells.go`, `web/src/views/settings/WebShellPicker.tsx`, `web/src/sw.ts`): `__Host-persona_web_shell` (`Secure`, `SameSite=Lax`, `Path=/`, host-only; [extensions.md](../extensions/extensions.md) ("Web shells")).
   - Published-page owner sign-in, on the publishing origin only (`server/internal/hub/artifacts_state.go`): `__Host-persona_owner` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, host-only, 30-day sliding expiry; [web-publishing.md](web-publishing.md) ("Owner sign-in")). The hub passes this one cookie, by its exact name, only to a page's `__persona/` and `__state/` routes and drops every other cookie a page sets; a request with two of them is a visitor. A plain-HTTP loopback publishing origin in development uses `persona_owner_dev` (`HttpOnly`, `SameSite=Lax`, `Path=/`).
 - **Duplicate cookie names fail closed**: cookie readers inspect `r.CookiesNamed(...)` instead of first-match `r.Cookie(...)`. If a request carries more than one cookie with the active relevant name (in any order, in one or multiple `Cookie` headers), it is treated as tampered: hub admin treats the request as signed out (`401` / `logged_in: false`), and web shell selection falls back to the built-in Web UI.
@@ -1947,13 +1947,13 @@ freezes and the rolling-upgrade gates — is recorded in
 - **The memory merge report** is `assistant/memorymerge` (#7891, #9440): every ten minutes the assistant's computer is
   asked for its memory-merge runs, and a run the user has not been told about is written into `memory-merge.md` and
   told in one push. `memory_merge.go` moved with the codemod (`server/scripts/assistant_extract/memorymerge.map` has
-  the replay command and the hand edits). It holds no state, so the `Service` gains no field: `memorymerge_wire.go`'s
-  `memoryMergeLoop`, which `service_run.go` calls, makes it on its `Host` over `platform.Base` and runs its loop. The
-  settings reach it as two values (the assistant's computer and its main conversation), and its push stays in the
-  wire file with its card source (`TellMerged`), so no root type is in its signatures. Its tests are the component's,
-  on a `platformtest.FakeBase`; the root keeps only the test of `TellMerged`'s held push
-  (`TestSuppressedCategoryZeroPushRecordedInNotificationsLog`), and `TestAllAssistantPushesTagCardSource` reads the
-  component's files too.
+  the replay command and the hand edits). It holds no state, so the `Service` gains no field. `kernel/assembly`
+  constructs its `Host` over `platform.Base`, reads the assistant's computer, main conversation and space directory
+  through narrow functions, and registers the loop through `kernel/seam`; `service_run.go` no longer names it. The
+  push leaves the assembly host tagged with the shared memory-merge card source, so no root type is in the component's
+  signatures. Its tests are the component's, on a `platformtest.FakeBase`; the root keeps only the test of that source's
+  held push (`TestSuppressedCategoryZeroPushRecordedInNotificationsLog`), and `TestAllAssistantPushesTagCardSource`
+  reads the component's files too.
 - **The conversation attention** is `assistant/convattention` (#7891): the main conversation's silent-round unread
   cache (`persona_settings` `assistant.conversation_attention.v2`), the bounded scan of the conversation's tail that
   classifies a finished revision off the node's read loop (#16214), and the main row's decoration from the cached
@@ -2070,16 +2070,17 @@ freezes and the rolling-upgrade gates — is recorded in
   in `persona_settings` under one revision), its routes under `/api/v1/entities/`, and the links a session start asks
   for, kept all together or not at all. `entity_links.go` moved with the codemod
   (`server/scripts/assistant_extract/entitylinks.map` has the replay command and the hand edits). It holds no state, so
-  the `Service` gains no field: the root makes it at each use through `s.entityLinks()` (`entitylinks_wire.go`, with
-  its `Host` over `platform.Base` and `platform.Routes`). One query reads `entities.graph`, `entities.graph.state`
+  the `Service` gains no field: `kernel/assembly` constructs it once during `assistant.New` on a `Host` over
+  `platform.Base` and a kernel-backed route port. One query reads `entities.graph`, `entities.graph.state`
   and both row revisions. Resource visibility uses the links from that same snapshot. Every edit checks both row
   revisions in `CompareSettingsRevisions` and advances the public graph revision once in the same transaction.
   On conflict the component reloads the graph and rechecks the edit, including missing resources and parent cycles.
   The database coordinates writers across component instances. The `Host` supplies the reading extension's request,
-  whether a request may write, and whether a session is hidden from the reader.
-  The session lists' visibility rule stays in the root behind `HidesSession`. It checks an assistant conversation's
-  categories and any other session's space. `New` binds the component's routes through `s.entityLinks().Routes()`.
-  The bus uses the wire adapter. The root's integration tests drive the real `Service` and `entities.session_links`.
+  whether a request may write, and whether a session is hidden from the reader; `kernel/assembly` adapts those questions
+  to narrow root functions. The session lists' visibility rule stays in the root behind `entityHidesSession`: an
+  assistant conversation's categories, any other session's space. The component registers its six routes and the
+  `entities.session_links` bus method through `kernel/seam`, so `bus.go` keeps no central case. The root's integration
+  tests drive the real `Service` and `entities.session_links`.
   The `entitylinks/entitylinkstest` test kit checks the same visible resources, links and revision through the
   service and the component's routes on a `platformtest.FakeBase`. It needs no production test hook.
 - **The Task Workspace board's projection** is `assistant/task/workspace` (#7891; step 2 of the move plan on #19908):
@@ -2244,9 +2245,9 @@ freezes and the rolling-upgrade gates — is recorded in
   it from `project_review.go`. It uses no `Service` member, so it has no `Host`, no wire adapter and no `Service`
   field; it declares `application` because it reads the file and imports `commandgate` and `segmentrotate`. The bound
   of `assistant.supervision_batch_minutes` stays the root's (`supervise_batch.go`) and is handed to `Read`, so it is
-  not copied. The root keeps its names in `managerjson_wire.go`: `readOwnConfig` and `readCommandGatePolicy` are
-  one-line forwarders and `ownConfig` is an alias of `ownconfig.Config`, so `main.go`, `service.go` and most callers
-  compile unchanged; `bus.go` and the root's tests call `Over` where they called `over`. `project_review.go`'s
+  not copied. Callers in `main.go`, `service.go`, `bus.go`, the other root files and tests call `ownconfig.Read` and
+  `ownconfig.ReadCommandGatePolicy` directly with that bound; the former `managerjson_wire.go` aliases and forwarders
+  are gone. `bus.go` and the root's tests call `Over` where they called `over`. `project_review.go`'s
   `projectReviewConfig` is an alias of `ownconfig.ProjectReviewConfig`, and it checks its references with
   `ownconfig.IsProjectReviewRef`, over the package's one pattern, which stays unexported so that no importer can swap
   it. The pure tests are the package's own; those that go through `BusHub` or the `Service` stay in the root.
@@ -2373,9 +2374,9 @@ freezes and the rolling-upgrade gates — is recorded in
   the replay command and the hand edits). The component's `Call` already took both methods but handed them back to the
   root through its `Host`; it now answers them itself, so the `Host` loses those two methods and gains none: the reads
   ask for a missing transcript and an unwritten segment through the answers it already had (`logical_devices.go`'s,
-  not copied). No wire file, `Service` field or forwarder comes with it. The root's `logical_navigation_test.go` reads
-  across segments through a whole `Service`; the component's own test holds the requests' refusals to a
-  `platformtest.FakeBase`.
+  not copied). No wire file, `Service` field or forwarder comes with it. The former root `logical_navigation_test.go`
+  now runs beside the component as `navigation_root_test.go`, with a narrow node-read Host and the real
+  logical-conversation rows; the component's own test holds the requests' refusals to a `platformtest.FakeBase`.
 - **The BotMux Owner Union ID** is `assistant/botmuxowner` (#7891): the id the computers' botmux sends speak for when
   botmux takes actor "owner" (Settings › Agents, `docs/integrations/engines.md` "botmux"), kept with the other Agents
   display settings: its read and save, the hub-wide read for a manager that is not the default one, `node.configure`
@@ -2418,13 +2419,12 @@ freezes and the rolling-upgrade gates — is recorded in
   /api/v1/sessions/{mid}/{sid}/question-reads`, which answer and add the marks of a chat's answers the owner opened
   (`docs/protocol/protocol.md` "Question reads"). The routes, their checks and the store's marks interface moved with
   the codemod (`server/scripts/assistant_extract/questionreads.map` has the replay command and the hand edits). It
-  holds no state, so the root makes it at each use through `s.questionReads()` and the `Service` gains no field. The
-  root keeps `question_reads.go` for its side: the question cancel's error, declared there since #29912, which the
-  work card's and the fleet's question paths return; the accessor; the `Host` over `platform.Base` and
-  `platform.Routes` (beyond those, the id of the fleet's machine a path names, read when a route asks); and
-  `questionReadRoutes`, the one-line forwarder `New` calls. The root's `TestQuestionReadsRoutes` runs the routes on a
-  whole `Service` with the fleet's fake store and reads the bounds of one `POST` through `hooks.go`; the routes' own
-  test is the component's, on a `platformtest.FakeBase`.
+  holds no state, so the `Service` gains no field. `kernel/assembly` constructs its `Host` with a kernel-backed route
+  port and the fleet-machine lookup, and registers both routes through `kernel/seam`. The question cancel's error is
+  `cardanswer.ErrInvalidQuestionCancel` directly at its root callers. The root's `TestQuestionReadsRoutes` runs the
+  routes on a whole `Service` with the fleet's fake store, including an absorbed machine id, duplicate marks, unknown
+  computers and 404 without the marks store; the validation bounds are the component's own test, on a
+  `platformtest.FakeBase`.
 - **The missing reply recovery** is `assistant/missingreply` (#7891): when an Assistant conversation's turn settles
   with no written answer to the owner's last message (only tool output, or a placeholder such as "No response
   requested."), it asks the conversation once to answer again (`assistant/answer_again.md`) and, when that cannot be
@@ -3062,8 +3062,12 @@ Every database caller in the hub and managers follows four structural rules enfo
 - **R1 (No I/O or same-pool re-entry under a held handle)**: Never run node/hub/bus RPCs, HTTP requests, model calls, human approval waits, or same-pool queries while holding a `pgx.Tx`, an explicit `*pgxpool.Conn`, or an open `pgx.Rows`. Session-level advisory locks (`LockKeyRotation`, `LockManagerMove`) dial a dedicated non-pooled connection.
 - **R2 (No transaction callbacks without `pgx.Tx`)**: `server/internal/db` and store adapters must never export `With*` wrappers that hold a transaction without passing `pgx.Tx` to their callback; pure in-memory commit-boundary callbacks invoked inside a transaction must never accept `context.Context` or call back into the pool.
 - **R3 (Compile-time I/O boundary & durable leases)**: Logical conversation RPCs enter `logicalPhysical` exclusively via `PhysicalCtx` (`server/internal/assistant/physical_ctx.go`) and coordinate via short-transaction `conversation_execution_leases` / `manager_background_leases` rather than held row locks.
-- **R4 (Bounded waits, pool isolation, and O(1) read loops)**: Managers isolate `:fg`, `:bg`, and `:ctl` pools with per-pool `statement_timeout`, `idle_in_transaction_session_timeout` / `lock_timeout` (kill switch `PERSONA_DB_SESSION_TIMEOUTS=off`) and bounded acquire waits (`PERSONA_DB_GUARD=off`). Node event handling runs on a per-machine ordered asynchronous queue (`PERSONA_DEVICES_ASYNC_EVENT_QUEUE=0` kill switch) with a `state.load` flush barrier so `Peer.Serve` stays O(1). `/api/v1/health` remains pure in-memory 200 for the self-update watchdog; readiness and deep diagnostics live on `/api/v1/ready` and `/api/v1/health/deep`.
+- **R4 (Bounded waits, pool isolation, and O(1) read loops)**: Managers isolate `:fg`, `:bg`, `:ctl`, and `:ext` pools with per-pool `statement_timeout`, `idle_in_transaction_session_timeout` / `lock_timeout` (kill switch `PERSONA_DB_SESSION_TIMEOUTS=off`) and bounded acquire waits (`PERSONA_DB_GUARD=off`). Node event handling runs on a per-machine ordered asynchronous queue (`PERSONA_DEVICES_ASYNC_EVENT_QUEUE=0` kill switch) with a `state.load` flush barrier so `Peer.Serve` stays O(1). `/api/v1/health` remains pure in-memory 200 for the self-update watchdog; readiness and deep diagnostics live on `/api/v1/ready` and `/api/v1/health/deep`.
 
-`statement_timeout` defaults to 30s on `:fg`, 5m on `:bg`, 10s on `:ctl`, and 2m on a single primary pool. `PERSONA_DB_STATEMENT_TIMEOUT` changes every role and `PERSONA_DB_STATEMENT_TIMEOUT_FG`, `_BG`, or `_CTL` overrides one; values are milliseconds or Go duration strings, and `0` or `off` disables the bound. An explicit `statement_timeout` in `database_url` wins over defaults and environment values; `WithStatementTimeout` is the explicit code override. Migration transactions, manager data-move `COPY` transactions (`CopyTables`), and key-rotation `ResealSecrets`/`SealingKeySettled` transactions use `SET LOCAL statement_timeout = '0'`, so intentionally long operations are not cut off by the pool default while pooled connections keep their default timeout once each transaction ends. These bounds are a backstop, not a substitute for ending transactions before I/O.
+`statement_timeout` defaults to 30s on `:fg` and `:ext`, 5m on `:bg`, 10s on `:ctl`, and 2m on a single primary pool. `PERSONA_DB_STATEMENT_TIMEOUT` changes every role and `PERSONA_DB_STATEMENT_TIMEOUT_FG`, `_BG`, `_CTL`, or `_EXT` overrides one; values are milliseconds or Go duration strings, and `0` or `off` disables the bound. An explicit `statement_timeout` in `database_url` wins over defaults and environment values; `WithStatementTimeout` is the explicit code override. Migration transactions, manager data-move `COPY` transactions (`CopyTables`), and key-rotation `ResealSecrets`/`SealingKeySettled` transactions use `SET LOCAL statement_timeout = '0'`, so intentionally long operations are not cut off by the pool default while pooled connections keep their default timeout once each transaction ends. These bounds are a backstop, not a substitute for ending transactions before I/O.
+
+**Extensions never take a request's connection (#38846).** Extension storage, retention and archive reads in `server/internal/db/extension_storage.go` pin `db.PoolExtension` (`:ext`, 4 connections, `PERSONA_MANAGER_DB_EXTENSION_CONNS`), and `server/internal/extmgr/extensions.go` marks every callback of an extension program with it, so a busy extension can only make other extensions wait. A database without that pool uses `:bg`, then its primary pool. Storage reads and scope checks are one lock-free statement: the installation, its grants, the bound run and the document come from one snapshot, and the connection goes back before the document is decoded. Writes hold their own installation's rows and take the shared budget lock only for the quota check and commit. Every storage transaction sets `lock_timeout` to 2s, below the 5s request deadline.
+
+**A message never waits long for its live context (#38846).** A computer asks for `assistant.context` before every message and gives up after 8s. `Service.Context` runs on `:fg` and makes many reads, some of which wait on a lock or a connection whatever the request's deadline says, so the whole answer has one budget: `logicalhistory.Component.AnswerNode` runs it, the caller's checks included, on its own goroutine through `server/internal/assistant/logicalhistory/contextbudget`. A message waits 2.5s when the conversation's last answer (at most 5 minutes old, same computer, same conversation, and only once the late read passed its authority checks) can stand in, 4s when none can. It then goes with that text at the current time, or with no context: never with part of one, which the node would read as sections that are gone. The late read goes on for up to 10s and serves the next message; until it ends, further messages do not wait. The log names each step's time for a context that was late or took over 1.5s. Keep new reads on this path short all the same: connector snapshots stop after 3s, in a read a message waits at most 1.5s for while it has a snapshot; scene memory stops after 350ms; standing and project memory come from the cached batch; project context is read from local files; nothing opens extension storage.
 
 Deep health exposes each pool's maximum, total, acquired, idle and waiting connections. `db_lock_waiting` counts this process's backends currently waiting for a Postgres lock, with bounded per-backend rows; `db_lock_not_available_total` counts SQLSTATE `55P03` from both `lock_timeout` and `NOWAIT`. They are telemetry only: they add no alert, restart, or other private operational policy.

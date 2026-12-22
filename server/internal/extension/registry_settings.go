@@ -340,7 +340,7 @@ var ErrSecretNotCleared = i18n.Err("extension-status.secret_not_cleared")
 // SetConfigClearing is SetConfig saying which secrets the change deleted. Entry-list removals and address changes
 // commit their secret deletions with the configuration. BoundSecrets retains its legacy fail-closed cleanup.
 func (r *Registry) SetConfigClearing(ctx context.Context, id string, raw json.RawMessage, actor string) (cleared []string, err error) {
-	return r.saveConfig(ctx, id, raw, actor, nil, nil, nil)
+	return r.saveConfig(ctx, id, raw, actor, nil, nil, nil, false)
 }
 
 // SaveConfig commits a draft at its expected revision and checks it under the operation lock. An empty revision
@@ -366,7 +366,7 @@ func (r *Registry) saveDraft(ctx context.Context, id string, raw json.RawMessage
 			return nil, err
 		}
 	}
-	return r.saveConfig(ctx, id, raw, actor, selectLists, &expected, nil)
+	return r.saveConfig(ctx, id, raw, actor, selectLists, &expected, nil, false)
 }
 
 // SaveConfigPreserving commits a draft like SaveConfig while preserving secret entry lists and plain object lists
@@ -387,7 +387,7 @@ func (r *Registry) SaveConfigPreserving(ctx context.Context, id string, raw json
 			return nil, ErrSettingsMoved
 		}
 	}
-	cleared, err := r.saveConfig(ctx, id, raw, actor, listSelector(preserveEntryLists, preserveObjectLists), &expected, nil)
+	cleared, err := r.saveConfig(ctx, id, raw, actor, listSelector(preserveEntryLists, preserveObjectLists), &expected, nil, false)
 	if err == nil && want != nil {
 		_, err = r.MeetingTranscription(ctx, program, want)
 	}
@@ -397,11 +397,19 @@ func (r *Registry) SaveConfigPreserving(ctx context.Context, id string, raw json
 // SaveRuntimeConfig returns the exact commit revision while the operation lock is held.
 func (r *Registry) SaveRuntimeConfig(ctx context.Context, id string, raw json.RawMessage, expected string) (string, error) {
 	var committed string
-	_, err := r.saveConfig(ctx, id, raw, "assistant", listSelector(true, true), &expected, &committed)
+	_, err := r.saveConfig(ctx, id, raw, "assistant", listSelector(true, true), &expected, &committed, false)
 	return committed, err
 }
 
-func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, selectLists func(*Schema) map[string]bool, expected *string, committed *string) (cleared []string, err error) {
+// SaveConfigAndEnable commits the configuration and the enabled switch in one record write at the expected
+// revision. A caller moving a legacy choice can therefore never leave the configuration saved while the extension
+// is still off (or the reverse): either both become visible or neither does. Enabling goes through the same
+// admission checks as SetEnabled. An empty revision never matches a saved configuration.
+func (r *Registry) SaveConfigAndEnable(ctx context.Context, id string, raw json.RawMessage, actor, expected string) ([]string, error) {
+	return r.saveConfig(ctx, id, raw, actor, listSelector(false, false), &expected, nil, true)
+}
+
+func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, selectLists func(*Schema) map[string]bool, expected *string, committed *string, enable bool) (cleared []string, err error) {
 	p, err := r.editableSnapshot(id)
 	if err != nil {
 		return nil, err
@@ -438,10 +446,22 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 	if err := r.stillChecked(p, checked); err != nil {
 		return nil, err
 	}
+	enableChanged := false
+	var switchChange enabledChange
+	if enable && !p.Record.Enabled {
+		// Prepare the switch under the same operation lock as the configuration write. Its admission and manifest
+		// adoption checks are the ones SetEnabled performs; the resulting row is committed together with Config.
+		switchChange, err = r.prepareSwitch(ctx, id, true, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		p = switchChange.provider
+		enableChanged = true
+	}
 	if committed != nil && (p.Schema.HasMeetingSwitch() || len(prepared.deleted) > 0 || (r.BoundSecrets != nil && len(r.BoundSecrets(p, r.Config(p), p.Schema.Effective(prepared.raw))) > 0)) {
 		return nil, ErrSettingsMoved
 	}
-	if expected != nil && bytes.Equal(compactConfig(prepared.raw), prepared.base) {
+	if expected != nil && bytes.Equal(compactConfig(prepared.raw), prepared.base) && !enableChanged {
 		return nil, nil
 	}
 	var had map[string]string
@@ -466,6 +486,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 			return cleared, err
 		}
 		r.audit(ctx, id, "config", actor, nil) // not the values: they may be personal
+		if enableChanged {
+			r.audit(ctx, id, "enabled", actor, nil)
+		}
 		mutation.changed(Change{ID: id, Kind: "config"})
 		return cleared, nil
 	}
@@ -476,6 +499,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 	}
 	r.mu.Lock()
 	row := p.Record
+	if enableChanged {
+		row = switchChange.row
+	}
 	row.Config = prepared.raw
 	row.DeleteSecrets = slices.Clone(prepared.deleted)
 	if row.Source == SourceInstalled {
@@ -496,6 +522,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 		}
 	}
 	r.mu.Lock()
+	if enableChanged {
+		switchChange.applyLocked(revision)
+	}
 	p.Record.Config = prepared.raw
 	p.Record.UpdatedAt = revision
 	if committed != nil {

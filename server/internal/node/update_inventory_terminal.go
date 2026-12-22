@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 )
 
 type updateTerminalSource struct {

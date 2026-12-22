@@ -124,6 +124,87 @@ func TestBundleResolverTraversesDisabledInstalledMembers(t *testing.T) {
 	}
 }
 
+// Installing a pack leaves an installed, disabled member's saved configuration and disabled state exactly as they were:
+// stageBundle treats it as installed and stages only the members that are not.
+func TestBundleInstallKeepsInstalledDisabledMemberConfig(t *testing.T) {
+	h, phone, _ := marketHub(t)
+	reg := h.extensions.reg
+	member := declarativePackage(t, `{"manifest_version":1,"id":"member","name":"Member","version":"1.0.0",
+		"configuration":{"type":"object","properties":{"note":{"type":"string"}}},
+		"contributes":{"providers":[{"id":"member-provider","name":"Member","base_url":"https://member.example.com"}]}}`)
+	pv, err := reg.Preview(t.Context(), member, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reg.Install(t.Context(), pv.ID, pv.Digest, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.SetConfig(t.Context(), "member", json.RawMessage(`{"note":"kept"}`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.SetEnabled(t.Context(), "member", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	before := reg.Snapshot("member").Record
+	pack := declarativePackage(t, `{"manifest_version":1,"id":"pack","name":"Pack","version":"1.0.0","extension_pack":[{"id":"member"},{"id":"fresh"}]}`)
+	mid := bundleMarketFixture(t, h, phone, map[string]string{"pack": pack, "fresh": bundleGraphPackage(t, "fresh", "1.0.0")})
+	code, out := call(t, h.routes(), "POST", "/api/v1/extensions/-/catalog/preview", phone, fmt.Sprintf(`{"market":%q,"extension":"pack"}`, mid))
+	if code != 200 {
+		t.Fatalf("preview %d %v", code, out)
+	}
+	pv = reg.PreviewOf(out["preview_id"].(string))
+	if len(pv.Unresolved) > 0 || len(pv.Bundle) != 1 || pv.Bundle[0].Manifest.ID != "fresh" {
+		t.Fatalf("bundle = %+v, unresolved = %v", pv.Bundle, pv.Unresolved)
+	}
+	refs := []bundleRef{{PreviewID: pv.Bundle[0].ID, Digest: pv.Bundle[0].Digest}}
+	if _, err := h.installExtensionPlan(t.Context(), "", pv.ID, pv.Digest, refs, "test"); err != nil {
+		t.Fatal(err)
+	}
+	after := reg.Snapshot("member").Record
+	if after.Enabled || !bytes.Equal(after.Config, before.Config) || !reflect.DeepEqual(after, before) {
+		t.Fatalf("installed disabled member changed: before %+v, after %+v", before, after)
+	}
+	if reg.Get("fresh") == nil || reg.Get("pack") == nil {
+		t.Fatal("pack or its new member did not install")
+	}
+}
+
+// Upgrading a disabled extension keeps its saved configuration and keeps it disabled.
+func TestUpgradePlanKeepsDisabledConfig(t *testing.T) {
+	h, _, _ := marketHub(t)
+	reg := h.extensions.reg
+	packageAt := func(version string) string {
+		return declarativePackage(t, fmt.Sprintf(`{"manifest_version":1,"id":"example-upgrade","name":"Example Upgrade","version":%q,
+			"configuration":{"type":"object","properties":{"note":{"type":"string"}}},
+			"contributes":{"providers":[{"id":"example-upgrade-provider","name":"Example Upgrade","base_url":"https://example.com"}]}}`, version))
+	}
+	pv, err := reg.Preview(t.Context(), packageAt("1.0.0"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reg.Install(t.Context(), pv.ID, pv.Digest, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.SetConfig(t.Context(), "example-upgrade", json.RawMessage(`{"note":"kept"}`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.SetEnabled(t.Context(), "example-upgrade", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	before := reg.Snapshot("example-upgrade").Record
+	upgrade, err := reg.Preview(t.Context(), packageAt("2.0.0"), "example-upgrade")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reg.UpgradePlan(t.Context(), "example-upgrade", upgrade.ID, upgrade.Digest, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	after := reg.Snapshot("example-upgrade").Record
+	if after.Version != "2.0.0" || after.Enabled || !bytes.Equal(after.Config, before.Config) {
+		t.Fatalf("upgrade changed owner state: before %+v, after %+v", before, after)
+	}
+}
+
 func TestBundleResolverJointUpgradeReplacesOldDependencyEdges(t *testing.T) {
 	h, phone, _ := marketHub(t)
 	reg := h.extensions.reg

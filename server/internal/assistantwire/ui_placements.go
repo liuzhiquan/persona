@@ -26,6 +26,12 @@ const (
 	CapabilityUIPlacementsTimelineV1 = "ui_placements_timeline_v1"
 	UIPlacementTimelineQuery         = "timeline"
 
+	// CapabilityUIPlacementsComposerSlotsV1 advertises the left/right composer slots under the entry-presentation
+	// view. Clients send ?view=ui_placements_entry_presentation_v1&composer_slots=1 on public GET/PATCH after hello
+	// declares it; omission keeps the legacy in-composer response while the stored row stays canonical.
+	CapabilityUIPlacementsComposerSlotsV1 = "ui_placements_composer_slots_v1"
+	UIPlacementComposerSlotsQuery         = "composer_slots"
+
 	// UIPlacementHubHeader is stamped by the Hub on placement requests forwarded over the Manager bus.
 	UIPlacementHubHeader        = "X-Persona-Placement-Hub"
 	UIPlacementChangedType      = "ui_placements_changed"
@@ -35,7 +41,7 @@ const (
 // UIPlacementCapabilities returns the public capability list supported by a live Manager connection.
 func UIPlacementCapabilities(present []string) []string {
 	capabilities := []string{CapabilityUIPlacementsV1}
-	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1} {
+	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1} {
 		if slices.Contains(present, capability) {
 			capabilities = append(capabilities, capability)
 		}
@@ -45,7 +51,16 @@ func UIPlacementCapabilities(present []string) []string {
 
 // ValidUIPlacementTimelineQuery accepts omission or exactly ?timeline=1.
 func ValidUIPlacementTimelineQuery(query url.Values) bool {
-	values, requested := query[UIPlacementTimelineQuery]
+	return validOptionalOneQuery(query, UIPlacementTimelineQuery)
+}
+
+// ValidUIPlacementComposerSlotsQuery accepts omission or exactly ?composer_slots=1.
+func ValidUIPlacementComposerSlotsQuery(query url.Values) bool {
+	return validOptionalOneQuery(query, UIPlacementComposerSlotsQuery)
+}
+
+func validOptionalOneQuery(query url.Values, key string) bool {
+	values, requested := query[key]
 	return !requested || len(values) == 1 && values[0] == "1"
 }
 

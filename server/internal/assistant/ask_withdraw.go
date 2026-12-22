@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
@@ -71,7 +72,7 @@ func (s *Service) toolAskUserWithdraw(ctx context.Context, machine, self string,
 		q.withdrawn, q.withdrawnReason = true, reason
 		ix, later := q.ix, q.later
 		s.questions.mu.Unlock()
-		return approvaldurable.RunQuestionWithdraw(ctx, ix, safeInteractionSummary(ix), later, reason, errNotPending, s.resolve, s.endedStatus,
+		return approvaldurable.RunQuestionWithdraw(ctx, ix, cardpolicy.SafeInteractionSummary(ix), later, reason, errNotPending, s.resolve, s.endedStatus,
 			func(ended string) {
 				s.questions.mu.Lock()
 				q.withdrawn, q.withdrawnReason = false, ""
@@ -112,7 +113,7 @@ func (s *Service) toolAskUserWithdraw(ctx context.Context, machine, self string,
 		if approvaldurable.MessageSendOwnCard(ix) {
 			return s.withdrawMessageSend(ctx, machine, self, id, reason)
 		}
-		return approvaldurable.WithdrawPendingAskCard(ctx, ix, machine, self, safeInteractionSummary(ix), reason, errNotPending, s.resolve, s.endedStatus, s.recordTerminalAsk)
+		return approvaldurable.WithdrawPendingAskCard(ctx, ix, machine, self, cardpolicy.SafeInteractionSummary(ix), reason, errNotPending, s.resolve, s.endedStatus, s.recordTerminalAsk)
 	}
 	out, routeMsg, err := s.approvalDurable().LookupNonLiveWithdraw(ctx, id, machine, self, hasTerm, origin, session, status, why)
 	if routeMsg {
@@ -208,7 +209,11 @@ func (s *Service) withdrawMessageSend(ctx context.Context, machine, self, id, re
 				close(fence.Done)
 				s.fleet.mu.Unlock()
 			}
-	}, s.approvalJournalAborted, func(ix proto.Interaction, r proto.Resolution) { s.notifyInteractionEnded(ix, r, "cancelled") })
+	}, s.approvalJournalAborted, func(ix proto.Interaction, r proto.Resolution) {
+		s.channelsEnded(ix, &r)
+		s.cardBurstTracker().OnResolved(s.cardBurstScope(context.Background(), ix), ix, r, "cancelled")
+		s.interactionResolvedSoon(context.Background(), InteractionResolved{Interaction: ix, Resolution: r, Status: "cancelled"})
+	})
 }
 
 func (s *Service) commitWithdrawnPrepared(p *pending, fence *approvaldurable.ClarifyAttempt, reason string) {
@@ -229,5 +234,5 @@ func (s *Service) commitWithdrawnPrepared(p *pending, fence *approvaldurable.Cla
 	}
 	close(fence.Done)
 	s.fleet.mu.Unlock()
-	_ = s.finishPrepared(p, "cancelled")
+	_ = resolveFlow.FinishPrepared(resolvePortFor(s), p, "cancelled")
 }

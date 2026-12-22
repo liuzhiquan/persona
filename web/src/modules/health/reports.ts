@@ -1,6 +1,7 @@
 // "Upload a checkup report" (docs/assistant/health.md "Checkup reports"): the picked files go to the assistant's machine, into the health space's
 // reports/, and the words that start the conversation name them.
 import { api } from "../../lib/api";
+import { resetSpaceConversationsBackoff } from "../../lib/tracks";
 import type { Session } from "../../lib/types";
 import { MAX_FILE, quotePath, sendFile } from "../../lib/attachments";
 import { t } from "../../i18n";
@@ -13,6 +14,7 @@ export const REPORT_FILES = "application/pdf,image/*";
 /** Starts a conversation in the health space: the default manager's whichever the Persona page shows, as its list
  *  (`?space=` names no manager, docs/assistant/managers.md "Clients"). */
 export function startHealthConversation(body: Record<string, unknown>) {
+  resetSpaceConversationsBackoff("health");
   return api<{ session: Session }>("/assistant/conversations?space=health", { method: "POST", json: { ...body, space: "health" } });
 }
 

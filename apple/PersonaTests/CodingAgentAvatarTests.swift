@@ -91,6 +91,9 @@ struct CodingAgentAvatarTests {
         #expect(HostingEngine.of(Self.session(#","pane_id":"w9:p1""#)) == .herdr)
         #expect(HostingEngine.of(Self.session(#","pane_id":"herdr-core:t1""#)) == .herdrCore)
         #expect(HostingEngine.of(Self.session(#","source_kind":"runtime","source_instance_id":"orca""#)) == .orca)
+        #expect(HostingEngine.of(Self.session(#","agent_surface":"t3code""#)) == .t3code)
+        #expect(HostingEngine.of(Self.session(#","agent_surface":"t3code","pane_id":"w1:p1""#)) == .herdr)
+        #expect(HostingEngine.of(Self.session(#","agent_surface":"unknown_client""#)) == nil)
         #expect(HostingEngine.of(Self.session(#","space_kind":"codex_app""#)) == nil)
         #expect(HostingEngine.of(Self.session("")) == nil)
 

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -186,7 +187,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	// looked up (a re-read of the transcript's tail) and its claude is watched (#2474). Never take this fast path
 	// before hub state finishes loading or for any guest/revoked-guest session.
 	isGuestEarly, _, _, _, _ := n.guestSessionInfoFast(sid, in.Cwd)
-	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(toolInput) && !bashNamesOp(toolInput) && n.recordsLoaded() && !isGuestEarly && !n.isAssistantSession(sid) && !req.WriteBoundary && !n.hasSessionContentTaint(sid) {
+	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(toolInput) && !bashNamesOp(toolInput) && n.recordsLoaded() && !isGuestEarly && !n.isVisitorSession(sid) && !n.isAssistantSession(sid) && !req.WriteBoundary && !n.hasSessionContentTaint(sid) {
 		return nil, nil // not a conversation started with the write boundary or content taint either: checked below
 	}
 
@@ -251,6 +252,12 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			return nil, err
 		}
 		return elicitationOutput(ix, res), nil
+
+	case (in.HookEventName == "PreToolUse" || in.HookEventName == "PermissionRequest") && !nodekit.VisitorHookAllowsTool(in.ToolName) && n.isVisitorSession(sid):
+		if in.HookEventName == "PreToolUse" {
+			return preToolDecision("deny", nodekit.VisitorToolDeniedMessage), nil
+		}
+		return permissionDecision(map[string]any{"behavior": "deny", "message": nodekit.VisitorToolDeniedMessage}), nil
 
 	case in.HookEventName == "PreToolUse" && cuaToolOf(in.ToolName) != "":
 		// An Agent's own Cua Driver: never System Settings or a permission prompt (cua_gate.go, #4349).
@@ -465,7 +472,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		// Inbox handling conversations process untrusted external input, so never offer a whole-tool
 		// Bash session grant that would auto-approve arbitrary later shell mutations (#15267).
 		// Guests never receive hub-remembered Always allow grants.
-		if assistant && !isGuest && !n.taintEnforcesSession(sid) && !(in.ToolName == "Bash" && n.assistantOrigin(sid) == originInbox) {
+		if assistant && !isGuest && !n.isVisitorSession(sid) && !n.taintEnforcesSession(sid) && !(in.ToolName == "Bash" && n.assistantOrigin(sid) == originInbox) {
 			alwaysKey := "tool:" + in.ToolName
 			if scope := fileRuleScope(in.ToolName, toolInput); scope != "" {
 				// Claude Code matches path rules on Read and Edit only; Edit(path) covers every file-editing tool,

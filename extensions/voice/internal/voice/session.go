@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/voice/internal/i18n"
 	"github.com/nwverse/persona-extensions/extensions/voice/internal/prompts"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,8 +72,9 @@ type conversation struct {
 	// meeting: a meeting call (meeting.go), set by negotiate before anything else runs; nil for any other. Its fields
 	// are under mu. dictation is an unbound, text-only session (dictation.go): it keeps protocol 1's internal shape so
 	// no target, run, observation, suspension or hold path can run, while ready still negotiates protocol 2's features.
-	meeting   *meetingCall
-	dictation bool
+	meeting      *meetingCall
+	outboundCall *outboundCallState
+	dictation    bool
 	// dictationPartial: session.started granted interim captions, so standard deltas are ignored in favor of them.
 	dictationPartial bool
 	// sendsAnyway: the app's start said speech_gate, true or false (#5904): it has Send Anyway for what the
@@ -100,7 +102,7 @@ type conversation struct {
 	// textOnly records whether the current upstream session actually started with text-only output granted.
 	wantTextOnly bool
 	textOnly     bool
-	// tts is the per-call streaming TTS bridge when Config.HasTTS() is true on a speaking call (tts_call.go).
+	// tts is the per-call streaming TTS bridge when the call's provider resolves a TTS endpoint (Config.TTSFor; tts_call.go).
 	// ttsOutRate is the fixed output rate (16000 or 24000 Hz) announced in ready.output_rate for the whole call.
 	// ttsLastGen / ttsCancelGen gate bridge callbacks under mu; ttsCurGen/ttsCurReply/ttsCurStart/ttsFedText
 	// track the upstream reply currently feeding text; ttsDropText/ttsCutReply drop late deltas of a cut reply;
@@ -118,6 +120,7 @@ type conversation struct {
 	ttsCutReply     string
 	ttsCutAt        time.Time
 	ttsTurns        []*ttsCallTurn
+	ttsDone         *ttsCallTurn // the last turn spoken out, which the app may still be playing (tellHeardLocked)
 	// down is the last session the service said it cannot serve (error upstream_unavailable, its model's backend is
 	// down) with its words, clipped: it closes that session right after (docs/lessons/voice.md "Errors"), so the
 	// session's loss is the service's, not the network's.
@@ -148,11 +151,23 @@ type conversation struct {
 	queue            []*sentWords          // what waits for the insertion gate
 	userAt           time.Time             // the user's open caption last grew
 	connectedAt      time.Time             // the upstream session came up
+	// tagCuts cut the expression tag the model's lines open with from their words, by the words' source (avatarTagged).
+	tagCuts map[string]*avatarTagCut
+	// kept is everything said in the call for its archive (archive.go, #13249), only with archive_machine set;
+	// keptDropped counts the lines past archiveLinesMost.
+	kept                   []keptLine
+	keptDropped, keptBytes int
 	// askCur is the card the tracker asks by voice (asks.go), askTold whether the model was told it: from then on what
 	// it hands over is the card's answer. askGen is the upstream session (gen) it was last told it in.
-	askCur  string
-	askTold bool
-	askGen  int
+	// askConfirmCard / askReadback* bind medium-risk confirmation to this card id and require the owner's speech
+	// to start strictly after the read-back reply finishes (reply-end), cleared whenever the card changes.
+	askCur             string
+	askTold            bool
+	askGen             int
+	askConfirmCard     string
+	askReadbackSentAt  time.Time
+	askReadbackReplied bool
+	askReadbackDoneAt  time.Time
 	// stopAt is when "Stop:" began to interrupt the bound conversation (zero: it did not, or that failed): a card
 	// that goes from then on was closed by it (asks.go).
 	stopAt time.Time
@@ -171,6 +186,10 @@ type conversation struct {
 	// that were over (completed) before such a word of theirs came.
 	signals bool
 	replied []string
+	// aec: the app said it records with echo cancellation (echo_cancellation: true at start or in audio_capabilities;
+	// absent is not said, and counts as neither this nor gate.echoes): the energy rule cuts in sooner and also on an
+	// upstream that signals (gate.go "Barging in", #33179).
+	aec bool
 	// reply is the model's reply under way (evReply's id) and replyVoiced whether audio of it came; silent are its last
 	// replies that were over without any: replies that only called a tool, whose user caption the measured service
 	// holds until that call's result (#5790).
@@ -214,6 +233,13 @@ type conversation struct {
 	// keeps the updates to it one at a time, in order.
 	faceTold   avatarTold
 	faceTellMu sync.Mutex
+	// snapTold is what the current upstream session of a bound call was told as it started, for the snapshot told
+	// again after a result (snapshot_refresh.go, #33179); snapOwed: a session whose service takes nothing in quietly
+	// (the live dialect) gets the new snapshot with its next commentary.
+	snapTold snapTold
+	snapOwed bool
+	// ls is the call's hybrid listening: its listen-only session and what it counts (avatar_listen.go, #33626).
+	ls avatarListen
 }
 
 type outFrame struct {
@@ -335,9 +361,7 @@ func (c *conversation) sendApp(v any) {
 	}
 }
 
-func (c *conversation) fail(msg string, fatal bool) { c.failCode("", msg, fatal) }
-
-// failCode is fail with the error's code (docs/assistant/voice.md "Extension → app"), none when code is "".
+// failCode tells the app of an error with its code (docs/assistant/voice.md "Extension → app"), none when code is "".
 func (c *conversation) failCode(code, msg string, fatal bool) {
 	f := map[string]any{"type": "error", "message": msg, "fatal": fatal}
 	if code != "" {
@@ -393,9 +417,15 @@ func (c *conversation) begin() error {
 	var ttsBridgeInst *ttsBridge
 	var ttsOutRate int
 	var resolvedVoice string
-	useTTS := !c.dictation && c.pl.cfg.HasTTS()
+	var tts TTSEndpoint
+	if !c.dictation {
+		tts, err = c.pl.cfg.TTSFor(c.ctx, p)
+		if err != nil {
+			return err
+		}
+	}
+	useTTS := tts.Configured()
 	if useTTS {
-		tts := c.pl.cfg.TTS()
 		ttsOutRate = ttsCallOutputRate(tts)
 		resolvedVoice = c.resolveTTSVoice(c.ctx, start.Voice, tts)
 		ttsBridgeInst = c.newCallTTSBridge(tts, ttsOutRate)
@@ -403,6 +433,7 @@ func (c *conversation) begin() error {
 	c.mu.Lock()
 	c.p, c.w, c.model, c.modelID = p, w, model, p.ID+"/"+model
 	c.gate.echoes = start.EchoCancellation != nil && !*start.EchoCancellation
+	c.aec = start.EchoCancellation != nil && *start.EchoCancellation
 	// Only a full device's call turns the user-speech gate off: another extension's call is held to it (docs/assistant/voice.md "Permissions").
 	// A meeting call keeps it on and has no Send Anyway (meeting.go): what it hands the room goes as the owner's words,
 	// so only what the owner just said in Talk (or typed) does, never anything kept for a later tap.
@@ -453,6 +484,20 @@ func (c *conversation) negotiate(s *startFrame) error {
 		// A meeting call is protocol 2, bound to a recording's room: without them it cannot be checked to be one.
 		return &codedError{code: codeNotMeetingRoom, msg: i18n.T(c.language(), "voice-meeting.not_meeting_room")}
 	}
+	if s.Mode == modeCall {
+		if !full || s.Protocol < 2 || s.Target == nil || s.Target.MachineID == "" || s.Target.SessionID == "" || strings.TrimSpace(s.CallRef) == "" {
+			return errors.New("outbound call mode starts with protocol 2, target, and call_id")
+		}
+		var pkt *outboundCallPacket
+		if s.ContextPacket != nil {
+			cp := *s.ContextPacket
+			if cp.Call == "" {
+				cp.Call = strings.TrimSpace(s.CallRef)
+			}
+			pkt = &cp
+		}
+		c.outboundCall = &outboundCallState{callRef: strings.TrimSpace(s.CallRef), packet: pkt}
+	}
 	if s.Protocol < 2 || !full {
 		return nil // protocol 1: its frames, the main conversation
 	}
@@ -462,7 +507,7 @@ func (c *conversation) negotiate(s *startFrame) error {
 	c.version = 2
 	if !meeting && s.Avatar.takes() && c.pl.cfg.HasAvatar() {
 		// The avatar stage (avatar_stage.go): from here on every binary frame to the app is typed.
-		c.av = newAvatarStage()
+		c.av = newAvatarStage(c.pl.cfg.Avatar().size)
 		c.typed.Store(true)
 		c.pl.avatarCalls.Store(c.av.token, c)
 		c.pl.posters.refresh() // the avatar's poster as the service has it now, in the background (avatar_poster.go)
@@ -527,6 +572,9 @@ func (c *conversation) bind(ctx context.Context) func() (online bool, err error)
 			c.target, c.snap = p.target, p.snap
 			if c.meeting != nil && len(p.artifacts) > 0 && len(c.meeting.artifacts) == 0 {
 				c.meeting.artifacts = p.artifacts
+			}
+			if c.outboundCall != nil && c.outboundCall.packet == nil && p.packet != nil {
+				c.outboundCall.packet = p.packet
 			}
 			c.mu.Unlock()
 			online := "online"
@@ -623,6 +671,7 @@ func (c *conversation) shutdown() {
 	if tts != nil {
 		c.cancelTTSLocked(false)
 	}
+	listened := c.listenEndLocked()
 	c.avatarShutdown()
 	c.cancelMeetingHoldingLocked()
 	c.finishReplyAudio(true)
@@ -632,11 +681,18 @@ func (c *conversation) shutdown() {
 		t.Stop()
 		delete(c.pending, id)
 	}
+	archive := c.archive()
 	c.mu.Unlock()
 	if tts != nil {
 		tts.Close()
 	}
+	if listened != "" {
+		c.logf("%s", listened)
+	}
 	c.logf("conversation closed %s", c.summary(lines))
+	if archive != nil {
+		c.pl.startArchive(archive)
+	}
 	if up != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = writeJSON(ctx, up, w.close())
@@ -667,4 +723,22 @@ func nilIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// originDevice returns the paired user device ID to attribute a live user-spoken delegation to,
+// or "" when the call must not be attributed to an attended user device (another extension's call,
+// dictation, master-token call without a device, pairing code, or a continuous meeting call that
+// hears non-owner participants).
+func (c *conversation) originDevice() string {
+	if c == nil || c.role == roleExtension || c.dictation {
+		return ""
+	}
+	if c.meeting != nil && c.meeting.continuous {
+		return ""
+	}
+	dev := strings.TrimSpace(c.device)
+	if dev == "" || strings.HasPrefix(dev, "pair_") || strings.HasPrefix(dev, "extension:") {
+		return ""
+	}
+	return dev
 }

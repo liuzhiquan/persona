@@ -780,4 +780,34 @@ struct ModelSwitchAllModelTests {
         #expect(pick.isPinned == true)
         #expect(pick.launcher == "claude")
     }
+
+    @Test func duplicateDirectionPinsUseFirstPinForRowAndEditor() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/direction-pins", json: """
+        {
+          "pins": [
+            {"direction_id": "lead", "provider": "launcher.claude", "model": "first-model", "effort": "high"},
+            {"direction_id": "lead", "provider": "launcher.codex", "model": "later-model", "effort": "low"}
+          ],
+          "leads": [{"direction_id": "lead", "title": "Release readiness", "pinned": true}]
+        }
+        """)
+        hub.on("GET", "/api/v1/model-config/conversation-picks", json: Self.picksJSON)
+        let model = ModelSwitchAllModel(deps: .init(api: { hub.client }))
+        await model.loadPinCounts()
+
+        #expect(model.pinnedDirectionsCount == 1)
+        #expect(model.directionLeadRows.count == 1)
+        let row = try #require(model.directionLeadRows.first)
+        let pin = try #require(row.pin)
+        #expect(pin.provider == "launcher.claude")
+        #expect(pin.model == "first-model")
+        #expect(pin.effort == "high")
+
+        model.startPinEdit(for: row.lead)
+        let draft = try #require(model.pinDraft)
+        #expect(draft.provider == pin.provider)
+        #expect(draft.model == pin.model)
+        #expect(draft.effort == pin.effort)
+    }
 }

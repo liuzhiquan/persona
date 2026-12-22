@@ -314,12 +314,13 @@ func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_p0_fallback_1"}, nil
 	})
+	f.sentItems = map[string][]proto.Item{"chat-1": {{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when production goes down", TS: time.Now().UTC().Add(-2 * time.Minute)}}}
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
 		"title":      "Production outage",
 		"body":       "Primary database unreachable.",
-		"push_level": "P0",
+		"push_level": "P0", "owner_quote": "Notify me when production goes down",
 	}); err != nil {
 		t.Fatalf("notify_user P0: %v", err)
 	}
@@ -370,10 +371,8 @@ func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 	}
 }
 
-// A P0 nobody's device accepted, when its Feishu fallback DM cannot go: with no Feishu bot configured or the lark
-// module off nothing is sent to Feishu and the record says not_configured; with the bot configured but its post
-// failing the failure is recorded. Either way the originating conversation is woken once, so the owner is not left
-// unnotified.
+// A P0 nobody's device accepted: no Feishu bot or lark off records not_configured with no send; a failing bot post
+// records failed. Either way the originating conversation is woken once so the owner is not left unnotified.
 func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T) {
 	prep := func(f *fakeHub) {
 		f.ownModels = true
@@ -383,6 +382,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 			"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
 		}
 		f.known["chat-1"] = true
+		f.sentItems = map[string][]proto.Item{"chat-1": {{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when the disk is full", TS: time.Now().UTC().Add(-2 * time.Minute)}}}
 	}
 	for _, tc := range []struct {
 		name          string
@@ -428,7 +428,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 			if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
 				"title":      "Disk full",
 				"body":       "Root volume at 99%.",
-				"push_level": "P0",
+				"push_level": "P0", "owner_quote": "Notify me when the disk is full",
 			}); err != nil {
 				t.Fatalf("notify_user P0: %v", err)
 			}
@@ -464,8 +464,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 	}
 }
 
-// When notify_user already delivered a Feishu copy (Features.Pushes on), P0 zero-acceptance must not send a second
-// duplicate Feishu DM.
+// When notify_user already copied to Feishu (Features.Pushes on), P0 zero-acceptance must not duplicate the DM.
 func TestP0PushDeliveryFailedDoesNotDuplicateAlreadyCopiedFeishuDM(t *testing.T) {
 	needsLarkLayer(t)
 	f := newFakeHub().withMachine()
@@ -482,12 +481,13 @@ func TestP0PushDeliveryFailedDoesNotDuplicateAlreadyCopiedFeishuDM(t *testing.T)
 	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_initial_copy_1"}, nil
 	})
+	f.sentItems = map[string][]proto.Item{"chat-1": {{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Notify me when payments fail", TS: time.Now().UTC().Add(-2 * time.Minute)}}}
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
 		"title":      "Payment error",
 		"body":       "Webhook failures spiking.",
-		"push_level": "P0",
+		"push_level": "P0", "owner_quote": "Notify me when payments fail",
 	}); err != nil {
 		t.Fatalf("notify_user P0: %v", err)
 	}

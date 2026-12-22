@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { herdrTabName } from '../entry/src/main/ets/core/SessionNaming.ts';
+import { formatCount } from '../entry/src/main/ets/core/LocalePluralize.ts';
 import { sessionNeedsYouTime } from '../entry/src/main/ets/core/NeedsYouTime.ts';
 
 registerHooks({
@@ -512,7 +513,8 @@ test('a parent row shows its family state and running count once, and a child sa
 test('list actions tap on folds and filters, Interrupt taps once it is sent, and Mark all as read succeeds once', async () => {
   const feedback = [];
   const Actions = methodsClass(['toggleGroup', 'toggleFamilyRow', 'toggleIdle', 'foldAll', 'interruptRow', 'confirmMarkAllSeen'],
-    { Haptics: { tap: () => feedback.push('tap'), success: () => feedback.push('success') }, tr: (key) => key, toastCenter: {success: () => {}}, nativeLiveView: {syncFromModel: async () => {}} });
+    { formatCount, Haptics: { tap: () => feedback.push('tap'), success: () => feedback.push('success') },
+      tr: (key) => key, toastCenter: {success: () => {}}, nativeLiveView: {syncFromModel: async () => {}} });
   const page = new Actions(), calls = [];
   let dialog;
   page.getUIContext = () => ({showAlertDialog: value => { dialog = value; }});

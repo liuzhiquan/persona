@@ -12,6 +12,12 @@ type SessionID string
 // String returns the ID as it is on the wire.
 func (v SessionID) String() string { return string(v) }
 
+// TodoID: A to-do.
+type TodoID string
+
+// String returns the ID as it is on the wire.
+func (v TodoID) String() string { return string(v) }
+
 // DeviceID: A paired device: a phone, watch, Mac, web browser.
 type DeviceID string
 

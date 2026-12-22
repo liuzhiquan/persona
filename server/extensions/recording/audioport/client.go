@@ -243,6 +243,17 @@ func idQuery(id string, from int64) string {
 	return q.Encode()
 }
 
+// dayFirstQuery marks the first chunk of a day recording. The host establishes
+// the one 36-hour staging window only for an empty day recording and never
+// extends an existing deadline; the option is inert for later chunks.
+func dayFirstQuery(id string, from int64) string {
+	q := url.Values{}
+	q.Set("id", id)
+	q.Set("from", strconv.FormatInt(from, 10))
+	q.Set("day_first", "1")
+	return q.Encode()
+}
+
 func idOnlyQuery(id string) string {
 	q := url.Values{}
 	q.Set("id", id)
@@ -320,6 +331,20 @@ func (c *Client) Append(ctx context.Context, id string, from int64, pcm []byte) 
 	return decodeState(res)
 }
 
+// AppendDayFirstChunk is Append with the host's explicit day-audio first-chunk
+// option. Use it for a day recording's first upload attempt (including retries):
+// the host creates the staging deadline once and reuses it afterwards.
+func (c *Client) AppendDayFirstChunk(ctx context.Context, id string, from int64, pcm []byte) (State, error) {
+	if len(pcm)%2 != 0 {
+		return State{}, &Error{kind: kindInvalid, code: "invalid_request", message: "PCM must be whole 16-bit samples"}
+	}
+	res, err := c.do(ctx, http.MethodPost, PathAppend, dayFirstQuery(id, from), bytes.NewReader(pcm), "application/octet-stream")
+	if err != nil {
+		return State{}, err
+	}
+	return decodeState(res)
+}
+
 // Sync durably persists appended PCM and the index and returns coverage.
 func (c *Client) Sync(ctx context.Context, id string) (State, error) {
 	res, err := c.do(ctx, http.MethodPost, PathSync, idOnlyQuery(id), nil, "")
@@ -336,6 +361,19 @@ func (c *Client) PutRange(ctx context.Context, id string, from int64, pcm []byte
 		return State{}, &Error{kind: kindInvalid, code: "invalid_request", message: "PCM must be whole 16-bit samples"}
 	}
 	res, err := c.do(ctx, http.MethodPost, PathPutRange, idQuery(id, from), bytes.NewReader(pcm), "application/octet-stream")
+	if err != nil {
+		return State{}, err
+	}
+	return decodeState(res)
+}
+
+// PutRangeDayFirstChunk is PutRange with the day-audio first-chunk option. The
+// returned state is durably synced and the deadline is never extended.
+func (c *Client) PutRangeDayFirstChunk(ctx context.Context, id string, from int64, pcm []byte) (State, error) {
+	if len(pcm)%2 != 0 {
+		return State{}, &Error{kind: kindInvalid, code: "invalid_request", message: "PCM must be whole 16-bit samples"}
+	}
+	res, err := c.do(ctx, http.MethodPost, PathPutRange, dayFirstQuery(id, from), bytes.NewReader(pcm), "application/octet-stream")
 	if err != nil {
 		return State{}, err
 	}

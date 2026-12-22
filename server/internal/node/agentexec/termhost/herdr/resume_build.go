@@ -35,6 +35,7 @@ type BuildDeps interface {
 	WriteMCPConfig() error
 	MCPConfigPath() string
 	AllowedTools(plugin string) string
+	VisitorAllowedTools() string
 	ReadonlyHooksPlugin() string
 	MCPSuffix(spec Launch, q func(string) string) string
 
@@ -92,6 +93,15 @@ func WithDispatchReadonlyEnv(d BuildDeps, cmd string, readonly bool) string {
 	return cmd
 }
 
+// WithVisitorEnv disables Claude Code auto-memory and tool search in the process environment for a visitor Agent.
+func WithVisitorEnv(d BuildDeps, cmd string, visitor bool) string {
+	if !visitor {
+		return cmd
+	}
+	cmd = d.LocalEnvironment("ENABLE_TOOL_SEARCH", "false", cmd)
+	return d.LocalEnvironment("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1", cmd)
+}
+
 // ClaudeCommandLine is the command that starts Claude for spec with args
 // (--session-id / --resume …, mode flags), quoting with q.
 func ClaudeCommandLine(d BuildDeps, spec Launch, args string, q func(string) string) string {
@@ -112,17 +122,22 @@ func ClaudeCommandLine(d BuildDeps, spec Launch, args string, q func(string) str
 		}
 	}
 	cmd := launcher + " " + args
-	for _, dir := range spec.AdditionalDirs {
-		cmd += " --add-dir " + q(dir)
+	if !spec.Visitor {
+		for _, dir := range spec.AdditionalDirs {
+			cmd += " --add-dir " + q(dir)
+		}
 	}
 	if spec.Settings != "" {
 		cmd += " --settings " + q(spec.Settings)
+	}
+	if spec.Visitor {
+		cmd += " --setting-sources " + q("")
 	}
 	if spec.TaskInstructionFile != "" {
 		cmd += " --append-system-prompt-file " + q(spec.TaskInstructionFile)
 	}
 	plugin := "" // read once: the rule and --plugin-dir name the same version
-	if spec.Plugins {
+	if spec.Plugins && !spec.Visitor {
 		plugin = d.PluginDir()
 	}
 	// Refresh the shared mcp.json from the same snapshot the allowedTools list
@@ -131,7 +146,11 @@ func ClaudeCommandLine(d BuildDeps, spec Launch, args string, q func(string) str
 	if err := d.WriteMCPConfig(); err != nil {
 		d.Logf("write agent mcp config for claude command: %v", err)
 	}
-	cmd += " --mcp-config " + q(d.MCPConfigPath()) + " --allowedTools " + q(d.AllowedTools(plugin))
+	if spec.Visitor {
+		cmd += " --mcp-config " + q(d.MCPConfigPath()) + " --allowedTools " + q(d.VisitorAllowedTools()) + " --tools " + q("")
+	} else {
+		cmd += " --mcp-config " + q(d.MCPConfigPath()) + " --allowedTools " + q(d.AllowedTools(plugin))
+	}
 	if spec.Model != "" {
 		cmd += " --model " + q(spec.Model)
 	}
@@ -147,6 +166,9 @@ func ClaudeCommandLine(d BuildDeps, spec Launch, args string, q func(string) str
 	if spec.Display != "" {
 		cmd += " --plugin-dir " + q(spec.Display)
 	}
+	if spec.Visitor {
+		return cmd + " --strict-mcp-config"
+	}
 	return cmd + d.MCPSuffix(spec, q)
 }
 
@@ -160,7 +182,7 @@ func ClaudeResumeArgv(d BuildDeps, spec Launch, id string) (argv []string, ok bo
 	args := "--resume " + id + d.ModeFlags(spec.Mode, spec.Effort) + d.PlanThenFlags(spec.Mode, spec.PlanThen)
 	return ResumeArgv(d, func(q func(string) string) string {
 		return d.WithHerdrAgent(ResumeHerdrAgent(d, "claude"),
-			WithDispatchReadonlyEnv(d, ClaudeCommandLine(d, spec, args, q), spec.DispatchReadonly))
+			WithVisitorEnv(d, WithDispatchReadonlyEnv(d, ClaudeCommandLine(d, spec, args, q), spec.DispatchReadonly), spec.Visitor))
 	})
 }
 

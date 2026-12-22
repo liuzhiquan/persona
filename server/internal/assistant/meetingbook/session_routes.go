@@ -134,15 +134,50 @@ type recordingKBUpdateBookResponse struct {
 
 func (b *sessionRouteHost) registerRecordingKBDocRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/recording/kbdoc/commit", func(w http.ResponseWriter, r *http.Request) {
-		serveRecordingKBDoc(b, w, r, func(ctx context.Context, store recordingwire.KBDocStore, req kbdoc.Commit) (kbdoc.CommitReceipt, error) {
-			for i, asset := range req.Assets {
+		// The auxiliary changes ride beside the ordinary commit fields on the private transport only; the public
+		// kbdoc.Commit contract is unchanged. Only a Core adapter that understands the closed SpeakerTurns kind is
+		// offered this extended request.
+		var envelope struct {
+			kbdoc.Commit
+			Aux []kb.AuxChange `json:"aux,omitempty"`
+		}
+		if !decodeRecordingKBDocRequest(w, r, &envelope) {
+			return
+		}
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		store, err := b.recordingKBDocStore(r.Context())
+		if err != nil {
+			writeRecordingKBDocError(w, err)
+			return
+		}
+		var receipt kbdoc.CommitReceipt
+		if len(envelope.Aux) > 0 {
+			type auxCommitter interface {
+				CommitWithAux(context.Context, kbdoc.Commit, []kb.AuxChange) (kbdoc.CommitReceipt, error)
+			}
+			committer, ok := store.(auxCommitter)
+			if !ok {
+				writeRecordingKBDocError(w, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "auxiliary document commit is not supported by this knowledge base"})
+				return
+			}
+			receipt, err = committer.CommitWithAux(r.Context(), envelope.Commit, envelope.Aux)
+		} else {
+			for i, asset := range envelope.Assets {
 				if len(asset.Data) > kbdoc.MaxAssetBytes {
-					return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams,
-						Field: "assets[" + fmt.Sprintf("%d", i) + "].data", Message: "exceeds the 1 MiB asset limit"}
+					writeRecordingKBDocError(w, &kbdoc.Error{Code: kbdoc.CodeInvalidParams,
+						Field: "assets[" + fmt.Sprintf("%d", i) + "].data", Message: "exceeds the 1 MiB asset limit"})
+					return
 				}
 			}
-			return store.Commit(ctx, req)
-		})
+			receipt, err = store.Commit(r.Context(), envelope.Commit)
+		}
+		if err != nil {
+			writeRecordingKBDocError(w, err)
+			return
+		}
+		writeSessionResult(w, http.StatusOK, receipt)
 	})
 	mux.HandleFunc("/recording/kbdoc/update-book", func(w http.ResponseWriter, r *http.Request) {
 		serveRecordingKBDoc(b, w, r, func(ctx context.Context, store recordingwire.KBDocStore, req recordingKBUpdateBookRequest) (recordingKBUpdateBookResponse, error) {

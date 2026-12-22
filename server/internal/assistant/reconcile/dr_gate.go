@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -84,18 +85,21 @@ func (g *DRGate) SetHub(active bool) {
 	}
 }
 
-// SelectOutboxBatch filters one page of manager_outbox rows into wire items to send and stale item IDs to drop.
+// SelectOutboxBatch filters one page of manager_outbox rows into wire items to send, stale item IDs to drop, and
+// items already settled locally: rows carrying a persisted final receipt settle without asking the hub again, and
+// an unverified P0 the current connection's hub cannot hold locally is held before it reaches an older hub.
 func SelectOutboxBatch(
 	items []db.OutboxItem,
 	now time.Time,
 	pushKeep, broadcastKeep time.Duration,
 	maxBytes int,
 	pushKind, broadcastKind string,
+	hubEnforcesUnverifiedP0 bool,
 	prevSyncErr error,
 	activeSync func() (map[string]bool, error),
 	preparePush func(n assistantwire.Notification) (assistantwire.Notification, bool),
 	deletedBroadcast func(body []byte) (bool, error),
-) (send []assistantwire.OutboxItem, stale []string, after int64, syncErr error, err error) {
+) (send []assistantwire.OutboxItem, stale []string, local []assistantwire.OutboxNotificationResult, localDone []string, after int64, syncErr error, err error) {
 	syncErr = prevSyncErr
 	var validSync map[string]bool
 	size := 0
@@ -104,6 +108,14 @@ func SelectOutboxBatch(
 			break
 		}
 		after = it.Seq
+		if it.Result != "" {
+			var res assistantwire.NotifyResult
+			if json.Unmarshal([]byte(it.Result), &res) == nil && res.OK && !res.Unknown && !res.Queued {
+				local = append(local, assistantwire.OutboxNotificationResult{ID: assistantwire.NotificationID(it.ID), Result: res})
+				localDone = append(localDone, it.ID)
+				continue
+			}
+		}
 		keepFor := pushKeep
 		if it.Kind == broadcastKind {
 			keepFor = broadcastKeep
@@ -117,6 +129,11 @@ func SelectOutboxBatch(
 			var n assistantwire.Notification
 			if json.Unmarshal(it.Body, &n) != nil {
 				stale = append(stale, it.ID)
+				continue
+			}
+			if held, ok := pushgrade.LocalUnverifiedP0Hold(n, hubEnforcesUnverifiedP0); ok {
+				local = append(local, assistantwire.OutboxNotificationResult{ID: assistantwire.NotificationID(it.ID), Result: held})
+				localDone = append(localDone, it.ID)
 				continue
 			}
 			if strings.HasPrefix(it.ID, connectorwire.SyncNoticePrefix) {
@@ -141,7 +158,7 @@ func SelectOutboxBatch(
 		} else {
 			discard, dErr := deletedBroadcast(it.Body)
 			if dErr != nil {
-				return nil, nil, after, syncErr, dErr
+				return nil, nil, local, localDone, after, syncErr, dErr
 			}
 			if discard {
 				stale = append(stale, it.ID)
@@ -152,7 +169,22 @@ func SelectOutboxBatch(
 		size += len(it.Body)
 		send = append(send, w)
 	}
-	return send, stale, after, syncErr, nil
+	return send, stale, local, localDone, after, syncErr, nil
+}
+
+// OutboxResultSaver persists final notification receipts on queued outbox rows. The manager's Postgres store
+// implements it; in-memory test stores without durable rows may omit it.
+type OutboxResultSaver interface {
+	OutboxSaveResults(ctx context.Context, results []assistantwire.OutboxNotificationResult) error
+}
+
+// SaveOutboxResults persists terminal receipts before the card ledger is settled, so a later retry settles locally.
+func SaveOutboxResults(ctx context.Context, store any, results []assistantwire.OutboxNotificationResult) error {
+	saver, ok := store.(OutboxResultSaver)
+	if !ok || len(results) == 0 {
+		return nil
+	}
+	return saver.OutboxSaveResults(ctx, results)
 }
 
 // CheckDeletedBroadcast reports whether raw is a conversation-content broadcast whose conversation was deleted.

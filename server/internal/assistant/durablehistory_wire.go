@@ -141,7 +141,7 @@ func (s *Service) historySession(ctx context.Context, machine, sid string) (prot
 			}
 			return c, true
 		}
-		// Never fall back to logicalDevices.Session on physical segment reads:
+		// Never fall back to logicalhistory.LogicalDevices.Session on physical segment reads:
 		// the logical row carries the active tail segment's revision, not the retired root's.
 		if _, wrapped := s.devs.(*logicalhistory.LogicalDevices); wrapped && ctx.Value(logicalSourceKey{}) != nil {
 			return proto.Session{}, false

@@ -124,6 +124,8 @@ func (n *Node) asideRefusal(s proto.Session) (agent, reason string) {
 		return "", "Side chats of this kind are for assistant conversations"
 	case isGuest:
 		return "", "A guest conversation cannot have a side chat"
+	case n.isVisitorSession(id):
+		return "", "A visitor session cannot have a side chat"
 	case s.Archived:
 		return "", "This conversation is archived"
 	case s.Starting:

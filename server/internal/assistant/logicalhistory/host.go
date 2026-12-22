@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/contextbudget"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -134,6 +135,7 @@ type Component struct {
 	openPlanIDs         OpenPlanIDsFunc
 	replyMarksOn        OwnerSettingFunc
 	replyMarks          replyMarkBook
+	contexts            contextbudget.Book // each conversation's last assistant.context answer
 }
 
 // New is logical history on h and the write port w, with empty books. A history-only test may pass a nil w.

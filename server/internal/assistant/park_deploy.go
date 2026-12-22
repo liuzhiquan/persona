@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	identitypkg "github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/update"
 	"slices"
 	"strings"
 	"time"
@@ -50,7 +52,11 @@ func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *InboxItem
 		return todoForwardDelivery{}, false
 	}
 	if hub, err := s.runningHubCommit(ctx); err == nil {
-		list := s.deployedListFor(hub)
+		paths := s.deploy.listPaths
+		if paths == nil {
+			paths = update.DeployedCommitPaths(identitypkg.HomeDir())
+		}
+		list := s.deploy.files.For(hub, paths)
 		if strings.EqualFold(hub, d.Commit) || list != nil && strings.EqualFold(list.Repository(), d.Repository) && list.Contains(d.Commit) {
 			return todoForwardDelivery{}, false
 		}
@@ -97,7 +103,11 @@ func (s *Service) sweepParkDeployments(now time.Time, hub string) {
 		if len(tasks) == 0 {
 			return
 		}
-		manifest := s.deployedListFor(hub)
+		paths := s.deploy.listPaths
+		if paths == nil {
+			paths = update.DeployedCommitPaths(identitypkg.HomeDir())
+		}
+		manifest := s.deploy.files.For(hub, paths)
 		results := map[parkDeployment]parkDeploymentObservation{}
 		for _, t := range tasks {
 			if ctx.Err() != nil {

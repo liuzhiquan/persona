@@ -20,10 +20,7 @@ import (
 // #8268 over the bus: notify_user's copy to the Feishu bot follows what the hub's low-distraction mode decided for the
 // same push. The hub's whole HTTP stack and push grading, the assistant manager over the bus with its state in
 // Postgres, a fake node for the assistant's machine, and the Feishu bot faked where the manager reaches it (app.call).
-// With the switch on: a side conversation's ordinary notice is held and not copied, its P0 notice and the main
-// conversation's ordinary one are copied, and a notice whose related key alerted within 12 hours is held as a repeat
-// and not copied. With the switch off every notice is copied, a repeated key too. A copied notice's answer says the
-// copy was delivered.
+// Ordinary and unverified P0 notices are held and not copied with the switch on, and held by the decision gate with it off.
 func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 	h, srv, hubDB := newBusHub(t)
 	store := managerDB(t, h)
@@ -144,13 +141,13 @@ func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 		reason                   string // the hub's intercept reason when it held the push
 	}{
 		{true, "side-2", "side ordinary", "", "", false, "ln_p1_held"},
-		{true, "side-2", "side P0", "P0", "pr-1", true, ""},
+		{true, "side-2", "side P0", "P0", "pr-1", false, "ln_p1_held"},
 		{true, "main-1", "main ordinary", "", "", false, "ln_p1_held"}, // held like any unrequested notice since #22529
-		{true, "side-2", "side repeat of pr-1", "", "pr-1", false, "ln_dedup_12h"},
-		{true, "main-1", "main P1 repeat of pr-1", "P1", "pr-1", false, "ln_dedup_12h"},
+		{true, "side-2", "side repeat of pr-1", "", "pr-1", false, "ln_p1_held"},
+		{true, "main-1", "main P1 repeat of pr-1", "P1", "pr-1", false, "ln_p1_held"},
 		{false, "side-2", "side ordinary, switch off", "", "", false, ""},
-		{false, "side-2", "side pr-2, switch off", "P0", "pr-2", true, ""},
-		{false, "side-2", "side pr-2 again, switch off", "P0", "pr-2", true, ""},
+		{false, "side-2", "side pr-2, switch off", "P0", "pr-2", false, ""},
+		{false, "side-2", "side pr-2 again, switch off", "P0", "pr-2", false, ""},
 	}
 	gradingOn := false
 	// A core-only build has no Lark provider. Its absent copies are correct; the hub's grading, hold and

@@ -71,8 +71,12 @@ class HealthEntryScreenTest {
         val sidebar = AssistantSidebarHost()
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
-                CompositionLocalProvider(LocalAssistantSidebarHost provides sidebar) {
+                CompositionLocalProvider(
+                    LocalAssistantSidebarHost provides sidebar,
+                    LocalHubFeatures provides setOf("modules", "module.health"),
+                ) {
                     AssistantScreen(navigator, hub, hub, hub::startConversation, composerService = null, mainConversationSender = hub,
+                        connection = ConnectionState.Online,
                         assistantChatContent = { key, options ->
                             hub.embeddedHealth[key] = options.healthChat
                             Text("chat:${key.sessionId}")

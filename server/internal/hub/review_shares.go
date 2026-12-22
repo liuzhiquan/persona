@@ -86,7 +86,7 @@ func reviewSnapshotStatus(snapshot db.ReviewSnapshot, now time.Time) string {
 
 func (host reviewHost) PublicURL(rawToken string) string {
 	h := host.hub
-	if origin := h.sharingOrigin(); origin != "" {
+	if origin := h.sharing().SharingOrigin(); origin != "" {
 		return origin + reviewPagePrefix + rawToken
 	}
 	if h.cfg != nil && strings.TrimSpace(h.cfg.PublicURL) != "" {
@@ -114,7 +114,7 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 		dir = h.cfg.dir
 	}
 	publicshare.ServeSite(w, r, dir, webDist, func() bool {
-		origin, dedicated := h.sharingDispatchTarget()
+		origin, dedicated := h.sharing().SharingDispatchTarget()
 		return dedicated && origin != "" && publicshare.MatchesOriginHost(r, origin)
 	})
 }

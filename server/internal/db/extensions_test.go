@@ -305,7 +305,7 @@ func TestExtensionRows(t *testing.T) {
 	if err := d.PutExtension(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	r.Version, r.PreviousVersion, r.Remote, r.Enabled = "1.3.0", "1.2.0", &extension.Remote{RPCSocket: "/tmp/r.sock"}, false
+	r.Version, r.PreviousVersion, r.Remote, r.Enabled, r.LegacyDataOwner = "1.3.0", "1.2.0", &extension.Remote{RPCSocket: "/tmp/r.sock"}, false, true
 	if err := d.PutExtension(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestExtensionRows(t *testing.T) {
 	}
 	got := rows[0]
 	if got.Version != "1.3.0" || got.PreviousVersion != "1.2.0" || got.Enabled || got.Remote == nil || got.Remote.RPCSocket != "/tmp/r.sock" ||
-		got.Granted.Network[0] != "notes.example.com" || !got.InstalledAt.Equal(at) || !reflect.DeepEqual(got.WebBundleLineage, r.WebBundleLineage) {
+		got.Granted.Network[0] != "notes.example.com" || !got.InstalledAt.Equal(at) || !got.LegacyDataOwner || !reflect.DeepEqual(got.WebBundleLineage, r.WebBundleLineage) {
 		t.Fatalf("%+v", got)
 	}
 	var cfg map[string][]string

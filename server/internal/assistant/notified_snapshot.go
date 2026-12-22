@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
@@ -116,21 +115,4 @@ func (s *Service) readNotified(ctx context.Context, now time.Time) ([]prompts.Sn
 // filter/window/clip/truncation implementation is the pure notifylog.SnapshotList (B2 extraction).
 func notifiedForSnapshot(items []assistantwire.NotificationRecord, now time.Time, loc *time.Location) ([]prompts.SnapshotNotified, int) {
 	return notifylog.SnapshotList(items, now, loc, notifiedSource)
-}
-
-// contextRevisions numbers the snapshots the hub makes, in the order their live parts were read: a node that has
-// already sent a newer one can tell an older answer that came late (assistantwire.ContextResult.Revision). The number
-// is a clock reading that never goes back, so it also keeps its order across a hub restart.
-type contextRevisions struct {
-	mu   sync.Mutex
-	last int64
-}
-
-// readLive runs read and numbers its result in one step: two snapshots are numbered in the order they read.
-func (c *contextRevisions) readLive(read func()) int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	read()
-	c.last = max(c.last+1, time.Now().UnixNano())
-	return c.last
 }

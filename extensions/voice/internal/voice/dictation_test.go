@@ -335,8 +335,8 @@ func TestDictationTranscriptsSuppressReplies(t *testing.T) {
 	if messages := hub.messages(); len(messages) != 0 {
 		t.Fatalf("dictation sent generated work to a conversation: %+v", messages)
 	}
-	if hub.following("main1") {
-		t.Fatal("dictation follows the main conversation")
+	if subscribes, _ := hub.subscribes("main1"); subscribes != 0 {
+		t.Fatalf("dictation subscribed to the main conversation %d times", subscribes)
 	}
 	if starts := live.Starts(); len(starts) != 1 {
 		t.Fatalf("dictation used %d upstream sessions while forwarding transcripts, want 1", len(starts))

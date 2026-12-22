@@ -18,6 +18,31 @@ export const SAVED_PROMPTS_MANAGEMENT_LINK: WorkbenchManagementLink = {
   assistantScoped: true,
 };
 
+const NAV_PAGE_DESC_KEYS: Readonly<Record<string, string>> = {
+  home: "settings-ui-layout.nav_page_desc_home",
+  inbox: "settings-ui-layout.nav_page_desc_inbox",
+  messages: "settings-ui-layout.nav_page_desc_messages",
+  starred: "settings-ui-layout.nav_page_desc_starred",
+  "workspace-board": "settings-ui-layout.nav_page_desc_workspace_board",
+  todos: "settings-ui-layout.nav_page_desc_todos",
+  tasks: "settings-ui-layout.nav_page_desc_tasks",
+  "personal-todos": "settings-ui-layout.nav_page_desc_personal_todos",
+  routines: "settings-ui-layout.nav_page_desc_routines",
+  kb: "settings-ui-layout.nav_page_desc_kb",
+  machines: "settings-ui-layout.nav_page_desc_machines",
+  "review-center": "settings-ui-layout.nav_page_desc_review_center",
+  published: "settings-ui-layout.nav_page_desc_published",
+  settings: "settings-ui-layout.nav_page_desc_settings",
+  health: "settings-ui-layout.nav_page_desc_health",
+  meetings: "settings-ui-layout.nav_page_desc_meetings",
+  mail: "settings-ui-layout.nav_page_desc_mail",
+  "weekly-review": "settings-ui-layout.nav_page_desc_weekly_review",
+};
+
+export function navPageDescriptionFor(pageKey: string): string {
+  return t(NAV_PAGE_DESC_KEYS[pageKey] ?? "settings-ui-layout.nav_page_desc_extension");
+}
+
 export function historyReasonLabel(reason: LayoutSnapshotReason): string {
   switch (reason) {
     case "pre_edit":
@@ -119,13 +144,20 @@ export function formatClients(clients: readonly WorkbenchPlatform[]): string {
 }
 
 export function formatLimitTextFor(region: WorkbenchRegionDef, opt: number): string {
-  return opt === 0
-    ? t(
-        region.id === "core/navigation.sidebar-conversations"
-          ? "settings-ui-layout.limit_all_items"
-          : "settings-ui-layout.limit_unlimited",
-      )
-    : t("settings-ui-layout.limit_unit", { count: opt });
+  if (opt === 0) {
+    if (region.containerKind === "ordered_with_more") {
+      return `${t("settings-ui-layout.limit_all_items")} → ${t("settings-ui-layout.nav_group_more")} (0)`;
+    }
+    return t(
+      region.id === "core/navigation.sidebar-conversations"
+        ? "settings-ui-layout.limit_all_items"
+        : region.id === "core/navigation.mobile-tab-bar" || region.containerKind !== "ordered_pinned"
+          ? "settings-ui-layout.limit_unlimited"
+          : "settings-ui-layout.limit_unit",
+      { count: opt },
+    );
+  }
+  return t("settings-ui-layout.limit_unit", { count: opt });
 }
 
 export function formatManagementLinkTitle(link: WorkbenchManagementLink, assistantName: string): string {

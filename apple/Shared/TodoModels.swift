@@ -919,9 +919,10 @@ extension APIClient {
             let data = try await request("PATCH", "/api/v1/todos/\(encId)", body: change)
             return try checkedTodoIdentity(try JSON.decoder.decode(TodoResponse.self, from: data).todo, expected: id)
         case .personal:
-            // The Personal module rejects unknown fields: `project` belongs to Core Tasks and is never sent here.
+            // The Personal module rejects unknown fields: `project` belongs to Core Tasks and is never sent there.
+            // The legacy `/todos` route accepted project on ordinary rows, so N-1 keeps that behavior.
             var personalChange = change
-            personalChange.project = nil
+            if taskRouteFeatures.personalTodosRoute != .legacy { personalChange.project = nil }
             return try await TaskRouteFallback.personalWrite(api: self) {
                 let data = try await request("PATCH", "/api/v1/modules/personal-todos/items/\(encId)", body: personalChange)
                 let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item

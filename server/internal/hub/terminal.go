@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -102,48 +103,16 @@ type termCtl struct {
 	Rows int `json:"rows"`
 }
 
-type termFrame struct {
-	Seq  int    `json:"seq"`
-	Full bool   `json:"full"`
-	Cols int    `json:"cols"`
-	Rows int    `json:"rows"`
-	Data string `json:"data"`
-}
+type termFrame = extterminal.Frame
 
-// termPush is a terminal frame as the apps get it, typed so a frame costs no map and no key sort. Fields are in sorted
-// key order, the bytes the map[string]any it replaced encoded to.
-type termPush struct {
-	Cols      int    `json:"cols"`
-	Data      string `json:"data"`
-	Epoch     string `json:"epoch"`
-	Full      bool   `json:"full"`
-	MachineID string `json:"machine_id"`
-	Rows      int    `json:"rows"`
-	Seq       int    `json:"seq"`
-	SessionID string `json:"session_id"`
-	Type      string `json:"type"` // "terminal"
-}
+type termPush = extterminal.FramePush
 
 func termMessage(machineID, sessionID, epoch string, f termFrame) termPush {
-	return termPush{Type: "terminal", MachineID: machineID, SessionID: sessionID, Epoch: epoch,
-		Seq: f.Seq, Full: f.Full, Cols: f.Cols, Rows: f.Rows, Data: f.Data}
+	return extterminal.FrameMessage(machineID, sessionID, epoch, f)
 }
 
-// replay is what a subscriber holding (epoch, after) is missing: the frames after its last when it is on this stream
-// and the kept frames still reach back to it, else everything from the whole frame.
 func (r *termRelay) replay(epoch string, after int) []termFrame {
-	if len(r.frames) == 0 {
-		return nil
-	}
-	if epoch == r.epoch && after >= r.frames[0].Seq {
-		for i, f := range r.frames {
-			if f.Seq > after {
-				return r.frames[i:]
-			}
-		}
-		return nil
-	}
-	return r.frames
+	return extterminal.ReplayFrames(r.epoch, epoch, after, r.frames)
 }
 
 // terminalSubscribe adds an app to a session's terminal. ctl: the app wants to drive it at that grid (the phone's

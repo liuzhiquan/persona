@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -837,10 +838,10 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			cardSessionMissing := leaves && err != nil && msg.Card != "" && supervisequeue.CardSessionMissing(err)
 			if leaves && err != nil && (failure == relayFailedGone || cardSessionMissing) {
 				// Dropped: a hand-over it carried will not be tried again, marked before the queue without it is saved.
-				s.handoverEnded(msg.Handover, handoverGone)
+				s.handovers.Ended(msg.Handover, relayfold.HandoverGone)
 				switch {
 				case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
-					then = func(ctx context.Context) { s.tellRelayRefused(ctx, machine, id, msg, handoverGone) }
+					then = func(ctx context.Context) { s.tellRelayRefused(ctx, machine, id, msg, relayfold.HandoverGone) }
 				case msg.Tool == superviseTool:
 					then = func(ctx context.Context) { s.markRelayTaskResultOutcome(ctx, msg, assistantwire.TaskResultUnconfirmed) }
 				case msg.Tool == askAnswerTool && !strings.HasPrefix(msg.From, approvalResultFrom):
@@ -1364,4 +1365,57 @@ func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
 		text := supervisequeue.RenderRelayQueueTimeout(lang, promptLang, loc, a.to, name, a.excerpt, a.queuedAt, a.waited, running, starting, a.ownerTurn, a.rateLimit, offline, a.pos, a.total, a.attemptWait)
 		s.relayOrQueue(ctx, a.from, relayMsg{From: a.to, FromTitle: name, Tool: relaypriority.RelayAlertTool, Text: text, At: now.UTC()})
 	}
+}
+
+// relayHandoverMarks are, of the relay queue, when the replies queued for conversation asker that name a hand-over were
+// made, by hand-over, and the hand-overs whose message is queued for conversation replier after a try that may have
+// gone in (in doubt).
+func (s *Service) relayHandoverMarks(asker, replier string) (answered map[string][]time.Time, inDoubt map[string]bool) {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	answered, inDoubt = map[string][]time.Time{}, map[string]bool{}
+	if !s.relayLocked(context.Background()) {
+		return answered, inDoubt
+	}
+	for _, m := range b.st.Queue[asker] {
+		if m.Answers != "" {
+			answered[m.Answers] = append(answered[m.Answers], m.At)
+		}
+	}
+	for _, m := range b.st.Queue[replier] {
+		if m.Handover != "" && !m.TriedAt.IsZero() {
+			inDoubt[m.Handover] = true
+		}
+	}
+	return answered, inDoubt
+}
+
+// queueLeads are the conversations that are a direction's lead (isLeader), for a drain to rank a hand-over in a lead's
+// queue ahead of the rest (relayMsg.rankIn). They are read before the relay lock is taken, and only while a queue holds a
+// hand-over, the one message whose rank they change: nil otherwise. One queued meanwhile ranks with the rest until the
+// next drain.
+func (s *Service) queueLeads(ctx context.Context) map[string]bool {
+	b := &s.relays
+	b.mu.Lock()
+	held := false
+	if s.relayLocked(ctx) {
+		for _, q := range b.st.Queue {
+			if slices.ContainsFunc(q, func(m relayMsg) bool { return m.Handover != "" }) {
+				held = true
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+	if !held {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, id := range s.supervisors(ctx).ActiveIDs(ctx) {
+		if s.supervisionRoleOf(ctx, id).IsLeader() {
+			out[id] = true
+		}
+	}
+	return out
 }

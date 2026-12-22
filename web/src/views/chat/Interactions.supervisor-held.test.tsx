@@ -84,6 +84,28 @@ describe("a card the task's supervisor holds", () => {
     expect(offers(t("chat-interactions.deny"))).toBe(false);
   });
 
+  it("says what a held permission asks, not the owner's question (#38758)", () => {
+    const held = { ...permission, delegating: true };
+    getState().interactions = [held];
+    render(held);
+    expect(host.textContent).toContain(t("chat-delegate.supervisor_held_permission", { tool: "Bash" }));
+    expect(host.textContent).not.toContain(t("chat-interactions.permission_title", { tool: "Bash" }));
+  });
+
+  it("turns into the user's card in place once its supervisors hand it over, saying why (#38697)", () => {
+    const held = { ...permission, delegating: true };
+    getState().interactions = [held];
+    render(held);
+    const reason = "The supervising conversation can't receive messages, so this one is yours to decide.";
+    const handed: Interaction = { ...permission, delegate: { reason } };
+    getState().interactions = [handed];
+    render(handed); // the same open page: no new mount of the view, only the card's new state
+    expect(host.querySelector("[data-supervisor-held]")).toBeNull();
+    expect(offers(t("chat-interactions.allow"))).toBe(true);
+    expect(offers(t("chat-interactions.deny"))).toBe(true);
+    expect(host.querySelector("[data-delegate-context]")?.textContent).toContain(reason);
+  });
+
   it("is refused by answerCard without a request, whatever page asks", async () => {
     const r = await answerCard({ ...screen, delegating: true }, { option: "1" });
     expect(r).toEqual({ ok: false, error: t("chat-delegate.supervisor_held_refused") });

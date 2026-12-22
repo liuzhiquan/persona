@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"slices"
 	"strings"
 	"sync"
@@ -269,7 +270,7 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Inter
 	}
 	op := *operation
 	caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
-	gate := autonomy.EvaluatePreparedCard(caller, *ix, func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r }, op)
+	gate := autonomy.EvaluatePreparedCard(caller, *ix, func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r }, op)
 	if !gate.Allowed() {
 		if op.ExtensionConfig != nil && !caller.Trusted() {
 			autonomy.MarkTaintedFallback(ix)
@@ -313,7 +314,7 @@ func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, 
 }
 
 func (s *Service) tryAutonomousRoutineCheck(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	return autonomy.ExecuteRoutineCheck(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r })
+	return autonomy.ExecuteRoutineCheck(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r })
 }
 
 func (s *Service) autonomyCaptureHooks() autonomy.CaptureHooks {

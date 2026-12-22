@@ -104,16 +104,6 @@ func TestCardLinksEscalatePropagation(t *testing.T) {
 	}
 }
 
-func TestCardLinksReuseVisualPolicy(t *testing.T) {
-	links := normalizedCardLinks("https://example.com/old", []visualLink{{Label: " Labeled ", URL: "https://example.com/new"}, {Label: "Duplicate", URL: "https://example.com/new"}, {Label: "Bad", URL: "javascript:alert(1)"}})
-	if len(links) != 2 || links[0].Label != "Labeled" || links[1].URL != "https://example.com/old" {
-		t.Fatalf("unsafe or duplicate links: %+v", links)
-	}
-	if len(normalizedCardLinks("", nil)) != 0 {
-		t.Fatal("empty legacy card gained links")
-	}
-}
-
 func TestCardLinksTaskEscalation(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	ix := askQuestion("linked-task", "worker-1")

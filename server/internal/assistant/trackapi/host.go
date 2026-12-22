@@ -111,6 +111,12 @@ type Kind interface {
 	Disabled() string
 }
 
+// spaceBindingKind is implemented by verified extension kinds. The installation generation is copied onto the new
+// track once; request JSON cannot supply or change it.
+type spaceBindingKind interface {
+	SpaceBinding() (extension, installation string, ok bool)
+}
+
 // Component is the tracks API on a Host. It keeps no state of its own: the root makes one when it binds the routes.
 type Component struct {
 	host Host

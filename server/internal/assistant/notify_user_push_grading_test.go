@@ -137,6 +137,7 @@ func TestNotifyUserScheduledBriefingGrading(t *testing.T) {
 				Repeat: schedule.RepeatDaily, Push: tc.push, EveryRunNotice: tc.every, Facts: tc.facts}
 			if tc.facts {
 				task = schedule.TasksFrom(schedule.DefaultRoutines(s.lang(t.Context())), nil)[0]
+				task.CreatedBy = "device"
 			}
 			if tc.approved {
 				task.NoticeGrant = task.NoticeBasis()
@@ -164,8 +165,8 @@ func TestNotifyUserScheduledBriefingGrading(t *testing.T) {
 			}
 			out, err := s.runTool(context.Background(), "server", "routine-conv", "notify_user", json.RawMessage(`{"title":"Ready","body":"Report complete","push_level":"P1"}`))
 			if err != nil || len(hub.pushes) != 1 || hub.pushes[0].ScheduledBriefing != tc.want ||
-				hub.pushes[0].Level != assistantwire.LevelP1 || strings.Contains(out, "push_grading=scheduled_briefing") != tc.want {
-				t.Fatalf("answer %q, pushes %+v, error %v", out, hub.pushes, err)
+				hub.pushes[0].Level != assistantwire.LevelP1 || strings.Contains(out, "push_grading=scheduled_briefing") != tc.want || tc.facts && (hub.pushes[0].GateClass != assistantwire.PushGateSubscribed || cardsToday(t, s)[cardNotifyScheduled].Category != 7 || cardsToday(t, s)[cardNotifyScheduled].N != 1 || cardsToday(t, s)[cardNotifyUser].N != 0) {
+				t.Fatalf("answer %q, pushes %+v, cards %+v, error %v", out, hub.pushes, cardsToday(t, s), err)
 			}
 		})
 	}
@@ -236,8 +237,8 @@ func TestNotifyUserAccountsForPush(t *testing.T) {
 		if (err != nil) != (failure != nil) {
 			t.Fatalf("answer = %q, err = %v; refusal = %v", out, err, failure)
 		}
-		if failure == nil && (out != i18n.T(s.lang(t.Context()), "assistant-notify.dispatched_notice") || len(f.pushed()) != 1 || f.pushed()[0].Level != assistantwire.LevelP0) {
-			t.Fatalf("urgent push changed: answer = %q, pushes = %+v", out, f.pushed())
+		if failure == nil && (out != i18n.T(s.lang(t.Context()), "assistant-notify.dispatched_notice") || len(f.pushed()) != 1 || f.pushed()[0].Level != assistantwire.LevelP1 || f.pushed()[0].GateClass != assistantwire.PushGateSilent) {
+			t.Fatalf("unreferenced P0 push changed: answer = %q, pushes = %+v", out, f.pushed())
 		}
 		if recs := getTestNotifications(t, s); len(recs) != 1 || recs[0].DeliveryFailed != (failure != nil) {
 			t.Fatalf("notification ledger = %+v, refusal = %v", recs, failure)

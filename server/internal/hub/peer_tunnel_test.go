@@ -29,7 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/hub/tunneltest"
+	"github.com/nwverse/persona/server/internal/hub/federation/tunneltest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -324,7 +324,7 @@ func startPostgresDevicesManager(t *testing.T, primary *realTunnelHub, pg *db.DB
 		}
 	})
 	eventually(t, 10*time.Second, "sharing-capable manager connected on primary", func() bool {
-		conn, cap := primary.h.shareManagerState(devicesOwner)
+		conn, cap := primary.h.sharing().ShareManagerState(devicesOwner)
 		return conn && cap
 	})
 }

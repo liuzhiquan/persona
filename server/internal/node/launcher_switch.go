@@ -556,6 +556,12 @@ func (n *Node) switchNowElsewhere(method, id string, params json.RawMessage) err
 // drops the switch; so does a failed switch, as for a message. A session that is not running, with launcher given
 // (from: the one the caller saw it on), has its record pointed at that launcher instead (retargetStopped).
 func (n *Node) switchIdle(ctx context.Context, id, launcher, from, model string) error {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	if n.isVisitorSession(id) {
+		return refusal(proto.CodeSwitchUnsupported, "visitor sessions cannot switch launchers", nil)
+	}
 	unlock, err := n.inputTurn(ctx, id)
 	if err != nil {
 		return err

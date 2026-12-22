@@ -455,60 +455,6 @@ func (e *visibilityPreflightExtensions) InboxVisibilityPreflight(name string) bo
 	return e.tools[name]
 }
 
-func TestInboxVisibilityMixedThreadAndAtMeVetoBeforeConnectorCall(t *testing.T) {
-	h, _, it := handledHub(t)
-	ext := &policyExtensions{read: map[string]bool{"lark_messages": true, "lark_chats": true}}
-	setupVisibilityConnectorTools(t, h, it, ext, visibilityTestConfig(), "lark_messages", "lark_chats")
-	for _, call := range [][2]string{
-		{"lark_messages", `{"chat_id":"synthetic-allowed-group","thread":"synthetic-private-thread"}`},
-		{"lark_chats", `{"filter":"at_me"}`}, {"lark_chats", `{"filter":"recent"}`},
-	} {
-		if res := callVisibilityTool(t, h, call[0], call[1]); !res.IsError {
-			t.Errorf("visibility allowed %s %s: %+v", call[0], call[1], res)
-		}
-	}
-	if len(ext.calls) != 0 {
-		t.Fatalf("mixed-thread or at_me veto reached connector: %v", ext.calls)
-	}
-	if res := callVisibilityTool(t, h, "lark_messages", `{"chat_id":"synthetic-allowed-group"}`); res.IsError || len(ext.calls) != 1 {
-		t.Fatalf("ordinary metadata read lark_messages: %+v calls=%v", res, ext.calls)
-	}
-}
-
-func TestInboxVisibilityDirectToolsRequireProviderPreflight(t *testing.T) {
-	for _, capable := range []bool{false, true} {
-		t.Run(map[bool]string{false: "older provider fails closed", true: "declared preflight allows provider check"}[capable], func(t *testing.T) {
-			h, _, it := handledHub(t)
-			base := &policyExtensions{
-				read:    map[string]bool{"lark_messages": true, "lark_chats": true},
-				results: map[string]proto.ToolResult{"lark_chats": proto.TextResult(`{"chats":[],"total":0}`, false)},
-			}
-			ext := &visibilityPreflightExtensions{policyExtensions: base, tools: map[string]bool{"lark_messages": capable, "lark_chats": capable}}
-			setupVisibilityConnectorTools(t, h, it, ext, &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, DirectChats: true}, "lark_messages", "lark_chats")
-			for _, call := range [][2]string{{"lark_messages", `{"chat_id":"synthetic-unlisted-chat"}`}, {"lark_chats", `{"filter":"recent"}`}} {
-				if res := callVisibilityTool(t, h, call[0], call[1]); res.IsError == capable {
-					t.Errorf("capable=%v: %s returned %+v", capable, call[0], res)
-				}
-			}
-			wantCalls := map[bool]int{false: 0, true: 2}[capable]
-			if len(base.calls) != wantCalls {
-				t.Fatalf("capable=%v: connector calls = %v, want %d", capable, base.calls, wantCalls)
-			}
-			res := callVisibilityTool(t, h, "lark_chats", `{"filter":"at_me"}`)
-			if capable {
-				wantCalls++
-			}
-			if res.IsError == capable || len(base.calls) != wantCalls {
-				t.Fatalf("capable=%v at_me: res=%+v calls=%v want=%d", capable, res, base.calls, wantCalls)
-			}
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = nil })
-			if res := callVisibilityTool(t, h, "lark_chats", `{"filter":"at_me"}`); res.IsError || len(base.calls) != wantCalls+1 {
-				t.Fatalf("capable=%v empty visibility at_me: %+v calls=%v", capable, res, base.calls)
-			}
-		})
-	}
-}
-
 func TestInboxVisibilityDraftVetoBeforeModel(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "current configuration", true: "persistent marker"}[persistent], func(t *testing.T) {

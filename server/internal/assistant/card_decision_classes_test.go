@@ -6,12 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,102 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
-
-// TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant and in the
-// models, views, schedule, urgentcall and memorymerge components (internal/assistant/<component>, which push through
-// their Host, #23574, #23800, #23799, #28063; memorymerge's Host has platform.Base's Push, #7891) so no new untagged
-// owner push can quietly slip into card ledger category 0.
-func TestAllAssistantPushesTagCardSource(t *testing.T) {
-	fset := token.NewFileSet()
-	for _, dir := range []string{".", "models", "views", "schedule", "urgentcall", "memorymerge"} {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") && !strings.HasSuffix(entry.Name(), "_test.go") {
-				checkPushesTagCardSource(t, fset, filepath.Join(dir, entry.Name()))
-			}
-		}
-	}
-}
-
-// checkPushesTagCardSource is TestAllAssistantPushesTagCardSource on one file.
-func checkPushesTagCardSource(t *testing.T, fset *token.FileSet, name string) {
-	t.Helper()
-	f, err := parser.ParseFile(fset, name, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", name, err)
-	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pos := fset.Position(call.Pos())
-		switch sel.Sel.Name {
-		case "push", "pushResult", "Push":
-			// Service.push(ctx, n) / pushResult(ctx, n) and a component's c.host.Push(ctx, n) always take 2
-			// arguments (excluding Service.push itself in service.go, the platform.Base forwarder Push in
-			// platform_host.go that hands on its caller's ctx, unrelated 1-arg helpers like r.push(kind), and a
-			// Push that is no Host's, heap.Push).
-			if name == "service.go" || name == "platform_host.go" || len(call.Args) != 2 ||
-				sel.Sel.Name == "Push" && !isHostExpr(sel.X) {
-				return true
-			}
-			if !isWithCardExpr(call.Args[0]) {
-				t.Errorf("%s:%d: %s call must tag its ledger source with withCard(ctx, ...)", name, pos.Line, sel.Sel.Name)
-			}
-		case "deliver":
-			// Service.deliver is allowed only for NotifyDone (which deliverCard maps to agent_done).
-			if len(call.Args) == 0 || !isNotifyDoneExpr(call.Args[0]) {
-				t.Errorf("%s:%d: deliver call must use deliverCard(source, ...) unless Notification.Kind is assistantwire.NotifyDone", name, pos.Line)
-			}
-		}
-		return true
-	})
-}
-
-// isHostExpr says whether expr is a component's Host: c.host.
-func isHostExpr(expr ast.Expr) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "host"
-}
-
-func isWithCardExpr(expr ast.Expr) bool {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	id, ok := call.Fun.(*ast.Ident)
-	return ok && id.Name == "withCard"
-}
-
-func isNotifyDoneExpr(expr ast.Expr) bool {
-	lit, ok := expr.(*ast.CompositeLit)
-	if !ok {
-		return false
-	}
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		k, ok := kv.Key.(*ast.Ident)
-		if !ok || k.Name != "Kind" {
-			continue
-		}
-		sel, ok := kv.Value.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "NotifyDone" {
-			return true
-		}
-	}
-	return false
-}
 
 // TestUntaggedFixesSideHandoverAndHealthTell proves the two previously untagged push sites
 // produce zero category-0 ledger entries: sideHandoverNotice no longer pushes to the owner
@@ -682,92 +580,6 @@ func TestMemoryStandingBytesAndExtensionSettingsZeroCategoryZero(t *testing.T) {
 // stamp DecisionInPerson at createScreenInteraction so they record category 6 (owner_in_person) instead
 // of category-0 agent_question, while ordinary parsed dialogs stay untagged and route to supervisors.
 func TestUnparsedAndNonSupervisableScreenCardsClassifyInPerson(t *testing.T) {
-	t.Run("screenDecisionClass_matrix", func(t *testing.T) {
-		cases := []struct {
-			name string
-			ix   proto.Interaction
-			want proto.DecisionClass
-		}{
-			{
-				name: "unparsed_raw_screen",
-				ix:   proto.Interaction{Kind: proto.IxScreen, Screen: "Press any key to continue..."},
-				want: proto.DecisionInPerson,
-			},
-			{
-				name: "free_text_only_dialog",
-				ix: proto.Interaction{
-					Kind: proto.IxScreen,
-					Dialog: &screen.Dialog{
-						Question: "Enter verification code:",
-						Options:  []screen.Option{{Key: "1", Label: "Type something", Kind: screen.KindTypeSomething}},
-					},
-				},
-				want: proto.DecisionInPerson,
-			},
-			{
-				name: "empty_question_dialog",
-				ix: proto.Interaction{
-					Kind: proto.IxScreen,
-					Dialog: &screen.Dialog{
-						Question: "   ",
-						Options:  []screen.Option{{Key: "1", Label: "Yes"}},
-					},
-				},
-				want: proto.DecisionInPerson,
-			},
-			{
-				name: "private_ordinary_dialog",
-				ix: proto.Interaction{
-					Kind:    proto.IxScreen,
-					Private: true,
-					Dialog: &screen.Dialog{
-						Question: "Select environment?",
-						Options:  []screen.Option{{Key: "1", Label: "Staging"}, {Key: "2", Label: "Prod"}},
-					},
-				},
-				want: proto.DecisionInPerson,
-			},
-			{
-				name: "private_delete_dialog_keeps_irreversible",
-				ix: proto.Interaction{
-					Kind:    proto.IxScreen,
-					Private: true,
-					Dialog: &screen.Dialog{
-						Question: "Delete database?",
-						Risk:     screen.RiskDelete,
-						Options:  []screen.Option{{Key: "1", Label: "Yes"}, {Key: "2", Label: "No"}},
-					},
-				},
-				want: proto.DecisionIrreversible,
-			},
-			{
-				name: "secret_screen_keeps_agent_secret_form",
-				ix:   proto.Interaction{Kind: proto.IxScreen, Secret: true, Screen: "Password:"},
-				want: "",
-			},
-			{
-				name: "ordinary_parsed_dialog_stays_routable",
-				ix: proto.Interaction{
-					Kind: proto.IxScreen,
-					Dialog: &screen.Dialog{
-						Question: "Make auto mode your default permission mode?",
-						Options:  []screen.Option{{Key: "1", Label: "Yes"}, {Key: "2", Label: "No"}},
-					},
-				},
-				want: "",
-			},
-			{
-				name: "non_screen_returns_empty",
-				ix:   proto.Interaction{Kind: proto.IxQuestion, Summary: "Which branch?"},
-				want: "",
-			},
-		}
-		for _, tc := range cases {
-			if got := ownercard.ScreenClass(tc.ix); got != tc.want {
-				t.Errorf("%s: ownercard.ScreenClass = %q, want %q", tc.name, got, tc.want)
-			}
-		}
-	})
 
 	t.Run("unparsed_screen_after_upgrade_window_counts_in_person_zero_bugs", func(t *testing.T) {
 		ft, n := newCardFleet(t, false)

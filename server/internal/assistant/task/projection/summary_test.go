@@ -509,6 +509,58 @@ func TestWithoutEffectiveDirectionsHidesOnlyDirection(t *testing.T) {
 	}
 }
 
+// seen_at reads exactly as the write receipt's, and part_of is the stored parent; a task never looked at, and one that is
+// no subtask, leave them out (#39005).
+func TestSummarySaysWhenSeenAndWhoseSubtask(t *testing.T) {
+	seen := time.Date(2026, 12, 23, 17, 30, 0, 0, time.FixedZone("x", 8*3600))
+	facts := &todoview.Facts{ID: "todo_child", Title: "Book the van", SeenAt: &seen, PartOf: "todo_move"}
+	view := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo}
+	keys := func(v any) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		return wire
+	}
+	got, receipt := keys(Summary("assistant", facts, view, nil, false)), keys(Written("assistant", facts, false, ""))
+	if got["seen_at"] != "2026-12-23T09:30:00Z" || got["seen_at"] != receipt["seen_at"] {
+		t.Errorf("seen_at = %v, the receipt's %v", got["seen_at"], receipt["seen_at"])
+	}
+	if got["part_of"] != "todo_move" {
+		t.Errorf("part_of = %v", got["part_of"])
+	}
+	plain := keys(Summary("assistant", &todoview.Facts{ID: "todo_move", Title: "Move house"}, view, nil, false))
+	for _, key := range []string{"seen_at", "part_of"} {
+		if value, ok := plain[key]; ok {
+			t.Errorf("an unseen task that is no subtask carries %s = %v", key, value)
+		}
+	}
+}
+
+// The owner's apps get a summary whole. An extension's token gets a parent only when it is shown the parent too: one it is
+// not shown, hidden or gone, leaves part_of out, and the rest of the summary stays.
+func TestShownToKeepsAHiddenParentFromExtensions(t *testing.T) {
+	id := func(s string) string { return s }
+	child := assistantwire.TaskSummary{ID: "todo_child", Title: "Book the van", PartOf: "todo_move",
+		SeenAt: time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC), EffectiveDirectionID: "dir_home", EffectiveDirectionName: "Home"}
+	if got := ShownTo(false, []string{"todo_child"}, id)(child); got != child {
+		t.Errorf("the owner's summary changed: %+v", got)
+	}
+	want := WithoutEffectiveDirections(child)
+	if got := ShownTo(true, []string{"todo_child", "todo_move"}, id)(child); got != want {
+		t.Errorf("an extension shown the parent got %+v, want %+v", got, want)
+	}
+	want.PartOf = ""
+	if got := ShownTo(true, []string{"todo_child"}, id)(child); got != want {
+		t.Errorf("an extension not shown the parent got %+v, want %+v", got, want)
+	}
+}
+
 // Fingerprint is the moved root digest and must cover the new fields so a projection change invalidates revisions.
 func TestFingerprintCoversAdditiveFields(t *testing.T) {
 	base := Summary("assistant", &todoview.Facts{ID: "todo_z", Title: "T"}, assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo}, nil, false)
@@ -520,6 +572,10 @@ func TestFingerprintCoversAdditiveFields(t *testing.T) {
 	withQuiet.Quiet = true
 	withPriority := base
 	withPriority.Priority = "high"
+	withSeen := base
+	withSeen.SeenAt = time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	withParent := base
+	withParent.PartOf = "todo_parent"
 	withWorking := base
 	withWorking.Working = &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonStarting}
 	if Fingerprint(base) == Fingerprint(withProject) {
@@ -533,6 +589,12 @@ func TestFingerprintCoversAdditiveFields(t *testing.T) {
 	}
 	if Fingerprint(base) == Fingerprint(withPriority) {
 		t.Error("fingerprint unchanged when priority changes")
+	}
+	if Fingerprint(base) == Fingerprint(withSeen) {
+		t.Error("fingerprint unchanged when seen_at changes")
+	}
+	if Fingerprint(base) == Fingerprint(withParent) {
+		t.Error("fingerprint unchanged when part_of changes")
 	}
 	if Fingerprint(base) == Fingerprint(withWorking) {
 		t.Error("fingerprint unchanged when working changes")

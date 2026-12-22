@@ -1,13 +1,20 @@
 // Pure Schedules & Automation preview scene (`core/schedules.automation-toolbar`; lazy-loaded).
-// Mirrors Routines.tsx header, routine rows, ExternalWatchesSection & Subscriptions toolbar with zero network side effects.
-import "../../styles/scenes-secondary.css";
+// Composes real presentational Routines & assistant/parts atoms (RoutineRowAtom, UpcomingRunRowAtom, SectionTitle,
+// IconTile, SwitchFaceAtom) + real Button/IconButton/Menu styling with zero network side effects.
 import { t } from "../../../../../i18n";
-import { IconButton, Menu, useMenu } from "../../../../../ui/atoms";
+import { IconButton, Menu, cx, useMenu } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
+import { IconTile, SectionTitle } from "../../../../assistant/parts";
+import {
+  ROUTINES_HEADER_CLASS,
+  RoutineRowAtom,
+  UpcomingRunRowAtom,
+} from "../../../../assistant/RoutinesAtoms";
 import {
   createPickItem,
   makeMenuItems,
   PreviewZone,
+  realButtonClass,
   visibleForBar,
   type PreviewSceneCommonProps,
 } from "../previewShared";
@@ -23,6 +30,7 @@ const ROUTINE_ROW_IDS = new Set([
 const WATCH_BAR_IDS = new Set([
   "core/schedules.filter-sources",
   "core/schedules.refresh-subscriptions",
+  "core/schedules.usage-task-outcomes",
 ]);
 const REMOVE_WATCH_ID = "core/schedules.remove-watch";
 
@@ -60,33 +68,37 @@ export function SchedulesScene({
   const isCompact = formFactor === "compact";
 
   return (
-    <div className="uil-sec-shell" data-testid="uil-preview-schedules" data-compact={isCompact ? "true" : undefined}>
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page text-ink"
+      data-testid="uil-preview-schedules"
+      data-compact={isCompact ? "true" : undefined}
+    >
       <PreviewZone
         regionId={REGION_ID}
         activeRegionId={activeRegionId}
         focusedItemId={focusedItemId}
         onSelectZone={onSelectZone}
-        className="uil-sec-zone-fill"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        <header className="uil-sec-header">
-          <div className="uil-sec-header-title-wrap">
-            <span className="uil-sec-header-icon">
-              <Icon name="clock" size={14} />
-            </span>
-            <h3 className="uil-sec-header-title">{t("settings-ui-layout.scene_schedules")}</h3>
-          </div>
+        <header className={cx(ROUTINES_HEADER_CLASS, isCompact && "h-12 px-3")}>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-accent-ink">
+            <Icon name="clock" size={14} />
+          </span>
+          <h3 className="m-0 min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
+            {t("settings-ui-layout.scene_schedules")}
+          </h3>
 
-          <div className="uil-sec-toolbar">
+          <div className="inline-flex shrink-0 items-center gap-1.5">
             {newRoutineEntry && (
               <button
                 type="button"
-                className="uil-sec-btn uil-sec-btn-primary"
+                className={realButtonClass("primary")}
                 data-ui-placement={newRoutineEntry.item.id}
                 data-ui-focused={focusedItemId === newRoutineEntry.item.id ? "true" : undefined}
                 data-ui-ghost={showHidden && newRoutineEntry.visibility === "hidden" ? "true" : undefined}
                 onClick={pickItem(REGION_ID, newRoutineEntry.item.id)}
               >
-                <Icon name={newRoutineEntry.item.icon} size={12} />
+                <Icon name={newRoutineEntry.item.icon} size={13} />
                 <span>{t(newRoutineEntry.item.titleKey)}</span>
               </button>
             )}
@@ -118,36 +130,31 @@ export function SchedulesScene({
           </div>
         </header>
 
-        <div className="uil-sec-scroll">
-          <div className="uil-sec-sched-grid">
-            <div className="uil-sec-col">
+        <div className={cx("min-h-0 flex-1 overflow-y-auto", isCompact ? "p-3" : "px-5 py-4")}>
+          <div className={cx("grid items-start gap-4", isCompact ? "grid-cols-1" : "grid-cols-3")}>
+            <div className={cx("flex min-w-0 flex-col gap-4", !isCompact && "col-span-2")}>
               <section>
-                <div className="uil-sec-section-head">
-                  <h4 className="uil-sec-section-title">{t("settings-ui-layout.sample_schedules_section_routines")}</h4>
-                  <span className="uil-sec-section-meta">2</span>
-                </div>
-                <div className="uil-sec-card">
-                  <div className="uil-sec-row-list">
-                    <div className="uil-sec-row">
-                      <span className="uil-sec-header-icon">
-                        <Icon name="sun" size={13} />
-                      </span>
-                      <div className="uil-sec-row-copy">
-                        <span className="uil-sec-row-title">{t("settings-ui-layout.sample_schedules_routine_1")}</span>
-                        <span className="uil-sec-row-sub">{t("settings-ui-layout.sample_schedules_routine_1_rule")}</span>
-                      </div>
-                      <div className="uil-sec-row-actions">
+                <SectionTitle right={<span className="text-submeta text-ink-3 tabular-nums">2</span>}>
+                  {t("settings-ui-layout.sample_schedules_section_routines")}
+                </SectionTitle>
+                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                  <RoutineRowAtom
+                    icon="sun"
+                    title={t("settings-ui-layout.sample_schedules_routine_1")}
+                    rule={t("settings-ui-layout.sample_schedules_routine_1_rule")}
+                    actions={
+                      <>
                         {routineRowExposed.map((entry) => (
                           <button
                             key={entry.item.id}
                             type="button"
-                            className="uil-sec-btn uil-sec-btn-quiet"
+                            className={realButtonClass(entry.item.id === "core/schedules.delete-routine" ? "danger" : "quiet")}
                             data-ui-placement={entry.item.id}
                             data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
                             data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
                             onClick={pickItem(REGION_ID, entry.item.id)}
                           >
-                            <Icon name={entry.item.icon} size={12} />
+                            <Icon name={entry.item.icon} size={13} />
                             <span>{t(entry.item.titleKey)}</span>
                           </button>
                         ))}
@@ -176,68 +183,66 @@ export function SchedulesScene({
                             )}
                           </>
                         )}
-                        <span className="uil-sec-switch" aria-hidden="true">
-                          <span className="uil-sec-switch-knob" />
-                        </span>
-                      </div>
-                    </div>
+                      </>
+                    }
+                  />
 
-                    <div className="uil-sec-row">
-                      <span className="uil-sec-header-icon">
-                        <Icon name="read" size={13} />
-                      </span>
-                      <div className="uil-sec-row-copy">
-                        <span className="uil-sec-row-title">{t("settings-ui-layout.sample_schedules_routine_2")}</span>
-                        <span className="uil-sec-row-sub">{t("settings-ui-layout.sample_schedules_routine_2_rule")}</span>
-                      </div>
-                      <span className="uil-sec-switch" aria-hidden="true">
-                        <span className="uil-sec-switch-knob" />
-                      </span>
-                    </div>
-                  </div>
+                  <RoutineRowAtom
+                    icon="read"
+                    title={t("settings-ui-layout.sample_schedules_routine_2")}
+                    rule={t("settings-ui-layout.sample_schedules_routine_2_rule")}
+                  />
                 </div>
               </section>
 
               <section>
-                <div className="uil-sec-section-head">
-                  <h4 className="uil-sec-section-title">{t("settings-ui-layout.sample_schedules_section_watches")}</h4>
-                  <div className="uil-sec-row-actions">
-                    {watchBarExposed.map((entry) => (
-                      <button
-                        key={entry.item.id}
-                        type="button"
-                        className="uil-sec-btn"
-                        data-ui-placement={entry.item.id}
-                        data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
-                        data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
-                        onClick={pickItem(REGION_ID, entry.item.id)}
-                      >
-                        <Icon name={entry.item.icon} size={12} />
-                        <span>{t(entry.item.titleKey)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <SectionTitle
+                  center
+                  right={
+                    watchBarExposed.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {watchBarExposed.map((entry) => (
+                          <button
+                            key={entry.item.id}
+                            type="button"
+                            className={realButtonClass("secondary")}
+                            data-ui-placement={entry.item.id}
+                            data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                            data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
+                            onClick={pickItem(REGION_ID, entry.item.id)}
+                          >
+                            <Icon name={entry.item.icon} size={13} />
+                            <span>{t(entry.item.titleKey)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : undefined
+                  }
+                >
+                  {t("settings-ui-layout.sample_schedules_section_watches")}
+                </SectionTitle>
 
-                <div className="uil-sec-card">
-                  <div className="uil-sec-row">
-                    <span className="uil-sec-header-icon">
-                      <Icon name="eye" size={13} />
-                    </span>
-                    <div className="uil-sec-row-copy">
-                      <span className="uil-sec-row-title">{t("settings-ui-layout.sample_schedules_watch_1")}</span>
-                      <span className="uil-sec-row-sub">{t("settings-ui-layout.sample_schedules_watch_1_meta")}</span>
+                <div className="overflow-hidden rounded-card bg-surface shadow-card">
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <IconTile icon="eye" tone="accent" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-meta font-medium text-ink">
+                        {t("settings-ui-layout.sample_schedules_watch_1")}
+                      </div>
+                      <div className="truncate text-submeta text-ink-3">
+                        {t("settings-ui-layout.sample_schedules_watch_1_meta")}
+                      </div>
                     </div>
                     {removeWatchEntry && (
                       <button
                         type="button"
-                        className="uil-sec-btn uil-sec-btn-quiet"
+                        className={realButtonClass("quiet")}
                         data-ui-placement={removeWatchEntry.item.id}
                         data-ui-focused={focusedItemId === removeWatchEntry.item.id ? "true" : undefined}
                         data-ui-ghost={showHidden && removeWatchEntry.visibility === "hidden" ? "true" : undefined}
                         onClick={pickItem(REGION_ID, removeWatchEntry.item.id)}
                       >
-                        <Icon name={removeWatchEntry.item.icon} size={12} />
+                        <Icon name={removeWatchEntry.item.icon} size={13} />
                         <span>{t(removeWatchEntry.item.titleKey)}</span>
                       </button>
                     )}
@@ -247,32 +252,30 @@ export function SchedulesScene({
             </div>
 
             {!isCompact && (
-              <aside className="uil-sec-col">
+              <aside className="flex min-w-0 flex-col gap-4">
                 <section>
-                  <div className="uil-sec-section-head">
-                    <h4 className="uil-sec-section-title">{t("settings-ui-layout.sample_schedules_section_upcoming")}</h4>
-                  </div>
-                  <div className="uil-sec-card">
-                    <div className="uil-sec-row">
-                      <span className="uil-sec-upcoming-time">08:30</span>
-                      <div className="uil-sec-row-copy">
-                        <span className="uil-sec-row-title">{t("settings-ui-layout.sample_schedules_routine_1")}</span>
-                        <span className="uil-sec-row-sub">{t("settings-ui-layout.sample_schedules_routine_1_rule")}</span>
-                      </div>
-                    </div>
+                  <SectionTitle>{t("settings-ui-layout.sample_schedules_section_upcoming")}</SectionTitle>
+                  <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                    <UpcomingRunRowAtom
+                      time="08:30"
+                      title={t("settings-ui-layout.sample_schedules_routine_1")}
+                      detail={t("settings-ui-layout.sample_schedules_routine_1_rule")}
+                    />
                   </div>
                 </section>
 
                 <section>
-                  <div className="uil-sec-section-head">
-                    <h4 className="uil-sec-section-title">{t("settings-ui-layout.sample_schedules_section_runs")}</h4>
-                  </div>
-                  <div className="uil-sec-card">
-                    <div className="uil-sec-row">
-                      <span className="uil-sec-dot" aria-hidden="true" />
-                      <div className="uil-sec-row-copy">
-                        <span className="uil-sec-row-title">{t("settings-ui-layout.sample_schedules_routine_1")}</span>
-                        <span className="uil-sec-row-sub">{t("settings-ui-layout.sample_schedules_run_ok")}</span>
+                  <SectionTitle>{t("settings-ui-layout.sample_schedules_section_runs")}</SectionTitle>
+                  <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                    <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                      <span className="size-2 shrink-0 rounded-full bg-green" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-meta font-medium text-ink">
+                          {t("settings-ui-layout.sample_schedules_routine_1")}
+                        </div>
+                        <div className="truncate text-submeta text-ink-3">
+                          {t("settings-ui-layout.sample_schedules_run_ok")}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -58,11 +58,11 @@ func IsNativeConfirmation(fresh assistantwire.TaskPermissionPreview) bool {
 // PermissionWorkspace pins the resolved destination workspace path for confirmation.
 // When a non-"none" workspace is requested without a resolved path on the target machine,
 // it returns empty so callers treat the destination as unverified.
-func PermissionWorkspace(resolvedPath, resolvedMachine, taskMachine, cwd string, hasNonNoneWorkspace bool) string {
-	if resolvedPath != "" && resolvedMachine == taskMachine && proto.NodeAbs(resolvedPath) {
-		return resolvedPath
+func PermissionWorkspace(r *assistantwire.TaskWorkspaceResolved, machine, cwd string, ws *assistantwire.TaskWorkspace) string {
+	if r != nil && r.Machine == machine && proto.NodeAbs(r.Path) {
+		return r.Path
 	}
-	if hasNonNoneWorkspace {
+	if ws != nil && ws.Mode != assistantwire.WorkspaceModeNone {
 		return ""
 	}
 	return cwd
@@ -758,22 +758,32 @@ func ConflictReview(err error) (*assistantwire.PlanPermissionReview, bool) {
 	return nil, false
 }
 
-// FindContinuationDecision matches an execute-granting decision card recorded after linkedAt and before scopeAt.
-func FindContinuationDecision(decisions []db.TodoDecisionRow, todoID, decisionID, machineID, sessionID, askDecisionPrefix string, linkedAt, scopeAt time.Time) (db.TodoDecisionRow, bool) {
+// FindContinuationDecisionCard matches a current-todo owner card recorded after linkedAt and before scopeAt.
+// It intentionally does not require an execute grant or decision-round provenance: callers use it to explain why a
+// decision_id was rejected without treating an ordinary card answer as authorization.
+func FindContinuationDecisionCard(decisions []db.TodoDecisionRow, todoID, decisionID string, linkedAt, scopeAt time.Time) (db.TodoDecisionRow, bool) {
 	if decisionID == "" || linkedAt.IsZero() {
 		return db.TodoDecisionRow{}, false
 	}
 	for _, decision := range decisions {
-		if decision.ID != decisionID || decision.TodoID != todoID || !decision.GrantsExecute || decision.Source != db.DecisionCard ||
-			decision.SourceMachine != machineID || decision.SourceSession != sessionID ||
+		if decision.ID != decisionID || decision.TodoID != todoID || decision.Source != db.DecisionCard ||
 			!decision.CreatedAt.After(linkedAt) || decision.CreatedAt.After(scopeAt) {
 			continue
 		}
-		if stamp, ok := strings.CutPrefix(decision.SourceMessage, askDecisionPrefix); ok {
-			asked, err := time.Parse(time.RFC3339Nano, stamp)
-			return decision, err == nil && asked.After(linkedAt) && !asked.After(decision.CreatedAt)
-		}
+		return decision, true
+	}
+	return db.TodoDecisionRow{}, false
+}
+
+// FindContinuationDecision matches an execute-granting decision card recorded after linkedAt and before scopeAt.
+func FindContinuationDecision(decisions []db.TodoDecisionRow, todoID, decisionID, machineID, sessionID, askDecisionPrefix string, linkedAt, scopeAt time.Time) (db.TodoDecisionRow, bool) {
+	decision, ok := FindContinuationDecisionCard(decisions, todoID, decisionID, linkedAt, scopeAt)
+	if !ok || !decision.GrantsExecute || decision.SourceMachine != machineID || decision.SourceSession != sessionID {
 		return db.TodoDecisionRow{}, false
+	}
+	if stamp, ok := strings.CutPrefix(decision.SourceMessage, askDecisionPrefix); ok {
+		asked, err := time.Parse(time.RFC3339Nano, stamp)
+		return decision, err == nil && asked.After(linkedAt) && !asked.After(decision.CreatedAt)
 	}
 	return db.TodoDecisionRow{}, false
 }

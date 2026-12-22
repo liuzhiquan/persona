@@ -11,6 +11,7 @@ import { setToken } from "../../lib/api";
 import type { KBDetailResponse, RecordingArtifact } from "../../lib/kb";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { getState } from "../../lib/store";
+import { optInModuleFeatures, optInModules } from "../../test/opt-in-modules";
 import { EntryDetail } from "../../views/knowledge/KBDetail";
 import { recording } from "./module";
 import "./test-register";
@@ -129,6 +130,7 @@ const detailFixture = (minutes?: KBDetailResponse["detail"]["minutes"]): KBDetai
 });
 
 beforeEach(async () => {
+  optInModules("recording");
   await initI18n("en", recording.locales!);
   localStorage.clear();
   setToken("synthetic-owner-a");
@@ -145,7 +147,7 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation", "meeting_photos"] });
+  Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation", "meeting_photos"] });
 });
 
 afterEach(() => {

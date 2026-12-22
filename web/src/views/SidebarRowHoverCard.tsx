@@ -23,7 +23,7 @@ import type { Session } from "../lib/types";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { NARROW, useMedia } from "../lib/viewport";
 import { NAV_RAIL_METRICS } from "../ui/nav-rail-metrics";
-import { Icon, type IconName } from "../ui/icons";
+import { cx } from "../ui/atoms";
 import { StatusMark } from "../ui/StatusMark";
 import type { RowHover, RowHoverDetail } from "./SidebarRowHover";
 import { spaceLabel } from "../lib/space-name";
@@ -40,30 +40,7 @@ import {
   type ProjectedSidebarHoverCard,
 } from "./sidebar-hover-card-placements";
 
-// The card is read at a glance (the owner, 2026-12-02: the label column read as a lump of text): the state, the tool
-// and the model as chips under the preview, then one line each with its mark, the labels kept for screen readers.
-function Detail({ label, icon, placementId, children }: { label: string; icon: IconName; placementId?: string; children: ReactNode }) {
-  if (!children) return null;
-  return (
-    <div data-ui-placement={placementId} className="flex min-w-0 items-start gap-2">
-      <Icon name={icon} size={13} className="mt-0.5 shrink-0 text-ink-3" />
-      <dt className="sr-only">{label}</dt>
-      <dd className="min-w-0 wrap-anywhere text-ink-2">{children}</dd>
-    </div>
-  );
-}
-
-/** A chip under the preview: what the Agent is (its state, its tool, its model). */
-function Chip({ label, icon, children }: { label: string; icon?: IconName; children: ReactNode }) {
-  if (!children) return null;
-  return (
-    <span className="flex max-w-full min-w-0 items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-ink-2">
-      {icon && <Icon name={icon} size={12} className="shrink-0 text-ink-3" />}
-      <span className="sr-only">{label}</span>
-      <span className="min-w-0 truncate">{children}</span>
-    </span>
-  );
-}
+import { HoverCardChipVisual as Chip, HoverCardDetailVisual as Detail, HOVER_CARD_SURFACE_CLASS } from "./SidebarLazyAtoms";
 
 function Activity({ at, placementId }: { at?: string; placementId?: string }) {
   const exact = exactTime(at).slice(0, -3);
@@ -282,7 +259,7 @@ export default function SidebarRowHoverCard({ hover: { row, sidebar, detail }, o
   }, [id, row, sidebar, onClose]);
 
   return createPortal(
-    <div ref={panel} id={id} role="tooltip" data-sidebar-row-hover-card className="pointer-events-none fixed z-40 overflow-hidden rounded-nav-preview border border-line bg-surface p-4 text-left shadow-nav-preview">
+    <div ref={panel} id={id} role="tooltip" data-sidebar-row-hover-card className={cx("pointer-events-none fixed z-40", HOVER_CARD_SURFACE_CLASS)}>
       {"session" in detail ? <SessionDetails detail={detail} row={row} placement={placement} /> : <PersonalDetails title={detail.title} agent={detail.agent} placement={placement} />}
     </div>,
     document.body,

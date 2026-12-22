@@ -1,6 +1,9 @@
 package proto
 
-import "slices"
+import (
+	"path/filepath"
+	"slices"
+)
 
 // Blocked Codex home directories (#24650): per machine, patterns of CODEX_HOME directories kept out of Persona —
 // the node neither discovers, remembers, hooks, scans nor lists sessions from a matching directory, and the hub
@@ -49,4 +52,55 @@ type CodexDir struct {
 	Source   string `json:"source"`
 	Running  int    `json:"running"`            // codex processes observed in this home now (0 when unknown)
 	Sessions int    `json:"sessions,omitempty"` // rollouts in it (0 for blocked homes: never scanned)
+}
+
+// CodexPathIsDefault reports whether dir is the machine's unblocked default Codex home.
+func CodexPathIsDefault(dir, legacyHome, nodeHome string) bool {
+	if dir == "" {
+		return false
+	}
+	clean := filepath.Clean(ExpandHome(dir, nodeHome))
+	if legacyHome != "" && clean == filepath.Clean(ExpandHome(legacyHome, nodeHome)) {
+		return true
+	}
+	if nodeHome != "" && clean == filepath.Clean(filepath.Join(nodeHome, ".codex")) {
+		return true
+	}
+	return clean == filepath.Clean("~/.codex")
+}
+
+// PruneCodexConfigForBlocked removes blocked Codex homes, servers and their joined entries.
+func PruneCodexConfigForBlocked(cfg CodexConfig, nodeHome string, blocked []string) CodexConfig {
+	if len(blocked) == 0 {
+		return cfg
+	}
+	isBlocked := func(dir string) bool {
+		if dir == "" || CodexPathIsDefault(dir, cfg.LegacyHome, nodeHome) {
+			return false
+		}
+		return CodexDirBlocked(dir, nodeHome, blocked)
+	}
+	if len(cfg.Homes) > 0 {
+		cfg.Homes = slices.DeleteFunc(slices.Clone(cfg.Homes), isBlocked)
+	}
+	if len(cfg.Servers) > 0 {
+		prunedServers := map[string]bool{}
+		cfg.Servers = slices.DeleteFunc(slices.Clone(cfg.Servers), func(s CodexServer) bool {
+			if isBlocked(s.Home) {
+				prunedServers[s.ID] = true
+				return true
+			}
+			return false
+		})
+		if len(prunedServers) > 0 && len(cfg.Joined) > 0 {
+			joined := make(map[string]string, len(cfg.Joined))
+			for sid, inst := range cfg.Joined {
+				if !prunedServers[inst] {
+					joined[sid] = inst
+				}
+			}
+			cfg.Joined = joined
+		}
+	}
+	return cfg
 }

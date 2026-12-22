@@ -12,8 +12,6 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -23,7 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/jsonsubset"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
 )
 
@@ -121,18 +119,6 @@ func TestDecisionPushHasItsCategoryAndTodo(t *testing.T) {
 	}
 }
 
-// A decision's push names the manager whose to-do it is, which OK names in ManagerHeader: another manager's, and the
-// assistant's too (the default manager may be another one).
-func TestDecisionPushNamesItsManager(t *testing.T) {
-	n := decideNotification(t)
-	if td, _ := decidePayloadIn("m-0b0b0b", "mb", "mb", "b1", n.Title, n.Body, *n.Todo)["todo"].(map[string]any); td["manager"] != "m-0b0b0b" {
-		t.Fatalf("another manager's: %v", td)
-	}
-	if td, _ := decidePayloadIn(assistantwire.AssistantID, "m", "m", "conv1", n.Title, n.Body, *n.Todo)["todo"].(map[string]any); td["manager"] != assistantwire.AssistantID {
-		t.Fatalf("the assistant's: %v", td)
-	}
-}
-
 // On the WebSocket it is an "assistant" notify (a client that does not know decisions shows it as any other) with the
 // same `todo`.
 func TestDecisionPushOnTheWebSocket(t *testing.T) {
@@ -220,84 +206,6 @@ type decidePushCase struct {
 	}
 }
 
-// The shared cases of a decision's push (spec/fixtures/todo-push, #10465): the category, mutable-content and `todo`
-// the hub writes for what the manager sent, each `todo` exactly the schema's TodoDecidePush (no member it lacks, every
-// value one it allows).
-func TestDecisionPushFixtures(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "todo-push", "todo_decide_push.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct{ Cases []decidePushCase }
-	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Cases) == 0 {
-		t.Fatalf("%d cases: %v", len(doc.Cases), err)
-	}
-	schema, err := os.ReadFile(filepath.Join("..", "..", "..", "schema", "wire", "todo-view.schema.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := jsonsubset.Compile(schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	def, _ := root["$defs"].(map[string]any)["TodoDecidePush"].(map[string]any)
-	if def == nil {
-		t.Fatal("no TodoDecidePush in the schema")
-	}
-	for _, c := range doc.Cases {
-		t.Run(c.Name, func(t *testing.T) {
-			p := decidePayloadIn(c.Input.Owner, "m", "Persona", "conv1", "Which ryokan?", "Hanami is recommended", c.Input.Todo)
-			aps, _ := p["aps"].(map[string]any)
-			mutable, set := aps["mutable-content"]
-			if aps["category"] != c.Expected.Category || set != c.Expected.MutableContent || set && mutable != 1 {
-				t.Errorf("aps %v", aps)
-			}
-			got, _ := json.Marshal(p["todo"])
-			var want, have any
-			if err := json.Unmarshal(c.Expected.Todo, &want); err != nil {
-				t.Fatalf("expected.todo: %v", err)
-			}
-			if err := json.Unmarshal(got, &have); err != nil {
-				t.Fatalf("todo %s: %v", got, err)
-			}
-			if !reflect.DeepEqual(want, have) {
-				t.Errorf("todo %s\nwant %s", got, c.Expected.Todo)
-			}
-			v, err := jsonsubset.Decode(got)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bad := jsonsubset.ValidateAt(root, def, v, "$", 0); bad != "" {
-				t.Errorf("todo %s: %s", got, bad)
-			}
-			d := json.NewDecoder(bytes.NewReader(got))
-			d.DisallowUnknownFields()
-			if err := d.Decode(new(assistantwire.TodoDecidePush)); err != nil {
-				t.Errorf("todo %s: %v", got, err)
-			}
-		})
-	}
-}
-
-// A manager from before the lock-screen rule gets TODO_DECIDE with no lockscreen/options/mutable-content, plus top-level
-// todo_id (and no interaction_id, #13916), though it sends its options and fixed answers.
-func TestOlderManagersDecisionPushIsUnchanged(t *testing.T) {
-	n := decideNotification(t)
-	n.Todo.Options, n.Todo.Responses = []string{"先灰度 10%", "直接全量"}, []string{"decide_yourself", "not_what_i_asked", "explain_first"}
-	got, err := json.Marshal(decidePayloadIn(assistantwire.AssistantID, "m", "Persona", "conv1", n.Title, n.Body, *n.Todo))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = `{"aps":{"alert":{"body":"🤔 要你拍板：先灰度还是直接全量\n推荐：先灰度 10%","subtitle":"Persona","title":"结论：修登录崩溃"},` +
-		`"category":"TODO_DECIDE","interruption-level":"active","sound":"default","thread-id":"conv1"},` +
-		`"machine_id":"m","session_id":"conv1",` +
-		`"todo":{"asked_at":"2026-11-09T05:06:07.123456789Z","id":"todo_1","manager":"assistant","recommend":"先灰度 10%"},` +
-		`"todo_id":"todo_1"}`
-	if string(got) != want {
-		t.Fatalf("an older manager's push changed:\n got %s\nwant %s", got, want)
-	}
-}
-
 // From a manager that says the rule, the push goes out as it says on APNs and on the WebSocket alike: open_only as
 // TODO_DECIDE_OPEN with no options, so no app offers an answer on the lock screen; answer as TODO_DECIDE with the
 // options, the recommended first, and mutable-content for the app's extension.
@@ -344,58 +252,6 @@ func TestDecisionPushSaysHowItMayBeAnswered(t *testing.T) {
 				t.Fatal("no notify on the WebSocket")
 			}
 		})
-	}
-}
-
-// A decision push too big for APNs keeps what says how it may be answered: the alert is shortened first, down to
-// decideAlertShortest, so the longest labels a manager writes (120 characters each, decision.go) still reach the app's
-// extension, which offers those an action's title shows whole; labels that would cut the alert shorter go with
-// mutable-content, and the push, its full alert fitted again, falls back to Take Recommendation, never losing its
-// category, its lockscreen or its ask.
-func TestDecisionPushFitKeepsItsRule(t *testing.T) {
-	for _, huge := range []bool{false, true} {
-		label := strings.Repeat("界", 120)
-		if huge {
-			label = strings.Repeat("界", 1500)
-		}
-		labels := []string{"先灰度 10%", label + "一", label + "二", label + "三"}
-		n := decidePushWith(t, assistantwire.OwnerAskLockscreenAnswer, labels...)
-		payload := decidePayloadIn(assistantwire.AssistantID, "m", "Persona", "conv1", n.Title, strings.Repeat("q", 8000), *n.Todo)
-		body, err := fitAlert(maps.Clone(payload), apnsMaxAlert)
-		if err != nil || len(body) > apnsMaxAlert || !utf8.Valid(body) {
-			t.Fatalf("fit (huge=%v): %d bytes, %v", huge, len(body), err)
-		}
-		var out map[string]any
-		if err := json.Unmarshal(body, &out); err != nil {
-			t.Fatal(err)
-		}
-		aps, _ := out["aps"].(map[string]any)
-		td, _ := out["todo"].(map[string]any)
-		if aps["category"] != decideCategory || td["lockscreen"] != assistantwire.OwnerAskLockscreenAnswer || td["ask"] != decideAsk ||
-			td["recommend"] != "先灰度 10%" {
-			t.Fatalf("fit (huge=%v) lost the rule: aps %v todo %v", huge, aps["category"], td)
-		}
-		_, mutable := aps["mutable-content"]
-		if huge {
-			if _, ok := td["options"]; ok || mutable {
-				t.Fatalf("oversized options kept: mutable %v todo %v", mutable, td)
-			}
-			if b, _ := aps["alert"].(map[string]any)["body"].(string); utf8.RuneCountInString(b) < 1000 {
-				t.Fatal("dropping the options did not restore the full alert before shortening")
-			}
-		} else if !mutable || !reflect.DeepEqual(td["options"], []any{labels[0], labels[1], labels[2], labels[3]}) {
-			t.Fatalf("fitting clipped or lost the options: mutable %v %v", mutable, td["options"])
-		}
-	}
-	// A decision only the app answers keeps its category however short its alert gets.
-	n := decidePushWith(t, assistantwire.OwnerAskLockscreenOpenOnly, "先灰度 10%", "直接全量")
-	body, err := fitAlert(decidePayloadIn(assistantwire.AssistantID, "m", "Persona", "conv1", n.Title, strings.Repeat("q", 8000), *n.Todo), 1000)
-	var out map[string]any
-	if err != nil || json.Unmarshal(body, &out) != nil {
-		t.Fatalf("open_only fit: %v", err)
-	}
-	if aps, _ := out["aps"].(map[string]any); aps["category"] != decideOpenCategory || out["todo"].(map[string]any)["lockscreen"] != assistantwire.OwnerAskLockscreenOpenOnly {
-		t.Fatalf("open_only fit: %v", out)
 	}
 }
 
@@ -470,5 +326,90 @@ func TestRelayDecisionBudgetDoesNotChangeDirectPayload(t *testing.T) {
 				t.Fatalf("the alert went down to %d characters for the labels", utf8.RuneCountInString(body))
 			}
 		})
+	}
+}
+
+func TestDirectPushAsk(t *testing.T) {
+	for _, huge := range []bool{false, true} {
+		h, f := testLive(t)
+		label := "complete option label"
+		if huge {
+			label = strings.Repeat("界", 1500)
+		}
+		h.push.notifyInteraction(pushAskCard(label, "second"), "computer")
+		body := f.calls(t, 1)[0].Body
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil || len(body) > apnsMaxAlert {
+			t.Fatalf("direct payload: %d bytes, %v", len(body), err)
+		}
+		ask, ok := out["ask"].(map[string]any)
+		if ok == huge {
+			t.Fatalf("direct ask presence (huge=%v): %v", huge, ask)
+		}
+		if !huge && !reflect.DeepEqual(ask["options"], []any{label, "second"}) {
+			t.Fatalf("direct labels changed: %v", ask)
+		}
+	}
+}
+
+func TestRelayPushAskSealedAndFitted(t *testing.T) {
+	for _, huge := range []bool{false, true} {
+		h, f, priv := relayHub(t)
+		label := "private option label"
+		if huge {
+			label = strings.Repeat("界", 1500)
+		}
+		ix := pushAskCard(label, "second private label")
+		h.push.notifyInteraction(ix, "computer")
+		r := f.wait(t, 1)[0]
+		for _, secret := range []string{ix.Questions[0].Question, label, "second private label", `"multi_select"`, `"ask"`} {
+			if bytes.Contains(r.Body, []byte(secret)) {
+				t.Fatalf("relay leaked %q", secret)
+			}
+		}
+		if len(r.Body) > apnsMaxAlert {
+			t.Fatalf("relay payload exceeds APNs: %d bytes", len(r.Body))
+		}
+		out := opened(t, priv, r)
+		ask, ok := out["ask"].(map[string]any)
+		if ok == huge {
+			t.Fatalf("decrypted ask presence (huge=%v): %v", huge, ask)
+		}
+		if !huge && (!reflect.DeepEqual(ask["options"], []any{label, "second private label"}) || ask["rev"] != askRev(ix.Questions[0])) {
+			t.Fatalf("decrypted ask changed: %v", ask)
+		}
+	}
+}
+
+func TestRelayAskBudgetDoesNotChangeDirectPayload(t *testing.T) {
+	h, _, priv := relayHub(t)
+	d, _ := h.push.device("phone")
+	payload := interactionPayloadIn(i18n.En, pushAskCard(strings.Repeat("x", 2800)), "computer")
+	direct, err := fitAlert(payload, apnsMaxAlert)
+	if err != nil || payload["ask"] == nil {
+		t.Fatalf("ask should fit direct delivery: %v", err)
+	}
+	sealed, err := h.push.sealFor(d, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := pushcrypto.Open(priv, ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(plain, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["ask"] != nil || out["interaction_id"] != "ix_ask" {
+		t.Fatal("relay must drop ask to fit its smaller plaintext budget")
+	}
+	after, _ := json.Marshal(payload)
+	if !bytes.Equal(direct, after) {
+		t.Fatal("relay fitting mutated the payload shared with direct devices")
 	}
 }

@@ -30,8 +30,7 @@ const programManifest = `{"manifest_version":1,"id":"voice","name":"Voice","vers
 	"engines":{"extension_protocol":1},"runtime":{"http":true,"command":"bin/voice"},
 	"permissions":{"hub":["kb.read","agents.read","agents.control","machines.read","assistant.ask"],
 		"network":["config:url:http","config:tts_url:http"]},
-	"contributes":{"voice":[{"id":"voice","name":"Voice"}],"transcription":[{"id":"gpt-live","name":"GPT-Live"}],
-		"events":[{"id":"runs","subscribe":["agent.changed"]}]}}`
+	"contributes":{"voice":[{"id":"voice","name":"Voice"}],"transcription":[{"id":"gpt-live","name":"GPT-Live"}]}}`
 
 // startProgram runs the program as the hub does (Program over the process protocol), initialized with form and the
 // key, the hub's address and token and locale; its API is served as on the hub's socket. It returns the protocol's
@@ -58,8 +57,8 @@ func startProgram(t *testing.T, form string, hubURL, locale string) (*exttest.Ho
 // initialize; its API answers on the hub's socket; a bound call goes to the fake GPT-Live upstream and its runs to the
 // fake hub. The upstream drops right after the first session started, and the call reconnects by itself (link
 // reconnecting, then live: #16264's "existing clients reconnect"). The app's own socket drops too, and the app dials
-// again with resume: the run it had is followed to its answer, which the hub's agent.changed, sent over the process
-// protocol, brings at once (the 5 s look is off). The program calls no route its scoped token is refused.
+// again with resume: the run it had is followed to its answer, which the hub's event socket pushes at once (the 5 s
+// look is off). The program calls no route its scoped token is refused.
 func TestCallReconnectsAgainstStandIn(t *testing.T) {
 	setVar(t, &lookEvery, time.Hour) // only the hub's events wake the runs
 	hub := agentHub(t)
@@ -85,7 +84,7 @@ func TestCallReconnectsAgainstStandIn(t *testing.T) {
 			delegate(u, c, fmt.Sprintf("dlg%d", id), content(f))
 		}
 	})
-	host, prog, api := startProgram(t, fmt.Sprintf(`{"url":%q,"dialect":"live","models":["m1"]}`, up.url()), hub.server(t).URL, "en")
+	_, prog, api := startProgram(t, fmt.Sprintf(`{"url":%q,"dialect":"live","models":["m1"]}`, up.url()), hub.server(t).URL, "en")
 
 	// The API answers as the built-in's: info, the form's models.
 	res, err := http.Get(api + "/info")
@@ -135,15 +134,11 @@ func TestCallReconnectsAgainstStandIn(t *testing.T) {
 	// off, nothing but the event below can read the run again.
 	waitFor(t, "the resumed call's first look", func() bool { return lookedWithRuns(prog.pl) })
 
-	// The turn ends: the hub tells the program over the protocol, as the manager hands an extension its events
-	// (event.<topic>, extmgr's emit; the fake hub has no link of this program's: only this event can wake the run).
+	// The turn ends: the fake hub pushes the turn's end and its transcript lines over the event socket.
 	hub.status("a1", "working")
 	hub.add("a1", proto.Item{Role: "assistant", Kind: proto.KindText, Text: "All 212 tests passed."})
 	hub.end("a1")
 	ended := time.Now()
-	if err := host.Hear("event.agent.changed", map[string]any{"machine_id": "m", "session_id": "a1", "ended": true}); err != nil {
-		t.Fatal(err)
-	}
 	if got := content(up.nextMatch("the answer, said", func(f map[string]any) bool {
 		return said(f) || f["type"] == "session.commentary.append" && strings.Contains(content(f), "All 212 tests passed")
 	})); !strings.Contains(got, "All 212 tests passed") {
@@ -326,37 +321,6 @@ func TestCallContextEndsWithTheExtension(t *testing.T) {
 	if after.Err() == nil {
 		t.Fatal("a call made after the extension stopped runs")
 	}
-}
-
-// The manager hands a program the hub's events as event.<topic> (extmgr's emit), which the SDK gives the "event"
-// namespace with the topic as the method: agent.changed reaches the link only that way. Another topic, and the bare
-// topic no manager sends, are ignored.
-func TestProgramHearsAgentChangedAsTheManagerSendsIt(t *testing.T) {
-	out := &lockedLog{}
-	s := newServer(log.New(out, "", 0))
-	prog := s.program("1.0.1", json.RawMessage(programManifest))
-	hub := agentHub(t)
-	host := exttest.StartWith(t, []byte(programManifest), exttest.Serve(t, prog), func(p *extwire.InitializeParams) {
-		p.Config = json.RawMessage(`{"url":"ws://127.0.0.1:1/v1/live","dialect":"live","models":["m1"]}`)
-		p.Secrets = map[string]string{"key": "sk-live"}
-		p.Hub.URL, p.Hub.Token, p.Hub.Locale = hub.server(t).URL, "hubtoken", "en"
-	})
-	<-s.ready
-	const heard = "hub link: agent.changed events come"
-	change := map[string]any{"machine_id": "m", "session_id": "a1", "ended": true}
-	for _, ignored := range []string{"event.agent.needs_you", "agent.changed"} {
-		if err := host.Hear(ignored, change); err != nil {
-			t.Fatal(err)
-		}
-	}
-	time.Sleep(200 * time.Millisecond) // events are handed over in their own goroutines
-	if strings.Contains(out.String(), heard) {
-		t.Fatalf("an event other than event.agent.changed reached the link:\n%s", out)
-	}
-	if err := host.Hear("event.agent.changed", change); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "event.agent.changed to reach the link", func() bool { return strings.Contains(out.String(), heard) })
 }
 
 // lookedWithRuns says whether an open call follows runs and its tracker has looked at the hub once (asked on the

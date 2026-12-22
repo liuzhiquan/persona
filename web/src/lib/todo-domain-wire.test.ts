@@ -74,6 +74,27 @@ describe("taskSummaryToTodo", () => {
   it("throws on a row without an id", () => {
     expect(() => taskSummaryToTodo({} as TaskSummary)).toThrow(/id/);
   });
+
+  it("homes a row in its resolved direction and reads a review its supervisor runs as that review (#38999)", () => {
+    const todo = taskSummaryToTodo(summary({ effective_direction_id: "dir-a" as never, working: { reason: "reviewing" } }));
+    expect(todo.origin).toBe("dir-a");
+    expect(todo.supervision).toEqual({ supervisor: "dir-a", state: "pending_review" });
+    const plain = taskSummaryToTodo(summary({ working: { reason: "running" } }));
+    expect(plain.origin).toBeUndefined();
+    expect(plain.supervision).toBeUndefined();
+  });
+
+  it("writes the Core wait in the To-dos wait's words", () => {
+    const wait = (w: NonNullable<TaskSummary["wait"]>) => taskSummaryToTodo(summary({ phase: "waiting", wait: w })).wait;
+    expect(wait({ kind: "external", reason: "Fix the layout" })).toEqual({ kind: "external_event", reason: "Fix the layout" });
+    expect(wait({ kind: "user" })).toEqual({ kind: "person_reply" });
+    expect(wait({ kind: "date", wake_at: "2026-12-24T00:00:00Z", until: "2026-12-25T00:00:00Z" }))
+      .toEqual({ kind: "date", wake_at: "2026-12-24T00:00:00Z", until: "2026-12-25T00:00:00Z" });
+    expect(wait({ kind: "dependency", blocked_by: [{ id: "todo_p" as never, title: " Prepare the data " }] }))
+      .toEqual({ kind: "todo_handoff", waiting_on: "Prepare the data", handoff_todo_id: "todo_p" });
+    expect(wait({ kind: "someday_new" as never })).toEqual({ kind: "someday_new" });
+    expect(taskSummaryToTodo(summary()).wait).toBeUndefined();
+  });
 });
 
 describe("taskDetailEnrichmentNeeded", () => {
@@ -169,6 +190,13 @@ describe("enrichDomainTaskRows", () => {
     const details = new Map([["w1", { id: "w1", ask: { outcome: "decide" } } as never]]);
     const rows = enrichDomainTaskRows([waiting], details);
     expect(rows[0].origin).toBe("dir-a");
+  });
+
+  it("lets a detail's own home win over the summary's direction", () => {
+    const supervised = enrichDomainTaskRows([waiting], new Map([["w1", { id: "w1", supervision: { supervisor: "dir-b" } } as never]]));
+    expect(supervised[0].origin).toBeUndefined();
+    const origin = enrichDomainTaskRows([waiting], new Map([["w1", { id: "w1", origin: "conv-main" } as never]]));
+    expect(origin[0].origin).toBe("conv-main");
   });
 });
 

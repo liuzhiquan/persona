@@ -40,5 +40,6 @@
   "clear_signed_out_notice": "此电脑上的 {launcher} 未登录 Claude Code，无法开始新对话，清理后的对话改用 {fallback} 继续。",
   "switching": "这个对话正在切换到另一个启动器，暂时收不了消息。消息没有送达；切换完成后可以再发一次。切换卡住时会在几分钟内自动退回。",
   "target_unhealthy": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。",
-  "target_unhealthy_alternatives": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。请改用健康启动器：{alternatives}。"
+  "target_unhealthy_alternatives": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。请改用健康启动器：{alternatives}。",
+  "visitor_switch_unsupported": "访客会话不支持切换启动器。新开的访客会话会使用当前的默认启动器。"
 }

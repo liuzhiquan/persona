@@ -2,6 +2,7 @@ package runtimeextras
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,4 +119,41 @@ func AwayRow(s proto.Session) proto.Session {
 		s.Capabilities = &cp
 	}
 	return s
+}
+
+// ClearRowQueue clears stale queued-input fields on the row matching id in rows using copy-on-write,
+// returning the updated slice and true when any queued state was removed (#33727).
+func ClearRowQueue(rows []proto.Session, id string) ([]proto.Session, bool) {
+	for i := range rows {
+		if rows[i].SessionID != id {
+			continue
+		}
+		s := rows[i]
+		hasUnconfirmed := s.Hierarchy != nil && len(s.Hierarchy.QueuedUnconfirmed) > 0
+		if len(s.Queued) == 0 && s.QueuedRelayed == 0 && !hasUnconfirmed {
+			return rows, false
+		}
+		next := slices.Clone(rows)
+		next[i].Queued = nil
+		next[i].QueuedRelayed = 0
+		if hasUnconfirmed {
+			cp := *s.Hierarchy
+			cp.QueuedUnconfirmed = nil
+			next[i].Hierarchy = &cp
+		}
+		return next, true
+	}
+	return rows, false
+}
+
+// SetRowManualTitle updates the manual title on the row matching id in rows using copy-on-write.
+func SetRowManualTitle(rows []proto.Session, id, title string) []proto.Session {
+	for i := range rows {
+		if rows[i].SessionID == id {
+			next := slices.Clone(rows)
+			next[i].Title, next[i].TitleManual, next[i].TitleSource = title, true, proto.TitleSourceManual
+			return next
+		}
+	}
+	return rows
 }

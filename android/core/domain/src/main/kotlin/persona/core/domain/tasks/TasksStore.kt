@@ -47,9 +47,7 @@ import persona.core.contracts.TodoDecisionBatchItem
 import persona.core.contracts.TodoDecisionBatchResponse
 import persona.core.contracts.TodoDecisionBatchResult
 import persona.core.contracts.TODO_IMAGES_FEATURE
-import persona.core.contracts.TodoCausalTraceResponse
 import persona.core.contracts.generated.TodoBoardProjection
-import persona.core.contracts.generated.TodoBoardRead
 import persona.core.contracts.TodoDue
 import persona.core.contracts.TodoImageUpload
 import persona.core.contracts.TodoAsk
@@ -195,7 +193,7 @@ class TasksStore(
      * `TodoSendStateEvent` WS subscription and feeds settled records here without double-processing events.
      */
     private val externalTodoSendSettlements: kotlinx.coroutines.flow.SharedFlow<TodoAnswerDeliveryRecord>? = null,
-) : TodoDecisionsSource, TodoImagesSource, TodoCausalTraceSource, TodoRepositoriesSource, TodoSendReceiptSource {
+) : TodoDecisionsSource, TodoImagesSource, TodoRepositoriesSource, TodoSendReceiptSource {
     override val todoAnswerDeliveries: StateFlow<Map<String, TodoAnswerDeliveryRecord>> =
         answerDeliveryTracker.todoAnswerDeliveries
 
@@ -723,26 +721,6 @@ class TasksStore(
 
     suspend fun todoReport(todoId: String, reportId: String, manager: String?): TodoReportContent =
         api.todoReport(todoId, reportId, manager)
-
-    override suspend fun causalTrace(todoId: String, manager: String?): TodoCausalTraceResponse? = try {
-        api.todoCausalTrace(todoId, manager)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (isLegacySpacesRoute(e)) null else throw e
-    }
-
-    /**
-     * Reads the server-owned v2 to-do board projection (`GET /api/v1/todos?closed_limit=50`).
-     * Returns null on older hubs, disabled `todos_v2`, or transient read errors so Board view degrades gracefully.
-     */
-    suspend fun readTodoBoard(manager: String? = null): TodoBoardRead? = try {
-        api.todoBoard(manager)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
 
     suspend fun setTodoDone(todo: Todo, done: Boolean): Todo {
         val before = _todos.value.firstOrNull { it.id == todo.id } ?: todo

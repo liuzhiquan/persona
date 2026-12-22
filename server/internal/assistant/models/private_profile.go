@@ -82,6 +82,19 @@ func (c *Component) StalePickRefusal(ctx context.Context, machine, sid string, p
 		i18n.Args{"launcher": pick.Launcher, "previous": row.Launcher})}
 }
 
+// DefaultChangesLauncher reports whether def resolves to a different launcher than current.
+func (c *Component) DefaultChangesLauncher(ctx context.Context, def *Default, current string) bool {
+	if current == "" || def == nil {
+		return false
+	}
+	b, err := def.resolve(ctx)
+	if err != nil {
+		return false
+	}
+	target, ok := strings.CutPrefix(b.Provider, "launcher.")
+	return ok && target != "" && target != current
+}
+
 // DefaultLeavesProfile reports whether following def, a purpose's default, would move a conversation on machine running
 // on current out of current's managed private profile to another Claude Code connection. def is what the message runs
 // on when it follows (def.Apply): the purpose's binding, its execution pool's candidate or a role fallback, resolved

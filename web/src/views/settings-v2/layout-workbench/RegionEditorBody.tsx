@@ -39,10 +39,26 @@ export function visibleRegionVariants({ region, variant, offeredVariants }: Reso
   return variants.length > 1 ? variants : [];
 }
 
-function limitNeighbors(options: readonly number[], limit: number | undefined) {
+type LimitStep = number | "unlimited";
+
+function limitNeighbors(options: readonly number[], limit: number | undefined, clearable: boolean): {
+  lower?: LimitStep;
+  higher?: LimitStep;
+} {
   const index = limit === undefined ? -1 : options.indexOf(limit);
-  if (index >= 0) return { lower: options[index - 1], higher: options[index + 1] };
-  if (limit === undefined || limit === 0) return { lower: options.at(-1), higher: undefined };
+  if (index >= 0) {
+    return {
+      lower: options[index - 1],
+      higher: options[index + 1] ?? (clearable && index === options.length - 1 ? "unlimited" : undefined),
+    };
+  }
+  if (limit === undefined) return { lower: options.at(-1), higher: undefined };
+  if (limit === 0) {
+    // Zero first means "none exposed"; zero last is the Sidebar's historical All boundary.
+    return options[0] === 0
+      ? { lower: undefined, higher: options[1] }
+      : { lower: options.at(-1), higher: undefined };
+  }
 
   const allLast = options.at(-1) === 0;
   const counts = allLast ? options.slice(0, -1) : options;
@@ -59,18 +75,18 @@ export function RegionLimitStepper({ resolved, controller, popover = false }: {
 }) {
   const { region, limit, hubBacked, liveEntryIds } = resolved;
   if (!region.limitConfig) return null;
-  const { options, labelKey } = region.limitConfig;
+  const { options, labelKey, defaultLimit } = region.limitConfig;
+  const clearable = defaultLimit === undefined;
   const header = region.id === "core/conversation.header";
   const automatic = header && limit === undefined && !liveEntryIds.length;
   const editable = controller.status.canWritePlacements && hubBacked && !automatic;
-  const { lower, higher } = limitNeighbors(options, limit);
+  const { lower, higher } = limitNeighbors(options, limit, clearable);
   const value = limit ?? (automatic ? "auto" : "unlimited");
   const label = automatic ? t("execution.automatic")
     : limit === undefined ? t("settings-ui-layout.limit_unlimited")
-    : header && limit === 0 ? `${t("settings-ui-layout.limit_all_items")} → ${t("settings-ui-layout.nav_group_more")} (0)`
     : formatLimitTextFor(region, limit);
 
-  const step = (direction: "dec" | "inc", next: number | undefined) => (
+  const step = (direction: "dec" | "inc", next: number | "unlimited" | undefined) => (
     <button
       type="button"
       className="uil-step-btn"
@@ -91,7 +107,7 @@ export function RegionLimitStepper({ resolved, controller, popover = false }: {
   return (
     <div className="uil-stepper" role="group" aria-label={t(labelKey)}>
       {step("dec", lower)}
-      <span className="uil-step-val whitespace-nowrap" data-limit-value={popover ? undefined : value} data-rpop-limit-value={popover ? value : undefined}>
+      <span className="uil-step-val whitespace-nowrap" data-limit-value={popover ? undefined : value} data-limit-region={region.id} data-rpop-limit-value={popover ? value : undefined}>
         {label}
       </span>
       {step("inc", higher)}
@@ -288,7 +304,7 @@ export function RegionEditorBody({
           }}
         >
           <div className="uil-linear-row-top">
-            <div className="uil-linear-main" title={t(item.descKey)}>
+            <div className="uil-linear-main">
               {supportsReorder && (
                 <button
                   type="button"
@@ -315,20 +331,26 @@ export function RegionEditorBody({
               <span className="uil-linear-icon">
                 <Icon name={item.icon} size={14} stroke={1.85} />
               </span>
-              <span className="uil-linear-name">{t(item.titleKey)}</span>
-              {entry.overridden && (
-                <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
-              )}
-              {isAdoptable && visibility === "hidden" && (
-                <span
-                  className="uil-new-dot"
-                  data-default-hidden-badge={item.id}
-                  title={t("settings-ui-layout.default_hidden_hint")}
-                >
-                  {t("settings-ui-layout.new_badge")}
+              <div className="uil-linear-copy">
+                <div className="uil-linear-title-line">
+                  <span className="uil-linear-name">{t(item.titleKey)}</span>
+                  {entry.overridden && (
+                    <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
+                  )}
+                  {isAdoptable && visibility === "hidden" && (
+                    <span
+                      className="uil-new-dot"
+                      data-default-hidden-badge={item.id}
+                      title={t("settings-ui-layout.default_hidden_hint")}
+                    >
+                      {t("settings-ui-layout.new_badge")}
+                    </span>
+                  )}
+                </div>
+                <span className="uil-linear-sub" data-deck-desc={item.id}>
+                  {t(item.descKey)}
                 </span>
-              )}
-              {!compact && <span className="uil-linear-sub">{t(item.descKey)}</span>}
+              </div>
             </div>
 
             <div className="uil-linear-rich-actions">
@@ -450,8 +472,8 @@ export function RegionEditorBody({
           setDropTarget(null);
         }}
       >
-        {/* Column 1: Drag handle + Icon + Concise Name */}
-        <div className="uil-linear-main" title={t(item.descKey)}>
+        {/* Column 1: Drag handle + Icon + Concise Name & Explanation */}
+        <div className="uil-linear-main">
           {supportsReorder && <button
             type="button"
             className="uil-drag-handle"
@@ -478,17 +500,23 @@ export function RegionEditorBody({
           <span className="uil-linear-icon">
             <Icon name={item.icon} size={14} stroke={1.85} />
           </span>
-          <span className="uil-linear-name">{t(item.titleKey)}</span>
-          {isAdoptable && visibility === "hidden" && (
-            <span
-              className="uil-new-dot"
-              data-default-hidden-badge={item.id}
-              title={t("settings-ui-layout.default_hidden_hint")}
-            >
-              {t("settings-ui-layout.new_badge")}
+          <div className="uil-linear-copy">
+            <div className="uil-linear-title-line">
+              <span className="uil-linear-name">{t(item.titleKey)}</span>
+              {isAdoptable && visibility === "hidden" && (
+                <span
+                  className="uil-new-dot"
+                  data-default-hidden-badge={item.id}
+                  title={t("settings-ui-layout.default_hidden_hint")}
+                >
+                  {t("settings-ui-layout.new_badge")}
+                </span>
+              )}
+            </div>
+            <span className="uil-linear-sub" data-deck-desc={item.id}>
+              {t(item.descKey)}
             </span>
-          )}
-          {!compact && <span className="uil-linear-sub">{t(item.descKey)}</span>}
+          </div>
         </div>
 
         {/* Column 2: Honest container-archetype placement switch (or host-protected lock) */}

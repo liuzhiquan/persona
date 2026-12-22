@@ -2,13 +2,10 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -29,11 +26,11 @@ import (
 // (prompts.RelayQuote); when it hands out work right after, briefOrigin takes the request from what the hub kept, by
 // the sender and the id in that block, never from the text a model wrote.
 const (
-	quoteLatest    = "latest"           // quote: the one owner request in the current turn
-	quoteTurns     = 10                 // turns of the sender's transcript read for it
-	relayQuotesKey = "assistant.quotes" // settings key of the verified quotes
-	quoteMemory    = 14 * 24 * time.Hour
-	quotesKept     = 64
+	quoteLatest    = "latest" // quote: the one owner request in the current turn
+	quoteTurns     = 10       // turns of the sender's transcript read for it
+	relayQuotesKey = relayfold.RelayQuotesKey
+	quoteMemory    = relayfold.QuoteMemory
+	quotesKept     = relayfold.QuotesKept
 )
 
 // relayRequest carries the brief fields and the identifier the receiver can pass on. A part's reference
@@ -50,49 +47,13 @@ func (q *relayRequest) reference() string {
 	return q.MessageID
 }
 
-// relayQuote is one quote the hub verified: what the receiver's brief takes, and when it was sent.
-type relayQuote struct {
-	Request       BriefRequest `json:"request"`
-	At            time.Time    `json:"at"`
-	SourceChecked bool         `json:"source_checked,omitempty"` // the original owner input passed the meeting privacy check
-	Superseded    bool         `json:"superseded,omitempty"`     // original user message was truncated by rewind/edit (#18238)
-}
+// relayQuote is the persisted verified-quote record; its wire shape lives in relayfold.
+type relayQuote = relayfold.QuoteRecord[BriefRequest]
 
-type quoteBook struct {
-	mu     sync.Mutex
-	loaded bool
-	m      map[string]relayQuote // by sender and the id shown in the quote block
-}
+// quoteBook keeps the verified quotes by sender and id.
+type quoteBook = relayfold.QuoteBook[BriefRequest]
 
-func quoteRef(from, id string) string { return from + "/" + id }
-
-func (b *quoteBook) loadLocked(ctx context.Context, s *Service) bool {
-	if b.loaded {
-		return true
-	}
-	m := map[string]relayQuote{}
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, relayQuotesKey, &m); err != nil {
-			s.logf("load relay quotes: %v", err)
-			return false
-		}
-		// Older entries did not record whether their original input was shareable. Keep only checked
-		// records across the upgrade, including when the first operation after restarting is a read.
-		before := len(m)
-		maps.DeleteFunc(m, func(_ string, q relayQuote) bool { return !q.SourceChecked })
-		if len(m) != before {
-			if err := st.PutSetting(ctx, relayQuotesKey, m); err != nil {
-				s.logf("remove unverified relay quotes: %v", err)
-				return false
-			}
-		}
-	}
-	if m == nil {
-		m = map[string]relayQuote{}
-	}
-	b.m, b.loaded = m, true
-	return true
-}
+func quoteRef(from, id string) string { return relayfold.QuoteRef(from, id) }
 
 // ownerRequest is the owner's message as a brief keeps it: the text verbatim, cut at briefRequestMax.
 func ownerRequest(text string, at time.Time, conversation, id string) *BriefRequest {
@@ -109,60 +70,23 @@ func (req *BriefRequest) limitText() {
 
 // verifiedQuote reads only what the manager kept for this sender and block reference.
 func (s *Service) verifiedQuote(ctx context.Context, from, id string) *relayRequest {
-	if from == "" || id == "" {
+	req, ok := s.quotes.Verified(ctx, from, id, func(q BriefRequest) BriefRequest {
+		q.Via = slices.Clone(q.Via)
+		return q
+	})
+	if !ok {
 		return nil
 	}
-	b := &s.quotes
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.loadLocked(ctx, s) {
-		return nil
+	out := &relayRequest{BriefRequest: req}
+	if out.Part {
+		out.PartRef = id
 	}
-	q, ok := b.m[quoteRef(from, id)]
-	if !ok || q.Superseded {
-		return nil
-	}
-	req := &relayRequest{BriefRequest: q.Request}
-	req.Via = slices.Clone(req.Via)
-	if req.Part {
-		req.PartRef = id
-	}
-	return req
+	return out
 }
 
 // keepQuote saves a quote conversation from is sending, before it goes: a receiver that plans at once finds it.
 func (s *Service) keepQuote(ctx context.Context, from string, req relayRequest) {
-	b := &s.quotes
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.loadLocked(ctx, s) {
-		return
-	}
-	now := time.Now().UTC()
-	b.m[quoteRef(from, req.reference())] = relayQuote{Request: req.BriefRequest, At: now, SourceChecked: true}
-	keys := make([]string, 0, len(b.m))
-	for k, q := range b.m {
-		if now.Sub(q.At) > quoteMemory {
-			delete(b.m, k)
-			continue
-		}
-		keys = append(keys, k)
-	}
-	if len(keys) > quotesKept { // the oldest go first
-		slices.SortFunc(keys, func(x, y string) int { return b.m[x].At.Compare(b.m[y].At) })
-		for _, k := range keys[:len(keys)-quotesKept] {
-			delete(b.m, k)
-		}
-	}
-	st := s.store()
-	if st == nil {
-		return
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := st.PutSetting(sctx, relayQuotesKey, b.m); err != nil {
-		s.logf("save relay quotes: %v", err)
-	}
+	s.quotes.Keep(ctx, from, req.reference(), req.BriefRequest)
 }
 
 // supersedeQuotes marks cached quotes pointing at messages truncated by a rewind or in-place edit
@@ -184,39 +108,9 @@ func (s *Service) supersedeQuotes(ctx context.Context, conversation string, trun
 	if len(cut) == 0 {
 		return
 	}
-	b := &s.quotes
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.loadLocked(ctx, s) {
-		return
-	}
-	changed := false
-	for k, q := range b.m {
-		if q.Superseded {
-			continue
-		}
-		if q.Request.Conversation != conversation {
-			continue
-		}
-		if !cut[q.Request.MessageID] {
-			continue
-		}
-		q.Superseded = true
-		b.m[k] = q
-		changed = true
-	}
-	if !changed {
-		return
-	}
-	st := s.store()
-	if st == nil {
-		return
-	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := st.PutSetting(sctx, relayQuotesKey, b.m); err != nil {
-		s.logf("save superseded relay quotes: %v", err)
-	}
+	s.quotes.Supersede(ctx, func(q BriefRequest) bool {
+		return q.Conversation == conversation && cut[q.MessageID]
+	})
 }
 
 // receivedQuote is the verified quote a relay item in a conversation carries: the sender (its source) and the id in
@@ -236,7 +130,7 @@ func (s *Service) resolveQuote(ctx context.Context, self, quote string) (*relayR
 	}
 	machine := s.settings(ctx).MachineID
 	if s.justMeNow(machine, self) {
-		return nil, errPrivateQuote
+		return nil, relayfold.ErrPrivateQuote
 	}
 	var res struct {
 		Items []proto.Item `json:"items"`
@@ -257,7 +151,7 @@ func (s *Service) resolveQuote(ctx context.Context, self, quote string) (*relayR
 	}
 	// The node read may have been in flight when the current turn became private.
 	if s.justMeNow(machine, self) {
-		return nil, errPrivateQuote
+		return nil, relayfold.ErrPrivateQuote
 	}
 	var req *relayRequest
 	var err error
@@ -276,8 +170,6 @@ func (s *Service) resolveQuote(ctx context.Context, self, quote string) (*relayR
 	return req, nil
 }
 
-var errPrivateQuote = errors.New("not sent: the user asked privately during a meeting. Their words stay in this conversation. Do not copy them into text either")
-
 func (s *Service) quoteCandidate(ctx context.Context, self string, it proto.Item) *relayRequest {
 	if it.Role != "user" || it.Kind != proto.KindText || it.Task != nil || it.Wake {
 		return nil
@@ -289,101 +181,39 @@ func (s *Service) quoteCandidate(ctx context.Context, self string, it proto.Item
 	return s.receivedQuote(ctx, it, prompts.ItemSource(it))
 }
 
+// quoteSelector adapts the brief request to the pure transcript selection rules.
+func (s *Service) quoteSelector() *relayfold.QuoteSelector[*relayRequest] {
+	return relayfold.NewQuoteSelector[*relayRequest](
+		func(ctx context.Context, self string, it proto.Item) (*relayRequest, bool) {
+			q := s.quoteCandidate(ctx, self, it)
+			return q, q != nil
+		},
+		func(q *relayRequest) string { return q.reference() },
+		func(q *relayRequest) string { return q.Text },
+		func(q *relayRequest) bool { return q.Truncated },
+		func(q *relayRequest) bool { return q.Part },
+		func(q *relayRequest) string { return q.MessageID },
+		func(q *relayRequest) string { return q.Conversation },
+		func(q *relayRequest, excerpt, partRef string) {
+			q.Part, q.Truncated = true, false
+			q.PartRef = partRef
+			q.Text = excerpt
+		},
+		func(it proto.Item) string { return dc.OwnerMessageText(it, stripContext) },
+		func(text string) string { return clip(oneLine(text), 60) },
+		justMeMsgPrefix, urgentcall.QuoteMin,
+	)
+}
+
 func (s *Service) quoteInTurn(ctx context.Context, self string, items []proto.Item) (*relayRequest, error) {
-	// A wake resumes the preceding turn. If its actual start fell outside the page, queued inputs alone prove nothing.
-	start := len(items)
-	for i, it := range slices.Backward(items) {
-		if it.Role == "user" && it.Kind == proto.KindText && !it.Queued && it.Task == nil && !it.Wake {
-			start = i
-			break
-		}
-	}
-	if start == len(items) {
-		return nil, errors.New("not sent: the start of this turn is outside the transcript page. Put the user's exact words in quote, or send without quote")
-	}
-	var choices []*relayRequest
-	var private bool
-	for _, it := range items[start:] {
-		if strings.HasPrefix(it.ClientMsgID, justMeMsgPrefix) {
-			private = true
-			continue
-		}
-		if q := s.quoteCandidate(ctx, self, it); q != nil {
-			choices = append(choices, q)
-		}
-	}
-	switch len(choices) {
-	case 0:
-		if private {
-			return nil, errPrivateQuote
-		}
-		return nil, errors.New("not sent: the user wrote nothing in this turn to quote. To pass on an earlier request, put the user's exact words in quote, or send without quote")
-	case 1:
-		return choices[0], nil
-	default:
-		var msg strings.Builder
-		msg.WriteString("not sent: more than one user message or received quote in this turn. To select one, copy the id on the left into quote. The text on the right is a preview:")
-		for _, q := range choices {
-			fmt.Fprintf(&msg, "\n%s: %s", q.reference(), clip(oneLine(q.Text), 60))
-		}
-		return nil, errors.New(msg.String())
-	}
+	return s.quoteSelector().InTurn(ctx, self, items)
 }
 
 func (s *Service) quoteByIDOrWords(ctx context.Context, self string, items []proto.Item, selector string) (*relayRequest, error) {
-	// Resolve every kind of id first, even when a newer message contains the id as ordinary words.
-	var candidates []*relayRequest
-	var private []string
-	var passageSource bool
-	for _, it := range slices.Backward(items) {
-		if strings.HasPrefix(it.ClientMsgID, justMeMsgPrefix) {
-			if it.ID == selector {
-				return nil, errPrivateQuote
-			}
-			private = append(private, dc.OwnerMessageText(it, stripContext))
-			continue
-		}
-		q := s.quoteCandidate(ctx, self, it)
-		if it.ID == selector && q == nil {
-			return nil, errors.New("not sent: that item is neither a message the user wrote nor a verified quote this conversation received. Use the user's exact words, or send without quote")
-		}
-		if q != nil {
-			if q.reference() == selector || (!q.Part && it.ID == selector) {
-				return q, nil
-			}
-			if q.Part && (q.MessageID == selector || it.ID == selector) {
-				passageSource = true // keep looking for the whole message, even behind a newer passage
-			}
-			candidates = append(candidates, q)
-		}
-	}
-	if passageSource {
-		return nil, errors.New("not sent: this conversation received a passage. Select its own quote reference or the exact words of the passage, or send without quote")
-	}
-	words := oneLine(selector)
-	if utf8.RuneCountInString(words) >= urgentcall.QuoteMin {
-		for _, q := range candidates {
-			if excerpt := quoteExcerpt(q.Text, words); excerpt != "" {
-				if excerpt != q.Text || q.Truncated {
-					q.Part, q.Truncated = true, false
-					q.PartRef = fmt.Sprintf("%s.part-%x", q.MessageID, sha256.Sum256([]byte(q.Conversation+"\x00"+excerpt)))
-					q.Text = excerpt
-				}
-				return q, nil
-			}
-		}
-		for _, text := range private {
-			if quoteExcerpt(text, words) != "" {
-				return nil, errPrivateQuote
-			}
-		}
-	}
-	return nil, errors.New("not sent: no matching user message or verified quote in the last ten turns. Use its id or at least four characters of the user's exact words, or send without quote")
+	return s.quoteSelector().ByIDOrWords(ctx, self, items, selector)
 }
 
-// quoteExcerpt matches in whitespace-folded text and returns the corresponding original bytes, including any
-// spaces, tabs and line breaks between the first and last words. The selector has already been folded.
-// The pure rule lives in relayfold.QuoteExcerpt (#34788, Lane C); this is the root forwarder.
+// quoteExcerpt keeps the task-decision call sites short; the rule lives in relayfold.
 func quoteExcerpt(text, words string) string { return relayfold.QuoteExcerpt(text, words) }
 
 // quoteWords is what a relayed quote needs to say where and when the owner wrote it without an id: the title book,
@@ -429,13 +259,4 @@ func relayQuoteOf(req *relayRequest, w quoteWords) *prompts.RelayQuote {
 	name, main := w.said(req.Conversation)
 	return &prompts.RelayQuote{ID: req.reference(), Part: req.Part, At: w.when(req.At),
 		Conversation: name, Main: main, Text: req.Text}
-}
-
-// quoteNote is what a send's result says about the quote it carried. The wording rule lives in
-// relayfold.QuoteNote (#34788, Lane C); this is the root forwarder.
-func quoteNote(req *relayRequest) string {
-	if req == nil {
-		return ""
-	}
-	return relayfold.QuoteNote(req.MessageID, req.Part)
 }

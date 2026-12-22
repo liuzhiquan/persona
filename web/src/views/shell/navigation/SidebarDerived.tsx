@@ -46,6 +46,7 @@ import { sameManager, useShownManager } from "../../../lib/manager-choice";
 import type { Session } from "../../../lib/types";
 import { Collapse, cx, Menu } from "../../../ui/atoms";
 import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
+import { campSegmentClass } from "../../SidebarLazyAtoms";
 import { Icon } from "../../../ui/icons";
 import { ListLoading } from "../../../ui/ListError";
 import { StateTally } from "../../../ui/StatusMark";
@@ -1082,6 +1083,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
           chats={listedChats}
           background={background}
           taskChats={taskChats}
+          counts={counts}
+          mainWaiting={mainChat.badge}
+          mainBackground={mainChat.background}
           activeKey={activeKey}
           routeOf={chatRoute}
           originFilters
@@ -1337,7 +1341,7 @@ function CampSegments<T extends string>({ options, value, onChange, label, class
             {...o.attrs}
             onClick={() => onChange(o.id)}
             onKeyDown={(e) => onSegmentKey(e, i, options.length, (j) => onChange(options[j]!.id))}
-            className={cx("relative z-[1] flex h-7 min-w-0 items-center justify-center rounded-chip text-label transition-colors", o.segment, on ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}
+            className={campSegmentClass(o.segment, on)}
           >
             <span className="truncate">{o.label}</span>
             {o.count > 0 && <span className={cx("shrink-0 rounded-full bg-field px-1.5 text-submeta font-medium tabular-nums", o.countClass ?? "text-ink-2")}>{o.count}</span>}

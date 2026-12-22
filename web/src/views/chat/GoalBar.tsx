@@ -8,6 +8,8 @@ import type { GoalInfo } from "../../lib/types";
 import { cx, Dialog } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
+export const GOAL_BAR_BASE = "flex w-full min-w-0 shrink-0 items-center gap-2 rounded-[8px] border bg-field px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover";
+
 /** The statuses that need the owner (cindy's attention statuses): drawn red. */
 const HELD = new Set(["blocked", "usage_limited", "budget_limited"]);
 
@@ -25,10 +27,7 @@ export function GoalBar({ goal }: { goal: GoalInfo }) {
         aria-label={t("agent-goal.chip_label", { status, headline })}
         title={t("agent-goal.chip_title", { status, headline })}
         data-goal-bar={goal.status}
-        className={cx(
-          "flex w-full min-w-0 shrink-0 items-center gap-2 rounded-[8px] border bg-field px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
-          held ? "border-red/40" : "border-line",
-        )}
+        className={cx(GOAL_BAR_BASE, held ? "border-red/40" : "border-line")}
       >
         <Icon name="target" size={13} stroke={2} className={cx("shrink-0", held ? "text-red" : "text-ink-2")} />
         <span className={cx("shrink-0 font-medium whitespace-nowrap", held ? "text-red" : "text-ink-2")}>{status}</span>

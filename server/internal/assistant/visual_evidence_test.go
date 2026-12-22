@@ -133,8 +133,8 @@ func testDecisionScratchScreenshotHTTP(t *testing.T, alias bool) {
 		t.Errorf("task_review did not prepare the scratch screenshot: img_key = %v", shot["img_key"])
 	}
 	imageURL, _ := shot["image_url"].(string)
-	if imageURL == "" {
-		t.Fatal("decision has no image URL")
+	if !strings.HasPrefix(imageURL, "/api/v1/tasks/") {
+		t.Fatalf("decision image URL = %q, want the tasks prefix", imageURL)
 	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, imageURL, nil))

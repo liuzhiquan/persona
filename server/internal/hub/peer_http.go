@@ -171,7 +171,7 @@ func (h *Hub) setupPeerHTTP(l *peerLink) {
 			if r.Context().Err() != nil {
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+			if strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) {
 				publicshare.ShareHeaders(w)
 				publicshare.ShareNotFound(w)
 				return
@@ -355,7 +355,7 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			return
 		}
 		if isShareClaimRoute(r) {
-			h.shareTransportError(w, r, http.StatusConflict, "member_hub")
+			h.sharing().ShareTransportError(w, r, http.StatusConflict, "member_hub")
 			return
 		}
 		public := h.sourceOf(r) == sourcePublic
@@ -567,7 +567,7 @@ func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 	if h.meshForwardTo(w, r, c) {
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+	if strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) {
 		publicshare.ShareHeaders(w)
 		publicshare.ShareNotFound(w)
 		return

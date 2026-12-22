@@ -195,50 +195,21 @@ type pushPolicy struct {
 	// scheduledBriefing marks a scheduled briefing's own delivery (its first-turn notify_user, or the routine's
 	// finished push with its counts), which push grading must let through so the briefing reaches the owner.
 	scheduledBriefing bool
+	// unverifiedP0 marks a model-filled P0 notify_user the manager could not verify as owner-subscribed,
+	// owner-requested or an urgent call; the hub hard-holds it regardless of grading actions or attention mode.
+	unverifiedP0 bool
 	// link is the page the push opens (assistantwire.Notification.Link, checked): the payload carries it as `link`.
 	link string
 	// gateClass is the server-determined decision-rights gate class used when push grading and attention modes are off.
 	gateClass assistantwire.PushGateClass
 }
 
-// decisionGateHeldReason returns the held reason when push grading and owner attention modes are off and
-// the push does not qualify under the default "only ring what needs the owner" gate (owner decisions,
-// owner-subscribed alerts/reminders, or P0).
+// decisionGateHeldReason delegates to the pure pushburst gate so hub and preview share one rule.
 func (p pushPolicy) decisionGateHeldReason() string {
-	if p.system || p.level == assistantwire.LevelP0 {
-		return ""
-	}
-	switch p.gateClass {
-	case assistantwire.PushGateDecision, assistantwire.PushGateSubscribed, assistantwire.PushGateUrgent:
-		return ""
-	case assistantwire.PushGateSilent:
-		return assistantwire.PushHeldDecisionGate
-	}
-	// Empty GateClass (older manager, extension /api/v1/notify, or direct hub caller): fail closed for
-	// explicit notify_user alerts without P0 while preserving cards, done/water alerts, and HTTP /api/v1/notify.
-	if p.kind == assistantwire.NotifyPush && p.asked {
-		return assistantwire.PushHeldDecisionGate
-	}
-	return ""
+	return pushburst.DecisionGateHeldReason(gradingPolicyOf(p))
 }
 
-// levelFor derives the urgency of a manager notification that named no level itself, from its kind.
-func levelFor(kind, given string) string {
-	if given != "" {
-		return given
-	}
-	switch kind {
-	case assistantwire.NotifyInput, assistantwire.NotifyDecide, assistantwire.NotifyReply:
-		// A card or a decision: something only the owner can answer now.
-		return assistantwire.LevelP0
-	case assistantwire.NotifyDone:
-		// A turn that finished: background news.
-		return assistantwire.LevelP2
-	default:
-		// notify_user and the assistant's own alerts: worth knowing, not urgent.
-		return assistantwire.LevelP1
-	}
-}
+func levelFor(kind, given string) string { return pushburst.LevelFor(kind, given) }
 
 // gradingRuntimes returns the switch owner and effective-config cache, creating
 // them together for a zero-value Pusher used by assembly tests. gradingMu
@@ -537,27 +508,7 @@ func (p *Pusher) noteKeyPushedLocked(manager, key string, now time.Time) {
 	p.gradingLastAlert[mgr][key] = now
 }
 
-// relatedDestination is the legacy destination a held-push client follows when related_key is a to-do or an http(s)
-// URL form. Opaque keys all have an empty destination and do not split the existing same-minute conclusion merge.
-func relatedDestination(key string) string {
-	key = strings.TrimSpace(key)
-	if strings.HasPrefix(key, "todo:") { // todo:<id>, the legacy todo:<id>@<round> and todo:<id>:<reason>
-		if id := assistantwire.RelatedTodoID(key); id != "" {
-			return "todo:" + id
-		}
-	}
-	for _, scheme := range []string{"https:", "http:"} {
-		if len(key) > len(scheme) && strings.EqualFold(key[:len(scheme)], scheme) {
-			// WHATWG URLs also accept special forms such as https:foo and https:/foo. Be conservative for merging:
-			// an unusual or even invalid suffix may split a row, but can never give it another row's link.
-			rest := key[len(scheme):]
-			if rest[0] != '?' && rest[0] != '#' {
-				return "url:" + key
-			}
-		}
-	}
-	return ""
-}
+func relatedDestination(key string) string { return pushburst.RelatedDestination(key) }
 
 // addInterceptLocked keeps one held push and schedules its save. merge (P1): it folds into a recent P1 entry of the
 // same manager and compatible destination opened in the same minute, or about the same related key within the 12-hour

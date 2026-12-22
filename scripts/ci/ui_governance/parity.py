@@ -529,7 +529,31 @@ def check_behavior(fixture, scopes):
             set(fixture["model"]["binding"]["hosts"]) == model_hosts, "model hosts disagree with catalog")
     require(mobile["variants"] == ["full", "compact"] and mobile["invalid_variant"] == "ring" and
             "slots" not in mobile, "mobile model needs full/compact, a rejected variant and no slots")
-    require(web["slots"] == ["in-composer", "bottom-bar"], "missing Web dock")
+    require(web["slots"] == ["in-composer", "bottom-bar"], "missing Web composer docks")
+    composer_slots = web.get("composer_slots")
+    require(isinstance(composer_slots, dict) and
+            composer_slots.get("capability") == "ui_placements_composer_slots_v1" and
+            composer_slots.get("query") == "composer_slots=1" and
+            composer_slots.get("slots") == ["in-composer-left", "in-composer-right", "bottom-bar"],
+            "missing composer_slots capability, query or docks")
+    defaults = composer_slots.get("defaults")
+    require(isinstance(defaults, list) and len(defaults) == 15 and
+            len({(item.get("region_id"), item.get("id")) for item in defaults}) == len(defaults),
+            "composer_slots needs fifteen distinct defaults")
+    for item in defaults:
+        require(set(item) == {"region_id", "id", "slot"} and item["slot"] in composer_slots["slots"] and
+                item["region_id"] in {actions, "core/composer.trailing-actions"},
+                f"invalid composer_slots default: {item}")
+    legacy_slots = {"core/composer.open-attachments": "in-composer-left",
+                    "core/composer.permission-mode": "in-composer-left"}
+    for item in defaults:
+        if item["id"] in legacy_slots:
+            require(item["slot"] == legacy_slots[item["id"]], "wrong leading composer default")
+        elif item["id"].startswith("core/composer.status-") or item["id"] == meter:
+            require(item["slot"] == "bottom-bar", "wrong status or meter composer default")
+        else:
+            require(item["slot"] == "in-composer-right", "wrong trailing composer default")
+    require("slot_defaults" not in web, "slot_defaults moved under web.composer_slots")
     choices = {choice["id"]: choice for choice in web["choices"]}
     require(len(web["choices"]) == len(choices) == 6, "expected six distinct Web choices")
     bindings = set.intersection(*(scopes[scope] for scope in web["scopes"]))

@@ -34,6 +34,7 @@ type connector struct {
 	triageRules    string
 	machineName    string
 	life           context.Context
+	drain          ext.DrainGate
 	once           sync.Once
 	wake           chan struct{}
 

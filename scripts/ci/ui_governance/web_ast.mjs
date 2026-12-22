@@ -705,6 +705,60 @@ function inPlaceTitleEditor(node, functions) {
   return !type || (ts.isStringLiteralLike(type) && type.text === "text");
 }
 
+// Drawing a registered conversation row again is not a new entry (#39098). The parser reports only the shape of
+// the mount and of the row's file; reused_row() in web_host_guard.py decides, by what the trusted base registers.
+//
+// A call that adds nothing to the component it mounts: self-closing, every prop written out, no handler, menu, action,
+// slot or placement of its own, and no element or inline function handed in.
+const REUSE_REFUSED = /^on[A-Z]|actions?$|menu|^(?:children|leading|trailing|role|href|id|slot|placementId|data-ui-placement)$/i;
+function plainMount(node) {
+  return ts.isJsxSelfClosingElement(node) && node.attributes.properties.every(field =>
+    ts.isJsxAttribute(field) && !REUSE_REFUSED.test(field.name.getText()) && !holds(field, n =>
+      jsx(n) || ts.isJsxFragment(n) || valueFunctionLike(n)));
+}
+function holds(node, test) {
+  return test(node) || Boolean(ts.forEachChild(node, child => holds(child, test) || undefined));
+}
+// The whole content of one list option, repeated over data: `list.map((x) => <div key={x.id} role="option">…</div>)`.
+// The option may follow the pointer to move the selection; any other handler makes it a control of its own.
+function onlyInOption(node, mapInstance) {
+  const option = node.parent;
+  if (!ts.isJsxElement(option) || !/^(?:div|li)$/.test(ref(option.openingElement.tagName))) return false;
+  if (option.children.some(child => child !== node && !(ts.isJsxText(child) && !child.text.trim()))) return false;
+  const attributes = option.openingElement.attributes.properties, fields = props(option);
+  return attributes.every(field => ts.isJsxAttribute(field) &&
+      !/^(?:on(?!MouseMove$)[A-Z]\w*|data-ui-placement|placementId)$/.test(field.name.getText())) &&
+    ref(fields.role) === "option" && Boolean(fields.key) && ts.isPropertyAccessExpression(fields.key) &&
+    Boolean(mapInstance(option, fields)?.stable);
+}
+// A component that is only words: one returned tree of plain <span>s holding text, with no hook, call, handler, role,
+// link or placement. Calls are fine in an attribute (`className={cx(…)}`), not as content, where they could draw anything.
+function textOnly(component) {
+  const body = component.body, only = ts.isBlock(body) ? body.statements : undefined;
+  if (only && !(only.length === 1 && ts.isReturnStatement(only[0]) && only[0].expression)) return false;
+  const drawn = unwrap(only ? only[0].expression : body);
+  if (!drawn || !jsx(drawn)) return false;
+  return !component.parameters.some(parameter => holds(parameter, n => jsx(n) || ts.isJsxFragment(n) || valueFunctionLike(n))) &&
+    !holds(drawn, n => {
+      if (jsx(n)) return ref(opening(n).tagName) !== "span" || !opening(n).attributes.properties.every(field =>
+        ts.isJsxAttribute(field) && /^(?:className|style|title|lang|dir|aria-[\w-]+|data-(?!ui-placement$|badge$)[\w-]+)$/.test(field.name.getText()));
+      if (ts.isJsxFragment(n) || valueFunctionLike(n)) return true;
+      return (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) &&
+        !ts.findAncestor(n, ts.isJsxAttribute);
+    });
+}
+// For each component of a row's file: the file's own components it mounts, and whether it is only words.
+function rowComponents(functions) {
+  return Object.fromEntries([...functions].filter(([name]) => /^[A-Z]/.test(name)).map(([name, component]) => {
+    const mounts = new Set();
+    holds(component.body, n => {
+      if (jsx(n) && functions.has(ref(opening(n).tagName))) mounts.add(ref(opening(n).tagName));
+      return false;
+    });
+    return [name, { mounts: [...mounts], text: textOnly(component) }];
+  }));
+}
+
 // The page owns the strips above the chat pane, including children supplied to the frame.
 // Do not treat the message stream or the dock as banners.
 function bannerOwner(node, banners) {
@@ -962,6 +1016,8 @@ function discover(source, imports, line, offers, config, facts = {}) {
     // control. A bare index key or a static duplicate is not credited by the checker.
     const instance = mapInstance(node, fields);
     if (instance) entry.dataInstance = instance;
+    if (kind === "mount" && imports[local] && plainMount(node))
+      entry.reuse = onlyInOption(node, mapInstance) ? "option" : "plain";
     // An <option> without its own operation inside a placement-credentialed <select>
     // is enumeration datum of that one selector control.
     if (local === "option" && !operation(fields)) entry.enumerationOf = selectContainerPlacement(node);
@@ -1797,7 +1853,7 @@ function analyze(path, text, config, optional, files = { [path]: text }, cache =
   const missingSeams = [...seamMissing];
   return { imports, exports, stars, components, slot, supplied, registered, constants, hookAliases, missingSeams,
     projectionBindings, projectionGates: gateInfo.gates, projectionBuilders: gateInfo.builders,
-    projectionVars,
+    projectionVars, rowComponents: config.rowHosts?.[path] ? rowComponents(functions) : undefined,
     ...discover(source, imports, line, offers, config, { projectionVars }) };
 }
 

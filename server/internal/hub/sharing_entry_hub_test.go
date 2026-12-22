@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -188,10 +189,10 @@ func TestSharingDefaultOriginAndPublicViewerThroughEntryHub(t *testing.T) {
 		if entry.h.centerID() != centerID || !entry.h.isMember() || !center.h.isCenter() {
 			return false
 		}
-		if center.h.sharingOrigin() != entryOrigin {
+		if center.h.sharing().SharingOrigin() != entryOrigin {
 			return false
 		}
-		origin, dedicated := entry.h.sharingDispatchTarget()
+		origin, dedicated := entry.h.sharing().SharingDispatchTarget()
 		return origin == entryOrigin && !dedicated
 	})
 
@@ -238,7 +239,7 @@ func TestSharingDefaultOriginAndPublicViewerThroughEntryHub(t *testing.T) {
 	if assetResp.StatusCode != http.StatusOK || !strings.Contains(assetResp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("GET /share-assets/viewer.js via entry hub = %d %v", assetResp.StatusCode, assetResp.Header)
 	}
-	apiResp, apiBody := doArtifactNodeReq(t, entry, entryHost, http.MethodGet, publicSharePrefix+token, "", "", nil, map[string]string{
+	apiResp, apiBody := doArtifactNodeReq(t, entry, entryHost, http.MethodGet, publicshare.AgentSharePrefix+token, "", "", nil, map[string]string{
 		"Cookie":        "persona_admin=do-not-forward",
 		"Authorization": "Bearer do-not-forward",
 	})
@@ -285,7 +286,7 @@ func TestSharingDefaultOriginAndPublicViewerThroughEntryHub(t *testing.T) {
 		t.Fatalf("PUT separate sharing origin via entry hub = %d %s", putResp.StatusCode, string(putBody))
 	}
 	eventually(t, 15*time.Second, "entry hub receives dedicated separate sharing origin", func() bool {
-		origin, dedicated := entry.h.sharingDispatchTarget()
+		origin, dedicated := entry.h.sharing().SharingDispatchTarget()
 		return origin == separateOrigin && dedicated
 	})
 	sepShareResp, _ := doArtifactNodeReq(t, entry, separateHost, http.MethodGet, "/share/"+token, "", "", nil, nil)

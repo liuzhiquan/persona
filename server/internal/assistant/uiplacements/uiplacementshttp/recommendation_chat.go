@@ -203,6 +203,8 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/message.rewind-conversation", more, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/message.rewind-code", more, "web", "android", "harmony", "ios"),
 				web("core/message.rewind-fork", hidden),
+				// "+ Add to outline" (#38708): opt-in, so an upgrade shows nothing new until the owner places it.
+				web("core/message.add-to-outline", hidden),
 				hostedPlacement("core/message.delete", more, "web", "android", "ios"),
 				hostedPlacement("core/message.select-messages", hidden, "android", "ios"),
 				hostedPlacement("core/message.export-image", hidden, "android"),
@@ -297,7 +299,10 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 
 // The first variant is the native fallback. Web-only defaults are recommendation leaves, not
 // accepted bindings: opening settings or changing a single leaf never opts in the whole region.
-func presentationRecommendation(public assistantwire.UIPlacementRecommendation) assistantwire.UIPlacementRecommendation {
+// presentationRecommendation builds the negotiated entry-presentation catalog. composerSlots selects the
+// left/right defaults and their fifteen controllable entries; false reproduces the original six-choice
+// in-composer/bottom-bar view for clients that have not negotiated ui_placements_composer_slots_v1.
+func presentationRecommendation(public assistantwire.UIPlacementRecommendation, composerSlots bool) assistantwire.UIPlacementRecommendation {
 	const composerRegion = "core/composer.actions"
 	rec := assistantwire.UIPlacementRecommendation{
 		Baseline: uiplacementsadapt.ComposerBaseline(public.Baseline), IndentChoices: navigationIndentChoices(),
@@ -305,14 +310,31 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		// withDigest below covers it.
 		Presets: public.Presets,
 	}
+	if composerSlots {
+		rec.Presets = slices.Clone(public.Presets)
+		for i := range rec.Presets {
+			rec.Presets[i].Overrides = uiplacementsadapt.CanonicalComposerSlots(rec.Presets[i].Overrides)
+		}
+	}
 	menu := []assistantwire.UIPlacementVisibility{pinned, more, hidden}
 	toggle := []assistantwire.UIPlacementVisibility{pinned, hidden}
+	docks := []assistantwire.UIPlacementSlotID{"in-composer", "bottom-bar"}
+	if composerSlots {
+		docks = []assistantwire.UIPlacementSlotID{"in-composer-left", "in-composer-right", "bottom-bar"}
+	}
 	add := func(defaults *assistantwire.UIPlacementBucket, id assistantwire.UIPlacementID, slot assistantwire.UIPlacementSlotID,
 		visibilities []assistantwire.UIPlacementVisibility, variants ...assistantwire.UIPlacementEntryVariantID) {
-		defaults.Entries = append(defaults.Entries, assistantwire.UIPlacementEntry{ID: id, Slot: slot, Variant: variants[0]})
-		choice := assistantwire.UIPlacementEntryChoices{Scope: defaults.Scope, RegionID: defaults.RegionID, ID: id, Variants: variants, Visibilities: visibilities}
+		entry := assistantwire.UIPlacementEntry{ID: id, Slot: slot}
+		if len(variants) != 0 {
+			entry.Variant = variants[0]
+		}
+		defaults.Entries = append(defaults.Entries, entry)
+		choice := assistantwire.UIPlacementEntryChoices{Scope: defaults.Scope, RegionID: defaults.RegionID, ID: id, Variants: slices.Clone(variants), Visibilities: visibilities}
+		if choice.Variants == nil {
+			choice.Variants = []assistantwire.UIPlacementEntryVariantID{}
+		}
 		if slot != "" {
-			choice.Slots = []assistantwire.UIPlacementSlotID{"in-composer", "bottom-bar"}
+			choice.Slots = docks
 		}
 		rec.EntryChoices = append(rec.EntryChoices, choice)
 	}
@@ -324,12 +346,31 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 			Variants: sidebarVariants,
 		})
 		composer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: composerRegion}
-		add(&composer, "core/composer.context-meter", "bottom-bar", menu, "bar", "ring", "percent")
-		add(&composer, "core/composer.model", "in-composer", menu, "full", "compact")
-		add(&composer, "core/composer.status-quota", "bottom-bar", menu, "summary", "percent")
-		add(&composer, "core/composer.status-workspace", "bottom-bar", menu, "workspace-branch", "branch", "compact")
-		add(&composer, "core/composer.status-source", "bottom-bar", menu, "label", "icon")
-		add(&composer, "core/composer.permission-mode", "in-composer", menu, "label", "compact")
+		call := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/composer.trailing-actions"}
+		if composerSlots {
+			add(&composer, "core/composer.open-attachments", "in-composer-left", menu)
+			add(&composer, "core/composer.model", "in-composer-right", menu, "full", "compact")
+			add(&composer, "module/voice/dictation", "in-composer-right", menu)
+			add(&composer, "core/composer.context-meter", "bottom-bar", menu, "bar", "ring", "percent")
+			add(&composer, "core/composer.attach-local", "in-composer-right", menu)
+			add(&composer, "core/composer.attach-plan", "in-composer-right", menu)
+			add(&composer, "core/composer.reference-file", "in-composer-right", menu)
+			add(&composer, "core/composer.reference-session", "in-composer-right", menu)
+			add(&composer, "core/composer.reference-skill", "in-composer-right", menu)
+			add(&composer, "core/composer.status-quota", "bottom-bar", menu, "summary", "percent")
+			add(&composer, "core/composer.status-workspace", "bottom-bar", menu, "workspace-branch", "branch", "compact")
+			add(&composer, "core/composer.status-source", "bottom-bar", menu, "label", "icon")
+			add(&composer, "core/composer.permission-mode", "in-composer-left", menu, "label", "compact")
+			add(&composer, "core/composer.follow-up-mode", "in-composer-right", menu)
+			add(&call, "module/voice/call", "in-composer-right", menu)
+		} else {
+			add(&composer, "core/composer.context-meter", "bottom-bar", menu, "bar", "ring", "percent")
+			add(&composer, "core/composer.model", "in-composer", menu, "full", "compact")
+			add(&composer, "core/composer.status-quota", "bottom-bar", menu, "summary", "percent")
+			add(&composer, "core/composer.status-workspace", "bottom-bar", menu, "workspace-branch", "branch", "compact")
+			add(&composer, "core/composer.status-source", "bottom-bar", menu, "label", "icon")
+			add(&composer, "core/composer.permission-mode", "in-composer", menu, "label", "compact")
+		}
 
 		footer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: messageFooter}
 		add(&footer, "core/message.turn-usage", "", menu, "summary", "compact")
@@ -351,7 +392,11 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		sidebarFooter := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/navigation.sidebar-footer"}
 		add(&sidebarFooter, "core/navigation.sidebar-spaces", "", toggle, "icon-label", "icon", "icon-badge")
 		add(&sidebarFooter, "core/navigation.sidebar-usage", "", toggle, "summary", "compact", "icon")
-		rec.Baseline = append(rec.Baseline, composer, footer, sidebarHeader, sidebarFooter)
+		if composerSlots {
+			rec.Baseline = append(rec.Baseline, composer, call, footer, sidebarHeader, sidebarFooter)
+		} else {
+			rec.Baseline = append(rec.Baseline, composer, footer, sidebarHeader, sidebarFooter)
+		}
 	}
 	for _, scope := range []assistantwire.UIPlacementScope{
 		"android:compact", "android:regular", "harmony:compact", "harmony:regular", "ios:compact", "ios:regular",

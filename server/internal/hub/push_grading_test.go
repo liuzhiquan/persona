@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The device-focused test stores embed the Store interface without implementing its settings methods; newPusher now
@@ -206,26 +207,6 @@ func TestPushGradingP1HeldAndMergedWithinMinute(t *testing.T) {
 	}
 	if len(view[0].Also) != 2 || view[0].Reason != interceptReasonP1 {
 		t.Fatalf("merged entry = %+v, want the first card plus two also titles", view[0])
-	}
-}
-
-// A push without an explicit level is derived from its kind: cards and decisions P0, finished turns P2, other
-// assistant alerts P1.
-func TestPushGradingLevelDerivedFromKind(t *testing.T) {
-	cases := map[string]string{
-		assistantwire.NotifyInput:  assistantwire.LevelP0,
-		assistantwire.NotifyDecide: assistantwire.LevelP0,
-		assistantwire.NotifyReply:  assistantwire.LevelP0,
-		assistantwire.NotifyDone:   assistantwire.LevelP2,
-		assistantwire.NotifyPush:   assistantwire.LevelP1,
-	}
-	for kind, want := range cases {
-		if got := levelFor(kind, ""); got != want {
-			t.Errorf("levelFor(%q) = %q, want %q", kind, got, want)
-		}
-		if got := levelFor(kind, assistantwire.LevelP0); got != assistantwire.LevelP0 {
-			t.Errorf("an explicit level was overridden for kind %q: %q", kind, got)
-		}
 	}
 }
 
@@ -606,4 +587,55 @@ func TestPushGradingDefaultEnabledAndExplicitPreserved(t *testing.T) {
 			t.Fatal("attention mode wrote hub.ln_mode")
 		}
 	})
+}
+
+// A P1 card is held while grading is on but still delivered while grading is off; P0 cards always interrupt.
+func TestCardPushLevelHonoursGradingSwitch(t *testing.T) {
+	for _, gradingOn := range []bool{false, true} {
+		t.Run(map[bool]string{false: "off", true: "on"}[gradingOn], func(t *testing.T) {
+			h, _ := gradingHub(t)
+			if err := h.push.setPushGrading(context.Background(), gradingOn); err != nil {
+				t.Fatal(err)
+			}
+			attempts := gradingAttempts(h)
+			card := func(id string) proto.Interaction {
+				return proto.Interaction{ID: id, MachineID: "m1", SessionID: "s1", Kind: proto.IxQuestion,
+					Questions: []proto.Question{{Question: "Continue?"}}}
+			}
+			h.notifyInteractionAt("", card("ix_p1"), "box", false, assistantwire.LevelP1, "")
+			wantP1 := 1
+			if gradingOn {
+				wantP1 = 0
+			}
+			if *attempts != wantP1 {
+				t.Fatalf("P1 alert attempts = %d, want %d", *attempts, wantP1)
+			}
+			h.notifyInteractionAt("", card("ix_p0"), "box", false, assistantwire.LevelP0, "")
+			if *attempts != wantP1+1 {
+				t.Fatalf("P0 alert attempts = %d, want %d", *attempts, wantP1+1)
+			}
+			held := h.push.heldPushesView("", 0)
+			if gradingOn {
+				if len(held) != 1 || held[0].RelatedKey != "ix:ix_p1" || held[0].Reason != interceptReasonP1 {
+					t.Fatalf("held pushes = %+v, want P1 only", held)
+				}
+			} else if len(held) != 0 {
+				t.Fatalf("grading off held pushes = %+v", held)
+			}
+		})
+	}
+}
+
+// parseGradingTestConfig parses and validates a push-grading config for the hub-root integration
+// tests. The pure parse/merge/serialization cases live in hub/pushburst/grading_config_test.go.
+func parseGradingTestConfig(t *testing.T, raw string, extension bool) pushGradingConfig {
+	t.Helper()
+	cfg, err := parsePushGradingConfig([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	if err := cfg.Validate(extension); err != nil {
+		t.Fatalf("validate config: %v", err)
+	}
+	return cfg
 }

@@ -40,5 +40,6 @@
   "clear_signed_out_notice": "Claude Code isn’t signed in for new conversations on {launcher} on this computer, so the cleared conversation continues on {fallback}.",
   "switching": "This conversation is moving to another launcher, so it can’t take messages for a moment. Nothing was delivered; your message can be sent again once the switch finishes. A switch that does not finish is rolled back within a few minutes.",
   "target_unhealthy": "Cannot switch to {launcher}: launcher health is {state}{reason}.",
-  "target_unhealthy_alternatives": "Cannot switch to {launcher}: launcher health is {state}{reason}. Try a healthy launcher instead: {alternatives}."
+  "target_unhealthy_alternatives": "Cannot switch to {launcher}: launcher health is {state}{reason}. Try a healthy launcher instead: {alternatives}.",
+  "visitor_switch_unsupported": "Visitor sessions cannot switch launchers. Start a new visitor session to use the current default launcher."
 }

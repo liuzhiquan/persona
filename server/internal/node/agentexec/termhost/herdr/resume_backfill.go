@@ -29,6 +29,7 @@ type backfillState struct {
 	AppMode                string
 	AppModeExplicit        bool
 	DispatchReadonly       bool
+	Visitor                bool
 	PlanThen               string
 	ConfigDir              string
 	Cwd                    string
@@ -71,6 +72,7 @@ type BackfillDeps interface {
 	LiveRepliesPlugin(hooks string) string
 	ApplySpaceClaudeLaunch(ctx context.Context, launcher, cwd, settings string, dirs []string) (string, []string, error)
 	ClaudeReadonlyStartSettings(settings string) (string, error)
+	VisitorClaudeSettings(id, cwd, configDir, settings string, personaHooks bool) (string, error)
 	RestorePersonaTab(ctx context.Context, h ResumeReporter, pane, id string)
 }
 
@@ -220,7 +222,7 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 		d.Launches()[a.PaneID] = Launch{
 			Agent: kind, Launcher: st.Launcher, Model: st.Model, Effort: st.ModelEffort,
 			Mode:     backfillModeDeps(d, kind, st.AppMode, st.AppModeExplicit, st.DispatchReadonly, d.ValidModes(st.AppMode, "") == nil),
-			PlanThen: BackfillPlanThen(kind, st.PlanThen, st.DispatchReadonly), DispatchReadonly: st.DispatchReadonly,
+			PlanThen: BackfillPlanThen(kind, st.PlanThen, st.DispatchReadonly), DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor,
 			ID: id, AgyConversation: agy, TaskInstructions: CodexKeptTaskInstructions(st.TaskInstructionChannel, st.TaskInstructions),
 			TaskInstructionFile: st.TaskInstructionFile, Cwd: st.Cwd, MCPPolicy: CloneMCPPolicy(st.MCPPolicy),
 		} // claimed: once
@@ -298,16 +300,27 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 				spec = Launch{
 					Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: w.st.ConfigDir, Settings: settings, Hooks: hooks,
 					Display: d.LiveRepliesPlugin(hooks), TaskInstructionFile: w.st.TaskInstructionFile,
-					Model: d.ClaudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: d.ClaudeLoadsPlugins(ctx),
+					Model: d.ClaudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: d.ClaudeLoadsPlugins(ctx) && !w.st.Visitor,
 					ID: w.id, Mode: backfillModeDeps(d, w.kind, w.st.AppMode, w.st.AppModeExplicit, w.st.DispatchReadonly, d.ValidModes(w.st.AppMode, "") == nil),
-					PlanThen: BackfillPlanThen(w.kind, w.st.PlanThen, w.st.DispatchReadonly), DispatchReadonly: w.st.DispatchReadonly,
+					PlanThen: BackfillPlanThen(w.kind, w.st.PlanThen, w.st.DispatchReadonly), DispatchReadonly: w.st.DispatchReadonly, Visitor: w.st.Visitor,
 					Cwd: w.st.Cwd, MCPPolicy: CloneMCPPolicy(w.st.MCPPolicy),
 				}
-				var spaceErr error
-				spec.Settings, spec.AdditionalDirs, spaceErr = d.ApplySpaceClaudeLaunch(ctx, w.st.Launcher, w.st.Cwd, spec.Settings, spec.AdditionalDirs)
-				if spaceErr != nil {
-					refuse("Space isolation could not be restored for "+w.id, spaceErr)
-					continue
+				if spec.Visitor {
+					spec.Mode, spec.PlanThen, spec.AdditionalDirs = "default", "", nil
+					spec.MCPPolicy = &MCPPolicy{Mode: "persona_only"}
+					if vs, vErr := d.VisitorClaudeSettings(w.id, w.st.Cwd, w.st.ConfigDir, spec.Settings, spec.Hooks == ""); vErr != nil {
+						refuse("visitor settings could not be prepared for "+w.id, vErr)
+						continue
+					} else {
+						spec.Settings = vs
+					}
+				} else {
+					var spaceErr error
+					spec.Settings, spec.AdditionalDirs, spaceErr = d.ApplySpaceClaudeLaunch(ctx, w.st.Launcher, w.st.Cwd, spec.Settings, spec.AdditionalDirs)
+					if spaceErr != nil {
+						refuse("Space isolation could not be restored for "+w.id, spaceErr)
+						continue
+					}
 				}
 				if spec.DispatchReadonly && spec.Hooks == "" {
 					if settings, roErr := d.ClaudeReadonlyStartSettings(spec.Settings); roErr != nil {

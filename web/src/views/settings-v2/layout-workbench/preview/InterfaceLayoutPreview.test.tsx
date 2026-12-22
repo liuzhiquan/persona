@@ -63,6 +63,7 @@ function buildEmptyRegions() {
 
 function renderChat(
   baseline: UIPlacementBucket[], overrides: UIPlacementBucket[], formFactor: UIPlacementFormFactor, width: number, showHidden = false,
+  activeRegionId = CONVERSATION_HEADER_REGION,
 ) {
   const snapshot: PublicPlacements = {
     layout: {
@@ -76,7 +77,7 @@ function renderChat(
   const onSelectItem = vi.fn();
   act(() => root.render(
     <ChatScene formFactor={formFactor} chatLogicalWidth={width} regionsById={regionsById}
-      activeRegionId={CONVERSATION_HEADER_REGION} focusedItemId={null} showHidden={showHidden}
+      activeRegionId={activeRegionId} focusedItemId={null} showHidden={showHidden}
       onSelectZone={vi.fn()} onSelectItem={onSelectItem} />,
   ));
   return { snapshot, onSelectItem };
@@ -184,25 +185,28 @@ describe("sidebar conversation placement fidelity", () => {
 
     const previewDisplay = host.querySelector<HTMLElement>(`[data-ui-placement="${display}"]`)!;
     const previewCreate = host.querySelector<HTMLElement>(`[data-ui-placement="${create}"]`)!;
-    expect(previewDisplay).not.toBeNull();
-    expect(previewCreate).not.toBeNull();
-    expect(previewDisplay.hasAttribute("data-preview-row-display-btn")).toBe(true);
-    expect(previewDisplay.getAttribute("data-ui-focused")).toBe("true");
     const previewDisplayBtn = previewDisplay.querySelector<HTMLButtonElement>("button")!;
     const previewCreateBtn = previewCreate.querySelector<HTMLButtonElement>("button")!;
-    expect(previewDisplayBtn.style.width).toBe("20px");
-    expect(previewDisplayBtn.style.height).toBe("20px");
-    expect(previewDisplayBtn.className).toContain("uil-preview-row-display-btn");
+    expect(previewDisplay).not.toBeNull();
+    expect(previewCreate).not.toBeNull();
+    expect(previewDisplay.hasAttribute("data-sidebar-row-display-btn")).toBe(true);
+    expect(previewDisplay.getAttribute("data-ui-focused")).toBe("true");
+    expect(previewDisplayBtn.className).toContain("size-5");
     expect(previewDisplayBtn.className).toContain("rounded-chip");
     expect(previewDisplayBtn.className).toContain("border-line-strong");
     expect(previewDisplayBtn.className).toContain("bg-hover");
     expect(previewDisplayBtn.className).toContain("dark:bg-field");
-    expect(previewCreateBtn.style.width).toBe("20px");
-    expect(previewCreateBtn.style.height).toBe("20px");
-    expect(previewCreateBtn.className).toContain("uil-preview-conv-create-btn");
+    expect(previewCreateBtn.className).toContain("size-5");
+    expect(previewCreateBtn.className).toContain("rounded-[5px]");
 
-    const previewDisplaySvg = previewDisplayBtn.querySelector("svg")!;
-    const previewCreateSvg = previewCreateBtn.querySelector("svg")!;
+    // Direction child task row reuses real TreeBranch + todo checkbox icon + DirectionStateText (zero fake .uil-preview-dot).
+    const directionTodoRow = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.conversation-direction-todos"][data-tree-branch-row]')!;
+    expect(directionTodoRow).not.toBeNull();
+    expect(directionTodoRow.querySelector('[data-task-state="planned"]')?.textContent).toBe("Not started");
+    expect(host.querySelector(".uil-preview-dot")).toBeNull();
+
+    const previewDisplaySvg = previewDisplay.querySelector("svg")!;
+    const previewCreateSvg = previewCreate.querySelector("svg")!;
     expect({
       markup: previewDisplaySvg.innerHTML,
       width: previewDisplaySvg.getAttribute("width"),
@@ -285,13 +289,25 @@ describe("chat placement fidelity", () => {
 
   it.each(["regular", "compact"] as const)("routes reply More rows to their own editor on %s screens", async (factor) => {
     const region = "core/message.more";
-    const { onSelectItem } = renderChat([{
+    const moreBucket: UIPlacementBucket[] = [{
       region_id: uIPlacementRegionID(region), scope: uIPlacementScope("global"),
       entries: [
         { id: uIPlacementID("core/message.publish-review"), binding: { hosts: ["web"] }, visibility: "hidden" },
         { id: uIPlacementID("core/message.read-side-threads"), binding: { hosts: ["web"] }, visibility: "more" },
       ],
-    }], [], factor, factor === "regular" ? 996 : 390);
+    }];
+
+    // On default assistant reply, side-chat / user-only / long-only entries stay tucked in More, while model label + ReplyBar + timestamp render.
+    renderChat(moreBucket, [], factor, factor === "regular" ? 996 : 390);
+    expect(host.querySelector('[data-ui-placement="core/message.send-to-parent"]')).toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/message.edit"]')).toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/message.scroll-to-top"]')).toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/message.copy"]')).not.toBeNull();
+    expect(host.querySelector('[data-reply-model]')).not.toBeNull();
+    expect(host.querySelector('[data-uil-slot="core/message.footer"] time')).not.toBeNull();
+
+    // When inspecting core/message.more, side-chat pinned shortcuts surface inline on regular screens and stay in More on compact.
+    const { onSelectItem } = renderChat(moreBucket, [], factor, factor === "regular" ? 996 : 390, false, region);
     const inline = host.querySelector('[data-ui-placement="core/message.send-to-parent"]');
     expect(Boolean(inline)).toBe(factor === "regular");
     const more = host.querySelector<HTMLButtonElement>(`[data-uil-slot="${region}"] button[aria-label="${t("settings-ui-layout.item_header_more")}"]`)!;
@@ -301,6 +317,33 @@ describe("chat placement fidelity", () => {
     const read = rows.find(row => row.textContent === t("settings-ui-layout.item_msg_read_side_threads"))!;
     await act(async () => read.click());
     expect(onSelectItem).toHaveBeenCalledWith(region, "core/message.read-side-threads", more);
+  });
+
+  it("applies messageFooterRegion.limit to truncate exposed reply footer icons into the More menu", async () => {
+    const footerRegion = uIPlacementRegionID("core/message.footer");
+    const { onSelectItem } = renderChat([{
+      region_id: footerRegion,
+      scope: uIPlacementScope("global"),
+      limit: 2,
+      entries: [
+        { id: uIPlacementID("core/message.copy"), binding: { hosts: ["web"] }, visibility: "pinned" },
+        { id: uIPlacementID("core/message.fork"), binding: { hosts: ["web"] }, visibility: "pinned" },
+        { id: uIPlacementID("core/message.quote"), binding: { hosts: ["web"] }, visibility: "pinned" },
+        { id: uIPlacementID("core/message.turn-usage"), binding: { hosts: ["web"] }, visibility: "pinned" },
+      ],
+    }], [], "regular", 996);
+
+    expect(host.querySelector('[data-ui-placement="core/message.copy"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/message.fork"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/message.quote"]')).toBeNull();
+    const more = host.querySelector<HTMLButtonElement>('[data-uil-slot="core/message.more"] button')!;
+    await act(async () => more.click());
+    const quoteRow = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent === t("settings-ui-layout.item_msg_quote"),
+    )!;
+    expect(quoteRow).not.toBeNull();
+    await act(async () => quoteRow.click());
+    expect(onSelectItem).toHaveBeenCalledWith("core/message.footer", "core/message.quote", more);
   });
 
   it("keeps bundled Share in More and hidden previews out of a zero-capacity toolbar", async () => {

@@ -92,10 +92,16 @@ func candidateMatchesTopic(c SupervisorCandidate, textLatin, textCJK map[string]
 				return true
 			}
 		}
+		cjkHits := 0
 		for bg := range cjk {
 			if _, hit := textCJK[bg]; hit {
-				return true
+				cjkHits++
 			}
+		}
+		// A long reason commonly contains several generic Chinese bigrams. One overlap is not
+		// enough to attribute an ordinary supervisor message to that card.
+		if cjkHits > 0 && (field != c.reason || utf8.RuneCountInString(field) < 8 || cjkHits >= 2) {
+			return true
 		}
 	}
 	return false
@@ -139,6 +145,7 @@ var supervisorCJKStopBigrams = func() map[string]struct{} {
 感觉 方面 时候 明天 昨天 有点 没有 准备 然后 现在
 目前 直接 看看 知道 确认 继续 自己 觉得 请帮 还是
 这个 这些 这样 这里 进行 通过 那个 那些 那样 那里
+只读 查询 任务 会话 允许 消息 操作 取消 卡片 执行 权限
 问题 需要 东西 事情 地方 已经 怎么 因为 选择 方案
 还有 希望`) {
 		stops[word] = struct{}{}

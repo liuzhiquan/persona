@@ -19,8 +19,8 @@ import (
 )
 
 // Host is what the entity graph takes from the rest of the assistant: the platform's base and its routes, and what it
-// asks of the other parts in its own words (docs/server/architecture.md "The assistant root package"). The root's
-// entitylinks_wire.go implements it.
+// asks of the other parts in its own words (docs/server/architecture.md "The assistant root package").
+// kernel/assembly supplies it, with the routes backed by kernel/seam; the root has no wire file of its own.
 type Host interface {
 	platform.Base
 	platform.Routes

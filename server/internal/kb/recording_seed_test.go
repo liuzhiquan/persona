@@ -104,21 +104,6 @@ func (e *Engine) PutRecording(rawID string, u RecordingUpload, now time.Time) (R
 	return put, nil
 }
 
-// RecordingStates is every recording kept and every tombstone, as the module's reconcile route lists them.
-func (e *Engine) RecordingStates() (kept []RecordingState, deleted []string) {
-	kept, deleted = []RecordingState{}, []string{}
-	for _, r := range e.Store.Recordings() {
-		kept = append(kept, RecordingState{ID: r.ID, Revision: r.Revision, Complete: r.Complete, StartedAt: r.StartedAt,
-			MinutesState: r.MinutesState, TrimmedAt: r.TrimmedAt})
-	}
-	sort.Slice(kept, func(i, j int) bool { return kept[i].StartedAt.After(kept[j].StartedAt) })
-	for id := range e.Store.tombstones() {
-		deleted = append(deleted, id)
-	}
-	sort.Strings(deleted)
-	return kept, deleted
-}
-
 // putMeetingMinutes stores minutes for recording id as the minutes round would: minutes.json and minutes.md next to
 // its meta.json. The round itself is the recording module's (internal/modules/recording/writers); this is the files
 // it leaves, for the tests of what reads, trims and deletes them.

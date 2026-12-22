@@ -31,7 +31,7 @@ func (h modelsHost) FollowAcrossAgents(ctx context.Context) bool { return h.s.fo
 
 // followHandoff hands conversation sid on machine off to its defaults' launcher when they run another kind of agent.
 func (s *Service) followHandoff(ctx context.Context, machine, sid string, p map[string]any) bool {
-	if !s.followHandoffOn(ctx) {
+	if !s.followHandoffOn(ctx) || s.isConfirmedVisitor(ctx, machine, sid) {
 		return false
 	}
 	var c *db.LogicalConversation
