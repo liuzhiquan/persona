@@ -137,7 +137,7 @@ export default function OverviewRequests({ overview, showFollowAll, children }: 
   return (
     <section data-overview-needs-you>
       <Rule
-        title={t("lib-state-labels.needs_you")}
+        title={t("overview-morning.act_now")}
         count={count || undefined}
         tone="text-status-needs-ink"
         link={current.length && showFollowAll ? { to: { name: "todos" }, label: t("overview-morning.follow_all"), placementId: OVERVIEW_FOLLOW_ALL } : undefined}

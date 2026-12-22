@@ -930,4 +930,37 @@ describe("Settings v2 shell behavior", () => {
     expect(host.querySelector("[data-settings-page-title]")?.textContent).toBe("Memory");
     expect(host.querySelector('[data-settings-v2-tab="memory"]')?.getAttribute("aria-current")).toBe("page");
   });
+
+  it("hides duplicate outer Modified-only and Fullscreen header chips on single-page Interface Layout while preserving them elsewhere and in continuous scroll", async () => {
+    history.replaceState(null, "", "/settings?tab=interface-layout");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    // Single-page Interface Layout omits outer duplicate Modified-only and Fullscreen chips
+    expect(host.querySelector("[data-settings-modified-filter]")).toBeNull();
+    expect(host.querySelector("[data-settings-focus-mode-toggle]")).toBeNull();
+    expect(host.querySelector("[data-settings-scroll-mode-toggle]")).not.toBeNull();
+    expect(host.querySelector('[data-interface-layout-wrap="true"]')).not.toBeNull();
+
+    // Navigating to another category restores outer chips
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-v2-tab="appearance"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-settings-modified-filter]")).not.toBeNull();
+    expect(host.querySelector("[data-settings-focus-mode-toggle]")).not.toBeNull();
+
+    // Continuous scroll mode keeps all header chips even when starting from interface-layout
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-v2-tab="interface-layout"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-scroll-mode-toggle]")!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelector("[data-settings-modified-filter]")).not.toBeNull();
+    expect(host.querySelector("[data-settings-focus-mode-toggle]")).not.toBeNull();
+  });
 });

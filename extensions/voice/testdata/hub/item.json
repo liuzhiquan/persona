@@ -1,4 +1,5 @@
 {
+  "assistant_round": "item.AssistantRound",
   "stored": {
     "complete": true,
     "source_bytes": 23,
@@ -129,6 +130,14 @@
     "items": 15,
     "tools": 15,
     "thoughts": 18,
+    "scope": "item.Fold.Scope",
+    "rounds": 16,
+    "categories": [
+      {
+        "kind": "item.Fold.Categories[0].Kind",
+        "count": 29
+      }
+    ],
     "errors": 16,
     "tool_names": [
       "item.Fold.ToolNames[0]"
@@ -209,6 +218,7 @@
       }
     ],
     "latest_thinking": {
+      "assistant_round": "item.Fold.LatestThinking.AssistantRound",
       "stored": {
         "complete": true,
         "source_bytes": 43,
@@ -328,6 +338,14 @@
         "items": 35,
         "tools": 35,
         "thoughts": 38,
+        "scope": "item.Fold.LatestThinking.Fold.Scope",
+        "rounds": 36,
+        "categories": [
+          {
+            "kind": "item.Fold.LatestThinking.Fold.Categories[0].Kind",
+            "count": 49
+          }
+        ],
         "errors": 36,
         "tool_names": [
           "item.Fold.LatestThinking.Fold.ToolNames[0]"
@@ -402,6 +420,7 @@
           }
         ],
         "latest_thinking": {
+          "assistant_round": "item.Fold.LatestThinking.Fold.LatestThinking.AssistantRound",
           "stored": {
             "complete": false,
             "source_bytes": 0,
@@ -506,6 +525,7 @@
             "path": ""
           },
           "ttft_ms": 0,
+          "stream_text_span_ms": 0,
           "tool_views": [
             {
               "sections": null
@@ -513,6 +533,8 @@
           ]
         },
         "supervision_user": true,
+        "owner_alert": "item.Fold.LatestThinking.Fold.OwnerAlert",
+        "unrecovered_error": "item.Fold.LatestThinking.Fold.UnrecoveredError",
         "changes": [
           {
             "path": "item.Fold.LatestThinking.Fold.Changes[0].Path",
@@ -659,6 +681,7 @@
         "title": "item.Fold.LatestThinking.Visualization.Title"
       },
       "ttft_ms": 31,
+      "stream_text_span_ms": 41,
       "tool_views": [
         {
           "title": "item.Fold.LatestThinking.ToolViews[0].Title",
@@ -688,10 +711,13 @@
                   "id": ""
                 }
               },
-              "columns": 57
+              "columns": 57,
+              "collapsible": true,
+              "collapsed": true
             }
           ],
           "state": "item.Fold.LatestThinking.ToolViews[0].State",
+          "no_cache": true,
           "refresh_after": 50,
           "search": {
             "placeholder": "item.Fold.LatestThinking.ToolViews[0].Search.Placeholder",
@@ -752,6 +778,7 @@
                 }
               ],
               "state": "item.Fold.LatestThinking.ToolViews[0].Pages.value.State",
+              "no_cache": true,
               "refresh_after": 62,
               "search": {
                 "action": {
@@ -813,6 +840,8 @@
       ]
     },
     "supervision_user": true,
+    "owner_alert": "item.Fold.OwnerAlert",
+    "unrecovered_error": "item.Fold.UnrecoveredError",
     "changes": [
       {
         "path": "item.Fold.Changes[0].Path",
@@ -872,10 +901,13 @@
                   "id": ""
                 }
               },
-              "columns": 47
+              "columns": 47,
+              "collapsible": true,
+              "collapsed": true
             }
           ],
           "state": "item.Fold.ToolViews[0].View.State",
+          "no_cache": true,
           "refresh_after": 40,
           "search": {
             "placeholder": "item.Fold.ToolViews[0].View.Search.Placeholder",
@@ -889,6 +921,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "": ""
               }
@@ -912,6 +948,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "": ""
               }
@@ -934,6 +974,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "": ""
               }
@@ -966,6 +1010,7 @@
                 }
               ],
               "state": "item.Fold.ToolViews[0].View.Pages.value.State",
+              "no_cache": true,
               "refresh_after": 52,
               "search": {
                 "action": {
@@ -1136,6 +1181,7 @@
     "title": "item.Visualization.Title"
   },
   "ttft_ms": 11,
+  "stream_text_span_ms": 21,
   "tool_views": [
     {
       "title": "item.ToolViews[0].Title",
@@ -1149,6 +1195,7 @@
             {
               "type": "item.ToolViews[0].Sections[0].Items[0].Type",
               "visible": "item.ToolViews[0].Sections[0].Items[0].Visible",
+              "span": "item.ToolViews[0].Sections[0].Items[0].Span",
               "key": "item.ToolViews[0].Sections[0].Items[0].Key",
               "text": "item.ToolViews[0].Sections[0].Items[0].Text",
               "style": "item.ToolViews[0].Sections[0].Items[0].Style",
@@ -1183,6 +1230,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1229,6 +1280,7 @@
               "url": "item.ToolViews[0].Sections[0].Items[0].URL",
               "name": "item.ToolViews[0].Sections[0].Items[0].Name",
               "kind": "item.ToolViews[0].Sections[0].Items[0].Kind",
+              "bind": "item.ToolViews[0].Sections[0].Items[0].Bind",
               "choices": [
                 {
                   "value": "item.ToolViews[0].Sections[0].Items[0].Choices[0].Value",
@@ -1248,13 +1300,33 @@
                       "value": 0
                     }
                   ],
-                  "color": "item.ToolViews[0].Sections[0].Items[0].Series[0].Color"
+                  "color": "item.ToolViews[0].Sections[0].Items[0].Series[0].Color",
+                  "kind": "item.ToolViews[0].Sections[0].Items[0].Series[0].Kind",
+                  "axis": "item.ToolViews[0].Sections[0].Items[0].Series[0].Axis"
                 }
               ],
               "unit": "item.ToolViews[0].Sections[0].Items[0].Unit",
               "stacked": true,
               "center": "item.ToolViews[0].Sections[0].Items[0].Center",
               "rising": "item.ToolViews[0].Sections[0].Items[0].Rising",
+              "reference_lines": [
+                {
+                  "value": 62.5,
+                  "label": "item.ToolViews[0].Sections[0].Items[0].ReferenceLines[0].Label",
+                  "tone": "item.ToolViews[0].Sections[0].Items[0].ReferenceLines[0].Tone",
+                  "axis": "item.ToolViews[0].Sections[0].Items[0].ReferenceLines[0].Axis"
+                }
+              ],
+              "reference_bands": [
+                {
+                  "from": 61.5,
+                  "to": 59.5,
+                  "label": "item.ToolViews[0].Sections[0].Items[0].ReferenceBands[0].Label",
+                  "tone": "item.ToolViews[0].Sections[0].Items[0].ReferenceBands[0].Tone",
+                  "axis": "item.ToolViews[0].Sections[0].Items[0].ReferenceBands[0].Axis"
+                }
+              ],
+              "right_unit": "item.ToolViews[0].Sections[0].Items[0].RightUnit",
               "stats": [
                 {
                   "label": "item.ToolViews[0].Sections[0].Items[0].Stats[0].Label",
@@ -1344,6 +1416,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1365,6 +1441,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1379,6 +1459,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1430,6 +1514,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1443,6 +1531,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1457,6 +1549,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1473,6 +1569,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1501,6 +1601,10 @@
                 "pop": true,
                 "push": {},
                 "set": {},
+                "upload": true,
+                "copy": {
+                  "text": ""
+                },
                 "values": {
                   "": ""
                 }
@@ -1784,7 +1888,6 @@
                   ]
                 }
               ],
-              "bind": "item.ToolViews[0].Sections[0].Items[0].Bind",
               "options": [
                 {
                   "label": "item.ToolViews[0].Sections[0].Items[0].Options[0].Label",
@@ -1807,6 +1910,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Sections[0].More.Action.Values.key": "item.ToolViews[0].Sections[0].More.Action.Values.value"
               }
@@ -1827,15 +1934,22 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Sections[0].Link.Action.Values.key": "item.ToolViews[0].Sections[0].Link.Action.Values.value"
               }
             }
           },
-          "columns": 37
+          "columns": 37,
+          "collapsible": true,
+          "collapsed": true
         }
       ],
       "state": "item.ToolViews[0].State",
+      "no_cache": true,
       "refresh_after": 30,
       "search": {
         "placeholder": "item.ToolViews[0].Search.Placeholder",
@@ -1849,11 +1963,20 @@
           "pop": true,
           "push": {
             "ui": "item.ToolViews[0].Search.Action.Push.UI",
+            "presentation": "item.ToolViews[0].Search.Action.Push.Presentation",
             "page": "item.ToolViews[0].Search.Action.Push.Page",
             "state": "item.ToolViews[0].Search.Action.Push.State",
             "title": "item.ToolViews[0].Search.Action.Push.Title"
           },
           "set": {},
+          "upload": true,
+          "copy": {
+            "text": "item.ToolViews[0].Search.Action.Copy.Text",
+            "sensitive": true,
+            "clear_after_seconds": 54,
+            "label": "item.ToolViews[0].Search.Action.Copy.Label",
+            "toast": "item.ToolViews[0].Search.Action.Copy.Toast"
+          },
           "values": {
             "item.ToolViews[0].Search.Action.Values.key": "item.ToolViews[0].Search.Action.Values.value"
           }
@@ -1878,11 +2001,20 @@
           "pop": true,
           "push": {
             "ui": "item.ToolViews[0].Filter.Action.Push.UI",
+            "presentation": "item.ToolViews[0].Filter.Action.Push.Presentation",
             "page": "item.ToolViews[0].Filter.Action.Push.Page",
             "state": "item.ToolViews[0].Filter.Action.Push.State",
             "title": "item.ToolViews[0].Filter.Action.Push.Title"
           },
           "set": {},
+          "upload": true,
+          "copy": {
+            "text": "item.ToolViews[0].Filter.Action.Copy.Text",
+            "sensitive": true,
+            "clear_after_seconds": 54,
+            "label": "item.ToolViews[0].Filter.Action.Copy.Label",
+            "toast": "item.ToolViews[0].Filter.Action.Copy.Toast"
+          },
           "values": {
             "item.ToolViews[0].Filter.Action.Values.key": "item.ToolViews[0].Filter.Action.Values.value"
           }
@@ -1907,11 +2039,20 @@
           "pop": true,
           "push": {
             "ui": "item.ToolViews[0].Tabs.Action.Push.UI",
+            "presentation": "item.ToolViews[0].Tabs.Action.Push.Presentation",
             "page": "item.ToolViews[0].Tabs.Action.Push.Page",
             "state": "item.ToolViews[0].Tabs.Action.Push.State",
             "title": "item.ToolViews[0].Tabs.Action.Push.Title"
           },
           "set": {},
+          "upload": true,
+          "copy": {
+            "text": "item.ToolViews[0].Tabs.Action.Copy.Text",
+            "sensitive": true,
+            "clear_after_seconds": 52,
+            "label": "item.ToolViews[0].Tabs.Action.Copy.Label",
+            "toast": "item.ToolViews[0].Tabs.Action.Copy.Toast"
+          },
           "values": {
             "item.ToolViews[0].Tabs.Action.Values.key": "item.ToolViews[0].Tabs.Action.Values.value"
           }
@@ -1934,6 +2075,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Review.Buttons[0].Action.Values.key": "item.ToolViews[0].Review.Buttons[0].Action.Values.value"
               }
@@ -1950,11 +2095,20 @@
           "pop": true,
           "push": {
             "ui": "item.ToolViews[0].Review.Discard.Push.UI",
+            "presentation": "item.ToolViews[0].Review.Discard.Push.Presentation",
             "page": "item.ToolViews[0].Review.Discard.Push.Page",
             "state": "item.ToolViews[0].Review.Discard.Push.State",
             "title": "item.ToolViews[0].Review.Discard.Push.Title"
           },
           "set": {},
+          "upload": true,
+          "copy": {
+            "text": "item.ToolViews[0].Review.Discard.Copy.Text",
+            "sensitive": true,
+            "clear_after_seconds": 0,
+            "label": "item.ToolViews[0].Review.Discard.Copy.Label",
+            "toast": "item.ToolViews[0].Review.Discard.Copy.Toast"
+          },
           "values": {
             "item.ToolViews[0].Review.Discard.Values.key": "item.ToolViews[0].Review.Discard.Values.value"
           }
@@ -1974,6 +2128,7 @@
                 {
                   "type": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Type",
                   "visible": null,
+                  "span": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Span",
                   "key": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Key",
                   "text": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Text",
                   "style": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Style",
@@ -2016,6 +2171,7 @@
                   "url": "item.ToolViews[0].Pages.value.Sections[0].Items[0].URL",
                   "name": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Name",
                   "kind": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Kind",
+                  "bind": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Bind",
                   "choices": [
                     {
                       "value": ""
@@ -2033,6 +2189,18 @@
                   "stacked": true,
                   "center": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Center",
                   "rising": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Rising",
+                  "reference_lines": [
+                    {
+                      "value": 0
+                    }
+                  ],
+                  "reference_bands": [
+                    {
+                      "from": 0,
+                      "to": 0
+                    }
+                  ],
+                  "right_unit": "item.ToolViews[0].Pages.value.Sections[0].Items[0].RightUnit",
                   "stats": [
                     {
                       "label": "",
@@ -2257,7 +2425,6 @@
                       "kind": ""
                     }
                   ],
-                  "bind": "item.ToolViews[0].Pages.value.Sections[0].Items[0].Bind",
                   "options": [
                     {
                       "label": "",
@@ -2285,10 +2452,13 @@
                   "id": ""
                 }
               },
-              "columns": 49
+              "columns": 49,
+              "collapsible": true,
+              "collapsed": true
             }
           ],
           "state": "item.ToolViews[0].Pages.value.State",
+          "no_cache": true,
           "refresh_after": 42,
           "search": {
             "placeholder": "item.ToolViews[0].Pages.value.Search.Placeholder",
@@ -2302,6 +2472,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Pages.value.Search.Action.Values.key": "item.ToolViews[0].Pages.value.Search.Action.Values.value"
               }
@@ -2326,6 +2500,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Pages.value.Filter.Action.Values.key": "item.ToolViews[0].Pages.value.Filter.Action.Values.value"
               }
@@ -2350,6 +2528,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "item.ToolViews[0].Pages.value.Tabs.Action.Values.key": "item.ToolViews[0].Pages.value.Tabs.Action.Values.value"
               }
@@ -2378,6 +2560,10 @@
               "pop": true,
               "push": {},
               "set": {},
+              "upload": true,
+              "copy": {
+                "text": ""
+              },
               "values": {
                 "": ""
               }
@@ -2413,10 +2599,13 @@
                       "id": ""
                     }
                   },
-                  "columns": 61
+                  "columns": 61,
+                  "collapsible": true,
+                  "collapsed": true
                 }
               ],
               "state": "item.ToolViews[0].Pages.value.Pages.value.State",
+              "no_cache": true,
               "refresh_after": 54,
               "search": {
                 "placeholder": "item.ToolViews[0].Pages.value.Pages.value.Search.Placeholder",
@@ -2477,6 +2666,7 @@
                     }
                   ],
                   "state": "item.ToolViews[0].Pages.value.Pages.value.Pages.value.State",
+                  "no_cache": true,
                   "refresh_after": 66,
                   "search": {
                     "action": {

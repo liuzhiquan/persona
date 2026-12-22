@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -202,7 +203,7 @@ func (s *Service) inboxTodoRoutes() {
 		}
 		var plan db.TodoEdit
 		in.Priority = nil
-		if err := in.todoPlanIn.edit(&plan); err != nil {
+		if err := tododir.EditPlanInput(in.todoPlanIn, &plan); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}

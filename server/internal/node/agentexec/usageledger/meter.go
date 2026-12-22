@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexlivetools"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )

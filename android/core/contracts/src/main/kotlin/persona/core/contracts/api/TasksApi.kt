@@ -102,16 +102,6 @@ interface TasksApi {
     /** Reads a task-private Markdown/text report. Null [manager] sends no ambient manager scope. */
     suspend fun todoReport(todoId: String, reportId: String, manager: String? = null): TodoReportContent =
         throw UnsupportedOperationException("Task reports unavailable")
-    /**
-     * Reads on-demand causal audit events for a to-do (`GET /api/v1/todos/{id}/trace`, #16433) under [manager].
-     * Returns null when the hub does not expose the trace route (older hub 404) or when `todos_v2` is disabled (409).
-     */
-    suspend fun todoCausalTrace(todoId: String, manager: String? = null): persona.core.contracts.TodoCausalTraceResponse? = null
-    /**
-     * Reads the server-owned v2 to-do board projection (`GET /api/v1/todos?closed_limit=50`, #18465).
-     * Returns null on older hubs, when `todos_v2` is disabled, or when the route is unavailable.
-     */
-    suspend fun todoBoard(manager: String? = null): persona.core.contracts.generated.TodoBoardRead? = null
     suspend fun patchTodo(id: String, title: String? = null, notes: String? = null, done: Boolean? = null): Todo = error("patchTodo not implemented")
     /** Files a Just finished to-do under Done, or removes only that seen mark for Undo (`PUT` / `DELETE …/{id}/seen`). */
     suspend fun setTodoSeen(id: String, seen: Boolean): Todo = error("setTodoSeen not implemented")

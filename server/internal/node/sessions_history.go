@@ -338,6 +338,9 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 			AgentSurface: m.surface, Title: threadTitle(c.home, c.thread), AgentName: filepath.Base(c.home),
 			Archived: c.archived, Capabilities: &proto.SessionCapabilities{Read: true},
 		}
+		if m.surface == transcript.SurfaceT3Code {
+			s.AgentName = "T3 Code"
+		}
 		untitled(&s, m)
 		out = append(out, n.historyItem(historywire.Row{Session: s, Source: historywire.SourceCodex, ActiveAt: updated}))
 	}

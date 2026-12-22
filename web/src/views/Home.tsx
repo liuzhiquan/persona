@@ -36,10 +36,11 @@ import { projectOverviewHeader } from "./overview-header-placements";
 import { OverviewBody, type OverviewSections } from "./OverviewBody";
 // Keep the existing routines chunk in its original position in the first-screen preload map.
 import { Computers, Knowledge, PersonaRunning, Tokens } from "./overview/MorningSystem";
-import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
+import { Today, Yesterday } from "./overview/MorningStory";
 import { AttentionCard } from "./overview/attention/AttentionCard.lazy";
-import { OverviewDigest } from "./overview/digest/OverviewDigest";
 
+// The direction question outline (#38708) replaces the follow-up list and the Top-N digest: one outline by direction.
+const OverviewOutline = lazyPage(() => import("../pages/direction-outline/OverviewOutline").then((m) => m.default));
 const SupervisorProgress = lazyPage(() => import("./overview/SupervisorProgress").then((m) => m.default));
 
 const OverviewRequests = lazyPage(() => import("./overview/OverviewRequests").then((m) => m.default));
@@ -154,6 +155,9 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col px-5 pt-2 pb-16 sm:px-10">
           <Headline greeting={greeting(now)} date={now} done={done} meetings={meetings} follow={follow.rows.length} failed={failed} needs={needs} loading={loading || error} />
+          <div data-overview-outline className="pb-10">
+            <Suspense fallback={null}><OverviewOutline /></Suspense>
+          </div>
           <div className="grid gap-x-10 gap-y-10 lg:grid-cols-5">
             <div className="flex min-w-0 flex-col gap-10 lg:col-span-3">
               {(needs > 0 || loading || error) && (
@@ -169,7 +173,6 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 </Suspense>
               )}
               <Yesterday rows={recap} fromBrief={Boolean(brief)} now={now} />
-              <FollowUps rows={follow.rows} moreOverdue={follow.moreOverdue} showFollowAll={overviewHeaderPlacement.showFollowAll} />
               <Today rows={agenda} now={now} />
             </div>
             <div className="@container flex min-w-0 flex-col gap-10 lg:col-span-2 lg:border-l lg:border-line lg:pl-10">
@@ -177,7 +180,6 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
             </div>
           </div>
           <Suspense fallback={null}><SupervisorProgress /></Suspense>
-          <OverviewDigest />
           <Suspense fallback={null}>
             <AttentionCard />
           </Suspense>

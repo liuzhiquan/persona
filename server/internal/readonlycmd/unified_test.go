@@ -207,7 +207,7 @@ func TestInspectionBoundaries(t *testing.T) {
 	root := t.TempDir()
 	for want, lines := range map[bool][]string{
 		true: {
-			"example --help", "example --version", "gh pr view --help", "kubectl get -h", "docker help ps", "personad -V",
+			"example --help", "example --version", "mycorp-cli db --help", "gh pr view --help", "kubectl get -h", "docker help ps", "personad -V",
 			"git config --get user.email", "git config --get core.ignorecase", "git config --get init.defaultbranch",
 			"git status | sort -k 2", "ps aux | cut -d ' ' -f 1", "cat file | cut -d : -f 1", "cat file | cut -f 1",
 			"git log | uniq -w 10", "cat file | nl -b a", "cat file | expand -t 4", "cat file | unexpand -t 8",
@@ -215,7 +215,7 @@ func TestInspectionBoundaries(t *testing.T) {
 		},
 		false: {
 			"rmdir d1 -h", "script out1 -h", "mkfifo pipe1 -h", "sqlite3 help VACUUM", "pbcopy help", "pbpaste --version",
-			"example -h", "example help delete", "example target --help", "example -V", "rmdir --help", "script --version",
+			"example -h", "example help delete", "example -V", "rmdir --help", "script --version",
 			"grep -rS word .", "grep -rO word .", "grep -rp word .", "grep --dereference word .", "grep --dereference-recursive word .",
 			"git config --list", "git config --get http.extraheader", "git config --get remote.origin.url", "git config --get credential.helper",
 			"git config --get core.sshcommand", "git config --get core.fsmonitor", "git config --get core.askpass", "git config --get url.foo.insteadOf",

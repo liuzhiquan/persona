@@ -2,6 +2,7 @@ package hubapi
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona-extensions/extensions/voice/internal/wireids"
 	"slices"
 	"strings"
 	"time"
@@ -73,25 +74,50 @@ const (
 	ReviewKindDecision ReviewKind = "decision"
 )
 
+// ApprovalMessageTargetKind is what kind of chat an outward message goes to. The empty kind is not known.
+type ApprovalMessageTargetKind string
+
+// ApprovalMessagePreview is the human-readable content of one outward message a permission card asks to send.
+// Every field is optional; a nil preview means the call could not be parsed unambiguously and the card keeps its
+// ordinary detail rendering. It never carries or changes a gate decision.
+type ApprovalMessagePreview struct {
+	TargetKind ApprovalMessageTargetKind `json:"target_kind,omitempty"`
+	Body       string                    `json:"body,omitempty"` // message body preserving newlines
+}
+
 type Interaction struct {
-	ID           string     `json:"id"`
-	MachineID    string     `json:"machine_id"`
-	SessionID    string     `json:"session_id"`
-	SessionTitle string     `json:"session_title,omitempty"`
-	Cwd          string     `json:"cwd,omitempty"`
-	Kind         string     `json:"kind"`
-	CreatedAt    time.Time  `json:"created_at"`
-	ExpiresAt    time.Time  `json:"expires_at"`
-	ToolName     string     `json:"tool_name,omitempty"`
-	ToolUseID    string     `json:"tool_use_id,omitempty"`
-	Questions    []Question `json:"questions,omitempty"`
-	Plan         string     `json:"plan,omitempty"`
+	// Private: a Just me turn raised it (docs/assistant/meeting-minutes.md "Just me"): its push and the Fleet Live
+	// Activity say nothing of what it asks, as a health conversation's card, and it never goes to Lark or a channel.
+	Private      bool   `json:"private,omitempty"`
+	ID           string `json:"id"`
+	MachineID    string `json:"machine_id"`
+	SessionID    string `json:"session_id"`
+	SessionTitle string `json:"session_title,omitempty"`
+	// TodoID is the manager-owned binding of this interaction's creation to a todo. It never follows a later
+	// session reassignment; empty on legacy interactions, whose answers cannot be attributed to a todo.
+	TodoID    wireids.TodoID `json:"todo_id,omitempty"`
+	Cwd       string         `json:"cwd,omitempty"`
+	Kind      string         `json:"kind"`
+	CreatedAt time.Time      `json:"created_at"`
+	ExpiresAt time.Time      `json:"expires_at"`
+	ToolName  string         `json:"tool_name,omitempty"`
+	ToolUseID string         `json:"tool_use_id,omitempty"`
+	Questions []Question     `json:"questions,omitempty"`
+	Plan      string         `json:"plan,omitempty"`
 	// An explicit independent session review (tool persona_session_review) keeps the report beside its ordinary
 	// question-card fallback. Older clients ignore these additive fields and retain every other card's decoding.
 	ReviewReport      string          `json:"review_report,omitempty"`
 	ReviewKind        ReviewKind      `json:"review_kind,omitempty"`
 	ReviewContentHash string          `json:"review_content_hash,omitempty"`
 	ToolInput         json.RawMessage `json:"tool_input,omitempty"`
+	// MessagePreview is the outgoing message of a single recognized send/reply call, set by the node gate so the
+	// card can show the target, mentions and full body up front. It is display-only and grants nothing; runtime-
+	// supplied values are discarded.
+	MessagePreview *ApprovalMessagePreview `json:"message_preview,omitempty"`
+	// ReadOnlyCommand is the manager's proof that the shell command a permission card asks to run only reads
+	// (shellread): clients title it as an inspection and allow it in one step. Only the manager sets it, on a node's
+	// or Codex's permission card; values from nodes, runtimes and extensions are discarded.
+	ReadOnlyCommand bool `json:"read_only_command,omitempty"`
 	// EditableText is the outgoing body text an eligible Lark send/reply approval card (Claude Code Bash PreToolUse,
 	// a local assistant_environment runtime command gate, or the node's MCP command-gate tool) may let the user edit
 	// before allowing. Only those command gates set it; untrusted runtimes and other cards cannot declare it.
@@ -105,6 +131,13 @@ type Interaction struct {
 	// LintReport holds the server-computed deterministic voice and fact lint findings for an outbound approval card.
 	// Manager-owned: untrusted runtimes, nodes, and extension bridges cannot declare it.
 	LintReport *VoiceLintReport `json:"lint_report,omitempty"`
+	// OutwardWrite marks a permission card raised by a trusted connector gate for an outward write acting as
+	// the owner (node/larkgate.go). Runtimes cannot declare it (node/runtimes_events.go clears it), and the
+	// manager honors it only on permission cards.
+	OutwardWrite bool `json:"outward_write,omitempty"`
+	// DecisionClass identifies which of the owner's six decision classes this trusted server-produced card
+	// belongs to. Runtimes and nodes cannot declare it (node/runtimes_events.go and assistant/fleet_ix.go clear it).
+	DecisionClass DecisionClass `json:"decision_class,omitempty"`
 	// Format is a script ask's opt-in card rendering. Only "markdown" is emitted; absent keeps literal text.
 	Format  string `json:"format,omitempty"`
 	Summary string `json:"summary,omitempty"`
@@ -118,6 +151,10 @@ type Interaction struct {
 	// Resumable: a hook waits on it that reconnects when its node goes away (hub or node restart), so the hub keeps
 	// it pending through the gap instead of cancelling it (docs/protocol/protocol.md "Interactions survive restarts").
 	Resumable bool `json:"resumable,omitempty"`
+	// ApprovalBatchID and ApprovalItemID identify a server-owned exact owner-action proposal. NoExpiry is valid only
+	// beside these fields on a resumable proposal created by the manager; it never comes from a node or an app.
+	ApprovalBatchID string `json:"approval_batch_id,omitempty"`
+	OwnerProposal   bool   `json:"owner_proposal,omitempty"`
 	// Agent is who asks when it is not Claude Code: "codex" or "traex" (a card the node read off a Codex TUI,
 	// docs/integrations/codex.md "Questions and approvals").
 	Agent string `json:"agent,omitempty"`

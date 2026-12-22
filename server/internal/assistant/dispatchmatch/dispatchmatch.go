@@ -109,6 +109,16 @@ func NeedsReason(missing []string) string {
 	return "distinct_from needs a nonempty reason for todo_id(s) " + strings.Join(missing, ", ") + "."
 }
 
+// ReadonlyParkedDistinctSatisfied reports whether a non-closed parked read-only to-do is explicitly separated.
+// A parked historical investigation may be left open, but only a nonempty, non-internal distinct_from reason can
+// clear this execution-time gate. Active or unparked read-only to-dos must continue through the stronger gate.
+func ReadonlyParkedDistinctSatisfied(todoID string, todoDone, parked bool, reasons map[string]string, overrideReason string) bool {
+	if todoDone || !parked || !Covered(todoID, reasons) {
+		return false
+	}
+	return strings.TrimSpace(reasons[strings.TrimSpace(todoID)]) != strings.TrimSpace(overrideReason)
+}
+
 // ReadonlyGateSatisfied reports whether an execution-time read-only scope mismatch against todoID is cleared.
 // Non-owner callers (auto-start, agent_start) never pass. An explicit owner Start passes when it carries
 // overrideReason, or when the overlapping read-only to-do is already closed (so task_scope/continues cannot widen

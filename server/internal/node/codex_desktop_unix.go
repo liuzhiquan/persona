@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	cdx "github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	cdx "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 )
 
 // The Codex App's bus on macOS/Linux: a socket in its Codex home. The

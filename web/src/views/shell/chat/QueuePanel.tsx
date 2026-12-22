@@ -122,8 +122,12 @@ interface Drag {
   to: number;
 }
 
-function relayNote(noWake: boolean) {
-  return t(noWake ? "chat-queuepanel.relayed_note_no_wake" : "chat-queuepanel.relayed_note");
+function relayNote(noWake: boolean, deferred: boolean) {
+  return t(noWake
+    ? "chat-queuepanel.relayed_note_no_wake"
+    : deferred
+      ? "chat-queuepanel.relayed_note_deferred"
+      : "chat-queuepanel.relayed_note");
 }
 
 export function QueuePanel(props: QueuePanelProps) {
@@ -247,7 +251,12 @@ function QueuePanelBody({
   const ownRows = rows.filter((r) => r.own);
   const relayedRows = useMemo(() => rows.slice(own).map((row) => ({ row, source: relayedFrom(row.raw) })), [rows, own]);
   const quietCount = relayedRows.filter(({ source }) => source?.noWake).length;
-  const mixedRelays = quietCount > 0 && quietCount < relayedRows.length;
+  const deferredCount = relayedRows.filter(({ source }) => source?.deferred).length;
+  const deliverableCount = quietCount + deferredCount;
+  const relayKinds = new Set(relayedRows.map(({ source }) => source?.noWake ? "quiet" : source?.deferred ? "deferred" : "normal"));
+  const allQuiet = relayKinds.size === 1 && relayKinds.has("quiet");
+  const allDeferred = relayKinds.size === 1 && relayKinds.has("deferred");
+  const mixedRelays = relayKinds.size > 1;
   const visibleOptimistic = withdraw?.del ? optimistic.filter((p) => p.id !== withdraw.id) : optimistic;
   const shown = [...order.map((i) => ownRows[i]), ...visibleOptimistic.map((p): Row => ({ ...p, i: -1, own: true }))];
   // Codex supports steering even during POST (#21867). Headless Claude can acknowledge the write
@@ -640,6 +649,7 @@ function QueuePanelBody({
   // over it (and the empty list's padding) would stand alone at the card's top.
   const compacting = session.compaction?.state === "running";
   const showRelayTiming = !compacting && !mixedRelays;
+  const relaySummaryKey = allQuiet ? "chat-queuepanel.relayed_summary_quiet" : "chat-queuepanel.relayed_summary";
   const deliverRelays = () => void run(DELIVER_RELAYS, async (ctx) => {
     const isCurrent = () => ctx.isSameSession() && (isChatActive?.() ?? mounted.current);
     try {
@@ -668,24 +678,25 @@ function QueuePanelBody({
           data-queue-relayed-summary
           onClick={() => setRelayedOpen((o) => !o)}
           className={cx("touch-hit flex h-8 min-w-0 flex-1 items-center gap-1.5 pr-3 pl-[15px] leading-none whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink",
-            compacting ? "text-submeta" : "text-label")}
+            compacting || allQuiet ? "text-submeta" : "text-label")}
         >
           {/* in the rows' 20 px handle column (ROW_COLUMN), so the summary's words line up with every row's */}
           <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
             <Icon name="chat" size={13} stroke={2} />
           </span>
           <span className="min-w-0 flex-1 truncate text-left">
-            <span className={compacting ? undefined : "font-medium text-ink-2"}>{t("chat-queuepanel.relayed_summary", { count: relayedRows.length })}</span>
-            {showRelayTiming && <span data-queue-relayed-when> · {relayNote(quietCount > 0)}</span>}
+            <span className={compacting || allQuiet ? undefined : "font-medium text-ink-2"}>{t(relaySummaryKey, { count: relayedRows.length })}</span>
+            {showRelayTiming && <span data-queue-relayed-when> · {relayNote(allQuiet, allDeferred)}</span>}
           </span>
           <Icon name="chevron" size={13} className={cx("shrink-0 transition-transform duration-200", relayedOpen && "rotate-180")} />
         </button>
-        {quietCount > 0 && canEdit && !compacting && (
+        {deliverableCount > 0 && canEdit && !compacting && (
           <ResolveOffline offline={offline}>
             {(isOffline) => !isOffline && (
               <Button
                 data-queue-deliver-now
                 className="touch-hit"
+                tone={allQuiet ? "quiet" : undefined}
                 disabled={locked}
                 busy={busy === DELIVER_RELAYS}
                 onClick={deliverRelays}
@@ -703,7 +714,7 @@ function QueuePanelBody({
               key={row.id}
               raw={source?.text ?? row.raw}
               from={source?.from}
-              note={relayNote(source?.noWake ?? false)}
+              note={relayNote(source?.noWake ?? false, source?.deferred ?? false)}
               showNote={!showRelayTiming}
               n={own + pos + 1}
               mid={session.machine_id}

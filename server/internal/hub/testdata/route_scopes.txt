@@ -815,7 +815,7 @@ inbox.write          PATCH /api/v1/inbox/policies/{id}
 -                    PATCH /api/v1/managers/{id}
 -                    PATCH /api/v1/managers/{id}/navigation/placements
 -                    PATCH /api/v1/model-config/purposes/{id}
--                    PATCH /api/v1/modules/personal-todos/items/{id}
+todos.write          PATCH /api/v1/modules/personal-todos/items/{id}
 -                    PATCH /api/v1/navigation
 -                    PATCH /api/v1/navigation/placements
 -                    PATCH /api/v1/review-shares/{id}
@@ -1236,8 +1236,9 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/model-profiles/deactivate
 -                    POST /api/v1/model-profiles/rollback
 -                    POST /api/v1/model-profiles/{id}/apply
+todos.write          POST /api/v1/modules/personal-todos/from-source
 -                    POST /api/v1/modules/personal-todos/import/reminders
--                    POST /api/v1/modules/personal-todos/items
+todos.write          POST /api/v1/modules/personal-todos/items
 -                    POST /api/v1/modules/personal-todos/items/{id}/delegate
 -                    POST /api/v1/modules/personal-todos/items/{id}/handoff
 -                    POST /api/v1/modules/second-opinion/review
@@ -1610,6 +1611,7 @@ todos.write          PUT /api/v1/tasks/{id}/agents/{mid}/{sid}
 todos.write          PUT /api/v1/tasks/{id}/external-run
 -                    PUT /api/v1/tasks/{id}/links
 -                    PUT /api/v1/tasks/{id}/quiet
+-                    PUT /api/v1/tasks/{id}/restored
 -                    PUT /api/v1/tasks/{id}/seen
 todos.write          PUT /api/v1/tasks/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/tasks/{id}/thread

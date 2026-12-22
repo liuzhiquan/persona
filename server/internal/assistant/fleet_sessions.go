@@ -109,7 +109,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			}
 			s.inOrder(func() {
 				if approvalStart {
-					s.approvalAnswerTurnStarted(ref)
+					clarifyFlow.TurnStarted(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 				}
 				s.turnStartedObserved(context.Background(), ref, newTurn, row)
 			}) // after the items that came before it
@@ -246,7 +246,7 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	// A new assistant conversation is named after its first turn; a task from one may be done. After the items of the turn (a channel's answer is read from them). Advance approval clarification turn state synchronously inside inOrder so a delayed TurnEnded goroutine (for example blocked in A2AReady) cannot race out of order against a subsequent turn-start.
 	endCtx := context.WithValue(context.WithValue(ctx, supervisionEndKey{}, end), approvalEndHandledKey{}, true)
 	s.inOrder(func() {
-		tells := s.approvalAnswerTurnEndedSync(ref)
+		tells := clarifyFlow.TurnEndedSync(clarifyPortFor(s), ref.MachineID, ref.SessionID)
 		go func() {
 			for _, ix := range tells {
 				s.show(ix)

@@ -51,7 +51,7 @@ func TestTodoConfirmationZeroPrecreationAndConcurrentOwnerAcceptance(t *testing.
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
-		if req.Method != "POST" || req.Path != "/api/v1/todos/from-source" || req.Header[assistantwire.ExtensionHeader][0] != "extension-A" {
+		if req.Method != "POST" || req.Path != assistantwire.PersonalTodoFromSourcePath || req.Header[assistantwire.ExtensionHeader][0] != "extension-A" {
 			return nil, fmt.Errorf("wrong source create route or scope: %+v", req)
 		}
 		var in assistantwire.SourceTodoRequest

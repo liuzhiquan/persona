@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/overviewoutline"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -28,6 +29,14 @@ func (h *host) OutlineLanguage(context.Context) string {
 func (h *host) OutlineDirectionLabels(context.Context) map[string]string {
 	return map[string]string{"dir-a": "Example direction A", "dir-b": "Example direction B"}
 }
+
+// storeBase is the platform the routes read: only its store.
+type storeBase struct {
+	platform.Base
+	st *db.DB
+}
+
+func (b storeBase) Store() platform.Store { return b.st }
 
 type harness struct {
 	t   *testing.T
@@ -51,8 +60,8 @@ func newHarness(t *testing.T) *harness {
 	}
 	h := &host{st: d, now: time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)}
 	mux := http.NewServeMux()
-	overviewoutline.Register(func(p string, fn http.HandlerFunc) { mux.HandleFunc(p, fn) }, func() any { return h.st },
-		func() time.Time { return h.now }, h.OutlineLanguage, h.OutlineDirectionLabels)
+	overviewoutline.Register(func(p string, fn http.HandlerFunc) { mux.HandleFunc(p, fn) }, storeBase{st: d},
+		func() time.Time { return h.now }, h.OutlineLanguage, h.OutlineDirectionLabels, nil, nil, nil)
 	return &harness{t: t, h: h, mux: mux}
 }
 
@@ -164,7 +173,7 @@ func TestDailyFeedAndFiveViews(t *testing.T) {
 
 	// ✓ then ✓✓: read; DELETE takes it back.
 	var n assistantwire.OutlineNode
-	if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(old.ID)+"/ack", nil, &n); code != http.StatusOK || !n.Read || n.AckedAt == nil {
+	if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(old.ID)+"/ack", nil, &n); code != http.StatusOK || !n.Read || n.AckedAt.IsZero() {
 		t.Fatalf("ack = %d %+v", code, n)
 	}
 	if got := x.list("direction_id=dir-a&view=read&group_by=direction"); len(got.Sections) != 1 || strings.Join(titles(got.Sections[0].Nodes), "|") != "Build speed|Build speed > Build speed: cache hit rate is 40%" {
@@ -176,7 +185,7 @@ func TestDailyFeedAndFiveViews(t *testing.T) {
 	if got := x.list("direction_id=dir-a&view=active_blocked&group_by=direction"); strings.Join(titles(got.Sections[0].Nodes), "|") != "Build speed|Build speed > Build speed: blocked on runner quota" {
 		t.Fatalf("active view = %+v", got)
 	}
-	if code := x.do("DELETE", "/api/v1/assistant/overview-outline/nodes/"+string(old.ID)+"/ack", nil, &n); code != http.StatusOK || n.Read {
+	if code := x.do("DELETE", "/api/v1/assistant/overview-outline/nodes/"+string(old.ID)+"/ack", nil, &n); code != http.StatusOK || n.Read || !n.AckedAt.IsZero() {
 		t.Fatalf("unack = %d %+v", code, n)
 	}
 	// Groups are not acknowledged.
@@ -188,8 +197,12 @@ func TestDailyFeedAndFiveViews(t *testing.T) {
 	if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(fresh.ID)+"/clear", nil, nil); code != http.StatusOK {
 		t.Fatalf("clear = %d", code)
 	}
-	if got := x.list("direction_id=dir-a&view=cleared&group_by=direction"); got.Counts.Cleared != 1 || len(titles(got.Sections[0].Nodes)) != 2 {
+	got := x.list("direction_id=dir-a&view=cleared&group_by=direction")
+	if got.Counts.Cleared != 1 || len(titles(got.Sections[0].Nodes)) != 2 {
 		t.Fatalf("cleared view = %+v", got)
+	}
+	if c := got.Sections[0].Nodes[0].Children[0]; !c.Cleared || c.ClearedAt.IsZero() {
+		t.Fatalf("cleared item = %+v", c)
 	}
 	if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(fresh.ID)+"/restore", nil, nil); code != http.StatusOK {
 		t.Fatalf("restore = %d", code)
@@ -330,15 +343,16 @@ func TestPromptConfigInheritsOverridesAndResets(t *testing.T) {
 		t.Fatalf("default = %d %+v", code, c)
 	}
 	x.do("PUT", "/api/v1/assistant/overview-outline/prompt-config", assistantwire.OutlinePromptConfig{Scope: "global", CustomInstructions: "Group by service.", RequireExplicitSubject: true}, &c)
-	if c.Inherited || c.CustomInstructions != "Group by service." || c.UpdatedAt == nil {
+	if c.Inherited || c.CustomInstructions != "Group by service." || c.UpdatedAt.IsZero() {
 		t.Fatalf("global put = %+v", c)
 	}
 	x.do("GET", "/api/v1/assistant/overview-outline/prompt-config?scope=dir-a", nil, &c)
-	if !c.Inherited || c.InheritedFrom != "global" || c.CustomInstructions != "Group by service." || !strings.Contains(c.EffectivePrompt, "Example direction A") {
+	if !c.Inherited || c.InheritedFrom != "global" || c.CustomInstructions != "Group by service." || !strings.Contains(c.EffectivePrompt, "Example direction A") || !c.UpdatedAt.IsZero() {
 		t.Fatalf("direction inherits = %+v", c)
 	}
 	x.do("PUT", "/api/v1/assistant/overview-outline/prompt-config", assistantwire.OutlinePromptConfig{Scope: "dir-a", CustomInstructions: "Name the experiment.", RequireExplicitSubject: false}, &c)
-	if c.Inherited || c.RequireExplicitSubject || strings.Contains(c.EffectivePrompt, "names its own subject") || !strings.Contains(c.EffectivePrompt, "Name the experiment.") {
+	if c.Inherited || c.RequireExplicitSubject || strings.Contains(c.EffectivePrompt, "names its own subject") || !strings.Contains(c.EffectivePrompt, "Name the experiment.") ||
+		!strings.Contains(c.EffectivePrompt, "Group by service.") || strings.Index(c.EffectivePrompt, "Group by service.") > strings.Index(c.EffectivePrompt, "Name the experiment.") {
 		t.Fatalf("direction override = %+v", c)
 	}
 	x.do("DELETE", "/api/v1/assistant/overview-outline/prompt-config?scope=dir-a", nil, &c)
@@ -348,5 +362,82 @@ func TestPromptConfigInheritsOverridesAndResets(t *testing.T) {
 	long := strings.Repeat("x", 8001)
 	if code := x.do("PUT", "/api/v1/assistant/overview-outline/prompt-config", assistantwire.OutlinePromptConfig{Scope: "global", CustomInstructions: long}, nil); code != http.StatusBadRequest {
 		t.Fatalf("too long = %d", code)
+	}
+}
+
+// A group or subgroup added by hand is held to the same parent rule as an item (review of #38768): under an item, or
+// under a node of another direction, it would never be drawn.
+func TestManualGroupsNeedAGroupParent(t *testing.T) {
+	x := newHarness(t)
+	item := x.add(assistantwire.OutlineNodeAdd{DirectionID: "dir-a", GroupTitle: "Group one", Title: "Item one: fixed"})
+	for _, kind := range []assistantwire.OutlineNodeKind{assistantwire.OutlineKindGroup, assistantwire.OutlineKindSubgroup} {
+		if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes", assistantwire.OutlineNodeAdd{DirectionID: "dir-a", ParentID: item.ID, Kind: kind, Title: "Under an item"}, nil); code != http.StatusBadRequest {
+			t.Fatalf("%s under an item = %d", kind, code)
+		}
+		if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes", assistantwire.OutlineNodeAdd{DirectionID: "dir-a", ParentID: "missing", Kind: kind, Title: "Nowhere"}, nil); code != http.StatusNotFound {
+			t.Fatalf("%s under a missing parent = %d", kind, code)
+		}
+		if code := x.do("POST", "/api/v1/assistant/overview-outline/nodes", assistantwire.OutlineNodeAdd{DirectionID: "dir-b", ParentID: item.ParentID, Kind: kind, Title: "Other direction"}, nil); code != http.StatusNotFound {
+			t.Fatalf("%s under another direction's group = %d", kind, code)
+		}
+	}
+	sub := x.add(assistantwire.OutlineNodeAdd{DirectionID: "dir-a", ParentID: item.ParentID, Kind: assistantwire.OutlineKindSubgroup, Title: "Group one · cross-check"})
+	if sub.ParentID != item.ParentID || sub.Kind != assistantwire.OutlineKindSubgroup {
+		t.Fatalf("subgroup under a group = %+v", sub)
+	}
+	a := x.list("direction_id=dir-a&group_by=direction")
+	if got := strings.Join(titles(a.Sections[0].Nodes), "|"); got != "Group one|Group one > Item one: fixed|Group one > Group one · cross-check" {
+		t.Fatalf("tree = %s", got)
+	}
+}
+
+// The title leads with the conclusion, so a candidate whose only change is its title is a new conclusion (review of
+// #38768): the revision rises, the day moves to today, a read item turns unread and a cleared one comes back.
+func TestIngestReopensOnATitleOnlyChange(t *testing.T) {
+	x := newHarness(t)
+	ingest := func(c assistantwire.OutlineCandidate) assistantwire.OutlineIngestResult {
+		t.Helper()
+		var r assistantwire.OutlineIngestResult
+		if code := x.do("POST", "/api/v1/assistant/overview-outline/ingest", assistantwire.OutlineIngest{DirectionID: "dir-a", Candidates: []assistantwire.OutlineCandidate{c}}, &r); code != http.StatusOK {
+			t.Fatalf("ingest = %d", code)
+		}
+		return r
+	}
+	leafOf := func() assistantwire.OutlineNode {
+		t.Helper()
+		a := x.list("direction_id=dir-a&group_by=direction&view=all")
+		if len(a.Sections) == 0 || len(a.Sections[0].Nodes) == 0 || len(a.Sections[0].Nodes[0].Children) == 0 {
+			t.Fatalf("no leaf: %+v", a)
+		}
+		return a.Sections[0].Nodes[0].Children[0]
+	}
+	x.h.now = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	q := assistantwire.OutlineCandidate{SourceKey: "q1", Group: "Login timeout", Title: "Login timeout: proxy suspected",
+		Summary: "Checking the proxy.", Status: assistantwire.OutlineStatusConcluded}
+	ingest(q)
+	first := leafOf()
+	x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(first.ID)+"/ack", nil, nil)
+
+	x.h.now = time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	q.Title = "Login timeout: proxy ruled out"
+	if r := ingest(q); r.Reopened != 1 {
+		t.Fatalf("title-only change on a read item = %+v", r)
+	}
+	n := leafOf()
+	if n.Read || n.Revision != first.Revision+1 || n.ActivityDate != "2026-12-22" || n.Title != q.Title {
+		t.Fatalf("after title-only change = %+v (was %+v)", n, first)
+	}
+
+	// Cleared, then a title-only change again: it comes back.
+	x.do("POST", "/api/v1/assistant/overview-outline/nodes/"+string(n.ID)+"/clear", nil, nil)
+	q.Title = "Login timeout: proxy and DNS ruled out"
+	if r := ingest(q); r.Reopened != 1 {
+		t.Fatalf("title-only change on a cleared item = %+v", r)
+	}
+	if back := leafOf(); back.Cleared || !back.ClearedAt.IsZero() || back.Revision != n.Revision+1 {
+		t.Fatalf("cleared item not back = %+v", back)
+	}
+	if r := ingest(q); r.Unchanged != 1 {
+		t.Fatalf("same title again = %+v", r)
 	}
 }

@@ -252,6 +252,9 @@ const (
 	PurposeTimelineImportance = "timeline.importance"
 	// PurposeOrganize proposes groups for recent Persona chats from their titles (assistant/convorganize, #32854).
 	PurposeOrganize = "assistant.organize"
+	// PurposeOverviewOutline files a settled turn of the main conversation or of a direction into the Overview's
+	// question outline (assistant/overviewoutline/trigger.go, #38708).
+	PurposeOverviewOutline = assistantwire.PurposeOverviewOutline
 	// PurposeReviewCode is the opt-in model purpose for independent code reviews.
 	PurposeReviewCode = "review.code"
 	// PurposeReviewPlan is the opt-in direct-API model purpose for second opinions on plans and decisions.
@@ -305,6 +308,11 @@ var ModelPurposes = []ModelPurpose{
 	// Proposing groups for the recent Persona chats from their titles (assistant/convorganize, #32854): one short call
 	// with no tools when the owner asks, always on Sorting's model.
 	sharedModelPurpose(ModelPurpose{ID: PurposeOrganize, Group: "group_triage", Kind: "api"}, "inbox.triage"),
+	// Filing a settled turn of the main conversation or of a direction into the Overview's question outline
+	// (assistant/overviewoutline/trigger.go, #38708): at most one short call per direction every two minutes, with no
+	// tools. A record of its own, on Sorting's model until it is given another, so the owner may switch it off alone
+	// (assistantwire.PurposeCanDisable).
+	inheritedModelPurpose(ModelPurpose{ID: PurposeOverviewOutline, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// The owner-words triage (ownerwords/triage): Sorting's model until it is given its own (OwnModelRecord, #28773).
 	inheritedModelPurpose(ModelPurpose{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// Sorting's operations (triage_operations.go): each with its own record and its own count, on Sorting's model

@@ -8,12 +8,18 @@ carry no card, as from a hub before #24198, and the clients keep their own rules
 
 The network tests' Agent also waits on two cards whose actions changed (#24221): the manager's check on an Agent
 repeating one tool (Skip and its two options, no typed answer) and a command its task's supervisor holds (read-only).
+GET /mock/card-actions/handover hands that command to the user as the hub does when no supervisor can take messages
+(#38697): the same card, no longer delegating, with why it is the user's, sent to the open apps as a live update.
 """
 import os
 
 HELP = ("MOCK_CARD_ACTIONS=1  every to-do's open ask carries the card the hub declares (card_class and actions: later, "
         "dismiss, ask_in_main, write_other), as decision_card.go works it out; the network tests' Agent also has a "
-        "tool-loop check and a card its supervisor holds (#24224)")
+        "tool-loop check and a card its supervisor holds (#24224); GET /mock/card-actions/handover hands that card to "
+        "the user with the reason (#38697)")
+
+# Delegate.reason as the hub writes it in the user's language (server/internal/i18n/locales/*/assistant-supervisors.json).
+HANDOVER_REASON = "督办对话收不了消息，请你来定。"
 
 
 def decision_card(todo):
@@ -71,7 +77,27 @@ def register(d):
             dict(base, id="ix_held_bash", kind="permission", created_at=hub.ago(minutes=1.2), tool_name="Bash",
                  delegating=True, tool_input={"command": "swift test --parallel", "description": "跑网络层的测试"}),
         ]
+        # A reset puts the held card back as it was: the handover below changes it in place (#38697).
+        hub.INTERACTIONS[:] = [x for x in hub.INTERACTIONS if x["id"] != "ix_held_bash"]
+        have.discard("ix_held_bash")
         hub.INTERACTIONS.extend(c for c in cards if c["id"] not in have)
+
+    def handover(h, req):
+        hub = d.hub
+        with hub.REQUEST_LOCK:
+            ix = next((x for x in hub.INTERACTIONS if x["id"] == "ix_held_bash" and x.get("delegating")), None)
+            if ix is None:
+                return h.send_json({"error": "no held card to hand over"}, 404)
+            ix.pop("delegating", None)
+            ix["delegate"] = {"reason": HANDOVER_REASON}
+            event = {"type": "interaction", "interaction": dict(ix)}
+        for send, _ in list(hub.LIVE):
+            try:
+                send(event)
+            except Exception:
+                pass
+        h.send_json({"handed_over": ix["id"]})
 
     add_cards()
     d.on_reset(add_cards)
+    d.route("GET", "/mock/card-actions/handover", handover)

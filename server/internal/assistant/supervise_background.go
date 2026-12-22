@@ -260,7 +260,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 	}
 	b.mu.Unlock()
 	moved := 0
-	title := "" // the name of to, for a hand-over of the owner's words that moves there (relay_handover.go)
+	title := "" // the name of to, for a hand-over of the owner's words that moves there (relayfold/handover.go)
 	if to != "" {
 		title = short(to)
 		if cfg := s.settings(ctx); cfg.MachineID != "" {
@@ -337,14 +337,14 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			if goneDestResolvedHook != nil {
 				goneDestResolvedHook()
 			}
-			h.mu.Lock() // before the relay lock (handoverBook): hand-overs change before the queue saves
+			h.Mu.Lock() // before the relay lock (handoverBook): hand-overs change before the queue saves
 			r.mu.Lock()
 			s.fleet.mu.Lock()
 			curGen := s.fleet.cardOwnershipGen.Load()
 			s.fleet.mu.Unlock()
 			if curGen != gen && attempt < bgLostMigrateAttempts-1 {
 				r.mu.Unlock()
-				h.mu.Unlock()
+				h.Mu.Unlock()
 				continue
 			}
 			if curGen != gen { // bounded retries exhausted: never trust the stale resolution, force Main
@@ -395,7 +395,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 						retained = append(retained, msg)
 					}
 				}
-				s.handoversMovedLocked(handovers, to, title)
+				s.handovers.MovedLocked(handovers, to, title)
 				if to != "" {
 					var keptOld []relayMsg // messages whose atomic route move failed: stay on the old queue (no split)
 					for idx, msg := range oldQ {
@@ -482,7 +482,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 				delete(r.replacing, old)
 			}
 			r.mu.Unlock()
-			h.mu.Unlock()
+			h.Mu.Unlock()
 			// A card whose only independent reviewer is its own session is fail-closed: close it unanswered rather than
 			// self-approve. Done off the relay/handover locks. Pin the close to the blocked occurrence: a same-ID
 			// newer occurrence must survive.

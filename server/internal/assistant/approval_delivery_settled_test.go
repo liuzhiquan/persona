@@ -42,14 +42,14 @@ func TestApprovalTerminalResultDeliverySettlesExactlyOnce(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 		ix := proto.Interaction{ID: "ix_interrupted", MachineID: "mac", SessionID: "s1"}
-		if err := ft.s.approvalJournalStarted(context.Background(), ix); err != nil {
+		if err := ft.s.approvals.Started(journalPort(ft.s), context.Background(), ix); err != nil {
 			t.Fatal(err)
 		}
-		if err := ft.s.approvalJournalApplying(context.Background(), ix); err != nil {
+		if err := ft.s.approvals.Applying(journalPort(ft.s), context.Background(), ix); err != nil {
 			t.Fatal(err)
 		}
 		reloadApprovalJournalForRestart(ft.s)
-		ft.s.recoverApprovalJournals(context.Background())
+		ft.s.approvals.Recover(journalPort(ft.s), context.Background())
 
 		results := settledApprovalTerminalResults(t, ft, ix.ID)
 		if len(results) != 1 {
@@ -69,7 +69,7 @@ func TestApprovalTerminalResultDeliverySettlesExactlyOnce(t *testing.T) {
 			applies.Add(1)
 			return "setting applied", nil
 		})
-		if err := ft.s.clarify(context.Background(), id, "Why is this change needed?", "owner-settled-allow", nil); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), id, "Why is this change needed?", "owner-settled-allow", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if first := awaitPreparedTest(t, done); first.err != nil || !first.out.Clarifying {

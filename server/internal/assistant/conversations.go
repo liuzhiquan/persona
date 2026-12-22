@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile/relayrows"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -701,7 +702,7 @@ func relayText(msg relayMsg, w quoteWords) string {
 func (s *Service) queueRelay(to string, msg relayMsg) int {
 	n, _ := s.admitRelay(to, msg, msg.Tool == superviseTool || msg.Tool == "conversation_send")
 	if n > 0 {
-		s.handoverSet(msg.Handover, handoverQueued, "", nil)
+		s.handovers.Set(msg.Handover, relayfold.HandoverQueued, "", nil)
 		go s.releaseHeldAsks(to)
 	}
 	return n
@@ -1155,8 +1156,8 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		}
 		return
 	}
-	s.handoverWentIn(to, msg) // the hand-over of the owner's words it is, or answers (relay_handover.go)
-	s.noteHandedOver(to, msg) // and a lead it went into waits for the owner before writable work (relay_lead_hold.go)
+	s.handoverWentInRoot(to, msg) // the hand-over of the owner's words it is, or answers (relayfold/handover.go)
+	s.noteHandedOver(to, msg)     // and a lead it went into waits for the owner before writable work (relay_lead_hold.go)
 	now := time.Now().UTC()
 	b := &s.relays
 	b.mu.Lock()
@@ -1671,7 +1672,10 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	if err != nil {
 		return "", err
 	}
-	note := quoteNote(quote)
+	note := ""
+	if quote != nil {
+		note = relayfold.QuoteNote(quote.MessageID, quote.Part)
+	}
 	lang := s.lang(ctx)
 	if a.Tier != "" {
 		run := models.ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort, Speed: speed.Speed()}
@@ -1841,9 +1845,12 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	var forget, release func()
 	msg.Handover, forget = s.handoverFor(ctx, self, c.SessionID, name, quote)
 	defer forget()
-	msg.Answers, release = s.handoverToAnswer(self, c.SessionID)
+	msg.Answers, release = s.handovers.ToAnswer(self, c.SessionID, s.relayHandoverMarks)
 	defer release()
-	back := quoteNote(quote)
+	back := ""
+	if quote != nil {
+		back = relayfold.QuoteNote(quote.MessageID, quote.Part)
+	}
 	if s.unarchiveOnSend(c.MachineID, c.SessionID) {
 		back = " It was archived; it is back in the list."
 	}

@@ -491,14 +491,14 @@ func (s *Service) todoReconcileRoutes() {
 	reconcile.RegisterRoutes(taskRoutesOf(s).HandleWave0, s.reconciler(), fullRole, record, s.ownerDoneTodo)
 }
 
-// overviewDigestRoutes registers the Overview's manager-owned read pair. Scoring/clustering and
-// attention aggregation stay in their application packages; this root seam supplies the digest's
-// hydrated input and the shared store/clock accessors. overviewdigest.Register owns both wire-route
-// registrations, so the hub standard-relays them and the assistant root does not grow.
-func (s *Service) overviewDigestRoutes() {
+// overviewDigestRoutes registers the Overview's manager-owned read pair and the outline's routes, and returns the
+// outline's automatic extraction (#38708), a kernel module New registers. Scoring, clustering, attention and the
+// extraction's state stay in their application packages; this root seam supplies the digest's hydrated input and the
+// shared accessors. The packages own their wire-route registrations, so the hub standard-relays them.
+func (s *Service) overviewDigestRoutes() *overviewoutline.Trigger {
 	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.todoViewNow)
-	overviewoutline.Register(s.handle, func() any { return s.store() }, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
-		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }) // #38708
+	return overviewoutline.Register(s.handle, s, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
+		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }, s.isMain, s.isLeader, s.models().PurposeModel)
 }
 
 // OverviewDigestInput implements overviewdigest.Source over the same hydrated read as GET /api/v1/todos.

@@ -489,8 +489,12 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// The projection maps the stored vocabulary to the closed CoreTaskPriority set instead of passing a bare string
     /// through.
     public var priority: CoreTaskPriority?
+    /// Authoritative superseded state for an uncancelled failed-start row, including a cold row with both done_at and
+    /// start_error. Present only when start_error is present; absent from older managers, whose clients must retain
+    /// the legacy detail fallback.
+    public var failedStartSuperseded: Bool?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -511,6 +515,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.askPending = askPending
         self.quiet = quiet
         self.priority = priority
+        self.failedStartSuperseded = failedStartSuperseded
     }
 
     enum CodingKeys: String, CodingKey {
@@ -534,6 +539,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         case askPending = "ask_pending"
         case quiet
         case priority
+        case failedStartSuperseded = "failed_start_superseded"
     }
 
     public init(from decoder: Decoder) throws {
@@ -558,6 +564,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.askPending = try c.decodeIfPresent(Bool.self, forKey: .askPending)
         self.quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet)
         self.priority = try c.decodeIfPresent(CoreTaskPriority.self, forKey: .priority)
+        self.failedStartSuperseded = try c.decodeIfPresent(Bool.self, forKey: .failedStartSuperseded)
     }
 }
 

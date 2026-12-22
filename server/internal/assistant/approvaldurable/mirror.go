@@ -7,11 +7,15 @@
 package approvaldurable
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -86,6 +90,63 @@ func MirrorToolAllowed(name string, ix proto.Interaction, inboxReads, inboxPhone
 func MirrorEligible(ix proto.Interaction, denyMainRead, inAssistant bool) bool {
 	return ix.Kind == proto.IxPermission && !ix.Private && !ix.OwnerProposal && ix.SessionID != "" && ix.MirrorOf == "" &&
 		!denyMainRead && inAssistant
+}
+
+// MirrorIntentStore reads one stored interaction occurrence. The root's history
+// store implements the same method; ok is false when no recorder is available.
+type MirrorIntentStore interface {
+	InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error)
+}
+
+// RestoreMirrorIntent restores both true and false for the same pending
+// occurrence, together with its canonical creation time for the display ID. A
+// non-resumable node-listed dialog may be relisted after startup cleanup
+// cancelled its row; only the identical timestamp with no owner answer restores
+// that intent. Only a genuinely new card falls back to the current setting.
+//
+// live is the root's fleet lookup; the caller must not hold the fleet lock.
+func RestoreMirrorIntent(ctx context.Context, ix proto.Interaction, historyTimeout time.Duration,
+	live func(id string) (ix proto.Interaction, found, same bool), store any) (intent bool, at time.Time, found bool) {
+	if ix.CreatedAt.IsZero() {
+		return false, time.Time{}, false
+	}
+	if current, ok, same := live(ix.ID); ok {
+		if same {
+			return current.MirrorMain, current.CreatedAt, true
+		}
+		return false, time.Time{}, false
+	}
+	recorder, ok := store.(MirrorIntentStore)
+	if !ok {
+		return false, time.Time{}, false
+	}
+	readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+	defer cancel()
+	rec, err := recorder.InteractionRecord(readCtx, ix.ID)
+	if err != nil || rec == nil || !askround.SameOccurrence(ix, rec.Interaction) {
+		return false, time.Time{}, false
+	}
+	startupCancelled := !ix.Resumable && rec.Status == "cancelled" && rec.Resolution == nil
+	if rec.Status != "pending" && !startupCancelled {
+		return false, time.Time{}, false
+	}
+	return rec.Interaction.MirrorMain, rec.Interaction.CreatedAt, true
+}
+
+// BuildPendingDisplayInteractions interleaves authoritative pending cards with
+// their already-enabled display copies, preserving adjacent ordering.
+func BuildPendingDisplayInteractions(pending []proto.Interaction, mirror func(proto.Interaction) (proto.Interaction, bool)) []proto.Interaction {
+	out := make([]proto.Interaction, 0, len(pending)*2)
+	for _, ix := range pending {
+		out = append(out, ix)
+		if !ix.MirrorMain {
+			continue // an existing unmirrored occurrence must not gain a copy here
+		}
+		if m, ok := mirror(ix); ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // BuildMirrorInteraction returns the display-only copy of ix addressed to the owner's main conversation on

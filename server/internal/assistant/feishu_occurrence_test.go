@@ -405,7 +405,7 @@ func TestFeishuStaleCallbackCannotActOnReplacement(t *testing.T) {
 					current := ft.s.fleet.interactions[first.ID]
 					ft.s.fleet.mu.Unlock()
 					if current != nil {
-						ft.s.endPrepared(current, "cancelled", "test cleanup")
+						resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), current, "cancelled", "", "test cleanup", nil, "")
 					}
 				})
 				currentIsReplacement := func() bool {
@@ -415,7 +415,7 @@ func TestFeishuStaleCallbackCannotActOnReplacement(t *testing.T) {
 					return current != nil && current.ix.CreatedAt.Equal(replacement.CreatedAt)
 				}
 				if !swapAfterGet {
-					ft.s.endPrepared(p, "cancelled", "test replacement")
+					resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), p, "cancelled", "", "test replacement", nil, "")
 					select {
 					case <-firstDone:
 					case <-time.After(5 * time.Second):
@@ -430,7 +430,7 @@ func TestFeishuStaleCallbackCannotActOnReplacement(t *testing.T) {
 				ft.f.answerAppBlocking(AppInteractions, assistantwire.InteractionsOwnerAction, func(json.RawMessage) (any, error) {
 					ownerActions.Add(1)
 					if swapAfterGet {
-						ft.s.endPrepared(p, "cancelled", "test replacement after get")
+						resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), p, "cancelled", "", "test replacement after get", nil, "")
 						startReplacement()
 						if ownerActionPoll(t, 5*time.Second, currentIsReplacement) {
 							swapped.Store(true)

@@ -95,5 +95,6 @@
   "live_sessions_other": "{count} 个活跃会话",
   "recap_today": "今天",
   "recap_yesterday": "昨天",
-  "recap_routine_off": "该例行任务已停用，此条仅作历史记录。"
+  "recap_routine_off": "该例行任务已停用，此条仅作历史记录。",
+  "act_now": "需要你立刻动作"
 }

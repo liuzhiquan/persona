@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

@@ -97,10 +97,10 @@ var movedClusters = []struct {
 	// --- Agent execution families extracted from the node root in Waves 4-7 (#33387) ---
 	// The codex adapter family (Wave 4 #34516, #34245): the whole codexask/catalog/discovery/hierarchy/hooks/history/
 	// live-tools/models/projects/question/remote-asks/terminal-modes/waiting/approval and global-hooks/traex files moved
-	// into agentexec/codex (with deeper codex/* cores). Every moved basename survives in root only as a *_shim.go
+	// into node/agentexec/codex (with deeper codex/* cores). Every moved basename survives in root only as a *_shim.go
 	// delegation shell, so the prefixes use the exact moved ".go" names: the dot breaks HasPrefix against the "_shim.go"
 	// files, while a returned codexask.go would still match. codex_backoff/capability/effort/request_ids/speed stay.
-	{"node", "agentexec/codex", []string{"codex_apphistory.go", "codex_approval_screen.go", "codexask.go",
+	{"node", "node/agentexec/codex", []string{"codex_apphistory.go", "codex_approval_screen.go", "codexask.go",
 		"codex_catalog.go", "codex_discovery.go", "codex_hierarchy.go", "codex_history_lineage.go",
 		"codex_instance_claims.go", "codex_question_delivery.go", "codex_question_facts.go", "codex_remote_asks.go",
 		"codex_terminal_modes.go", "codex_waiting.go", "codexhook_runner.go", "codexhook_runner_windows.go",
@@ -279,8 +279,8 @@ var movedClusters = []struct {
 	{"node", "node/mcpcatalog", nil, nil},
 	// Codex Desktop queue/Windows pipe (#32992), in-place rewrite (#32987) and recycled spare (#32756) extracted while the
 	// many retained codex_desktop*.go / codex root files and assistant.go stay as wiring. W8-2c (#33387) deleted the
-	// node/codexdesktop compatibility shell: callers now import the implementation directly at agentexec/codex/codexdesktop.
-	{"node", "agentexec/codex/codexdesktop", nil, nil},
+	// node/codexdesktop compatibility shell: callers now import the implementation directly at node/agentexec/codex/codexdesktop.
+	{"node", "node/agentexec/codex/codexdesktop", nil, nil},
 	{"node", "node/codexrewrite", nil, nil},
 	{"node", "node/codexspare", nil, nil},
 	// Echo matching (#34102), git hunk staging (#33223), exact batch-approval gate (#33796), optional launch hook

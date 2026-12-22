@@ -131,14 +131,16 @@ describe("Home core/overview.header runtime placement wiring", () => {
     await initI18n("en");
     state.placements = undefined;
     state.narrow = false;
+    // Follow-all lives on "Needs your action now" (the follow-up list gave way to the direction outline, #38708).
     state.todos = Array.from({ length: 6 }, (_, i) => ({
       id: `todo_${i}`,
       title: `Follow up task ${i}`,
       origin: "main",
-      created_at: "2026-12-01T08:00:00Z",
-      updated_at: "2026-12-01T08:00:00Z",
-      due_at: "2026-12-01T18:00:00Z",
-      view: { phase: "todo", section: "todo", reason: "rest", rank: i },
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      supervision: { supervisor: "main", state: "needs_user", reviews: [{ at: new Date().toISOString(), verdict: "needs_user", reason: "Pick one" }] },
+      ask: { outcome: "decide", asked_at: new Date().toISOString(), verdict: "Pick one" },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: i },
     }));
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json({ tasks: [] }))));
     host = document.createElement("div");
@@ -159,6 +161,8 @@ describe("Home core/overview.header runtime placement wiring", () => {
   });
 
   it("hides core/overview.follow-all when overridden while preserving host-protected Arrange", async () => {
+    // "Needs your action now", which carries follow-all, is a lazy page.
+    await (await import("../lib/lazy-page")).loadPages();
     await act(async () => {
       root.render(<Home onToggleSidebar={() => {}} />);
     });

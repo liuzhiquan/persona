@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/focusbox"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/tailscale/go-winio"
 )
 

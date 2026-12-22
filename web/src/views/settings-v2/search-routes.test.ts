@@ -82,6 +82,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-assistant-main-context-menu-main_context_menu",
     "configuration-assistant-timeline-highlights-timeline_highlights",
     "configuration-assistant-agents-highlights-agents_highlights",
+    "staged-new-agent-lab",
     "configuration-sidebar-keep-place-keep_place",
     "configuration-kb-topic-tree-topic_tree",
     "configuration-assistant-health-strength-atlas-health_strength_atlas",

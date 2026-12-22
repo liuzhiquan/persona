@@ -125,6 +125,9 @@ describe("coding-agent-avatar resolvers", () => {
     expect(resolveHostingEngine({ pane_id: "w9:p1" })?.id).toBe("herdr");
     expect(resolveHostingEngine({ pane_id: "herdr-core:t1" })?.id).toBe("herdr-core");
     expect(resolveHostingEngine({ source_kind: "runtime", source_instance_id: "orca" })?.id).toBe("orca");
+    expect(resolveHostingEngine({ agent_surface: "t3code" })?.id).toBe("t3code");
+    expect(resolveHostingEngine({ agent_surface: "t3code", pane_id: "w1:p1" })?.id).toBe("herdr");
+    expect(resolveHostingEngine({ agent_surface: "unknown_surface" })).toBeNull();
     // Standalone desktop chats or historical rows without a host show no engine badge.
     expect(resolveHostingEngine({ space_kind: "codex_app" })).toBeNull();
     expect(resolveHostingEngine({})).toBeNull();

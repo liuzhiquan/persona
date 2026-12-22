@@ -40,9 +40,9 @@ import persona.core.contracts.TodoDecision
 import persona.core.contracts.TodoDecisionBatchItem
 import persona.core.contracts.TodoDecisionBatchRequest
 import persona.core.contracts.TodoDecisionBatchResponse
+import persona.core.contracts.TodoDecisionBatchResult
 import persona.core.contracts.TodoDecisionResponse
 import persona.core.contracts.TodoDecisionsResponse
-import persona.core.contracts.TodoCausalTraceResponse
 import persona.core.contracts.TodoDue
 import persona.core.contracts.TodoImageUpload
 import persona.core.contracts.TodoItemRead
@@ -50,10 +50,13 @@ import persona.core.contracts.TodoImagesNotSavedException
 import java.io.IOException
 import persona.core.contracts.generated.TodoDecisionGroupsResponse
 import persona.core.contracts.TodosPageResponse
-import persona.core.contracts.generated.TodoBoardRead
+import persona.core.contracts.generated.TodoBoardDue
+import persona.core.contracts.generated.TodoBoardProjection
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.AssistantViewAnswer
 import persona.core.contracts.api.CreateRepositoryBindings
+import persona.core.contracts.api.ManagerRoster
+import persona.core.contracts.api.PersonalTodosModule
 import persona.core.contracts.api.RepositoryCatalog
 import persona.core.contracts.api.RepositoryLinkInput
 import persona.core.contracts.api.RequestManager
@@ -78,8 +81,14 @@ import persona.core.contracts.generated.ExtensionViewChangedError
 private const val START_ANSWER_READ_TIMEOUT_SECONDS = 30L
 private const val TODO_REVISION_FEATURE = "todo_revision"
 private const val TODO_REVISION_HEADER = "X-Persona-Todos-Revision"
+internal const val TASKS_REVISION_HEADER = "X-Persona-Tasks-Revision"
+internal const val TASKS_OWNER_ROWS_HEADER = "X-Persona-Tasks-Owner-Rows"
+internal const val TASK_OWNER_ROWS_HEADER_SINGULAR = "X-Persona-Task-Owner-Rows"
+internal const val TASK_OWNER_ROWS_INCLUDE = "owner_rows"
+internal const val TASK_PAGE_LIMIT = "100"
 private const val TODO_WRITE_SEQ_HEADER = "X-Persona-Todo-Write-Seq"
 private const val TODO_CLOSED_LIMIT = "50"
+private const val MAX_BOUNDED_DETAIL_ENRICHMENT = 10
 private const val MAX_TODO_IMAGE_DOWNLOAD_BYTES = 8L * 1024L * 1024L
 private const val MAX_TODO_REPORT_DOWNLOAD_BYTES = 4L * 1024L * 1024L
 private const val OP_ID_HEADER = "X-Persona-Op-Id"
@@ -106,20 +115,22 @@ private const val OP_ID_HEADER = "X-Persona-Op-Id"
  * `TestFallbackRouteLanguage`, identical in v0.20.0 and main). A handler 405 carries a business code or a domain
  * sentence and is never replayed. 501 stays non-replayable.
  */
-private const val ROUTER_NOT_FOUND_CODE = "not_found"
-private const val ROUTER_METHOD_NOT_ALLOWED_CODE = "method_not_allowed"
+internal const val ROUTER_NOT_FOUND_CODE = "not_found"
+internal const val ROUTER_METHOD_NOT_ALLOWED_CODE = "method_not_allowed"
 
-private val ROUTER_STANDARD_NOT_FOUND_MESSAGES = setOf(
+internal val ROUTER_STANDARD_NOT_FOUND_MESSAGES = setOf(
     "Not Found",
+    "not found",
+    "404 page not found",
     "The requested resource was not found.",
     "找不到请求的内容。", // i18n-ignore: hub router zh-Hans standard status body
     "要求された内容が見つかりません。", // i18n-ignore: hub router ja standard status body
 )
 
 /** ServeMux's raw `http.StatusText(405)` body, which the unwrapped fallback writes verbatim before any handler. */
-private const val ROUTER_PLAIN_METHOD_NOT_ALLOWED = "Method Not Allowed"
+internal const val ROUTER_PLAIN_METHOD_NOT_ALLOWED = "Method Not Allowed"
 
-private val ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES = setOf(
+internal val ROUTER_STANDARD_METHOD_NOT_ALLOWED_MESSAGES = setOf(
     ROUTER_PLAIN_METHOD_NOT_ALLOWED,
     "This operation is not supported.",
     "当前操作不受支持。", // i18n-ignore: hub router zh-Hans standard 405 body
@@ -169,12 +180,18 @@ class HttpTasksApi internal constructor(
 
     private val todosFetchLock = Mutex()
     private var cachedTodoList: CachedTodoList? = null
+    private val taskDomains = java.util.concurrent.ConcurrentHashMap<String, TaskDomain>()
+    private val knownTodos = java.util.concurrent.ConcurrentHashMap<String, Todo>()
+
+    private enum class TaskDomain { TASK, PERSONAL, LEGACY }
 
     private data class CachedTodoList(
         val snapshot: TodoListSnapshot,
         val bounded: Boolean,
         val revision: String?,
         val etag: String?,
+        val core: Boolean = false,
+        val corePages: Int = 1,
     )
 
     private suspend fun call(
@@ -208,32 +225,42 @@ class HttpTasksApi internal constructor(
         legacySegments: List<String>,
         method: String = "POST",
         body: JsonElement? = null,
+        legacyBody: JsonElement? = body,
         slow: Boolean = false,
         headers: Map<String, String> = emptyMap(),
         manager: String? = null,
         query: Map<String, String> = emptyMap(),
     ): JsonObject {
+        val possibleTaskId = newSegments.getOrNull(1)
+        if (newSegments.firstOrNull() == "tasks" && possibleTaskId != null &&
+            (taskDomains[possibleTaskId] == TaskDomain.PERSONAL || knownTodos[possibleTaskId]?.itemType == "personal")
+        ) {
+            throw UnsupportedOperationException("This operation is only available for tasks")
+        }
         val scopedHeaders = if (manager.isNullOrBlank()) headers else headers + managerHeaders(manager)
         val execute: suspend () -> JsonObject = {
             try {
                 call(path(*newSegments.toTypedArray(), query = query), method, body, slow, scopedHeaders)
             } catch (failure: HubFailure) {
                 if (!failure.allowsLegacyTwinRetry()) throw failure
-                call(path(*legacySegments.toTypedArray(), query = query), method, body, slow, scopedHeaders)
+                call(path(*legacySegments.toTypedArray(), query = query), method, legacyBody, slow, scopedHeaders)
             }
         }
         return if (manager.isNullOrBlank()) execute() else withContext(RequestManager(manager)) { execute() }
     }
 
     /**
-     * Whether a 404 is provably from the router before any handler ran. A missing JSON code is the pre-`jsonRouteErrors`
-     * plain ServeMux fallback. With the generic [ROUTER_NOT_FOUND_CODE], the message must be the router's localized
-     * standard status text; a handler's bare `not_found` carries a domain sentence and is excluded, so it never replays.
+     * Whether a 404 is provably from the router before any handler ran. An uncoded answer must carry the router's
+     * exact standard status text (including ServeMux's plain "404 page not found"); a coded answer must use the generic
+     * [ROUTER_NOT_FOUND_CODE] and that same standard text. A handler's bare `not_found` with a domain sentence is
+     * excluded, so it never replays.
      */
     private fun HubFailure.isRouterRouteMissing(): Boolean {
         if (status != 404) return false
-        if (code.isNullOrEmpty()) return true
-        return code == ROUTER_NOT_FOUND_CODE && message.trim() in ROUTER_STANDARD_NOT_FOUND_MESSAGES
+        val standardMessage = message.trim() in ROUTER_STANDARD_NOT_FOUND_MESSAGES ||
+            body?.trim().orEmpty() in ROUTER_STANDARD_NOT_FOUND_MESSAGES
+        if (code.isNullOrEmpty()) return standardMessage
+        return code == ROUTER_NOT_FOUND_CODE && standardMessage
     }
 
     /**
@@ -304,8 +331,22 @@ class HttpTasksApi internal constructor(
     }
 
     private sealed interface StreamGetResult<out T> {
-        data class NotModified(val revision: String?, val etag: String?, val writeSeq: Long? = null) : StreamGetResult<Nothing>
-        data class Ok<T>(val value: T, val revision: String?, val etag: String?, val writeSeq: Long? = null) : StreamGetResult<T>
+        val ownerRows: Boolean
+
+        data class NotModified(
+            val revision: String?,
+            val etag: String?,
+            val writeSeq: Long? = null,
+            override val ownerRows: Boolean = false,
+        ) : StreamGetResult<Nothing>
+
+        data class Ok<T>(
+            val value: T,
+            val revision: String?,
+            val etag: String?,
+            val writeSeq: Long? = null,
+            override val ownerRows: Boolean = false,
+        ) : StreamGetResult<T>
     }
 
     /**
@@ -318,6 +359,7 @@ class HttpTasksApi internal constructor(
         deserializer: DeserializationStrategy<T>,
         ifNoneMatch: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
+        revisionHeader: String = TODO_REVISION_HEADER,
         empty: () -> T,
     ): StreamGetResult<T> = withContext(Dispatchers.IO) {
         HttpInboxAssistantTransport.jsonDecodeGate.withPermit {
@@ -329,14 +371,16 @@ class HttpTasksApi internal constructor(
                 allowNotModified = ifNoneMatch != null,
             )
             requestWithOptions(path, "GET", null, options).use { response ->
-                val revision = response.header(TODO_REVISION_HEADER)?.takeIf(String::isNotBlank)
+                val revision = response.header(revisionHeader)?.takeIf(String::isNotBlank)
                 val writeSeq = response.header(TODO_WRITE_SEQ_HEADER)?.toLongOrNull()
                 val etag = response.header("ETag")?.takeIf(String::isNotBlank)
+                val ownerRows = response.header(TASKS_OWNER_ROWS_HEADER) == "1" ||
+                    response.header(TASK_OWNER_ROWS_HEADER_SINGULAR) == "1"
                 if (response.code == 304 && ifNoneMatch != null) {
-                    return@withPermit StreamGetResult.NotModified(revision, etag, writeSeq)
+                    return@withPermit StreamGetResult.NotModified(revision, etag, writeSeq, ownerRows)
                 }
                 if (!response.isSuccessful) throw HubFailure.from(response)
-                StreamGetResult.Ok(decodeStream(response, deserializer, empty), revision, etag, writeSeq)
+                StreamGetResult.Ok(decodeStream(response, deserializer, empty), revision, etag, writeSeq, ownerRows)
             }
         }
     }
@@ -345,16 +389,22 @@ class HttpTasksApi internal constructor(
         path: String,
         deserializer: DeserializationStrategy<T>,
         extraHeaders: Map<String, String> = emptyMap(),
+        revisionHeader: String = TODO_REVISION_HEADER,
         empty: () -> T,
-    ): Pair<T, String?> = when (val result = streamGetConditional(path, deserializer, null, extraHeaders, empty)) {
+    ): Pair<T, String?> = when (
+        val result = streamGetConditional(
+            path, deserializer, null, extraHeaders, revisionHeader = revisionHeader, empty = empty,
+        )
+    ) {
         is StreamGetResult.Ok -> result.value to result.revision
         is StreamGetResult.NotModified -> error("Unexpected 304 without If-None-Match")
     }
 
-    private suspend fun isTodoRevisionCurrent(revision: String): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
+    private suspend fun isRevisionCurrent(revision: String, core: Boolean): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
         try {
+            val segments = if (core) listOf("tasks", "revision") else listOf("todos", "revision")
             requestWithOptions(
-                path("todos", "revision"),
+                path(*segments.toTypedArray()),
                 "GET",
                 null,
                 TasksRequestOptions(
@@ -462,18 +512,20 @@ class HttpTasksApi internal constructor(
     private fun TodoListSnapshot.withWriteSeq(seq: Long?): TodoListSnapshot =
         if (seq == null || seq == todoWriteSeq) this else copy(todoWriteSeq = seq)
 
-    private suspend fun fetchTodosStreaming(cached: CachedTodoList?, supportsRevision: Boolean): CachedTodoList {
+    private fun legacyTodoPath(vararg suffix: String, query: Map<String, String> = emptyMap()): String =
+        path(*(listOf("todos") + suffix.toList()).toTypedArray(), query = query)
+
+    private suspend fun fetchLegacyTodosStreaming(cached: CachedTodoList?, supportsRevision: Boolean): CachedTodoList {
         suspend fun fetch(bounded: Boolean): CachedTodoList {
-            val sameRead = cached?.takeIf { it.bounded == bounded }
+            val sameRead = cached?.takeIf { it.bounded == bounded && !it.core }
             val query = if (bounded) mapOf("closed_limit" to TODO_CLOSED_LIMIT) else emptyMap()
             return when (val result = streamGetConditional(
-                path("todos", query = query),
+                legacyTodoPath(query = query),
                 TodosPageResponse.serializer(),
                 ifNoneMatch = sameRead?.etag,
             ) { TodosPageResponse() }) {
                 is StreamGetResult.NotModified -> {
                     val previous = requireNotNull(sameRead)
-                    // An answer with no revision may be partial or have raced an update. Its ETag still applies.
                     previous.copy(
                         snapshot = previous.snapshot.withWriteSeq(result.writeSeq),
                         revision = result.revision.takeIf { supportsRevision },
@@ -487,6 +539,7 @@ class HttpTasksApi internal constructor(
                     bounded = bounded,
                     revision = result.revision.takeIf { supportsRevision },
                     etag = result.etag,
+                    core = false,
                 )
             }
         }
@@ -503,6 +556,326 @@ class HttpTasksApi internal constructor(
         }
     }
 
+    private sealed interface CoreTaskFetch {
+        data class Pages(
+            val rows: List<CoreTaskRowWire>,
+            val revision: String?,
+            val etag: String?,
+            val pageCount: Int,
+            val historyCursor: String? = null,
+        ) : CoreTaskFetch
+
+        data class NotModified(val revision: String?, val etag: String?) : CoreTaskFetch
+
+        /** An N-1 manager ignored `include=owner_rows`, so the complete legacy ledger is required. */
+        data object UseLegacy : CoreTaskFetch
+    }
+
+    private fun coreListQuery(
+        cursor: String?,
+        filter: String? = "active",
+        limit: String = TASK_PAGE_LIMIT,
+    ): Map<String, String> = buildMap {
+        put("include", TASK_OWNER_ROWS_INCLUDE)
+        put("limit", limit)
+        if (filter != null) put("filter", filter)
+        if (!cursor.isNullOrBlank()) put("cursor", cursor)
+    }
+
+    private suspend fun fetchCoreTodoPages(cached: CachedTodoList?): CoreTaskFetch {
+        val previous = cached?.takeIf { it.core }
+        var cursor: String? = null
+        var first = true
+        val rows = ArrayList<CoreTaskRowWire>()
+        var revision: String? = null
+        var etag: String? = null
+        var pageCount = 0
+        val visited = HashSet<String>()
+        while (true) {
+            val pageCursor = cursor
+            val result = streamGetConditional(
+                path("tasks", query = coreListQuery(pageCursor)),
+                CoreTaskPageWire.serializer(),
+                ifNoneMatch = if (first && previous?.corePages == 1) previous.etag else null,
+                revisionHeader = TASKS_REVISION_HEADER,
+            ) { CoreTaskPageWire() }
+            if (!result.ownerRows) return CoreTaskFetch.UseLegacy
+            if (result is StreamGetResult.NotModified) {
+                return CoreTaskFetch.NotModified(
+                    result.revision ?: previous?.revision,
+                    result.etag ?: previous?.etag,
+                )
+            }
+            val ok = result as StreamGetResult.Ok<CoreTaskPageWire>
+            if (!ok.ownerRows) return CoreTaskFetch.UseLegacy
+            pageCount++
+            if (first) {
+                revision = ok.revision
+                etag = ok.etag
+            }
+            rows += ok.value.tasks
+            val next = ok.value.nextCursor?.takeIf { it.isNotBlank() }
+            if (next == null) break
+            if (!visited.add(next) || next == pageCursor) {
+                throw HubFailure(HubError.Protocol, message = "Repeated task page cursor")
+            }
+            cursor = next
+            first = false
+        }
+        // Match the legacy list's bounded closed window. Its continuation is a global, manager-less keyset cursor;
+        // todoHistory replays the same filter, owner-rows opt-in and page size when the owner asks for older rows.
+        val closedResult = streamGetConditional(
+            path("tasks", query = coreListQuery(null, filter = "closed", limit = TODO_CLOSED_LIMIT)),
+            CoreTaskPageWire.serializer(),
+            revisionHeader = TASKS_REVISION_HEADER,
+        ) { CoreTaskPageWire() }
+        if (!closedResult.ownerRows) return CoreTaskFetch.UseLegacy
+        val closed = closedResult as? StreamGetResult.Ok<CoreTaskPageWire>
+            ?: return CoreTaskFetch.UseLegacy
+        rows += closed.value.tasks
+        return CoreTaskFetch.Pages(
+            rows = rows,
+            historyCursor = closed.value.nextCursor?.takeIf { it.isNotBlank() },
+            revision = revision,
+            etag = etag,
+            pageCount = pageCount,
+        )
+    }
+
+    private data class PersonalTarget(val manager: String?, val stamp: String?)
+
+    private fun personalTargets(cached: CachedTodoList?): List<PersonalTarget> {
+        val roster = AssistantManagerChoice.roster()
+        if (roster != null) {
+            val entries = roster.installed.filter { entry ->
+                val features = entry.moduleFeatures
+                features == null || PersonalTodosModule.FEATURE in features
+            }
+            if (entries.isEmpty()) {
+                // A roster that explicitly reports every installed manager as module-off is an empty Personal read,
+                // not an unknown one. An empty/unusable roster keeps the unscoped default attempt below.
+                if (roster.installed.isNotEmpty()) return emptyList()
+            } else {
+                return entries.map { entry ->
+                    val isDefault = entry.id == roster.defaultManagerId
+                    PersonalTarget(
+                        manager = entry.id,
+                        stamp = entry.id.takeUnless { isDefault && !roster.isMulti },
+                    )
+                }
+            }
+        }
+        val defaultId = AssistantManagerChoice.current.value.defaultId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+        val selected = AssistantManagerChoice.current.value.manager
+        val knownOwners = cached?.snapshot?.todos.orEmpty().mapNotNull { it.manager?.takeIf(String::isNotBlank) }.toSet()
+        if (knownOwners.isEmpty() && selected == null && defaultId == ManagerRoster.ASSISTANT_MANAGER) {
+            return listOf(PersonalTarget(null, null))
+        }
+        return (knownOwners + defaultId + selected.orEmpty()).filter { it.isNotBlank() }.distinct().map { id ->
+            PersonalTarget(id, id.takeUnless { it == defaultId && knownOwners.size <= 1 && selected == null })
+        }
+    }
+
+    private data class PersonalRead(
+        val todos: List<Todo>,
+        val due: TodoBoardDue?,
+        val dueByManager: Map<String, TodoBoardDue>,
+        val servedManagers: Set<String>,
+    )
+
+    private fun defaultManagerId(): String =
+        AssistantManagerChoice.current.value.defaultId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+
+    private fun personalOwnerKey(manager: String?): String =
+        manager?.takeIf(String::isNotBlank) ?: defaultManagerId()
+
+    private suspend fun callForManager(
+        manager: String?,
+        path: String,
+        method: String = "GET",
+        body: JsonElement? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): JsonObject {
+        val scopedHeaders = headers + managerHeaders(manager)
+        val execute: suspend () -> JsonObject = { call(path, method, body, headers = scopedHeaders) }
+        return if (manager.isNullOrBlank()) execute() else withContext(RequestManager(manager)) { execute() }
+    }
+
+    private suspend fun fetchPersonalTodos(cached: CachedTodoList?): PersonalRead {
+        val rows = ArrayList<Todo>()
+        var due: TodoBoardDue? = null
+        val byManager = LinkedHashMap<String, TodoBoardDue>()
+        val servedManagers = HashSet<String>()
+        for (target in personalTargets(cached)) {
+            val response = try {
+                callForManager(
+                    target.manager,
+                    path("modules", PersonalTodosModule.ID, "items"),
+                )
+            } catch (failure: HubFailure) {
+                // A missing/disabled module is an explicit Core-only mode. 403, timeouts, 5xx and business failures
+                // propagate: swallowing them would replace the previous Personal rows with an empty list.
+                if (failure.isUnsupportedTaskRoute()) continue
+                throw failure
+            }
+            val items = when (val value = response["items"]) {
+                null -> JsonArray(emptyList())
+                is JsonArray -> value
+                else -> throw HubFailure(HubError.Protocol)
+            }
+            servedManagers += personalOwnerKey(target.manager)
+            for (element in items) {
+                val row = try {
+                    personalTodoFromJson(element, target.stamp)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    throw HubFailure(HubError.Protocol, cause = error)
+                } ?: continue
+                rows += rememberTodo(
+                    row,
+                    TaskDomain.PERSONAL,
+                    target.stamp ?: row.manager,
+                    routeManager = target.manager ?: target.stamp ?: row.manager,
+                )
+            }
+            val pageDue = response["due"]?.let { value ->
+                try {
+                    JsonCodec.decodeFromJsonElement<TodoBoardDue>(value)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (pageDue != null) {
+                val boardManager = personalOwnerKey(target.manager)
+                due = mergeTodoDue(due, pageDue)
+                byManager[boardManager] = mergeTodoDue(byManager[boardManager], pageDue)!!
+            }
+        }
+        return PersonalRead(rows.distinctBy { it.id }, due, byManager, servedManagers)
+    }
+
+    private fun rememberTodo(
+        row: Todo,
+        domain: TaskDomain,
+        owner: String? = row.manager,
+        routeManager: String? = owner,
+    ): Todo {
+        val stamped = if (!owner.isNullOrBlank() && row.manager != owner) row.copy(manager = owner) else row
+        if (stamped.id.isNotBlank()) {
+            taskDomains[stamped.id] = domain
+            knownTodos[stamped.id] = stamped
+            if (routeManager != null || AssistantManagerChoice.itemManager(listOf("todos", stamped.id)) == null) {
+                AssistantManagerChoice.noteItem(listOf("todos", stamped.id), routeManager)
+            }
+        }
+        return stamped
+    }
+
+    private suspend fun readBoundedCoreDetail(id: String, manager: String?, previous: Todo?): Todo? {
+        return try {
+            val response = callForManager(manager, path("tasks", id))
+            val raw = response["task"] as? JsonObject ?: return null
+            val merged = mergeCoreTaskDetail(previous, raw, manager)?.takeIf { it.id == id } ?: return null
+            rememberTodo(merged, TaskDomain.TASK, manager ?: merged.manager)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: HubFailure) {
+            if (failure.kind == HubError.PairingExpired) throw failure
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun mergeCoreRows(rows: List<CoreTaskRowWire>, previous: CachedTodoList?): List<Todo> {
+        val merged = ArrayList<Todo>(rows.size)
+        var detailReads = 0
+        for (row in rows) {
+            val old = knownTodos[row.id] ?: previous?.snapshot?.todos?.firstOrNull { it.id == row.id }
+            val owner = row.manager ?: old?.manager
+            var next = row.mergeInto(old, owner)
+            if (detailReads < MAX_BOUNDED_DETAIL_ENRICHMENT && row.needsBoundedDetail(old)) {
+                detailReads++
+                readBoundedCoreDetail(row.id, owner, old)?.let {
+                    next = it
+                }
+            }
+            merged += rememberTodo(next, TaskDomain.TASK, owner)
+        }
+        return merged
+    }
+
+    private fun coreSnapshot(
+        coreRows: List<Todo>,
+        personal: PersonalRead,
+        previous: CachedTodoList?,
+        nextCursor: String?,
+        writeSeq: Long?,
+    ): TodoListSnapshot {
+        val coreIds = coreRows.mapTo(HashSet()) { it.id }
+        val previousPersonal = previous?.snapshot?.todos.orEmpty().filter { row ->
+            taskDomains[row.id] == TaskDomain.PERSONAL || row.itemType == "personal"
+        }
+        // A manager whose optional module was absent/off, or which was not enumerated, keeps its last rows. A
+        // successful response for that manager is authoritative and replaces its previous set.
+        val retainedPersonal = previousPersonal.filter { row ->
+            personalOwnerKey(row.manager) !in personal.servedManagers
+        }
+        val personalRows = (retainedPersonal + personal.todos).distinctBy { it.id }
+        val rows = coreRows + personalRows.filterNot { it.id in coreIds }
+        val cursors = nextCursor?.takeIf(String::isNotBlank)?.let { listOf(TodoHistoryCursor(null, it)) }.orEmpty()
+        val previousBoard = previous?.snapshot?.board
+        val previousBoards = previous?.snapshot?.boardsByManager
+        var mergedDue = personal.due
+        if (previousBoards != null) {
+            for ((manager, projection) in previousBoards) {
+                if (manager !in personal.servedManagers) {
+                    mergedDue = mergeTodoDue(mergedDue, projection.due)
+                }
+            }
+        } else if (personal.servedManagers.isEmpty()) {
+            mergedDue = previousBoard?.due
+        }
+        val board = when {
+            previousBoard != null || mergedDue != null -> (previousBoard ?: TodoBoardProjection()).copy(due = mergedDue)
+            else -> null
+        }
+        val boards = LinkedHashMap<String, TodoBoardProjection>()
+        previousBoards?.forEach { (manager, projection) ->
+            boards[manager] = if (manager in personal.servedManagers) {
+                projection.copy(due = personal.dueByManager[manager])
+            } else {
+                projection
+            }
+        }
+        personal.dueByManager.forEach { (manager, due) ->
+            boards[manager] = (boards[manager] ?: TodoBoardProjection()).copy(due = due)
+        }
+        return TodoListSnapshot(
+            todos = rows,
+            counts = rows.dualDomainCounts(),
+            sharedBlockers = previous?.snapshot?.sharedBlockers.orEmpty(),
+            closedCursors = cursors,
+            todoWriteSeq = writeSeq ?: previous?.snapshot?.todoWriteSeq,
+            board = board,
+            boardsByManager = boards.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    private fun coreNotModifiedSnapshot(
+        previous: CachedTodoList,
+        personal: PersonalRead,
+    ): TodoListSnapshot {
+        val coreRows = previous.snapshot.todos.filter { row ->
+            taskDomains[row.id] != TaskDomain.PERSONAL && row.itemType != "personal"
+        }
+        val cursor = previous.snapshot.closedCursors.firstOrNull()?.cursor
+        return coreSnapshot(coreRows, personal, previous, cursor, previous.snapshot.todoWriteSeq)
+    }
+
     override suspend fun todos(): List<Todo> = todoList().todos
 
     // Suppress page-specific manager pins: the list and revision cover every manager.
@@ -511,42 +884,145 @@ class HttpTasksApi internal constructor(
             val supportsRevision = features?.value?.contains(TODO_REVISION_FEATURE) == true
             val cached = cachedTodoList
             val revision = cached?.revision
-            if (cached != null && revision != null && supportsRevision) {
-                val (current, writeSeq) = isTodoRevisionCurrent(revision)
+            if (cached != null && revision != null && (cached.core || supportsRevision)) {
+                val (current, writeSeq) = isRevisionCurrent(revision, cached.core)
                 if (current) {
-                    val snapshot = cached.snapshot.withWriteSeq(writeSeq)
-                    if (snapshot !== cached.snapshot) cachedTodoList = cached.copy(snapshot = snapshot)
+                    if (!cached.core) {
+                        val snapshot = cached.snapshot.withWriteSeq(writeSeq)
+                        if (snapshot !== cached.snapshot) cachedTodoList = cached.copy(snapshot = snapshot)
+                        return@withLock snapshot
+                    }
+                    // Core 304 still refreshes Personal independently; a failed Personal read throws and leaves the
+                    // previous cache intact instead of publishing a Core-only empty Personal set.
+                    val personal = fetchPersonalTodos(cached)
+                    val snapshot = coreNotModifiedSnapshot(cached, personal)
+                    val refreshed = cached.copy(snapshot = snapshot)
+                    cachedTodoList = refreshed
                     return@withLock snapshot
                 }
             }
-            val fetched = fetchTodosStreaming(cached, supportsRevision)
-            if (fetched.snapshot !== cached?.snapshot) {
-                // Each row's manager also routes its mutations and detail reads.
-                fetched.snapshot.todos.forEach { AssistantManagerChoice.noteItem(listOf("todos", it.id), it.manager) }
+
+            val coreFetch = try {
+                fetchCoreTodoPages(cached)
+            } catch (failure: HubFailure) {
+                if (!failure.allowsLegacyTwinRetry()) throw failure
+                CoreTaskFetch.UseLegacy
+            }
+            val fetched = when (coreFetch) {
+                is CoreTaskFetch.UseLegacy -> fetchLegacyTodosStreaming(cached, supportsRevision)
+                is CoreTaskFetch.NotModified -> {
+                    val previous = requireNotNull(cached)
+                    val personal = fetchPersonalTodos(previous)
+                    val snapshot = coreNotModifiedSnapshot(previous, personal)
+                    previous.copy(
+                        snapshot = snapshot,
+                        revision = coreFetch.revision ?: previous.revision,
+                        etag = coreFetch.etag ?: previous.etag,
+                        core = true,
+                    )
+                }
+                is CoreTaskFetch.Pages -> {
+                    val personal = fetchPersonalTodos(cached)
+                    val coreRows = mergeCoreRows(coreFetch.rows, cached)
+                    val snapshot = coreSnapshot(
+                        coreRows,
+                        personal,
+                        cached,
+                        coreFetch.historyCursor,
+                        null,
+                    )
+                    CachedTodoList(
+                        snapshot = snapshot,
+                        bounded = true,
+                        revision = coreFetch.revision,
+                        etag = coreFetch.etag,
+                        core = true,
+                        corePages = coreFetch.pageCount,
+                    )
+                }
+            }
+            if (!fetched.core && fetched.snapshot !== cached?.snapshot) {
+                fetched.snapshot.todos.forEach { row ->
+                    val domain = if (row.itemType == "personal") TaskDomain.PERSONAL else TaskDomain.LEGACY
+                    rememberTodo(row, domain, row.manager)
+                }
             }
             cachedTodoList = fetched
             fetched.snapshot
         }
     }
 
-    override suspend fun todoHistory(cursor: TodoHistoryCursor): TodoHistoryPage = withContext(RequestManager("")) {
+    private suspend fun legacyTodoHistory(cursor: TodoHistoryCursor): TodoHistoryPage {
         val (page, _) = streamGet(
-            path("todos", query = mapOf("limit" to TODO_CLOSED_LIMIT, "cursor" to cursor.cursor)),
+            legacyTodoPath(query = mapOf("limit" to TODO_CLOSED_LIMIT, "cursor" to cursor.cursor)),
             TodosPageResponse.serializer(),
             extraHeaders = managerHeaders(cursor.manager),
         ) { TodosPageResponse() }
         val rows = page.todos.map { todo ->
             val row = if (todo.manager == null && cursor.manager != null) todo.copy(manager = cursor.manager) else todo
-            AssistantManagerChoice.noteItem(listOf("todos", row.id), row.manager)
-            row
+            rememberTodo(row, TaskDomain.LEGACY, row.manager)
         }
         val next = page.nextCursor.takeIf { page.hasMore == true && !it.isNullOrBlank() }
-        TodoHistoryPage(rows, next)
+        return TodoHistoryPage(rows, next)
+    }
+
+    override suspend fun todoHistory(cursor: TodoHistoryCursor): TodoHistoryPage = withContext(RequestManager("")) {
+        val core = cachedTodoList?.core == true
+        if (!core) return@withContext legacyTodoHistory(cursor)
+        try {
+            val result = streamGetConditional(
+                path("tasks", query = coreListQuery(cursor.cursor, filter = "closed", limit = TODO_CLOSED_LIMIT)),
+                CoreTaskPageWire.serializer(),
+                extraHeaders = managerHeaders(cursor.manager),
+                revisionHeader = TASKS_REVISION_HEADER,
+            ) { CoreTaskPageWire() }
+            if (!result.ownerRows) return@withContext legacyTodoHistory(cursor)
+            val page = (result as StreamGetResult.Ok).value
+            val rows = page.tasks.map { wire ->
+                val old = knownTodos[wire.id]
+                val owner = wire.manager ?: cursor.manager ?: old?.manager
+                rememberTodo(wire.mergeInto(old, owner), TaskDomain.TASK, owner)
+            }
+            TodoHistoryPage(rows, page.nextCursor?.takeIf(String::isNotBlank))
+        } catch (failure: HubFailure) {
+            if (!failure.allowsLegacyTwinRetry()) throw failure
+            legacyTodoHistory(cursor)
+        }
+    }
+
+    private suspend fun streamDomainItem(
+        manager: String?,
+        segments: List<String>,
+    ): DomainItemEnvelope {
+        val execute: suspend () -> DomainItemEnvelope = {
+            streamGet(
+                path(*segments.toTypedArray()),
+                DomainItemEnvelope.serializer(),
+                extraHeaders = managerHeaders(manager),
+            ) { DomainItemEnvelope() }.first
+        }
+        return if (manager.isNullOrBlank()) execute() else withContext(RequestManager(manager)) { execute() }
+    }
+
+    private suspend fun streamLegacyTodo(manager: String?, id: String): Todo? {
+        val execute: suspend () -> Todo? = {
+            streamGet(
+                legacyTodoPath(id),
+                TodoItemRead.serializer(),
+                extraHeaders = managerHeaders(manager),
+            ) { TodoItemRead() }.first.todo
+        }
+        val row = if (manager.isNullOrBlank()) execute() else withContext(RequestManager(manager)) { execute() }
+        return row?.takeIf { it.id == id }?.let {
+            val owner = it.manager ?: manager
+            rememberTodo(if (it.manager == owner) it else it.copy(manager = owner), TaskDomain.LEGACY, owner)
+        }
     }
 
     override suspend fun todo(id: String): Todo? = withContext(RequestManager("")) {
-        val pathSegments = listOf("todos", id)
-        val knownManager = AssistantManagerChoice.itemManager(pathSegments)
+        val stampPath = listOf("todos", id)
+        val knownDomain = taskDomains[id]
+        val knownManager = AssistantManagerChoice.itemManager(stampPath)
         val defaultManager = AssistantManagerChoice.current.value.defaultId
         val firstManager = knownManager?.takeUnless { it == defaultManager }
         val managers = if (knownManager != null) {
@@ -558,22 +1034,53 @@ class HttpTasksApi internal constructor(
             listOf(null) + olderOwners.filterNot { it == defaultManager }.distinct()
         }
         var offline: HubFailure? = null
+        var legacy = knownDomain == TaskDomain.LEGACY
         for (manager in managers) {
-            try {
-                val (answer, _) = streamGet(
-                    path("todos", id),
-                    TodoItemRead.serializer(),
-                    extraHeaders = managerHeaders(manager),
-                ) { TodoItemRead() }
-                val row = answer.todo?.takeIf { it.id == id } ?: return@withContext null
-                val owner = row.manager ?: manager ?: knownManager
-                if (owner != null) AssistantManagerChoice.noteItem(pathSegments, owner)
-                return@withContext if (row.manager == owner) row else row.copy(manager = owner)
-            } catch (failure: HubFailure) {
-                when {
-                    failure.status == 404 -> continue
-                    failure.status == 503 && failure.code == "assistant_offline" -> offline = failure
-                    else -> throw failure
+            val owner = manager ?: knownManager
+            if (!legacy && knownDomain != TaskDomain.PERSONAL) {
+                try {
+                    val envelope = streamDomainItem(owner, listOf("tasks", id))
+                    val raw = envelope.task
+                    if (raw != null) {
+                        val row = mergeCoreTaskDetail(knownTodos[id], raw, owner)?.takeIf { it.id == id }
+                        if (row != null) return@withContext rememberTodo(row, TaskDomain.TASK, owner ?: row.manager)
+                    }
+                } catch (failure: HubFailure) {
+                    when {
+                        failure.allowsLegacyTwinRetry() -> legacy = true
+                        failure.status == 404 -> Unit
+                        failure.status == 503 && failure.code == "assistant_offline" -> {
+                            offline = failure
+                            continue
+                        }
+                        else -> throw failure
+                    }
+                }
+            }
+            if (!legacy && knownDomain != TaskDomain.TASK) {
+                try {
+                    val envelope = streamDomainItem(owner, listOf("modules", PersonalTodosModule.ID, "items", id))
+                    val row = envelope.item?.let { personalTodoFromJson(it, owner) }?.takeIf { it.id == id }
+                    if (row != null) return@withContext rememberTodo(row, TaskDomain.PERSONAL, owner ?: row.manager)
+                } catch (failure: HubFailure) {
+                    when {
+                        knownDomain == TaskDomain.PERSONAL && failure.allowsLegacyTwinRetry() -> legacy = true
+                        failure.status == 404 || failure.status == 405 || failure.status == 501 -> Unit
+                        failure.status == 503 && failure.code == "assistant_offline" -> offline = failure
+                        else -> throw failure
+                    }
+                }
+            }
+            if (legacy) {
+                try {
+                    val row = streamLegacyTodo(owner, id)
+                    if (row != null) return@withContext row
+                } catch (failure: HubFailure) {
+                    when {
+                        failure.status == 404 -> continue
+                        failure.status == 503 && failure.code == "assistant_offline" -> offline = failure
+                        else -> throw failure
+                    }
                 }
             }
         }
@@ -582,6 +1089,7 @@ class HttpTasksApi internal constructor(
         offline?.let { throw it }
         null
     }
+
 
     override suspend fun todoHandoffs(id: String): List<persona.core.contracts.api.TodoContextHandoff> =
         JsonCodec.decodeFromJsonElement<persona.core.contracts.api.TodoHandoffList>(
@@ -621,8 +1129,54 @@ class HttpTasksApi internal constructor(
         }
     }
 
-    // A new to-do is the current assistant's (the client names it on `POST todos`), or the one the caller named for it
-    // (a RequestManager: an agent's own assistant when it is linked at once; "" the default's).
+    private fun createTodoBody(
+        title: String,
+        notes: String,
+        due: TodoDue?,
+        repositoryBindings: CreateRepositoryBindings? = null,
+        images: List<TodoImageUpload>? = null,
+    ): JsonObject = buildJsonObject {
+        put("title", title)
+        put("notes", notes)
+        when (due) {
+            is TodoDue.At -> put("due_at", due.at.toString())
+            is TodoDue.Day -> put("due_date", due.day.toString())
+            null -> Unit
+        }
+        repositoryBindings?.let { put("repository_bindings", it.toJson()) }
+        images?.let {
+            put("images", JsonCodec.encodeToJsonElement(ListSerializer(TodoImageUpload.serializer()), it))
+        }
+    }
+
+    private suspend fun createTodoRequest(
+        owner: String?,
+        body: JsonObject,
+        operationId: String? = null,
+    ): Pair<JsonObject, TaskDomain> {
+        val headers = operationId?.trim()?.takeIf(String::isNotEmpty)?.let { mapOf(OP_ID_HEADER to it) }.orEmpty()
+        val response = callTasksTwin(
+            listOf("tasks"),
+            listOf("todos"),
+            method = "POST",
+            body = body,
+            headers = headers,
+            manager = owner,
+        )
+        val domain = if (response["task"] != null) TaskDomain.TASK else TaskDomain.LEGACY
+        return response to domain
+    }
+
+    private fun createdTodo(response: JsonObject, domain: TaskDomain, owner: String?): Todo {
+        val raw = (response["task"] ?: response["todo"]) as? JsonObject
+            ?: throw HubFailure(HubError.Protocol, message = "No to-do in create response")
+        val id = (raw["id"] as? JsonPrimitive)?.content?.takeIf(String::isNotBlank)
+            ?: throw HubFailure(HubError.Protocol, message = "Created to-do has no id")
+        val made = mergeTodoWrite(null, raw, id, owner)
+        return rememberTodo(made, domain, made.manager ?: owner)
+    }
+
+    // A new to-do is the current assistant's (the client names it on POST), or the one the caller named for it.
     override suspend fun createTodo(title: String, notes: String, due: TodoDue?): Todo =
         createTodo(title, notes, due, repositoryBindings = null)
 
@@ -634,18 +1188,8 @@ class HttpTasksApi internal constructor(
     ): Todo {
         val named = kotlinx.coroutines.currentCoroutineContext()[persona.core.contracts.api.RequestManager]
         val owner = if (named != null) named.id.ifEmpty { null } else AssistantManagerChoice.current.value.manager
-        val made: Todo = JsonCodec.decodeFromJsonElement(call(path("todos"), "POST", buildJsonObject {
-            put("title", title)
-            put("notes", notes)
-            when (due) {
-                is TodoDue.At -> put("due_at", due.at.toString())
-                is TodoDue.Day -> put("due_date", due.day.toString())
-                null -> Unit
-            }
-            repositoryBindings?.let { put("repository_bindings", it.toJson()) }
-        })["todo"] ?: error("no todo in the answer"))
-        return (if (made.manager == null) made.copy(manager = owner) else made)
-            .also { AssistantManagerChoice.noteItem(listOf("todos", it.id), it.manager) }
+        val (response, domain) = createTodoRequest(owner, createTodoBody(title, notes, due, repositoryBindings))
+        return createdTodo(response, domain, owner)
     }
 
     private fun managerHeaders(manager: String?): Map<String, String> {
@@ -663,40 +1207,37 @@ class HttpTasksApi internal constructor(
         if (images.isEmpty()) return createTodo(title, notes, due)
         val named = kotlinx.coroutines.currentCoroutineContext()[persona.core.contracts.api.RequestManager]
         val owner = if (named != null) named.id.ifEmpty { null } else AssistantManagerChoice.current.value.manager
-        val headers = buildMap {
-            operationId?.trim()?.takeIf(String::isNotEmpty)?.let { put(OP_ID_HEADER, it) }
-        }
-        val response = call(path("todos"), "POST", buildJsonObject {
-            put("title", title)
-            put("notes", notes)
-            when (due) {
-                is TodoDue.At -> put("due_at", due.at.toString())
-                is TodoDue.Day -> put("due_date", due.day.toString())
-                null -> Unit
-            }
-            put("images", JsonCodec.encodeToJsonElement(ListSerializer(TodoImageUpload.serializer()), images))
-        }, headers = headers)
+        val (response, domain) = createTodoRequest(
+            owner,
+            createTodoBody(title, notes, due, images = images),
+            operationId,
+        )
         val state = (response["state"] as? JsonPrimitive)?.content
         if (state == "pending" || state == "unknown") {
             throw IllegalStateException("To-do create is unconfirmed")
         }
-        val todoElement = response["todo"] ?: throw IllegalStateException("To-do create is unconfirmed")
-        val made: Todo = JsonCodec.decodeFromJsonElement(todoElement)
-        if (made.id.isBlank()) throw IllegalStateException("To-do create is unconfirmed")
-        val persisted = made.images
-        val matches = persisted.size == images.size && images.all { wanted ->
-            persisted.any { saved -> saved.id == wanted.id && saved.mime == wanted.mime }
+        var made = createdTodo(response, domain, owner)
+        fun imagesMatch(row: Todo): Boolean = row.images.size == images.size && images.all { wanted ->
+            row.images.any { saved -> saved.id == wanted.id && saved.mime == wanted.mime }
         }
-        if (!matches) {
-            // The owner stamp is only recorded on success below, so the compensating delete must carry the explicit
-            // owner resolved from the created record/request rather than the recorded-item selector.
+        if (!imagesMatch(made) && domain == TaskDomain.TASK) {
+            // TaskWritten is deliberately narrow and has no images. Confirm a successful create through detail before
+            // deciding that the upload was lost; a failed/uncertain detail read never triggers a compensating delete.
+            val detail = try {
+                val envelope = streamDomainItem(owner, listOf("tasks", made.id))
+                (envelope.task ?: envelope.todo)?.let { raw ->
+                    mergeTodoWrite(made, raw, made.id, owner)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: HubFailure) {
+                if (failure.status == 404) null else throw IOException("Could not confirm uploaded images", failure)
+            }
+            if (detail != null) made = rememberTodo(detail, domain, detail.manager ?: owner)
+        }
+        if (!imagesMatch(made)) {
             try {
-                callTasksTwin(
-                    listOf("tasks", made.id),
-                    listOf("todos", made.id),
-                    method = "DELETE",
-                    manager = made.manager ?: owner,
-                )
+                deleteTodo(made.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -710,8 +1251,7 @@ class HttpTasksApi internal constructor(
                 message = "The hub didn't save the images.",
             )
         }
-        return (if (made.manager == null) made.copy(manager = owner) else made)
-            .also { AssistantManagerChoice.noteItem(listOf("todos", it.id), it.manager) }
+        return made
     }
 
     override suspend fun todoImageBytes(todoId: String, imageId: String, manager: String?): ByteArray =
@@ -786,94 +1326,235 @@ class HttpTasksApi internal constructor(
             throw lastRouterFailure ?: IOException("Empty todo report response")
         }
 
-    override suspend fun todoCausalTrace(todoId: String, manager: String?): TodoCausalTraceResponse? = try {
-        val decoded = JsonCodec.decodeFromJsonElement<TodoCausalTraceResponse>(
-            call(path("todos", todoId, "trace"), headers = managerHeaders(manager)),
-        )
-        decoded.copy(
-            todoId = decoded.todoId.ifBlank { todoId },
-            count = if (decoded.count > 0 || decoded.events.isEmpty()) decoded.count else decoded.events.size,
-        )
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: HubFailure) {
-        if (failure.kind == HubError.PairingExpired) throw failure
-        // Older hubs without `/trace` (plain 404) or hubs with `todos_v2` disabled (409) degrade gracefully.
-        if (failure.status == 409 || (failure.status == 404 && failure.code != "todo_not_found")) null else throw failure
-    }
-
-    override suspend fun todoBoard(manager: String?): TodoBoardRead? = try {
-        val headers = managerHeaders(manager)
-        val options = TasksRequestOptions(headers = headers, buffered = false)
-        withContext(Dispatchers.IO) {
-            HttpInboxAssistantTransport.jsonDecodeGate.withPermit {
-                currentCoroutineContext().ensureActive()
-                requestWithOptions(
-                    path("todos", query = mapOf("closed_limit" to TODO_CLOSED_LIMIT)),
-                    "GET",
-                    null,
-                    options,
-                ).use { response ->
-                    if (!response.isSuccessful) throw HubFailure.from(response)
-                    decodeStream(response, TodoBoardRead.serializer()) { TodoBoardRead() }
+    /**
+     * Resolves an id before a domain-specific mutation. Unknown ids are identified with read-only detail requests;
+     * a Personal id is never sent to a Core write route and vice versa. Only a proven N-1 router absence selects the
+     * legacy twin, and no write has been issued at this point.
+     */
+    private suspend fun resolveWriteDomain(id: String): TaskDomain {
+        taskDomains[id]?.let { return it }
+        when (knownTodos[id]?.itemType) {
+            "personal" -> return TaskDomain.PERSONAL.also { taskDomains[id] = it }
+            "task" -> return TaskDomain.TASK.also { taskDomains[id] = it }
+        }
+        val manager = taskOwnerSelector(id)
+        var coreMissing: HubFailure? = null
+        try {
+            val envelope = streamDomainItem(manager, listOf("tasks", id))
+            val raw = envelope.task ?: envelope.todo
+            if (raw != null) {
+                mergeTodoWrite(knownTodos[id], raw, id, manager).also {
+                    rememberTodo(it, TaskDomain.TASK, it.manager ?: manager)
                 }
+                return TaskDomain.TASK
+            }
+        } catch (failure: HubFailure) {
+            when {
+                failure.allowsLegacyTwinRetry() || failure.status == 501 -> {
+                    taskDomains[id] = TaskDomain.LEGACY
+                    return TaskDomain.LEGACY
+                }
+                failure.status == 404 -> coreMissing = failure
+                else -> throw failure
             }
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: HubFailure) {
-        if (failure.kind == HubError.PairingExpired) throw failure
-        if (failure.status == 404 || failure.status == 409 || failure.status == 501) null else throw failure
+        try {
+            val raw = streamDomainItem(
+                manager,
+                listOf("modules", PersonalTodosModule.ID, "items", id),
+            ).item
+            if (raw != null) {
+                val row = personalTodoFromJson(raw, manager)
+                if (row != null) rememberTodo(row, TaskDomain.PERSONAL, row.manager ?: manager)
+                taskDomains[id] = TaskDomain.PERSONAL
+                return TaskDomain.PERSONAL
+            }
+        } catch (failure: HubFailure) {
+            if (failure.status != 404 && failure.status != 405 && failure.status != 501) throw failure
+        }
+        throw coreMissing ?: HubFailure(HubError.Protocol, message = "Task detail contained no item")
     }
 
-    override suspend fun patchTodo(id: String, title: String?, notes: String?, done: Boolean?): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
+    private suspend fun requireTaskForWorkspace(id: String) {
+        if (resolveWriteDomain(id) == TaskDomain.PERSONAL) {
+            throw UnsupportedOperationException("Task workspace governance does not accept personal items")
+        }
+    }
+
+    private suspend fun writeDomainTodo(
+        id: String,
+        method: String,
+        coreSegments: List<String>,
+        legacySegments: List<String>,
+        body: JsonElement?,
+        transform: (Todo, Todo?) -> Todo = { row, _ -> row },
+    ): Todo {
+        val domain = resolveWriteDomain(id)
+        val owner = taskOwnerSelector(id)
+        val previous = knownTodos[id]
+        val response = withContext(RequestManager(owner ?: "")) {
+            when (domain) {
+                TaskDomain.PERSONAL -> call(
+                    path("modules", PersonalTodosModule.ID, "items", id),
+                    method,
+                    body,
+                    headers = managerHeaders(owner),
+                )
+                TaskDomain.LEGACY -> call(
+                    legacyTodoPath(*legacySegments.toTypedArray()),
+                    method,
+                    body,
+                    headers = managerHeaders(owner),
+                )
+                TaskDomain.TASK -> callTasksTwin(
+                    coreSegments,
+                    legacySegments,
+                    method = method,
+                    body = body,
+                    manager = owner,
+                )
+            }
+        }
+        val raw = when (domain) {
+            TaskDomain.PERSONAL -> response["item"] ?: response["todo"]
+            TaskDomain.TASK -> response["task"] ?: response["todo"]
+            TaskDomain.LEGACY -> response["todo"]
+        } as? JsonObject ?: throw HubFailure(HubError.Protocol, message = "No to-do in write response")
+        val made = when (domain) {
+            TaskDomain.PERSONAL -> personalTodoFromJson(raw, owner)
+                ?: throw HubFailure(HubError.Protocol, message = "Personal item is schedule-only")
+            TaskDomain.TASK -> mergeTodoWrite(previous, raw, id, owner)
+            TaskDomain.LEGACY -> JsonCodec.decodeFromJsonElement(Todo.serializer(), raw)
+        }
+        val changed = transform(made, previous)
+        return rememberTodo(changed, domain, changed.manager ?: previous?.manager ?: owner)
+    }
+
+    override suspend fun patchTodo(id: String, title: String?, notes: String?, done: Boolean?): Todo {
+        val body = buildJsonObject {
             title?.let { put("title", it) }
             notes?.let { put("notes", it) }
             done?.let { put("done", it) }
-        })["todo"] ?: error("no todo in the answer")))
+        }
+        return writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), body) { row, before ->
+            when (done) {
+                false -> row.copy(
+                    doneAt = null,
+                    cancelledAt = null,
+                    doneBy = null,
+                    doneReason = null,
+                    cancelledReason = null,
+                    view = row.view?.copy(
+                        phase = persona.core.contracts.generated.TodoPhase.Todo,
+                        section = persona.core.contracts.generated.TodoListSection.Todo,
+                    ),
+                )
+                true -> if (before != null && !before.isDone && !before.isCancelled) row.copy(
+                    view = row.view?.copy(
+                        phase = persona.core.contracts.generated.TodoPhase.Ready,
+                        section = persona.core.contracts.generated.TodoListSection.JustFinished,
+                        seen = null,
+                    ),
+                ) else row
+                null -> row
+            }
+        }
+    }
 
-    override suspend fun setTodoSeen(id: String, seen: Boolean): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id, "seen"), if (seen) "PUT" else "DELETE",
-            if (seen) JsonObject(emptyMap()) else null)["todo"] ?: error("no todo in the answer")))
+    override suspend fun setTodoSeen(id: String, seen: Boolean): Todo {
+        if (resolveWriteDomain(id) == TaskDomain.PERSONAL) {
+            // Personal items have no Just-finished queue or seen endpoint; their existing row is already the whole state.
+            return knownTodos[id] ?: throw HubFailure(HubError.Protocol, message = "Personal item was not cached")
+        }
+        return writeDomainTodo(
+            id,
+            if (seen) "PUT" else "DELETE",
+            listOf("tasks", id, "seen"),
+            listOf("todos", id, "seen"),
+            if (seen) JsonObject(emptyMap()) else null,
+        ) { row, _ ->
+            val view = row.view
+            if (seen && view?.section == persona.core.contracts.generated.TodoListSection.JustFinished) {
+                row.copy(
+                    view = view.copy(
+                        phase = persona.core.contracts.generated.TodoPhase.Done,
+                        section = persona.core.contracts.generated.TodoListSection.Done,
+                        seen = true,
+                    ),
+                )
+            } else {
+                row
+            }
+        }
+    }
 
     override suspend fun setTodoPlan(id: String, plan: persona.core.contracts.TodoPlan): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", todoPlanBody(plan))["todo"] ?: error("no todo in the answer")))
+        writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), todoPlanBody(plan)) { row, _ ->
+            val dueApplied = plan.due?.let(row::withDue) ?: row.withoutDue()
+            dueApplied.copy(
+                remindAt = plan.remindAt?.toString(),
+                priority = plan.priority.trim().takeIf { it.isNotEmpty() && it != "normal" },
+            )
+        }
 
-    override suspend fun setTodoAfter(id: String, after: List<String>): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
-            put("after", JsonArray(after.map(::JsonPrimitive)))
-        })["todo"] ?: error("no todo in the answer")))
+    override suspend fun setTodoAfter(id: String, after: List<String>): Todo {
+        if (resolveWriteDomain(id) == TaskDomain.PERSONAL) {
+            throw UnsupportedOperationException("Prerequisites belong to a task, not a personal item")
+        }
+        val body = buildJsonObject { put("after", JsonArray(after.map(::JsonPrimitive))) }
+        return writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), body) { row, _ ->
+            row.copy(after = after)
+        }
+    }
 
     override suspend fun setTodoDue(id: String, due: TodoDue): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
+        writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), buildJsonObject {
             when (due) {
                 is TodoDue.At -> put("due_at", due.at.toString())
                 is TodoDue.Day -> put("due_date", due.day.toString())
             }
-        })["todo"] ?: error("no todo in the answer")))
+        }) { row, _ -> row.withDue(due) }
 
     override suspend fun clearTodoDue(id: String): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
+        writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), buildJsonObject {
             put("due_at", JsonNull)
-        })["todo"] ?: error("no todo in the answer")))
+            put("due_date", JsonNull)
+        }) { row, _ -> row.withoutDue() }
 
     override suspend fun setTodoPriority(id: String, priority: String): Todo =
-        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
+        writeDomainTodo(id, "PATCH", listOf("tasks", id), listOf("todos", id), buildJsonObject {
             put("priority", priority)
-        })["todo"] ?: error("no todo in the answer")))
+        }) { row, _ -> row.copy(priority = priority.trim().takeIf { value -> value.isNotEmpty() && value != "normal" }) }
 
     /** One to-do's answer comes from its manager unstamped: it keeps the manager its list showed it under. */
     private fun stamped(todo: Todo): Todo =
         if (todo.manager != null) todo else todo.copy(manager = AssistantManagerChoice.itemHeader(listOf("todos", todo.id)))
 
     override suspend fun deleteTodo(id: String) {
-        callTasksTwin(
-            listOf("tasks", id),
-            listOf("todos", id),
-            method = "DELETE",
-            manager = taskOwnerSelector(id),
-        )
+        val domain = resolveWriteDomain(id)
+        val owner = taskOwnerSelector(id)
+        withContext(RequestManager(owner ?: "")) {
+            when (domain) {
+                TaskDomain.PERSONAL -> call(
+                    path("modules", PersonalTodosModule.ID, "items", id),
+                    "DELETE",
+                    headers = managerHeaders(owner),
+                )
+                TaskDomain.LEGACY -> call(
+                    legacyTodoPath(id),
+                    "DELETE",
+                    headers = managerHeaders(owner),
+                )
+                TaskDomain.TASK -> callTasksTwin(
+                    listOf("tasks", id),
+                    listOf("todos", id),
+                    method = "DELETE",
+                    manager = owner,
+                )
+            }
+        }
+        taskDomains.remove(id)
+        knownTodos.remove(id)
     }
 
     override suspend fun todoDecisions(todoId: String): List<TodoDecision> =
@@ -902,11 +1583,19 @@ class HttpTasksApi internal constructor(
             ),
         ).decision
 
-    override suspend fun todoRepositories(todoId: String): TaskRepositorySet? = try {
-        JsonCodec.decodeFromJsonElement(call(path("todos", todoId, "repositories")))
-    } catch (failure: HubFailure) {
-        if ((failure.status == 404 || failure.status == 405) && failure.code != "task_repositories_not_found") null
-        else throw failure
+    override suspend fun todoRepositories(todoId: String): TaskRepositorySet? {
+        if (resolveWriteDomain(todoId) == TaskDomain.PERSONAL) return null
+        return try {
+            JsonCodec.decodeFromJsonElement(callTasksTwin(
+                listOf("modules", "task-workspace", "tasks", todoId, "repositories"),
+                listOf("todos", todoId, "repositories"),
+                method = "GET",
+                manager = taskOwnerSelector(todoId),
+            ))
+        } catch (failure: HubFailure) {
+            if ((failure.status == 404 || failure.status == 405) && failure.code != "task_repositories_not_found") null
+            else throw failure
+        }
     }
 
     override suspend fun setTodoRepositories(
@@ -914,33 +1603,43 @@ class HttpTasksApi internal constructor(
         expectedRevision: Long,
         expectedCatalogRevision: Long,
         repositories: List<TaskRepositoryInput>,
-    ): TaskRepositorySet = JsonCodec.decodeFromJsonElement(
-        call(
-            path("todos", todoId, "repositories"),
-            "PUT",
-            buildJsonObject {
-                put("expected_revision", expectedRevision)
-                put("expected_catalog_revision", expectedCatalogRevision)
-                put("repositories", JsonArray(repositories.map(TaskRepositoryInput::toJson)))
-            },
-        ),
-    )
+    ): TaskRepositorySet {
+        requireTaskForWorkspace(todoId)
+        return JsonCodec.decodeFromJsonElement(
+            callTasksTwin(
+                listOf("modules", "task-workspace", "tasks", todoId, "repositories"),
+                listOf("todos", todoId, "repositories"),
+                "PUT",
+                buildJsonObject {
+                    put("expected_revision", expectedRevision)
+                    put("expected_catalog_revision", expectedCatalogRevision)
+                    put("repositories", JsonArray(repositories.map(TaskRepositoryInput::toJson)))
+                },
+                manager = taskOwnerSelector(todoId),
+            ),
+        )
+    }
 
     override suspend fun setTodoRepositoryLinks(
         todoId: String,
         repoId: String,
         expectedRevision: Long,
         links: List<RepositoryLinkInput>,
-    ): TaskRepositorySet = JsonCodec.decodeFromJsonElement(
-        call(
-            path("todos", todoId, "repositories", repoId, "links"),
-            "PUT",
-            buildJsonObject {
-                put("expected_revision", expectedRevision)
-                put("links", JsonArray(links.map(RepositoryLinkInput::toJson)))
-            },
-        ),
-    )
+    ): TaskRepositorySet {
+        requireTaskForWorkspace(todoId)
+        return JsonCodec.decodeFromJsonElement(
+            callTasksTwin(
+                listOf("modules", "task-workspace", "tasks", todoId, "repositories", repoId, "links"),
+                listOf("todos", todoId, "repositories", repoId, "links"),
+                "PUT",
+                buildJsonObject {
+                    put("expected_revision", expectedRevision)
+                    put("links", JsonArray(links.map(RepositoryLinkInput::toJson)))
+                },
+                manager = taskOwnerSelector(todoId),
+            ),
+        )
+    }
 
     override suspend fun assistantRepositories(): RepositoryCatalog? = try {
         JsonCodec.decodeFromJsonElement(call(path("assistant", "repositories")))
@@ -949,14 +1648,74 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun submitTodoDecisionsBatch(items: List<TodoDecisionBatchItem>): TodoDecisionBatchResponse {
-        val body = JsonCodec.encodeToJsonElement(TodoDecisionBatchRequest.serializer(), TodoDecisionBatchRequest(items))
-        return JsonCodec.decodeFromJsonElement<TodoDecisionBatchResponse>(
-            call(path("todos", "decisions", "batch"), "POST", body),
-        )
+        val byManager = LinkedHashMap<String?, MutableList<TodoDecisionBatchItem>>()
+        for (item in items) {
+            if (resolveWriteDomain(item.todoId) == TaskDomain.PERSONAL) {
+                throw UnsupportedOperationException("Decision batches accept tasks, not personal items")
+            }
+            byManager.getOrPut(taskOwnerSelector(item.todoId)) { mutableListOf() }.add(item)
+        }
+        val results = ArrayList<TodoDecisionBatchResult>()
+        var succeeded = 0
+        var failed = 0
+        for ((manager, group) in byManager) {
+            val body = buildJsonObject {
+                put("items", JsonArray(group.map { item ->
+                    val encoded = JsonCodec.encodeToJsonElement(TodoDecisionBatchItem.serializer(), item).jsonObject
+                    JsonObject(encoded.mapKeys { (key, _) -> if (key == "todo_id") "task_id" else key })
+                }))
+            }
+            val legacyBody = JsonCodec.encodeToJsonElement(
+                TodoDecisionBatchRequest.serializer(),
+                TodoDecisionBatchRequest(group),
+            )
+            val response = withContext(RequestManager(manager ?: "")) {
+                callTasksTwin(
+                    listOf("modules", "task-workspace", "decisions", "batch"),
+                    listOf("todos", "decisions", "batch"),
+                    method = "POST",
+                    body = body,
+                    legacyBody = legacyBody,
+                    manager = manager,
+                )
+            }
+            val firstResult = (response["results"] as? JsonArray)?.firstOrNull() as? JsonObject
+            if (firstResult?.containsKey("task_id") == true) {
+                val decoded = JsonCodec.decodeFromJsonElement(WorkspaceDecisionBatchWire.serializer(), response)
+                results += decoded.results.map { result ->
+                    TodoDecisionBatchResult(
+                        todoId = result.taskId,
+                        ok = result.ok,
+                        status = result.error?.status ?: result.status,
+                        error = result.error?.message?.takeIf(String::isNotBlank) ?: result.error?.code,
+                    )
+                }
+                succeeded += decoded.succeeded
+                failed += decoded.failed
+            } else {
+                val decoded = JsonCodec.decodeFromJsonElement(TodoDecisionBatchResponse.serializer(), response)
+                results += decoded.results
+                succeeded += decoded.succeeded
+                failed += decoded.failed
+            }
+        }
+        return TodoDecisionBatchResponse(results, succeeded, failed)
     }
 
     override suspend fun todoDecisionGroups(): TodoDecisionGroupsResponse? = try {
-        JsonCodec.decodeFromJsonElement<TodoDecisionGroupsResponse>(call(path("todos", "decisions", "groups")))
+        val response = callTasksTwin(
+            listOf("modules", "task-workspace", "decisions", "groups"),
+            listOf("todos", "decisions", "groups"),
+            method = "GET",
+        )
+        val legacyShape = (response["groups"] as? JsonArray).orEmpty().any { group ->
+            group is JsonObject && group.containsKey("todo_ids")
+        }
+        if (legacyShape) {
+            JsonCodec.decodeFromJsonElement(TodoDecisionGroupsResponse.serializer(), response)
+        } else {
+            JsonCodec.decodeFromJsonElement(WorkspaceDecisionGroupsWire.serializer(), response).toLegacyGroups()
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: HubFailure) {

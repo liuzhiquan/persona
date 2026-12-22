@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 )
 
 // The Codex process argv/environment classification core lives in

@@ -206,7 +206,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 			}
 			// Once the hook has released its turn, transport cancellation and
 			// terminal dismissal cannot take the decision away from the owner.
-			s.endPreparedIfBy(live, status, "", preparedText, func(a *approvaldurable.Prepared) bool {
+			resolveFlow.EndPreparedIfBy(resolvePortFor(s), live, status, "", preparedText, func(a *approvaldurable.Prepared) bool {
 				return !ix.Detachable || !a.Waiting
 			}, by)
 			return
@@ -227,7 +227,7 @@ func (s *Service) endNodeInteraction(p nodeInteractionEnd, status, preparedText 
 	// unjournaled cards; no occurrence read or delayed ID-only write is needed.
 	if p.CreatedAt.IsZero() {
 		readCtx, cancel := context.WithTimeout(runCtx, historyTimeout)
-		_, protected, err := s.findApprovalJournal(readCtx, func(a approvaldurable.JournalEntry) bool {
+		_, protected, err := s.approvals.Find(journalPort(s), readCtx, func(a approvaldurable.JournalEntry) bool {
 			// Legacy commands lack both occurrence fields and may lack a kind.
 			legacyCommand := a.CreatedAt.IsZero() && (a.Kind == "" || a.Kind == proto.IxPermission)
 			if a.ID != p.ID || a.Finalized || (a.Fingerprint == "" && !legacyCommand) {

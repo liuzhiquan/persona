@@ -121,13 +121,14 @@ var TriageOperations = []string{PurposeInboxTriageItem, PurposeInboxTriageGroup,
 // PurposeCanDisable says whether the owner may switch purpose off on its own. Only operations whose callers already
 // have a path without a model qualify: grouping falls back to the connector's own grouping (or one event a batch), a
 // recheck leaves the event open, a follow-up the model would have confirmed is not raised, a merged row keeps its
-// title and an Agent session keeps its name. Sorting one item and routing external updates cannot: the first is what
+// title, an Agent session keeps its name and the Overview outline keeps what it has (manual and explicit input still work).
+// Sorting one item and routing external updates cannot: the first is what
 // the Inbox is for (a connector's item with no rule fallback would wait for a model on every round), and without the
 // second external updates wait to be routed and never reach the Inbox or the Agents watching them.
 func PurposeCanDisable(purpose string) bool {
 	switch purpose {
 	case PurposeInboxTriageGroup, PurposeInboxTriageRecheck, PurposeInboxTriagePromise, PurposeInboxTriageTitle,
-		PurposeAgentNaming:
+		PurposeAgentNaming, PurposeOverviewOutline:
 		return true
 	}
 	return false

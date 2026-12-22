@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 const CodexHeaderLineMax = 8 << 20
@@ -24,7 +24,7 @@ const CodexWindow = 14 * 24 * time.Hour
 func allRolloutPaths(home string) []string {
 	paths, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*.jsonl*"))
 	archived, _ := filepath.Glob(filepath.Join(home, "archived_sessions", "rollout-*.jsonl*"))
-	return slices.DeleteFunc(append(paths, archived...), func(path string) bool { return codexrewrite.RolloutID(path) == "" })
+	return slices.DeleteFunc(append(paths, archived...), func(path string) bool { return usagemeter.CodexRolloutID(path) == "" })
 }
 
 // RecentRolloutDirs includes today and each calendar day in the scan window.
@@ -57,7 +57,7 @@ func (g *localUsageGuard) recentRollouts(home string) []string {
 		if err != nil || now.Sub(st.ModTime()) > CodexWindow && !slices.Contains(recent, filepath.Dir(path)) {
 			return true
 		}
-		id := codexrewrite.RolloutID(path)
+		id := usagemeter.CodexRolloutID(path)
 		if !strings.HasSuffix(strings.TrimSuffix(path, ".zst"), id+".jsonl") && !g.hasThreadHeader(path) {
 			return true
 		}
@@ -85,7 +85,7 @@ func (g *localUsageGuard) hasThreadHeader(path string) bool {
 	defer closeReader()
 	line, _ := bufio.NewReader(io.LimitReader(r, CodexHeaderLineMax)).ReadBytes('\n')
 	header, ok := ParseRolloutHeader(line)
-	return ok && codexrewrite.IsUUID(header.ID)
+	return ok && usagemeter.IsCodexUUID(header.ID)
 }
 
 type rolloutPayload struct {

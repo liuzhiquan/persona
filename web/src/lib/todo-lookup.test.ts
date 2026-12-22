@@ -279,6 +279,33 @@ describe("lookUpTodo", () => {
     expect(isClosedForHistory(row!)).toBe(true);
   });
 
+  it.each([true, false])("does not supplement an authoritative failed_start_superseded=%s scalar", async (superseded) => {
+    const id = `todo_authoritative_superseded_${superseded}`;
+    const paths: string[] = [];
+    const failedStart: Todo = {
+      id, title: "Failed start with authoritative closure", done_at: "2026-12-16T09:00:00Z",
+      start_error: "agent did not start", failed_start_superseded: superseded,
+      created_at: "2026-11-01T10:00:00Z", updated_at: "2026-12-16T09:00:00Z", agents: [],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = new URL(url, "http://hub.example").pathname;
+      if (path === `/api/v1/tasks/${id}`) {
+        paths.push(path);
+        return json({ task: failedStart });
+      }
+      if (path === `/api/v1/todos/${id}`) paths.push(path);
+      return json({});
+    }));
+    lookUpTodo(id);
+    await settle();
+    expect(paths).toEqual([`/api/v1/tasks/${id}`]);
+    if (superseded) {
+      const row = getState().olderClosedTodos.find((x) => x.id === id);
+      expect(isSupersededFailedStart(row!)).toBe(true);
+      expect(isClosedForHistory(row!)).toBe(true);
+    }
+  });
+
   it.each([
     { id: "todo_cancelled_at", cancel: { cancelled_at: "2026-12-16T09:05:00Z" } },
     { id: "todo_cancelled_by", cancel: { done_by: "cancelled" } },

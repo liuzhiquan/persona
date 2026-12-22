@@ -802,7 +802,7 @@ block directly following the canonical relay context counts (`prompts.ParseRelay
 `started_by` as `leader` or `assistant`, trigger `conversation`, and the conversation ids in `request.via`.
 A scope change requiring the owner's approval still needs a message they wrote in the conversation making it.
 
-**Hand-overs** (#11699, `server/internal/assistant/relay_handover.go`). A `conversation_send` that carries a verified
+**Hand-overs** (#11699, `server/internal/assistant/relayfold/handover.go`). A `conversation_send` that carries a verified
 quote and has a direction's lead conversation (`assistant.leaders`, not a task leader Agent) on either end is one
 hand-over: from the main conversation to a lead, from a lead back to it, or between a lead and any other conversation.
 The hub records it once the send is accepted, sent at once or queued (setting `assistant.handovers`, by id, kept like

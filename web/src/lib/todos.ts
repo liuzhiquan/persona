@@ -253,6 +253,8 @@ export interface Todo {
   quiet?: boolean;
   /** The task's agent did not start, and why: the hub ended it there (done_at is set too, #1077). */
   start_error?: string;
+  /** Authoritative Core closure state for that failed start; absent from older Managers. */
+  failed_start_superseded?: boolean;
   /** The main conversation supervises it (#3124): what done means and where its review stands (lib/supervision.ts). */
   supervision?: Supervision;
   /** Compact collaboration-role stage state while the Labs switch is on; absent off, for older hubs and when none runs. */
@@ -344,9 +346,9 @@ export function isCancelled(todo: Pick<Todo, "cancelled_at" | "done_at" | "done_
   return Boolean(todo.cancelled_at) || todo.done_by === "cancelled" || (todo.done_by === "review" && reviewState(todo) === "cancelled");
 }
 
-/** Whether the hub's view marks this failed start as superseded by another to-do (#21809). */
-export function isSupersededFailedStart(todo: Pick<Todo, "view">): boolean {
-  return todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
+/** Whether this failed start was superseded by another to-do, from the authoritative Core scalar or legacy view. */
+export function isSupersededFailedStart(todo: Pick<Todo, "view" | "failed_start_superseded">): boolean {
+  return todo.failed_start_superseded === true || todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
 }
 
 /** Match the hub's closed cursor window, where a failed start is still open for retry unless superseded. */

@@ -19,8 +19,11 @@ func (p busPresence) offersTaskInbox() bool         { return p.taskCapsPresence(
 func (p busPresence) offersTaskDecisionLater() bool { return p.taskCapsPresence().DecisionLater() }
 func (p busPresence) offersTaskSearch() bool        { return p.taskCapsPresence().Search() }
 func (p busPresence) offersTaskSummaryV2() bool     { return p.taskCapsPresence().SummaryV2() }
-func (p busPresence) offersTaskRounds() bool        { return p.taskCapsPresence().Rounds() }
-func (p busPresence) offersTaskWriteAckV2() bool    { return p.taskCapsPresence().WriteAckV2() }
+func (p busPresence) offersTaskConversationFilter() bool {
+	return p.taskCapsPresence().ConversationFilter()
+}
+func (p busPresence) offersTaskRounds() bool     { return p.taskCapsPresence().Rounds() }
+func (p busPresence) offersTaskWriteAckV2() bool { return p.taskCapsPresence().WriteAckV2() }
 
 // updateManagerTasksKernel runs under the accepted snapshot's ordering lock and only for the current connection.
 func (h *Hub) updateManagerTasksKernel(c *busConn, enabled bool) bool {

@@ -477,6 +477,10 @@ func (c *Component) finishMemoryDreamRun(ctx context.Context, run Run, state mem
 	return nil
 }
 
+// recoverMemoryDreamRuns settles the active journal run, pending undos and proposals left claimed by a previous
+// process or a lost reply. It applies or undoes only those persisted intents and reconciles their claims; it never
+// starts a preferences/style generation pass or asks a model for a new proposal. The owner's dreaming switch therefore
+// does not gate it: disabling generation must not leave approvals, rejections or undo requests blocked forever.
 func (c *Component) recoverMemoryDreamRuns(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()

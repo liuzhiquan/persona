@@ -1,6 +1,7 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.HubManager
 import persona.core.contracts.api.HubManagers
 import persona.core.contracts.api.ManagerCode
@@ -25,7 +26,11 @@ class HttpHubManagers internal constructor(
 ) : HubManagers {
     constructor(connection: OkHttpHubConnection) : this({ path, method, body -> connection.request(path, method, body) })
 
-    override suspend fun roster(): ManagerRoster = try { read(call(Base, "GET"), ManagerRoster.serializer()) }
+    override suspend fun roster(): ManagerRoster = try {
+        read(call(Base, "GET"), ManagerRoster.serializer()).also {
+            AssistantManagerChoice.noteRoster(it)
+        }
+    }
     catch (failure: HubFailure) {
         // A hub from before the roster has no such route: its mux answers 404 (without the roster's own codes).
         if (failure.status == 404 && failure.code == null) throw ManagersUnsupported()

@@ -12,6 +12,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -275,7 +277,8 @@ func TestAvatarPosterFetchServeAndRevalidate(t *testing.T) {
 			t.Fatalf("the log carries %q:\n%s", secret, out)
 		}
 	}
-	for _, line := range []string{"avatar: poster " + v + " (png, ", "avatar: poster " + v2 + " (jpeg, ", "avatar: no poster (HTTP 404)"} {
+	for _, line := range []string{"avatar: poster " + v + " (png, ", "avatar: poster " + v2 + " (jpeg, ", ", 64x64)", ", 48x64)",
+		"avatar: no poster (HTTP 404)"} {
 		if !strings.Contains(out, line) {
 			t.Fatalf("the log has no %q:\n%s", line, out)
 		}
@@ -298,6 +301,38 @@ func TestAvatarPosterWithoutKeyOrID(t *testing.T) {
 	}
 	if w := getPoster(t, none, "", "full", nil); w.Code != http.StatusNotFound {
 		t.Fatalf("no avatar: %d", w.Code)
+	}
+}
+
+// When avatar_video names the video's width and height the service is asked for a poster of that size, so a portrait
+// video gets a portrait poster; with only its longer side (or none set) the request is as before: no size.
+func TestAvatarPosterAsksForTheVideoSize(t *testing.T) {
+	for _, tc := range []struct {
+		setting, avatarID string
+		query             url.Values
+	}{
+		{"448x768@25", "mira-2", url.Values{"avatar_id": {"mira-2"}, "width": {"448"}, "height": {"768"}}},
+		{"1280x720@30", "", url.Values{"width": {"1280"}, "height": {"720"}}},
+		{"768@25", "mira-2", url.Values{"avatar_id": {"mira-2"}}},
+		{"", "mira-2", url.Values{"avatar_id": {"mira-2"}}},
+		{"720@25", "", url.Values{}},
+	} {
+		svc := newFakePosterService(t, posterAnswer{ctype: "image/png", body: pngOf(t, 8, 8, 6)})
+		cfg := Config{AvatarURL: svc.srv.URL + "/launch/", AvatarRoomURL: "wss://rooms.example.com", AvatarRoomAPIKey: "lk-key",
+			AvatarRoomAPISecret: "lk-secret", AvatarID: tc.avatarID, AvatarVideo: tc.setting}
+		cfg.validateAvatar()
+		if len(cfg.Warnings) != 0 {
+			t.Fatalf("avatar_video %q: %v", tc.setting, cfg.Warnings)
+		}
+		pl := New(cfg, "http://127.0.0.1:1", "", log.New(io.Discard, "", 0))
+		refreshed(t, pl)
+		req := svc.last()
+		if req == nil {
+			t.Fatalf("avatar_video %q: the service was not asked", tc.setting)
+		}
+		if got := req.URL.Query(); !reflect.DeepEqual(got, tc.query) {
+			t.Fatalf("avatar_video %q: asked ?%s, want %v", tc.setting, req.URL.RawQuery, tc.query)
+		}
 	}
 }
 

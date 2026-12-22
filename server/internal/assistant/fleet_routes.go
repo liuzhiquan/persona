@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"net/http"
 	"slices"
 	"strings"
@@ -154,7 +155,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.clarifyAt(r.Context(), r.PathValue("id"), in.Text, strings.TrimSpace(in.ClientMsgID), nil, expected); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(s), r.Context(), r.PathValue("id"), in.Text, strings.TrimSpace(in.ClientMsgID), nil, expected); err != nil {
 			switch {
 			case errors.Is(err, errClarifyUnavailable):
 				apierr.Write(w, http.StatusGone, err)
@@ -471,8 +472,10 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 	}
 	s.questions.mu.Unlock()
 	s.fleet.mu.Lock()
-	if sf := preparedSourceFacts(s.fleet.interactions[id]); sf != "" {
-		sourceFacts = sf
+	if p := s.fleet.interactions[id]; p != nil {
+		if sf := approvaldurable.SourceFacts(p.prepared); sf != "" {
+			sourceFacts = sf
+		}
 	}
 	s.fleet.mu.Unlock()
 	if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
@@ -525,7 +528,7 @@ func (s *Service) channelClarify(ctx context.Context, ch, id, text, clientMsgID,
 }
 
 func (s *Service) channelClarifyAt(ctx context.Context, ch, id, text, clientMsgID, action string, origin *approvaldurable.ClarificationOrigin, expected *time.Time) (any, error) {
-	if err := validateClarifyQuestion(text); err != nil {
+	if err := cardpolicy.ValidateClarifyQuestion(text); err != nil {
 		return nil, err
 	}
 	id = strings.TrimSpace(id)
@@ -558,9 +561,9 @@ func (s *Service) channelClarifyAt(ctx context.Context, ch, id, text, clientMsgI
 	}
 	var err error
 	if expected == nil {
-		err = s.clarify(ctx, id, text, clientMsgID, origin)
+		err = clarifyFlow.ClarifyAt(clarifyPortFor(s), ctx, id, text, clientMsgID, origin, nil)
 	} else {
-		err = s.clarifyAt(ctx, id, text, clientMsgID, origin, expected)
+		err = clarifyFlow.ClarifyAt(clarifyPortFor(s), ctx, id, text, clientMsgID, origin, expected)
 	}
 	if err != nil {
 		if errors.Is(err, errClarifyUnavailable) {

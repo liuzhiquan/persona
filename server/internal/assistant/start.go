@@ -1872,7 +1872,7 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		s.endHeldChannelRuns(p.MachineID, p.SessionID)
 		s.ownerInterjects(p.SessionID, params)
 		if clarifyingCardOf(ctx) == "" && hasContent {
-			s.detachPendingApprovalsOnOwnerMessage(p.MachineID, p.SessionID)
+			clarifyFlow.DetachPendingOnOwnerMessage(clarifyPortFor(s), p.MachineID, p.SessionID)
 		}
 	}
 	return params, err

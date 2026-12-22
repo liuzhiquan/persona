@@ -673,19 +673,29 @@ describe("QueuePanel relayed group", () => {
   it("shows no-wake relays arriving with the next message in an idle chat", () => {
     const idle = { ...persona(["来自「日报」（不唤醒）：备忘"], 1), state: "idle" } as Session;
     render(<QueuePanel session={idle} draftKey="qp-rg" canEdit persona="Nova" />);
-    expect(summary().textContent).toBe("1 条消息来自其他对话 · 随下一轮消息送达");
+    expect(summary().textContent).toBe("1 条静默留档来自其他对话 · 免唤醒 · 下次对话自动带入");
+    expect(deliver().className).toContain("text-ink-2");
     expect(rows()).toHaveLength(0);
     click(summary());
-    expect(summary().textContent).toBe("1 条消息来自其他对话 · 随下一轮消息送达");
+    expect(summary().textContent).toBe("1 条静默留档来自其他对话 · 免唤醒 · 下次对话自动带入");
     expect(within(0, "[data-queue-from]").textContent).toBe("日报");
     expect(texts()).toEqual(["备忘"]);
-    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 随下一轮消息送达");
+    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 免唤醒 · 下次对话自动带入");
     expect(rows()[0].querySelector("button")).toBeNull();
     expect(host.textContent).not.toContain("对话空闲后送达");
   });
 
+  it("shows deferred timing separately while keeping Deliver now available", () => {
+    const deferred = "来自「日报」（稍后唤醒）：备忘";
+    render(<QueuePanel session={persona([deferred], 1)} draftKey="qp-rg" canEdit persona="Nova" />);
+    expect(summary().textContent).toBe("1 条消息来自其他对话 · 随下一轮消息或按时送达");
+    expect(deliver()).not.toBeNull();
+    click(summary());
+    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 随下一轮消息或按时送达");
+  });
+
   it("offers delivery only for editable, online, non-compacting chats with quiet relays", () => {
-    const quiet = "来自「日报」（稍后唤醒）：备忘";
+    const quiet = "来自「日报」（不唤醒）：备忘";
     const view = (row: Session, canEdit = true, offline = false) => render(
       <QueuePanel session={row} draftKey="qp-rg" canEdit={canEdit} offline={offline} persona="Nova" />,
     );
@@ -701,7 +711,7 @@ describe("QueuePanel relayed group", () => {
     expect(summary()).not.toBeNull();
     view(waiting);
     expect(deliver()).not.toBeNull();
-    expect(summary().textContent).toContain("随下一轮消息送达");
+    expect(summary().textContent).toContain("免唤醒 · 下次对话自动带入");
     click(summary());
     expect(texts()).toEqual(["备忘"]);
   });
@@ -744,7 +754,7 @@ describe("QueuePanel relayed group", () => {
     click(deliver());
     await settle();
     expect(onNotify).toHaveBeenLastCalledWith(t("chat-queuepanel.delivery_failed"), "error");
-    expect(summary().textContent).toContain("随下一轮消息送达");
+    expect(summary().textContent).toContain("免唤醒 · 下次对话自动带入");
     expect(deliver().disabled).toBe(false);
     click(deliver());
     await settle();
@@ -779,16 +789,25 @@ describe("QueuePanel relayed group", () => {
     expect(deliver().disabled).toBe(false);
   });
 
+  it("shows per-row notes when quiet and deferred relays are mixed", () => {
+    show(["来自「日报」（不唤醒）：备忘", "来自「行程」（稍后唤醒）：提醒"], 2);
+    expect(summary().textContent).toBe("2 条消息来自其他对话");
+    click(summary());
+    expect(rows().map((row) => row.querySelector("[data-queue-note]")?.textContent)).toEqual([
+      "免唤醒 · 下次对话自动带入", "随下一轮消息或按时送达",
+    ]);
+  });
+
   it("shows per-row delivery notes for a mixed relay group", () => {
     show(["来自「日报」（不唤醒）：备忘", "来自「主对话」：帮我看下日程", "督办消息"], 3);
     expect(summary().textContent).toBe("3 条消息来自其他对话");
     click(summary());
     expect(texts()).toEqual(["备忘", "帮我看下日程", "督办消息"]);
     expect(rows().map((row) => row.querySelector("[data-queue-note]")?.textContent)).toEqual([
-      "随下一轮消息送达", "对话空闲后送达", "对话空闲后送达",
+      "免唤醒 · 下次对话自动带入", "对话空闲后送达", "对话空闲后送达",
     ]);
     expect(rows().map((row) => row.getAttribute("aria-label"))).toEqual([
-      "第 1 条排队消息：来自「日报」 · 备忘 · 随下一轮消息送达",
+      "第 1 条排队消息：来自「日报」 · 备忘 · 免唤醒 · 下次对话自动带入",
       "第 2 条排队消息：来自「主对话」 · 帮我看下日程 · 对话空闲后送达",
       "第 3 条排队消息：其他对话 · 督办消息 · 对话空闲后送达",
     ]);

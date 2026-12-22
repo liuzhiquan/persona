@@ -804,12 +804,16 @@ def _record_panic_event(pkg_states, event):
     state = pkg_states.setdefault(pkg, {
         "started": set(), "done": set(), "culprits": set(),
         "saw_panic": False, "running": False, "failed": False, "build_failed": False,
+        "ended": False, "last": "",
     })
     test = event.get("Test", "")
     action = event.get("Action", "")
+    if not test and action in ("pass", "fail", "skip"):
+        state["ended"] = True
     if test and "/" not in test:
         if action == "run":
             state["started"].add(test)
+            state["last"] = test
         elif action in ("pass", "fail", "skip"):
             state["done"].add(test)
     elif action == "fail" and not test:
@@ -826,6 +830,23 @@ def _record_panic_event(pkg_states, event):
             state["running"] = True
         elif state["running"] and _PANIC_RUNNING.match(text):
             state["culprits"].add(_PANIC_RUNNING.match(text).group(1))
+
+
+def _vanished_events(pkg_states):
+    """The events to add for each package whose test process exited 0 in the middle of a test, usually because the test
+    really exec'd another program. go test calls that ok, and test2json gives the final "pass" to the test that was
+    running, so the only sign is that the package itself has no result. The added failure makes the shard fail and its
+    tests that never ran run in a fresh process, as after a panic. It names the last test started, because
+    Results.failures leaves out a package's own failure once one of its tests failed."""
+    for pkg, state in pkg_states.items():
+        if state["started"] and not state["ended"]:
+            where = {"Package": pkg, "Test": state["last"]} if state["last"] else {"Package": pkg}
+            yield {**where, "Action": "output", "Output":
+                   f"{_PANIC_MARKER}{pkg}'s test process exited 0 without a package result (did a test exec another "
+                   f"program?); the last test it started: {state['last'] or 'unknown'}\n"}
+            if state["last"]:
+                yield {**where, "Action": "fail", "Elapsed": 0}
+            yield {"Action": "fail", "Package": pkg, "Elapsed": 0}
 
 
 def _panicked_packages(pkg_states):
@@ -847,7 +868,7 @@ def run_commands(runs, results, max_procs=0, list_tests=None):
 
     If any package run (partitioned or non-partitioned) ends early with a panic, its tests that never ran are
     executed in fresh processes up to PANIC_FOLLOW_UPS rounds so one panic never hides later test results, while
-    keeping the overall exit status non-zero."""
+    keeping the overall exit status non-zero. A test process that exits 0 mid-test (_vanished_events) counts as one."""
     if not runs:
         return 0
     list_tests = list_tests or _list_package_tests_for_command
@@ -864,6 +885,14 @@ def run_commands(runs, results, max_procs=0, list_tests=None):
             process = spawn_group(command, cwd=ROOT / "server", stdout=subprocess.PIPE, text=True)
             with lock:
                 active.add(process)
+
+            def take(event):
+                _record_panic_event(wave_states[wave_idx], event)
+                with lock:
+                    text = results.take(event, proc_idx)
+                    if text is not None:
+                        print(text, end="", flush=True)
+
             try:
                 for line in process.stdout:
                     try:
@@ -872,12 +901,14 @@ def run_commands(runs, results, max_procs=0, list_tests=None):
                         with lock:
                             print(line, end="", flush=True)
                         continue
-                    _record_panic_event(wave_states[wave_idx], event)
-                    with lock:
-                        text = results.take(event, proc_idx)
-                        if text is not None:
-                            print(text, end="", flush=True)
-                return process.wait()
+                    take(event)
+                code = process.wait()
+                # 1: another package of the same go test failed. Any other code is a go test that did not finish (a
+                # signal, the outer timeout), which leaves packages without a result for that reason.
+                vanished = list(_vanished_events(wave_states[wave_idx])) if code in (0, 1) else []
+                for event in vanished:
+                    take(event)
+                return 1 if vanished else code
             finally:
                 process.stdout.close()
                 # reap_group is idempotent: on a normal exit it only unregisters the tracked process; on a still-live

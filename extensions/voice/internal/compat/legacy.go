@@ -2,8 +2,6 @@ package compat
 
 import (
 	"github.com/nwverse/persona-extensions/extensions/voice/internal/nodeproto"
-	"regexp"
-	"sync"
 )
 
 const (
@@ -49,8 +47,3 @@ func Tool(name string) string {
 func ContextPattern() string { return `(?:jarvis|persona)-context` }
 
 func ContextNames() []string { return []string{"jarvis-context", "persona-context"} }
-
-// lazy is regexp.MustCompile(src) on first use.
-func lazy(src string) func() *regexp.Regexp {
-	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(src) })
-}

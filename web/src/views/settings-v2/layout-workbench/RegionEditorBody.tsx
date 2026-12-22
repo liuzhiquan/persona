@@ -288,7 +288,7 @@ export function RegionEditorBody({
           }}
         >
           <div className="uil-linear-row-top">
-            <div className="uil-linear-main" title={t(item.descKey)}>
+            <div className="uil-linear-main">
               {supportsReorder && (
                 <button
                   type="button"
@@ -315,20 +315,26 @@ export function RegionEditorBody({
               <span className="uil-linear-icon">
                 <Icon name={item.icon} size={14} stroke={1.85} />
               </span>
-              <span className="uil-linear-name">{t(item.titleKey)}</span>
-              {entry.overridden && (
-                <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
-              )}
-              {isAdoptable && visibility === "hidden" && (
-                <span
-                  className="uil-new-dot"
-                  data-default-hidden-badge={item.id}
-                  title={t("settings-ui-layout.default_hidden_hint")}
-                >
-                  {t("settings-ui-layout.new_badge")}
+              <div className="uil-linear-copy">
+                <div className="uil-linear-title-line">
+                  <span className="uil-linear-name">{t(item.titleKey)}</span>
+                  {entry.overridden && (
+                    <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
+                  )}
+                  {isAdoptable && visibility === "hidden" && (
+                    <span
+                      className="uil-new-dot"
+                      data-default-hidden-badge={item.id}
+                      title={t("settings-ui-layout.default_hidden_hint")}
+                    >
+                      {t("settings-ui-layout.new_badge")}
+                    </span>
+                  )}
+                </div>
+                <span className="uil-linear-sub" data-deck-desc={item.id}>
+                  {t(item.descKey)}
                 </span>
-              )}
-              {!compact && <span className="uil-linear-sub">{t(item.descKey)}</span>}
+              </div>
             </div>
 
             <div className="uil-linear-rich-actions">
@@ -450,8 +456,8 @@ export function RegionEditorBody({
           setDropTarget(null);
         }}
       >
-        {/* Column 1: Drag handle + Icon + Concise Name */}
-        <div className="uil-linear-main" title={t(item.descKey)}>
+        {/* Column 1: Drag handle + Icon + Concise Name & Explanation */}
+        <div className="uil-linear-main">
           {supportsReorder && <button
             type="button"
             className="uil-drag-handle"
@@ -478,17 +484,23 @@ export function RegionEditorBody({
           <span className="uil-linear-icon">
             <Icon name={item.icon} size={14} stroke={1.85} />
           </span>
-          <span className="uil-linear-name">{t(item.titleKey)}</span>
-          {isAdoptable && visibility === "hidden" && (
-            <span
-              className="uil-new-dot"
-              data-default-hidden-badge={item.id}
-              title={t("settings-ui-layout.default_hidden_hint")}
-            >
-              {t("settings-ui-layout.new_badge")}
+          <div className="uil-linear-copy">
+            <div className="uil-linear-title-line">
+              <span className="uil-linear-name">{t(item.titleKey)}</span>
+              {isAdoptable && visibility === "hidden" && (
+                <span
+                  className="uil-new-dot"
+                  data-default-hidden-badge={item.id}
+                  title={t("settings-ui-layout.default_hidden_hint")}
+                >
+                  {t("settings-ui-layout.new_badge")}
+                </span>
+              )}
+            </div>
+            <span className="uil-linear-sub" data-deck-desc={item.id}>
+              {t(item.descKey)}
             </span>
-          )}
-          {!compact && <span className="uil-linear-sub">{t(item.descKey)}</span>}
+          </div>
         </div>
 
         {/* Column 2: Honest container-archetype placement switch (or host-protected lock) */}

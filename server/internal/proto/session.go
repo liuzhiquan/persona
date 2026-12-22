@@ -241,9 +241,9 @@ type Session struct {
 	// AgentLabel is what the apps call the agent when they do not know it themselves: a runtime's own name ("DSH").
 	// Empty for the agents the apps know (Claude Code, Codex, a compatible CLI).
 	AgentLabel string `json:"agent_label,omitempty"`
-	// AgentSurface is the client the agent runs in: "desktop" (Claude's or Codex's desktop app) or "cli" (its command
-	// line); empty when its record does not say (an SDK, an older version, a runtime). The apps badge the agent's mark
-	// with </> for "cli" (#6390).
+	// AgentSurface is the client the agent runs in: "desktop" (Claude's or Codex's desktop app), "cli" (its command
+	// line), or "t3code" (T3 Code's Codex/Claude runner); empty when its record does not say (an SDK, an older version,
+	// a runtime). The apps badge the agent's mark with </> for "cli" (#6390); unknown values fall back safely to Other.
 	AgentSurface string `json:"agent_surface,omitempty"`
 	Launcher     string `json:"launcher,omitempty"`
 	Model        string `json:"model,omitempty"`

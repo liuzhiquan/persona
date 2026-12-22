@@ -936,7 +936,7 @@ Conditions: AMD EPYC 9Y24 (32 logical CPUs), 123 GiB RAM, Linux 6.8, Go 1.27.3, 
 development host with light other activity; the numbers are single-run indications, not controlled benchmarks.
 "First" means a new empty `GOCACHE`: the leaf ran first, then default and the shard variants, so shared
 dependencies were already partly built. "Warm" repeats the same command with that cache. Roots use
-`go test -c -o /dev/null`; the leaf uses `go test -count=1 -run '^$' ./internal/agentexec/codex/codexhistory`.
+`go test -c -o /dev/null`; the leaf uses `go test -count=1 -run '^$' ./internal/node/agentexec/codex/codexhistory`.
 Entries are wall seconds and GNU time Maximum RSS in MiB.
 
 | Target | First normal compile s / MiB | Warm normal compile s / MiB | First race build s / MiB | Focused `-race` go test s / MiB |
@@ -948,7 +948,7 @@ Entries are wall seconds and GNU time Maximum RSS in MiB.
 | `node_assistant` | 36.02 / 5019 | 7.88 / 3127 | 74.12 / 4649 | 21.69 / 2905 |
 
 The race column is `go test -race -c -o /dev/null` for the roots; for the leaf it is the first
-`go test -race -count=1 ./internal/agentexec/codex/codexhistory`, including its initial race dependency build and
+`go test -race -count=1 ./internal/node/agentexec/codex/codexhistory`, including its initial race dependency build and
 all 13 tests. Focused runs use `-race -count=1 -run '^TestOpaqueTranscriptCacheOracleEqualMtimeTieBreak$'` for the
 leaf, `^TestShellFirstWord$` for default and the empty shard, `^TestCodexCatalogLogNamesOnlyThePath$` for
 `node_codex`, and `^TestAssistantBypassShellNames$` for `node_assistant`. Their wall time includes the cached go

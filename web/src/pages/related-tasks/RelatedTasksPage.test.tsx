@@ -7,6 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { getState, reset } from "../../lib/store";
+import type { TaskSummary } from "../../lib/task-core-wire";
+import { taskSummaryToTodo } from "../../lib/todo-domain-wire";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { RelatedTasksPage } from "./RelatedTasksPage";
@@ -131,5 +133,65 @@ describe("a conversation's All tasks page (#32798)", () => {
     await act(async () => root.render(<RelatedTasksPage route={{ ...route, direction: "release" }} manager={manager} rows={[]} />));
     expect(titles()).toEqual(["here"]);
     expect(host.textContent).not.toContain(t("todos-split.legacy_readonly"));
+  });
+
+  // A hub with Core Tasks builds the store's rows from the narrow GET /api/v1/tasks summaries: no view, agents,
+  // supervision or origin. These are that real shape, through the store's own adapter.
+  const summary = (id: string, title: string, phase: TaskSummary["phase"], extra: Partial<TaskSummary> = {}) =>
+    taskSummaryToTodo({ id, manager, title, phase, updated_at: "2026-12-01T09:00:00Z", ...extra } as TaskSummary);
+  const working = (rank: number) => ({ phase: "working" as const, section: "working" as const, reason: "agent_running" as const, rank });
+  const status = (id: string) => host.querySelector(`[data-conversation-task="${id}"] [data-task-status]`)?.getAttribute("data-task-status");
+
+  it("keeps a running task's read row when the store's copy is a narrow Core summary: its state, its progress line, its place", async () => {
+    const progress = { kind: "progress", step: 1, steps: 3, text: "Run the checks", at };
+    const first = todo("first", "Fix the crash", { view: working(0), supervision: { supervisor: conversation, progress } } as Partial<Todo>);
+    const second = todo("second", "Run the tests", { updated_at: "2026-12-01T04:00:00Z", view: working(1) });
+    await draw([first, second]);
+    const before = { order: titles(), first: status("first"), second: status("second") };
+    expect(before).toEqual({ order: ["first", "second"], first: "working", second: "working" });
+
+    // the store's copies are newer and narrow; the second one moved last, which would put it first by time alone
+    getState().todos = [summary("first", "Fix the crash, retitled", "working", { updated_at: "2026-12-01T08:00:00Z" }), summary("second", "Run the tests", "working")];
+    await draw([first, second]);
+    expect({ order: titles(), first: status("first"), second: status("second") }).toEqual(before);
+    const row = host.querySelector('[data-conversation-task="first"]')!;
+    expect(row.textContent).toContain("Fix the crash, retitled");
+    expect(row.textContent).toContain("Run the checks");
+  });
+
+  it("files Needs you as the Tasks page does: a task waiting for the owner's check and a quiet decision both count", async () => {
+    const check = todo("check", "Check the release notes", { view: working(0) });
+    const quiet = todo("quiet", "Pick a font", { quiet: true, view: { phase: "needs_you", section: "can_wait", reason: "owner_decides", rank: 0 } });
+    getState().todos = [summary("check", "Check the release notes", "pending_review"), summary("quiet", "Pick a font", "needs_you", { quiet: true })];
+    await draw([check, quiet]);
+    expect(filter("needs_you").textContent).toBe(`${t("tasks-core.filter_needs_you")}2`);
+    expect(filter("active").textContent).toBe(`${t("tasks-core.filter_active")}2`);
+    await act(async () => filter("needs_you").click());
+    expect(titles().sort()).toEqual(["check", "quiet"]);
+  });
+
+  it("moves a finished task to Done at once, drops a deleted one, and keeps a closed one the store's window lets go", async () => {
+    const shipped = todo("shipped", "Ship the build", { view: working(0) });
+    const dropped = todo("dropped", "Draft the email", { view: working(1) });
+    const archived = todo("archived", "Close the sprint", { done_at: "2026-12-01T02:00:00Z", view: { phase: "done", section: "done", reason: "finished_unseen", rank: 0 } });
+    const read = [shipped, dropped, archived];
+    getState().todos = [summary("shipped", "Ship the build", "working"), summary("dropped", "Draft the email", "working"),
+      summary("archived", "Close the sprint", "done", { done_at: "2026-12-01T02:00:00Z" })];
+    await draw(read);
+    expect(titles()).toEqual(["shipped", "dropped"]);
+
+    // the store: shipped finished, dropped deleted (an open task the list no longer has), archived out of the closed window
+    getState().todos = [summary("shipped", "Ship the build", "done", { done_at: "2026-12-01T09:30:00Z" })];
+    await draw(read);
+    expect(filter("active").textContent).toBe(`${t("tasks-core.filter_active")}0`);
+    expect(filter("done").textContent).toBe(`${t("tasks-core.filter_done")}2`);
+    // nothing open is left, so the page turns to Done by itself; the latest finished first
+    expect(filter("done").getAttribute("aria-checked")).toBe("true");
+    expect(titles()).toEqual(["shipped", "archived"]);
+
+    // the hub answered 404 for it: gone, whatever the read said
+    getState().todoGone = { archived: true };
+    await draw(read);
+    expect(titles()).toEqual(["shipped"]);
   });
 });

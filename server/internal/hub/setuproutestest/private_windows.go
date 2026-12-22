@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/focusbox"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 )
 
 type simulatedQueue struct{ calls atomic.Int32 }

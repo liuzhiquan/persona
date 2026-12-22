@@ -558,7 +558,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		// A journaled original is a retained request or outcome. Check it
 		// before detachedOriginalReplay, Always and new-card registration so
 		// even a replay ahead of restoreInteractions fails closed.
-		if r, ok, err := s.journaledDetachedReplay(ctx, ix); err != nil {
+		if r, ok, err := s.approvals.JournaledDetachedReplay(replayPortFor(s), ctx, ix); err != nil {
 			return proto.Resolution{}, err
 		} else if ok {
 			return r, nil
@@ -567,7 +567,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		// must not spend its unused grant or re-enter through a newly stored
 		// Always rule. A late outcome carries ApprovalID and waitDetachedCard
 		// turns it into a non-executing replay result.
-		replay, err := s.detachedOriginalReplay(ctx, ix)
+		replay, err := s.approvals.DetachedOriginalReplay(replayPortFor(s), ctx, ix)
 		if err != nil {
 			return proto.Resolution{}, err
 		}
@@ -730,7 +730,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 	}
 	var recovered *approvaldurable.JournalEntry
 	if ix.Resumable && ix.Detachable {
-		entry, found, err := s.approvalJournalRecord(ctx, ix)
+		entry, found, err := s.approvals.Record(journalPort(s), ctx, ix)
 		if err != nil {
 			return proto.Resolution{}, err
 		}
@@ -776,7 +776,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 				// before an owner answer can turn recovery into an execution Allow.
 				s.fleet.mu.Unlock()
 				releaseAdmission()
-				if err := s.finishRecoveredApproval(*recovered); err != nil {
+				if err := s.approvals.FinishRecoveredEntry(resolvePortFor(s), *recovered); err != nil {
 					return proto.Resolution{}, err
 				}
 				if ix.Kind == proto.IxElicitation && !s.elicitationReachable(ix) {
@@ -844,7 +844,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 				s.show(updatedIx)
 			}
 			if restartPrepared {
-				s.startPreparedTimer(p)
+				clarifyFlow.StartPreparedTimer(clarifyPortFor(s), p)
 			}
 			if ix.Kind == proto.IxElicitation && !s.elicitationReachable(ix) {
 				_ = s.resolve(ix.ID, proto.Resolution{Dismiss: true})
@@ -943,7 +943,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		break
 	}
 	if replaced != nil {
-		s.finishPrepared(replaced, "cancelled")
+		resolveFlow.FinishPrepared(resolvePortFor(s), replaced, "cancelled")
 	}
 	for _, old := range dropped { // as a Codex card withdraws a screen card
 		s.finishScreen(old)
@@ -963,7 +963,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		s.announce(ix)
 	}
 	if prepared != nil {
-		s.startPreparedTimer(p)
+		clarifyFlow.StartPreparedTimer(clarifyPortFor(s), p)
 	}
 	if registered != nil {
 		registered(p)
@@ -996,7 +996,7 @@ func (s *Service) awaitOnce(ctx context.Context, p *pending) (proto.Resolution, 
 	s.fleet.mu.Lock()
 	if p.prepared != nil {
 		s.fleet.mu.Unlock()
-		return s.awaitPrepared(ctx, p, false)
+		return resolveFlow.AwaitPrepared(resolvePortFor(s), ctx, p, false)
 	}
 	if ownerActionProposal(p.ix) && p.persistenceErr != nil {
 		err := p.persistenceErr
@@ -1383,6 +1383,15 @@ type interactionExpectation struct {
 	beforeRelease      func()
 }
 
+// preparedExpectationMatches adapts a nil-safe occurrence expectation to the
+// resolve flow's matcher: nil accepts the current occurrence.
+func preparedExpectationMatches(e *interactionExpectation) func(proto.Interaction) bool {
+	if e == nil {
+		return func(proto.Interaction) bool { return true }
+	}
+	return e.matches
+}
+
 func (e *interactionExpectation) matches(ix proto.Interaction) bool {
 	if e == nil {
 		return true
@@ -1517,7 +1526,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		if err := cardanswer.ValidateDecision(ix, r); err != nil {
 			return err
 		}
-		return s.resolvePreparedAnswerAt(ctx, p, r, remember, authorization, expected)
+		return resolveFlow.ResolvePreparedAnswerAt(resolvePortFor(s), ctx, p, r, remember, authorization != nil, preparedExpectationMatches(expected))
 	}
 	if p != nil && !expected.matches(p.ix) {
 		s.fleet.mu.Unlock()
@@ -2542,7 +2551,7 @@ func (s *Service) cancelMachineInteractions(machineID string) {
 	}
 	s.larkModule().AskDetached(ids, resumeGrace)
 	for _, id := range ids {
-		if s.endPreparedByID(id, "cancelled", "The computer that owned this approval disconnected; nothing changed.") {
+		if resolveFlow.EndPreparedByID(resolvePortFor(s), id, "cancelled", "The computer that owned this approval disconnected; nothing changed.", "") {
 			continue
 		}
 		s.finishInteraction(id)
@@ -2565,7 +2574,7 @@ func (s *Service) cancelSessionInteractions(machineID, sessionID string) {
 	}
 	s.larkModule().AskDetached(ids, resumeGrace)
 	for _, id := range ids {
-		if s.endPreparedByID(id, "cancelled", "The superseded Agent was released during node recovery; nothing changed.") {
+		if resolveFlow.EndPreparedByID(resolvePortFor(s), id, "cancelled", "The superseded Agent was released during node recovery; nothing changed.", "") {
 			continue
 		}
 		s.finishInteraction(id)
@@ -2631,7 +2640,7 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 				continue
 			}
 			if rec != nil {
-				s.recordRestartInvalidation(ctx, rec.Interaction)
+				s.approvals.RecordRestartInvalidation(journalPort(s), ctx, rec.Interaction)
 			}
 		}
 	}
@@ -2714,7 +2723,7 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 		if ix.Detachable {
 			readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
 			var err error
-			entry, _, err = s.approvalJournalRecord(readCtx, ix)
+			entry, _, err = s.approvals.Record(journalPort(s), readCtx, ix)
 			cancel()
 			if err != nil {
 				retry = append(retry, ix)
@@ -2811,7 +2820,7 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 				_ = s.updateInteractionDeadline(ctx, restoredP.ix.ID, restoredP.ix.CreatedAt, promoteDeadline)
 				_ = s.updatePreparedApprovalExpiry(ctx, restoredP, promoteDeadline)
 			}
-			_ = s.startApprovalJournal(ctx, restoredP.ix, restoredP.ix.ExpiresAt)
+			_ = s.approvals.Start(journalPort(s), ctx, restoredP.ix, restoredP.ix.ExpiresAt)
 		}
 	}
 	var unrouted []proto.Interaction

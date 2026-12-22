@@ -742,7 +742,14 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		meta.Version, meta.VersionAt = e.Version, e.Timestamp
 	}
 	if e.Entrypoint != "" {
-		meta.Surface, meta.Entrypoint = ClaudeSurface(e.Entrypoint), e.Entrypoint
+		meta.Entrypoint = e.Entrypoint
+		if surface := ClaudeSurface(e.Entrypoint); meta.Surface != SurfaceT3Code || surface == SurfaceDesktop || surface == SurfaceT3Code {
+			meta.Surface = surface
+		}
+	}
+	if !meta.Codex && meta.Surface != SurfaceDesktop && meta.Surface != SurfaceT3Code &&
+		(e.Type == "attachment" || e.Type == "system") && T3CodeClaudeLine(line) {
+		meta.Surface = SurfaceT3Code
 	}
 	if meta.StartedAt.IsZero() && !e.Timestamp.IsZero() {
 		meta.StartedAt = e.Timestamp

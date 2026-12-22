@@ -24,7 +24,7 @@ import {
   type DragSubject,
 } from "./useCanvasDrag";
 import type { WorkbenchController } from "./useWorkbenchController";
-import { visibilityLabelFor, visibilityModesFor } from "./workbenchFormatters";
+import { navPageDescriptionFor, visibilityLabelFor, visibilityModesFor } from "./workbenchFormatters";
 
 const PRIVATE_MODES: readonly UIPlacementVisibility[] = ["pinned", "more", "hidden"];
 
@@ -281,9 +281,20 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                     data-rpop-row={entry.id}
                     data-entry-source={entry.source}
                   >
-                    <div className="uil-rpop-row-main" title={entry.text || displayLabel}>
-                      <Icon name="spark" size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                      <span className="uil-rpop-row-name">{displayLabel}</span>
+                    <div className="uil-rpop-row-main">
+                      <span className="uil-rpop-row-icon" aria-hidden="true">
+                        <Icon name="spark" size={13} stroke={1.85} />
+                      </span>
+                      <div className="uil-rpop-row-copy">
+                        <div className="uil-rpop-row-title-line">
+                          <span className="uil-rpop-row-name">{displayLabel}</span>
+                        </div>
+                        {entry.text && (
+                          <span className="uil-rpop-row-desc" data-rpop-desc={entry.id}>
+                            {entry.text}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div
                       className="uil-seg uil-seg-compact"
@@ -314,9 +325,18 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
           <div className="uil-rpop-rows" role="list">
             {navOrderedPages.map((page) => (
               <div key={page.k} role="listitem" className="uil-rpop-row" data-rpop-nav-row={page.k}>
-                <div className="uil-rpop-row-main" title={page.label}>
-                  <Icon name={page.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                  <span className="uil-rpop-row-name">{page.label}</span>
+                <div className="uil-rpop-row-main">
+                  <span className="uil-rpop-row-icon" aria-hidden="true">
+                    <Icon name={page.icon} size={13} stroke={1.85} />
+                  </span>
+                  <div className="uil-rpop-row-copy">
+                    <div className="uil-rpop-row-title-line">
+                      <span className="uil-rpop-row-name">{page.label}</span>
+                    </div>
+                    <span className="uil-rpop-row-desc" data-rpop-nav-desc={page.k}>
+                      {navPageDescriptionFor(page.k)}
+                    </span>
+                  </div>
                 </div>
                 <select
                   className="uil-group-select"
@@ -384,12 +404,18 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                       data-focused={isRowFocused ? "true" : undefined}
                     >
                       <div className="uil-rpop-row-head">
-                        <div className="uil-rpop-row-main" title={t(item.descKey)}>
-                          <Icon name={item.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                          <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
-                          {entry.overridden && (
-                            <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
-                          )}
+                        <div className="uil-rpop-row-main">
+                          <span className="uil-rpop-row-icon" aria-hidden="true">
+                            <Icon name={item.icon} size={13} stroke={1.85} />
+                          </span>
+                          <div className="uil-rpop-row-copy">
+                            <div className="uil-rpop-row-title-line">
+                              <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
+                              {entry.overridden && (
+                                <span className="uil-modified-dot" title={t("settings-ui-layout.feed_modified_badge")} />
+                              )}
+                            </div>
+                          </div>
                         </div>
                         <div className="uil-rpop-row-controls">
                           {supportsWorkbenchReorder(popoverResolved!.region.id) && popoverOrder.length > 1 && orderIdx >= 0 && (
@@ -428,6 +454,9 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                           )}
                         </div>
                       </div>
+                      <p className="uil-rpop-row-desc uil-rpop-row-desc-rich" data-rpop-desc={item.id}>
+                        {t(item.descKey)}
+                      </p>
                       <div className="uil-rpop-rich-controls">
                         {hasEntrySlots ? (
                           <EntryDestinationPicker
@@ -511,19 +540,28 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                       setDropTarget(null);
                     }}
                   >
-                    <div className="uil-rpop-row-main" title={t(item.descKey)}>
+                    <div className="uil-rpop-row-main">
                       {showReorderInPopover && (
                         <span className="uil-rpop-grip" aria-hidden="true">
                           <Icon name="grip" size={11} />
                         </span>
                       )}
-                      <Icon name={item.icon} size={13} stroke={1.85} className="shrink-0 text-ink-2" />
-                      <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
-                      {source === "adoptable" && visibility === "hidden" && (
-                        <span className="uil-new-dot" title={t("settings-ui-layout.default_hidden_hint")}>
-                          {t("settings-ui-layout.new_badge")}
+                      <span className="uil-rpop-row-icon" aria-hidden="true">
+                        <Icon name={item.icon} size={13} stroke={1.85} />
+                      </span>
+                      <div className="uil-rpop-row-copy">
+                        <div className="uil-rpop-row-title-line">
+                          <span className="uil-rpop-row-name">{t(item.titleKey)}</span>
+                          {source === "adoptable" && visibility === "hidden" && (
+                            <span className="uil-new-dot" title={t("settings-ui-layout.default_hidden_hint")}>
+                              {t("settings-ui-layout.new_badge")}
+                            </span>
+                          )}
+                        </div>
+                        <span className="uil-rpop-row-desc" data-rpop-desc={item.id}>
+                          {t(item.descKey)}
                         </span>
-                      )}
+                      </div>
                     </div>
                     <div className="uil-rpop-row-controls">
                       {showReorderInPopover && (

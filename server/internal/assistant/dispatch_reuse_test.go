@@ -114,22 +114,40 @@ func TestDispatchReuseDistinctFromDoesNotBypassReadonlyGate(t *testing.T) {
 	}
 
 	// Execution/Start: the declaration is covered, but the stronger readonly gate still refuses.
-	err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, cur, false, "", false, true, true)
+	err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, cur, false, "", true, true, true)
 	var overlap dispatchOverlap
-	if !errors.As(err, &overlap) || overlap.todoID != old.ID {
+	if !errors.As(err, &overlap) || overlap.todoID != old.ID || !overlap.hardIdentity {
 		t.Fatalf("bare distinct_from bypassed the readonly gate at start: %v", err)
 	}
 
-	// The owner Start override wording is the one explicit escape.
+	// A parked historical investigation may be separated with a normal reason even though it remains open.
+	s.todos.mu.Lock()
+	s.todos.todos[old.ID].Supervision = &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked}}}
+	s.todos.mu.Unlock()
+	parked, ok := s.todoNow(old.ID)
+	if !ok {
+		t.Fatal("parked todo missing")
+	}
+	if err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, parked, false, "", true, true, true); err != nil {
+		t.Fatalf("parked historical read-only todo with distinct_from should pass: %v", err)
+	}
+
+	// Quoting the internal override wording is still refused without an owner Start.
 	task.DistinctFrom[0].Reason = ownerOverlapOverrideReason
+	err = s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, parked, false, "", false, true, true)
+	if !errors.As(err, &overlap) || overlap.todoID != old.ID {
+		t.Fatalf("parked readonly todo accepted spoofed override wording: %v", err)
+	}
+
+	// The owner Start override wording is the one explicit escape.
 	ownerCtx := context.WithValue(t.Context(), ownerStartKey{}, true)
-	if err := s.checkMatchedDispatchReuseAt(ownerCtx, "conv1", 0, task, cur, false, "", false, true, true); err != nil {
+	if err := s.checkMatchedDispatchReuseAt(ownerCtx, "conv1", 0, task, parked, false, "", false, true, true); err != nil {
 		t.Fatalf("owner Start override should pass: %v", err)
 	}
 
 	// A writable task that stays read-only does not hit the mismatch gate.
 	task.Readonly = true
-	if err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, cur, false, "", false, true, true); err != nil {
+	if err := s.checkMatchedDispatchReuseAt(t.Context(), "conv1", 0, task, parked, false, "", false, true, true); err != nil {
 		t.Fatalf("same read-only scope should not refuse: %v", err)
 	}
 }

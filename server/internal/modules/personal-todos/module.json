@@ -14,6 +14,7 @@
     "POST /api/v1/modules/personal-todos/items",
     "GET /api/v1/modules/personal-todos/items/{id}",
     "PATCH /api/v1/modules/personal-todos/items/{id}",
+    "POST /api/v1/modules/personal-todos/from-source",
     "DELETE /api/v1/modules/personal-todos/items/{id}",
     "PUT /api/v1/modules/personal-todos/items/{id}/someday",
     "DELETE /api/v1/modules/personal-todos/items/{id}/someday",
