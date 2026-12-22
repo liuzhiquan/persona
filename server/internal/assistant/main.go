@@ -375,13 +375,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 				svc.nodeAnswering.Add(1)
 				defer svc.nodeAnswering.Add(-1)
 			}
-			if err := svc.machineTrust(ctx, machine); err != nil { // not confirmed yet: nothing of the assistant's (machine_trust.go)
-				return nil, true, err
-			}
-			if out, ok, err := svc.logicalHistory().NodeAnswer(ctx, machine, method, params); ok {
-				return out, ok, err
-			}
-			return svc.logicalHistory().NodeRequest(ctx, machine, method, params) // the interactions, the MCP tools (fleet_events.go)
+			// Not confirmed yet: nothing of the assistant's (machine_trust.go). Past that, the interactions and the MCP tools too (fleet_events.go).
+			return svc.logicalHistory().AnswerNode(ctx, machine, method, params, svc.machineTrust)
 		},
 		Event: func(machine, event string, params json.RawMessage) bool {
 			return svc.logicalHistory().NodeEvent(machine, event, params)

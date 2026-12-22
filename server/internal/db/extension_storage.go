@@ -25,9 +25,9 @@ const (
 
 // One fixed transaction lock protects aggregate quotas across manager processes.
 // Live callers first hold their installation's plugins row. A purge of a
-// detached space takes only this lock and never locks a live installation. ExtensionStorage then
-// locks its own active space and takes this lock only right before its first
-// write, so read-only calls never wait for it. Restore and uninstall take it
+// detached space takes only this lock and never locks a live installation. ExtensionStorage
+// writes its own active space first and takes this lock only for the quota check and
+// commit, so a large document never holds up other installations. Restore and uninstall take it
 // before their space rows, but those are retained rows or the same installation's
 // active row, which another installation's ExtensionStorage never locks.
 func storageBudget(ctx context.Context, tx pgx.Tx) error {
@@ -39,7 +39,12 @@ func storageBudget(ctx context.Context, tx pgx.Tx) error {
 // under the global lock never turns the stored documents back into text.
 const storageBudgetSQL = `SELECT coalesce(sum(state_bytes),0),count(*) FROM extension_storage_spaces`
 
+// checkStorageBudget locks before it sums: the sum's snapshot then holds every write checked earlier, so the last
+// of several concurrent writers sees them all.
 func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
+	if err := storageBudget(ctx, tx); err != nil {
+		return err
+	}
 	var bytes, count int64
 	if err := tx.QueryRow(ctx, storageBudgetSQL).Scan(&bytes, &count); err != nil {
 		return err
@@ -107,9 +112,6 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 			return err
 		}
 		if data != nil {
-			if err := storageBudget(ctx, tx); err != nil {
-				return err
-			}
 			if _, err := tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
 				VALUES($1,$2,$2,$3,$4)`, rand.Text(), row.ID, row.InstalledAt, []byte(data)); err != nil {
 				return err
@@ -129,6 +131,7 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 // VisitExtensionArchives is for host-owned read routes only. Never attach
 // a retired space to a runtime or infer its origin from the public ID.
 func (d *DB) VisitExtensionArchives(ctx context.Context, id, key string, generation *time.Time, visit func(json.RawMessage, *extension.StoragePermission) error) error {
+	ctx = WithRole(ctx, PoolExtension) // it reads whole documents
 	// The retained fingerprint covers the exact market origin and signing
 	// key. Include earlier official keys so rotation preserves old links.
 	markets, err := d.pool.Query(ctx, `SELECT id,spec FROM plugin_markets WHERE EXISTS
@@ -183,7 +186,7 @@ func (database *DB) DormantBuiltinStorage(ctx context.Context, row extension.Rec
 		return nil, extension.ErrStorageDenied
 	}
 	var raw json.RawMessage
-	err := database.QueryRow(ctx, `SELECT s.state FROM plugins p LEFT JOIN extension_storage_spaces s
+	err := database.QueryRow(WithRole(ctx, PoolExtension), `SELECT s.state FROM plugins p LEFT JOIN extension_storage_spaces s
 		ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained
 		WHERE p.id=$1 AND COALESCE(NULLIF(p.public_id,''),p.id)=$1 AND p.installed_at=$2 AND p.updated_at=$3
 		AND NOT p.enabled AND p.source=$4 AND p.granted_digest=$5`, row.ID, row.InstalledAt, row.UpdatedAt, row.Source, row.GrantedDigest).Scan(&raw)
@@ -202,16 +205,37 @@ func storageRollback(tx pgx.Tx) {
 	_ = tx.Rollback(ctx)
 }
 
+// beginStorage opens a storage transaction on the extension pool. Its lock waits end before a caller's 5s deadline
+// whichever pool serves it, restore and purge included.
+func (d *DB) beginStorage(ctx context.Context) (pgx.Tx, error) {
+	tx, err := d.pool.Begin(WithRole(ctx, PoolExtension))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, extensionLockTimeoutSQL); err != nil {
+		storageRollback(tx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+const storageOwnerSQL = `SELECT COALESCE(NULLIF(p.public_id,''),p.id), p.installed_at, p.updated_at, p.enabled, p.granted`
+
 func storageOwner(ctx context.Context, tx pgx.Tx, scope extension.StorageScope, forUpdate bool) error {
+	lockClause := ` FOR SHARE`
+	if forUpdate {
+		lockClause = ` FOR UPDATE`
+	}
+	return scanStorageOwner(tx.QueryRow(ctx, storageOwnerSQL+` FROM plugins p WHERE p.id=$1`+lockClause, scope.Plugin), scope)
+}
+
+// scanStorageOwner checks a storageOwnerSQL row against scope; more receives the columns selected after it.
+func scanStorageOwner(row pgx.Row, scope extension.StorageScope, more ...any) error {
 	var publicID string
 	var installed, updated time.Time
 	var enabled bool
 	var granted json.RawMessage
-	lockClause := `FOR SHARE`
-	if forUpdate {
-		lockClause = `FOR UPDATE`
-	}
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(public_id,''),id), installed_at, updated_at, enabled, granted FROM plugins WHERE id=$1 `+lockClause, scope.Plugin).Scan(&publicID, &installed, &updated, &enabled, &granted); err != nil {
+	if err := row.Scan(append([]any{&publicID, &installed, &updated, &enabled, &granted}, more...)...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return extension.ErrStorageScope
 		}
@@ -248,14 +272,11 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 	if scope.Plugin == "" || scope.PublicID == "" || scope.Run == "" || scope.InstalledAt.IsZero() || scope.Granted == nil && !scope.Start || !json.Valid(initial) {
 		return nil, extension.ErrStorageDenied
 	}
-	tx, err := d.pool.Begin(ctx)
+	tx, err := d.beginStorage(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer storageRollback(tx)
-	if _, err := tx.Exec(ctx, extensionLockTimeoutSQL); err != nil {
-		return nil, err
-	}
 	// Start (initial space creation and run-epoch replacement) takes FOR UPDATE on
 	// plugins so concurrent initialization cannot collide on unique space creation
 	// or race against OpenManagedSecrets of an old run; steady-state calls take FOR SHARE.
@@ -268,9 +289,7 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 	err = tx.QueryRow(ctx, `SELECT id, runtime, state FROM extension_storage_spaces WHERE plugin=$1 AND installed_at=$2 AND NOT retained FOR UPDATE`, scope.Plugin, scope.InstalledAt).Scan(&id, &previousRun, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		id, data, wrote = rand.Text(), initial, true
-		if err = storageBudget(ctx, tx); err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state) VALUES($1,$2,$3,$4,$5)`, id, scope.Plugin, scope.PublicID, scope.InstalledAt, []byte(data))
-		}
+		_, err = tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state) VALUES($1,$2,$3,$4,$5)`, id, scope.Plugin, scope.PublicID, scope.InstalledAt, []byte(data))
 	}
 	if err != nil {
 		return nil, err
@@ -286,12 +305,7 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 		if len(next) > extensionStorageDocumentMost || !json.Valid(next) {
 			return nil, extension.ErrStorageQuota
 		}
-		if !wrote {
-			if err := storageBudget(ctx, tx); err != nil {
-				return nil, err
-			}
-			wrote = true
-		}
+		wrote = true
 		if _, err := tx.Exec(ctx, `UPDATE extension_storage_spaces SET state=$1,runtime=$2,revision=revision+1 WHERE id=$3`, []byte(next), scope.Run, id); err != nil {
 			return nil, err
 		}
@@ -308,79 +322,42 @@ func (d *DB) ExtensionStorage(ctx context.Context, scope extension.StorageScope,
 	return result, nil
 }
 
-// ExtensionStorageRead executes a read-only storage operation under FOR SHARE locks on
-// both plugins and extension_storage_spaces so concurrent reads of the same installation
-// do not block each other while still fencing against writes, disable, uninstall and
-// grant/revision updates.
-func (d *DB) ExtensionStorageRead(ctx context.Context, scope extension.StorageScope, read StorageUpdate) (any, error) {
+// readStorage reads column of scope's active space in one lock-free statement: one snapshot holds the installation, its
+// grants, the bound run and the document, so a read is wholly before or wholly after a disable, uninstall, grant or run
+// change. It neither waits for such a change nor holds one up, and writes no WAL.
+func (d *DB) readStorage(ctx context.Context, scope extension.StorageScope, column string) (run string, data json.RawMessage, err error) {
 	if scope.Plugin == "" || scope.PublicID == "" || scope.Run == "" || scope.InstalledAt.IsZero() || scope.Granted == nil || scope.Start {
-		return nil, extension.ErrStorageDenied
+		return "", nil, extension.ErrStorageDenied
 	}
-	tx, err := d.pool.Begin(ctx)
+	err = scanStorageOwner(d.pool.QueryRow(WithRole(ctx, PoolExtension), storageOwnerSQL+`, s.runtime, `+column+` FROM plugins p
+		JOIN extension_storage_spaces s ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained WHERE p.id=$1`, scope.Plugin), scope, &run, &data)
+	if err == nil && run != scope.Run {
+		err = extension.ErrStorageScope
+	}
+	return run, data, err
+}
+
+// ExtensionStorageRead runs a read-only storage operation on the stored document, after its connection went back.
+func (d *DB) ExtensionStorageRead(ctx context.Context, scope extension.StorageScope, read StorageUpdate) (any, error) {
+	run, data, err := d.readStorage(ctx, scope, `s.state`)
 	if err != nil {
 		return nil, err
 	}
-	defer storageRollback(tx)
-	if _, err := tx.Exec(ctx, extensionLockTimeoutSQL); err != nil {
-		return nil, err
-	}
-	if err := storageOwner(ctx, tx, scope, false); err != nil {
-		return nil, err
-	}
-	var previousRun string
-	var data json.RawMessage
-	err = tx.QueryRow(ctx, `SELECT runtime, state FROM extension_storage_spaces WHERE plugin=$1 AND installed_at=$2 AND NOT retained FOR SHARE`, scope.Plugin, scope.InstalledAt).Scan(&previousRun, &data)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, extension.ErrStorageScope
-	}
-	if err != nil {
-		return nil, err
-	}
-	if previousRun != scope.Run {
-		return nil, extension.ErrStorageScope
-	}
-	_, result, changed, err := read(data, previousRun)
+	_, result, changed, err := read(data, run)
 	if err != nil {
 		return nil, err
 	}
 	if changed {
 		return nil, extension.ErrStorageDenied
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
 	return result, nil
 }
 
 // ExtensionStorageCheckScope verifies the active installation, grants and bound runtime
-// under FOR SHARE locks without reading or detoasting the stored JSONB state document.
+// without reading or detoasting the stored JSONB state document.
 func (d *DB) ExtensionStorageCheckScope(ctx context.Context, scope extension.StorageScope) error {
-	if scope.Plugin == "" || scope.PublicID == "" || scope.Run == "" || scope.InstalledAt.IsZero() || scope.Granted == nil || scope.Start {
-		return extension.ErrStorageDenied
-	}
-	tx, err := d.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer storageRollback(tx)
-	if _, err := tx.Exec(ctx, extensionLockTimeoutSQL); err != nil {
-		return err
-	}
-	if err := storageOwner(ctx, tx, scope, false); err != nil {
-		return err
-	}
-	var previousRun string
-	err = tx.QueryRow(ctx, `SELECT runtime FROM extension_storage_spaces WHERE plugin=$1 AND installed_at=$2 AND NOT retained FOR SHARE`, scope.Plugin, scope.InstalledAt).Scan(&previousRun)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return extension.ErrStorageScope
-	}
-	if err != nil {
-		return err
-	}
-	if previousRun != scope.Run {
-		return extension.ErrStorageScope
-	}
-	return tx.Commit(ctx)
+	_, _, err := d.readStorage(ctx, scope, `NULL::jsonb`)
+	return err
 }
 
 type ExtensionStorageRetained struct {
@@ -399,7 +376,7 @@ func (d *DB) RetainedExtensionStorage(ctx context.Context, scope extension.Stora
 	// Metadata belongs to the owner even when there is no running or installed
 	// provider. A detached space from an older manager has only its retirement
 	// timestamp. Never guess which installation owned it from the public ID.
-	rows, err := d.pool.Query(ctx, `SELECT id,retired_at,state_bytes,coalesce(retained_installed_at,retired_at)
+	rows, err := d.pool.Query(WithRole(ctx, PoolExtension), `SELECT id,retired_at,state_bytes,coalesce(retained_installed_at,retired_at)
 		FROM extension_storage_spaces WHERE retained AND plugin IS NULL AND retired_at IS NOT NULL AND extension_key=$1
 		UNION ALL
 		SELECT 'settings',NULL,0,installed_at FROM extension_retained_settings r WHERE extension_key=$1
@@ -432,7 +409,7 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	if !scope.Owner || source == "" || len(source) > 80 || requestID == "" || len(requestID) > 80 || fingerprint == "" || len(fingerprint) > 128 {
 		return extension.ErrStorageDenied
 	}
-	tx, err := d.pool.Begin(ctx)
+	tx, err := d.beginStorage(ctx)
 	if err != nil {
 		return err
 	}
@@ -526,7 +503,7 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 	if !scope.Owner || !extension.ValidID(id) || generation.IsZero() || source == "" || len(source) > 80 {
 		return false, extension.ErrStorageDenied
 	}
-	tx, err := d.pool.Begin(ctx)
+	tx, err := d.beginStorage(ctx)
 	if err != nil {
 		return false, err
 	}

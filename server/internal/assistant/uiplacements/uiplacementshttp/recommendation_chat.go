@@ -303,16 +303,27 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		Baseline: uiplacementsadapt.ComposerBaseline(public.Baseline), IndentChoices: navigationIndentChoices(),
 		// The preset catalog is owner-level content and survives the negotiated presentation projection; the final
 		// withDigest below covers it.
-		Presets: public.Presets,
+		Presets: slices.Clone(public.Presets),
+	}
+	for i := range rec.Presets {
+		rec.Presets[i].Overrides = uiplacementsadapt.CanonicalComposerSlots(rec.Presets[i].Overrides)
 	}
 	menu := []assistantwire.UIPlacementVisibility{pinned, more, hidden}
 	toggle := []assistantwire.UIPlacementVisibility{pinned, hidden}
+	composerSlots := []assistantwire.UIPlacementSlotID{"in-composer-left", "in-composer-right", "bottom-bar"}
 	add := func(defaults *assistantwire.UIPlacementBucket, id assistantwire.UIPlacementID, slot assistantwire.UIPlacementSlotID,
 		visibilities []assistantwire.UIPlacementVisibility, variants ...assistantwire.UIPlacementEntryVariantID) {
-		defaults.Entries = append(defaults.Entries, assistantwire.UIPlacementEntry{ID: id, Slot: slot, Variant: variants[0]})
-		choice := assistantwire.UIPlacementEntryChoices{Scope: defaults.Scope, RegionID: defaults.RegionID, ID: id, Variants: variants, Visibilities: visibilities}
+		entry := assistantwire.UIPlacementEntry{ID: id, Slot: slot}
+		if len(variants) != 0 {
+			entry.Variant = variants[0]
+		}
+		defaults.Entries = append(defaults.Entries, entry)
+		choice := assistantwire.UIPlacementEntryChoices{Scope: defaults.Scope, RegionID: defaults.RegionID, ID: id, Variants: slices.Clone(variants), Visibilities: visibilities}
+		if choice.Variants == nil {
+			choice.Variants = []assistantwire.UIPlacementEntryVariantID{}
+		}
 		if slot != "" {
-			choice.Slots = []assistantwire.UIPlacementSlotID{"in-composer", "bottom-bar"}
+			choice.Slots = composerSlots
 		}
 		rec.EntryChoices = append(rec.EntryChoices, choice)
 	}
@@ -324,12 +335,22 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 			Variants: sidebarVariants,
 		})
 		composer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: composerRegion}
+		add(&composer, "core/composer.open-attachments", "in-composer-left", menu)
+		add(&composer, "core/composer.model", "in-composer-right", menu, "full", "compact")
+		add(&composer, "module/voice/dictation", "in-composer-right", menu)
 		add(&composer, "core/composer.context-meter", "bottom-bar", menu, "bar", "ring", "percent")
-		add(&composer, "core/composer.model", "in-composer", menu, "full", "compact")
+		add(&composer, "core/composer.attach-local", "in-composer-right", menu)
+		add(&composer, "core/composer.attach-plan", "in-composer-right", menu)
+		add(&composer, "core/composer.reference-file", "in-composer-right", menu)
+		add(&composer, "core/composer.reference-session", "in-composer-right", menu)
+		add(&composer, "core/composer.reference-skill", "in-composer-right", menu)
 		add(&composer, "core/composer.status-quota", "bottom-bar", menu, "summary", "percent")
 		add(&composer, "core/composer.status-workspace", "bottom-bar", menu, "workspace-branch", "branch", "compact")
 		add(&composer, "core/composer.status-source", "bottom-bar", menu, "label", "icon")
-		add(&composer, "core/composer.permission-mode", "in-composer", menu, "label", "compact")
+		add(&composer, "core/composer.permission-mode", "in-composer-left", menu, "label", "compact")
+		add(&composer, "core/composer.follow-up-mode", "in-composer-right", menu)
+		call := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/composer.trailing-actions"}
+		add(&call, "module/voice/call", "in-composer-right", menu)
 
 		footer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: messageFooter}
 		add(&footer, "core/message.turn-usage", "", menu, "summary", "compact")
@@ -351,7 +372,7 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		sidebarFooter := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/navigation.sidebar-footer"}
 		add(&sidebarFooter, "core/navigation.sidebar-spaces", "", toggle, "icon-label", "icon", "icon-badge")
 		add(&sidebarFooter, "core/navigation.sidebar-usage", "", toggle, "summary", "compact", "icon")
-		rec.Baseline = append(rec.Baseline, composer, footer, sidebarHeader, sidebarFooter)
+		rec.Baseline = append(rec.Baseline, composer, call, footer, sidebarHeader, sidebarFooter)
 	}
 	for _, scope := range []assistantwire.UIPlacementScope{
 		"android:compact", "android:regular", "harmony:compact", "harmony:regular", "ios:compact", "ios:regular",

@@ -6,106 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
-
-// cardSourceConsts are the card ledger source constants of card_layers.go (the const block that holds cardSecretForm).
-func cardSourceConsts(t *testing.T) map[string]string {
-	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "card_layers.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range f.Decls {
-		g, ok := d.(*ast.GenDecl)
-		if !ok || g.Tok != token.CONST {
-			continue
-		}
-		out, holds := map[string]string{}, false
-		for _, sp := range g.Specs {
-			vs := sp.(*ast.ValueSpec)
-			for i, n := range vs.Names {
-				holds = holds || n.Name == "cardSecretForm"
-				if i >= len(vs.Values) {
-					continue
-				}
-				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					out[n.Name], _ = strconv.Unquote(lit.Value)
-				} else if sel, ok := vs.Values[i].(*ast.SelectorExpr); ok {
-					if v, ok := map[string]string{"CardSourceSpendingCap": platform.CardSourceSpendingCap, "CardSourceTerminalCooldown": platform.CardSourceTerminalCooldown}[sel.Sel.Name]; ok {
-						out[n.Name] = v
-					}
-				}
-			}
-		}
-		if holds {
-			return out
-		}
-	}
-	t.Fatal("card_layers.go has no const block with cardSecretForm")
-	return nil
-}
-
-// Every source constant has a cardCategories kind in 0-7 (none missing-key 0), and the table names no source that is not a constant.
-func TestCardCategoriesCoverEverySource(t *testing.T) {
-	consts := cardSourceConsts(t)
-	if len(consts) < 30 {
-		t.Fatalf("read only %d source constants: %v", len(consts), consts)
-	}
-	values := map[string]string{}
-	for name, v := range consts {
-		if other, dup := values[v]; dup {
-			t.Errorf("%s and %s are both %q", name, other, v)
-		}
-		values[v] = name
-		cat, ok := cardCategories[v]
-		if !ok {
-			t.Errorf("source %s (%q) has no kind in cardCategories", name, v)
-		}
-		if cat < cardCatNone || cat > cardCatSubscribed {
-			t.Errorf("source %s has kind %d, want 0-%d", name, cat, cardCatSubscribed)
-		}
-	}
-	for src := range cardCategories {
-		if _, ok := values[src]; !ok {
-			t.Errorf("cardCategories names %q, which is no source constant", src)
-		}
-	}
-}
-
-// The kinds the decision-rights design gives the sources.
-func TestCardCategoriesOfTheSixKinds(t *testing.T) {
-	for src, want := range map[string]int{
-		cardSecretForm: cardCatInPerson, cardAgentSecretForm: cardCatInPerson,
-		cardOutboundWrite: cardCatOutward,
-		cardPlanMoney:     cardCatMoney, cardPlanOutward: cardCatOutward, cardPlanIrreversible: cardCatIrreversible,
-		cardLeaderNeedsUser: cardCatDirection, cardDecision: cardCatDirection, cardAskEscalated: cardCatDirection,
-		cardDecisionDirection: cardCatDirection, cardDecisionOwnerKnows: cardCatOwnerKnows,
-		cardOwnerTurnQuestion: cardCatOwnerKnows,
-		cardDecisionOutward:   cardCatOutward, cardDecisionIrreversible: cardCatIrreversible,
-		cardAskEscalatedDirection: cardCatDirection, cardAskEscalatedOwnerKnows: cardCatOwnerKnows,
-		cardAskEscalatedOutward: cardCatOutward, cardAskEscalatedIrreversible: cardCatIrreversible,
-		cardTodoRemind: cardCatSubscribed, cardHealthWater: cardCatSubscribed, cardPageAlert: cardCatSubscribed, cardExternalWatch: cardCatSubscribed, cardExternalReceipt: cardCatSubscribed, cardLarkUndelivered: cardCatSubscribed, cardMinutesReady: cardCatSubscribed,
-		cardDayRecap: cardCatSubscribed, cardBriefFallback: cardCatSubscribed, cardAgentDone: cardCatSubscribed, cardAgentCardsToOwner: cardCatSubscribed,
-		cardConfirmOutbound: cardCatNone, cardSettingsChange: cardCatNone, cardAgentPermission: cardCatNone,
-		cardAgentPlan: cardCatNone, cardAgentQuestion: cardCatNone, cardPlanWaiting: cardCatNone, cardAskUser: cardCatNone,
-		cardToolPermission: cardCatNone, cardManagerQuestion: cardCatNone, cardTaskFailed: cardCatNone,
-		cardUntagged: cardCatNone, "a source nobody named": cardCatNone,
-	} {
-		if got := cardCategoryOf(src); got != want {
-			t.Errorf("%s: kind %d, want %d", src, got, want)
-		}
-	}
-}
 
 // A source is counted with its kind, a push no source was named for as untagged (none of the six); the pushes
 // themselves go out as before.

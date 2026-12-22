@@ -189,6 +189,11 @@ export interface UpgradeSpec {
    * snapshot.
    */
   health_check?: boolean;
+  /**
+   * Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running instance
+   * and manifest revision. Storage, connector, channel and node declarations imply the same requirement.
+   */
+  writer_drain?: boolean;
 }
 
 export interface Dependency {

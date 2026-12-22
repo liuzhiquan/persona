@@ -229,8 +229,9 @@ func ClearRead(ctx context.Context, st Store, direction *string, now time.Time) 
 	return st.ClearReadOutlineNodes(ctx, direction, now.UTC())
 }
 
-// Ingest merges one direction's extractor output. New candidates are filed under their group and subgroup (found by
-// stable key, so a group the owner renamed still receives its items); a changed conclusion raises the revision, which
+// Ingest merges one direction's extractor output. New candidates are filed under their group and subgroup, found by
+// stable key or else by current title under the same parent, so a group the owner renamed still receives its items
+// whether the candidate names it by its old or its new title; a changed conclusion raises the revision, which
 // makes a read item unread again and brings a cleared one back. A node the owner added or edited is never touched:
 // the skip is decided here and enforced again by the store's guarded update.
 func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now time.Time, zone *time.Location) (assistantwire.OutlineIngestResult, error) {
@@ -256,6 +257,13 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 	}
 	ensureGroup := func(key, parent string, kind assistantwire.OutlineNodeKind, title string, source assistantwire.OutlineSourceKind) (string, error) {
 		if g, ok := byKey[key]; ok {
+			return g.ID, nil
+		}
+		// The key is derived from the title the extractor returns, and the extractor only sees current titles: after the
+		// owner renames a group or subgroup, the next candidate names it by its new title. Such a candidate files under
+		// the existing node of that title and parent rather than a duplicate.
+		if g, ok := liveGroupByTitle(rows, kind, parent, title); ok {
+			byKey[key] = g
 			return g.ID, nil
 		}
 		g := db.OutlineNodeRow{ID: newNodeID(), DirectionID: direction, ParentID: parent, SortOrder: nextSortOrder(rows, direction, parent),
@@ -357,6 +365,18 @@ func Ingest(ctx context.Context, st Store, in assistantwire.OutlineIngest, now t
 		}
 	}
 	return res, nil
+}
+
+// liveGroupByTitle finds a direction's uncleared group or subgroup of kind under parent whose title matches title,
+// ignoring case and runs of white space.
+func liveGroupByTitle(rows []db.OutlineNodeRow, kind assistantwire.OutlineNodeKind, parent, title string) (db.OutlineNodeRow, bool) {
+	want := strings.Join(strings.Fields(title), " ")
+	for _, r := range rows {
+		if r.Kind == string(kind) && r.ParentID == parent && r.ClearedAt == nil && strings.EqualFold(strings.Join(strings.Fields(r.Title), " "), want) {
+			return r, true
+		}
+	}
+	return db.OutlineNodeRow{}, false
 }
 
 // PromptConfig answers a scope's effective prompt configuration: its own row, else the global row (for a direction),

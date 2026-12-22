@@ -3,7 +3,6 @@ package hub
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +10,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,7 +51,7 @@ func (h *Hub) withoutTerminalControls(next http.HandlerFunc) http.HandlerFunc {
 			writeBodyErr(w, err, err)
 			return
 		}
-		found, err := terminalControls(body)
+		found, err := extterminal.ContainsControl(body)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, fmt.Errorf("request body is not JSON: %w", err))
 			return
@@ -64,39 +63,6 @@ func (h *Hub) withoutTerminalControls(next http.HandlerFunc) http.HandlerFunc {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		next(w, r)
-	}
-}
-
-// terminalControls reports whether a string of JSON body, a key or a value, has a terminal control character
-// (isTerminalControl). Every value of the body is read, not only the first, and one cut short is an error: no part of
-// it goes unread. An empty body has none.
-func terminalControls(body []byte) (bool, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	depth := 0
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) && depth == 0 {
-			return false, nil
-		}
-		if errors.Is(err, io.EOF) {
-			return false, io.ErrUnexpectedEOF
-		}
-		if err != nil {
-			return false, err
-		}
-		switch tok := tok.(type) {
-		case json.Delim:
-			if tok == '{' || tok == '[' {
-				depth++
-			} else {
-				depth--
-			}
-		case string:
-			if strings.ContainsFunc(tok, isTerminalControl) {
-				return true, nil
-			}
-		}
 	}
 }
 
@@ -122,9 +88,7 @@ func terminalControlsInURL(u *url.URL) bool {
 }
 
 // isTerminalControl is a control character (Unicode Cc: C0, DEL and C1) other than newline, carriage return and tab.
-func isTerminalControl(r rune) bool {
-	return unicode.Is(unicode.Cc, r) && r != '\n' && r != '\r' && r != '\t'
-}
+func isTerminalControl(r rune) bool { return extterminal.IsControl(r) }
 
 // refuseTerminalControls answers 403 to a request of extension token p that carries terminal control characters, and
 // has its manager record it in the extension's audit: the route and its path, never the text.

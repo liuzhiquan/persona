@@ -87,9 +87,17 @@ export interface OutlineNodeAdd {
   sourceTodoId?: string;
 }
 
+/** One PATCH /nodes/:id. Every edit locks the node (user_locked), so automatic summaries never undo it. parentId moves
+ *  it under another group or subgroup of its direction; moveToRoot puts it at its direction's top level; sortOrder
+ *  places it among its new siblings (lower first; ties fall back to creation order); kind turns a group into a
+ *  subgroup or back (an item and a group never change into each other). */
 export interface OutlineNodeEdit {
   title?: string;
   summary?: string;
+  parentId?: string;
+  moveToRoot?: boolean;
+  sortOrder?: number;
+  kind?: OutlineKind;
 }
 
 /** The prompt scope of the global default; any other scope is a direction id. */
@@ -202,8 +210,10 @@ export function outlineQuery(q: OutlineQuery): Record<string, string> {
   return out;
 }
 
-function headers() {
-  return stampedHeaders(chosenManager() ?? undefined);
+/** The manager header for one request: the manager whose outline is on screen (a `?manager=` page, a conversation of
+ *  another assistant), else the one picked in the switcher. */
+function headers(manager?: string) {
+  return stampedHeaders(manager || (chosenManager() ?? undefined));
 }
 
 function nodePath(id: string, tail = ""): string {
@@ -216,11 +226,12 @@ function zoneQuery(): Record<string, string> | undefined {
   return tz ? { tz } : undefined;
 }
 
+/** Every method takes the manager whose outline is shown last; left out, the switcher's pick is asked. */
 export const outlineClient = {
-  async list(q: OutlineQuery): Promise<OutlineAnswer> {
-    return parseOutlineAnswer(await api<unknown>(OUTLINE_PATH, { headers: headers(), query: outlineQuery(q), dedupe: false }));
+  async list(q: OutlineQuery, manager?: string): Promise<OutlineAnswer> {
+    return parseOutlineAnswer(await api<unknown>(OUTLINE_PATH, { headers: headers(manager), query: outlineQuery(q), dedupe: false }));
   },
-  async add(input: OutlineNodeAdd): Promise<OutlineNode> {
+  async add(input: OutlineNodeAdd, manager?: string): Promise<OutlineNode> {
     const json: Json = { direction_id: input.directionId, title: input.title };
     if (input.parentId) json.parent_id = input.parentId;
     if (input.groupTitle?.trim()) json.group_title = input.groupTitle.trim();
@@ -231,37 +242,41 @@ export const outlineClient = {
     if (input.sourceConversationId) json.source_conversation_id = input.sourceConversationId;
     if (input.sourceMessageAnchor) json.source_message_anchor = input.sourceMessageAnchor;
     if (input.sourceTodoId) json.source_todo_id = input.sourceTodoId;
-    return parseOutlineNode(await api<unknown>(`${OUTLINE_PATH}/nodes`, { method: "POST", headers: headers(), json, query: zoneQuery() }));
+    return parseOutlineNode(await api<unknown>(`${OUTLINE_PATH}/nodes`, { method: "POST", headers: headers(manager), json, query: zoneQuery() }));
   },
-  async edit(id: string, edit: OutlineNodeEdit): Promise<OutlineNode> {
+  async edit(id: string, edit: OutlineNodeEdit, manager?: string): Promise<OutlineNode> {
     const json: Json = {};
     if (edit.title !== undefined) json.title = edit.title;
     if (edit.summary !== undefined) json.summary = edit.summary;
-    return parseOutlineNode(await api<unknown>(nodePath(id), { method: "PATCH", headers: headers(), json }));
+    if (edit.parentId) json.parent_id = edit.parentId;
+    if (edit.moveToRoot) json.move_to_root = true;
+    if (edit.sortOrder !== undefined) json.sort_order = Math.trunc(edit.sortOrder);
+    if (edit.kind) json.kind = edit.kind;
+    return parseOutlineNode(await api<unknown>(nodePath(id), { method: "PATCH", headers: headers(manager), json }));
   },
-  async ack(id: string, on: boolean): Promise<OutlineNode> {
-    return parseOutlineNode(await api<unknown>(nodePath(id, "/ack"), { method: on ? "POST" : "DELETE", headers: headers() }));
+  async ack(id: string, on: boolean, manager?: string): Promise<OutlineNode> {
+    return parseOutlineNode(await api<unknown>(nodePath(id, "/ack"), { method: on ? "POST" : "DELETE", headers: headers(manager) }));
   },
-  async clear(id: string): Promise<number> {
-    return num((await api<Json>(nodePath(id, "/clear"), { method: "POST", headers: headers() }))?.changed);
+  async clear(id: string, manager?: string): Promise<number> {
+    return num((await api<Json>(nodePath(id, "/clear"), { method: "POST", headers: headers(manager) }))?.changed);
   },
-  async restore(id: string): Promise<number> {
-    return num((await api<Json>(nodePath(id, "/restore"), { method: "POST", headers: headers() }))?.changed);
+  async restore(id: string, manager?: string): Promise<number> {
+    return num((await api<Json>(nodePath(id, "/restore"), { method: "POST", headers: headers(manager) }))?.changed);
   },
   /** Clears every read item of one direction ("" the main conversation), or of all directions (undefined). */
-  async clearRead(direction?: string): Promise<number> {
+  async clearRead(direction?: string, manager?: string): Promise<number> {
     const json: Json = direction === undefined ? {} : { direction_id: direction };
-    return num((await api<Json>(`${OUTLINE_PATH}/clear-read`, { method: "POST", headers: headers(), json }))?.cleared);
+    return num((await api<Json>(`${OUTLINE_PATH}/clear-read`, { method: "POST", headers: headers(manager), json }))?.cleared);
   },
-  async prompt(scope: string): Promise<OutlinePromptConfig> {
-    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { headers: headers(), query: { scope }, dedupe: false }));
+  async prompt(scope: string, manager?: string): Promise<OutlinePromptConfig> {
+    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { headers: headers(manager), query: { scope }, dedupe: false }));
   },
-  async putPrompt(scope: string, customInstructions: string, requireExplicitSubject: boolean): Promise<OutlinePromptConfig> {
+  async putPrompt(scope: string, customInstructions: string, requireExplicitSubject: boolean, manager?: string): Promise<OutlinePromptConfig> {
     const json = { scope, custom_instructions: customInstructions, require_explicit_subject: requireExplicitSubject };
-    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { method: "PUT", headers: headers(), json }));
+    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { method: "PUT", headers: headers(manager), json }));
   },
-  async resetPrompt(scope: string): Promise<OutlinePromptConfig> {
-    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { method: "DELETE", headers: headers(), query: { scope } }));
+  async resetPrompt(scope: string, manager?: string): Promise<OutlinePromptConfig> {
+    return parseOutlinePromptConfig(await api<unknown>(`${OUTLINE_PATH}/prompt-config`, { method: "DELETE", headers: headers(manager), query: { scope } }));
   },
 };
 

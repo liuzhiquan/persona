@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -21,6 +22,7 @@ import (
 )
 
 type runtimeCompaction struct {
+	generation       string // for idle-only sends, only the matching companion result can settle the prompt
 	runtime          *runtimeConn
 	state            *proto.Compaction
 	prevStatus       string
@@ -31,11 +33,8 @@ type runtimeCompaction struct {
 	awaitingFinalRow bool
 	postCompactWork  bool
 	silent           bool
-	revision         int64
-	turnError        string
-	sawWork          bool
+	proof            *compactbeforeinput.RuntimeSettlement
 	checkpoint       chan struct{}
-	settled          chan error
 	done             chan struct{}
 	doneOnce         sync.Once
 	mu               sync.Mutex
@@ -192,6 +191,9 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		compactText = n.assistantCompactCommand(id)
 	}
 	params := nodekit.CompactParams(id, compactText, cwd, localAgy, silent)
+	if compaction.generation != "" {
+		params["compaction_generation"] = compaction.generation
+	}
 	if main && host != nil && host.agent() == agyAgent {
 		writeboundary.ApplyRuntimeProfile(params, writeProfile, host.supportsWriteProfiles())
 	}
@@ -333,7 +335,8 @@ func (b *runtimeRegistry) beginCompaction(ctx context.Context, host *runtimeConn
 	if row.Starting || row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked {
 		return nil, refusal("busy", "Wait for the current turn to finish before compacting.", nil)
 	}
-	if onlyRunning {
+	// A silent, running-only request requires the loaded worker's explicit proof.
+	if onlyRunning && (!silent || row.Capabilities == nil || !row.Capabilities.IdleCompactIfFull || b.owner[id] != host) {
 		return nil, refusal("not_running", "The runtime cannot confirm this conversation is already running.", nil)
 	}
 	prevStatus := row.Status
@@ -341,10 +344,14 @@ func (b *runtimeRegistry) beginCompaction(ctx context.Context, host *runtimeConn
 		prevStatus = ""
 	}
 	compaction := &runtimeCompaction{
-		runtime: host, prevStatus: prevStatus, prevUpdatedAt: row.UpdatedAt, silent: silent, revision: row.Rev, turnError: row.TurnError,
-		settled: make(chan error, 1), done: make(chan struct{}),
+		runtime: host, prevStatus: prevStatus, prevUpdatedAt: row.UpdatedAt, silent: silent,
+		done:  make(chan struct{}),
 		state: &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now().UTC()},
 	}
+	if onlyRunning {
+		compaction.generation = randHex(16)
+	}
+	compaction.proof = compactbeforeinput.NewRuntimeSettlement(row, silent, compaction.generation)
 	if silent {
 		compaction.prevLastText = row.LastText
 		compaction.checkpoint = make(chan struct{})
@@ -357,22 +364,8 @@ func (b *runtimeRegistry) beginCompaction(ctx context.Context, host *runtimeConn
 }
 
 func (c *runtimeCompaction) settle(failure string) {
-	c.settleTurn(failure, "")
-}
-
-// The first terminal result owns both the message and its classification. A
-// later session refresh must not rewrite the cause of a silent compaction.
-func (c *runtimeCompaction) settleTurn(message, kind string) {
-	if c.state == nil || c.state.State != proto.CompactionRunning {
-		return
-	}
-	var failure error
-	if message != "" {
-		failure = &rpc.Error{Code: kind, Message: message}
-	}
-	select {
-	case c.settled <- failure:
-	default:
+	if c.state.Running() {
+		c.proof.Settle(failure, "")
 	}
 }
 
@@ -392,6 +385,10 @@ func (b *runtimeRegistry) compactionCheckpoint(h *runtimeConn, id string) {
 }
 
 func (b *runtimeRegistry) settleCompaction(h *runtimeConn, id, failure string) bool {
+	return b.settleGeneration(h, id, failure, "", false)
+}
+
+func (b *runtimeRegistry) settleGeneration(h *runtimeConn, id, failure, generation string, checkpoint bool) bool {
 	if b == nil || h == nil || id == "" {
 		return false
 	}
@@ -401,39 +398,17 @@ func (b *runtimeRegistry) settleCompaction(h *runtimeConn, id, failure string) b
 	if compact == nil || compact.runtime != h || compact.state == nil || compact.state.State != proto.CompactionRunning {
 		return false
 	}
-	compact.settle(failure)
-	return true
+	return compact.proof.Notify(generation, failure, checkpoint)
 }
 
 func (c *runtimeCompaction) observe(row proto.Session) {
-	if c.state == nil || c.state.State != proto.CompactionRunning {
-		return
-	}
-	switch row.Status {
-	case proto.StatusWorking, proto.StatusBlocked:
-		c.sawWork = true
-	case proto.StatusIdle, proto.StatusDone:
-		if c.silent && row.Compaction.Running() {
-			return
-		}
-		if c.sawWork || row.Rev != c.revision || row.TurnError != c.turnError {
-			c.settleTurn(row.TurnError, row.TurnErrorKind)
-		}
+	if c.state.Running() && c.proof != nil {
+		c.proof.Observe(row)
 	}
 }
 
-func (n *Node) awaitRuntimeCompaction(id string, compaction *runtimeCompaction, lang i18n.Lang) {
-	timer := time.NewTimer(assistantCompactTimeout)
-	defer timer.Stop()
-	var failure error
-	select {
-	case failure = <-compaction.settled:
-	case <-compaction.runtime.peer.Done():
-		failure = errors.New(i18n.T(lang, "rpc-errors.unreachable"))
-	case <-timer.C:
-		failure = errors.New(i18n.T(lang, "rpc-errors.timeout"))
-	}
-	n.finishRuntimeCompaction(id, compaction, failure)
+func (n *Node) awaitRuntimeCompaction(id string, c *runtimeCompaction, lang i18n.Lang) {
+	n.finishRuntimeCompaction(id, c, c.proof.Await(c.runtime.peer.Done(), assistantCompactTimeout, lang))
 }
 
 func (n *Node) finishRuntimeCompaction(id string, compaction *runtimeCompaction, failure error) {

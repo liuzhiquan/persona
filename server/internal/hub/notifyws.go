@@ -383,23 +383,6 @@ type wsReach struct {
 	liveDelivered             bool
 }
 
-func notifyMessage(kind string, payload map[string]any) map[string]any {
-	payload = cleanAlert(payload)
-	aps, _ := payload["aps"].(map[string]any)
-	alert, _ := aps["alert"].(map[string]any)
-	msg := map[string]any{
-		"type": "notify", "kind": kind,
-		"machine_id": payload["machine_id"], "session_id": payload["session_id"],
-		"title": alert["title"], "subtitle": alert["subtitle"], "body": alert["body"],
-	}
-	for _, key := range [...]string{"interaction_id", "interaction_created_at", "id", "extension_notification", "todo", "todo_id", "health", "recording_id", "link", "route", "share_id", "target_kind", "artifact_id"} {
-		if value, ok := payload[key]; ok {
-			msg[key] = value
-		}
-	}
-	return msg
-}
-
 // notifyWSForCredentials delivers a security notification across live WebSocket
 // clients, offline notify rings, and Web Push strictly to enrolled credentials in allowed.
 func (h *Hub) notifyWSForCredentials(kind string, build localized, allowed map[string]bool) wsReach {
@@ -506,4 +489,8 @@ func (h *Hub) notifyWSForCredentials(kind string, build localized, allowed map[s
 		reach.liveDelivered = true
 	}
 	return reach
+}
+
+func notifyMessage(kind string, payload map[string]any) map[string]any {
+	return pushburst.NotifyMessage(kind, payload)
 }

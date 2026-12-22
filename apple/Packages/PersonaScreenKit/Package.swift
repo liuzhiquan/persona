@@ -6,17 +6,33 @@
 // the widgets don't use it.
 import PackageDescription
 
+#if os(Linux)
+let packageDependencies: [Package.Dependency] = [
+    .package(path: "../PersonaScreenCore"),
+    .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
+]
+let screenKitDependencies: [Target.Dependency] = [
+    .product(name: "PersonaScreenCore", package: "PersonaScreenCore"),
+    .product(name: "Crypto", package: "swift-crypto"),
+]
+#else
+let packageDependencies: [Package.Dependency] = [
+    .package(path: "../PersonaScreenCore"),
+]
+let screenKitDependencies: [Target.Dependency] = [
+    .product(name: "PersonaScreenCore", package: "PersonaScreenCore"),
+]
+#endif
+
 let package = Package(
     name: "PersonaScreenKit",
     platforms: [.macOS(.v15), .iOS(.v18), .visionOS(.v26)],
     products: [
         .library(name: "PersonaScreenKit", targets: ["PersonaScreenKit"])
     ],
-    dependencies: [
-        .package(path: "../PersonaScreenCore")
-    ],
+    dependencies: packageDependencies,
     targets: [
-        .target(name: "PersonaScreenKit", dependencies: [.product(name: "PersonaScreenCore", package: "PersonaScreenCore")],
+        .target(name: "PersonaScreenKit", dependencies: screenKitDependencies,
                 path: "Sources/PersonaScreenKit"),
         .testTarget(name: "PersonaScreenKitTests", dependencies: ["PersonaScreenKit"], path: "Tests/PersonaScreenKitTests")
     ],

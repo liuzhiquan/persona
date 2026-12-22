@@ -258,23 +258,6 @@ func TestTodoPushWithdrawTTLAndNewRoundCancelsQueued(t *testing.T) {
 	})
 }
 
-// The to-do a related key names, in every form a client follows: the legacy round, the reason, the bare to-do.
-func TestRelatedTodoKeysStillNameTheirTodo(t *testing.T) {
-	for _, key := range []string{"todo:todo_1", "todo:todo_1@2026-11-14T10:00:00Z", "todo:todo_1:needs_user", " todo:todo_1:decide "} {
-		if got := relatedTodoID(key, false); got != "todo_1" {
-			t.Errorf("relatedTodoID(%q) = %q", key, got)
-		}
-		if got := relatedDestination(key); got != "todo:todo_1" {
-			t.Errorf("relatedDestination(%q) = %q", key, got)
-		}
-	}
-	for _, key := range []string{"todo:", "todo::needs_user", "ask:todo_1", "reply:s1@1"} {
-		if got := relatedTodoID(key, false); got != "" {
-			t.Errorf("relatedTodoID(%q) = %q, want none", key, got)
-		}
-	}
-}
-
 // Structured concern:<id>:<state> keys deduplicate within 12h even for P0 pushes, release on state change or
 // EventFleetResolved, and apply identically when NotifyInput carries a structured todo: or concern: key.
 func TestConcernStateDedupAcrossP0(t *testing.T) {

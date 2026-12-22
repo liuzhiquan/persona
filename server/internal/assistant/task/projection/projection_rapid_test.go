@@ -43,6 +43,8 @@ func rapidTaskSummary(t *rapid.T) assistantwire.TaskSummary {
 		EffectiveDirectionName: rapid.SampledFrom([]string{"", "Design", "Infra"}).Draw(t, "dirName"),
 		AskPending:             rapid.Bool().Draw(t, "ask"),
 		Quiet:                  rapid.Bool().Draw(t, "quiet"),
+		SeenAt:                 rapid.SampledFrom([]time.Time{{}, at.Add(time.Hour)}).Draw(t, "seenAt"),
+		PartOf:                 assistantwire.TaskID(rapid.SampledFrom([]string{"", "task_parent"}).Draw(t, "partOf")),
 		Priority:               assistantwire.CoreTaskPriority(rapid.SampledFrom([]string{"", "high", "normal", "low"}).Draw(t, "priority")),
 	}
 }
@@ -76,6 +78,8 @@ func TestRapidFingerprintDeterministicAndSensitive(t *testing.T) {
 			{"directionName", func(s *assistantwire.TaskSummary) { s.EffectiveDirectionName += "!" }},
 			{"askPending", func(s *assistantwire.TaskSummary) { s.AskPending = !s.AskPending }},
 			{"quiet", func(s *assistantwire.TaskSummary) { s.Quiet = !s.Quiet }},
+			{"seenAt", func(s *assistantwire.TaskSummary) { s.SeenAt = s.SeenAt.Add(time.Minute) }},
+			{"partOf", func(s *assistantwire.TaskSummary) { s.PartOf += "x" }},
 			{"priority", func(s *assistantwire.TaskSummary) {
 				s.Priority = nextPriority(s.Priority)
 			}},

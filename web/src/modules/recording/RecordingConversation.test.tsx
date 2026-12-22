@@ -11,6 +11,7 @@ import { setToken } from "../../lib/api";
 import type { KBDetailResponse, KBSegment, RecordingAsk, RecordingLive, RecordingMinutes } from "../../lib/kb";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { getState } from "../../lib/store";
+import { optInModuleFeatures } from "../../test/opt-in-modules";
 import type { Item } from "../../lib/types";
 import { EntryDetail } from "../../views/knowledge/KBDetail";
 import "./test-register";
@@ -99,7 +100,7 @@ beforeEach(async () => {
   requests = [];
   vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => new Promise<Response>((resolve) => requests.push({ url, init, resolve }))));
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation"] });
+  Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation"] });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -112,7 +113,7 @@ afterEach(async () => {
 
 describe("a recorded meeting's conversation", () => {
   it("leaves the page as before on a hub without meeting_conversation", async () => {
-    Object.assign(getState(), { features: ["meeting_attendance"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance"] });
     await load(fixture({ room: undefined, private: false, attending_session: { machine_id: "server", session_id: "conv-2" } }));
     expect(section()).toBeNull();
     expect(privacy()).toBeNull();
@@ -125,7 +126,7 @@ describe("a recorded meeting's conversation", () => {
   });
 
   it("reads nothing of a room or a follow-up detail.meta names on a hub without meeting_conversation", async () => {
-    Object.assign(getState(), { features: ["meeting_attendance"] });
+    Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance"] });
     await load(fixture({ followup: { machine_id: "server", session_id: follow }, private: false }));
     expect(section()).toBeNull();
     expect(privacy()).toBeNull();
@@ -431,7 +432,7 @@ describe("a recorded meeting's conversation", () => {
 });
 
 describe("a recorded meeting's live view (phase 2)", () => {
-  const withLive = () => Object.assign(getState(), { features: ["meeting_attendance", "meeting_conversation", "meeting_live_view"] });
+  const withLive = () => Object.assign(getState(), { features: [...optInModuleFeatures("recording"), "meeting_attendance", "meeting_conversation", "meeting_live_view"] });
   const line = (n: number, text = `Line ${n}.`) => ({ n, start: 10 * n, end: 10 * n + 4, text });
   const topics = [
     { title: "Export cap", state: "done", at: 0 },

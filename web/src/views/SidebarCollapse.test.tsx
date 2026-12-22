@@ -19,6 +19,7 @@ import { adoptSidebarOmitted, getSidebarPrefs, setPageGroup, setPageShown } from
 import { addPageGroup } from "../lib/sidebar-page-more";
 import { startRoute } from "../lib/start-page";
 import { getState, refresh, reset } from "../lib/store";
+import { optInModuleFeatures, optInModules } from "../test/opt-in-modules";
 import type { AssistantInfo, Session } from "../lib/types";
 import { eventChord, getBindings, matchShortcut } from "../lib/shortcuts";
 import { checkBinding } from "../lib/shortcut-catalog";
@@ -63,6 +64,7 @@ const withAgent = async () => {
 };
 
 beforeEach(() => {
+  optInModules("health");
   localStorage.clear();
   writeSidebarDerivedNav(false);
   setSidebarCollapsed(false);
@@ -199,7 +201,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
   afterEach(() => initI18n("zh-Hans"), 30_000);
 
   it("masks entries in the list, groups and More without changing routes, modules or saved destinations", async () => {
-    Object.assign(getState(), { conn: "online", features: ["navigation_sidebar_visibility_v1"] });
+    Object.assign(getState(), { conn: "online", features: [...optInModuleFeatures("health"), "navigation_sidebar_visibility_v1"] });
     const group = addPageGroup([""], "Work");
     setPageGroup("kb", group);
     setPageShown("routines", false);

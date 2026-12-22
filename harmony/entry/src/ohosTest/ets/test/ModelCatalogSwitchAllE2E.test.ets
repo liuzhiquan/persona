@@ -28,7 +28,11 @@ async function find(driver: Driver, key: string, container: string = '', text: b
     let found: Component | undefined = undefined;
     let swipes = 0;
     let misses = 0;
+    let previousBounds = '';
     await waitForMockHubCondition(driver, key + ' in ' + container, async (): Promise<boolean> => {
+      // A miss, swipe or stale component breaks the streak of stationary polls.
+      const lastBounds = previousBounds;
+      previousBounds = '';
       try {
         const scroller = await driver.findComponent(ON.id(container));
         if (!scroller) return false;
@@ -64,8 +68,13 @@ async function find(driver: Driver, key: string, container: string = '', text: b
           await driver.swipe(midX, view.top + margin, midX, view.bottom - margin, 3200);
           return false;
         }
-        found = hit;
-        return true;
+        const currentBounds = `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
+        if (lastBounds === currentBounds) {
+          found = hit;
+          return true;
+        }
+        previousBounds = currentBounds;
+        return false;
       } catch (_) {
         return false;
       }
@@ -189,6 +198,12 @@ async function checkPurpose(driver: Driver, revision: number, expected: string, 
     return true;
   });
   // Save is disabled during the PATCH too. Wait for the editor to accept input again first.
+  await waitProviderLabel(driver, providerLabel);
+  await find(driver, SAVE, EDITOR);
+  await waitEnabled(driver, SAVE, false, EDITOR);
+}
+
+async function waitProviderLabel(driver: Driver, providerLabel: string): Promise<void> {
   await find(driver, PROVIDER, EDITOR);
   await waitForMockHubCondition(driver, 'ready provider: ' + providerLabel, async (): Promise<boolean> => {
     try {
@@ -200,8 +215,6 @@ async function checkPurpose(driver: Driver, revision: number, expected: string, 
       return !!(await driver.findComponent(ON.text(providerLabel).withinComponent(provider)));
     } catch (_) { return false; }
   });
-  await find(driver, SAVE, EDITOR);
-  await waitEnabled(driver, SAVE, false, EDITOR);
 }
 
 async function tapSaveInEditor(driver: Driver): Promise<void> {
@@ -219,6 +232,7 @@ async function editPurpose(driver: Driver): Promise<void> {
   await tap(driver, 'model-purpose-assistant', CATALOG);
   await find(driver, 'model-purpose-model', EDITOR);
   await selectMenuOption(driver, PROVIDER, 'cc_main', EDITOR);
+  await waitProviderLabel(driver, 'cc_main');
   await waitEnabled(driver, 'model-purpose-model', true, EDITOR);
   await selectMenuOption(driver, 'model-purpose-model', 'Haiku 5.5', EDITOR);
   await tapSaveInEditor(driver);

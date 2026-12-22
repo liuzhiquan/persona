@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/overviewoutline"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
@@ -355,6 +356,7 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 				return listedTodo{}, nil, false, err
 			}
 			hierarchy = visible
+			*t.taskSummary = taskview.ShownTo(true, visible, func(row listedTodo) string { return row.ID })(*t.taskSummary)
 		} else {
 			populateTodoParentTitles(hierarchy)
 		}

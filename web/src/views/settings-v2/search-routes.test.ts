@@ -77,6 +77,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "meeting-auto-join-lab",
     "online-meetings-lab",
     "health-dashboard-lab",
+    "staged-new-agent-lab",
     "task-detail-tabs-lab",
     "collaboration-workspace-lab",
     "configuration-assistant-main-context-menu-main_context_menu",

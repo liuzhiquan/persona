@@ -54,27 +54,90 @@ def _at(hours):
 _LEDGER_HUB = None
 
 
-def _ledger_phase(hub, row):
-    """The Core phase of one to-do ledger row, as the hub's projection files it: closed, the owner's check, the owner's
-    answer (an ask, the supervisor's needs_user, or a linked Agent waiting on the user), working, or idle."""
-    if row.get("done_at"):
-        return "done"
-    supervision = (row.get("supervision") or {}).get("state")
-    if supervision == "user_check":
-        return "pending_review"
-    if supervision == "needs_user" or (row.get("view") or {}).get("section") == "needs_you" or row["id"] in getattr(hub, "TODO_ASKS", {}):
-        return "needs_you"
-    states = set()
+def _ledger_sessions(hub, row):
+    """The sessions of a ledger row's Agents that are not released, as the hub's runs read them."""
+    out = []
     for agent in row.get("agents") or []:
         if agent.get("released_at"):
             continue
         session = next((x for x in hub.SESSIONS if x.get("machine_id") == agent.get("machine_id")
                         and x.get("session_id") == agent.get("session_id")), None)
         if session:
-            states.add(session.get("state"))
+            out.append(session)
+    return out
+
+
+def _ledger_phase(hub, row):
+    """The Core phase of one to-do ledger row, as the hub's projection files it: closed, the owner's check, the
+    supervisor's review (working), the owner's answer (an ask, the supervisor's needs_user, a failed start, or a linked
+    Agent waiting on the user), working, a named wait, or idle."""
+    supervision = (row.get("supervision") or {}).get("state")
+    if row.get("done_at") and not row.get("start_error"):
+        return "done"
+    if row.get("start_error"):
+        # a failed start: the owner's to retry, its supervisor's when it has one (task/projection phaseOf)
+        return "idle" if (row.get("supervision") or {}).get("supervisor") else "needs_you"
+    if supervision == "user_check":
+        return "pending_review"
+    if supervision == "pending_review":
+        return "working"
+    if supervision == "needs_user" or (row.get("view") or {}).get("section") == "needs_you" or row["id"] in getattr(hub, "TODO_ASKS", {}):
+        return "needs_you"
+    states = {x.get("state") for x in _ledger_sessions(hub, row)}
     if "needs_you" in states:
         return "needs_you"
-    return "working" if "working" in states else "idle"
+    if "working" in states:
+        return "working"
+    return "waiting" if row.get("wait") else "idle"
+
+
+# the To-dos wait kinds the manager folds into the Core ones (task/projection waitOf)
+_CORE_WAIT = {"person_reply": "user", "external_event": "external", "merge_review": "external", "pr_merge": "external",
+              "todo_handoff": "dependency"}
+
+
+def _ledger_direction(hub, row):
+    """The row's resolved direction: an explicit one, else its supervisor or origin when that is a leader."""
+    leaders = set(getattr(hub, "MOCK_LEADERS", []) or [])
+    explicit = row.get("effective_direction_id") or row.get("direction_id")
+    if explicit:
+        return explicit
+    for conv in ((row.get("supervision") or {}).get("supervisor"), row.get("origin")):
+        if conv and conv in leaders:
+            return conv
+    return ""
+
+
+def _ledger_why(hub, row, phase):
+    """Why the row works, idles or needs the owner (#38669), from its supervision, its Agents' sessions and its view."""
+    sessions = _ledger_sessions(hub, row)
+    view = row.get("view") or {}
+    if phase == "working":
+        if (row.get("supervision") or {}).get("state") == "pending_review":
+            return {"working": {"reason": "reviewing"}}
+        if any(x.get("starting") for x in sessions):
+            return {"working": {"reason": "starting"}}
+        if any(x.get("background_working") for x in sessions):
+            return {"working": {"reason": "background"}}
+        return {"working": {"reason": "running"}}
+    if phase == "needs_you":
+        if row.get("start_error"):
+            return {"needs": {"kind": "retry"}}
+        if any(x.get("state") == "needs_you" for x in sessions):
+            return {"needs": {"kind": "question"}}
+        return {"needs": {"kind": "decision"}}
+    if phase == "idle":
+        if row.get("start_error"):
+            return {"idle": {"reason": "start_failed"}}
+        if view.get("phase") == "someday":
+            return {}
+        if view.get("reason") == "queued":
+            return {"idle": {"reason": "queued"}}
+        if sessions:
+            unseen = any(x.get("state") == "unread" for x in sessions)
+            return {"idle": {"reason": "finished" if unseen else "stopped"}}
+        return {"idle": {"reason": "not_started"}}
+    return {}
 
 
 def ledger_tasks(hub):
@@ -86,12 +149,26 @@ def ledger_tasks(hub):
              "updated_at": row.get("updated_at") or row.get("created_at")}
         if row.get("created_at"):
             t["created_at"] = row["created_at"]
-        if phase == "done":
+        if row.get("done_at"):
             t["done_at"] = row["done_at"]
-        if phase == "idle":
-            t["idle"] = {"reason": "finished" if row.get("agents") else "not_started"}
+        t.update(_ledger_why(hub, row, phase))
+        wait = row.get("wait")
+        if phase == "waiting" and wait:
+            t["wait"] = {"kind": _CORE_WAIT.get(wait.get("kind"), wait.get("kind")), **({"reason": wait["reason"]} if wait.get("reason") else {})}
+        direction = _ledger_direction(hub, row)
+        if direction:
+            t["effective_direction_id"] = direction
+        if row.get("start_error"):
+            t["failed_start_superseded"] = False
+        if row.get("ask") or row["id"] in getattr(hub, "TODO_ASKS", {}):
+            t["ask_pending"] = True
         if row.get("quiet"):
             t["quiet"] = True
+        # when the owner last looked, and whose subtask it is (#39005), as the manager sends them
+        if row.get("seen_at"):
+            t["seen_at"] = row["seen_at"]
+        if row.get("part_of"):
+            t["part_of"] = row["part_of"]
         out.append(t)
     return out
 

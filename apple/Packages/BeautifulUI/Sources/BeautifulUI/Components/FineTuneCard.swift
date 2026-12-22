@@ -57,17 +57,18 @@ public struct FineTuneCard: View {
         onChange: ((Layout, [String: Int], String?) -> Void)? = nil
     ) {
         self.title = title
-        self.fields = fields
+        var seen = Set<String>()
+        self.fields = fields.filter { seen.insert($0.id).inserted }
         self.types = types
         self.placeholder = placeholder
         self.onChange = onChange
         _layout = State(initialValue: layout)
-        _values = State(initialValue: Dictionary(uniqueKeysWithValues: fields.map { ($0.id, values[$0.id] ?? $0.value) }))
+        _values = State(initialValue: Dictionary(fields.map { ($0.id, values[$0.id] ?? $0.value) }, uniquingKeysWith: { first, _ in first }))
         _type = State(initialValue: type)
         _menuOpen = State(initialValue: showsTypeMenu)
     }
 
-    private var edited: Bool {
+    var edited: Bool {
         layout != .row || type != nil || fields.contains { values[$0.id] != $0.value }
     }
 

@@ -373,7 +373,7 @@ Lives at the root of the extension package. Example (a connector for a fictional
 | `tools` | No | Command-line programs it needs (#4507); the hub installs them in the extension's own directory and puts them on its `PATH`, see "Command-line programs (tools)"; requires `runtime` |
 | `auth` | No | `{title, description?, page?}`: the extension needs a sign-in (#4507); the program implements `auth.*`, see "Sign-in (auth)"; requires a `runtime` that speaks the protocol |
 | `host_integrations` | No | `[{id, version}]`: a configured host CLI integration, by its closed ID and a semantic-version range. At most one; requires an RPC runtime. The program calls `cli.call`, see "Host CLI integrations". This grants no shell, arbitrary command, write or credential access |
-| `upgrade` | No | `{backup?, prepare?, health_check?}`: what the extension asks of the hub around an automatic upgrade (#15238). `backup`: `auto` (default) / `required`; `prepare`: the hub calls the installed program's `upgrade.prepare` before backing up its data; `health_check`: the hub calls the new program's `upgrade.health` once it is up. `prepare` and `health_check` require a runtime that speaks the protocol. Every marketplace extension is backed up before an automatic upgrade whether or not it has this; see "Backup before an upgrade". Hubs from before this field read manifests strictly, so extensions using it ask for a newer hub in `engines` |
+| `upgrade` | No | `{backup?, prepare?, health_check?, writer_drain?}`: what the extension asks of the hub around an automatic upgrade (#15238). `backup`: `auto` (default) / `required`; `prepare`: the hub calls the installed program's `upgrade.prepare` before backing up its data; `health_check`: the hub calls the new program's `upgrade.health` once it is up; `writer_drain`: the program persists writes, cursors or a computer lease and must finish draining before its package is replaced. `prepare` and `health_check` require a runtime that speaks the protocol. `prepare`, storage, connector inbox/event/archive/action, channel, memory-source and node declarations imply `writer_drain`; see "Replacing a stateful writer". Every marketplace extension is backed up before an automatic upgrade whether or not it has this; see "Backup before an upgrade". Hubs from before this field read manifests strictly, so extensions using it ask for a newer hub in `engines` |
 
 Manifests are at most 256 KB and are read strictly: an unknown field at any level means it can't be installed (a misspelled `permission` is not silently ignored).
 
@@ -3346,6 +3346,23 @@ own `cache` entry restores that entry. Extensions must handle a missing, empty, 
   rollback. A snapshot that cannot be put back is logged and the package still rolls back.
 - **Not covered**: manual upgrades and a rollback the user starts by hand take no snapshot and restore none; the snapshots on disk are
   there to restore by hand (`tar -xzf` into an empty data directory while the extension is off).
+
+### Replacing a stateful writer
+
+Manual and automatic marketplace upgrades, including same-ID built-in handoffs, share one pre-replacement gate while the Manager's
+package lock is held. An extension is treated as a writer when its manifest declares `upgrade.writer_drain` or `upgrade.prepare`, storage, a computer
+runtime, a channel or memory source, an unrestricted or mutating API surface, or a connector with durable cursors,
+archive/event/inbox state, settled items, write policies, user sends or recall. Any non-cache entry in its persistent data
+directory is also treated as possible writer state. Static pages, read-only tools, GET/HEAD-only API routes and connectors with
+only status/catalog/options capabilities and an empty data directory keep the ordinary lightweight stop path.
+
+For every writer that has a running hub process, the Manager sends `drain` and then `status` until the program reports
+`drained: true`, `safe_to_cutover: true` and `committing: false`. The reply must come from the current process generation and the
+current registry revision; an absent or unsupported drain method, an empty or unfinished result, a process or revision change, a
+timeout, or an active stream refuses the package replacement. The Manager stops a writer only after those checks. If another
+target fails first, every process already paused receives `resume`; one already stopped is started again from the registry's current
+version. A failed gate leaves the installed package and its data in place. Computer programs continue through the existing node
+selection, identity-revision and lease checks, and their callbacks are accepted only from the active package revision.
 
 `ExtensionView` has these extra fields for marketplace extensions: `auto_upgrade` (this extension's saved switch), `auto_upgrade_paused` (why that switch does not apply now: `market_removed` when its source marketplace is no longer registered, otherwise `disabled` when the extension is turned off; omitted otherwise),
 `market` (the id of the marketplace it upgrades from, also after that marketplace is removed; older hubs omit it),

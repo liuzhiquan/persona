@@ -222,23 +222,7 @@ func (p pushPolicy) decisionGateHeldReason() string {
 	return ""
 }
 
-// levelFor derives the urgency of a manager notification that named no level itself, from its kind.
-func levelFor(kind, given string) string {
-	if given != "" {
-		return given
-	}
-	switch kind {
-	case assistantwire.NotifyInput, assistantwire.NotifyDecide, assistantwire.NotifyReply:
-		// A card or a decision: something only the owner can answer now.
-		return assistantwire.LevelP0
-	case assistantwire.NotifyDone:
-		// A turn that finished: background news.
-		return assistantwire.LevelP2
-	default:
-		// notify_user and the assistant's own alerts: worth knowing, not urgent.
-		return assistantwire.LevelP1
-	}
-}
+func levelFor(kind, given string) string { return pushburst.LevelFor(kind, given) }
 
 // gradingRuntimes returns the switch owner and effective-config cache, creating
 // them together for a zero-value Pusher used by assembly tests. gradingMu
@@ -537,27 +521,7 @@ func (p *Pusher) noteKeyPushedLocked(manager, key string, now time.Time) {
 	p.gradingLastAlert[mgr][key] = now
 }
 
-// relatedDestination is the legacy destination a held-push client follows when related_key is a to-do or an http(s)
-// URL form. Opaque keys all have an empty destination and do not split the existing same-minute conclusion merge.
-func relatedDestination(key string) string {
-	key = strings.TrimSpace(key)
-	if strings.HasPrefix(key, "todo:") { // todo:<id>, the legacy todo:<id>@<round> and todo:<id>:<reason>
-		if id := assistantwire.RelatedTodoID(key); id != "" {
-			return "todo:" + id
-		}
-	}
-	for _, scheme := range []string{"https:", "http:"} {
-		if len(key) > len(scheme) && strings.EqualFold(key[:len(scheme)], scheme) {
-			// WHATWG URLs also accept special forms such as https:foo and https:/foo. Be conservative for merging:
-			// an unusual or even invalid suffix may split a row, but can never give it another row's link.
-			rest := key[len(scheme):]
-			if rest[0] != '?' && rest[0] != '#' {
-				return "url:" + key
-			}
-		}
-	}
-	return ""
-}
+func relatedDestination(key string) string { return pushburst.RelatedDestination(key) }
 
 // addInterceptLocked keeps one held push and schedules its save. merge (P1): it folds into a recent P1 entry of the
 // same manager and compatible destination opened in the same minute, or about the same related key within the 12-hour

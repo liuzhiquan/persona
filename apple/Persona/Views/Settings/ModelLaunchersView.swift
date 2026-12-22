@@ -53,23 +53,16 @@ struct ModelLaunchersView: View {
     private var importRequest: ProviderImportRequest? {
         model.providerImport.flatMap { $0.id == route?.id ? $0 : nil }
     }
-    private func matches(_ l: LauncherView) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return true }
-        let machines = (l.machines ?? []).map { model.machine(model.hubRef($0))?.name ?? $0 }
-        return ([l.name, l.model ?? "", l.smallModel ?? "", l.baseURL ?? ""] + machines).contains { $0.localizedCaseInsensitiveContains(q) }
-    }
-
     var body: some View {
         SettingsForm {
             if let all = launchers {
-                let launchers = all.filter(matches)
-                let managed = launchers.filter(\.managed)
-                let builtin = launchers.filter(\.builtin)
-                let zshrc = launchers.filter { $0.source == "zshrc" && $0.hidden != true }
-                // a wrapper script on PATH or a runtime's launcher (agy, omp): a computer's, but not from an rc file
-                let onPath = launchers.filter { !$0.managed && !$0.builtin && $0.source != "zshrc" && $0.hidden != true }
-                let hidden = launchers.filter { !$0.managed && !$0.builtin && $0.hidden == true }
+                let launchers = ModelLauncherList.matching(all, query: query) { model.machine(model.hubRef($0))?.name ?? $0 }
+                let groups = ModelLauncherGroups(launchers)
+                let managed = groups.managed
+                let builtin = groups.builtin
+                let zshrc = groups.zshrc
+                let onPath = groups.onPath
+                let hidden = groups.hidden
                 let byFile = Dictionary(grouping: zshrc, by: \.rcFileTitle)
                 let files = byFile.keys.sorted()
                 if !query.isEmpty, launchers.isEmpty {
@@ -262,22 +255,23 @@ struct ModelLaunchersView: View {
         model.machine(model.hubRef(machine))?.name ?? sync?.first { $0.machine == machine }?.name ?? machine
     }
 
-    /// Built-in claude · <machine>: the version there; marked when that machine did not answer now.
+    /// Built-in <name> · <machine>: the version there; marked when that machine did not answer now.
     private func builtinRow(_ l: LauncherView, machine: String) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack(spacing: Theme.Space.sm) {
-                Text("Built-in claude · \(name(machine))").font(Theme.Font.heading).lineLimit(1)
-                if l.stale?.contains(machine) == true { Chip(text: String(localized: "Not updated"), look: .tint(Theme.caution)) }
-            }
-            HStack(spacing: Theme.Space.sm) {
-                Chip(text: String(localized: "Default Model"))
-                if let v = l.versions?[machine] {
-                    Text(verbatim: "Claude Code \(v)").font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+        NavigationLink(value: ModelLauncherRoute(name: l.name)) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(spacing: Theme.Space.sm) {
+                    Text(ModelLauncherList.builtinTitle(l, machine: name(machine))).font(Theme.Font.heading).lineLimit(1)
+                    if l.stale?.contains(machine) == true { Chip(text: String(localized: "Not updated"), look: .tint(Theme.caution)) }
+                }
+                HStack(spacing: Theme.Space.sm) {
+                    Chip(text: String(localized: "Default Model"))
+                    Text(verbatim: ModelLauncherList.builtinVersion(l, machine: machine)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .padding(.vertical, Theme.Space.xxs)
+            .accessibilityElement(children: .combine)
         }
-        .padding(.vertical, Theme.Space.xxs)
-        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("launchers.builtin.\(l.name).\(machine)")
     }
 
     /// One machine: whether its list came in now, and from which file.

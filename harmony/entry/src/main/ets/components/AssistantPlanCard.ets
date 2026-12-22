@@ -823,7 +823,7 @@ export struct AssistantPlanCard {
               .maxFontScale(Tokens.typeMaxScale('caption'))
               .fontColor(Colors.secondary).width('100%')
           }
-          Text(tr('perm_tool_permission') + ' ' + (permissionModeKey(this.planTaskExecChoice(item, index)!.selectedMode) ? tr(permissionModeKey(this.planTaskExecChoice(item, index)!.selectedMode)) : this.planTaskExecChoice(item, index)!.selectedMode))
+          Text(tr('perm_tool_permission') + ' · ' + (permissionModeKey(this.planTaskExecChoice(item, index)!.selectedMode) ? tr(permissionModeKey(this.planTaskExecChoice(item, index)!.selectedMode)) : this.planTaskExecChoice(item, index)!.selectedMode))
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -895,7 +895,8 @@ export struct AssistantPlanCard {
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
           if (this.permissionModes) this.permissionModes(item, index)
-        }.width('100%').padding(Tokens.spaceS).backgroundColor(Colors.surface).borderRadius(Tokens.radiusControl)
+        }.width('100%').padding(Tokens.spaceS).backgroundColor(Colors.codeSurface).borderRadius(Tokens.radiusControl)
+          .border({ width: Tokens.hairline, color: Colors.styleEdge || Colors.hairlineGlass, radius: Tokens.radiusControl })
       }
       if (this.taskGoal(task) || this.taskOutOfBounds(task).length || this.taskDoneWhen(task).length || this.taskBriefSource(task).length)
         Divider().strokeWidth(Tokens.hairline).color(Colors.divider)

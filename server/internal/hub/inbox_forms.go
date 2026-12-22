@@ -246,3 +246,12 @@ func inboxFormOf(l i18n.Lang, it scannedItem) inboxForm {
 	_, shape, _ := scanItem(localized, 0, false)
 	return inboxForm{changed: true, form: localized, shape: shape}
 }
+
+func sourceAnswerBodies(answers []listAnswer) ([]bool, [][]byte) {
+	ok := make([]bool, len(answers))
+	bodies := make([][]byte, len(answers))
+	for i, answer := range answers {
+		ok[i], bodies[i] = answer.ok(), answer.body
+	}
+	return ok, bodies
+}

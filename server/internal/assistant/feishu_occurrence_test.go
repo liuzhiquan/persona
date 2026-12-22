@@ -173,7 +173,7 @@ func TestChannelsCatchUpAnnouncesReplacementOccurrence(t *testing.T) {
 		return false
 	})
 	s.chans.mu.Lock()
-	s.chans.mem.CatchUp(nil, nil)
+	s.chans.mem.CatchUp([]proto.Interaction{first}, nil)
 	s.chans.mu.Unlock()
 	f.hubCards = []proto.Interaction{replacement}
 	s.channelsCatchUp(context.Background())
@@ -212,7 +212,7 @@ func TestCatchUpCannotDowngradeNewerAnnouncement(t *testing.T) {
 		return false
 	})
 	s.chans.mu.Lock()
-	s.chans.mem.CatchUp(nil, nil)
+	s.chans.mem.CatchUp([]proto.Interaction{replacement}, nil)
 	s.chans.mu.Unlock()
 	f.hubCards = []proto.Interaction{first} // a delayed reconnect snapshot
 	s.channelsCatchUp(context.Background())

@@ -12,6 +12,8 @@ public enum HubPersonalTodosRoute: Equatable, Sendable {
 /// not that the hub predates modules.
 public struct HubTaskRouteFeatures: Equatable, Sendable {
     public var tasksContracts: Bool
+    public var tasksSummaryV2: Bool
+    public var tasksWriteAckV2: Bool
     public var taskWriteRoutes: Bool
     public var modulesSupported: Bool
     public var personalTodos: Bool
@@ -19,6 +21,8 @@ public struct HubTaskRouteFeatures: Equatable, Sendable {
     public init(features: [String] = []) {
         let listed = Set(features)
         tasksContracts = listed.contains("tasks_contracts_v1")
+        tasksSummaryV2 = listed.contains("tasks_summary_v2")
+        tasksWriteAckV2 = listed.contains("tasks_write_ack_v2")
         taskWriteRoutes = listed.contains("tasks_write_routes_v1")
         modulesSupported = listed.contains("modules")
         personalTodos = listed.contains("module.personal-todos")

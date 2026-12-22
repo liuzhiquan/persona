@@ -397,8 +397,9 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     );
     const validCategories = new Set(Object.values(SETTINGS_CATEGORY_GROUPS).flat());
 
-    expect(WORKBENCH_REGIONS.length).toBe(41);
+    expect(WORKBENCH_REGIONS.length).toBe(42);
     for (const id of [
+      "core/agents.launch-bar",
       "core/navigation.sidebar-hover-card",
       "core/navigation.sidebar-agents",
       "core/navigation.sidebar-footer",
@@ -1179,7 +1180,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await flush();
 
     // Non-fullscreen Feed shows all public regions + 1 assistant-private Saved Prompts region;
-    // filter to "agents" narrows to 5 regions, and "workspace" narrows to 15 regions
+    // filter to "agents" narrows to 6 regions, and "workspace" narrows to 15 regions
     // (Overview Cards, Overview Header, File Browser, Workspace Tabs, File Toolbar, File Preview,
     // Terminal Actions, Inbox Filter Bar, Inbox Detail Toolbar, Tasks Board Toolbar, Task Detail Toolbar,
     // Schedules, Devices, Spaces, Web Preview)
@@ -1188,7 +1189,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="agents"]')!.click();
     });
     await flush();
-    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(5);
+    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(6);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="workspace"]')!.click();
     });

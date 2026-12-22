@@ -66,3 +66,15 @@ func TestExplicitSupervisorReferenceOutranksSharedTopics(t *testing.T) {
 		t.Errorf("two explicit references selected %v", got)
 	}
 }
+
+func TestRelevantSupervisorCardIDsIgnoresGenericCJKBigrams(t *testing.T) {
+	card := NewSupervisorCandidate("todo_deploy", "发布部署修复", "请选择执行方式", "请确认只读任务的执行权限，继续处理部署失败", []string{"允许执行", "继续查询"})
+	// i18n-ignore: ordinary Chinese supervisor chatter must not target a card from generic words alone.
+	if got := RelevantSupervisorCardIDs("我确认一下这个任务，继续处理权限问题", []SupervisorCandidate{card}); len(got) != 0 {
+		t.Fatalf("generic CJK chatter matched %v, want empty", got)
+	}
+	// i18n-ignore: a specific business phrase remains a valid topic signal.
+	if got := RelevantSupervisorCardIDs("请继续处理部署失败", []SupervisorCandidate{card}); len(got) != 1 {
+		t.Fatalf("specific CJK topic matched %v, want one card", got)
+	}
+}

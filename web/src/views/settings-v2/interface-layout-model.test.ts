@@ -11,6 +11,7 @@ import {
 } from "../sidebar-placements";
 import { messageMorePlacementBinding } from "../chat/message-footer-placements";
 import { tasksDetailToolbarPlacementBinding } from "../tasks/tasks-detail-toolbar-placements";
+import { agentsLaunchBarPlacementBinding } from "../agents/agents-launch-bar-placements";
 import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
 import { buildAdoptAndReorderOps, resolveWorkbenchRegion } from "./interface-layout-model";
 import { reorderableOrderOf } from "./layout-workbench/projection";
@@ -118,5 +119,14 @@ describe("released action bindings in Interface layout", () => {
       { op: "adopt_recommendation", confirmed: [{ target: { id: tool } }] },
       { op: "set_visibility", target: { id: tool }, visibility: "more" },
     ]);
+  });
+
+  it("exposes core/agents.launch-bar in WORKBENCH_REGIONS aligned with agentsLaunchBarPlacementBinding", () => {
+    const region = WORKBENCH_REGIONS.find((r) => r.id === agentsLaunchBarPlacementBinding.region);
+    expect(region).toBeDefined();
+    expect(region?.scene).toBe("agents");
+    expect(region?.clients).toEqual(["web"]);
+    const catalogDefaults = Object.fromEntries(region!.items.map((item) => [item.id, item.defaultVisibility]));
+    expect(catalogDefaults).toEqual(agentsLaunchBarPlacementBinding.entries);
   });
 });

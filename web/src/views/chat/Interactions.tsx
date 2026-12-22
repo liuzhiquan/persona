@@ -1964,9 +1964,12 @@ export function PendingCards({ interactions, answered, delegated = [], offerNext
         )}
       </div>
       {/* the line for what is folded stays in view under the box (in it, a tall first card would scroll it away) */}
+      {/* counted from the user's cards like the chip; all held, the line stays (on a phone on its side it is the
+          only way to the cards), without the dot, and offers to show them */}
       {summary && (
         <FoldRow
-          label={t("chat-interactions.pending", { count: summary.count })}
+          label={owed ? t("chat-interactions.pending", { count: owed }) : t("chat-interactions.queue_show_all")}
+          needs={owed > 0}
           detail={interactions.map(cardLine).join(" · ")}
           onClick={summary.kind === "typing" ? onDismissKeyboard : () => setOpen(true)}
         />

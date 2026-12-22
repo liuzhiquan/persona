@@ -377,7 +377,7 @@ export interface TaskStartFailure {
 }
 
 /** Full detail row returned inside GET /api/v1/tasks/{id} (`taskDetails.task`). */
-export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_at"> {
+export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_at" | "seen_at"> {
   notes: string;
   created_at: string;
   origin?: string;

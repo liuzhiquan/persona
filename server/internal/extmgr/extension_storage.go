@@ -134,15 +134,7 @@ func (ps *extensions) storageStart(ctx context.Context, p *extension.Extension) 
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	initial, _ := json.Marshal(storage.NewState())
-	_, err = backend.ExtensionStorage(call, scope, initial, func(raw json.RawMessage, previous string) (json.RawMessage, any, bool, error) {
-		state, err := storage.Load(raw)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		state.ReplaceRun(scope.Run)
-		next, err := json.Marshal(state)
-		return next, nil, previous != scope.Run, err
-	})
+	_, err = backend.ExtensionStorage(call, scope, initial, storage.BindRun(scope.Run))
 	return err
 }
 

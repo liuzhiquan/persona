@@ -3,7 +3,8 @@
 import { EASE } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
-export function FoldRow({ label, detail, onClick }: { label: string; detail: string; onClick: () => void }) {
+/** `needs`: something in it is the user's to answer (the dot); not when every card in it is a supervisor's (#38758). */
+export function FoldRow({ label, detail, onClick, needs = true }: { label: string; detail: string; onClick: () => void; needs?: boolean }) {
   return (
     <button
       type="button"
@@ -14,7 +15,7 @@ export function FoldRow({ label, detail, onClick }: { label: string; detail: str
       className="flex h-11 shrink-0 items-center gap-2 rounded-card bg-surface px-3.5 text-left shadow-card transition-colors hover:bg-hover"
       style={{ animation: `fade-up 250ms ${EASE} both` }}
     >
-      <span className="size-1.5 shrink-0 rounded-full bg-status-needs" />
+      {needs && <span data-fold-needs className="size-1.5 shrink-0 rounded-full bg-status-needs" />}
       <span className="shrink-0 text-[13px] font-medium whitespace-nowrap text-ink">{label}</span>
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{detail}</span>
       <Icon name="chevronRight" size={14} stroke={2.2} className="shrink-0 text-ink-3" />

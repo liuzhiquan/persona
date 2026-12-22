@@ -282,4 +282,22 @@ describe("catalog language and localized tags", () => {
       await initI18n(prev);
     }
   });
+
+  it("passes through optional edition, kind, and pack_member_count hints in catalogOf", () => {
+    const official: Market = { id: "o1", spec: "github:example/official", name: "Official", has_token: false, extensions: 1, official: true };
+    const full = catalogOf({
+      edition: "full",
+      markets: [official],
+      extensions: [item({ market: "o1", id: "essentials-pack", kind: "extension_pack", pack_member_count: 6 })],
+    });
+    expect(full.edition).toBe("full");
+    expect(full.extensions[0]?.kind).toBe("extension_pack");
+    expect(full.extensions[0]?.pack_member_count).toBe(6);
+
+    const core = catalogOf({ edition: "core", markets: [official], extensions: [] });
+    expect(core.edition).toBe("core");
+
+    const legacy = catalogOf({ markets: [official], extensions: [] });
+    expect("edition" in legacy).toBe(false);
+  });
 });

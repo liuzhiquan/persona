@@ -963,4 +963,60 @@ describe("Settings v2 shell behavior", () => {
     expect(host.querySelector("[data-settings-modified-filter]")).not.toBeNull();
     expect(host.querySelector("[data-settings-focus-mode-toggle]")).not.toBeNull();
   });
+
+  it("keeps the outer Modified-only chip reachable on single-page Interface Layout while the filter is active", async () => {
+    localStorage.setItem("sidebar.pages", JSON.stringify({ hidden: ["inbox"] }));
+    history.replaceState(null, "", "/settings?tab=appearance");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
+    await flush();
+    expect(host.querySelector("[data-settings-modified-filter]")?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-v2-tab="interface-layout"]')!.click());
+    await flush();
+
+    const filterBtn = host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]");
+    expect(filterBtn).not.toBeNull();
+    expect(filterBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-interface-layout-wrap="true"]')).not.toBeNull();
+
+    await act(async () => filterBtn!.click());
+    await flush();
+    expect(host.querySelector("[data-settings-modified-filter]")).toBeNull();
+  });
+
+  it("keeps the outer Fullscreen focus chip reachable on single-page Interface Layout while focus mode is active", async () => {
+    writeSettingsFocusMode(true);
+    history.replaceState(null, "", "/settings?tab=appearance");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await flush();
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(true);
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-v2-tab="interface-layout"]')!.click());
+    await flush();
+
+    const focusBtn = host.querySelector<HTMLButtonElement>("[data-settings-focus-mode-toggle]");
+    expect(focusBtn).not.toBeNull();
+    expect(focusBtn!.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => focusBtn!.click());
+    await flush();
+    expect(readSettingsFocusMode()).toBe(false);
+    expect(appShell.hasAttribute("data-settings-focused")).toBe(false);
+    expect(host.querySelector("[data-settings-focus-mode-toggle]")).toBeNull();
+  });
 });

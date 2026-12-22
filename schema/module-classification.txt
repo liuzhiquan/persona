@@ -415,6 +415,7 @@ go server/internal/assistant/noderecovery core
 go server/internal/assistant/nodeupdate core
 go server/internal/assistant/northstar core
 go server/internal/assistant/northstarweekly core
+go server/internal/assistant/northstarweekly/integration core
 go server/internal/assistant/notifygate core
 go server/internal/assistant/notifylog core
 go server/internal/assistant/onboardpreset core
@@ -642,6 +643,7 @@ go server/internal/assistant/undeliveredbg core
 go server/internal/assistant/urgentcall core
 go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
+go server/internal/assistant/views/integration core
 go server/internal/assistant/visualanswers core
 go server/internal/assistant/visualevidence core
 go server/internal/assistant/watchstall core

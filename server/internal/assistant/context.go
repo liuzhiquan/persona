@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/contextbudget"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -89,12 +90,14 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))
 				}
 			}
-			s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
+			s.beginRecallTurn(ctx, p, dedup)
 			return s.contextResult(ctx, p, text, "", false)
 		}
+		contextbudget.Step(ctx, "snapshot")
 		snapshot, revision = s.contextSnapshotRev(ctx, s.snapshotScope(ctx, p.MachineID, p.SessionID), background, s.isMain(ctx, p.SessionID), leaderDirect, mainKnown, p.MachineID, p.SessionID, func() string {
 			return s.tierLookup(ctx, p.MachineID, p.SessionID, background)
 		})
+		contextbudget.Step(ctx, "memory")
 		switch {
 		case direct: // memory and topics are read with the tools
 		case leaderDirect:
@@ -110,7 +113,8 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			}
 		}
 	}
-	s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
+	s.beginRecallTurn(ctx, p, dedup)
+	contextbudget.Step(ctx, "directions")
 	modelLed := s.modelLedOrchestration(ctx)
 	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).workGuideOn(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}
@@ -151,6 +155,12 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	return res
 }
 
+func (s *Service) beginRecallTurn(ctx context.Context, p ContextParams, sent *memrecall.TurnDedup) {
+	contextbudget.BeginTurn(ctx, sent, func(sent *memrecall.TurnDedup) {
+		s.live.turnRecall.BeginTurnWithContext(p.SessionID, sent, p.Query, p.Cwd)
+	})
+}
+
 func (s *Service) directionClearSnapshot(ctx context.Context, machine, session string) string {
 	return s.directionClearSnapshotWith(ctx, machine, session, nil)
 }
@@ -180,6 +190,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 // background supervisor's announcement (backgroundStarted, "" for none) to confirm, the compaction instructions and,
 // unless this is a clean round, the compaction recovery.
 func (s *Service) contextResult(ctx context.Context, p ContextParams, text, backgroundStarted string, cleanRound bool) ContextResult {
+	contextbudget.Step(ctx, "receipts and recovery")
 	if !cleanRound && p.MachineID != "" && p.SessionID != "" {
 		text = appendSnapshotSection(text, s.approvalDurable().FormatOwnPendingMessageSends(ctx, p.MachineID, p.SessionID, s.physicalAliases))
 	}
@@ -206,7 +217,7 @@ type contextState struct {
 	at                  time.Time
 	took, wait, slowest time.Duration // took: how long the read snap came from took; wait, slowest: tests' snapshotWait, snapshotSlowest (0: the consts)
 	snapping            chan struct{} // closed when the snapshot being taken is in
-	rev                 contextRevisions
+	rev                 contextbudget.Revisions
 	turnRecall          memrecall.TurnRecallLedger
 	standing            memoryapp.Pins
 	phone               livesnapshot.PhoneActivity
@@ -256,7 +267,7 @@ func (s *Service) contextSnapshot(ctx context.Context, scope string, background 
 }
 
 // contextSnapshotRev is contextSnapshot (main: of the main conversation) and the revision the snapshot's live part was read at
-// (contextRevisions). leaderDirect: a direction leader under the direct prompt profile (leaderDirectOn), which gets
+// (contextbudget.Revisions). leaderDirect: a direction leader under the direct prompt profile (leaderDirectOn), which gets
 // the direct snapshot of its scope. mainKnown: only a conversation known to be in the main space may see its
 // schedule and notifications. machine/self ("" for none known) mark the questions this conversation itself asked.
 func (s *Service) contextSnapshotRev(ctx context.Context, scope string, background, main, leaderDirect, mainKnown bool, machine, self string, lookup func() string) (string, int64) {
@@ -276,8 +287,8 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if wait != nil {
 		limit := most
 		switch {
-		case snap == nil || time.Since(at) > snapshotStale:
-			limit = slowest // nothing usable yet: wait for the sources' own deadlines
+		case snap == nil || time.Since(at) > snapshotStale && time.Since(snap.Now) > snapshotStale:
+			limit = slowest // nothing usable yet (one marked outdated, at zero, is as old as its read): wait for the sources' own deadlines
 		case took > most:
 			limit = 0 // the last read came too late for a message: this one goes with the snapshot it read
 		}
@@ -312,7 +323,8 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if mainKnown {
 		s.notifiedView(ctx) // Warm the log before taking the revision lock.
 	}
-	rev := cs.rev.readLive(func() {
+	contextbudget.Step(ctx, "plans and notifications")
+	rev := cs.rev.ReadLive(ctx, func() {
 		if mainKnown {
 			s.schedule().FillSnapshot(ctx, "", &out)
 			var ok bool
@@ -760,6 +772,6 @@ func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) 
 	dedup := memrecall.NewTurnDedup()
 	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
 	text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
-	s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
+	s.beginRecallTurn(ctx, p, dedup)
 	return s.contextResult(ctx, p, text, "", true), true
 }

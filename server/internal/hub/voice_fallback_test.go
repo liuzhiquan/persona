@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hubedge"
 )
 
 // configurableVoiceBackend is a fake voice extension unix-socket server whose behavior can be switched at runtime
@@ -316,7 +317,7 @@ func waitLocalVoiceReady(t *testing.T, hub *voiceMeshHub, token string) {
 
 func startPublicMemberServer(t *testing.T, member *voiceMeshHub) *httptest.Server {
 	t.Helper()
-	memberPub := httptest.NewUnstartedServer(idleBodies(member.h.routes()))
+	memberPub := httptest.NewUnstartedServer(hubedge.IdleBodies(member.h.routes()))
 	memberPub.EnableHTTP2 = true
 	memberPub.Config.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
 		return context.WithValue(ctx, publicProxyKey{}, true)

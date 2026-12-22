@@ -5,7 +5,7 @@ import { useAssistantTitle, useManagerOffline } from "../../manager-hooks";
 import { SessionDetailNotice } from "../../../ui/SessionDetailNotice";
 import { defaultManager, sameManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../../lib/manager-choice";
 import { ReviewSourceContext } from "../../../ui/review-source-context";
-import { supervisorHeld } from "../../../lib/supervisor-held";
+import { supervisorHeld, userCards } from "../../../lib/supervisor-held";
 import { taskInConversation } from "../../../lib/task-cards";
 import { byTime } from "../../../lib/times";
 import { decisionLaterKey } from "../../../lib/assistant-entries";
@@ -4950,11 +4950,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [bothWait, decisionTodo?.id, decisionTodo?.ask?.asked_at]);
   const showDecision = decisionHere && (!pendingCards || decisionOpen);
   const decisionAsk = decisionTodo && openAsk(decisionTodo);
+  // behind the decision, a card its task's supervisor holds is listed but not counted, as in the stack (#38758)
+  const owedBehind = userCards(stacked).length;
   const swapRow = bothWait && (
     <FoldRow
       // the same words the stack's own folded row uses, so one row shape says one thing; it counts what it stands for:
       // the decision while the Agent's cards lead, the cards behind it once the decision does
-      label={t("chat-interactions.pending", { count: decisionOpen ? Math.max(1, stacked.length) : 1 })}
+      label={!decisionOpen ? t("chat-interactions.pending", { count: 1 }) : owedBehind ? t("chat-interactions.pending", { count: owedBehind }) : t("chat-interactions.queue_show_all")}
+      needs={!decisionOpen || owedBehind > 0}
       detail={decisionOpen
         ? [...stacked].map(cardLine).join(" · ")
         : `${t("assistant-tasks.review_needs_user")} · ${decisionAsk?.headline || decisionAsk?.question || decisionAsk?.verdict || ""}`}
@@ -5339,7 +5342,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
         />
       )}
-      {outlineConversation && <Suspense fallback={null}><PinnedOutline conversation={outlineConversation} main={isMain} mainConversation={mainConversation} /></Suspense>}
+      {outlineConversation && <Suspense fallback={null}><PinnedOutline conversation={outlineConversation} main={isMain} mainConversation={mainConversation} manager={session?.manager || assistantManager || activeManager} /></Suspense>}
       <div ref={setStageEl} data-chat-stage className="shrink-0 empty:hidden" />
       <div className="relative min-h-0 flex-1">
         <ChatActionsContext.Provider value={actions}>

@@ -73,7 +73,7 @@ describe("DirectionOutline", () => {
   it("draws five tabs with counts, source icons, status marks and stamps", async () => {
     const f = fakeClient(answer([leaf("a"), leaf("b", { source_kind: "task", status: "interrupted" }), leaf("c", { read: true, status: "blocked" })]));
     await render({ client: f.client });
-    const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+    const tabs = [...host.querySelectorAll('[role="radio"]')].map((t) => t.textContent);
     expect(tabs).toEqual(["All3", "Unread1", "Read1", "Active / blocked1", "Cleared"]);
     expect(q('[data-outline-node="a"] [data-outline-source]')?.dataset.outlineSource).toBe("chat");
     expect(q('[data-outline-node="b"] [data-outline-source]')?.dataset.outlineSource).toBe("task");
@@ -88,7 +88,7 @@ describe("DirectionOutline", () => {
   it("asks the manager for the tab picked", async () => {
     const f = fakeClient(answer([leaf("a")]));
     await render({ client: f.client });
-    await press(host.querySelectorAll('[role="tab"]')[4]);
+    await press(host.querySelectorAll('[role="radio"]')[4]);
     expect(f.queries.at(-1)?.view).toBe("cleared");
   });
 
@@ -193,5 +193,131 @@ describe("DirectionOutline", () => {
     expect(f.queries.at(-1)?.direction).toBe("");
     await press(q('[aria-label="Close outline"]'));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("picks a view in a radio group, not tabs, one keyboard stop with the counts", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    await render({ client: f.client });
+    expect(host.querySelector('[role="tablist"], [role="tab"]')).toBeNull();
+    const group = q('[role="radiogroup"]');
+    expect(group?.getAttribute("aria-label")).toBe("Outline views");
+    const radios = [...host.querySelectorAll<HTMLElement>('[role="radio"]')];
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+    await act(async () => { radios[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    expect(f.queries.at(-1)?.view).toBe("unread");
+    expect(q('[data-outline-view="unread"]')?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("gives every row-end icon button a 44 × 44 touch target", async () => {
+    const f = fakeClient(answer([leaf("a"), leaf("b", { cleared_at: "2026-12-22T01:00:00Z" })]));
+    await render({ client: f.client });
+    for (const label of ["Mark read (press twice to clear)", "Rename", "Clear"]) {
+      expect(q(`[data-outline-node="a"] [aria-label="${label}"]`)?.className).toContain("touch-hit");
+    }
+    expect(q('[data-outline-node="b"] [aria-label="Put back in the outline"]')?.className).toContain("touch-hit");
+    await press(q('[data-outline-node="a"] [data-outline-check]'));
+    await wait(DOUBLE_PRESS_MS);
+    expect(q('[data-outline-node="a"] [data-outline-check]')?.className).toContain("touch-hit");
+  });
+
+  it("renames a group from a keyboard-reachable ✎", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    await render({ client: f.client });
+    const pencil = q<HTMLButtonElement>('[data-outline-group] [data-outline-group-rename]');
+    expect(pencil?.tagName).toBe("BUTTON");
+    expect(pencil?.getAttribute("aria-label")).toBe("Rename group “Group one”");
+    expect(pencil?.className).toContain("focus-visible:opacity-100");
+    await press(pencil);
+    const input = q<HTMLInputElement>("[data-outline-group] input");
+    expect(input?.value).toBe("Group one");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed group");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(f.calls).toEqual(["edit g1 Renamed group"]);
+  });
+
+  it("drops a pending Undo's reload when the view changes, so the old query never draws over the new one", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    await render({ client: f.client });
+    await press(q('[data-outline-node="a"] [aria-label="Clear"]'));
+    expect(q('[data-outline-undo="a"]')).not.toBeNull();
+    await press(q('[data-outline-view="read"]'));
+    expect(q('[data-outline-undo="a"]')).toBeNull();
+    const reads = f.queries.length;
+    await wait(OUTLINE_UNDO_MS);
+    expect(f.queries.length).toBe(reads);
+    expect(f.queries.at(-1)?.view).toBe("read");
+  });
+
+  it("reads with the query on screen when an Undo ends after the grouping changed", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    await render({ client: f.client });
+    await press(q('[data-outline-node="a"] [aria-label="Clear"]'));
+    await press([...host.querySelectorAll("button")].find((b) => b.textContent === "By day")!);
+    await wait(OUTLINE_UNDO_MS);
+    expect(f.queries.every((x, i) => i === 0 || x.groupBy === "day")).toBe(true);
+  });
+
+  it("puts the read mark back and reads again when the manager refuses it", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    let fail!: (e: Error) => void;
+    f.client.ack = vi.fn(() => new Promise<never>((_, reject) => { fail = reject; }));
+    await render({ client: f.client });
+    await press(q('[data-outline-node="a"] [data-outline-check]'));
+    await wait(DOUBLE_PRESS_MS);
+    expect(q('[data-outline-node="a"] [data-outline-check]')?.dataset.outlineCheck).toBe("read");
+    const reads = f.queries.length;
+    await act(async () => { fail(new Error("refused")); });
+    expect(q('[data-outline-node="a"] [data-outline-check]')?.dataset.outlineCheck).toBe("unread");
+    expect(f.queries.length).toBe(reads + 1);
+    expect(q('[role="alert"]')?.textContent).toBe("Couldn't save that change. The outline shows what was saved.");
+  });
+
+  it("puts the old title back and reads again when a rename is refused", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    f.client.edit = vi.fn(async () => { throw new Error("refused"); });
+    await render({ client: f.client });
+    await press(q('[data-outline-node="a"] [aria-label="Rename"]'));
+    const input = q<HTMLInputElement>('[data-outline-node="a"] input');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const reads = f.queries.length;
+    await act(async () => { input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(q('[data-outline-node="a"] [data-outline-open]')?.textContent).toBe("Item a");
+    expect(f.queries.length).toBe(reads + 1);
+    expect(q('[role="alert"]')).not.toBeNull();
+  });
+
+  it("restores only after a slow clear has landed, so Undo is never cleared again", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    let landed!: () => void;
+    f.client.clear = vi.fn((id: string) => new Promise<number>((resolve) => { landed = () => { f.calls.push(`clear ${id}`); resolve(1); }; }));
+    await render({ client: f.client });
+    const check = q('[data-outline-node="a"] [data-outline-check]');
+    await press(check);
+    await press(check);
+    await press(q('[data-outline-undo="a"] button'));
+    expect(f.calls).toEqual(["ack a"]);
+    await act(async () => { landed(); });
+    expect(f.calls).toEqual(["ack a", "clear a", "restore a", "unack a"]);
+  });
+
+  it("names its manager on every read and change", async () => {
+    const f = fakeClient(answer([leaf("a")]));
+    await render({ client: f.client, manager: "m2" });
+    expect(f.client.list).toHaveBeenLastCalledWith(expect.anything(), "m2");
+    await press(q('[data-outline-node="a"] [aria-label="Clear"]'));
+    expect(f.client.clear).toHaveBeenLastCalledWith("a", "m2");
+    await press([...host.querySelectorAll("button")].find((b) => b.textContent === "Clear all read")!);
+    expect(f.client.clearRead).toHaveBeenLastCalledWith(undefined, "m2");
+    const reads = f.queries.length;
+    await render({ client: f.client, manager: "m3" });
+    expect(f.queries.length).toBe(reads + 1);
+    expect(f.client.list).toHaveBeenLastCalledWith(expect.anything(), "m3");
   });
 });

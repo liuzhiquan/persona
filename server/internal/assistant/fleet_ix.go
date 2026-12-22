@@ -2020,12 +2020,12 @@ func (s *Service) refreshPendingCards() {
 
 // pendingOf are the pending interactions of the sessions in want (by computer, the session ids), by computer and
 // session, as they are held, in no order: without the task each agent works for (withTask), which a to-do's view
-// does not read. Claimed cards are skipped, machine IDs are canonicalized, and folded sub-agent / side-session cards
-// are resolved to their folded parent outside fleet.mu so to-do projections see supervisor-held child cards.
+// does not read. Claimed cards are skipped; fleetinventory.FileCards files the rest for the task views, a folded
+// sub-agent's or side session's card under the rows it folds under too, read outside fleet.mu, so to-do projections
+// see supervisor-held child cards.
 func (s *Service) pendingOf(want map[string]map[string]bool) map[[2]string][]proto.Interaction {
-	out := map[[2]string][]proto.Interaction{}
 	if len(want) == 0 {
-		return out
+		return map[[2]string][]proto.Interaction{}
 	}
 	s.fleet.mu.Lock()
 	snap := make([]proto.Interaction, 0, len(s.fleet.interactions))
@@ -2035,63 +2035,15 @@ func (s *Service) pendingOf(want map[string]map[string]bool) map[[2]string][]pro
 		}
 	}
 	s.fleet.mu.Unlock()
-	if len(snap) == 0 {
-		return out
-	}
-	canonWant := make(map[string]map[string]bool, len(want))
-	for m, ids := range want {
-		cm := s.canonical(m)
-		if canonWant[cm] == nil {
-			canonWant[cm] = map[string]bool{}
-		}
-		for sid, ok := range ids {
-			if ok {
-				canonWant[cm][sid] = true
-			}
-		}
-	}
-	seen := map[[2]string]map[string]bool{}
-	emit := func(m, sid string, ix proto.Interaction) {
-		if !canonWant[m][sid] {
-			return
-		}
-		k := [2]string{m, sid}
-		if seen[k] == nil {
-			seen[k] = map[string]bool{}
-		}
-		if ix.ID != "" && seen[k][ix.ID] {
-			return
-		}
-		if ix.ID != "" {
-			seen[k][ix.ID] = true
-		}
-		out[k] = append(out[k], ix)
-	}
-	for _, ix := range snap {
-		mid := s.canonical(ix.MachineID)
-		ix.MachineID = mid
-		if ix.FoldedUnder == "" {
-			underMid, under, as, side := s.foldedUnderWithMachine(mid, ix.SessionID)
-			if under != "" {
-				ix.FoldedUnder = under
-				ix.FoldedAs = as
-				ix.FoldedSide = side
-				if underMid != "" {
-					ix.FoldedUnderMachineID = s.canonical(underMid)
-				}
-			}
-		} else if ix.FoldedUnderMachineID != "" {
-			ix.FoldedUnderMachineID = s.canonical(ix.FoldedUnderMachineID)
-		}
-		emit(mid, ix.SessionID, ix)
-		if ix.FoldedUnder != "" {
-			emit(cmp.Or(ix.FoldedUnderMachineID, mid), ix.FoldedUnder, ix)
-		}
-		if ix.FoldedSide != "" {
-			emit(mid, ix.FoldedSide, ix)
-		}
-	}
-	return out
+	return fleetinventory.FileCards(snap, want, s.canonical, s.foldPlace)
+}
+
+// foldPlace is sid's Fold.Placement and Fold.Via in machine's last complete list (FileCards, HeldOnlySessions).
+func (s *Service) foldPlace(machine, sid string) (underMachine, under, as, side string, via []string) {
+	s.fleet.foldMu.Lock()
+	defer s.fleet.foldMu.Unlock()
+	underMachine, under, as, side = s.fleet.folds[machine].Placement(sid)
+	return underMachine, under, as, side, s.fleet.folds[machine].Via(sid)
 }
 
 // heldOnlySessions snapshots unclaimed cards before projecting the sessions held only by a supervisor or assistant.
@@ -2104,10 +2056,7 @@ func (s *Service) heldOnlySessions() map[[2]string]bool {
 		}
 	}
 	s.fleet.mu.Unlock()
-	return fleetinventory.HeldOnlySessions(snap, s.canonical, func(mid, sid string) (string, string, string) {
-		underMid, under, _, side := s.foldedUnderWithMachine(mid, sid)
-		return underMid, under, side
-	})
+	return fleetinventory.HeldOnlySessions(snap, s.canonical, s.foldPlace)
 }
 
 // cardStateChanged refreshes todo views and the direction tree when a card is routed, escalated, or resolved, even if

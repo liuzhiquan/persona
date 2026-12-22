@@ -441,3 +441,80 @@ func TestIngestReopensOnATitleOnlyChange(t *testing.T) {
 		t.Fatalf("same title again = %+v", r)
 	}
 }
+
+// renameRig drives one direction's outline the way the owner and the extractor do: ingest one candidate, rename a
+// node, read the tree.
+type renameRig struct {
+	t *testing.T
+	x *harness
+}
+
+func (r renameRig) ingest(c assistantwire.OutlineCandidate) {
+	r.t.Helper()
+	var res assistantwire.OutlineIngestResult
+	if code := r.x.do("POST", "/api/v1/assistant/overview-outline/ingest", assistantwire.OutlineIngest{DirectionID: "dir-a", Candidates: []assistantwire.OutlineCandidate{c}}, &res); code != http.StatusOK || res.Created != 1 {
+		r.t.Fatalf("ingest %s = %d %+v", c.SourceKey, code, res)
+	}
+}
+
+func (r renameRig) rename(id assistantwire.OutlineNodeID, title string) {
+	r.t.Helper()
+	if code := r.x.do("PATCH", "/api/v1/assistant/overview-outline/nodes/"+string(id), assistantwire.OutlineNodeEdit{Title: &title}, nil); code != http.StatusOK {
+		r.t.Fatalf("rename to %q = %d", title, code)
+	}
+}
+
+func (r renameRig) tree() []assistantwire.OutlineNode {
+	r.t.Helper()
+	a := r.x.list("direction_id=dir-a&group_by=direction")
+	if len(a.Sections) != 1 {
+		r.t.Fatalf("sections = %+v", a.Sections)
+	}
+	return a.Sections[0].Nodes
+}
+
+// The extractor only sees current titles, so after the owner renames a group the next candidate names it by its new
+// title: it files under the renamed group instead of making a duplicate.
+func TestIngestFilesUnderAGroupRenamedByTheOwner(t *testing.T) {
+	r := renameRig{t: t, x: newHarness(t)}
+	r.ingest(assistantwire.OutlineCandidate{SourceKey: "q1", Group: "Login timeout", Subgroup: "Cross-check",
+		Title: "Login timeout: proxy ruled out", Status: assistantwire.OutlineStatusConcluded})
+	group := r.tree()[0]
+	sub := group.Children[0]
+
+	// The owner renames the group; the next candidates name it by the new title (also in another case and spacing).
+	r.rename(group.ID, "Sign-in delays")
+	r.ingest(assistantwire.OutlineCandidate{SourceKey: "q2", Group: "  sign-in   DELAYS ", Title: "Sign-in delays: DNS ruled out",
+		Status: assistantwire.OutlineStatusConcluded})
+	r.ingest(assistantwire.OutlineCandidate{SourceKey: "q3", Group: "Sign-in delays", Subgroup: "Cross-check",
+		Title: "Sign-in delays: TLS ruled out", Status: assistantwire.OutlineStatusConcluded})
+
+	nodes := r.tree()
+	want := "Sign-in delays|Sign-in delays > Cross-check|Sign-in delays > Cross-check > Login timeout: proxy ruled out|" +
+		"Sign-in delays > Cross-check > Sign-in delays: TLS ruled out|Sign-in delays > Sign-in delays: DNS ruled out"
+	if got := strings.Join(titles(nodes), "|"); got != want {
+		t.Fatalf("tree = %s\nwant %s", got, want)
+	}
+	if len(nodes) != 1 || nodes[0].ID != group.ID || nodes[0].Children[0].ID != sub.ID {
+		t.Fatalf("renamed nodes lost their identity: %+v", nodes)
+	}
+}
+
+// The same for a subgroup the owner renamed under a group they kept.
+func TestIngestFilesUnderASubgroupRenamedByTheOwner(t *testing.T) {
+	r := renameRig{t: t, x: newHarness(t)}
+	r.ingest(assistantwire.OutlineCandidate{SourceKey: "b1", Group: "Billing", Subgroup: "Refunds", Title: "Billing: refund delay found",
+		Status: assistantwire.OutlineStatusConcluded})
+	sub := r.tree()[0].Children[0]
+	r.rename(sub.ID, "Chargebacks")
+	r.ingest(assistantwire.OutlineCandidate{SourceKey: "b2", Group: "Billing", Subgroup: "chargebacks", Title: "Billing: chargeback rule fixed",
+		Status: assistantwire.OutlineStatusConcluded})
+	nodes := r.tree()
+	want := "Billing|Billing > Chargebacks|Billing > Chargebacks > Billing: refund delay found|Billing > Chargebacks > Billing: chargeback rule fixed"
+	if got := strings.Join(titles(nodes), "|"); got != want {
+		t.Fatalf("tree = %s\nwant %s", got, want)
+	}
+	if len(nodes[0].Children) != 1 || nodes[0].Children[0].ID != sub.ID {
+		t.Fatalf("renamed subgroup lost its identity: %+v", nodes)
+	}
+}

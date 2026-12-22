@@ -207,7 +207,6 @@ var terminalSources = []string{
 	"internal/hub/doctor.go",
 	"internal/hub/setup.go",
 	"internal/hub/setup_config.go",
-	"internal/hub/setup_database.go",
 	"internal/hub/setup_finish.go",
 	"internal/hub/setup_service.go",
 	"internal/hub/setup_manager.go",

@@ -52,11 +52,16 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 			return false
 		}
 	}
-	if m.ID == githubwire.ID || m.ID == mailID {
-		if m.ID == mailID && !mailHandoff(m) || m.ID == githubwire.ID && !githubHandoff(m) {
+	switch m.ID {
+	case mailID:
+		if !mailHandoff(m) || !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions) {
 			return false
 		}
-		if !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions) {
+	case githubwire.ID:
+		// GitHub's contract lives in github_handoff.go: the A2 package adds a
+		// closed connector/UI/network delta, and only its new CI-log host may
+		// still await the owner's explicit permission confirmation.
+		if !githubHandoffUpgrade(old.Full, m) || !githubGrantAllows(old, m) {
 			return false
 		}
 	}
@@ -195,35 +200,6 @@ func (ps *extensions) voiceStaysBuiltin(ctx context.Context, old *extension.Exte
 	}
 	return ps.voiceGatewayState(ctx) != nil || ps.voiceVolcSpec(ctx, false) != nil || ps.voiceDeepSeekSpec(ctx, false) != nil ||
 		voiceArchiveSet(ps.reg.SavedConfig(old))
-}
-
-// The connector id owns the historical sealed login, even on a build
-// without the module. Another extension cannot claim it by contribution.
-func claimsGitHub(m *extension.Manifest) bool {
-	return m.ID == githubwire.ID || slices.Contains(m.Items("connectors"), githubwire.ID)
-}
-
-func githubHandoff(m *extension.Manifest) bool {
-	if m == nil || m.ID != githubwire.ID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
-		return false
-	}
-	items := m.Connectors()
-	if len(items) != 1 || items[0].ID != m.ID || items[0].SendsAsUser || len(items[0].WritePolicies) != 0 || len(items[0].ArchiveSources) != 0 {
-		return false
-	}
-	allowed := extension.Permissions{GhLogin: true, Network: []string{"github.com", "api.github.com", "avatars.githubusercontent.com", "*.actions.githubusercontent.com"}}
-	return allowed.Covers(m.Permissions) && m.Permissions.GhLogin && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil &&
-		slices.Equal(slices.Sorted(slices.Values(items[0].Capabilities)), []string{"actions", "archive", "catalog", "events", "inbox", "login", "machines", "options", "recall", "settle", "status", "threads", "tools"})
-}
-
-func (h *Manager) trustedGitHub(rec extension.Record, m *extension.Manifest) bool {
-	if rec.ID != githubwire.ID || rec.Remote != nil || !githubHandoff(m) || !rec.Granted.Covers(m.Permissions) {
-		return false
-	}
-	if rec.Source == extension.SourceBuiltin {
-		return rec.UsesPublicRuntime()
-	}
-	return h.signedOfficialPackage(rec)
 }
 
 func (h *Manager) signedOfficialPackage(rec extension.Record) bool {

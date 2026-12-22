@@ -195,3 +195,41 @@ func TestFoldedSubagentSupervisorHeldAndMixedCards(t *testing.T) {
 		}
 	})
 }
+
+// A sub-agent's card is filed under each row on its way up that a task runs on (fleetinventory.FileCards), a copy there
+// folded under that row. Held, it is Persona's work, also beside a card of the owner's; handed over, the owner's at once;
+// a task whose runs are the sub-agent's task Agent and the row that Agent folds under sees it twice and asks it once.
+func TestASubagentCardTheRowsOnItsWayUpSee(t *testing.T) {
+	run := func(sid string) proto.Session {
+		return proto.Session{MachineID: "m-alpha", SessionID: sid, Status: proto.StatusBlocked, State: proto.StateNeedsYou, StateSince: hours(-1), UpdatedAt: hours(-1)}
+	}
+	card := func(id, under string, held bool) proto.Interaction {
+		return proto.Interaction{ID: id, MachineID: "m-alpha", SessionID: "s-sub", FoldedUnder: under, Kind: proto.IxScreen, Delegating: held, CreatedAt: hours(-1)}
+	}
+	for _, c := range []struct {
+		name     string
+		runs     []string
+		cards    []proto.Interaction
+		needsYou bool
+	}{
+		{"held", []string{"s-agent"}, []proto.Interaction{card("ix-1", "s-agent", true)}, false},
+		{"handed over", []string{"s-agent"}, []proto.Interaction{card("ix-1", "s-agent", false)}, true},
+		{"one held, one handed over", []string{"s-agent"}, []proto.Interaction{card("ix-1", "s-agent", false), card("ix-2", "s-agent", true)}, true},
+		{"seen by two runs", []string{"s-agent", "s-root"}, []proto.Interaction{card("ix-1", "s-agent", false), card("ix-1", "s-root", false)}, true},
+		{"two cards with no id", []string{"s-agent", "s-root"}, []proto.Interaction{card("", "s-agent", false), card("", "s-root", false)}, true},
+	} {
+		f := Facts{ID: "todo_alpha_sub", Title: "Run the alpha checks", CreatedAt: hours(-4), UpdatedAt: hours(-1), Interactions: c.cards,
+			Supervision: &Supervision{Supervisor: "dir-alpha", UpdatedAt: hours(-2)}}
+		for _, sid := range c.runs {
+			f.Agents, f.Sessions = append(f.Agents, Agent{MachineID: "m-alpha", SessionID: sid}), append(f.Sessions, run(sid))
+		}
+		v := Views([]Facts{f}, testNow)[0]
+		want := 1 // cards with no id are never taken for one card: each run asks its own
+		if c.cards[0].ID == "" {
+			want = len(c.runs)
+		}
+		if got := v.Section == assistantwire.TodoListSectionNeedsYou; got != c.needsYou || c.needsYou && (len(v.Asks) != want || string(v.Asks[0].Interaction) != c.cards[0].ID) {
+			t.Errorf("%s: %s/%s asks %+v, want needs_you=%v with %d asks", c.name, v.Section, v.Reason, v.Asks, c.needsYou, want)
+		}
+	}
+}

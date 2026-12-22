@@ -11,13 +11,52 @@ import (
 )
 
 const (
-	composerActions = "core/composer.actions"
-	composerStatus  = "core/composer.status-bar"
+	composerActions  = "core/composer.actions"
+	composerStatus   = "core/composer.status-bar"
+	composerTrailing = "core/composer.trailing-actions"
+
+	legacyComposerSlot = "in-composer"
+	composerLeftSlot   = "in-composer-left"
+	composerRightSlot  = "in-composer-right"
 )
+
+// CanonicalComposerSlots interprets the pre-left/right slot at its old input-row position. Only the two leading
+// controls belonged on the left; every other legacy in-composer entry belonged with the model and voice controls.
+func CanonicalComposerSlots(buckets []assistantwire.UIPlacementBucket) []assistantwire.UIPlacementBucket {
+	buckets = slices.Clone(buckets)
+	for i := range buckets {
+		switch buckets[i].RegionID {
+		case composerActions, composerStatus, composerTrailing:
+		default:
+			continue
+		}
+		buckets[i].Entries = slices.Clone(buckets[i].Entries)
+		for j := range buckets[i].Entries {
+			entry := &buckets[i].Entries[j]
+			entry.Slot = canonicalComposerSlot(buckets[i].RegionID, entry.ID, entry.Slot)
+		}
+	}
+	return buckets
+}
+
+func canonicalComposerSlot(region assistantwire.UIPlacementRegionID, id assistantwire.UIPlacementID, slot assistantwire.UIPlacementSlotID) assistantwire.UIPlacementSlotID {
+	if slot != legacyComposerSlot {
+		return slot
+	}
+	switch region {
+	case composerActions, composerStatus, composerTrailing:
+		if id == "core/composer.open-attachments" || id == "core/composer.permission-mode" {
+			return composerLeftSlot
+		}
+		return composerRightSlot
+	default:
+		return slot
+	}
+}
 
 // ComposerBaseline folds the V1 catalog into the same region used to edit accepted layouts.
 func ComposerBaseline(buckets []assistantwire.UIPlacementBucket) []assistantwire.UIPlacementBucket {
-	return joinComposer(buckets, nil)
+	return joinComposer(CanonicalComposerSlots(buckets), nil)
 }
 
 func (row storedLayout) layout(unified bool) assistantwire.UIPlacementLayout {
@@ -25,6 +64,8 @@ func (row storedLayout) layout(unified bool) assistantwire.UIPlacementLayout {
 	if unified {
 		layout.Baseline = joinComposer(layout.Baseline, row.Baseline)
 		layout.Overrides = joinComposer(layout.Overrides, row.Overrides)
+		layout.Baseline = CanonicalComposerSlots(layout.Baseline)
+		layout.Overrides = CanonicalComposerSlots(layout.Overrides)
 	}
 	return layout
 }

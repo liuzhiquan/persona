@@ -161,38 +161,46 @@ type LaunchSourcesWire struct {
 	Capability string `json:"capability,omitempty"`
 }
 
+// ReadonlyFallbackWire records a tier candidate skipped because this host could not enforce read-only mode.
+type ReadonlyFallbackWire struct {
+	Preferred string `json:"preferred"`
+	Actual    string `json:"actual"`
+	Reason    string `json:"reason"`
+}
+
 // ResolvedLaunchWire is the single persisted and preflight-reused snapshot of launch.ResolvedLaunch.
 type ResolvedLaunchWire struct {
-	DelegatedReadScopes *DelegatedReadScopes `json:"delegated_read_scopes,omitempty"`
-	Machine             wireids.MachineID    `json:"machine_id"`
-	Runtime             string               `json:"runtime"`
-	Agent               string               `json:"agent,omitempty"`
-	Channel             string               `json:"channel"`
-	Model               string               `json:"model,omitempty"`
-	Effort              string               `json:"effort,omitempty"`
-	WireModel           string               `json:"wire_model,omitempty"`
-	WireEffort          string               `json:"wire_effort,omitempty"`
-	Folded              bool                 `json:"folded,omitempty"`
-	Tier                proto.EdgeTier       `json:"tier,omitempty"`
-	Speed               string               `json:"speed,omitempty"`
-	Host                string               `json:"host,omitempty"`
-	Workdir             string               `json:"workdir,omitempty"`
-	Branch              string               `json:"branch,omitempty"`
-	Capability          string               `json:"capability"`
-	Outbound            string               `json:"outbound"`
-	PlanThen            string               `json:"plan_then,omitempty"`
-	LegacyLauncher      string               `json:"legacy_launcher,omitempty"`
-	LegacyMode          string               `json:"legacy_mode"`
-	ConfiguredMode      string               `json:"configured_mode,omitempty"`
-	ParentMachine       wireids.MachineID    `json:"parent_machine,omitempty"`
-	ParentSession       wireids.SessionID    `json:"parent_session,omitempty"`
-	Todo                string               `json:"todo_id,omitempty"`
-	Preset              string               `json:"preset,omitempty"`
-	RequestedPreset     string               `json:"requested_preset,omitempty"`
-	PresetDisplayName   string               `json:"preset_display_name,omitempty"`
-	ActualModel         string               `json:"actual_model,omitempty"`
-	Sources             LaunchSourcesWire    `json:"sources"`
-	Notices             []LaunchNoticeWire   `json:"notices,omitempty"`
+	DelegatedReadScopes *DelegatedReadScopes  `json:"delegated_read_scopes,omitempty"`
+	Machine             wireids.MachineID     `json:"machine_id"`
+	Runtime             string                `json:"runtime"`
+	Agent               string                `json:"agent,omitempty"`
+	Channel             string                `json:"channel"`
+	Model               string                `json:"model,omitempty"`
+	Effort              string                `json:"effort,omitempty"`
+	WireModel           string                `json:"wire_model,omitempty"`
+	WireEffort          string                `json:"wire_effort,omitempty"`
+	Folded              bool                  `json:"folded,omitempty"`
+	Tier                proto.EdgeTier        `json:"tier,omitempty"`
+	Speed               string                `json:"speed,omitempty"`
+	Host                string                `json:"host,omitempty"`
+	Workdir             string                `json:"workdir,omitempty"`
+	Branch              string                `json:"branch,omitempty"`
+	Capability          string                `json:"capability"`
+	Outbound            string                `json:"outbound"`
+	PlanThen            string                `json:"plan_then,omitempty"`
+	LegacyLauncher      string                `json:"legacy_launcher,omitempty"`
+	LegacyMode          string                `json:"legacy_mode"`
+	ConfiguredMode      string                `json:"configured_mode,omitempty"`
+	ParentMachine       wireids.MachineID     `json:"parent_machine,omitempty"`
+	ParentSession       wireids.SessionID     `json:"parent_session,omitempty"`
+	Todo                string                `json:"todo_id,omitempty"`
+	Preset              string                `json:"preset,omitempty"`
+	RequestedPreset     string                `json:"requested_preset,omitempty"`
+	PresetDisplayName   string                `json:"preset_display_name,omitempty"`
+	ActualModel         string                `json:"actual_model,omitempty"`
+	ReadonlyFallback    *ReadonlyFallbackWire `json:"readonly_fallback,omitempty"`
+	Sources             LaunchSourcesWire     `json:"sources"`
+	Notices             []LaunchNoticeWire    `json:"notices,omitempty"`
 }
 
 // TaskCardBody carries a task wake or the launch binding recorded before its session exists.

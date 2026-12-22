@@ -170,6 +170,16 @@ run_packages() {
   run_swift_package PersonaNavigationSchedules 300
   run_swift_package PersonaInputKit 300
   run_swift_package PersonaScreenCore 300
+  local sk_resolved="$CI_ROOT/apple/Packages/PersonaScreenKit/Package.resolved"
+  local had_sk_resolved=0
+  [ -e "$sk_resolved" ] && had_sk_resolved=1
+  local sk_rc=0
+  run_swift_package PersonaScreenKit 300 || sk_rc=$?
+  [ "$had_sk_resolved" = 1 ] || rm -f "$sk_resolved"
+  [ "$sk_rc" = 0 ] || return "$sk_rc"
+  ci_run 'isolation-lint Linux Swift tests' 300 "$SWIFT_BIN" test \
+    --package-path "$CI_ROOT/scripts/test/isolation-lint" \
+    --scratch-path "$SCRATCH/isolation-lint"
 }
 
 run_e2e_only() {

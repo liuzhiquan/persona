@@ -1,13 +1,21 @@
 // Pure Spaces preview scene (`core/projects.spaces-actions`; lazy-loaded).
-// Mirrors Space.tsx + SpacePage.tsx header actions, linked tasks bar, and Space Notes card with zero network side effects.
-import "../../styles/scenes-secondary.css";
+// Composes real presentational Space atoms (SpaceHeroAtom, SpaceNotesSectionAtom, SpaceLinkedRowAtom)
+// + real SectionTitle, Button/IconButton/Menu styling with zero network side effects.
 import { t } from "../../../../../i18n";
-import { IconButton, Menu, useMenu } from "../../../../../ui/atoms";
+import { IconButton, Menu, cx, useMenu } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
+import { SectionTitle } from "../../../../assistant/parts";
+import {
+  SPACE_HEADER_CLASS,
+  SPACE_NOTES_CARD_CLASS,
+  SpaceHeroAtom,
+  SpaceLinkedRowAtom,
+} from "../../../../spaces/SpaceAtoms";
 import {
   createPickItem,
   makeMenuItems,
   PreviewZone,
+  realButtonClass,
   visibleForBar,
   type PreviewSceneCommonProps,
 } from "../previewShared";
@@ -51,27 +59,31 @@ export function SpacesScene({
   const isCompact = formFactor === "compact";
 
   return (
-    <div className="uil-sec-shell" data-testid="uil-preview-spaces" data-compact={isCompact ? "true" : undefined}>
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page text-ink"
+      data-testid="uil-preview-spaces"
+      data-compact={isCompact ? "true" : undefined}
+    >
       <PreviewZone
         regionId={REGION_ID}
         activeRegionId={activeRegionId}
         focusedItemId={focusedItemId}
         onSelectZone={onSelectZone}
-        className="uil-sec-zone-fill"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        <header className="uil-sec-header">
-          <div className="uil-sec-header-title-wrap">
-            <span className="uil-sec-header-icon">
-              <Icon name="layers" size={14} />
-            </span>
-            <h3 className="uil-sec-header-title">{t("settings-ui-layout.sample_spaces_title")}</h3>
-          </div>
+        <header className={cx(SPACE_HEADER_CLASS, isCompact && "h-12 px-3")}>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-accent-ink">
+            <Icon name="layers" size={14} />
+          </span>
+          <h3 className="m-0 min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
+            {t("settings-ui-layout.sample_spaces_title")}
+          </h3>
 
-          <div className="uil-sec-toolbar" data-testid="uil-spaces-header-actions">
+          <div className="inline-flex shrink-0 items-center gap-1" data-testid="uil-spaces-header-actions">
             {headerExposed.map((entry) => (
               <div
                 key={entry.item.id}
-                className="uil-sec-icon-wrap"
+                className="inline-flex items-center justify-center"
                 data-ui-placement={entry.item.id}
                 data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
                 data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
@@ -114,75 +126,76 @@ export function SpacesScene({
           </div>
         </header>
 
-        <div className="uil-sec-scroll">
-          <div className="uil-sec-space-col">
-            <div className="uil-sec-space-hero">
-              <span className="uil-sec-space-badge">
-                <Icon name="layers" size={18} />
-              </span>
-              <h4 className="uil-sec-space-title">{t("settings-ui-layout.sample_spaces_title")}</h4>
-              <p className="uil-sec-space-desc">{t("settings-ui-layout.sample_spaces_desc")}</p>
-            </div>
+        <div className={cx("min-h-0 flex-1 overflow-y-auto", isCompact ? "p-3" : "px-5 py-4")}>
+          <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+            <SpaceHeroAtom
+              icon="layers"
+              title={t("settings-ui-layout.sample_spaces_title")}
+              description={t("settings-ui-layout.sample_spaces_desc")}
+              compact
+            />
 
-            <div className="uil-sec-space-composer">
-              <span>{t("settings-ui-layout.sample_spaces_ask_placeholder")}</span>
-              <Icon name="send" size={13} />
+            <div className="flex items-center justify-between gap-2 rounded-card border border-line bg-surface px-3.5 py-2.5 text-label text-ink-3 shadow-card">
+              <span className="truncate">{t("settings-ui-layout.sample_spaces_ask_placeholder")}</span>
+              <Icon name="send" size={13} className="shrink-0" />
             </div>
 
             <section>
-              <div className="uil-sec-section-head">
-                <h5 className="uil-sec-section-title">{t("settings-ui-layout.sample_spaces_linked_tasks")}</h5>
-                <div className="uil-sec-row-actions">
-                  {todoExposed.map((entry) => (
-                    <button
-                      key={entry.item.id}
-                      type="button"
-                      className="uil-sec-btn uil-sec-btn-quiet"
-                      data-ui-placement={entry.item.id}
-                      data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
-                      data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
-                      onClick={pickItem(REGION_ID, entry.item.id)}
-                    >
-                      <Icon name={entry.item.icon} size={12} />
-                      <span>{t(entry.item.titleKey)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <SectionTitle
+                center
+                right={
+                  todoExposed.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {todoExposed.map((entry) => (
+                        <button
+                          key={entry.item.id}
+                          type="button"
+                          className={realButtonClass("quiet")}
+                          data-ui-placement={entry.item.id}
+                          data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                          data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
+                          onClick={pickItem(REGION_ID, entry.item.id)}
+                        >
+                          <Icon name={entry.item.icon} size={13} />
+                          <span>{t(entry.item.titleKey)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : undefined
+                }
+              >
+                {t("settings-ui-layout.sample_spaces_linked_tasks")}
+              </SectionTitle>
 
-              <div className="uil-sec-card">
-                <div className="uil-sec-row-list">
-                  <div className="uil-sec-row">
-                    <Icon name="todo" size={13} />
-                    <span className="uil-sec-row-title">{t("settings-ui-layout.sample_spaces_task_1")}</span>
-                  </div>
-                  <div className="uil-sec-row">
-                    <Icon name="todo" size={13} />
-                    <span className="uil-sec-row-title">{t("settings-ui-layout.sample_spaces_task_2")}</span>
-                  </div>
-                </div>
+              <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                <SpaceLinkedRowAtom title={t("settings-ui-layout.sample_spaces_task_1")} />
+                <SpaceLinkedRowAtom title={t("settings-ui-layout.sample_spaces_task_2")} />
               </div>
             </section>
 
             <section>
-              <div className="uil-sec-section-head">
-                <h5 className="uil-sec-section-title">{t("settings-ui-layout.sample_spaces_readme_title")}</h5>
+              <div className="mb-1.5 flex items-center gap-2 px-1">
+                <h2 className="flex-1 text-label font-medium text-ink-3">
+                  {t("settings-ui-layout.sample_spaces_readme_title")}
+                </h2>
                 {editReadmeEntry && (
                   <button
                     type="button"
-                    className="uil-sec-btn uil-sec-btn-quiet"
+                    className={realButtonClass("quiet")}
                     data-ui-placement={editReadmeEntry.item.id}
                     data-ui-focused={focusedItemId === editReadmeEntry.item.id ? "true" : undefined}
                     data-ui-ghost={showHidden && editReadmeEntry.visibility === "hidden" ? "true" : undefined}
                     onClick={pickItem(REGION_ID, editReadmeEntry.item.id)}
                   >
-                    <Icon name={editReadmeEntry.item.icon} size={12} />
+                    <Icon name={editReadmeEntry.item.icon} size={13} />
                     <span>{t(editReadmeEntry.item.titleKey)}</span>
                   </button>
                 )}
               </div>
-              <div className="uil-sec-card uil-sec-card-pad">
-                <p className="uil-sec-space-readme">{t("settings-ui-layout.sample_spaces_readme_body")}</p>
+              <div className={SPACE_NOTES_CARD_CLASS}>
+                <p className="m-0 text-meta leading-relaxed text-ink-2">
+                  {t("settings-ui-layout.sample_spaces_readme_body")}
+                </p>
               </div>
             </section>
           </div>

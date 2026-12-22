@@ -706,6 +706,14 @@ func TestOrderedRoleReadonlyFallback(t *testing.T) {
 			if tc.want > 0 && (wire.Capability != "readonly" || !wire.SwappedLauncher() || pick.Args["effort_routing_note"] != nil || tc.draft.Model != "" && wire.EffectiveModel() != tc.draft.Model) {
 				t.Fatalf("fallback lost the request or reported the wrong reason: %+v, %+v", wire, pick)
 			}
+			if tc.want > 0 {
+				fallback := wire.ReadonlyFallback
+				if fallback == nil || fallback.Preferred != "agy-first, codex-open" || fallback.Actual != "codex" || fallback.Reason != ReadonlyFallbackReasonEnforcedUnavailable {
+					t.Fatalf("readonly fallback details = %+v", fallback)
+				}
+			} else if wire.ReadonlyFallback != nil {
+				t.Fatalf("unexpected readonly fallback details for non-fallback launch: %+v", wire.ReadonlyFallback)
+			}
 		})
 	}
 }

@@ -1151,11 +1151,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if !note.reopens() && handoff == nil {
 				lctx = ctx
 			}
-			// A nearly full Claude Code or Codex agent is compacted with its own /compact before the text goes in, by
-			// its node as it delivers, which checks again then (#11137): that takes minutes, so the wait is not the live
-			// send's. Any other send goes exactly as before.
-			if contextFull(c) && compactable(c) {
-				params["compact_if_full"] = true
+			// Live-only support must not authorize stopped resumes or busy-turn holds.
+			if idle := taskapp.IdleAgyCompact(c); contextFull(c) && (compactable(c) || idle) {
+				assistantwire.RequestCompactIfFull(params, idle)
 				var ccancel context.CancelFunc
 				lctx, ccancel = context.WithTimeout(context.WithoutCancel(ctx), compactSendWait)
 				defer ccancel()

@@ -1,33 +1,83 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
-import { uninstallExtension } from "../../../lib/extension-market";
+import type { InstalledPackMember } from "../../../lib/extension-discover";
+import { uninstallExtension, type PackMemberStatus } from "../../../lib/extension-market";
 import { dependentError, partialUninstall, type Dependent, type PackMember, type PartialUninstall } from "../../../lib/extension-model";
 import { extensionDetail, listExtensionsInfo } from "../../../lib/extensions";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
-import { Button, cx, Dialog, toast } from "../../../ui/atoms";
+import { Button, cx, Dialog, Pill, toast } from "../../../ui/atoms";
 import { Row } from "../SettingsParts";
 
 const BODY = "text-tree-row leading-relaxed text-ink-2";
 const noNames: ReadonlyMap<string, string> = new Map();
+const noMembers: ReadonlyMap<string, InstalledPackMember> = new Map();
 
-/** Resolve a pack's installed names within the assistant that owns the page or dialog. */
-export function useInstalledNames(active: boolean, client: ScopedAssistantClient): ReadonlyMap<string, string> {
-  const [result, setResult] = useState<{ key: string; names: ReadonlyMap<string, string> }>();
+export interface InstalledMembersState {
+  members: ReadonlyMap<string, InstalledPackMember>;
+  loaded: boolean;
+}
+
+const unloadedMembers: InstalledMembersState = { members: noMembers, loaded: false };
+
+const PACK_MEMBER_STATUS_META: Record<PackMemberStatus, { key: string; tone?: "accent" | "green" }> = {
+  install: { key: "settings-extensionmarket.pack_member_install", tone: "accent" },
+  upgrade: { key: "settings-extensionmarket.pack_member_upgrade", tone: "accent" },
+  installed: { key: "settings-extensionmarket.pack_member_installed", tone: "green" },
+  disabled: { key: "settings-extensionmarket.pack_member_disabled" },
+};
+
+/** Resolve a pack's installed members (name, enabled, status) within the assistant that owns the page or dialog. */
+export function useInstalledMembers(active: boolean, client: ScopedAssistantClient): InstalledMembersState {
+  const [result, setResult] = useState<{ key: string; members: ReadonlyMap<string, InstalledPackMember> }>();
   useEffect(() => {
     if (!active) return;
     let current = true;
-    void listExtensionsInfo(undefined, client).then(({ extensions }) => {
-      if (current) setResult({ key: client.key, names: new Map(extensions.map(({ id, name }) => [id, name])) });
-    }, () => {});
+    void listExtensionsInfo(undefined, client).then(
+      ({ extensions }) => {
+        if (current) {
+          setResult({
+            key: client.key,
+            members: new Map(extensions.map(({ id, name, enabled, status }) => [id, { id, name, enabled, status }])),
+          });
+        }
+      },
+      () => {
+        if (current) {
+          setResult((prev) => (prev?.key === client.key ? undefined : prev));
+        }
+      },
+    );
     return () => { current = false; };
   }, [active, client]);
-  return active && result?.key === client.key ? result.names : noNames;
+  return useMemo(
+    () => (active && result?.key === client.key ? { members: result.members, loaded: true } : unloadedMembers),
+    [active, client.key, result],
+  );
+}
+
+/** Resolve a pack's installed names within the assistant that owns the page or dialog. */
+export function useInstalledNames(active: boolean, client: ScopedAssistantClient): ReadonlyMap<string, string> {
+  const { members } = useInstalledMembers(active, client);
+  return useMemo(() => {
+    if (members.size === 0) return noNames;
+    return new Map([...members.entries()].map(([id, member]) => [id, member.name]));
+  }, [members]);
 }
 
 /** A pack member's row: its name when known, its id beside the market as the hint (only the id when the name isn't known). */
-export function PackMemberRow({ member, name, mono }: { member: PackMember; name?: string; mono?: boolean }) {
-  return <Row label={name || member.id} hint={[name ? member.id : "", member.market ?? ""].filter(Boolean).join(" · ") || undefined} mono={mono}>{member.version || ""}</Row>;
+export function PackMemberRow({ member, name, mono, status }: { member: PackMember; name?: string; mono?: boolean; status?: PackMemberStatus }) {
+  const badge = status ? PACK_MEMBER_STATUS_META[status] : null;
+  return (
+    <Row label={name || member.id} hint={[name ? member.id : "", member.market ?? ""].filter(Boolean).join(" · ") || undefined} mono={mono && !badge}>
+      {member.version ? <span className={mono ? "font-mono" : undefined}>{member.version}</span> : null}
+      {badge && (
+        <Pill size="sm" tone={badge.tone} data-pack-member-status={status}>
+          {t(badge.key)}
+        </Pill>
+      )}
+    </Row>
+  );
 }
 
 /** What turning an extension off or uninstalling it takes away besides its own entries, in the hub's words (turn_off_warnings: the

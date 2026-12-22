@@ -266,6 +266,11 @@ data class ExtensionUpgradeSpec(
      * snapshot.
      */
     @SerialName("health_check") val healthCheck: Boolean? = null,
+    /**
+     * Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running
+     * instance and manifest revision. Storage, connector, channel and node declarations imply the same requirement.
+     */
+    @SerialName("writer_drain") val writerDrain: Boolean? = null,
 )
 
 @Serializable

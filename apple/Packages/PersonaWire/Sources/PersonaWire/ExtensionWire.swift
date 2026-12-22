@@ -421,17 +421,22 @@ public nonisolated struct ExtensionUpgradeSpec: Codable, Hashable, Sendable {
     /// Once the new version is up the hub calls its upgrade.health; an error rolls the upgrade back and restores the
     /// snapshot.
     public var healthCheck: Bool?
+    /// Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running
+    /// instance and manifest revision. Storage, connector, channel and node declarations imply the same requirement.
+    public var writerDrain: Bool?
 
-    public init(backup: String? = nil, prepare: Bool? = nil, healthCheck: Bool? = nil) {
+    public init(backup: String? = nil, prepare: Bool? = nil, healthCheck: Bool? = nil, writerDrain: Bool? = nil) {
         self.backup = backup
         self.prepare = prepare
         self.healthCheck = healthCheck
+        self.writerDrain = writerDrain
     }
 
     enum CodingKeys: String, CodingKey {
         case backup
         case prepare
         case healthCheck = "health_check"
+        case writerDrain = "writer_drain"
     }
 
     public init(from decoder: Decoder) throws {
@@ -439,6 +444,7 @@ public nonisolated struct ExtensionUpgradeSpec: Codable, Hashable, Sendable {
         self.backup = try? c.decodeIfPresent(String.self, forKey: .backup)
         self.prepare = try? c.decodeIfPresent(Bool.self, forKey: .prepare)
         self.healthCheck = try? c.decodeIfPresent(Bool.self, forKey: .healthCheck)
+        self.writerDrain = try? c.decodeIfPresent(Bool.self, forKey: .writerDrain)
     }
 }
 

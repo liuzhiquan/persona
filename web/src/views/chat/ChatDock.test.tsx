@@ -398,6 +398,20 @@ describe("PendingCards", () => {
     expect(html).not.toContain("还有");
   });
 
+  it("leaves a held card out of the folded line's count, the line kept when every card is held (#38758)", () => {
+    const held = { ...three[2], delegating: true };
+    const typing = cards({ narrow: true, keyboard: true, interactions: [three[0], held] });
+    expect(typing).toContain("1 项待处理");
+    expect(typing).not.toContain("2 项待处理");
+    const side = (interactions: Interaction[]) => renderToStaticMarkup(<PendingCards interactions={interactions} answered={[]} narrow short keyboard={false} onDismissKeyboard={() => {}} />);
+    expect(side([three[0], held])).toContain("1 项待处理");
+    const all = side([held, { ...held, id: "d" }]);
+    expect(all).not.toContain("项待处理");
+    expect(all).toContain("显示全部");
+    expect(all).not.toContain("data-fold-needs");
+    expect(side([three[0], held])).toContain("data-fold-needs");
+  });
+
   it("is nothing without cards", () => {
     expect(cards({ narrow: true, interactions: [] })).toBe("");
   });

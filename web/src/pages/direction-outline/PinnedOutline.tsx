@@ -14,11 +14,13 @@ export interface PinnedOutlineProps {
   main: boolean;
   /** The main conversation's id, which a row with no conversation of its own opens. */
   mainConversation?: string;
+  /** The manager the conversation belongs to: the outline reads and changes its rows, and a row opens its conversations. */
+  manager?: string;
   /** Tests: where a row leads. */
   onOpen?: (target: OutlineOpenTarget) => void;
 }
 
-export function PinnedOutline({ conversation, main, mainConversation, onOpen }: PinnedOutlineProps) {
+export function PinnedOutline({ conversation, main, mainConversation, manager, onOpen }: PinnedOutlineProps) {
   const [open, setOpen] = useOutlineOpen(conversation ?? "");
   if (!conversation) return null;
   const back = outlineBackAddress();
@@ -37,8 +39,8 @@ export function PinnedOutline({ conversation, main, mainConversation, onOpen }: 
   return (
     <div data-pinned-outline="open" className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-line bg-page px-5 pt-2 pb-2 sm:px-8">
       {back && <BackButton />}
-      <DirectionOutline place={main ? "main-chat" : "direction-chat"} direction={main ? "" : conversation}
-        onOpen={onOpen ?? ((target) => openOutlineRow(target, mainConversation))} onClose={() => setOpen(false)} />
+      <DirectionOutline place={main ? "main-chat" : "direction-chat"} direction={main ? "" : conversation} manager={manager}
+        onOpen={onOpen ?? ((target) => openOutlineRow(target, mainConversation, manager))} onClose={() => setOpen(false)} />
     </div>
   );
 }

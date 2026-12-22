@@ -192,6 +192,14 @@ func TestContinuationHelpersAndRetrySave(t *testing.T) {
 	if got, ok := permconfirm.FindContinuationDecision(rows, "t1", "dec1", "box", "s1", "ask:decision:", linked, scopeAt); !ok || got.ID != "dec1" {
 		t.Fatalf("FindContinuationDecision = %+v, %v", got, ok)
 	}
+	ordinaryCard := rows[0]
+	ordinaryCard.GrantsExecute = false
+	if got, ok := permconfirm.FindContinuationDecisionCard([]db.TodoDecisionRow{ordinaryCard}, "t1", "dec1", linked, scopeAt); !ok || got.ID != "dec1" {
+		t.Fatalf("FindContinuationDecisionCard = %+v, %v", got, ok)
+	}
+	if _, ok := permconfirm.FindContinuationDecision([]db.TodoDecisionRow{ordinaryCard}, "t1", "dec1", "box", "s1", "ask:decision:", linked, scopeAt); ok {
+		t.Fatal("ordinary card answer gained execute authorization")
+	}
 	if !permconfirm.ContinuationPermissionAllowed("plan", proto.ModeDefault, true, false, false, "box", "box", true, rows[0]) {
 		t.Fatal("approved continuation refused")
 	}

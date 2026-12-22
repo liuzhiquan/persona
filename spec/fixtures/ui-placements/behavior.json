@@ -3,14 +3,31 @@
   "visibilities": ["pinned", "more", "hidden"],
   "web": {
     "scopes": ["web:regular", "web:compact"],
-    "slots": ["in-composer", "bottom-bar"],
+    "slots": ["in-composer-left", "in-composer-right", "bottom-bar"],
+    "slot_defaults": [
+      {"region_id": "core/composer.actions", "id": "core/composer.open-attachments", "slot": "in-composer-left"},
+      {"region_id": "core/composer.actions", "id": "core/composer.model", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "module/voice/dictation", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.context-meter", "slot": "bottom-bar"},
+      {"region_id": "core/composer.actions", "id": "core/composer.attach-local", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.attach-plan", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.reference-file", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.reference-session", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.reference-skill", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.permission-mode", "slot": "in-composer-left"},
+      {"region_id": "core/composer.actions", "id": "core/composer.follow-up-mode", "slot": "in-composer-right"},
+      {"region_id": "core/composer.actions", "id": "core/composer.status-source", "slot": "bottom-bar"},
+      {"region_id": "core/composer.actions", "id": "core/composer.status-workspace", "slot": "bottom-bar"},
+      {"region_id": "core/composer.actions", "id": "core/composer.status-quota", "slot": "bottom-bar"},
+      {"region_id": "core/composer.trailing-actions", "id": "module/voice/call", "slot": "in-composer-right"}
+    ],
     "choices": [
       {"id": "core/composer.context-meter", "slot": "bottom-bar", "variants": ["bar", "ring", "percent"]},
-      {"id": "core/composer.model", "slot": "in-composer", "variants": ["full", "compact"]},
+      {"id": "core/composer.model", "slot": "in-composer-right", "variants": ["full", "compact"]},
       {"id": "core/composer.status-quota", "slot": "bottom-bar", "variants": ["summary", "percent"]},
       {"id": "core/composer.status-workspace", "slot": "bottom-bar", "variants": ["workspace-branch", "branch", "compact"]},
       {"id": "core/composer.status-source", "slot": "bottom-bar", "variants": ["label", "icon"]},
-      {"id": "core/composer.permission-mode", "slot": "in-composer", "variants": ["label", "compact"]}
+      {"id": "core/composer.permission-mode", "slot": "in-composer-left", "variants": ["label", "compact"]}
     ],
     "entry_choices": [
       {"region_id": "core/message.footer", "id": "core/message.turn-usage", "variants": ["summary", "compact"], "visibilities": ["pinned", "more", "hidden"]},

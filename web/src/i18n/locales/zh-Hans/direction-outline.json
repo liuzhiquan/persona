@@ -16,6 +16,7 @@
   "tab_active_blocked": "进行 / 阻塞",
   "tab_cleared": "已清理",
   "load_failed": "大纲加载失败，切换视图时会重试。",
+  "change_failed": "这项更改没有保存成功，大纲已显示实际保存的内容。",
   "loading": "加载中…",
   "empty_all": "大纲里还没有内容。",
   "empty_unread": "没有未阅的结论。",
@@ -35,6 +36,7 @@
   "status_blocked": "阻塞",
   "status_interrupted": "已中断",
   "rename": "改名",
+  "rename_group": "给分组“{title}”改名",
   "mark_read": "标为已阅（双击清除）",
   "mark_unread": "撤回未阅",
   "clear_item": "清除",
@@ -63,5 +65,16 @@
   "add_submit": "加入",
   "add_cancel": "取消",
   "add_failed": "加入失败，请重试。",
-  "back_to_outline": "返回大纲"
+  "back_to_outline": "返回大纲",
+  "new_group": "新建分组",
+  "new_group_name": "分组名称",
+  "new_group_direction": "所属方向",
+  "new_group_create": "创建",
+  "new_outline_drop": "新建大纲：拖到这里，拆成独立分组",
+  "drag_day_hint": "按天查看时，条目只能在当天内移动。切到“按方向”可在整个方向内移动。",
+  "move": "移动“{title}”",
+  "move_hint": "拖动以移动，或按上下方向键调整顺序",
+  "merge_group": "把“{title}”合并到其他分组",
+  "merge_into": "合并到",
+  "merge_confirm": "合并"
 }

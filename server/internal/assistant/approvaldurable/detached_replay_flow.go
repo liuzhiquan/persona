@@ -50,7 +50,11 @@ func (f *journalFlow) ReplayJournal(p DetachedReplayPort, ctx context.Context, i
 	if !ok || readErr != nil || !same {
 		return JournalEntry{}, false, readErr
 	}
-	return legacy, legacy.MatchesStored(rec), nil
+	// This is the legacy fallback: the entry has no explicit occurrence time or
+	// fingerprint. Match the stored call by the original update-time cutoff, not
+	// by MatchesStored's WaitingUntil/CreatedAt equality, which rejects every
+	// normal timestamp for a zero CreatedAt even though the old record is valid.
+	return legacy, legacy.Matches(rec), nil
 }
 
 // JournaledDetachedReplay handles a recovered original before it can reach an

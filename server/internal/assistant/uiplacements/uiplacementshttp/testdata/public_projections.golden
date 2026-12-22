@@ -235,3 +235,33 @@ harmony:regular core/terminal.history-and-pane-actions core/terminal.new=pinned 
 harmony:regular core/inbox.detail-toolbar core/inbox.create-todo=pinned core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 harmony:regular core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 harmony:regular core/tasks.detail-toolbar core/tasks.done-check=pinned core/tasks.quiet=pinned core/tasks.delete=pinned core/tasks.open-deliverables=pinned core/tasks.handoff=pinned
+presentation web:compact/core/composer.actions/core/composer.status-source=bottom-bar
+presentation web:compact/core/composer.actions/core/composer.status-workspace=bottom-bar
+presentation web:compact/core/composer.actions/core/composer.status-quota=bottom-bar
+presentation web:compact/core/composer.actions/core/composer.open-attachments=in-composer-left
+presentation web:compact/core/composer.actions/core/composer.model=in-composer-right
+presentation web:compact/core/composer.actions/module/voice/dictation=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.context-meter=bottom-bar
+presentation web:compact/core/composer.actions/core/composer.attach-local=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.attach-plan=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.reference-file=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.reference-session=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.reference-skill=in-composer-right
+presentation web:compact/core/composer.actions/core/composer.permission-mode=in-composer-left
+presentation web:compact/core/composer.actions/core/composer.follow-up-mode=in-composer-right
+presentation web:compact/core/composer.trailing-actions/module/voice/call=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.status-source=bottom-bar
+presentation web:regular/core/composer.actions/core/composer.status-workspace=bottom-bar
+presentation web:regular/core/composer.actions/core/composer.status-quota=bottom-bar
+presentation web:regular/core/composer.actions/core/composer.open-attachments=in-composer-left
+presentation web:regular/core/composer.actions/core/composer.model=in-composer-right
+presentation web:regular/core/composer.actions/module/voice/dictation=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.context-meter=bottom-bar
+presentation web:regular/core/composer.actions/core/composer.attach-local=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.attach-plan=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.reference-file=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.reference-session=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.reference-skill=in-composer-right
+presentation web:regular/core/composer.actions/core/composer.permission-mode=in-composer-left
+presentation web:regular/core/composer.actions/core/composer.follow-up-mode=in-composer-right
+presentation web:regular/core/composer.trailing-actions/module/voice/call=in-composer-right

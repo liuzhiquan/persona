@@ -100,7 +100,7 @@ func TestVectorSearchScopeErrorsBeforeTopN(t *testing.T) {
 	errSess := convSession("s-err", "database timeout while migrating schemas and other unrelated words", "failed", t0)
 	errSess.ErrorCount = 1
 	set.Sessions = append(set.Sessions, errSess)
-	if err := idx.refresh(context.Background(), []sessionSet{set}); err != nil {
+	if _, err := idx.refresh(context.Background(), []sessionSet{set}); err != nil {
 		t.Fatal(err)
 	}
 	qv, _ := e.Embed(context.Background(), []string{"database timeout"})
@@ -150,7 +150,7 @@ func TestRefreshSkipsAFailingBatchAndKeepsUpdateTimes(t *testing.T) {
 	for i := range 2 * vecEmbedBatch {
 		sessions = append(sessions, convSession(fmt.Sprintf("s-%02d", i), fmt.Sprintf("topic number %d", i), "fine", at))
 	}
-	err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}})
+	_, err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}})
 	if err == nil {
 		t.Fatal("the dropped exchange must be reported")
 	}
@@ -171,7 +171,7 @@ func TestRefreshSkipsAFailingBatchAndKeepsUpdateTimes(t *testing.T) {
 	}
 	// The next refresh tries the incomplete session again, and only that.
 	before := emb.calls.Load()
-	_ = idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}})
+	_, _ = idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}})
 	if n := emb.calls.Load() - before; n == 0 || n > 2 {
 		t.Fatalf("the incomplete session alone is retried: %d calls", n)
 	}
@@ -184,7 +184,7 @@ func TestRefreshStopsWhenTheEmbedderIsDown(t *testing.T) {
 	for i := range 10 * vecEmbedBatch {
 		sessions = append(sessions, convSession(fmt.Sprintf("s-%03d", i), fmt.Sprintf("POISON %d", i), "x", t0))
 	}
-	if err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}}); err == nil {
+	if _, err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}}); err == nil {
 		t.Fatal("want an error")
 	}
 	if n := emb.calls.Load(); n > 10 {
@@ -200,7 +200,7 @@ func TestConcurrentSavesDoNotCorrupt(t *testing.T) {
 	for i := range 50 {
 		sessions = append(sessions, convSession(fmt.Sprintf("s-%02d", i), fmt.Sprintf("subject %d", i), "reply", t0))
 	}
-	if err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}}); err != nil {
+	if _, err := idx.refresh(context.Background(), []sessionSet{{Sessions: sessions}}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

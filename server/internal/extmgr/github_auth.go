@@ -284,6 +284,17 @@ func githubAuthHost(host string) string {
 func (h *Manager) ghTokenFor(ctx context.Context, machine, host string) (string, error) {
 	host = githubAuthHost(host)
 	allowed := func() bool {
+		// A connector switched off keeps its settings and seal, but receives no
+		// fresh machine credential. Disabling one UI card does not touch this:
+		// identity comes from the full manifest, not the visible contributions.
+		if h.connectors != nil && !h.connectors.Enabled(githubwire.ID) {
+			return false
+		}
+		if p := h.githubInstallation(); p != nil {
+			if !p.Record.Enabled || p.Manifest == nil || !slices.Contains(p.Manifest.Items("connectors"), githubwire.ID) {
+				return false
+			}
+		}
 		a, _ := h.githubChoice(ctx)
 		if a.Source != githubwire.SourceMachine || machine == "" || a.Machine != machine {
 			return false

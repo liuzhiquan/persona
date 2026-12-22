@@ -434,3 +434,35 @@ func TestTriggerDegradesSafely(t *testing.T) {
 		t.Fatalf("logs = %q", logs)
 	}
 }
+
+// The model is shown the owner's current group and subgroup titles, so it answers with them: its new items file
+// under the renamed nodes, whose keys still carry the old titles, and no duplicate group appears.
+func TestTriggerFilesUnderGroupsRenamedByTheOwner(t *testing.T) {
+	r := newRig(t)
+	r.base.st.rows = []db.OutlineNodeRow{
+		{ID: "grp", DirectionID: "dir-a", Kind: "group", SourceKind: "chat", Title: "Sign-in delays", Status: "in_progress", SourceKey: "group:login timeout", Revision: 1, UserLocked: true},
+		{ID: "sub", DirectionID: "dir-a", ParentID: "grp", Kind: "subgroup", SourceKind: "chat", Title: "Network checks", Status: "in_progress", SourceKey: "subgroup:login timeout/cross-check", Revision: 1, UserLocked: true},
+		{ID: "q1", DirectionID: "dir-a", ParentID: "sub", Kind: "question", SourceKind: "chat", Title: "Login timeout: proxy ruled out", Status: "concluded", SourceKey: "item:q1", Revision: 1},
+	}
+	r.model.answer = func(user string) ([]assistantwire.OutlineCandidate, error) {
+		if !strings.Contains(user, `"group":"Sign-in delays","subgroup":"Network checks"`) {
+			return nil, fmt.Errorf("the model was not shown the current titles: %s", user)
+		}
+		return []assistantwire.OutlineCandidate{
+			{SourceKey: "q2", Group: "Sign-in delays", Title: "Sign-in delays: DNS ruled out", Status: assistantwire.OutlineStatusConcluded},
+			{SourceKey: "q3", Group: "Sign-in delays", Subgroup: "Network checks", Title: "Sign-in delays: TLS ruled out", Status: assistantwire.OutlineStatusConcluded},
+		}, nil
+	}
+	r.say("dir-a", "q", "a")
+	r.settle("dir-a")
+	r.trig.Wait()
+	if q2, ok := r.base.st.byKey("item:q2"); !ok || q2.ParentID != "grp" {
+		t.Fatalf("q2 = %+v (found %t), want it under the renamed group", q2, ok)
+	}
+	if q3, ok := r.base.st.byKey("item:q3"); !ok || q3.ParentID != "sub" {
+		t.Fatalf("q3 = %+v (found %t), want it under the renamed subgroup", q3, ok)
+	}
+	if rows, _ := r.base.st.ListOutlineNodes(context.Background(), nil); len(rows) != 5 {
+		t.Fatalf("rows = %d, want 5 (no duplicate group or subgroup): %+v %v", len(rows), rows, r.base.logged())
+	}
+}

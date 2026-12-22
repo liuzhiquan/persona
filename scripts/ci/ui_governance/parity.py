@@ -529,7 +529,7 @@ def check_behavior(fixture, scopes):
             set(fixture["model"]["binding"]["hosts"]) == model_hosts, "model hosts disagree with catalog")
     require(mobile["variants"] == ["full", "compact"] and mobile["invalid_variant"] == "ring" and
             "slots" not in mobile, "mobile model needs full/compact, a rejected variant and no slots")
-    require(web["slots"] == ["in-composer", "bottom-bar"], "missing Web dock")
+    require(web["slots"] == ["in-composer-left", "in-composer-right", "bottom-bar"], "missing Web composer docks")
     choices = {choice["id"]: choice for choice in web["choices"]}
     require(len(web["choices"]) == len(choices) == 6, "expected six distinct Web choices")
     bindings = set.intersection(*(scopes[scope] for scope in web["scopes"]))

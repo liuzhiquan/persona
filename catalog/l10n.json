@@ -2914,5 +2914,35 @@
       "name": "チャット履歴の読み込み",
       "description": "選んだ過去の会話をナレッジベースに読み込みます。"
     }
+  },
+  "captures": {
+    "en": {
+      "name": "Quick capture",
+      "description": "Save a note or link immediately, without starting a conversation."
+    },
+    "ja": {
+      "name": "クイックメモ",
+      "description": "会話を開始せずに、メモやリンクをすぐに保存できます。"
+    }
+  },
+  "health": {
+    "en": {
+      "name": "Health",
+      "description": "A home for health intake, strength training, archived records and authorized phone sync."
+    },
+    "ja": {
+      "name": "ヘルス",
+      "description": "健康の摂取、筋力トレーニング、保存済み記録、許可されたスマートフォン同期のためのホーム。"
+    }
+  },
+  "mail": {
+    "en": {
+      "name": "Mail",
+      "description": "Connect Gmail, Outlook and other IMAP/SMTP accounts. Ask Persona to search, read, organize and move messages, or draft and send email with a preview and your approval before sending. New mail is checked every six minutes."
+    },
+    "ja": {
+      "name": "メール",
+      "description": "Gmail、Outlook、その他の IMAP/SMTP メールアカウントを接続します。メッセージの検索・閲覧・整理・移動や、下書き・送信を Persona に頼めます。送信前には内容をプレビューして承認できます。新着メールは約6分ごとに確認されます。"
+    }
   }
 }

@@ -104,7 +104,7 @@ export struct ShortcutCheatSheetHud {
 
   @Builder shortcutRow(item: ShortcutCatalogItem) {
     Flex({
-      wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween,
+      wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, justifyContent: FlexAlign.SpaceBetween,
       space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
     }) {
       Text(shortcutTitle(item, tr))

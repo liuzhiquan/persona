@@ -518,7 +518,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     ? <AssistantScopeBar assistantScoped={effectiveAssistantScoped} />
     : null;
 
-  const hideDuplicateLayoutControls = routeCategory === "interface-layout" && !streamActive;
+  const hideDuplicateLayoutControls = routeCategory === "interface-layout" && !streamActive && !modifiedOnly && !focusMode;
   const headerControls = !phone ? (
     <>
       {!hideDuplicateLayoutControls && (

@@ -325,6 +325,40 @@ it("counts the cards behind the decision on the row that swaps them (#24301)", a
   expect(swap()!.textContent).toContain(t("chat-interactions.pending", { count: 2 }));
 });
 
+it("leaves a card its task's supervisor holds out of the count on the row that swaps them (#38758)", async () => {
+  const round = "2026-11-24T09:00:00Z";
+  const task: Todo = {
+    id: "task3", title: "Release checks", created_at: round, updated_at: round,
+    agents: [{ machine_id: "mac", session_id: "s1", linked_at: round }],
+    ask: { outcome: "decide", asked_at: round, verdict: "Needs your decision", question: "How should the release proceed?",
+      options: [{ label: "Try a staged rollout", leads_to: "" }, { label: "Wait for verification", leads_to: "" }] },
+  };
+  const fallback = fetcher.getMockImplementation() as typeof fetch;
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = new URL(String(url), location.origin).pathname;
+    return path.endsWith("/todos") ? Response.json({ todos: [task] }) : fallback(url, init);
+  });
+  const card = (id: string, question: string) => ({
+    id, machine_id: "mac", session_id: "s1", kind: "screen", screen: ` ${question}\n ❯ 1. Yes\n   2. No`,
+    dialog: { question, rev: id, options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] },
+  }) as Interaction;
+  const swap = () => host.querySelector<HTMLButtonElement>("[data-chat-dock-above] [data-chat-cards-fold]");
+  const swapped = async (interactions: Interaction[]) => {
+    Object.assign(getState(), { interactions });
+    await open(<ChatView mid="mac" sid="s1" inPage />, row({ todo: { id: task.id, title: task.title }, status: "needs_you", state: "needs_you" }));
+    await act(async () => { await refreshTodos(); await import("../assistant/TaskDecision"); });
+    await vi.waitFor(() => expect(swap()).not.toBeNull());
+    await act(async () => { swap()!.click(); });
+    await vi.waitFor(() => expect(swap()!.textContent).toContain("Overwrite the file?"));
+    return swap()!;
+  };
+  const held = { ...card("scr_mac_s1_b", "Overwrite the file?"), delegating: true };
+  // one of the user's and one held behind the decision: one, not two
+  const mixed = await swapped([card("scr_mac_s1_a", "Do you want to proceed?"), held]);
+  expect(mixed.textContent).toContain(t("chat-interactions.pending", { count: 1 }));
+  expect(mixed.querySelector("[data-fold-needs]")).not.toBeNull();
+});
+
 it("a completed task remains a labelled, clickable owner, not a prompt to link it again", async () => {
   const router = await import("../../lib/router");
   const navigate = vi.spyOn(router, "navigate").mockImplementation(() => {});

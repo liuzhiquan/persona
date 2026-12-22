@@ -101,15 +101,12 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 			related = todolist.RelatedConversationIDs(rows, conversation, taskConversationFields)
 		}
 		snapshot := routes.NewListSnapshot(len(rows), revision)
+		shown := taskview.ShownTo(ext, rows, func(row listedTodo) string { return row.ID })
 		for _, row := range rows {
 			if related != nil && !related[row.ID] {
 				continue
 			}
-			summary := *row.taskSummary
-			if ext {
-				summary = taskview.WithoutEffectiveDirections(summary)
-			}
-			snapshot.Add(summary, row.Title, row.Notes, taskview.Count)
+			snapshot.Add(shown(*row.taskSummary), row.Title, row.Notes, taskview.Count)
 		}
 		return snapshot, nil
 	}

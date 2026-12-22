@@ -182,4 +182,28 @@ describe("Home core/overview.header runtime placement wiring", () => {
     expect(host.querySelector(`[data-ui-placement="${OVERVIEW_FOLLOW_ALL}"]`)).toBeNull();
     expect(host.querySelector('[data-testid="overview-arrange-btn"]')).not.toBeNull();
   });
+
+  it("keeps Follow all on Overview with no decision waiting, unless core/overview.follow-all is hidden", async () => {
+    await (await import("../lib/lazy-page")).loadPages();
+    state.todos = [];
+    await act(async () => {
+      root.render(<Home onToggleSidebar={() => {}} />);
+    });
+    const link = host.querySelector<HTMLAnchorElement>(`[data-ui-placement="${OVERVIEW_FOLLOW_ALL}"]`);
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toMatch(/todos/);
+    expect(host.querySelector("[data-overview-decision]")).toBeNull();
+
+    state.placements = makeSnapshot([
+      {
+        scope: uIPlacementScope("web:regular"),
+        region_id: uIPlacementRegionID(OVERVIEW_HEADER_REGION),
+        entries: [{ id: uIPlacementID(OVERVIEW_FOLLOW_ALL), visibility: "hidden" }],
+      },
+    ]);
+    await act(async () => {
+      root.render(<Home onToggleSidebar={() => {}} />);
+    });
+    expect(host.querySelector(`[data-ui-placement="${OVERVIEW_FOLLOW_ALL}"]`)).toBeNull();
+  });
 });

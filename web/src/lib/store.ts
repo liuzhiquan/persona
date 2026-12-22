@@ -53,6 +53,7 @@ import {
   taskDetailToTodoRow,
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
+  withLinkedAgents,
   TASK_INCLUDE_OWNER_ROWS,
   TASK_OWNER_ROWS_HEADER,
   PERSONAL_TODOS_MODULE_FEATURE,
@@ -314,12 +315,26 @@ function set(patch: Partial<State>) {
   }
   state = holdSeen(next, patch);
   state = settleLaunchState(state, patch);
+  if ("todos" in patch || "sessions" in patch || "sessionSummaries" in patch || "taskRows" in patch) state = linkTaskAgents(state);
   if (viewed.size && ("sessions" in patch || "sessionSummaries" in patch || "assistant" in patch)) seeViewed(false);
   if ("sessions" in patch || "sessionSummaries" in patch) {
     holdNotedSeen(changedSessionRows(state, patch));
   }
   if (pushing) notifySoon();
   else notify();
+}
+
+function* linkSessions(next: State) {
+  for (const rows of Object.values(next.sessions)) yield* rows;
+  yield* next.sessionSummaries;
+  yield* Object.values(next.taskRows);
+}
+
+/** Core summary rows get their Agents from the sessions' own task links (withLinkedAgents): the same rows while the
+ *  links stay the same. */
+function linkTaskAgents(next: State): State {
+  const todos = withLinkedAgents(next.todos, linkSessions(next));
+  return todos === next.todos ? next : { ...next, todos };
 }
 
 let handoffTimer: ReturnType<typeof setTimeout> | undefined;

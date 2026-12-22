@@ -67,21 +67,81 @@ describe("OutlineRules", () => {
   it("edits, saves and resets the global and a direction's rules", async () => {
     const c = client();
     await render(<OutlineRules client={c} direction="dir-1" onDone={() => {}} />);
-    expect(c.prompt).toHaveBeenCalledWith("dir-1");
+    expect(c.prompt).toHaveBeenCalledWith("dir-1", undefined);
     expect(host.textContent).toContain("Items you added or edited by hand are never changed");
     expect(host.textContent).toContain("Uses the built-in rules");
     await type(host.querySelector("textarea")!, "Group by experiment");
     await press(button("Save"));
-    expect(c.putPrompt).toHaveBeenCalledWith("dir-1", "Group by experiment", true);
+    expect(c.putPrompt).toHaveBeenCalledWith("dir-1", "Group by experiment", true, undefined);
     expect(host.textContent).toContain("Saved");
     await press(button("Restore default"));
-    expect(c.resetPrompt).toHaveBeenCalledWith("dir-1");
+    expect(c.resetPrompt).toHaveBeenCalledWith("dir-1", undefined);
     const select = host.querySelector("select")!;
     await act(async () => {
       select.value = "global";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(c.prompt).toHaveBeenLastCalledWith("global");
+    expect(c.prompt).toHaveBeenLastCalledWith("global", undefined);
+  });
+
+  it("holds the scope while a write is out, and drops a slow answer for another scope", async () => {
+    let done!: () => void;
+    const c = client({
+      putPrompt: vi.fn((scope: string, text: string) => new Promise<OutlinePromptConfig>((resolve) => {
+        done = () => resolve(config({ scope, customInstructions: text, inherited: false }));
+      })),
+      prompt: vi.fn(async (scope: string) => config({ scope, customInstructions: `rules of ${scope}` })),
+    });
+    await render(<OutlineRules client={c} manager="m2" direction="dir-1" directions={[{ id: "dir-2", label: "Direction two" }]} onDone={() => {}} />);
+    expect(c.prompt).toHaveBeenCalledWith("dir-1", "m2");
+    await type(host.querySelector("textarea")!, "A's rules");
+    await press(button("Save"));
+    expect(c.putPrompt).toHaveBeenCalledWith("dir-1", "A's rules", true, "m2");
+    const select = host.querySelector("select")!;
+    expect(select.disabled).toBe(true);
+    // a change of scope that still gets through (the select re-enabled by another path) must not take A's answer
+    await act(async () => {
+      select.disabled = false;
+      select.value = "dir-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector("textarea")!.value).toBe("rules of dir-2");
+    await act(async () => { done(); });
+    expect(host.querySelector("textarea")!.value).toBe("rules of dir-2");
+    expect(host.textContent).not.toContain("Saved");
+    expect(host.querySelector("select")!.disabled).toBe(false);
+  });
+
+  it("goes back to the global rules when the manager changes, never reading or saving the old manager's direction", async () => {
+    const c = client({ prompt: vi.fn(async (scope: string) => config({ scope, customInstructions: `rules of ${scope}` })) });
+    const dirs = [{ id: "dir-2", label: "Direction two" }];
+    await render(<OutlineRules client={c} manager="m1" directions={dirs} onDone={() => {}} />);
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "dir-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(c.prompt).toHaveBeenLastCalledWith("dir-2", "m1");
+    // the new manager's directions are not read yet, then they are and hold an id like the old one's
+    await render(<OutlineRules client={c} manager="m2" directions={[]} onDone={() => {}} />);
+    await render(<OutlineRules client={c} manager="m2" directions={dirs} onDone={() => {}} />);
+    expect(host.querySelector("select")!.value).toBe("global");
+    await press(button("Save"));
+    expect(c.putPrompt).toHaveBeenLastCalledWith("global", "rules of global", true, "m2");
+    expect((c.prompt as ReturnType<typeof vi.fn>).mock.calls.filter(([, m]) => m === "m2").map(([scope]) => scope)).toEqual(["global"]);
+  });
+
+  it("goes back to the global rules when the directions offered no longer hold the scope picked", async () => {
+    const c = client();
+    await render(<OutlineRules client={c} manager="m1" directions={[{ id: "dir-2", label: "Direction two" }]} onDone={() => {}} />);
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "dir-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render(<OutlineRules client={c} manager="m1" directions={[{ id: "dir-3", label: "Direction three" }]} onDone={() => {}} />);
+    expect(host.querySelector("select")!.value).toBe("global");
+    expect(c.prompt).toHaveBeenLastCalledWith("global", "m1");
   });
 
   it("says when saving fails", async () => {
