@@ -162,8 +162,8 @@ type handledHumanMsgEntry struct {
 //     saying, waits out no start: a node answers a repeat of a message it took before so, and nothing new reaches the
 //     conversation (a lost first try makes the later one a new delivery, which a node answers queued or not); so does
 //     one the node answers as a duplicate (a repeat replaying its first send's receipt, queued or not). Refused before
-//     the node took it, the message's mark goes, unless an earlier try may have delivered the message; the turn's
-//     tools' taint stays.
+//     the node took it, the message's mark goes, unless an earlier try may have delivered the message, and a start it
+//     waited out passes to what stood behind it; the turn's tools' taint stays.
 //   - Turn started (NoteExternalDataTurnListed): marks older than ExternalDataTurnTTL leave the head of the line; the
 //     head mark then waits out this start or becomes the turn's mark (a queued input's place goes with the start). A turn seen running that may have begun
 //     earlier (the session's first list, its node back from offline) takes no mark, and a start seen while a turn is
@@ -338,7 +338,7 @@ func (e *Tracker) TrackSendAnswer(machine string, p map[string]any, res json.Raw
 	switch {
 	case !answered && refused: // a mark only this try could have delivered goes
 		if i >= 0 && !line[i].tried {
-			line = slices.Delete(line, i, i+1)
+			line = dropPlace(line, i) // the turn it waited out may still run ahead of the message behind it
 		} else if i < 0 && held && !taken.tried {
 			delete(e.extDataTaken, k)
 		}

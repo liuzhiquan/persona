@@ -245,7 +245,8 @@ func (e *Tracker) markedLocked(machine, session, id string) bool {
 	return lineIndex(e.extDataLines[session], machine, id) >= 0 || taken || reported
 }
 
-// dropPlace takes the place at i out of line: a start it waited out passes to what stood behind it on its machine.
+// dropPlace takes the place or mark at i out of line: a start it waited out passes to what stood behind it on its
+// machine.
 func dropPlace(line []externalDataMark, i int) []externalDataMark {
 	m := line[i]
 	line = slices.Delete(line, i, i+1)
