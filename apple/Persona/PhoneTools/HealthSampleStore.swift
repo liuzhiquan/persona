@@ -70,7 +70,8 @@ actor HealthSampleStore: HealthSampleStoring {
 /// the samples saved in the meantime arrive with the next wake or foreground catch-up after an unlock.
 @MainActor
 final class HealthSampleWatcher {
-    static let shared = HealthSampleWatcher()
+    static let shared = HealthSampleWatcher(isLoaded: { AppModel.shared.loadsHealth })
+    private let isLoaded: () -> Bool
     /// Every watched type can wake the app; keep the number of observers reasonable.
     static let maximumTypes = 40
     /// Foreground catch-ups run at most this often.
@@ -90,7 +91,9 @@ final class HealthSampleWatcher {
     /// Off in tests: no HealthKit observer runs there.
     private let registersObservers: Bool
 
-    init(store: any HealthSampleStoring = HealthSampleStore.shared, defaults: UserDefaults = .standard, registersObservers: Bool = true) {
+    init(store: any HealthSampleStoring = HealthSampleStore.shared, defaults: UserDefaults = .standard, registersObservers: Bool = true,
+         isLoaded: @escaping () -> Bool = { true }) {
+        self.isLoaded = isLoaded
         self.store = store
         self.defaults = defaults
         self.registersObservers = registersObservers
@@ -104,6 +107,12 @@ final class HealthSampleWatcher {
 
     /// From `application(_:didFinishLaunchingWithOptions:)`: observers have to be registered again on every launch.
     func start() {
+        guard isLoaded() else {
+            // Suspend delivery without unwatching types or discarding their anchors.
+            for name in Array(observers.keys) { stopObserving(name) }
+            lastForeground = nil
+            return
+        }
         guard HKHealthStore.isHealthDataAvailable() else { return }
         for name in watched { observe(name) }
     }
@@ -111,6 +120,7 @@ final class HealthSampleWatcher {
     /// Adds (or with `stop`, removes) types; returns the watched list afterwards. Added types are read right away.
     @discardableResult
     func set(_ names: [String], stop: Bool) async -> [String] {
+        guard isLoaded() else { return watched }
         var list = watched
         if stop {
             list.removeAll(where: names.contains)
@@ -133,13 +143,14 @@ final class HealthSampleWatcher {
 
     /// When Persona comes to the front: catch every watched type up (throttled).
     func foreground(now: Date = Date()) async {
+        guard isLoaded() else { return }
         if let lastForeground, now.timeIntervalSince(lastForeground) < Self.foregroundInterval { return }
         lastForeground = now
         for name in watched { await catchUp(name, now: now) }
     }
 
     private func observe(_ name: String) {
-        guard registersObservers, observers[name] == nil, let entry = HealthCatalog.entry(named: name),
+        guard isLoaded(), registersObservers, observers[name] == nil, let entry = HealthCatalog.entry(named: name),
               let type = HealthCatalog.objectType(entry) as? HKSampleType else { return }
         // HealthKit retries a wake whose completion is never called, so it is called whatever the catch-up did.
         let query = HKObserverQuery(sampleType: type, predicate: nil) { @Sendable _, completion, failure in
@@ -172,7 +183,7 @@ final class HealthSampleWatcher {
     /// Reads what is new since the snapshot's anchor and merges it in. Does nothing while the phone is locked: HealthKit
     /// cannot be read then, and the previous snapshot stays as it is.
     func catchUp(_ name: String, now: Date = Date()) async {
-        guard HealthDataLock.isProtectedDataAvailable(), !running.contains(name),
+        guard isLoaded(), HealthDataLock.isProtectedDataAvailable(), !running.contains(name),
               let entry = HealthCatalog.entry(named: name),
               HealthCatalog.objectType(entry) is HKSampleType else { return }
         running.insert(name)
@@ -183,6 +194,7 @@ final class HealthSampleWatcher {
         var samples = previous?.samples ?? []
         let pageSize = 500
         for _ in 0..<10 {
+            guard isLoaded() else { return }
             let page: HealthRecords.Page
             do {
                 page = try await HealthRecords.readPage(entry: entry, start: keepAfter, end: nil, anchor: anchor,
@@ -194,6 +206,7 @@ final class HealthSampleWatcher {
             anchor = page.anchor ?? anchor
             if !page.mayHaveMore(limit: pageSize) { break }
         }
+        guard isLoaded() else { return }
         await store.save(HealthSampleSnapshot(name: name, asOf: now, anchor: anchor, samples: samples))
     }
 }

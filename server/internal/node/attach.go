@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/errreport"
-	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/rpc"

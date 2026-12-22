@@ -22,7 +22,7 @@ struct WatchRecordingView: View {
     @State private var allDay = WatchAllDay.shared
     /// The phone's `recordingDay`: absent from a phone that doesn't take day recordings, 0 until its user agrees.
     @AppStorage(WatchSync.phoneDayKey) private var phoneDay: Int?
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means off.
     @AppStorage(WatchSync.phoneRecordingKey) private var phoneRecording: String?
 
     /// What the page offers: everything, unless the phone says its hub's recording module is off.
@@ -176,7 +176,7 @@ struct WatchRecordingView: View {
                     Button { capture.addMark() } label: { Label("Bookmark", systemImage: Theme.Icon.pin).labelStyle(.iconOnly) }
                         .recordingPrimaryGesture()
                 }
-                if capture.rolling {
+                if capture.rolling, offers.erases {
                     Button { capture.eraseRecent() } label: { Label("Erase 10m", systemImage: Theme.Icon.delete).labelStyle(.iconOnly) }
                 }
             }

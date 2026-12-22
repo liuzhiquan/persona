@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
-import { agentRowKey, agentRowLabel, agentRowMark, todoChipState } from "./task-row-status";
+import { agentRowKey, agentRowLabel, agentRowMark, agentRowStopped, todoChipState } from "./task-row-status";
 import type { Supervision } from "./supervision";
 import type { Session } from "./types";
 
@@ -23,6 +23,13 @@ describe("a task row's status column says only what its Agent is doing (#6492)",
     // a to-do nobody dispatched (todo_create, no plan) is not starting (#7594)
     expect(agentRowKey({ live: false, status: "not_started", todo: true, starting: false })).toBe("not_started");
     expect(agentRowKey({ live: false, status: "accepted", todo: false, starting: true })).toBe("not_started");
+  });
+
+  it.each(["interrupted", "failed"] as const)("keeps an %s row stopped, a red ×, even with background work still listed", (status) => {
+    const key = agentRowKey({ live: true, status, lead: session("idle"), todo: true, starting: false });
+    expect(key).toBe(status);
+    expect(agentRowStopped(key)).toBe(true);
+    expect(agentRowStopped(agentRowKey({ live: true, status: "follow_up", lead: session("idle"), todo: true, starting: false }))).toBe(false);
   });
 
   it.each(["follow_up", "parked"])("folds working and asking children into an idle lead's %s row", (status) => {

@@ -333961,6 +333961,75 @@
           }
         }
       }
+    },
+    "Someday is only available for personal to-dos. [Todo Domain]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Someday is only available for personal to-dos."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「いつか」は個人のTo-Doでのみ利用できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有个人待办可以放入「以后再做」。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This action is only available for personal to-dos. [Todo Domain]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This action is only available for personal to-dos."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この操作は個人のTo-Doでのみ利用できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有个人待办可以执行此操作。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "The task list couldn't be read completely. [Tasks]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task list couldn't be read completely."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク一覧を最後まで読み込めませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法完整读取任务列表。"
+          }
+        }
+      },
+      "extractionState": "manual"
     }
   },
   "version": "1.0"

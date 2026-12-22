@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -56,7 +57,7 @@ func (s *Service) settleConnector(ctx context.Context, id string) []*InboxItem {
 		if it.Source != id || it.Connector == nil || !it.open() {
 			continue
 		}
-		if why, ok := res.Over[it.Connector.Thread]; ok {
+		if why, ok := res.Over[it.Connector.Thread]; ok && !it.keepExternalDecision() {
 			b.roundWrite(it)
 			b.file(it, now, "read")
 			it.Reason = why
@@ -196,7 +197,14 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			(done == nil || (!done.holdsLast(t.Last) && t.At.After(done.UpdatedAt))) {
 			open = recovered
 		}
-		if t.Done != "" {
+		// The script ran outside the book lock. A concurrent collection or an
+		// owner reopening this move wins over every first-ingest verdict.
+		command := id == inboxrun.SourceID && t.Kind == "command"
+		if command && open != nil && open.holdsLast(t.Last) {
+			continue
+		}
+		filtered := command && t.Done == connector.DoneRead && open == nil
+		if t.Done != "" && !filtered {
 			if open != nil {
 				// The user's reply is evidence for the settle pass, not a filing (inbox_owner_response.go).
 				if deferred, moved := b.deferOwnerReply(open, t, now); deferred {
@@ -233,6 +241,8 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				rc.index.Note(open.ID)
 				b.replaceContextKeepingMergedMembers(open, open.Context)
 				index.note(open)
+				// Capture against this move's read state. The read pass below applies its receipt.
+				open.Read = t.Read
 				b.noteReceived(open, prev, nil)
 				if t.Tier != "" {
 					b.noteTriaged(open)
@@ -242,7 +252,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				}
 				b.offerParent(open, thingParent(t))
 				changed = append(changed, open)
-			} else if t.Tier != "" && (open.Tier != string(t.Tier) || open.Reason != t.Why) {
+			} else if t.Tier != "" && !open.keepExternalDecision() && (open.Tier != string(t.Tier) || open.Reason != t.Why) {
 				// The rules decide this one now (an item tiered before, or under other options).
 				b.roundWrite(open)
 				setRuleTier(open, t)
@@ -277,7 +287,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			if t.Read && !open.Read && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
 				b.roundWrite(open)
 				open.Read = true
-				if open.Tier != "" && open.Tier != TierAction { // untriaged ones are settled by triage
+				if open.canFileOnRead() {
 					b.file(open, now, "read")
 				}
 				if !containsItem(changed, open) {
@@ -308,6 +318,9 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		if t.Tier != "" {
 			b.noteTriaged(it)
 		}
+		if filtered {
+			b.file(it, now, doneByManager)
+		}
 		b.offerParent(it, thingParent(t))
 		b.add(id, it)
 		rc.index.Note(it.ID)
@@ -327,6 +340,15 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		changed = b.reconcileExternalEntityStateItemsLocked(changed, nil, now, true, rc)
 	}
 	return b.correlateReleases(changed, now)
+}
+
+// A repeated source rule or read receipt must not undo a supervisor decision.
+func (it *InboxItem) keepExternalDecision() bool {
+	return it.externallyRouted() && (it.Urgent || it.ownerOK() || it.ExternalReview != nil || it.ExternalAsked != "" && it.TriagedAt == it.Last)
+}
+
+func (it *InboxItem) canFileOnRead() bool {
+	return it.Tier != "" && it.Tier != TierAction && it.ExternalReview == nil && !(it.externallyRouted() && (it.ownerOK() || it.Urgent))
 }
 
 // holdsLast matches a connector's cursor against the current activity.
@@ -421,7 +443,7 @@ func connectorInboxItemID(source, thread, last string) string {
 // A "replied" that is the reply Persona just sent for a confirmed suggestion is not the user's: the event stays open,
 // waiting for the other side (false: nothing changed).
 func (b *inboxBook) settleThing(open *InboxItem, t connector.InboxThing, now time.Time) bool {
-	if t.Done == connector.DoneReplied && ownSend(open, t.Last) {
+	if t.Done == connector.DoneRead && open.keepExternalDecision() || t.Done == connector.DoneReplied && ownSend(open, t.Last) {
 		return false
 	}
 	b.roundWrite(open)

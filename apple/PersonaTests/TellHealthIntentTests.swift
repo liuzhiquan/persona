@@ -5,7 +5,7 @@ import Testing
 
 @MainActor struct TellHealthIntentTests {
     private let path = TellHealthFlow.path
-    private let features: Set<String> = [TellHealthFlow.feature]
+    private let features: Set<String> = ["modules", "module.health", TellHealthFlow.feature]
     @Test func oneOptionalTextParameterRunsInTheBackground() {
         #expect(TellHealthIntent().text == nil && TellHealthIntent(text: "Sample").text == "Sample")
         #expect(!TellHealthIntent.openAppWhenRun)
@@ -73,7 +73,7 @@ import Testing
     }
     @Test func unsupportedOrEmptyInputNeverWritesAndFailedReceiptNeverSaysSent() async {
         let hub = FakeHub()
-        for (text, features) in [("Sample", Set<String>()), (" \n ", features), (String(repeating: "a", count: 8193), features)] {
+        for (text, features) in [("Sample", Set<String>()), ("Sample", Set([TellHealthFlow.feature])), (" \n ", features), (String(repeating: "a", count: 8193), features)] {
             do { _ = try await TellHealthFlow.send(hub.client, text: text, features: features); Issue.record("invalid request accepted") }
             catch { #expect(error is TellHealthFailure) }
         }
@@ -95,7 +95,7 @@ import Testing
         #expect(hub.requests.count == 1)
     }
     @Test func selectedWatchCredentialKeepsItsHubAndUsesForwardedCapabilities() async throws {
-        let credential = ExtensionSurfaceCredential(url: URL(string: "https://watch.invalid")!, token: "sample-watch", name: "Sample", answerOnly: true, capabilities: [TellHealthFlow.feature])
+        let credential = ExtensionSurfaceCredential(url: URL(string: "https://watch.invalid")!, token: "sample-watch", name: "Sample", answerOnly: true, capabilities: ["modules", "module.health", TellHealthFlow.feature])
         let snapshot = ExtensionSurfaceSnapshot(groups: ["watch": .init(credential: credential)])
         let api = try TellHealthFlow.client(snapshot: snapshot, selectedGroup: "watch")
         #expect(api.group == "watch" && api.config.token == credential.token && api.config.url == credential.url)

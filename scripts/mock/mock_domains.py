@@ -157,6 +157,7 @@ DOMAINS = [
     "today_times_mock",  # the Today card's task rows with the hub's times (#25119, #25225), MOCK_TODAY_AT
     "row_steps_mock",  # In Progress rows' step counts, checklists, summaries and subtasks (#25668), MOCK_ROW_STEPS
     "card_again_mock",  # a pending card pushed again with a later created_at (#24527), GET /mock/ask-again
+    "card_churn_mock",  # a pending card withdrawn, made again or changed under an open terminal (#38698), GET /mock/card-churn
     "screen_held_mock",  # Claude Code's held message from another session as a card (#25941), MOCK_SCREEN_HELD
     "screen_plugin_ask_mock",  # Claude Code's question about turning on a plugin, before and after #38023, MOCK_SCREEN_PLUGIN
     "still_running_mock",  # a closed task's Agent still running something: still_running on close (#25811), MOCK_STILL_RUNNING

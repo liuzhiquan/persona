@@ -672,5 +672,7 @@
   "bad_pinned_skill_summary_item_bytes": "Enter a whole number from 256 to 8192 bytes.",
   "unchanged_pinned_skill_summary_item_bytes": "The per-skill summary budget is unchanged.",
   "change_pinned_skill_summary_item_bytes": "“Pinned skill summary per-skill budget”: {before} → {after} bytes.",
-  "saved_pinned_skill_summary_item_bytes": "The per-skill summary budget was saved."
+  "saved_pinned_skill_summary_item_bytes": "The per-skill summary budget was saved.",
+  "title_require_owner_acceptance": "Always ask me to accept finished tasks",
+  "change_require_owner_acceptance": "“Always ask me to accept finished tasks”: {before} → {after}"
 }

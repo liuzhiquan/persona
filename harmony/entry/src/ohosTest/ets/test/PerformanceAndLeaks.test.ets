@@ -1,5 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { hidebug, jsLeakWatcher } from '@kit.PerformanceAnalysisKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
+import type { FrameCallback } from '@kit.ArkUI';
+import { AbilityConstant } from '@kit.AbilityKit';
 import native from 'libpersona_core_ohos.so';
 import {
   clearNativeCoreCaches,
@@ -45,7 +48,11 @@ import { LocalStore } from '../../../main/ets/platform/LocalStore';
 import { NativeMemoryOptimizer } from '../../../main/ets/platform/NativeMemoryOptimizer';
 import { HarmonyPerfMonitor } from '../../../main/ets/platform/HarmonyPerfMonitor';
 import type { PerfMonitorBackend } from '../../../main/ets/platform/HarmonyPerfMonitor';
-import type { MemorySample } from '../../../main/ets/core/PerfTelemetry';
+import {
+  evaluateColdStartBudget, evaluateChatSwitchMemoryDrift, summarizeScrollBench, formatPerfProfilingReport
+} from '../../../main/ets/core/PerfTelemetry';
+import type { ChatSwitchMemorySample, MemorySample } from '../../../main/ets/core/PerfTelemetry';
+import type { TranscriptModelOptions } from '../../../main/ets/models/TranscriptModel';
 import {
   CHAT_TRACE_CAPACITY,
   CHAT_TRACE_MAX_CHATS,
@@ -176,16 +183,16 @@ function syntheticRichMarkdown(index: number): string {
   ].join('\n');
 }
 
-function buildSyntheticTranscript(count: number): TranscriptItem[] {
+function buildSyntheticTranscript(count: number, offset: number = 0): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   for (let i = 0; i < count; i++) {
     const isUser = i % 2 === 0;
     const item: TranscriptItem = {
-      id: String(i + 1) + '#0',
+      id: String(offset + i + 1) + '#0',
       seq: i + 1,
       role: isUser ? 'user' : 'assistant',
       kind: 'text',
-      text: isUser ? 'Synthetic prompt #' + String(i) : syntheticRichMarkdown(i),
+      text: isUser ? 'Synthetic prompt #' + String(offset + i) : syntheticRichMarkdown(offset + i),
       ts: '2026-06-01T00:00:00Z'
     };
     items.push(item);
@@ -200,6 +207,25 @@ function readVmHeapUsedKb(): number {
   } catch (_) {
     return -1;
   }
+}
+
+function readVmGcCount(): number {
+  try {
+    const count = hidebug.getVMRuntimeStat('ark.gc.gc-count');
+    return Number.isFinite(count) && count >= 0 ? count : -1;
+  } catch (_) {
+    return -1;
+  }
+}
+
+function benchNowMs(): number {
+  return systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, true) / 1e6;
+}
+
+function captureSwitchHeap(samples: ChatSwitchMemorySample[]): void {
+  // Retain missing endpoints so an intermediate reading cannot stand in for a trim.
+  const sample: ChatSwitchMemorySample = { vmHeapUsedKb: readVmHeapUsedKb() };
+  samples.push(sample);
 }
 
 export default function performanceAndLeaksTests(): void {
@@ -675,6 +701,236 @@ export default function performanceAndLeaksTests(): void {
         monitor.dispose();
         optimizer.dispose();
       }
+    });
+
+    it('verifies_cold_start_tti_budget_and_perf_telemetry_lifecycle', 0, (): void => {
+      // EntryAbility measures live UIAbility TTI at app boot. Hypium drives the same
+      // monitor and export pipeline on-device with fixed milestones, not a second boot.
+      let clock = 100;
+      const pending: FrameCallback[] = [];
+      const backend: PerfMonitorBackend = {
+        nowMs: (): number => clock,
+        readMemory: (atMs: number): MemorySample => {
+          return { atMs, rssKb: 0, vmHeapUsedKb: 0, vmHeapTotalKb: 0, nativeHeapKb: 0 };
+        },
+        postResumeFrame: (callback: FrameCallback): void => { pending.push(callback); }
+      };
+      const optimizer = new NativeMemoryOptimizer();
+      const monitor = new HarmonyPerfMonitor(backend, optimizer);
+      try {
+        monitor.markAbilityCreate();
+        clock = 130;
+        monitor.markWindowStageCreate();
+        monitor.onForeground();
+        clock = 200;
+        monitor.markFirstPaint();
+        expect(monitor.snapshot().startup.cold === undefined).assertTrue();
+        clock = 260;
+        monitor.markInteractive();
+        const cold = monitor.snapshot().startup.cold;
+        expect(cold?.kind).assertEqual('cold');
+        expect(cold?.create_to_window_ms).assertEqual(30);
+        expect(cold?.window_to_paint_ms).assertEqual(70);
+        expect(cold?.paint_to_interactive_ms).assertEqual(60);
+        expect(cold?.ttiMs).assertEqual(160);
+        expect(monitor.exportProfilingDiagnostic()).assertEqual(formatPerfProfilingReport(evaluateColdStartBudget(160, -1)));
+
+        monitor.onBackground();
+        clock = 500;
+        monitor.onForeground();
+        expect(pending.length).assertEqual(1);
+        expect(monitor.snapshot().startup.warmCount).assertEqual(0);
+        clock = 540;
+        pending[0].onIdle(1);
+        const startup = monitor.snapshot().startup;
+        expect(startup.cold?.ttiMs).assertEqual(160);
+        expect(startup.warmCount).assertEqual(1);
+        expect(startup.warm?.kind).assertEqual('warm');
+        expect(startup.warm?.ttiMs).assertEqual(40);
+        const budget = evaluateColdStartBudget(160, 40);
+        expect(budget.withinBudget).assertTrue();
+        const diagnostic = monitor.exportProfilingDiagnostic();
+        expect(diagnostic).assertEqual(formatPerfProfilingReport(budget));
+        for (const forbidden of ['/', '@', 'path', 'token', 'url', 'http', 'NaN', 'Infinity', 'null']) {
+          expect(diagnostic.includes(forbidden)).assertFalse();
+        }
+        logBench('startup_instrumentation', diagnostic);
+        const slow = evaluateColdStartBudget(1501, 401);
+        expect(slow.coldWithinBudget).assertFalse();
+        expect(slow.warmWithinBudget).assertFalse();
+        expect(slow.withinBudget).assertFalse();
+        const missing = evaluateColdStartBudget(Number.NaN, -1);
+        expect(missing.coldMs).assertEqual(-1);
+        expect(missing.warmMs).assertEqual(-1);
+        expect(missing.withinBudget).assertFalse();
+        monitor.dispose();
+        expect(monitor.snapshot().startup.warmCount).assertEqual(0);
+        expect(monitor.exportProfilingDiagnostic()).assertEqual(formatPerfProfilingReport(missing));
+        expect(monitor.activeHandleCount).assertEqual(0);
+        expect(optimizer.reportListenerCount).assertEqual(0);
+      } finally {
+        monitor.dispose();
+        optimizer.dispose();
+      }
+    });
+
+    it('verifies_500_message_long_chat_scroll_frame_pacing_and_timeline_lookup', 0, async (): Promise<void> => {
+      const items = buildSyntheticTranscript(500);
+      const rows: BenchSnapshotRow[] = items.map((item: TranscriptItem): BenchSnapshotRow => {
+        const row: BenchSnapshotRow = { id: item.id, readingId: item.id };
+        return row;
+      });
+      const index = new TimelinePositionIndex();
+      const viewport = 12;
+      const capacity = 2 * viewport;
+      const cache = new BoundedLruMap<string, IncrementalMarkdownCache>(capacity);
+      const durations: number[] = [];
+      const last = items.length - viewport;
+      const start = benchNowMs();
+      let matches = 0;
+      let highWater = 0;
+      for (let step = 0; step <= last * 2; step++) {
+        // Let ArkTS service pending callbacks outside the measured viewport work.
+        if (step > 0 && step % 64 === 0) {
+          await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 0); });
+        }
+        const first = step <= last ? step : last * 2 - step;
+        const before = benchNowMs();
+        for (let i = first; i < first + viewport; i++) {
+          const item = items[i];
+          const position = index.get(rows, 0, 'reading', item.id);
+          let markdown = cache.get(item.id);
+          if (!markdown) {
+            markdown = new IncrementalMarkdownCache();
+            cache.set(item.id, markdown);
+          }
+          if (position === i && markdown.update(item.text ?? '').length > 0) matches++;
+        }
+        durations.push(benchNowMs() - before);
+        highWater = Math.max(highWater, cache.size);
+      }
+      const summary = summarizeScrollBench(durations, 60);
+      logBench('viewport_steps_500', formatPerfProfilingReport(undefined, summary));
+      expect(matches).assertEqual((last * 2 + 1) * viewport);
+      expect(highWater).assertEqual(capacity);
+      expect(cache.evictedCount).assertEqual(2 * (items.length - capacity));
+      expect(summary.count).assertEqual(last * 2 + 1);
+      expect(summary.p50Ms <= summary.p95Ms && summary.p95Ms <= summary.p99Ms && summary.p99Ms <= summary.maxMs).assertTrue();
+      expect(Number.isFinite(summary.maxMs) && summary.jankRatio >= 0 && summary.jankRatio <= 1).assertTrue();
+      expect(benchNowMs() - start < MARKDOWN_500_HANG_GUARD_MS).assertTrue();
+    });
+
+    it('classifies_monotonic_heap_growth_and_post_trim_recovery', 0, (): void => {
+      const samples: ChatSwitchMemorySample[] = [
+        { vmHeapUsedKb: 100 }, { vmHeapUsedKb: 120 }, { vmHeapUsedKb: 140 }
+      ];
+      const rising = evaluateChatSwitchMemoryDrift(samples, 64);
+      expect(rising.monotonicLeakStreak).assertEqual(3);
+      expect(rising.netGrowthKb).assertEqual(40);
+      expect(rising.postTrimRecoveryKb).assertEqual(0);
+      expect(rising.stable).assertFalse();
+
+      const postTrim: ChatSwitchMemorySample = { vmHeapUsedKb: 105 };
+      samples.push(postTrim);
+      const recovered = evaluateChatSwitchMemoryDrift(samples, 64);
+      expect(recovered.monotonicLeakStreak).assertEqual(3);
+      expect(recovered.netGrowthKb).assertEqual(5);
+      expect(recovered.postTrimRecoveryKb).assertEqual(35);
+      expect(recovered.stable).assertTrue();
+      expect(evaluateChatSwitchMemoryDrift(samples, 4).stable).assertFalse();
+    });
+
+    it('verifies_rapid_chat_switch_memory_stability_and_trim_recovery', 0, async (): Promise<void> => {
+      const baselineAdapters = activeAgentListAdapterCount();
+      const switches = 30;
+      const capacity = 4;
+      const repo = new HubRepository(new EndpointConfig('https://example.test', 'bench', '', ''));
+      const local = new LocalStore('switch_bench.db', false);
+      const options: TranscriptModelOptions = { continuityCoreFactory: null };
+      const optimizer = new NativeMemoryOptimizer();
+      const traces = new ChatTraceRecorder();
+      const index = new SnapshotIndexCache<TranscriptItem>();
+      const keyOf = (item: TranscriptItem): string => item.id;
+      const caches = new BoundedLruMap<string, IncrementalMarkdownCache>(capacity);
+      const samples: ChatSwitchMemorySample[] = [];
+      // Warm full buckets so every switch replaces, rather than grows, the trace working set.
+      for (let i = 0; i < CHAT_TRACE_MAX_CHATS; i++) {
+        const seed = 'seed-' + String(i);
+        traces.setEnabled(seed, true);
+        for (let line = 0; line < CHAT_TRACE_CAPACITY; line++) traces.noteLines(seed, line, false);
+      }
+      const start = benchNowMs();
+      const collectionsBefore = readVmGcCount();
+      captureSwitchHeap(samples);
+      try {
+        for (let i = 0; i < switches; i++) {
+          const key = 'switch-' + String(i);
+          const raw: Record<string, Object> = { 'id': key, 'machine_id': 'bench', 'session_id': key };
+          const model = new TranscriptModel(ResourceRow.from(raw, 'session'), repo, local, key,
+            (): void => {}, (): void => {}, (): void => {}, (): void => {}, false, options);
+          const stop = optimizer.addInactiveCacheTrim(caches, (): string => key);
+          try {
+            const driver = model.continuityDriver;
+            await driver.reloaded(buildSyntheticTranscript(120, i * 120), key, 120, false);
+            const items = driver.items;
+            expect(items.length).assertEqual(120);
+            const markdown = new IncrementalMarkdownCache();
+            caches.set(key, markdown);
+            traces.setEnabled(key, true);
+            let hits = 0;
+            for (const item of items) {
+              if (index.get(items, item.id, keyOf) === item) hits++;
+              traces.noteLines(key, hits, false);
+            }
+            const blocks = markdown.update(items[119].text ?? '');
+            expect(blocks.length > 0).assertTrue();
+            expect(hits).assertEqual(120);
+            expect(traces.count(key)).assertEqual(CHAT_TRACE_CAPACITY);
+            expect(traces.isEnabled('seed-' + String(i))).assertFalse();
+            expect(caches.size).assertEqual(Math.min(i + 1, capacity));
+            captureSwitchHeap(samples);
+            if (i === switches - 1) {
+              expect(caches.evictedCount).assertEqual(switches - capacity);
+              const report = optimizer.handleMemoryLevel(AbilityConstant.MemoryLevel.MEMORY_LEVEL_MODERATE);
+              expect(report.trimListenersInvoked).assertEqual(1);
+              expect(optimizer.cacheEvictionCount).assertEqual(capacity - 1);
+              expect(caches.size).assertEqual(1);
+              expect(caches.get(key) === markdown).assertTrue();
+              expect(markdown.update(items[119].text ?? '') === blocks).assertTrue();
+              expect(driver.items === items && model.historyKey === key).assertTrue();
+              expect(traces.isEnabled('seed-' + String(switches))).assertTrue();
+              expect(traces.isEnabled('switch-0')).assertTrue();
+            }
+          } finally {
+            stop();
+            await model.close();
+          }
+          expect(model.continuityDriver.closed).assertTrue();
+          expect(model.hasPendingAutoRetryTimer).assertFalse();
+          expect(optimizer.listenerCount).assertEqual(0);
+          expect(activeAgentListAdapterCount()).assertEqual(baselineAdapters);
+        }
+        captureSwitchHeap(samples);
+        const collectionsAfter = readVmGcCount();
+        // Even a GC between two samples need not produce a visible dip.
+        if (collectionsBefore >= 0 && collectionsAfter >= collectionsBefore) {
+          logBench('switch_gc_cycles', String(collectionsAfter - collectionsBefore));
+        }
+        expect(optimizer.reportListenerCount).assertEqual(0);
+        expect(optimizer.cacheEvictionCount > 0).assertTrue();
+        expect(samples.length).assertEqual(switches + 2);
+        const drift = evaluateChatSwitchMemoryDrift(samples, 65536);
+        logBench('switch_heap_30', formatPerfProfilingReport(undefined, undefined, drift));
+        if (drift.baselineKb > 0 && drift.finalKb > 0) {
+          expect(drift.netGrowthKb <= 65536).assertTrue();
+        } else {
+          logBench('switch_heap_ceiling', 'skipped: baseline or post-trim reading unavailable');
+        }
+        expect(benchNowMs() - start < 30000).assertTrue();
+      } finally {
+        optimizer.dispose();
+      }
+      expect(optimizer.reportListenerCount).assertEqual(0);
     });
 
     it('wave78_runtime_memory_budget_and_caches', 0, () => {

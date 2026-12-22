@@ -3,7 +3,7 @@ package inboxrun
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -19,68 +19,98 @@ type Host interface {
 	// ApplyRound applies one inbox round through the normal collection path
 	// (dedup, persistence, deterministic rule tier).
 	ApplyRound(ctx context.Context, round assistantwire.InboxRound) error
-	// Exists reports whether the item for one source move is already in the book.
-	Exists(sourceID, thread, last string) bool
-	// Done files one item through the owner-archive path, including its
-	// exclusive spawned to-dos.
-	Done(ctx context.Context, itemID string) error
+	// Existing includes filed items that aged out of the book but remain in history.
+	Existing(ctx context.Context, ids []string) (map[string]bool, error)
 	// Logf records a diagnostic line.
 	Logf(format string, args ...any)
 }
 
-// applyRound runs one named source round and reports the resulting items, with
-// New set from a pre-collection existence probe.
-func (r *Runner) applyRound(ctx context.Context, sourceID, name string, things []connectorwire.InboxThing) ([]CollectedItem, error) {
-	existed := make(map[string]bool, len(things))
-	for _, t := range things {
-		existed[ConnectorItemID(sourceID, t.Thread, t.Last)] = r.host.Exists(sourceID, t.Thread, t.Last)
-	}
-	// A source's static tier is the model-free tier for a record's FIRST
-	// creation (it makes triage skip the model). On a later poll the same record
-	// is already in the book and a run-script verdict may have moved it (e.g.
-	// action -> fyi); re-sending the static tier would overwrite that decision.
-	// Drop Tier/Why for already-present moves so collection never re-decides
-	// them; the first round still carries the tier and sets it at creation.
-	for i := range things {
-		if existed[ConnectorItemID(sourceID, things[i].Thread, things[i].Last)] {
-			things[i].Tier = ""
-			things[i].Why = ""
+// IncludeHistory looks up all cache misses in one read. A storage failure
+// leaves the entire poll retryable without running any filter.
+func IncludeHistory(ctx context.Context, history interface {
+	DoneInboxItemsByID(context.Context, []string) ([][]byte, error)
+}, found map[string]bool) (map[string]bool, error) {
+	var missing []string
+	for id, ok := range found {
+		if !ok {
+			missing = append(missing, id)
 		}
 	}
-	round := assistantwire.InboxRound{Round: "inboxrun:" + name, Sources: []assistantwire.InboxSource{{ID: sourceID, Name: name, Things: things}}}
-	if err := r.host.ApplyRound(ctx, round); err != nil {
+	if len(missing) == 0 || history == nil {
+		return found, nil
+	}
+	rows, err := history.DoneInboxItemsByID(ctx, missing)
+	if err != nil {
 		return nil, err
 	}
-	items := CollectedFromThings(things, existed, ConnectorItemID)
-	for i := range items {
-		items[i].SourceName = name
+	for _, raw := range rows {
+		var item struct{ ID string }
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		found[item.ID] = true
 	}
-	return items, nil
+	return found, nil
 }
 
-// applyVerdict settles one item: done uses the owner-archive path (so its
-// exclusive spawned to-dos settle too), fyi re-presents a tier-only round
-// through collection, escalate leaves the item on the normal user/AI path.
-func (r *Runner) applyVerdict(ctx context.Context, it CollectedItem, action, note string) error {
-	switch action {
-	case VerdictDone:
-		return r.host.Done(ctx, it.ID)
-	case VerdictFYI:
-		things := VerdictThings(it, action, note)
-		name := it.SourceName
-		if name == "" {
-			name = "run-script"
+// applyRound publishes each move once, with the script's decision already applied.
+// Repeated polls must leave the saved decision alone.
+func (r *Runner) applyRound(ctx context.Context, cfg Config, name string, things []connectorwire.InboxThing) error {
+	seen := make(map[string]bool, len(things))
+	ids := make([]string, 0, len(things))
+	unique := things[:0]
+	for _, t := range things {
+		id := ConnectorItemID(SourceID, t.Thread, t.Last)
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+			unique = append(unique, t)
 		}
-		return r.host.ApplyRound(ctx, assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: SourceID, Name: name, Things: things}}})
-	default:
+	}
+	existed, err := r.host.Existing(ctx, ids)
+	if err != nil {
+		return err
+	}
+	things = unique[:0]
+	for i, id := range ids {
+		if !existed[id] {
+			things = append(things, unique[i])
+		}
+	}
+	if len(things) == 0 {
 		return nil
 	}
+	scripts := map[string]Script{}
+	for _, sc := range cfg.Scripts {
+		scripts[sc.ID] = sc
+	}
+	for i, it := range CollectedFromThings(things, existed, ConnectorItemID) {
+		t := &things[i]
+		if t.Oncall != nil && t.Oncall.Severity == connectorwire.OncallSeverityP0 {
+			t.Tier = connectorwire.TierAction
+			continue
+		}
+		rule := MatchRule(cfg.Rules, SourceID, it.Tags)
+		if rule == nil {
+			continue
+		}
+		if sc := scripts[rule.ScriptID]; sc.Enabled {
+			v := r.runScriptFor(ctx, rule, sc, it)
+			if decision := VerdictThings(it, v.Action, v.Note); len(decision) != 0 {
+				t.Done, t.Tier, t.Why = decision[0].Done, connectorwire.TierFYI, decision[0].Why
+			} else {
+				t.Tier = connectorwire.TierAction
+			}
+		}
+	}
+	return r.host.ApplyRound(ctx, assistantwire.InboxRound{Round: "inboxrun:" + name,
+		Sources: []assistantwire.InboxSource{{ID: SourceID, Name: name, Things: things}}})
 }
 
-// Runner runs command sources and script rules. It is stateless: interval
-// throttling comes from the persisted audit ring, so a Service constructs a
-// fresh Runner per tick without owning a field.
+// Runner serializes polls through the first publication and audit write. Interval
+// throttling survives a restart through the persisted audit ring.
 type Runner struct {
+	mu   sync.Mutex
 	host Host
 	now  func() time.Time
 }
@@ -93,6 +123,8 @@ func NewRunner(host Host) *Runner {
 // RunDue scans the config once and runs every enabled source whose interval is
 // due. It returns the number of source runs attempted.
 func (r *Runner) RunDue(ctx context.Context, cfg Config) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	NormalizeConfig(&cfg)
 	if !cfg.Enabled {
 		return 0
@@ -108,14 +140,19 @@ func (r *Runner) RunDue(ctx context.Context, cfg Config) int {
 			continue
 		}
 		ran++
-		r.RunSource(ctx, cfg, src)
+		r.runSource(ctx, cfg, src)
 	}
 	return ran
 }
 
-// RunSource executes one source, parses and ingests its records, then runs the
-// matching script rules for the new items.
+// RunSource executes one source and filters new records before ingestion.
 func (r *Runner) RunSource(ctx context.Context, cfg Config, src CommandSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.runSource(ctx, cfg, src)
+}
+
+func (r *Runner) runSource(ctx context.Context, cfg Config, src CommandSource) {
 	started := r.now().UTC()
 	timeout := time.Duration(src.TimeoutSeconds) * time.Second
 	res := RunExecutable(ctx, src.Command, src.Args, nil, timeout)
@@ -149,40 +186,13 @@ func (r *Runner) RunSource(ctx context.Context, cfg Config, src CommandSource) {
 		return
 	}
 	things := ToThings(src, records, started)
-	items, err := r.applyRound(ctx, SourceID, src.Name, things)
-	if err != nil {
+	if err := r.applyRound(ctx, cfg, src.Name, things); err != nil {
 		_ = AppendAudit(ctx, r.host.Store(), AuditEntry{
 			Kind: "source_run", RefID: src.ID, RefName: src.Name, OK: false,
 			DurationMS: res.Duration.Milliseconds(), Detail: clip("ingest: "+err.Error(), 512),
 		})
 		r.host.Logf("inboxrun: source %q ingest failed: %v", src.ID, err)
 		return
-	}
-	// Rules match the Inbox source every command-source item is filed under
-	// (SourceID, "command"), not this registration's per-source config id;
-	// per-source separation is carried by the item tags.
-	r.applyRules(ctx, cfg, SourceID, items)
-}
-
-// applyRules finds a matching rule for each new item and runs its script.
-func (r *Runner) applyRules(ctx context.Context, cfg Config, sourceID string, items []CollectedItem) {
-	scripts := map[string]Script{}
-	for _, sc := range cfg.Scripts {
-		scripts[sc.ID] = sc
-	}
-	for _, it := range items {
-		if !it.New {
-			continue
-		}
-		rule := MatchRule(cfg.Rules, sourceID, it.Tags)
-		if rule == nil {
-			continue
-		}
-		sc, ok := scripts[rule.ScriptID]
-		if !ok || !sc.Enabled {
-			continue
-		}
-		r.runScriptFor(ctx, rule, sc, it)
 	}
 }
 
@@ -204,7 +214,7 @@ func MatchRule(rules []Rule, sourceID string, tags []Tag) *Rule {
 	return nil
 }
 
-func (r *Runner) runScriptFor(ctx context.Context, rule *Rule, sc Script, it CollectedItem) {
+func (r *Runner) runScriptFor(ctx context.Context, rule *Rule, sc Script, it CollectedItem) Verdict {
 	payload := ItemPayload{
 		ID: it.ID, Source: SourceID, Kind: "command", Title: it.Title,
 		Preview: it.Preview, Body: it.Body, Tags: it.Tags,
@@ -233,18 +243,13 @@ func (r *Runner) runScriptFor(ctx context.Context, rule *Rule, sc Script, it Col
 		// Fail closed: the item stays on the normal user/AI path.
 		verdict.Action = VerdictEscalate
 	}
-	applyErr := r.applyVerdict(ctx, it, verdict.Action, note)
-	detail := note
-	if applyErr != nil {
-		detail = clip(fmt.Sprintf("%s; apply: %v", detail, applyErr), 512)
-		r.host.Logf("inboxrun: apply verdict for %s failed: %v", it.ID, applyErr)
-	}
 	_ = AppendAudit(ctx, r.host.Store(), AuditEntry{
 		Kind: "script_run", RefID: sc.ID, RefName: sc.Name, ItemID: it.ID, RuleID: rule.ID,
-		OK: ok && applyErr == nil, ExitCode: res.ExitCode, Verdict: verdict.Action,
+		OK: ok, ExitCode: res.ExitCode, Verdict: verdict.Action,
 		TimedOut: res.TimedOut, Truncated: res.Truncated, DurationMS: res.Duration.Milliseconds(),
-		Detail: clip(detail, 512),
+		Detail: clip(note, 512),
 	})
+	return verdict
 }
 
 // Loop ticks until ctx ends. The interval is short so a newly enabled source is

@@ -48,20 +48,32 @@ data class AssistantConversation(
             var ownerReplyCandidate = false
             var inOwnerExchange = false
             val ownerInputIds = mutableSetOf<String>()
-            var ownerExchange: String? = null
+            val ownerClientMessageIds = mutableSetOf<String>()
+            val ownerEntryPrefixes = mutableSetOf<String>()
             var absorbedRound: String? = null
             var round: String? = null
             items.sortedBy { it.seq }.forEach { item ->
                 val ownInput = !item.withdrawn && (item.kind == "text" || item.kind == "image") &&
                     item.toolUseId == null && isOwnMessage(item)
                 if (ownInput) {
-                    // A composer message's text and images share its client id, or its entry prefix on older hubs.
-                    // A different owner message starts a new exchange and must keep the earlier one's fallback intact.
-                    val exchange = item.clientMsgId?.takeIf { it.isNotEmpty() } ?: item.id.substringBefore('#')
-                    if (exchange != ownerExchange) {
+                    // Parts share a non-blank client id, or an entry prefix when either part is untagged.
+                    // Different explicit client ids still start a new exchange when an entry prefix is shared.
+                    val clientMessageId = item.clientMsgId?.takeIf { it.isNotBlank() }
+                    val entryPrefix = item.id.substringBefore('#').takeIf { it.isNotBlank() }
+                    val conflictingClientMessageId = clientMessageId != null && ownerClientMessageIds.isNotEmpty() &&
+                        clientMessageId !in ownerClientMessageIds
+                    // A genuine intervening input closes the exchange even if a later entry reuses its prefix.
+                    val sameExchange = inOwnerExchange && ownerInputIds.isNotEmpty() && !conflictingClientMessageId && (
+                        (clientMessageId != null && clientMessageId in ownerClientMessageIds) ||
+                            (entryPrefix != null && entryPrefix in ownerEntryPrefixes)
+                        )
+                    if (!sameExchange) {
                         ownerInputIds.clear()
-                        ownerExchange = exchange
+                        ownerClientMessageIds.clear()
+                        ownerEntryPrefixes.clear()
                     }
+                    clientMessageId?.let(ownerClientMessageIds::add)
+                    entryPrefix?.let(ownerEntryPrefixes::add)
                     ownerInputIds += item.id
                     ownerAwaitingReply = true
                     ownerReplyCandidate = false

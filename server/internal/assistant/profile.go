@@ -157,6 +157,7 @@ type Settings struct {
 	ApprovalInlinePreview         *bool `json:"approval_inline_preview,omitempty"`
 	ApprovalInlinePreviewMaxChars *int  `json:"approval_inline_preview_max_chars,omitempty"`
 	CrossSpaceBorrow              *bool `json:"cross_space_borrow_enabled,omitempty"` // spaceborrow (#29609); nil is off
+	RequireOwnerAcceptance        *bool `json:"require_owner_acceptance,omitempty"`   // tasks.require_owner_acceptance (#38708); nil is off
 	// ApprovalMirrorTools replaces the write-tool allowlist for new main-conversation and direct-bot
 	// copies. Nil uses the default; an empty list disables both routes. Existing copies still finish.
 	ApprovalMirrorTools    *[]string `json:"approval_mirror_tools,omitempty"`

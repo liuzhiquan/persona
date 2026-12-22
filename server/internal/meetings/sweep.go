@@ -589,20 +589,29 @@ func (sw *sweep) reads() {
 			c = &calCache{}
 			s.cals[k] = c
 		}
+		var logAccess meetingwire.MeetingCalendarAccess
 		switch {
 		case errors.Is(err, meetingwire.ErrAccountChanged):
 		case err != nil:
 			c.pace.failed(at, 0)
 		case cal.Access != meetingwire.MeetingCalendarAccessReady:
 			c.pace.failed(at, grantBackoff)
+			if c.lastAccess != cal.Access {
+				c.lastAccess = cal.Access
+				logAccess = cal.Access
+			}
 		default:
 			c.pace.ok()
 			c.read = at
+			c.lastAccess = cal.Access
 		}
 		s.mu.Unlock()
 		if err != nil {
 			s.logf("reading the %s calendar for the bookings: %v", k.provider, err)
 			continue
+		}
+		if logAccess != "" {
+			s.logf("calendar %s for %s: backing off %s", logAccess, k.provider, grantBackoff)
 		}
 		if cal.Access == meetingwire.MeetingCalendarAccessReady {
 			s.cache(k, cal.Occurrences, at, false)

@@ -1206,6 +1206,13 @@ The apps draw web addresses only: a picture named by a path on a computer (`![al
 
 ## Live snapshots and prefix caching
 
+Consecutive supervision messages for one task can reuse decisions in the same live Assistant process.
+The manager keeps the full message in the queue. At delivery the node keeps each new card and sends only decisions
+appended to the exact list from the last successful turn. If the list is unchanged, a reminder replaces the rows.
+The node remembers only the prefix length and digest. A failed or unconfirmed turn, a context reset, an edit
+or a removal makes the next message carry the current list in full. Fresh rounds, multiple tasks and older peers
+keep full messages. This works independently of `assistant.prompt_context_dedup`, which groups signals within a wakeup.
+
 **Why snapshots can't be in system prompts**: prompt caching matches prefixes. A request consists of system prompt (including tool definitions), project context (CLAUDE.md, memory),
 then the whole chat. Any earlier byte change prevents reading the later history cache, requiring recomputation at cache-write price and speed. Assistant processes are reclaimed after 20 idle minutes (the main chat's after `assistant.idle_release_minutes`, "Main chat release time and threshold" below), then restarted with
 `--resume`, so only startup-invariant content belongs at the front. Snapshots (time, unread, meetings) always change and must accompany messages at the chat's end.

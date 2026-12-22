@@ -1,4 +1,5 @@
 import { AbilityConstant, appMemoryOptimizer } from '@kit.AbilityKit';
+import type { BoundedLruMap } from '../core/RuntimeMemoryBudget';
 
 export const NATIVE_EVICTABLE_LIBRARIES: readonly string[] = [
   'libpersona_core_ohos.so',
@@ -85,6 +86,7 @@ export class NativeMemoryOptimizer {
   private readonly evictableFiles: readonly string[];
   private readonly evictableModules: readonly string[];
   private trimCountValue: number = 0;
+  private cacheEvictions: number = 0;
   private disposed: boolean = false;
 
   constructor(
@@ -103,6 +105,16 @@ export class NativeMemoryOptimizer {
 
   get trimCount(): number {
     return this.trimCountValue;
+  }
+
+  // Count actual JS removals separately from asynchronous native page requests.
+  get cacheEvictionCount(): number { return this.cacheEvictions; }
+
+  addInactiveCacheTrim<V>(cache: BoundedLruMap<string, V>, activeKey: () => string): () => void {
+    return this.addTrimListener((): void => {
+      const active = activeKey();
+      this.cacheEvictions += cache.pruneWhere((_value: V, key: string): boolean => key !== active);
+    });
   }
 
   addTrimListener(listener: MemoryTrimListener): () => void {

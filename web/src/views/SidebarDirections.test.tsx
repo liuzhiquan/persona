@@ -151,7 +151,7 @@ describe("the 常驻 rows' disclosure", () => {
     expect(localStorage.getItem("fold:direction:lead-a")).toBe("0");
     const open = direction("lead-a")!;
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect([...open.querySelectorAll('a[href^="/todos?id="]')].map((a) => a.getAttribute("href"))).toEqual(["/todos?id=t-ask", "/todos?id=t-run"]);
+    expect([...open.querySelectorAll('a[href^="/todos?id="]')].map((a) => a.getAttribute("href"))).toEqual(["/todos?id=t-ask&standalone=1", "/todos?id=t-run&standalone=1"]);
     expect([...open.querySelectorAll("[data-task-state]")].map((el) => el.textContent)).toEqual(["需要你", "进行中"]);
     // the task's fold says it opens the agents, apart from the link to the to-do of the same name
     const task = open.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.task_agents", { name: "Pick the icon" })}"]`)!;
@@ -350,7 +350,9 @@ describe("the main chat's opt-in disclosure", () => {
     expect(toggle!.getAttribute("aria-label")).toBe(t("sidebar.direction_tasks_collapse", { name: t("sidebar.main_chat") }));
     expect(localStorage.getItem("fold:direction:main")).toBe("0");
     const main = direction("main")!;
-    expect(main.querySelector('a[href="/todos?id=t-own"]')?.textContent).toContain("Own task");
+    const ownLink = main.querySelector<HTMLAnchorElement>('a[href^="/todos?id=t-own"]');
+    expect(ownLink?.getAttribute("href")).toBe("/todos?id=t-own&standalone=1");
+    expect(ownLink?.textContent).toContain("Own task");
     expect(main.querySelector("[data-task-state]")?.textContent).toBe(t("lib-state-labels.direction_stuck"));
     const agent = main.querySelector<HTMLAnchorElement>('a[href="/s/mac/main-worker"]');
     expect(agent?.getAttribute("aria-label")).toBe(t("sidebar.open_task_agent", { name: "Own task" }));
@@ -378,12 +380,15 @@ describe("the main chat's opt-in disclosure", () => {
     expect(main?.contains(mainChatRow())).toBe(true);
     act(() => disclosure("lead-a").click());
     await flush();
-    expect(direction("lead-a")?.querySelector('a[href="/todos?id=t-ask"]')?.textContent).toContain("Pick the icon");
-    expect(host.querySelector('a[href="/todos?id=t-own"]')).toBeNull();
+    const askLink = direction("lead-a")?.querySelector<HTMLAnchorElement>('a[href^="/todos?id=t-ask"]');
+    expect(askLink?.getAttribute("href")).toBe("/todos?id=t-ask&standalone=1");
+    expect(askLink?.textContent).toContain("Pick the icon");
+    expect(host.querySelector('a[href^="/todos?id=t-own"]')).toBeNull();
 
     act(() => disclosure("main").click());
     await flush();
-    const ownTask = host.querySelector('a[href="/todos?id=t-own"]');
+    const ownTask = host.querySelector<HTMLAnchorElement>('a[href^="/todos?id=t-own"]');
+    expect(ownTask?.getAttribute("href")).toBe("/todos?id=t-own&standalone=1");
     expect(ownTask?.closest("[data-direction]")).toBe(main);
     expect(direction("lead-b")?.querySelector("span[aria-hidden].invisible")).not.toBeNull();
   });
@@ -665,7 +670,9 @@ describe("pinned direction trailing-edge alignment (#25978)", () => {
     // Task titles keep a minimum floor, multi-agent count shrinks before the state slot, and single-agent icons align flush.
     const multiRow = dirA.querySelector<HTMLElement>('[data-tree-branch="todo:t-multi"] [data-tree-branch-row]')!;
     const singleRow = dirA.querySelector<HTMLElement>('[data-tree-branch="todo:t-single"] [data-tree-branch-row]')!;
-    expect(multiRow.querySelector<HTMLAnchorElement>('a[href="/todos?id=t-multi"]')!.className.split(/\s+/)).toContain("min-w-7");
+    const multiLink = multiRow.querySelector<HTMLAnchorElement>('a[href^="/todos?id=t-multi"]')!;
+    expect(multiLink.getAttribute("href")).toBe("/todos?id=t-multi&standalone=1");
+    expect(multiLink.className.split(/\s+/)).toContain("min-w-7");
     const countSpan = [...multiRow.querySelectorAll("span")].find((el) => /Agent/.test(el.textContent ?? "") && !el.hasAttribute("data-task-state"))!;
     expect(countSpan.className.split(/\s+/)).toContain("shrink-[100]");
     expect(countSpan.className.split(/\s+/)).toContain("@max-[264px]:hidden");
@@ -794,7 +801,7 @@ describe("ordinary conversation disclosure", () => {
     expect(body.querySelector('a[href="/s/garden/soil"]')).not.toBeNull();
     expect(body.querySelector('a[href="/s/garden/light"]')).not.toBeNull();
     act(() => body.querySelector<HTMLAnchorElement>("[data-conversation-agent-todo]")!.click());
-    expect(location.pathname + location.search).toBe("/todos?id=t-map");
+    expect(location.pathname + location.search).toBe("/todos?id=t-map&standalone=1");
     act(() => body.querySelector<HTMLAnchorElement>("[data-conversation-agent]")!.click());
     expect(location.pathname).toBe("/s/garden/map");
 

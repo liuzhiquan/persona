@@ -886,7 +886,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     case "tasks":
       main = route.conversation || route.direction
         ? <ScopedTasksPage route={route} onToggleSidebar={toggle} />
-        : <TasksBasicPage selectedId={route.id} manager={route.manager} onToggleSidebar={toggle} />;
+        : <TasksBasicPage selectedId={route.id} manager={route.manager} standalone={route.standalone} onToggleSidebar={toggle} />;
       break;
     case "agents":
       main = <AgentsView key={route.id ?? ""} id={route.id} onToggleSidebar={toggle} />;

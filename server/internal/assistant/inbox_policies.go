@@ -87,7 +87,7 @@ func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
 // it changed the item; under b.mu.
 func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
 	p := tierPolicy(it, b.policyOf(it))
-	if p == nil || it.Tier == p.Tier {
+	if p == nil || it.Tier == p.Tier || it.externallyRouted() && (it.Urgent || it.ownerOK()) {
 		return false
 	}
 	it.Tier, it.Reason = p.Tier, b.policyReason(p.Name)

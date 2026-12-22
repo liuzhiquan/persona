@@ -46,11 +46,11 @@
     },
     {
       "name": "persona_diff_added",
-      "value": "#1D7A4C"
+      "value": "#196E43"
     },
     {
       "name": "persona_diff_removed",
-      "value": "#C62B33"
+      "value": "#B7212B"
     },
     {
       "name": "persona_diff_modified",
@@ -134,7 +134,7 @@
     },
     {
       "name": "persona_unread",
-      "value": "#1D7A4C"
+      "value": "#1C7649"
     },
     {
       "name": "persona_needs_mark",

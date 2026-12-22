@@ -3,6 +3,8 @@ package assistant
 import (
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestDeliveryLifecycle(t *testing.T) {
@@ -70,5 +72,45 @@ func TestDeliveryOpenIndexBaselineSurvivesCompaction(t *testing.T) {
 	_, openIndex = CommitDelivery(seen, openIndex, id, nextWithoutIndex)
 	if _, ok := openIndex[id]; ok {
 		t.Fatal("a committed block without an index must forget the old baseline")
+	}
+}
+
+func TestSupervisionDeliveryRequiresBothReceipts(t *testing.T) {
+	text := prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{{
+		ID: "task", Kind: "ask", Decisions: prompts.RenderTodoDecisions(prompts.TodoDecisions{
+			Language: "English", Decisions: []prompts.TodoDecision{{N: 1, Question: "Ship?", Choice: "Wait"}},
+		}),
+	}}})
+	var empty prompts.SupervisionDecisions
+	_, prefix := prompts.SupervisionDecisionDelta(text, empty)
+	if prefix == empty {
+		t.Fatal("missing initial decision prefix")
+	}
+	for _, test := range []string{"no write", "no result", "failed result", "late write", "confirmed"} {
+		t.Run(test, func(t *testing.T) {
+			var d SupervisionDelivery
+			_, written := d.Begin(true)
+			switch test {
+			case "no write":
+				d.Finish(true)
+			case "no result":
+				written(prefix)
+			case "failed result":
+				written(prefix)
+				d.Finish(false)
+			case "late write":
+				d.Reset()
+				d.Begin(true)
+				written(prefix)
+				d.Finish(true)
+			case "confirmed":
+				d.Finish(true)
+				written(prefix)
+			}
+			got, _ := d.Begin(true)
+			if (got == prefix) != (test == "confirmed") {
+				t.Fatalf("unexpected reuse for %s", test)
+			}
+		})
 	}
 }

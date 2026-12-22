@@ -19,6 +19,8 @@ describe("todosSplitTarget", () => {
     ["/todos?manager=work", "/tasks?manager=work"],
     ["/todos?conversation=side&manager=work", "/tasks?conversation=side&manager=work"],
     ["/todos?id=goal&direction=design&manager=work", "/tasks/goal?direction=design&manager=work"],
+    ["/todos?id=goal&standalone=1", "/tasks/goal?standalone=1"],
+    ["/todos?id=goal&manager=work&standalone=1", "/tasks/goal?manager=work&standalone=1"],
     ["/todos?view=board&direction=design", "/tasks?direction=design"],
     ["/todos?view=calendar&mode=week&date=2026-12-09&manager=work", "/personal-todos/calendar/week/2026-12-09?manager=work"],
     ["/todos?view=calendar&date=2026-12-09", "/personal-todos/calendar/default/2026-12-09"],
@@ -45,6 +47,8 @@ describe("todosSplitTarget", () => {
     expect(todosSplitTarget(route, supported, true)).toEqual({ kind: "read-item", manager: "work", id: "one" });
     expect(todosSplitTarget(route, supported, true, true)).toMatchObject({ kind: "replace", route: { name: "module", path: ["items", "one"], manager: "work" } });
     expect(todosSplitTarget(route, supported, true, false)).toEqual({ kind: "replace", route: { name: "tasks", id: "one", manager: "work" } });
+    const standalone = { name: "todos", id: "one", manager: "work", standalone: true } as const;
+    expect(todosSplitTarget(standalone, supported, true, false)).toEqual({ kind: "replace", route: { name: "tasks", id: "one", manager: "work", standalone: true } });
   });
 
   it("only picks the read-only legacy adapter for a confirmed legacy target", () => {

@@ -44,6 +44,10 @@ nonisolated struct TodoRowContent: Equatable, Sendable {
     var agentWaits = false
     /// In Someday: its swipe and menu take it out again.
     var someday = false
+    /// Whether the row offers filing under a project: a Core Task field; Personal to-dos do not carry projects.
+    var projectEditable = true
+    /// Whether the row offers Someday: a Personal to-dos field; Core Tasks have no Someday write route.
+    var somedayAllowed = true
     /// Finished and seen, still open ("Finished Tue"): line 2 ends in Mark Done.
     var markDone = false
     /// Its answers at its foot, after line 3 (OK or Retry, and Options ⌄), and what this device did with its ask ("✓ You
@@ -112,17 +116,21 @@ nonisolated enum TodoRowActionList {
         if c.saving { return [] }
         if c.struck { return [.undo] }
         if c.closed { return [.reopen] }
-        return [.done, c.someday ? .outOfSomeday : .someday]
+        return c.somedayAllowed ? [.done, c.someday ? .outOfSomeday : .someday] : [.done]
     }
 
     /// The long press: Undo or Reopen first where the swipe has it, else Today, Date…, Project and Someday; then Copy
-    /// Link and Delete….
+    /// Link and Delete…. Project is offered for Core Tasks only; Someday for Personal to-dos only.
     static func menu(_ c: TodoRowContent) -> [TodoRowAction] {
         if c.unsure { return [.tryAgain, .remove] }
         if c.saving { return [] }
         if c.struck { return [.undo, .copyLink, .delete] }
         if c.closed { return [.reopen, .copyLink, .delete] }
-        return [.today, .date, .project, c.someday ? .outOfSomeday : .someday, .copyLink, .delete]
+        var actions: [TodoRowAction] = [.today, .date]
+        if c.projectEditable { actions.append(.project) }
+        if c.somedayAllowed { actions.append(c.someday ? .outOfSomeday : .someday) }
+        actions += [.copyLink, .delete]
+        return actions
     }
 
     /// VoiceOver's and Switch Control's actions on the row: the swipe's, then Delete…; the menu's other items are its
@@ -538,6 +546,8 @@ nonisolated enum TodoRowContentLogic {
         c.working = filed.section == TodoListSection.working && !filed.closed
         c.agentWaits = !filed.closed && (view?.asks ?? []).contains { $0.run != nil }
         c.someday = filed.section == TodoListSection.someday
+        c.projectEditable = item.allowsProjectEdit
+        c.somedayAllowed = item.allowsSomedayAction
         c.markDone = view?.line.map({ TodoLineKey(rawValue: $0.key) }) == .finishedSeen && !filed.closed
         c.answers = TodoRowAnswersLogic.answers(view, section: filed.section, closed: filed.closed, mark: answered)
         switch pending?.write {

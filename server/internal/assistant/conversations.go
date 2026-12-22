@@ -1142,6 +1142,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		handed(err)
 		return res, round, supervisequeue.WithWriterRefusal(err)
 	}
+	s.relays.setup.Unreachable().Clear(to) // it took a message: cards go to it again (#38697)
 	if s.isBackground(ctx, to) && res.SessionID != "" && res.SessionID != to {
 		s.registerBackgroundRoundFork(ctx, machine, res.SessionID, to)
 	}

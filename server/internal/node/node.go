@@ -1193,7 +1193,7 @@ func (n *Node) recoverAssistantTasksAfterConfig(ctx context.Context, send func(i
 // Inbox session would be indistinguishable from an ordinary one and could recover with ordinary built-in tools.
 // Keep its lost tasks for the next connection instead. A known ordinary record retains the older-hub fallback.
 func (n *Node) recoverAssistantSend(ctx context.Context, id, text string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second) // covers the Persona tools wait (65s) and one reload (45s)
 	defer cancel()
 	if err := n.stopLoss.WaitReady(ctx); err != nil {
 		return err

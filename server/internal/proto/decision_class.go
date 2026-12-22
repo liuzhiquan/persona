@@ -119,6 +119,7 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 		key == "assistant.limit_fallbacks",
 		key == "assistant.meeting_transcription_default",
 		key == "execution.discovered_opt_in",
+		key == "launchers.hidden",
 		strings.HasPrefix(key, "model_profiles."),
 		strings.HasPrefix(key, "model_config."),
 		strings.HasPrefix(key, "models."):

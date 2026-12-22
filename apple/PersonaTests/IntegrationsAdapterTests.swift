@@ -497,6 +497,22 @@ struct IntegrationsAdapterTests {
         }
     }
 
+    @Test func savedOptInDoesNotChangeRunningContributionsUntilRestart() {
+        for id in ["recording", "health"] {
+            for loaded in [false, true] {
+                let item = CapabilityCatalogItem(
+                    ref: CapabilityRef(manager: CapabilityManagerID("assistant"), kind: .builtinModule, id: CapabilityResourceID(id)),
+                    name: id, origin: .builtinModule, categories: [IntegrationCategoryID("data")], tier: .advanced,
+                    availability: CapabilityAvailability(state: .moduleOff),
+                    moduleLifecycle: CapabilityModuleLifecycle(moduleId: CapabilityModuleID(id), enabled: !loaded,
+                        loaded: loaded, compiled: true, restartRequired: true, hotReload: false)
+                )
+                #expect(IntegrationsPresentation.areContributionsInactive(for: item) == !loaded)
+                #expect(IntegrationsPresentation.alertTone(for: item) == .caution)
+            }
+        }
+    }
+
     @Test func needsSetupIsNeutralForAttentionAndStaysFoldedWhenAdvanced() {
         let manager = CapabilityManagerID("assistant")
         let optionalUnconfigured = CapabilityCatalogItem(

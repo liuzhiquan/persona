@@ -67,7 +67,13 @@ func NewClient(appID, appSecret, domain string) *Client {
 		appID:     strings.TrimSpace(appID),
 		appSecret: strings.TrimSpace(appSecret),
 		domain:    ResolveDomain(domain),
-		http:      &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Open Platform endpoints never legitimately redirect. Following a 3xx
+			// could forward the Bearer token or app secret to another listener on
+			// the same host, so return the redirect response to the caller.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
@@ -113,6 +119,9 @@ func (c *Client) tenantToken(ctx context.Context, force bool) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", fmt.Errorf("feishu token: HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
 
 	var out struct {
 		Code   int    `json:"code"`
@@ -189,6 +198,9 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 		}
 		if len(raw) > responseLimit {
 			return fmt.Errorf("feishu %s: response exceeded %d bytes", op, responseLimit)
+		}
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return fmt.Errorf("feishu %s: HTTP %d: %s", op, resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
 
 		var env struct {

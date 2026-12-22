@@ -128,7 +128,7 @@ nonisolated enum WatchPhoneCapabilities {
     /// The hub's recording allowance as the phone says it (`PhoneRecordingAllowance.contextKey`, #15214): the word is
     /// kept as it came, so one this build doesn't know stays unknown, and a value that is no string is kept as its
     /// description (unknown too). A full context without the key removes it: a phone from before the key, which
-    /// means allowed. Written to the watch's defaults (the views) and, with `group`, its App Group's (the Record
+    /// cannot grant recording. Written to the watch's defaults (the views) and, with `group`, its App Group's (the Record
     /// complication); returns 1 when the word changed, which is when the complication is reloaded.
     @discardableResult static func storeRecording(_ ctx: [String: Any], full: Bool, in defaults: UserDefaults = .standard,
                                                   group: UserDefaults? = nil) -> Int {
@@ -585,7 +585,7 @@ final class WatchSync: NSObject, WCSessionDelegate {
     /// `WatchPhoneCapabilities.keepDays`).
     nonisolated static let phoneDayKey = WatchPhoneCapabilities.dayKey
     nonisolated static let phoneDayHubKey = WatchPhoneCapabilities.dayHubKey
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance.storeKey`); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance.storeKey`); absent means off.
     nonisolated static let phoneRecordingKey = PhoneRecordingAllowance.storeKey
     nonisolated static let phoneDayKeepDaysKey = WatchPhoneCapabilities.keepDaysKey
 

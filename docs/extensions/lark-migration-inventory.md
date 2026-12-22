@@ -329,8 +329,8 @@ use. An extension cannot authorize itself or bypass the host's caller check.
 | B-L09 | meetingbot/meeting_join.go | Service.AskCalendarGrant | Join or start the owner's calendar authorization. |
 | B-L09 | meetingbot/meeting_provider.go | feishuProvider.AskCalendarGrant | Ask for the calendar authorization through the same grant. |
 | B-L09 | extmgr/larkmeeting_host.go | ownerCalendarToken, larkMeetingHost.pairedGrants, larkMeetingHost.OwnerCalendarToken | Check the complete calendar scope set through the primary grant holder. |
-| B-L09 | extmgr/larkmeeting_host.go | larkMeetingHost.OwnerCalendarGrantLink, larkMeetingHost.CanAskOwnerCalendar, larkMeetingHost.AskOwnerCalendarGrant | Keep a pending grant lookup read-only and delegate explicit requests to the shared poller. |
-| B-L09 | larksync/meeting_grant.go | Service.OwnerAskLink, Service.CanAskOwner | Check availability and return a pending link only for the matching owner and scope. |
+| B-L09 | extmgr/larkmeeting_host.go | larkMeetingHost.OwnerCalendarGrantLink, larkMeetingHost.CanAskOwnerCalendar, larkMeetingHost.CalendarGrantReason, larkMeetingHost.AskOwnerCalendarGrant | Keep a pending grant lookup read-only and delegate explicit requests to the shared poller or browser OAuth fallback. |
+| B-L09 | larksync/meeting_grant.go | Service.OwnerAskLink, Service.CanAskOwner, Service.CanAskOwnerInBrowser, Service.AskOwnerInBrowser | Check device or browser grant availability, start browser OAuth for calendar scope, and return a pending link for the matching owner and scope. |
 
 ### Meeting capture and materials
 

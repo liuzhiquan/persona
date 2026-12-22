@@ -1,6 +1,8 @@
 // Small parts of a meeting recorded in this browser (docs/web/web.md "Meetings"): its clock, and which sound sources
 // this browser (or the desktop app) can record, in the menu's words.
 import { t } from "../../../i18n";
+import { ApiError } from "../../../lib/api";
+import { oauthRedirectURI, rememberReturn } from "../../../lib/lark-sync";
 import type { MeetingSource } from "./recorder-audio";
 
 /** 03:12, then 1:03:12 past an hour. */
@@ -66,4 +68,48 @@ export function sourceWords(s: MeetingSource, support: SourceSupport): { label: 
     return { label: t(`recording.meet_source_${s}`), detail: t(s === "tab" ? "recording.meet_source_off_tab_app" : "recording.meet_source_off_screen_app") };
   }
   return { label: t(`recording.meet_source_${s}`), detail: support.ok[s] ? t(`recording.meet_source_${s}_hint`) : t(`recording.meet_source_off_${s}`) };
+}
+
+/** A refusal's words as the hub put them (`error`), or "" when none. */
+export function refusalWords(e: unknown): string {
+  return e instanceof ApiError && typeof e.body?.error === "string" ? e.body.error.trim() : "";
+}
+
+/** Persists or removes a waiting-join record in localStorage (swallows private-window errors). */
+export function writeKeptJoin(key: string, value: unknown | null): void {
+  try {
+    if (value) localStorage.setItem(key, JSON.stringify(value));
+    else localStorage.removeItem(key);
+  } catch { /* no storage */ }
+}
+
+/** Reads a waiting-join record from localStorage, or null when missing/corrupt. */
+export function readKeptJoin(key: string): Record<string, unknown> | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) ?? "null");
+    return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the Feishu browser OAuth return URI when asking for Feishu calendar access (undefined for other providers)
+ *  and records the calendar grant purpose so /lark-oauth shows calendar copy and returns to Meetings. */
+export function calendarGrantRedirect(provider?: string): string | undefined {
+  if (provider && provider !== "feishu") return undefined;
+  rememberReturn(undefined, undefined, "calendar");
+  return oauthRedirectURI();
+}
+
+/** Polls `read` while visible every `pollMs` until `waitMs` elapses; returns a cleanup callback. */
+export function startGrantPoll(read: () => void, pollMs = 5_000, waitMs = 10 * 60_000): () => void {
+  const until = Date.now() + waitMs;
+  let timer: ReturnType<typeof setTimeout>;
+  const tick = () => {
+    if (Date.now() > until) return;
+    if (document.visibilityState === "visible") read();
+    timer = setTimeout(tick, pollMs);
+  };
+  timer = setTimeout(tick, pollMs);
+  return () => clearTimeout(timer);
 }

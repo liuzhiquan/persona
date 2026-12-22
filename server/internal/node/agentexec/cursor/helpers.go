@@ -7,8 +7,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/agentutil"
 	"github.com/nwverse/persona/server/internal/agentjson"
-	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )

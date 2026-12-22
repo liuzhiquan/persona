@@ -282,8 +282,127 @@ const MATH_REPLACEMENTS: readonly [RegExp, string][] = [
   [/\\right\]/g, ']']
 ];
 
+const MAX_RENDER_DEPTH: number = 64;
+const MAX_MATH_CHARS: number = 16 * 1024;
+const MAX_MERMAID_CHARS: number = 48 * 1024;
+
+// Safety bounds before hashing, queuing or invoking an offline renderer. Leave grammar validation
+// to KaTeX/Mermaid: e.g. half-open intervals and asymmetric Mermaid nodes are both legitimate.
+export function canRenderMarkdownSource(kind: MarkdownRenderKind, source: string): boolean {
+  const diagram = kind === 'mermaid';
+  if (!source || source.length > (diagram ? MAX_MERMAID_CHARS : MAX_MATH_CHARS) || !source.trim()) return false;
+  return diagram ? balancedMermaidSource(source) : balancedMathSource(source);
+}
+
+function balancedMathSource(source: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') {
+      // KaTeX treats the delimited body of \verb and \verb* as literal text.
+      if (source.startsWith('\\verb', i) && !/[a-zA-Z]/.test(source[i + 5] || '')) {
+        i += source[i + 5] === '*' ? 6 : 5;
+        const delimiter = source[i];
+        i++;
+        while (i < source.length && source[i] !== delimiter && source[i] !== '\n' && source[i] !== '\r') i++;
+        if (i >= source.length || source[i] !== delimiter) return false;
+      } else if ((source.startsWith('\\href', i) && !/[a-zA-Z]/.test(source[i + 5] || '')) ||
+        (source.startsWith('\\url', i) && !/[a-zA-Z]/.test(source[i + 4] || ''))) {
+        // KaTeX parses the URL argument of \href and \url in raw mode where '%' is literal.
+        let cursor = i + (source.startsWith('\\href', i) ? 5 : 4);
+        while (cursor < source.length && (source[cursor] === ' ' || source[cursor] === '\t' || source[cursor] === '\n' || source[cursor] === '\r')) {
+          cursor++;
+        }
+        if (source[cursor] === '{') {
+          let urlDepth = 1;
+          cursor++;
+          while (cursor < source.length && urlDepth > 0) {
+            if (source[cursor] === '\\') {
+              cursor += 2;
+              continue;
+            }
+            if (source[cursor] === '{') urlDepth++;
+            else if (source[cursor] === '}') urlDepth--;
+            if (depth + urlDepth > MAX_RENDER_DEPTH) return false;
+            cursor++;
+          }
+          if (urlDepth !== 0) return false;
+          i = cursor - 1;
+        } else {
+          i++;
+        }
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (ch === '%') {
+      // Like the KaTeX lexer, consume through LF (a bare CR does not end a comment).
+      while (i < source.length && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '{') depth++;
+    if (ch === '}') depth--;
+    if (depth < 0 || depth > MAX_RENDER_DEPTH) return false;
+  }
+  return depth === 0;
+}
+
+// Solid and dotted arrows share the dash next to the head, including reversed half-arrows.
+const SEQUENCE_ARROW: RegExp = /-(?:[>x)]|\|[\\/]|\/\/|\\\\)|(?:[\\/]\||\/\/|\\\\)-/i;
+
+function balancedMermaidSource(source: string): boolean {
+  const sequence = /^sequenceDiagram(?:\s|;|$)/.test(extractMermaidSummary(source));
+  // Mermaid encodes entities before parsing: the semicolon in #59; is not a statement boundary.
+  if (sequence) source = source.replace(/#\w+;/g, '_');
+  let depth = 0;
+  let groups = 0;
+  let statement = true;
+  let sequenceHead = -1;
+  let quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\' && quoted) {
+      i++;
+      continue;
+    }
+    if (ch === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (ch === '%' && source[i + 1] === '%') {
+      while (i < source.length && source[i] !== '\n') i++;
+      statement = true;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      statement = true;
+      continue;
+    }
+    if (statement && ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      sequenceHead = sequence ? i : -1;
+      if (source.startsWith('subgraph', i) && /\s/.test(source[i + 8] || '')) groups++;
+      if (source.startsWith('end', i) && /[\s;]/.test(source[i + 3] || ' ')) groups = Math.max(0, groups - 1);
+      statement = false;
+    }
+    if (sequenceHead >= 0 && ch === ':') {
+      // Only the first colon can follow a signal. Arrows in note prose are not signals.
+      if (SEQUENCE_ARROW.test(source.slice(sequenceHead, i))) {
+        while (i < source.length && source[i] !== '\n' && source[i] !== ';') i++;
+        statement = true;
+      }
+      sequenceHead = -1;
+      continue;
+    }
+    if (ch === '{' || ch === '(' || ch === '[') depth++;
+    if (ch === '}' || ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    if (depth + groups > MAX_RENDER_DEPTH) return false;
+  }
+  return depth === 0 && groups === 0 && !quoted;
+}
+
 export function formatMathFallback(tex: string): string {
   let out = (tex || '').trim();
+  // Oversized sources remain available verbatim in the source view; don't run every rewrite over them.
+  if (out.length > MAX_MATH_CHARS) return out.slice(0, MAX_MATH_CHARS) + '…';
   for (let i = 0; i < MATH_REPLACEMENTS.length; i++) {
     out = out.replace(MATH_REPLACEMENTS[i][0], MATH_REPLACEMENTS[i][1]);
   }
@@ -291,11 +410,16 @@ export function formatMathFallback(tex: string): string {
 }
 
 export function extractMermaidSummary(source: string): string {
-  const lines = (source || '')
-    .split(/\r?\n/)
-    .map((line: string) => line.trim())
-    .filter((line: string) => line.length > 0 && !line.startsWith('%%'));
-  return lines[0] || 'mermaid';
+  const limit = Math.min(source.length, MAX_MERMAID_CHARS);
+  let start = 0;
+  while (start < limit) {
+    let end = start;
+    while (end < limit && source[end] !== '\n') end++;
+    const line = source.slice(start, end).trim();
+    if (line && !line.startsWith('%%')) return line.length > 256 ? line.slice(0, 256) + '…' : line;
+    start = end + 1;
+  }
+  return 'mermaid';
 }
 
 export function normalizedRenderByteCost(cost: number): number {
@@ -306,6 +430,10 @@ export function normalizedRenderByteCost(cost: number): number {
 export interface RenderCacheStoreResult {
   readonly admitted: boolean;
   readonly evictedKeys: string[];
+}
+
+export interface RenderCacheCompletion extends RenderCacheStoreResult {
+  readonly waiters: string[];
 }
 
 interface PendingJobRecord {
@@ -323,8 +451,10 @@ export class MarkdownRenderMemoryCache {
   private totalBytes: number = 0;
   private readonly maxBytes: number;
   private readonly maxFailures: number;
+  private readonly maxEntries: number;
 
-  constructor(maxBytes: number = 48 * 1024 * 1024, maxFailures: number = 256) {
+  constructor(maxBytes: number = 48 * 1024 * 1024, maxFailures: number = 256, maxEntries: number = 256) {
+    this.maxEntries = Number.isFinite(maxEntries) ? Math.max(0, Math.floor(maxEntries)) : 0;
     this.maxBytes = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : 0;
     this.maxFailures = Number.isFinite(maxFailures) ? Math.max(0, Math.floor(maxFailures)) : 0;
   }
@@ -349,47 +479,40 @@ export class MarkdownRenderMemoryCache {
     this.storeSuccessChecked(entry);
   }
 
-  storeSuccessChecked(entry: MarkdownRenderEntry): RenderCacheStoreResult {
-    const evictedKeys: string[] = [];
-    this.failures.delete(entry.key);
-    const cost = normalizedRenderByteCost(entry.byteCost);
-    if (this.maxBytes <= 0) {
-      this.entries.forEach((_value: MarkdownRenderEntry, key: string): void => {
-        evictedKeys.push(key);
-      });
-      this.entries.clear();
-      this.entryCosts.clear();
-      this.totalBytes = 0;
-      return { admitted: false, evictedKeys };
-    }
-    if (cost <= 0 || cost > this.maxBytes) {
-      if (this.entries.has(entry.key)) {
-        const oldCost = this.entryCosts.get(entry.key) ?? 1;
-        this.entries.delete(entry.key);
-        this.entryCosts.delete(entry.key);
-        this.totalBytes = Math.max(0, this.totalBytes - oldCost);
-        if (this.entries.size === 0) this.totalBytes = 0;
-        evictedKeys.push(entry.key);
-      }
-      return { admitted: false, evictedKeys };
-    }
-    if (this.entries.has(entry.key)) {
-      const oldCost = this.entryCosts.get(entry.key) ?? 1;
-      this.entries.delete(entry.key);
-      this.entryCosts.delete(entry.key);
-      this.totalBytes = Math.max(0, this.totalBytes - oldCost);
-      if (this.entries.size === 0) this.totalBytes = 0;
-    }
-    while (this.entries.size > 0 && this.totalBytes + cost > this.maxBytes) {
+  private removeEntry(key: string): void {
+    const cost = this.entryCosts.get(key);
+    if (cost === undefined) return;
+    this.entries.delete(key);
+    this.entryCosts.delete(key);
+    this.totalBytes = this.entries.size === 0 ? 0 : Math.max(0, this.totalBytes - cost);
+  }
+
+  private evictToFit(budget: number, capacity: number): string[] {
+    const evicted: string[] = [];
+    while (this.entries.size > capacity || this.totalBytes > budget) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
-      const oldestKey = oldest.value as string;
-      const oldCost = this.entryCosts.get(oldestKey) ?? 1;
-      this.entries.delete(oldestKey);
-      this.entryCosts.delete(oldestKey);
-      this.totalBytes = Math.max(0, this.totalBytes - oldCost);
-      evictedKeys.push(oldestKey);
+      const key = oldest.value as string;
+      this.removeEntry(key);
+      evicted.push(key);
     }
+    return evicted;
+  }
+
+  storeSuccessChecked(entry: MarkdownRenderEntry): RenderCacheStoreResult {
+    this.failures.delete(entry.key);
+    const replacing = this.entries.has(entry.key);
+    if (replacing) this.removeEntry(entry.key);
+    // The queue includes decoded pixels in its estimate. Never trust an estimate smaller than
+    // the retained strings, and cap the number of tiny entries independently of byte cost.
+    const reported = normalizedRenderByteCost(entry.byteCost);
+    const chars = (entry.pngBase64?.length ?? 0) + (entry.svgMarkup?.length ?? 0);
+    const cost = Math.max(reported, 2 * chars);
+    if (!reported || !this.maxEntries || cost > this.maxBytes || !Number.isFinite(entry.widthVp) ||
+      !Number.isFinite(entry.heightVp) || entry.widthVp <= 0 || entry.heightVp <= 0) {
+      return { admitted: false, evictedKeys: replacing ? [entry.key] : [] };
+    }
+    const evictedKeys = this.evictToFit(this.maxBytes - cost, this.maxEntries - 1);
     this.entries.set(entry.key, entry);
     this.entryCosts.set(entry.key, cost);
     this.totalBytes += cost;
@@ -402,19 +525,7 @@ export class MarkdownRenderMemoryCache {
 
   trimToBytes(targetMaxBytes: number): string[] {
     const budget = Number.isFinite(targetMaxBytes) ? Math.max(0, Math.floor(targetMaxBytes)) : 0;
-    const evicted: string[] = [];
-    while (this.entries.size > 0 && (budget === 0 || this.totalBytes > budget)) {
-      const oldest = this.entries.keys().next();
-      if (oldest.done) break;
-      const oldestKey = oldest.value as string;
-      const oldCost = this.entryCosts.get(oldestKey) ?? 1;
-      this.entries.delete(oldestKey);
-      this.entryCosts.delete(oldestKey);
-      this.totalBytes = Math.max(0, this.totalBytes - oldCost);
-      evicted.push(oldestKey);
-    }
-    if (this.entries.size === 0) this.totalBytes = 0;
-    return evicted;
+    return this.evictToFit(budget, this.maxEntries);
   }
 
   clearFailures(): number {
@@ -441,7 +552,7 @@ export class MarkdownRenderMemoryCache {
       const oldest = this.failures.keys().next();
       if (!oldest.done) this.failures.delete(oldest.value as string);
     }
-    this.failures.set(key, reason);
+    this.failures.set(key, reason.slice(0, 512));
   }
 
   enqueue(spec: MarkdownRenderJobSpec, waiterId: string): boolean {
@@ -450,7 +561,8 @@ export class MarkdownRenderMemoryCache {
       existing.waiters.add(waiterId);
       return false;
     }
-    this.jobs.set(spec.key, { spec, waiters: new Set<string>([waiterId]) });
+    const record: PendingJobRecord = { spec, waiters: new Set<string>([waiterId]) };
+    this.jobs.set(spec.key, record);
     this.waiting.push(spec.key);
     return true;
   }
@@ -491,7 +603,7 @@ export class MarkdownRenderMemoryCache {
     return waiters;
   }
 
-  completeActiveEvicting(entry: MarkdownRenderEntry): { waiters: string[]; evictedKeys: string[]; admitted: boolean } {
+  completeActiveEvicting(entry: MarkdownRenderEntry): RenderCacheCompletion {
     const stored = this.storeSuccessChecked(entry);
     const waiters = Array.from(this.jobs.get(entry.key)?.waiters ?? []);
     this.jobs.delete(entry.key);
@@ -528,6 +640,11 @@ export class MarkdownRenderMemoryCache {
   }
 }
 
+function validMatte(length: number, width: number, height: number, rowStride: number): boolean {
+  return Number.isSafeInteger(width) && Number.isSafeInteger(height) && Number.isSafeInteger(rowStride) &&
+    width > 0 && height > 0 && rowStride >= width * 4 && (height - 1) * rowStride + width * 4 <= length;
+}
+
 /**
  * Converts a rendered white-matte RGBA/BGRA snapshot of black math glyphs into a premultiplied
  * RGBA8888 alpha mask (`[0, 0, 0, alpha]`) so dark/light tint filters never draw an opaque box
@@ -540,9 +657,7 @@ export function extractMathAlphaFromWhiteMatte(
   rowStride: number,
   isBgra: boolean
 ): Uint8Array {
-  if (width <= 0 || height <= 0 || rowStride < width * 4) return new Uint8Array(0);
-  const requiredBytes = (height - 1) * rowStride + width * 4;
-  if (pixels.length < requiredBytes) return new Uint8Array(0);
+  if (!validMatte(pixels.length, width, height, rowStride)) return new Uint8Array(0);
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     const rowBase = y * rowStride;
@@ -576,9 +691,7 @@ export function extractRgbaFromWhiteBlackMatte(
   rowStride: number,
   isBgra: boolean
 ): Uint8Array {
-  if (width <= 0 || height <= 0 || rowStride < width * 4) return new Uint8Array(0);
-  const requiredBytes = (height - 1) * rowStride + width * 4;
-  if (whitePixels.length < requiredBytes || blackPixels.length < requiredBytes) return new Uint8Array(0);
+  if (!validMatte(Math.min(whitePixels.length, blackPixels.length), width, height, rowStride)) return new Uint8Array(0);
   const out = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     const rowBase = y * rowStride;
@@ -621,7 +734,7 @@ export function hasMatteForegroundPixels(
   rowStride: number,
   isBgra: boolean
 ): boolean {
-  if (width <= 0 || height <= 0 || rowStride < width * 4) return false;
+  if (!validMatte(pixels.length, width, height, rowStride)) return false;
   for (let y = 0; y < height; y++) {
     const rowBase = y * rowStride;
     for (let x = 0; x < width; x++) {

@@ -16,6 +16,9 @@ type CodexError nodeproto.CodexError
 
 func (e *CodexError) Error() string { return fmt.Sprintf("codex: %s (%d)", e.Message, e.Code) }
 
+// RPCCode is the JSON-RPC error code.
+func (e *CodexError) RPCCode() int { return e.Code }
+
 // IsCodexArchivedError reports whether err is a Codex app-server JSON-RPC error indicating that the target thread
 // is archived and must be unarchived before thread/resume can succeed.
 func IsCodexArchivedError(err error) bool {

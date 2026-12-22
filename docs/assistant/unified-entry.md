@@ -1560,7 +1560,14 @@ every way the Agent was started (the unified dispatch and supervision design, se
    that lets its hold run out, ends its turn without acting, or hands it up (`ask_escalate`) passes it one rung up. Each
    rung's hold starts when the card is shown there, not when it was queued. **The chain stops at main**: there the card
    waits, reminded at most `askRemindMax` times, and no timeout hands it to the owner; only main's explicit
-   `ask_escalate` with `why_owner` does. Who may answer is custody (`custody.Chain.Covers`): the dispatching
+   `ask_escalate` with `why_owner` does. A rung whose conversation refuses every message the server sends it
+   (`channel_required`; never one that is only busy, slow, silent or gone, and never what a conversation says about
+   itself) is passed at once and never sent the card again until a message goes in; when no rung above can take it,
+   the owner gets the card with the reason (`supervisequeue.Unreachable`, `cardpolicy.RungLeft`, #38697). A to-do
+   ladder card still goes back to its task's supervisor past the top, and reaches the owner only when that supervisor
+   cannot take messages either. When a hook card the owner already had expires, the terminal dialog's card that
+   replaces it is the owner's at once, shown without a second push. Who may answer is custody
+   (`custody.Chain.Covers`): the dispatching
    conversation covers its own agents, a space's supervisor every agent in its space, main every agent. An open
    supervised to-do keeps its own routes, ahead of step 2: its ladder (whose first rung is the dispatching conversation,
    then its space's supervisor and main) delivers its cards, the owner's own included; a card the ladder declines (the

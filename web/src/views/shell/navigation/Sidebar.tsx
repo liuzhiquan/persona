@@ -56,6 +56,7 @@ import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePi
 import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
 import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
+import { useDirectionSessionsOn } from "../../../lib/direction-sessions-gate";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
 import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
 import { sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
@@ -103,7 +104,7 @@ import { CODE_PROJECTS_GROUPING, setCodeProjectsView, useCodeProjectsEnabled, us
 import { projectConversations } from "../../../lib/sidebar-code-projects";
 import { jumpHint, useBindings } from "../../../lib/shortcuts";
 import { markAllSeenLabel, stateCount } from "../../../lib/state-labels";
-import { PagedSessionList, type PagedQuickFilters } from "../../agents/PagedSessionList";
+import { PagedSessionList, usePagedListChunk, type PagedQuickFilters } from "../../agents/paged-list";
 import type { HeldSeenGroups } from "../../agents/GroupedSessions";
 import { ListError, ListLoading } from "../../../ui/ListError";
 import { SESSION_LIST_STYLE } from "../../../ui/list-metrics";
@@ -410,10 +411,14 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const canArrangeRecent = !heldChats.compare;
   const taskChats = useTaskChatFallback(allConversations, assistant?.main, assistant?.background_supervisor);
   useReorderGlide(personaBlock, chatsHeld);
+  // A pinned direction's disclosure lists its filed chats when Direction to-dos is on and the hub serves them
+  // (SidebarDirections.tsx); those chats then leave Recent instead of showing twice.
+  const directionSessionsOn = useDirectionSessionsOn();
+  const filedShown = convPlacement.showDirectionTodos && directionSessionsOn;
   const chatOrder = useMemo(
-    () => personaChatOrder({ assistant, conversations: heldChats.conversations, preview, recentCount, mutes, alwaysOpen, codeProjects, treeRunningIds, treeNeedsYouIds, sections: convPlacement, timeOf: heldChats.timeOf, kindOf: heldChats.kindOf, compareRecent: heldChats.compare, taskChats }),
+    () => personaChatOrder({ assistant, conversations: heldChats.conversations, preview, recentCount, mutes, alwaysOpen, codeProjects, treeRunningIds, treeNeedsYouIds, sections: convPlacement, timeOf: heldChats.timeOf, kindOf: heldChats.kindOf, compareRecent: heldChats.compare, taskChats, directionTree, filedShown }),
     // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
-    [assistant, heldChats, preview, recentCount, mutes, alwaysOpen, codeProjects, directionNames, baseCounts, treeRunningIds, treeNeedsYouIds, convPlacement, taskChats],
+    [assistant, heldChats, preview, recentCount, mutes, alwaysOpen, codeProjects, directionNames, baseCounts, treeRunningIds, treeNeedsYouIds, convPlacement, taskChats, directionTree, filedShown],
   );
   const { directions: rawDirections, displayedPins: rawPinnedChats, own: ownChats, groupableChats, groupList, tagGroups: pinnedTagGroups, ungrouped: ungroupedChats, plan } = chatOrder;
   const savedPinOrder = usePinnedOrder(manager, orthogonal);
@@ -1378,7 +1383,25 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
   const several = useScope().several;
   // a reload: the last list this browser showed, at once, until the hub answers (lib/agents-snapshot.ts). By to-do and
   // Highlights need what the hub sends with it, so the snapshot is drawn by machine
-  const snapshot = useAgentsSnapshot();
+  const waiting = useAgentsSnapshot();
+  // A filter or view the hub's paged list cannot ask for (model, pinned, search scope, several computers, the chat list…)
+  // is answered by the complete list, which has every one of them: never a filter that half works
+  const ordinaryShown: OrdinaryAgentGrouping = todosSupported === false && grouping === "todo" ? "machine" : todosUnread && grouping === "todo" ? "state" : grouping === "highlights" ? fallbackGrouping : grouping;
+  // Code projects always uses the complete repository tree, including on a hub whose ordinary grouping would be paged.
+  // a hub without todos shows by machine, a by-todo choice kept for when it has them; to-dos that cannot be read, by
+  // status until they can
+  const shown: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : ordinaryShown;
+  // One set of groupings either way (#6662): the paged list draws them all but By repository, whose worktree level needs
+  // every session, and By to-do only on a hub that lists sessions by to-do; pins need the complete list too.
+  const pageable = shown !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
+  // The paged list is a chunk of its own, asked for as the block shows, before the hub has answered; the last list
+  // stays until it is in.
+  const answered = useStore((s) => s.loaded);
+  const chunk = usePagedListChunk(!answered || pageable);
+  const paged = pageable && chunk !== "failed";
+  const last = useRef(waiting);
+  if (waiting) last.current = waiting;
+  const snapshot = waiting ?? (paged && !hubUnreachable && chunk === "coming" ? last.current : null);
   if (snapshot) {
     const kept: OrdinaryAgentGrouping = effectiveGrouping === CODE_PROJECTS_GROUPING ? "repo" : effectiveGrouping === "highlights" || effectiveGrouping === "todo" ? "machine" : effectiveGrouping;
     return <LegacyAgentsBlock {...props} {...display} codeProjectsActive={effectiveGrouping === CODE_PROJECTS_GROUPING} grouping={kept} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} snapshot={snapshot} />;
@@ -1395,17 +1418,7 @@ function ChosenAgentsBlock(props: AgentsBlockProps) {
       />
     );
   }
-  // Code projects always uses the complete repository tree, including on a hub whose ordinary grouping would be paged.
-  // a hub without todos shows by machine, a by-todo choice kept for when it has them; to-dos that cannot be read, by
-  // status until they can
-  const ordinaryShown: OrdinaryAgentGrouping = todosSupported === false && grouping === "todo" ? "machine" : todosUnread && grouping === "todo" ? "state" : grouping === "highlights" ? fallbackGrouping : grouping;
-  const shown: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : ordinaryShown;
   const legacyGrouping: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : grouping === "highlights" ? fallbackGrouping : grouping;
-  // One set of groupings either way (#6662): the paged list draws them all but By repository, whose worktree level needs
-  // every session, and By to-do only on a hub that lists sessions by to-do; pins need the complete list too.
-  // A filter or view the hub's paged list cannot ask for (model, pinned, search scope, several computers, the chat list…)
-  // is answered by the complete list, which has every one of them: never a filter that half works
-  const paged = shown !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
   // `shown !== "repo"` only tells TypeScript what pagedAgentList already rules out
   return paged && shown !== "repo" && !hubUnreachable ? <BoundedAgentsBlock {...props} {...display} grouping={shown} todosUnread={todosUnread && grouping === "todo"} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} />
     : <LegacyAgentsBlock {...props} {...display} codeProjectsActive={codeProjectsActive} grouping={legacyGrouping} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} />;
@@ -2017,7 +2030,8 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       {launches.length > 0 && <Section title={t("sidebar.launching")} folded={launchesFolded} onToggle={toggleLaunches} right={<GroupCount n={launches.length} label={t("sidebar.launching_count", { count: launches.length })} />}>
         {launches.map((launch) => <NavRow key={launch.id} k={`s:${launch.machineId}/${launch.id}`} reg={reg} hover={hover} active={activeKey === `s:${launch.machineId}/${launch.id}`} to={{ name: "session", mid: launch.machineId, sid: launch.id }} go={go} icon={launch.phase === "failed" ? "retry" : "agent"} agent={launch.phase === "failed" ? undefined : launchDisplayEngine(launch)} label={launch.text || baseName(launch.cwd) || t("sidebar.launch_untitled")} hint={launch.phase === "failed" ? t("sidebar.launch_failed") : t("sidebar.launch_background")} />)}
       </Section>}
-      <PagedSessionList root={runtimeAgents} path={RUNTIME_AGENTS_PATH} identity={runtimeIdentity} compare={runtimeOrder} removeIdentity={runtimeRemoval} parentOf={sideFold ? undefined : runtimeParentIdentity} excludeIdentities={inFlightLaunchIds} event="sessions_list" grouping={pagedGrouping}
+      {/* the fallback is as tall as the list's own first frame: its count's line, still empty, and the loading line */}
+      <Suspense fallback={<><div className="py-2 text-xs">{"\u00a0"}</div><ListLoading /></>}><PagedSessionList root={runtimeAgents} path={RUNTIME_AGENTS_PATH} identity={runtimeIdentity} compare={runtimeOrder} removeIdentity={runtimeRemoval} parentOf={sideFold ? undefined : runtimeParentIdentity} excludeIdentities={inFlightLaunchIds} event="sessions_list" grouping={pagedGrouping}
         activeAt={runtimeActiveAt} needsYou={rowNeedsYou} isOpen={(s) => activeKey === rowKey(s)}
         openSession={openPagedSession} locating={Boolean(locateReq?.session) && !pagedHiddenByFilter} onLocateMiss={onPagedLocateMiss}
         catalog={catalog} justFinished={justFinished} placeOf={runtimePlace} holdCounts={holdCounts} noteRows={noteHomeRows}
@@ -2029,7 +2043,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
           // under its computer's heading, or the list has one computer, #13522), its space, its to-do
           const where = [within === "machine" || (within === "group" && group?.places[0]?.machine) ? "" : machineWithHub(s.machine_id, machines), within === "group" ? "" : spaceLabel(s) || baseName(s.cwd)];
           return <SessionRow s={s} k={k} reg={reg} hover={hover} active={activeKey === k} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} onMenu={onRowMenu} hint={where.filter(Boolean).join(" · ")} showTodoTag={within !== "todo"} />;
-        }} />
+        }} /></Suspense>
       </div>
     </Collapse>
     {rowMenu && <AgentRowMenu s={rowMenu.s} readSource={rowMenu.readSource} anchor={rowMenu.anchor} at={rowMenu.at} onClose={() => setRowMenu(null)} onRename={setRenaming} onDelete={setDeleting} onLinkTodo={setLinkTarget} onMoveToDirection={setMoveDirectionTarget} />}

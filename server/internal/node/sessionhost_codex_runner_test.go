@@ -87,7 +87,7 @@ func TestFakeCodexHandoverAppServer(t *testing.T) {
 			}
 			continue
 		}
-		result := map[string]any{}
+		result := map[string]any{"data": []any{map[string]any{"name": "persona", "tools": map[string]any{"kb_search": 1, "kb_get": 1, "decisions_query": 1}}}}
 		switch m.Method {
 		case "thread/start":
 			result["thread"] = map[string]any{"id": thread}

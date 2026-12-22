@@ -240,7 +240,12 @@ type SetupTracker struct {
 	entries     map[string]setupEntry
 	refused     map[string]string          // conversation → the folded refusal code the owner was pushed about
 	unconfirmed map[string]unconfirmedRest // conversation → its rest with messages whose delivery is unconfirmed
+	unreachable Unreachable                // conversations that refuse every message; its own leaf lock
 }
+
+// Unreachable is the conversations that refuse every message. It has its own leaf lock, so unlike the rest of the
+// tracker it may be used without the relay queue mutex, and under the fleet lock.
+func (t *SetupTracker) Unreachable() *Unreachable { return &t.unreachable }
 
 // FoldsRefusalNotice reports whether a refusal for good with code refuses every later message to the same
 // conversation too, so the owner hears of it once rather than once per message (#36759): an Antigravity conversation

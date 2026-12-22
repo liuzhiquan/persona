@@ -77,6 +77,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	if method == "deprecationNotice" {
 		return
 	}
+	c.startup.Observe(method, params)
 	n, p := c.p.ownerOr(c.n), c.p
 	var ev struct {
 		ThreadID string `json:"threadId"`
@@ -295,6 +296,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		if !recovering {
 			p.busy = false
 		}
+		p.supervisionDecisions.Finish(ev.Turn.Status == "completed" && failure == "" && !recovering && !p.turnInterrupted)
 		p.turnError = failure
 		p.turnErrorKind = failureKind
 		p.turnInterrupted = false

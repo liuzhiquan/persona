@@ -242,7 +242,8 @@ export struct AssistantCards {
       this.decisionPager?.reconcile(this.decisionIds);
     }
   }
-  private supervised(request: Decision): TaskQuestionRow | undefined {
+  private supervised(request: Decision | undefined): TaskQuestionRow | undefined {
+    if (!request) return undefined;
     // A conversation's own request uses the conversation's admission and answer path.
     if (this.model.pendingDecisions.some((own:Decision) => own.id === request.id) || this.model.decision?.id === request.id) return undefined;
     return this.taskQuestions.find((row:TaskQuestionRow) => row.card.request.id === request.id && row.card.request.raw === request.raw);
@@ -791,9 +792,16 @@ export struct AssistantCards {
     const cap = this.expandedEntry || this.trayBucket === 'summary'
       ? Math.max(380, Math.min(620, ratioCap))
       : Math.max(280, Math.min(460, Math.round((this.dockRoom || 520) * 0.55)));
-    const actions = this.pinnedTrayPlan ? this.planActionsHeight || 56 : 0;
-    const available = Math.max(actions ? 0 : 48,this.dockRoom-this.composerHeight-this.actionBarHeight-70-actions);
-    return Math.min(cap,available,this.trayContentHeight || 54);
+    if (this.pinnedTrayPlan) {
+      // An open tray hides the decision pager. Match maxControlsHeight before
+      // reserving any chrome; only the keyboard-resized pane is full height.
+      const share = this.environment.keyboardHeightPx > 0 ? 1 : 0.8;
+      const dockLimit = Math.floor(this.dockRoom * share);
+      const fixed = this.composerHeight + this.actionBarHeight + (this.planActionsHeight || 56);
+      return Math.max(0, Math.min(cap, dockLimit - fixed));
+    }
+    const available = Math.max(48, this.dockRoom - this.composerHeight - this.actionBarHeight - 70);
+    return Math.min(cap, available, this.trayContentHeight || 54);
   }
   @Local private expandedEntry:string='';
   @Computed get pinnedTrayPlan(): TaskTrayRow | undefined {

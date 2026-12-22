@@ -30,6 +30,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -1796,14 +1797,28 @@ func (s *Spec) launchEnv(base, wrapEnv []string, containerLimit func() int64) []
 	if s.StartEnv != nil {
 		updates = append(updates, s.StartEnv()...)
 	}
+	sandboxed := false
+	for _, entry := range wrapEnv {
+		if canonicalLaunchEnvName(entry) == sandbox.ExtensionEnv {
+			_, value, _ := strings.Cut(entry, "=")
+			sandboxed = sandboxed || value == "1"
+		}
+	}
 	env := identity.Environment(base, append(updates, wrapEnv...)...)
-	// Reserve both names even when a limit is absent. Filter after alias expansion
-	// so inherited or configured legacy keys cannot supply a canonical value.
+	// Reserve both memory names and the sandbox marker even when the value is absent. Filter after alias expansion so
+	// inherited or configured legacy keys cannot supply a canonical value. Only the trusted wrapper's marker survives,
+	// and only as 1; the proxy variables in the same wrapEnv still override the hub's.
 	env = slices.DeleteFunc(env, func(entry string) bool {
-		key, _, _ := strings.Cut(entry, "=")
-		name, _ := compat.EnvNames(key)
-		return name == containerMemoryEnv || name == extensionMemoryEnv
+		name := canonicalLaunchEnvName(entry)
+		return name == containerMemoryEnv || name == extensionMemoryEnv || name == sandbox.ExtensionEnv
 	})
+	if sandboxed {
+		env = append(env, sandbox.ExtensionEnv+"=1")
+		// The sandbox has no direct route to hub-machine loopback; its proxy contract keeps both bypass lists empty.
+		env = identity.Environment(env, "NO_PROXY=", "no_proxy=")
+	} else if hasExtensionProxyEnv(env) {
+		env = withExtensionLoopbackNoProxy(env)
+	}
 	if runtime.GOOS == "linux" && (s.Wrap != nil || s.Prepare != nil) {
 		if limit := containerLimit(); limit > 0 {
 			env = append(env, containerMemoryEnv+"="+strconv.FormatInt(limit, 10))
@@ -1813,6 +1828,79 @@ func (s *Spec) launchEnv(base, wrapEnv []string, containerLimit func() int64) []
 		}
 	}
 	return env
+}
+
+// canonicalLaunchEnvName applies the old-name alias rule to one KEY=VALUE entry.
+func canonicalLaunchEnvName(entry string) string {
+	key, _, _ := strings.Cut(entry, "=")
+	name, _ := compat.EnvNames(key)
+	return name
+}
+
+// hasExtensionProxyEnv reports whether the child ends up with a non-empty proxy setting, in either case spelling.
+func hasExtensionProxyEnv(env []string) bool {
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		switch key {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy":
+			return true
+		}
+	}
+	return false
+}
+
+// withExtensionLoopbackNoProxy keeps an unsandboxed extension's requests to the hub machine off the host's upstream proxy.
+// It merges both case spellings (so every HTTP client sees the same list), preserves every existing entry, removes
+// case-insensitive duplicates and appends the loopback names that are missing. A value that already contains a "*"
+// wildcard is left untouched, as it already expresses the owner's bypass policy.
+func withExtensionLoopbackNoProxy(env []string) []string {
+	upper := launchEnvValue(env, "NO_PROXY")
+	lower := launchEnvValue(env, "no_proxy")
+	if strings.Contains(upper, "*") || strings.Contains(lower, "*") {
+		return env
+	}
+	merged := mergeExtensionNoProxy(upper, lower)
+	return identity.Environment(env, "NO_PROXY="+merged, "no_proxy="+merged)
+}
+
+func launchEnvValue(env []string, key string) string {
+	value := ""
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && k == key {
+			value = v
+		}
+	}
+	return value
+}
+
+func mergeExtensionNoProxy(lists ...string) string {
+	var parts []string
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			return
+		}
+		key := strings.ToLower(item)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		parts = append(parts, item)
+	}
+	for _, list := range lists {
+		for _, item := range strings.Split(list, ",") {
+			add(item)
+		}
+	}
+	for _, item := range []string{"127.0.0.1", "localhost", "::1"} {
+		add(item)
+	}
+	return strings.Join(parts, ",")
 }
 
 // PassEnv are the variables of the hub's environment a plugin with a clean environment still gets: where things are,

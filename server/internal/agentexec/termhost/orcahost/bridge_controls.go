@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -182,9 +183,22 @@ func (b *Bridge) rename(ctx context.Context, orca, title string) error {
 	if err := b.c.Rename(ctx, orca, title); err != nil {
 		return err
 	}
+	trimmed := strings.TrimSpace(title)
 	b.mu.Lock()
 	b.treesID, b.tabsAt = "", time.Time{} // the next refresh reads the new name
+	b.tabsGen++
+	next := maps.Clone(b.tabCustomTitles)
+	if next == nil {
+		next = map[string]string{}
+	}
+	if trimmed == "" {
+		delete(next, orca)
+	} else {
+		next[orca] = trimmed
+	}
+	b.tabCustomTitles = next
 	b.mu.Unlock()
+	b.bots.noteRename(orca, trimmed)
 	return nil
 }
 

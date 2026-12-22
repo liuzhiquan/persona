@@ -32,6 +32,19 @@ private actor FetchGate {
         }
     }
 
+    @Test func disabledRecordingPreservesRollingHistoryWithoutQueryingHealth() async throws {
+        let lib = library()
+        defer { try? FileManager.default.removeItem(at: lib.root) }
+        let entry = try lib.create(source: .watch, kind: .rolling)
+        old(lib, entry.id)
+        let keeper = RecordingRollingKeeper(allowsRecording: { false }, library: lib) { _, _ in
+            Issue.record("A disabled recording must not request health signals")
+            return RecordingSignals()
+        }
+        await keeper.run(now: now)
+        #expect(lib.entry(entry.id)?.segments.count == 20)
+    }
+
     @Test func bookmarksStillKeepWhenHealthDataCannotBeRead() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }

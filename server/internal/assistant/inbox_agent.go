@@ -388,7 +388,7 @@ func (b *inboxBook) releaseInboxAgent(it *InboxItem, state, reason string, now t
 // inboxAgentReleaseState identifies unfinished handling and queued work while the caller holds the inbox lock.
 func inboxAgentReleaseState(it *InboxItem) (active, pending bool) {
 	a, h := it.Agent, it.Handling
-	active = it.open() && (h != nil && (h.State == HandlingLooking || h.State == HandlingAgent) ||
+	active = it.open() && it.ExternalReview == nil && (h != nil && (h.State == HandlingLooking || h.State == HandlingAgent) ||
 		h == nil && a != nil && (a.State == AgentQueued || a.State == AgentRunning))
 	pending = a != nil && (len(a.Pending) > 0 || a.Wake || a.Back != "" || a.RetryAfter != nil || !a.DebounceUntil.IsZero() || a.DeferredAt != nil || a.WakeSlot)
 	return active, pending

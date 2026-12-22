@@ -164,13 +164,16 @@ func TestLinuxCommandLine(t *testing.T) {
 	if strings.Contains(line, os.Getenv("HOME")+" ") && os.Getenv("HOME") != "" {
 		t.Errorf("the home directory is bound: %s", line)
 	}
-	if !slices.Contains(env, "HTTPS_PROXY=http://127.0.0.1:3128") || !slices.Contains(env, "NO_PROXY=") || !slices.Contains(env, "NODE_USE_ENV_PROXY=1") {
+	if !slices.Contains(env, "HTTPS_PROXY=http://127.0.0.1:3128") || !slices.Contains(env, "NO_PROXY=") || !slices.Contains(env, "NODE_USE_ENV_PROXY=1") ||
+		!slices.Contains(env, ExtensionEnv+"=1") {
 		t.Errorf("env %v", env)
 	}
-	// A strict sandbox addresses its broker itself: no proxy, so Node is not told to use one (#15707).
+	// A strict sandbox addresses its broker itself: no proxy, so Node is not told to use one (#15707), but the
+	// explicit sandbox marker and the empty bypass lists stay.
 	strict := plan
 	strict.Strict = true
-	if _, _, env := Linux("/usr/bin/bwrap", strict); slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "NODE_USE_ENV_PROXY=") }) {
+	if _, _, env := Linux("/usr/bin/bwrap", strict); slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "NODE_USE_ENV_PROXY=") }) ||
+		!slices.Contains(env, ExtensionEnv+"=1") || !slices.Contains(env, "NO_PROXY=") || !slices.Contains(env, "no_proxy=") {
 		t.Errorf("strict env %v", env)
 	}
 	plan.Scope = true
@@ -216,8 +219,23 @@ func TestDarwinProfile(t *testing.T) {
 			t.Errorf("no %s in\n%s", want, args[1])
 		}
 	}
-	if !slices.Contains(env, "HTTPS_PROXY=http://ext:c@127.0.0.1:40001") || !slices.Contains(env, "HOME="+data) {
+	if !slices.Contains(env, "HTTPS_PROXY=http://ext:c@127.0.0.1:40001") || !slices.Contains(env, "HOME="+data) ||
+		!slices.Contains(env, ExtensionEnv+"=1") || !slices.Contains(env, "NO_PROXY=") || !slices.Contains(env, "no_proxy=") {
 		t.Errorf("env %v", env)
+	}
+}
+
+func TestProxyEnvSandboxMarker(t *testing.T) {
+	for _, proxy := range []string{"http://127.0.0.1:3128", ""} {
+		env := ProxyEnv(proxy)
+		if !slices.Contains(env, ExtensionEnv+"=1") {
+			t.Errorf("proxy %q: missing %s=1 in %v", proxy, ExtensionEnv, env)
+		}
+		for _, key := range []string{"NO_PROXY", "no_proxy"} {
+			if !slices.Contains(env, key+"=") {
+				t.Errorf("proxy %q: %s must stay empty in %v", proxy, key, env)
+			}
+		}
 	}
 }
 

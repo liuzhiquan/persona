@@ -146,7 +146,7 @@ final class WorkoutReports {
     }
 
     func verifiedScope(for model: AppModel) -> HubScope? {
-        guard let activeHub = model.hub, !activeHub.isDemo,
+        guard let activeHub = model.hub, activeHub.loadsHealth, !activeHub.isDemo,
               activeHub.surfaceCapabilitiesConfig == activeHub.config else { return nil }
         guard let rawHubID = activeHub.hello.hubID?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawHubID.isEmpty else { return nil }

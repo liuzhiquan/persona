@@ -1,43 +1,58 @@
 test "open to-dos from both domains are listed and hidden rows stay out" {
     handle("appear")
-    advance(20)
+    advance(40)
     expect(element("todo-t1").exists && !element("todo-t2").exists)
-    expect(element("todo-p1").exists)
+    expect(element("todo-p1").exists && element("todo-pw").exists)
     expect(!element("todo-p2").exists)
-    expect(count(state("todos")) == 3)
+    expect(count(state("todos")) == 4)
     tap("show-done")
     expect(element("todo-t2").exists)
 }
 
+test "follows task cursor pages and reads every manager's personal items" {
+    handle("appear")
+    advance(40)
+    expectCall("hub.get", args: ["/api/v1/tasks?include=owner_rows"], count: 1)
+    expectCall("hub.get", args: ["/api/v1/tasks?include=owner_rows&cursor=c2"], count: 1)
+    expectCall("hub.get", args: ["/api/v1/modules/personal-todos/items"], count: 1)
+    expectCall("hub.get", args: ["/api/v1/modules/personal-todos/items", "work"], count: 1)
+    expectCall("hub.get", args: ["/api/v1/managers"], count: 1)
+    expect(state("todos")[2].id == "p1" && state("todos")[2].manager == "home")
+    expect(state("todos")[3].id == "pw" && state("todos")[3].manager == "work")
+}
+
 test "adding a to-do posts a personal item title" {
     handle("appear")
-    advance(20)
+    advance(40)
     type("new", "Book flights")
     tap("add")
-    advance(20)
+    advance(40)
     expectCall("hub.post", args: ["/api/v1/modules/personal-todos/items", ["title": "Book flights"]], count: 1)
     expect(state("draft") == "")
 }
 
 test "completing a task patches its domain route with the row manager" {
     handle("appear")
-    advance(20)
+    advance(40)
     tap("done-t1")
-    advance(20)
+    advance(40)
     expectCall("hub.patch", args: ["/api/v1/tasks/t1", ["done": true], "work"], count: 1)
 }
 
 test "completing a personal item patches the personal items route" {
     handle("appear")
-    advance(20)
+    advance(40)
     tap("done-p1")
-    advance(20)
-    expectCall("hub.patch", args: ["/api/v1/modules/personal-todos/items/p1", ["done": true], ""], count: 1)
+    advance(40)
+    expectCall("hub.patch", args: ["/api/v1/modules/personal-todos/items/p1", ["done": true], "home"], count: 1)
+    tap("done-pw")
+    advance(40)
+    expectCall("hub.patch", args: ["/api/v1/modules/personal-todos/items/pw", ["done": true], "work"], count: 1)
 }
 
 test "tapping a to-do opens its page on the web" {
     handle("appear")
-    advance(20)
+    advance(40)
     tap("todo-t1")
     expectCall("app.openWeb", args: ["/todos/t1"], count: 1)
     expectCall("app.open", count: 0)

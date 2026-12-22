@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildTaskChatFallback } from "../lib/conversation-origins";
 import { groupPreview } from "../lib/conversation-groups";
 import { compareStabilizedItems, toTimeMs } from "../lib/sidebar-time-sort";
+import type { DirectionFiledSession, DirectionTree } from "../lib/direction-tree";
 import type { AssistantInfo, Session } from "../lib/types";
 import { personaChatOrder } from "./sidebar-persona-order";
 
@@ -223,5 +224,67 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
       mutes: EMPTY_MUTES,
     });
     expect(manual.plan.recent.map((s) => s.session_id)).toEqual(["old-dec15", "mid-dec18", "unread-dec18"]);
+  });
+});
+
+describe("personaChatOrder leaves chats filed under a drawn pinned direction out of Recent", () => {
+  const SHOWN = { showPinnedSection: true, showTagGroups: true, showWaitingSection: true, showRecentSection: true };
+  const filed = (session_id: string, machine_id = "hub"): DirectionFiledSession => ({ machine_id, session_id, title: session_id, source: "owner", state: "working" });
+  const tree = (nodes: Array<{ id: string; sessions: DirectionFiledSession[] }>): DirectionTree => ({
+    directions: nodes.map((n) => ({ id: n.id, name: n.id, counts: { working: 0, needs_you: 0, stuck: 0, review: 0 }, running: false, sessions: n.sessions })),
+  });
+  const legacy = (conversations: Session[]): AssistantInfo => ({ machine_id: "hub", main: "main", leaders: ["dir-1"], conversations });
+  const order = (assistant: AssistantInfo, conversations: Session[], extra: Partial<Parameters<typeof personaChatOrder>[0]> = {}) =>
+    personaChatOrder({ assistant, conversations, preview: groupPreview(assistant), recentCount: 10, mutes: EMPTY_MUTES, sections: SHOWN, ...extra });
+  const recentIds = (o: ReturnType<typeof personaChatOrder>) => o.plan.recent.map((s) => s.session_id);
+
+  it("drops a filed chat from Recent in the original mode and keeps unfiled chats and same-id chats on other machines", () => {
+    const conversations = [chat("main", 0), chat("dir-1", 40), chat("child", 1), chat("plain", 2), chat("elsewhere", 3)];
+    const directionTree = tree([{ id: "dir-1", sessions: [filed("child"), filed("elsewhere", "other-machine")] }]);
+    const o = order(legacy(conversations), conversations, { directionTree, filedShown: true });
+    expect(recentIds(o)).toEqual(["plain", "elsewhere"]);
+    // Only the drawn list changes: the chat stays in the block's own list for menus, arranging and All chats.
+    expect(o.own.map((s) => s.session_id)).toContain("child");
+    expect(o.ungrouped.map((s) => s.session_id)).toContain("child");
+  });
+
+  it("keeps the filed chat in Recent when the Pinned section, the direction disclosure or the tree is not drawn", () => {
+    const conversations = [chat("main", 0), chat("dir-1", 40), chat("child", 1), chat("plain", 2)];
+    const directionTree = tree([{ id: "dir-1", sessions: [filed("child")] }]);
+    const a = legacy(conversations);
+    expect(recentIds(order(a, conversations, { directionTree, filedShown: true, sections: { ...SHOWN, showPinnedSection: false } }))).toEqual(["child", "plain"]);
+    expect(recentIds(order(a, conversations, { directionTree, filedShown: false }))).toEqual(["child", "plain"]);
+    expect(recentIds(order(a, conversations, { directionTree: null, filedShown: true }))).toEqual(["child", "plain"]);
+    expect(recentIds(order(a, conversations))).toEqual(["child", "plain"]);
+  });
+
+  it("dedupes only under pinned directions in orthogonal mode; an unpinned direction's chat stays in Recent", () => {
+    const conversations = [chat("main", 0), chat("dir-pinned", 40), chat("dir-unpinned", 30), chat("child-a", 1), chat("child-b", 2), chat("plain", 3)];
+    const assistant: AssistantInfo = {
+      machine_id: "hub",
+      main: "main",
+      leaders: ["dir-pinned", "dir-unpinned"],
+      pinned_conversations: [{ conversation_id: "dir-pinned", machine_id: "hub" }],
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: true,
+      conversations,
+    };
+    const directionTree = tree([
+      { id: "dir-pinned", sessions: [filed("child-a")] },
+      { id: "dir-unpinned", sessions: [filed("child-b")] },
+    ]);
+    const o = order(assistant, conversations, { directionTree, filedShown: true });
+    expect(o.orthogonal).toBe(true);
+    expect(recentIds(o)).toEqual(["child-b", "plain", "dir-unpinned"]);
+    expect(recentIds(order(assistant, conversations, { directionTree, filedShown: true, sections: { ...SHOWN, showPinnedSection: false } })))
+      .toEqual(["child-a", "child-b", "plain", "dir-unpinned", "dir-pinned"]);
+  });
+
+  it("keeps a filed chat that waits on you in Waiting for you", () => {
+    const conversations = [chat("main", 0), chat("dir-1", 40), chat("child", 1, { status: "blocked", state: "needs_you" }), chat("plain", 2)];
+    const directionTree = tree([{ id: "dir-1", sessions: [filed("child")] }]);
+    const o = order(legacy(conversations), conversations, { directionTree, filedShown: true });
+    expect(o.plan.waiting.map((s) => s.session_id)).toEqual(["child"]);
+    expect(recentIds(o)).toEqual(["plain"]);
   });
 });

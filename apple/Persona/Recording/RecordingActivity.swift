@@ -199,8 +199,8 @@ import OSLog
             content.topicNumber = topicPlace.number
             content.topicCount = topicPlace.count
         }
-        // Only said when off, so the state is byte for byte what it was with the module on (#15214).
-        if module == .off { content.module = .off }
+        // Write both states explicitly: an absent word never grants access.
+        content.module = module.forWatch
         return content
     }
 

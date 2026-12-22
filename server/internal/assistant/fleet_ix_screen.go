@@ -240,8 +240,9 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 		return
 	}
 	back, rang, told := s.screenBackLocked(machine, sess.SessionID, id, d != nil, time.Now())
+	handed := !back && d != nil && s.hookOwnerTookLocked(machine, sess.SessionID)
 	// Back from a detach: its predecessor's ring is carried (announced), and whether it was the user's (told).
-	p := &pending{ix: ix, screen: screencard.Watch(cur), announced: rang || !back && d != nil, told: told, local: func(_ context.Context, r proto.Resolution) error {
+	p := &pending{ix: ix, screen: screencard.Watch(cur), announced: rang || !back && d != nil, told: told || handed, local: func(_ context.Context, r proto.Resolution) error {
 		if ix.TerminalOnly {
 			return errCodexTerminalReview
 		}
@@ -290,7 +291,7 @@ func (s *Service) createScreenInteraction(machine string, sess proto.Session) {
 	if back && !told && supervisedScreen(ix) && s.restoreRoute(ctx, ix) {
 		return // Reconnecting a terminal must not lose a question held by its supervisor.
 	}
-	if back || d == nil {
+	if back || d == nil || handed {
 		s.show(ix) // back: pushed before the node's connection ended (#4252); no dialog: the real card rings later (#4450)
 		if back {
 			go s.larkModule().AskBack(ix, resumeGrace)
@@ -452,6 +453,18 @@ func (s *Service) handBackScreenLocked(ix proto.Interaction, presence *screencar
 		s.fleet.screenHandedBack = map[string]screencard.Gone{}
 	}
 	s.fleet.screenHandedBack[ix.ID] = screencard.NewGone(ix.MachineID, ix.SessionID, time.Now(), presence, false, false)
+}
+
+// hookOwnerKey marks, among the escalated fingerprints, a session whose expired hook card the owner had (finished).
+func hookOwnerKey(machine, session string) string { return "hook-owner|" + machine + "|" + session }
+
+// hookOwnerTookLocked takes that mark: the terminal dialog's card that replaces the hook card is the owner's at once,
+// shown without a second push and never routed to a supervisor again (#38697). Only the card read right after the
+// expiry (syncScreenAfterHookExpiry) is that one. Callers hold s.fleet.mu.
+func (s *Service) hookOwnerTookLocked(machine, session string) bool {
+	at, ok := s.askUp.fingerprints[hookOwnerKey(machine, session)]
+	delete(s.askUp.fingerprints, hookOwnerKey(machine, session))
+	return ok && time.Since(at) <= 2*time.Minute
 }
 
 // screenHandedBackLocked applies the hand-back rule while the caller holds s.fleet.mu.

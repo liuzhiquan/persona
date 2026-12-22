@@ -667,6 +667,7 @@ type Stream struct {
 	offset    int64
 	maxBytes  int64
 	reader    io.Reader
+	stored    *io.SectionReader
 	pending   []byte
 	eof       bool
 	closers   []io.Closer
@@ -734,6 +735,19 @@ func (s *Stream) skipTo(target int64) error {
 		if err := s.ensureMime(); err != nil {
 			return err
 		}
+	}
+	if s.sizeKnown && target > s.size {
+		return errArchiveInvalidEntry("offset is outside the archive entry")
+	}
+	if s.stored != nil && target > 0 {
+		if _, err := s.stored.Seek(target, io.SeekStart); err != nil {
+			return mapArchiveReadErr(err)
+		}
+		s.reader = s.stored
+		s.pending = nil
+		s.offset = target
+		s.eof = target == s.size
+		return nil
 	}
 	for s.offset < target {
 		rem := target - s.offset
@@ -873,6 +887,15 @@ func openZipEntryStream(f *os.File, resolved, revision string, size int64, wantE
 		if zf.UncompressedSize64 > uint64(MaxEntryBytes) {
 			return nil, errArchiveTooLarge(fmt.Sprintf("file exceeds the %d MB preview size limit", MaxEntryBytes>>20))
 		}
+		// Keep the checksum-verifying reader for sequential reads and MIME sniffing.
+		var stored *io.SectionReader
+		if zf.Method == zip.Store {
+			dataOff, err := zf.DataOffset()
+			if err != nil || zf.CompressedSize64 != zf.UncompressedSize64 || dataOff > size-int64(zf.UncompressedSize64) {
+				return nil, errArchiveCorrupt("invalid stored zip entry bounds")
+			}
+			stored = io.NewSectionReader(f, dataOff, int64(zf.UncompressedSize64))
+		}
 		rc, err := zf.Open()
 		if err != nil {
 			return nil, errArchiveCorrupt("archive entry is damaged or uses an unsupported compression method")
@@ -888,6 +911,7 @@ func openZipEntryStream(f *os.File, resolved, revision string, size int64, wantE
 			modified:  zf.Modified,
 			maxBytes:  MaxEntryBytes,
 			reader:    guarded,
+			stored:    stored,
 			closers:   []io.Closer{f, rc},
 		}, nil
 	}

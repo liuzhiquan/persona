@@ -4,7 +4,8 @@ import Observation
 /// Saves transcripts segment by segment: after the app is killed, the next run picks up at the unfinished segment.
 @Observable
 final class RecordingTranscription {
-    static let shared = RecordingTranscription()
+    static let shared = RecordingTranscription(allowsRecording: { RecordingModule.allowance.offersWrites })
+    @ObservationIgnored private let allowsRecording: () -> Bool
     private(set) var current: UUID?
     private(set) var errors: [UUID: String] = [:]
     /// Why this iPhone can't transcribe a recording at all (#13385): no model for its language, an older iOS, a model
@@ -21,8 +22,9 @@ final class RecordingTranscription {
     /// `whenIdle` callers waiting for the worker to end, each resumed once: then, or when its own task is cancelled.
     @ObservationIgnored private var idleWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    init(library: RecordingLibrary = .shared,
+    init(allowsRecording: @escaping () -> Bool = { true }, library: RecordingLibrary = .shared,
          transcribe: @escaping @Sendable (URL, Locale) async throws -> [RecordingSentence] = RecordingTranscription.onDevice) {
+        self.allowsRecording = allowsRecording
         self.library = library; self.transcribe = transcribe
     }
 
@@ -47,12 +49,13 @@ final class RecordingTranscription {
     }
 
     func pull(_ id: UUID, range: ClosedRange<Date>) {
-        guard let entry = library.entry(id), entry.isRolling else { return }
+        guard allowsRecording(), let entry = library.entry(id), entry.isRolling else { return }
         pulls[id] = range
         enqueue(id)
     }
 
     func resumePending() {
+        kickIfNeeded()
         // Rolling recordings only transcribe after an explicit pull; all-day recordings have their own lane.
         for entry in library.entries where !entry.active && !entry.isRolling && !entry.isDay
             && entry.segments.contains(where: { $0.sentences == nil }) {
@@ -85,10 +88,10 @@ final class RecordingTranscription {
     }
 
     private func kick() {
-        guard worker == nil else { return }
+        guard allowsRecording(), worker == nil else { return }
         worker = Task { [weak self] in
             guard let self else { return }
-            while !Task.isCancelled, !self.queued.isEmpty {
+            while self.allowsRecording(), !Task.isCancelled, !self.queued.isEmpty {
                 let id = self.queued.removeFirst()
                 self.current = id
                 await self.process(id)
@@ -142,7 +145,7 @@ final class RecordingTranscription {
     }
 
     private func process(_ id: UUID) async {
-        while !Task.isCancelled, let entry = library.entry(id),
+        while allowsRecording(), !Task.isCancelled, let entry = library.entry(id),
               let segment = nextSegment(entry) {
             // A segment whose audio is gone (a file the system removed, a broken transfer) has no text to give: it must
             // not hold up the rest of a long recording, as it did when every later segment waited behind it.

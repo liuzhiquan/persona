@@ -86,7 +86,12 @@ struct HubModulesTests {
         let heard = HubModules(hello: ["modules", "module.health", "file_upload"])
         #expect(heard.stored == ["module.health"])
         let remembered = HubModules(stored: heard.stored)
-        #expect(remembered == heard)
+        #expect(remembered.published == heard.published)
+        let optIn = ModuleDescriptor(id: "health", hubGated: true, slots: [], requiresLiveHello: true)
+        #expect(heard.allows(optIn))
+        #expect(!remembered.allows(optIn))
+        #expect(!HubModules.everyOn.allows(optIn))
+        #expect(!HubModules(hello: ["module.health"]).allows(optIn))
         #expect(registry(remembered).active.map(\.id) == ["health", "glasses"])
         // Never heard, or an older hub was remembered: every module on.
         #expect(registry(HubModules(stored: nil)).active.map(\.id) == ["screen-share", "health", "glasses"])

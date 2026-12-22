@@ -33,9 +33,10 @@ const (
 
 // Sentinel errors returned by EvaluateDoneGuard and UndoMatches.
 var (
-	ErrAlreadyDone = errors.New("inbox item is already done")
-	ErrAlreadyOpen = errors.New("inbox item is already open")
-	ErrNotFound    = errors.New("inbox item not found")
+	ErrAlreadyDone    = errors.New("inbox item is already done")
+	ErrAlreadyOpen    = errors.New("inbox item is already open")
+	ErrNotFound       = errors.New("inbox item not found")
+	errExternalReview = errors.New("item is externally routed and cannot be reconciled directly. The assigned supervisor must use inbox_suggest")
 )
 
 // ItemVersion computes the optimistic-lock content version of an Inbox item from its ID and Last marker.
@@ -274,7 +275,7 @@ func EvaluateDoneGuard(req ParsedRequest, snap ItemSnapshot) error {
 		return errors.New("item is merged into another row; reconcile the surviving row instead")
 	}
 	if snap.externallyRouted {
-		return errors.New("item is externally routed and cannot be reconciled directly")
+		return errExternalReview
 	}
 	if snap.hasPendingFiling {
 		return errors.New("item has a pending filing write; retry after it settles")
@@ -312,6 +313,9 @@ func EvaluateUndoGuard(req ParsedRequest, snap ItemSnapshot) error {
 	}
 	if snap.mergedInto {
 		return errors.New("item is merged into another row; unmerge or undo the surviving row instead")
+	}
+	if snap.externallyRouted {
+		return errExternalReview
 	}
 	if snap.hasPendingFiling {
 		return errors.New("item has a pending filing write; retry after it settles")

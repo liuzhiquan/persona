@@ -2449,8 +2449,9 @@ export struct SessionTools {
   @Builder gitSheetHeader() {
     Row({space:Tokens.gap}) {
       Button({type:ButtonType.Circle}) {
-        SymbolGlyph(this.patchSubpage() ? Symbols.collapse : $r('sys.symbol.xmark')).fontSize('19vp').fontColor([Colors.ink])
-          .width(this.phoneGitReader ? 36 : 44).height(this.phoneGitReader ? 36 : 44)
+        Stack({alignContent:Alignment.Center}) {
+          SymbolGlyph(this.patchSubpage() ? Symbols.collapse : $r('sys.symbol.xmark')).fontSize('19vp').fontColor([Colors.ink])
+        }.width(this.phoneGitReader ? 36 : 44).height(this.phoneGitReader ? 36 : 44)
           .backgroundColor(Colors.surface)
           .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:this.cardRim(),radius:Tokens.radiusCapsule})
           .shadow(PhoneStyle.floatingElevation(this.env.dark))

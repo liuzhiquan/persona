@@ -40,7 +40,8 @@ func (b *inboxBook) inboxRunning() int {
 // Escalation handles unseen content before a due check can consume it.
 func (b *inboxBook) dueChecks(now time.Time) []*InboxItem {
 	return inboxreconcile.OrderedDue(b.items, func(it *InboxItem) bool {
-		return inboxFollowCheckDue(it, now) && it.Agent != nil && it.Agent.Of == it.Last
+		return inboxFollowCheckDue(it, now) && (it.Agent != nil && it.Agent.Of == it.Last ||
+			it.hasExternalReviewHistory() && (it.Agent == nil || it.Agent.SessionID == ""))
 	}, func(it *InboxItem) (time.Time, string) { return *it.Follow.CheckAt, it.ID })
 }
 

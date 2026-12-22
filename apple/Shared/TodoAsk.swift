@@ -94,6 +94,8 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
     var verdict: String?
     var recommend: String?
     var askedAt: String
+    /// How risky answering it is: `safe` or `open`; absent from an older hub, read as open.
+    var risk: String?
     /// What is to be decided, in one sentence.
     var question: String?
     /// Short headline and body detail carried by structured decision asks (included in Second Opinion content_hash).
@@ -137,7 +139,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case outcome, verdict, recommend, question, headline, detail, options, background, deadline, responses, response, suggestion, link, links, card
+        case outcome, verdict, recommend, question, headline, detail, options, background, deadline, responses, response, suggestion, link, links, card, risk
         case delivery, chosen
         case askedAt = "asked_at", whyOwner = "why_owner", costOfWaiting = "cost_of_waiting", defaultAction = "default"
         case forBriefing = "for_briefing", visualEvidence = "visual_evidence", resumeTerminal = "resume_terminal"
@@ -154,7 +156,9 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
          background: String? = nil, deadline: String? = nil, defaultAction: String? = nil, responses: [String]? = nil,
          response: String? = nil, forBriefing: Bool? = nil, suggestion: TodoDecisionRuleSuggestion? = nil,
          link: String? = nil, links: [TodoCardLink]? = nil, card: PendingCard? = nil, headline: String? = nil, detail: String? = nil,
-         visualEvidence: VisualEvidence? = nil, delivery: String? = nil, chosen: String? = nil, resumeTerminal: Terminal? = nil) {
+         visualEvidence: VisualEvidence? = nil, delivery: String? = nil, chosen: String? = nil, resumeTerminal: Terminal? = nil,
+         risk: String? = nil) {
+        self.risk = risk
         self.delivery = delivery
         self.chosen = chosen
         self.resumeTerminal = resumeTerminal
@@ -191,6 +195,7 @@ nonisolated struct TodoAsk: Codable, Hashable, Sendable {
         verdict = try c.decodeIfPresent(String.self, forKey: .verdict)
         recommend = try c.decodeIfPresent(String.self, forKey: .recommend)
         askedAt = try c.decode(String.self, forKey: .askedAt)
+        risk = try? c.decodeIfPresent(String.self, forKey: .risk)
         question = try? c.decodeIfPresent(String.self, forKey: .question)
         headline = try? c.decodeIfPresent(String.self, forKey: .headline)
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)

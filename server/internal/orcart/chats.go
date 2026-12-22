@@ -18,15 +18,21 @@ const chatTabLeaf = ":tab"
 // (AgentType), its title (ConversationName), and its status when Orca has one (State, UpdatedAt; none for a chat with
 // no turn yet). A host without the method answers method_not_found (IsCode), which a caller takes as "no tabs to add".
 func (c *Client) ChatTabs(ctx context.Context) ([]Worktree, error) {
+	out, _, _, err := c.ChatTabsWithTitles(ctx)
+	return out, err
+}
+
+func (c *Client) ChatTabsWithTitles(ctx context.Context) ([]Worktree, map[string]string, map[string]string, error) {
 	var res struct {
 		Snapshots []struct {
 			Worktree string `json:"worktree"`
 			Tabs     []struct {
-				Type       string `json:"type"`
-				SessionID  string `json:"sessionId"`
-				Agent      string `json:"agent"`
-				Title      string `json:"title"`
-				ChatStatus *struct {
+				Type        string `json:"type"`
+				SessionID   string `json:"sessionId"`
+				Agent       string `json:"agent"`
+				Title       string `json:"title"`
+				CustomTitle string `json:"customTitle"`
+				ChatStatus  *struct {
 					State     string `json:"state"`
 					MainAgent *struct {
 						State string `json:"state"`
@@ -37,16 +43,30 @@ func (c *Client) ChatTabs(ctx context.Context) ([]Worktree, error) {
 		} `json:"snapshots"`
 	}
 	if err := c.Call(ctx, ListTimeout, "session.tabs.listAll", map[string]any{}, &res); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	var out []Worktree
+	tabTitles := map[string]string{}
+	customTitles := map[string]string{}
 	for _, s := range res.Snapshots {
 		w := Worktree{WorktreeID: s.Worktree}
 		for _, t := range s.Tabs {
 			if t.Type != "agent-session" || strings.TrimSpace(t.SessionID) == "" {
 				continue
 			}
-			row := AgentRow{PaneKey: SessionPanePrefix + t.SessionID + chatTabLeaf, AgentType: t.Agent, ConversationName: t.Title}
+			title := strings.TrimSpace(t.Title)
+			custom := strings.TrimSpace(t.CustomTitle)
+			if title != "" {
+				tabTitles[t.SessionID] = title
+			}
+			if custom != "" {
+				customTitles[t.SessionID] = custom
+			}
+			name := custom
+			if name == "" {
+				name = title
+			}
+			row := AgentRow{PaneKey: SessionPanePrefix + t.SessionID + chatTabLeaf, AgentType: t.Agent, ConversationName: name}
 			if st := t.ChatStatus; st != nil {
 				row.State, row.UpdatedAt = st.State, st.UpdatedAt
 				if st.MainAgent != nil && st.MainAgent.State != "" {
@@ -61,7 +81,7 @@ func (c *Client) ChatTabs(ctx context.Context) ([]Worktree, error) {
 			out = append(out, w)
 		}
 	}
-	return out, nil
+	return out, tabTitles, customTitles, nil
 }
 
 // Reveal is agentSession.reveal: Orca opens the chat's tab again (a chat closed in Orca keeps its record and history),

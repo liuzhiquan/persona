@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -37,6 +38,14 @@ func (p *DiscoveredOptInProposal) Summary() string { return p.summary }
 // HasApply reports whether the proposal changes persisted state and requires owner approval.
 func (p *DiscoveredOptInProposal) HasApply() bool { return p != nil && p.apply != nil }
 
+// ApplyFunc returns nil for an idempotent no-op, so the settings flow returns without an approval card.
+func (p *DiscoveredOptInProposal) ApplyFunc() func(context.Context) (string, error) {
+	if p == nil {
+		return nil
+	}
+	return p.apply
+}
+
 // CardText renders the owner-facing confirmation card text in l.
 func (p *DiscoveredOptInProposal) CardText(l i18n.Lang) string {
 	if p == nil || p.cardText == nil {
@@ -53,6 +62,14 @@ func (p *DiscoveredOptInProposal) PreviewAfter() string { return p.after }
 
 // PreviewNote returns an optional note shown alongside the approval card diff preview.
 func (p *DiscoveredOptInProposal) PreviewNote() string { return p.note }
+
+// CardDiff renders the structured approval preview alongside the exact before and after images.
+func (p *DiscoveredOptInProposal) CardDiff(l i18n.Lang) *settings.CardDiff {
+	return settings.NewCardDiff(l, []settings.CardDiffGroup{{
+		Title: i18n.T(l, "assistant-settings_tool.title_execution_discovered_opt_in"),
+		Note:  strings.TrimSpace(p.CardText(l) + "\n" + p.PreviewNote()),
+	}})
+}
 
 // Apply persists the approved opt-in change through the shared PUT /api/v1/execution/discovered path.
 func (p *DiscoveredOptInProposal) Apply(ctx context.Context) (string, error) {

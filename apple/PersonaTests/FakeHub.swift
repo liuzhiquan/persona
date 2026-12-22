@@ -41,6 +41,9 @@ final class FakeHub: @unchecked Sendable {
     /// gate per-target routes instead of the hello aggregate.
     var taskRouteManagers: [String: TaskRouteFeatures] = [:]
     var taskRouteDefaultManager: String?
+    /// Whether `/api/v1/tasks` answers carry the owner-row honoring header. A modern Hub honors `include=owner_rows`;
+    /// a test for an older Hub that ignores it clears this.
+    var honorsTaskOwnerRows = true
 
     var client: APIClient {
         var c = APIClient(config: ServerConfig(url: url, token: "t"))
@@ -49,6 +52,14 @@ final class FakeHub: @unchecked Sendable {
             TaskRouteCapabilities.apply(managers: taskRouteManagers, defaultManager: taskRouteDefaultManager, to: &c)
         }
         c.transport = { [self] req in try await self.answer(req) }
+        c.transportResponseHeaders = { [weak self] path, _ in
+            guard let self else { return [:] }
+            return self.lock.withLock {
+                path == "/api/v1/tasks" && self.honorsTaskOwnerRows
+                    ? [APIClient.taskOwnerRowsHeader: "1"]
+                    : [:]
+            }
+        }
         return c
     }
 

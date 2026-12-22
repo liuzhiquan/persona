@@ -349,17 +349,16 @@ func (c *Component) LauncherRoutes() {
 			return
 		}
 		// an rc-file launcher, or plain claude (#4384): hidden in Persona, the file is not touched; a start that names it,
-		// or a default that runs it, still runs it. Under the lock, like an import's hiding and a restore.
-		hidden, err := c.readHiddenLaunchers(ctx)
-		if err == nil && !slices.Contains(hidden, name) {
-			err = c.PutSetting(ctx, LaunchersHiddenKey, append(hidden, name))
-		}
+		// or a default that runs it, still runs it. The shared writer takes the same lock as imports and restores.
 		c.models.Mu.Unlock()
-		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
+		if err := c.updateHiddenLauncher(ctx, name, true); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, errHiddenLauncherName) {
+				status = http.StatusBadRequest
+			}
+			apierr.Write(w, status, err)
 			return
 		}
-		c.InvalidateLauncherListCache("")
 		apierr.WriteJSON(w, map[string]any{"ok": true, "hidden": true})
 	})
 	// "Test": one real request through the launcher on a machine (default: the assistant's).
@@ -422,18 +421,14 @@ func (c *Component) LauncherRoutes() {
 		apierr.WriteJSON(w, map[string]any{"uses": append([]string{}, uses...)})
 	})
 	c.host.Handle("POST /api/v1/launchers/{name}/restore", func(w http.ResponseWriter, r *http.Request) {
-		ctx, name := r.Context(), r.PathValue("name")
-		c.models.Mu.Lock() // launchers.hidden changes one at a time (the import, hiding, restoring)
-		hidden, err := c.readHiddenLaunchers(ctx)
-		if err == nil {
-			err = c.PutSetting(ctx, LaunchersHiddenKey, slices.DeleteFunc(hidden, func(n string) bool { return n == name }))
-		}
-		c.models.Mu.Unlock()
-		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
+		if err := c.updateHiddenLauncher(r.Context(), r.PathValue("name"), false); err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, errHiddenLauncherName) {
+				status = http.StatusBadRequest
+			}
+			apierr.Write(w, status, err)
 			return
 		}
-		c.InvalidateLauncherListCache("")
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
 }

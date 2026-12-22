@@ -28,7 +28,13 @@ func New(baseURL, token string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		token:   strings.TrimSpace(token),
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Hub API routes never legitimately redirect. Following a 3xx could
+			// forward the Bearer token to another listener on the same host, so
+			// return the redirect response so doJSON reports a non-2xx error.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 

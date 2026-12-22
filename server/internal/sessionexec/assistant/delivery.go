@@ -1,5 +1,7 @@
 package assistant
 
+import "github.com/nwverse/persona/server/internal/prompts"
+
 // DeliveryBlock computes the context block for one snapshot from the
 // conversation's delivered-section baseline and retained open-to-do index.
 // full is true when no section baseline exists (a new conversation or one whose
@@ -36,3 +38,47 @@ func CommitDelivery(seen map[string]map[string]string, openIndex map[string]stri
 	}
 	return seen, openIndex
 }
+
+// SupervisionDelivery tracks the last supervision input in one live process.
+// The caller serializes all transitions, including the write callback, under
+// the process lock. No decision text is retained.
+type SupervisionDelivery struct {
+	current *supervisionReceipt
+}
+
+type supervisionReceipt struct {
+	written   prompts.SupervisionDecisions
+	completed bool
+}
+
+// Begin consumes the last confirmed prefix. A write and a successful result
+// may arrive in either order. A late write updates only its own receipt,
+// even if compaction or another input has already detached it.
+func (d *SupervisionDelivery) Begin(eligible bool) (prompts.SupervisionDecisions, func(prompts.SupervisionDecisions)) {
+	var previous prompts.SupervisionDecisions
+	if !eligible {
+		d.Reset()
+		return previous, nil
+	}
+	if r := d.current; r != nil && r.completed {
+		previous = r.written
+	}
+	r := &supervisionReceipt{}
+	d.current = r
+	return previous, func(next prompts.SupervisionDecisions) { r.written = next }
+}
+
+// Active reports whether the current input can use a result.
+func (d *SupervisionDelivery) Active() bool { return d.current != nil }
+
+// Finish records the result of a supervision turn.
+func (d *SupervisionDelivery) Finish(success bool) {
+	if !success {
+		d.Reset()
+	} else if d.current != nil {
+		d.current.completed = true
+	}
+}
+
+// Reset drops the receipt when the input or its context is lost.
+func (d *SupervisionDelivery) Reset() { d.current = nil }

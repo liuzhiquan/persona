@@ -43,10 +43,20 @@ final class HubTodoRouteTests: XCTestCase {
     func testModernRoutesUseCanonicalPathsWithStrictLegacyFallbacks() throws {
         let features = HubTaskRouteFeatures(features: modern)
         let tasks = try plan(.get, "/api/v1/tasks?limit=20", features)
-        XCTAssertEqual(tasks.path, "/api/v1/tasks?limit=20")
+        XCTAssertEqual(tasks.path, "/api/v1/tasks?limit=20&include=owner_rows")
         XCTAssertEqual(tasks.responseShape, .none)
-        XCTAssertEqual(tasks.fallbackPath, "/api/v1/todos?limit=20")
+        XCTAssertEqual(tasks.fallbackPath, "/api/v1/todos")
         XCTAssertEqual(tasks.fallbackResponseShape, .taskList)
+        XCTAssertTrue(tasks.requiresOwnerRowsHonor)
+
+        let paged = try plan(.get, "/api/v1/tasks?include=owner_rows&cursor=c2", features)
+        XCTAssertEqual(paged.path, "/api/v1/tasks?include=owner_rows&cursor=c2")
+        XCTAssertEqual(paged.fallbackPath, "/api/v1/todos")
+        XCTAssertTrue(paged.requiresOwnerRowsHonor)
+
+        let bare = try plan(.get, "/api/v1/tasks", features)
+        XCTAssertEqual(bare.path, "/api/v1/tasks?include=owner_rows")
+        XCTAssertEqual(bare.fallbackPath, "/api/v1/todos")
 
         let create = try plan(.post, "/api/v1/tasks", features)
         XCTAssertEqual(create.path, "/api/v1/tasks")
@@ -102,7 +112,7 @@ final class HubTodoRouteTests: XCTestCase {
 
         // Tasks contracts alone do not advertise write routes.
         let readOnly = HubTaskRouteFeatures(features: ["tasks_contracts_v1", "modules"])
-        XCTAssertEqual(try plan(.get, "/api/v1/tasks", readOnly).path, "/api/v1/tasks")
+        XCTAssertEqual(try plan(.get, "/api/v1/tasks", readOnly).path, "/api/v1/tasks?include=owner_rows")
         XCTAssertEqual(try plan(.post, "/api/v1/tasks/t1/pipeline/hot-swap", readOnly).path,
                        "/api/v1/todos/t1/pipeline/hot-swap")
     }
@@ -114,6 +124,7 @@ final class HubTodoRouteTests: XCTestCase {
             (200, #"{"item":{"id":"p1","title":"Done"}}"#),
             (200, "{}"),
         ])
+        transport.headers = [[HubTodoRoutePolicy.taskOwnerRowsHeader: "1"]]
         let tasks = try await client.get("/api/v1/tasks", manager: "work")
         XCTAssertEqual((try object(tasks)["tasks"] as? [[String: Any]])?.first?["id"] as? String, "t1")
         _ = try await client.post("/api/v1/modules/personal-todos/items", json: ["title": "Milk"], manager: "work")
@@ -127,10 +138,25 @@ final class HubTodoRouteTests: XCTestCase {
             "/api/v1/modules/personal-todos/items/p1",
             "/api/v1/tasks/t1/pipeline/hot-swap",
         ])
+        XCTAssertEqual(transport.requests[0].url?.query, "include=owner_rows")
         XCTAssertEqual(transport.requests.map { $0.value(forHTTPHeaderField: "X-Persona-Manager") },
                        ["work", "work", "personal", "work"])
         XCTAssertEqual(transport.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "POST"])
         XCTAssertEqual(try object(XCTUnwrap(transport.requests[3].httpBody))["role"] as? String, "@reviewer")
+    }
+
+    func testOlderHubIgnoringOwnerRowsHeaderFallsBackToCompleteLegacyLedger() async throws {
+        let (client, transport) = client(modern, [
+            (200, #"{"tasks":[{"id":"t1","title":"Partial"}]}"#),
+            (200, #"{"todos":[{"id":"legacy1","title":"Legacy"}],"counts":{"open":1}}"#),
+        ])
+        let data = try await client.get("/api/v1/tasks")
+        let tasks = try object(data)
+        XCTAssertEqual((tasks["tasks"] as? [[String: Any]])?.first?["id"] as? String, "legacy1")
+        XCTAssertNil(tasks["todos"])
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/api/v1/tasks", "/api/v1/todos"])
+        XCTAssertEqual(transport.requests[0].url?.query, "include=owner_rows")
+        XCTAssertNil(transport.requests[1].url?.query)
     }
 
     func testLegacyRepliesConvertToCanonicalRecordKeys() async throws {
@@ -247,6 +273,7 @@ final class HubTodoRouteTests: XCTestCase {
 
     func testSocketHelloDrivesRouteSelectionAndLossRestoresLegacyDefault() async throws {
         let transport = MockTransport([(200, #"{"tasks":[]}"#)])
+        transport.headers = [[HubTodoRoutePolicy.taskOwnerRowsHeader: "1"]]
         let client = HubClient(base: URL(string: "https://hub.example.com")!, token: "t", transport: transport)
         let socket = HubSocket(client: client, pin: nil)
         XCTAssertEqual(client.taskRouteFeatures.personalTodosRoute, .legacy)

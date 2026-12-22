@@ -76,7 +76,7 @@ nonisolated enum TellHealthFlow {
     /// A new invocation has one UUID. Even a lost receipt retries that same request, at most three attempts.
     static func send(_ api: APIClient, text: String?, features: Set<String>,
                      pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async throws -> HealthTellReceipt {
-        guard features.contains(feature) else { throw TellHealthFailure.unavailable }
+        guard features.loadsHealth, features.contains(feature) else { throw TellHealthFailure.unavailable }
         let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TellHealthFailure.empty }
         guard text.utf8.count <= 8192 else { throw TellHealthFailure.tooLong }

@@ -97,7 +97,7 @@ func (b *inboxBook) mailReadElsewhere(it *InboxItem, now time.Time) {
 	b.roundWrite(it)
 	it.Read = true
 	g := currentSuggestion(it)
-	if it.Tier != TierAction && it.Tier != "" && (g == nil || g.Kind != SuggestConclusion) {
+	if it.canFileOnRead() && (g == nil || g.Kind != SuggestConclusion) {
 		b.file(it, now, "read")
 	}
 }
@@ -263,7 +263,6 @@ func (b *inboxBook) applyMailFolder(a assistantwire.InboxMailAccount, f assistan
 		if it == nil {
 			it = source.item(t, unseen[0].UID)
 			it.StartedAt, _ = time.Parse(time.RFC3339, unseen[0].Date)
-			b.add("mail", it)
 			b.roundNew(it)
 			index.note(it)
 		}
@@ -271,6 +270,9 @@ func (b *inboxBook) applyMailFolder(a assistantwire.InboxMailAccount, f assistan
 		it.Read = false
 		b.replaceContextKeepingMergedMembers(it, mailContext(a, unseen, false))
 		b.noteReceived(it, prev, inboxview.MailMessages(unseen, prev.uids, chainMessageText))
+		if open == nil {
+			b.add("mail", it)
+		}
 		changed = append(changed, it)
 	}
 	return changed

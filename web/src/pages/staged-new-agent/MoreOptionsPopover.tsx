@@ -120,11 +120,13 @@ export function MoreOptionsSelector({
 }: MoreOptionsProps) {
   const canWorktree = worktreeOffered && !desktopScratch;
   const canHosts = !desktopStart && !workspace && hosts.length > 1;
-  const showEffort = efforts.length > 0 && moreOrder.length > 0;
-  const canProjectDoc = Boolean(hasDocumentScope && !attachedDocument);
+  const showEffort = efforts.length > 0;
+  const canProjectDoc = Boolean(hasDocumentScope || attachedDocument);
 
   const worktreeInMore = moreOrder.includes(AGENTS_LAUNCH_WORKTREE);
   const runsInMore = moreOrder.includes(AGENTS_LAUNCH_COMPARE_RUNS);
+  const hostInMore = moreOrder.includes(AGENTS_LAUNCH_ENGINE_HOST);
+  const docInMore = moreOrder.includes(AGENTS_LAUNCH_PROJECT_DOCUMENT);
   const runsMergedIntoWorktree = worktreeInMore && runsInMore && canWorktree;
 
   const isSectionRenderable = (id: AgentsLaunchBarControlID): boolean => {
@@ -149,10 +151,10 @@ export function MoreOptionsSelector({
   const hasExtensionSlot = Array.isArray(extensionSlot) ? extensionSlot.length > 0 : Boolean(extensionSlot);
   const hasPopoverContent = renderableMore.length > 0 || hasExtensionSlot || showEffort || Boolean(wtError);
 
-  const worktreeActive = inWorktree && canWorktree && !pinnedSet.has(AGENTS_LAUNCH_WORKTREE);
-  const runsActive = runCount > 1 && !pinnedSet.has(AGENTS_LAUNCH_COMPARE_RUNS);
-  const nonDefaultHost = canHosts && Boolean(host && host !== hostDefault) && !pinnedSet.has(AGENTS_LAUNCH_ENGINE_HOST);
-  const docActive = Boolean(attachedDocument) && !pinnedSet.has(AGENTS_LAUNCH_PROJECT_DOCUMENT);
+  const worktreeActive = inWorktree && canWorktree && worktreeInMore && !pinnedSet.has(AGENTS_LAUNCH_WORKTREE);
+  const runsActive = runCount > 1 && runsOffered && runsInMore && !pinnedSet.has(AGENTS_LAUNCH_COMPARE_RUNS);
+  const nonDefaultHost = canHosts && Boolean(host && host !== hostDefault) && hostInMore && !pinnedSet.has(AGENTS_LAUNCH_ENGINE_HOST);
+  const docActive = Boolean(attachedDocument) && docInMore && !pinnedSet.has(AGENTS_LAUNCH_PROJECT_DOCUMENT);
 
   if (!hasPopoverContent && !worktreeActive && !runsActive && !nonDefaultHost && !docActive) return null;
 

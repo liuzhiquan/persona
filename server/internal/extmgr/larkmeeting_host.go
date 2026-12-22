@@ -207,6 +207,8 @@ type ownerGrants interface {
 	AskOwner(ctx context.Context, ownerOpenID, scope string, done func()) (link string, err error)
 	AwaitOwner(ctx context.Context, ownerOpenID string, done func()) bool
 	CanAskOwner(ctx context.Context) bool
+	CanAskOwnerInBrowser(ctx context.Context) bool
+	AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect, scope string) (link string, err error)
 	OwnerAskLink(ctx context.Context, ownerOpenID, scope string) (link string, ok bool)
 }
 
@@ -418,18 +420,56 @@ func (a larkMeetingHost) OwnerCalendarGrantLink(ctx context.Context) (string, bo
 	return g.OwnerAskLink(ctx, owner, larkCalendarAskScope)
 }
 
-// CanAskOwnerCalendar reports whether the owner's one-tap authorization can be asked for here.
+// CanAskOwnerCalendar reports whether the owner's calendar authorization (device flow, or browser OAuth when the hub
+// has a public web base so native and chat callers can complete it) can be asked for here.
 func (a larkMeetingHost) CanAskOwnerCalendar(ctx context.Context) bool {
 	g, owner := a.pairedGrants()
-	return g != nil && owner != "" && g.CanAskOwner(ctx)
+	if g == nil || owner == "" {
+		return false
+	}
+	return g.CanAskOwner(ctx) || (g.CanAskOwnerInBrowser(ctx) && a.WebBase() != "")
 }
 
-// AskOwnerCalendarGrant starts the owner's one-tap authorization for reading their calendar, or joins the one under
-// way that asks for it, and gives its page; done runs once it is in, while ctx lives.
+// CalendarGrantReason explains why CanAskOwnerCalendar returned false, for state-transition logging.
+func (a larkMeetingHost) CalendarGrantReason(ctx context.Context) string {
+	g, owner := a.pairedGrants()
+	if g == nil || owner == "" {
+		return "owner authorization unavailable on this server"
+	}
+	if !g.CanAskOwner(ctx) && g.CanAskOwnerInBrowser(ctx) && a.WebBase() == "" {
+		return "device flow not offered (tokens from an extension); hub public_url not set"
+	}
+	if !g.CanAskOwner(ctx) && !g.CanAskOwnerInBrowser(ctx) {
+		return "device flow and browser authorization not offered"
+	}
+	return ""
+}
+
+// AskOwnerCalendarGrant starts the owner's calendar authorization (device flow when the app holds its secret, or
+// browser OAuth when tokens come from an extension) and returns its page; done runs once it is in, while ctx lives.
 func (a larkMeetingHost) AskOwnerCalendarGrant(ctx context.Context, done func()) (string, error) {
 	g, owner := a.pairedGrants()
 	if g == nil || owner == "" {
 		return "", errors.New("the owner's authorization is not available on this server")
 	}
-	return g.AskOwner(ctx, owner, larkCalendarAskScope, done)
+	if g.CanAskOwner(ctx) {
+		return g.AskOwner(ctx, owner, larkCalendarAskScope, done)
+	}
+	if g.CanAskOwnerInBrowser(ctx) {
+		redirect := meetingwire.CalendarGrantRedirect(ctx)
+		if redirect != "" && !validLarkOAuthRedirect(redirect) {
+			return "", meetingwire.ErrBadInput
+		}
+		if redirect == "" {
+			if base := a.WebBase(); base != "" {
+				redirect = base + "/lark-oauth"
+			}
+		}
+		link, err := g.AskOwnerInBrowser(ctx, owner, redirect, larkCalendarAskScope)
+		if err == nil && done != nil {
+			done()
+		}
+		return link, err
+	}
+	return "", errors.New("the owner's authorization is not available on this server")
 }

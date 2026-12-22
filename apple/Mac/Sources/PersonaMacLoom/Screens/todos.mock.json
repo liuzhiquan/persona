@@ -11,18 +11,32 @@
                 "id": "t1",
                 "manager": "work",
                 "title": "Renew the passport",
-                "phase": "open",
+                "phase": "idle",
                 "done_at": null,
                 "due_at": "2027-01-10T09:00:00Z",
                 "created_at": "2026-12-01T08:00:00Z",
                 "updated_at": "2026-12-01T08:00:00Z"
-              },
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
               {
                 "id": "t2",
                 "manager": "work",
                 "title": "Pay rent",
                 "phase": "done",
                 "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
                 "created_at": "2026-11-28T08:00:00Z",
                 "updated_at": "2026-12-05T18:30:00Z"
               }
@@ -32,6 +46,32 @@
               "closed": 1,
               "needs_you": 0
             }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
           },
           "delayMs": 2
         },
@@ -68,23 +108,53 @@
         },
         {
           "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
             "tasks": [
               {
                 "id": "t1",
                 "manager": "work",
                 "title": "Renew the passport",
-                "phase": "open",
+                "phase": "idle",
                 "done_at": null,
                 "due_at": "2027-01-10T09:00:00Z",
                 "created_at": "2026-12-01T08:00:00Z",
                 "updated_at": "2026-12-01T08:00:00Z"
-              },
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
               {
                 "id": "t2",
                 "manager": "work",
                 "title": "Pay rent",
                 "phase": "done",
                 "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
                 "created_at": "2026-11-28T08:00:00Z",
                 "updated_at": "2026-12-05T18:30:00Z"
               }
@@ -94,6 +164,32 @@
               "closed": 1,
               "needs_you": 0
             }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
           },
           "delayMs": 2
         },
@@ -130,23 +226,53 @@
         },
         {
           "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
             "tasks": [
               {
                 "id": "t1",
                 "manager": "work",
                 "title": "Renew the passport",
-                "phase": "open",
+                "phase": "idle",
                 "done_at": null,
                 "due_at": "2027-01-10T09:00:00Z",
                 "created_at": "2026-12-01T08:00:00Z",
                 "updated_at": "2026-12-01T08:00:00Z"
-              },
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
               {
                 "id": "t2",
                 "manager": "work",
                 "title": "Pay rent",
                 "phase": "done",
                 "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
                 "created_at": "2026-11-28T08:00:00Z",
                 "updated_at": "2026-12-05T18:30:00Z"
               }
@@ -156,6 +282,32 @@
               "closed": 1,
               "needs_you": 0
             }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
           },
           "delayMs": 2
         },
@@ -192,23 +344,53 @@
         },
         {
           "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
             "tasks": [
               {
                 "id": "t1",
                 "manager": "work",
                 "title": "Renew the passport",
-                "phase": "open",
+                "phase": "idle",
                 "done_at": null,
                 "due_at": "2027-01-10T09:00:00Z",
                 "created_at": "2026-12-01T08:00:00Z",
                 "updated_at": "2026-12-01T08:00:00Z"
-              },
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
               {
                 "id": "t2",
                 "manager": "work",
                 "title": "Pay rent",
                 "phase": "done",
                 "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
                 "created_at": "2026-11-28T08:00:00Z",
                 "updated_at": "2026-12-05T18:30:00Z"
               }
@@ -218,6 +400,32 @@
               "closed": 1,
               "needs_you": 0
             }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
           },
           "delayMs": 2
         },
@@ -247,6 +455,258 @@
                 "done_at": null,
                 "created_at": "2026-12-01T08:00:00Z",
                 "updated_at": "2026-12-01T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
+              {
+                "id": "t1",
+                "manager": "work",
+                "title": "Renew the passport",
+                "phase": "idle",
+                "done_at": null,
+                "due_at": "2027-01-10T09:00:00Z",
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
+              {
+                "id": "t2",
+                "manager": "work",
+                "title": "Pay rent",
+                "phase": "done",
+                "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
+                "created_at": "2026-11-28T08:00:00Z",
+                "updated_at": "2026-12-05T18:30:00Z"
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "p1",
+                "title": "Water the plants",
+                "notes": "Balcony",
+                "done_at": null,
+                "due_date": "2027-01-12",
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              },
+              {
+                "id": "p2",
+                "title": "Scheduled task",
+                "done_at": null,
+                "schedule_only": true,
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              },
+              {
+                "id": "t1",
+                "title": "Duplicate task",
+                "done_at": null,
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
+              {
+                "id": "t1",
+                "manager": "work",
+                "title": "Renew the passport",
+                "phase": "idle",
+                "done_at": null,
+                "due_at": "2027-01-10T09:00:00Z",
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            },
+            "next_cursor": "c2"
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "tasks": [
+              {
+                "id": "t2",
+                "manager": "work",
+                "title": "Pay rent",
+                "phase": "done",
+                "done_at": "2026-12-05T18:30:00Z",
+                "due_at": null,
+                "created_at": "2026-11-28T08:00:00Z",
+                "updated_at": "2026-12-05T18:30:00Z"
+              }
+            ],
+            "counts": {
+              "open": 1,
+              "closed": 1,
+              "needs_you": 0
+            }
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "managers": [
+              {
+                "id": "home",
+                "name": "Home",
+                "online": true,
+                "default": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              },
+              {
+                "id": "work",
+                "name": "Work",
+                "online": true,
+                "module_features": [
+                  "modules",
+                  "module.personal-todos"
+                ]
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "p1",
+                "title": "Water the plants",
+                "notes": "Balcony",
+                "done_at": null,
+                "due_date": "2027-01-12",
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              },
+              {
+                "id": "p2",
+                "title": "Scheduled task",
+                "done_at": null,
+                "schedule_only": true,
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              },
+              {
+                "id": "t1",
+                "title": "Duplicate task",
+                "done_at": null,
+                "created_at": "2026-12-01T08:00:00Z",
+                "updated_at": "2026-12-01T08:00:00Z"
+              }
+            ]
+          },
+          "delayMs": 2
+        },
+        {
+          "value": {
+            "items": [
+              {
+                "id": "pw",
+                "title": "Ship the release",
+                "notes": "Work item",
+                "done_at": null,
+                "due_date": "2027-01-15",
+                "created_at": "2026-12-02T08:00:00Z",
+                "updated_at": "2026-12-02T08:00:00Z"
               }
             ]
           },
@@ -280,7 +740,7 @@
           "handle": "appear"
         },
         {
-          "advance": 20
+          "advance": 30
         }
       ]
     },
@@ -291,7 +751,7 @@
           "handle": "appear"
         },
         {
-          "advance": 20
+          "advance": 30
         }
       ]
     }

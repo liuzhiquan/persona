@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
+	"github.com/nwverse/persona/server/internal/assistant/overviewoutline"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -496,6 +497,8 @@ func (s *Service) todoReconcileRoutes() {
 // registrations, so the hub standard-relays them and the assistant root does not grow.
 func (s *Service) overviewDigestRoutes() {
 	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.todoViewNow)
+	overviewoutline.Register(s.handle, func() any { return s.store() }, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
+		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }) // #38708
 }
 
 // OverviewDigestInput implements overviewdigest.Source over the same hydrated read as GET /api/v1/todos.
@@ -548,18 +551,11 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 			item.AskWaiting = true
 			item.WaitingKind = assistantwire.OverviewDigestWaitDecision
 			item.Kind = assistantwire.OverviewDigestKindDecision
+		} else if v := t.Supervision; v != nil && v.State == reviewPending && v.Progress != nil && v.Progress.Kind == "done" {
+			overviewdigest.ApplyStalledAcceptance(&item, v.Progress.At, v.Criteria, in.Now) // interrupted supervisor (#38708)
 		}
 		in.Items = append(in.Items, item)
 	}
-	for _, task := range s.schedule().TasksView(ctx, nil) {
-		in.Tasks = append(in.Tasks, assistantwire.OverviewDigestTask{
-			ID:                  assistantwire.OverviewDigestID(task.ID),
-			Title:               task.Title,
-			Enabled:             task.Enabled,
-			DeterministicFails:  task.DeterministicFails,
-			FailureBackoffUntil: task.FailureBackoffUntil,
-			NextRun:             task.NextRun,
-		})
-	}
+	in.Tasks = overviewdigest.TasksFrom(s.schedule().TasksView(ctx, nil))
 	return in, nil
 }

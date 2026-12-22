@@ -16,7 +16,7 @@ import { preserveSafeUi } from "./settings/safe-ui";
 /** What the middle of an agent's page shows (docs/web/web.md "Terminal ⇄ chat"): its conversation, or its terminal in place. */
 export type SessionView = "chat" | "term";
 
-type TaskAddress = { id?: string; manager?: string; conversation?: string; direction?: string };
+type TaskAddress = { id?: string; manager?: string; conversation?: string; direction?: string; standalone?: true };
 
 export type Route =
   | { name: "home" }
@@ -149,13 +149,21 @@ function taskAddress(q: URLSearchParams, pathId?: string): TaskAddress {
   const manager = q.get("manager");
   const conversation = q.get("conversation");
   const direction = q.get("direction");
-  return { ...(id && { id }), ...(manager && { manager }), ...(conversation && { conversation }), ...(direction && { direction }) };
+  const standalone = Boolean(id) && q.get("standalone") === "1";
+  return {
+    ...(id && { id }),
+    ...(manager && { manager }),
+    ...(conversation && { conversation }),
+    ...(direction && { direction }),
+    ...(standalone && { standalone: true as const }),
+  };
 }
 
 function writeTaskScope(q: URLSearchParams, route: TaskAddress) {
   if (route.direction) q.set("direction", route.direction);
   if (route.conversation) q.set("conversation", route.conversation);
   if (route.manager) q.set("manager", route.manager);
+  if (route.id && route.standalone) q.set("standalone", "1");
 }
 
 export function parse(path: string, search = "", hash = ""): Route {

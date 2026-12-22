@@ -111,7 +111,14 @@ type Client struct {
 }
 
 func NewClient(base, token string) *Client {
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 30 * time.Second}}
+	httpClient := &http.Client{
+		Timeout: 30 * time.Second,
+		// The Hub never legitimately redirects API calls. Following a 3xx could
+		// forward the Bearer token to another listener on the same host, so hand
+		// the redirect response back so call returns it as a non-2xx error.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &Client{base: strings.TrimRight(base, "/"), token: token, http: httpClient}
 }
 
 const maxResponseBytes = 2 << 20

@@ -157,22 +157,24 @@ struct TodoPlanSection: View {
                 Label { Text("Priority") } icon: { ThemedIcon(Theme.Icon.highPriority) }
             }
             .accessibilityIdentifier("todo.plan.priority")
-            Picker(selection: $project) {
-                Text("None [Todo Project]").tag("")
-                ForEach(TodoProjectLogic.choices(projects.list, current: todo.project)) { p in
-                    Text(p.name).tag(p.slug)
+            if todo.allowsProjectEdit {
+                Picker(selection: $project) {
+                    Text("None [Todo Project]").tag("")
+                    ForEach(TodoProjectLogic.choices(projects.list, current: todo.project)) { p in
+                        Text(p.name).tag(p.slug)
+                    }
+                } label: {
+                    Label { Text("Project") } icon: { ThemedIcon(Theme.Icon.space) }
                 }
-            } label: {
-                Label { Text("Project") } icon: { ThemedIcon(Theme.Icon.space) }
+                .accessibilityIdentifier("todo.plan.project")
             }
-            .accessibilityIdentifier("todo.plan.project")
         }
         .onChange(of: draft) { _, new in
             guard !new.means(TodoPlanDraft(todo)) else { return }
             save(new)
         }
         .onChange(of: project) { _, new in
-            guard new != (todo.project ?? "") else { return }
+            guard todo.allowsProjectEdit, new != (todo.project ?? "") else { return }
             saveProject(new)
         }
         .onChange(of: todo) { _, now in
@@ -184,6 +186,7 @@ struct TodoPlanSection: View {
 
     /// The hub refuses a project it does not have (deleted, or not a project any more): the picker goes back.
     private func saveProject(_ slug: String) {
+        guard todo.allowsProjectEdit else { return }
         savingProject?.cancel()
         let id = todo.id
         savingProject = Task {

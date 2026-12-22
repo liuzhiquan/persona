@@ -20,11 +20,15 @@ struct LogWaterIntent: AppIntent {
 
     nonisolated func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         // Reading the shared file and the selected-group default never blocks the app's main actor (P1/P2).
-        let api = try await Task.detached {
-            try LogWaterFlow.client(snapshot: ExtensionSurfaceStore.shared.read(),
+        let (api, credential) = try await Task.detached {
+            let snapshot = ExtensionSurfaceStore.shared.read()
+            let api = try LogWaterFlow.client(snapshot: snapshot,
                                     selectedGroup: UserDefaults.standard.string(forKey: "hub.group"))
+            guard let credential = snapshot.groups[api.group]?.credential else { throw ExtensionSurfaceCapabilitiesUnknown() }
+            return (api, credential)
         }.value
-        let text = try await LogWaterFlow.log(api, amount: amount)
+        let features = try await ExtensionSurfaceClient(credential: credential, clientMetadata: .init(surface: .intent)).features()
+        let text = try await LogWaterFlow.log(api, amount: amount, features: features)
         await LogWaterRefresh.run(group: api.group)
         return .result(value: text, dialog: IntentDialog("\(text)"))
     }
@@ -45,7 +49,8 @@ nonisolated enum LogWaterFlow {
         return api
     }
 
-    static func log(_ api: APIClient, amount: Int?) async throws -> String {
+    static func log(_ api: APIClient, amount: Int?, features: Set<String>) async throws -> String {
+        guard features.loadsHealth else { throw LogWaterFailure(message: String(localized: "Health is switched off.")) }
         if let amount, !(1...3000).contains(amount) {
             throw LogWaterFailure(message: String(localized: "Enter an amount from 1 to 3000 ml."))
         }

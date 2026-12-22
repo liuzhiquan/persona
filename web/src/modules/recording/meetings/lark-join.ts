@@ -9,6 +9,7 @@
 // What a failed join offers is the hub's to say (`retryable`, `action`): the page never reads it from the reason.
 import { api, ApiError } from "../../../lib/api";
 import { safeWebURL } from "../../../lib/format";
+import { calendarGrantRedirect, readKeptJoin, refusalWords, writeKeptJoin } from "./meeting-parts";
 import {
   parseLarkCalendarAccess, parseLarkMeetingJoinAction, parseLarkMeetingJoinErrorCode, parseLarkMeetingJoinState,
   type LarkCalendarAccess, type LarkCalendarGrant, type LarkMeetingJoin, type LarkMeetingJoinAction, type LarkMeetingJoinErrorCode,
@@ -127,30 +128,22 @@ export function setPick(p: Partial<LarkPick>) {
 
 /** A waiting join outlives a reload: until its meeting starts the hub lists no recording for it. */
 function keep(join: LarkJoinView | null) {
-  try {
-    if (join?.phase === "waiting" && join.recordingId) {
-      const { password: _password, ...request } = join.request;
-      localStorage.setItem(KEPT_KEY, JSON.stringify({ request, title: join.title, recording_id: join.recordingId, give_up_at: join.giveUpAt }));
-    } else {
-      localStorage.removeItem(KEPT_KEY);
-    }
-  } catch {
-    // no storage: the wait shows in this page only
+  if (join?.phase === "waiting" && join.recordingId) {
+    const { password: _password, ...request } = join.request;
+    writeKeptJoin(KEPT_KEY, { request, title: join.title, recording_id: join.recordingId, give_up_at: join.giveUpAt });
+  } else {
+    writeKeptJoin(KEPT_KEY, null);
   }
 }
 
 function restore(): LarkJoinView | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null") as Record<string, unknown> | null;
-    const request = raw?.request as LarkMeetingJoinRequest | undefined;
-    if (!raw || typeof raw.recording_id !== "string" || typeof request?.meeting_no !== "string") return null;
-    return {
-      phase: "waiting", request, title: typeof raw.title === "string" ? raw.title : "", recordingId: raw.recording_id, message: "",
-      retryable: false, action: "none", giveUpAt: typeof raw.give_up_at === "string" ? raw.give_up_at : undefined, readAt: 0,
-    };
-  } catch {
-    return null;
-  }
+  const raw = readKeptJoin(KEPT_KEY);
+  const request = raw?.request as LarkMeetingJoinRequest | undefined;
+  if (!raw || typeof raw.recording_id !== "string" || typeof request?.meeting_no !== "string") return null;
+  return {
+    phase: "waiting", request, title: typeof raw.title === "string" ? raw.title : "", recordingId: raw.recording_id, message: "",
+    retryable: false, action: "none", giveUpAt: typeof raw.give_up_at === "string" ? raw.give_up_at : undefined, readAt: 0,
+  };
 }
 
 /** A refusal's code (LarkMeetingJoinError), when the hub gave one this app knows. */
@@ -162,11 +155,6 @@ function refusal(e: unknown): LarkMeetingJoinErrorCode | null {
 
 /** The refusals after which the option goes: the bot can't join meetings here now, or not for this device. */
 const hides = (code: LarkMeetingJoinErrorCode | null) => code === "lark_meeting_join_off" || code === "forbidden";
-
-/** A refusal's words, as the hub put them (its error, in the request's language). */
-function refusalWords(e: unknown): string {
-  return e instanceof ApiError && typeof e.body.error === "string" ? e.body.error.trim() : "";
-}
 
 /** Takes the hub's answer about the join on screen. */
 function take(answer: LarkMeetingJoin | null | undefined, now: number) {
@@ -326,7 +314,7 @@ export async function readUpcoming(): Promise<Upcoming | null> {
  *  hub can't join meetings after all. Throws otherwise. */
 export async function askCalendarGrant(): Promise<string | "unavailable" | null> {
   try {
-    const r = await api<LarkCalendarGrant>("/meetings/lark/calendar-grant", { method: "POST" });
+    const r = await api<LarkCalendarGrant>("/meetings/lark/calendar-grant", { method: "POST", json: { redirect_uri: calendarGrantRedirect() } });
     const link = safeWebURL(r?.link, true);
     if (!link) throw new Error("no link");
     return link;

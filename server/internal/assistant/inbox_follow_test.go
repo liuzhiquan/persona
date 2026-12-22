@@ -5,45 +5,15 @@ package assistant
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/inboxview/inboxviewtest"
 )
-
-const inboxNowContractPath = "../../../spec/fixtures/inbox/now.json"
-
-type inboxNowContractCase struct {
-	Name  string `json:"name"`
-	Input struct {
-		Item InboxItem `json:"item"`
-	} `json:"input"`
-	Expected struct {
-		Now     string `json:"now"`
-		Section string `json:"section"`
-	} `json:"expected"`
-}
-
-func readInboxNowContract(t *testing.T) []inboxNowContractCase {
-	t.Helper()
-	raw, err := os.ReadFile(inboxNowContractPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixture struct {
-		Cases []inboxNowContractCase `json:"cases"`
-	}
-	if err := json.Unmarshal(raw, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if len(fixture.Cases) == 0 {
-		t.Fatalf("%s has no cases", inboxNowContractPath)
-	}
-	return fixture.Cases
-}
 
 // The manager and the apps share this table: the manager computes the key and section, the apps put the key in words.
 func TestInboxNowContract(t *testing.T) {
-	for _, tc := range readInboxNowContract(t) {
+	for _, tc := range inboxviewtest.ReadNowContract[InboxItem](t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			it := tc.Input.Item
 			// The fixture's now is what an app receives, never an input to the manager's computation.
@@ -207,52 +177,15 @@ func TestInboxNowUnknownDoneByUsesAppFallback(t *testing.T) {
 // "Following up"): every case, the list's copy, combinations of several states, and that the key is from the item
 // alone (no clock).
 
-const nowFixturePath = "../../../spec/fixtures/inbox/now.json"
-
-type nowFixtureCase struct {
-	Name  string `json:"name"`
-	Input struct {
-		Item json.RawMessage `json:"item"`
-	} `json:"input"`
-	Expected struct {
-		Now     string `json:"now"`
-		Section string `json:"section"`
-	} `json:"expected"`
-}
-
-func readNowFixture(t *testing.T) []nowFixtureCase {
-	t.Helper()
-	raw, err := os.ReadFile(nowFixturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var f struct {
-		Cases []nowFixtureCase `json:"cases"`
-	}
-	if err := json.Unmarshal(raw, &f); err != nil {
-		t.Fatal(err)
-	}
-	return f.Cases
-}
-
-func nowItemOf(t *testing.T, raw json.RawMessage) *InboxItem {
-	t.Helper()
-	it := &InboxItem{}
-	if err := json.Unmarshal(raw, it); err != nil {
-		t.Fatal(err)
-	}
-	return it
-}
-
 // Every case in the shared table: the key, the section, and the list's copy of the item.
 func TestNowKeySharedCases(t *testing.T) {
-	cases := readNowFixture(t)
+	cases := inboxviewtest.ReadNowContract[InboxItem](t)
 	if len(cases) != 24 {
 		t.Fatalf("the shared table has %d cases, want 24", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			it := nowItemOf(t, c.Input.Item)
+			it := c.Input.Item
 			if got := it.nowKey(); got != c.Expected.Now {
 				t.Fatalf("nowKey = %q, want %q", got, c.Expected.Now)
 			}

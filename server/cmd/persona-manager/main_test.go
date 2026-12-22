@@ -29,6 +29,7 @@ func TestPersonaManagerDoesNotLinkTheHub(t *testing.T) {
 var controlPlaneRoots = []string{
 	"internal/assistant/...",
 	"internal/manager/...",
+	"internal/managercli/...",
 	"internal/devices/...",
 	"internal/extmgr/...",
 }

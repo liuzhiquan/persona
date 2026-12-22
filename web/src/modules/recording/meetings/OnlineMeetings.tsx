@@ -39,10 +39,7 @@ import {
   retryJoin, skipBooking, subscribeMeetings, TYPED_KEY, typedStart, WAITING_POLL_MS, whenLabel, type CancelResult, type JoinView,
   type MeetingsState,
 } from "./meeting-join";
-
-/** While the owner allows the calendar at the provider, the meetings are read again this often, for this long. */
-const GRANT_POLL_MS = 5_000;
-const GRANT_WAIT_MS = 10 * 60_000;
+import { startGrantPoll } from "./meeting-parts";
 
 /** A meeting's passcode is a one-off secret, never offered to save or filled in (password managers included). */
 const PASSCODE_FIELD = { ...SECRET_INPUT, type: "password", autoComplete: "off", maxLength: PASSCODE_MAX } as const;
@@ -177,18 +174,7 @@ function ProviderNotes({ providers }: { providers: MeetingProviderStatus[] }) {
   // the providers whose page the owner opened from here: theirs says Open again
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const pending = providers.some((p) => p.calendar === "needs_grant" && p.grant_pending);
-  useEffect(() => {
-    if (!pending) return;
-    const until = Date.now() + GRANT_WAIT_MS;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      if (Date.now() > until) return;
-      if (document.visibilityState === "visible") void readUpcoming(true);
-      timer = setTimeout(tick, GRANT_POLL_MS);
-    };
-    timer = setTimeout(tick, GRANT_POLL_MS);
-    return () => clearTimeout(timer);
-  }, [pending, opened]);
+  useEffect(() => (pending ? startGrantPoll(() => void readUpcoming(true)) : undefined), [pending, opened]);
   const notes = providers.filter((p) => p.calendar !== "ready");
   if (!notes.length) return null;
   return (

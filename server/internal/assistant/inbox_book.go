@@ -335,16 +335,20 @@ func (b *inboxBook) has(id string) bool {
 	return ok || b.batch != nil && b.batch.items[id] != nil
 }
 
-// add keeps an item a collection starts (from: the source it came from), under b.mu. A plugin connector's, while a
-// normal round runs, goes to the round's batch and enters the list once triaged (admitInbox).
-// Explicit recovery saves its selected items first so the scoped triage and handoff can find them.
+// Hold new candidates until the route is known. Only plugin items need model
+// admission. An urgent signal must be visible even during a slow route lookup.
 func (b *inboxBook) add(from string, it *InboxItem) {
-	if b.batch == nil || b.batch.only != nil || !b.fromExtension(from) {
-		b.publishItem(it.ID, it)
+	if b.batch != nil && !it.Urgent {
+		if b.batch.only == nil && b.fromExtension(from) {
+			b.batch.from[it.ID] = from
+		} else if !it.externalChecking {
+			b.publishItem(it.ID, it)
+			return
+		}
+		b.batch.stage(it)
 		return
 	}
-	b.batch.items[it.ID] = it
-	b.batch.from[it.ID] = from
+	b.publishItem(it.ID, it)
 }
 
 // readSource notes that the running round read a source: its held-back count is recomputed after the round.

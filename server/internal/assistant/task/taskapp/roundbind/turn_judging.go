@@ -88,6 +88,9 @@ var ErrSendNotStarted = errors.New("outbound send refused before start")
 type notStartedErr struct{ cause error }
 
 func (e notStartedErr) Error() string { return e.cause.Error() }
+
+// SendNotStarted tells a feature module, which cannot import this package, what ErrSendNotStarted tells the core.
+func (e notStartedErr) SendNotStarted() bool { return true }
 func (e notStartedErr) Unwrap() []error {
 	return []error{ErrSendNotStarted, e.cause}
 }

@@ -658,7 +658,8 @@ private final class FakeDayAudioHub: Sendable {
             library: lib,
             api: { client },
             audioDaysChanged: { _ in },
-            dayAudioStagingChanged: { staging, upload in captured = (staging, upload) }
+            dayAudioStagingChanged: { staging, upload in captured = (staging, upload) },
+            recording: { .on }
         )
         await sync.reconcileNow()
         #expect(captured?.0 == true)
@@ -733,7 +734,8 @@ private final class FakeDayAudioHub: Sendable {
             audioDaysChanged: { _ in },
             dayAudioStagingChanged: { staging, upload in
                 audioSync.stagingChanged(enabled: staging, remoteUploadEnabled: upload)
-            }
+            },
+            recording: { .on }
         )
 
         // Initial reconcile: staging supported, remote upload OFF -> zero audio PUTs.
@@ -840,7 +842,8 @@ private final class FakeDayAudioHub: Sendable {
             api: { client },
             now: { clk.now },
             audioDaysChanged: { _ in },
-            dayAudioStagingChanged: { staging, upload in captured.append((staging, upload)) }
+            dayAudioStagingChanged: { staging, upload in captured.append((staging, upload)) },
+            recording: { .on }
         )
 
         // Start a first pass via worker and pause it mid-reconcile.

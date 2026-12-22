@@ -401,6 +401,13 @@ export function parseVoiceVoicesList(raw: Record<string, Object>): VoiceVoicesLi
   return { voices: voices, defaultId: defaultId, stale: stale };
 }
 
+/** Reserve six caption ems for a tabular H:MM:SS clock. Allow for Interrupt
+ * even between utterances so the controls wrap at the same width throughout a call. */
+export function voiceBarSummaryBasisVp(captionVp: number, touchVp: number, gapVp: number, speaking: boolean): number {
+  const leadingSlots = speaking ? 2 : 3;
+  return leadingSlots * (touchVp + gapVp) + Math.ceil(6 * captionVp);
+}
+
 export function formatCallElapsed(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
   const hrs = Math.floor(safe / 3600);

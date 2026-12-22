@@ -3,6 +3,8 @@ package cardpolicy
 import (
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Book is the questions the question timeout leaves waiting (assistant/ask_timeout.go): the owner's, for good, and
@@ -68,9 +70,13 @@ const ChainExpirySafety = 2 * time.Minute
 // the rung has actually seen it: delivered for a chain card, shown in its turn for a to-do card. An undelivered card
 // gets the busy pause only while its rung is working and, for a chain card, its relay has not failed. A chain card
 // also moves once less than ChainExpirySafety remains before expiry, even on a busy rung, so it cannot expire while
-// its hold is paused.
-func AskCardHold(now, held, since, expiresAt time.Time, chain, shown, busy, deliveryFailed bool,
+// its hold is paused. A rung whose conversation takes no message at all (unreachable) moves it now: nobody there can
+// answer it, and waiting only keeps it from the next rung (#38697).
+func AskCardHold(now, held, since, expiresAt time.Time, chain, shown, busy, deliveryFailed, unreachable bool,
 	holdFor, busyMax time.Duration) int {
+	if unreachable {
+		return HoldMove
+	}
 	if !shown {
 		if chain && !expiresAt.IsZero() && !now.Add(ChainExpirySafety).Before(expiresAt) {
 			return HoldMove
@@ -83,4 +89,29 @@ func AskCardHold(now, held, since, expiresAt time.Time, chain, shown, busy, deli
 		return HoldWait
 	}
 	return HoldMove
+}
+
+// RungLeft says whether a card held at rung step of a ladder of n rungs, whose conversation takes no message, still
+// has a conversation to go to (#38697): a rung above it that takes messages or, for a to-do card, its task's supervisor
+// at rung 0, where a to-do card past its last rung goes back to. A chain card only climbs; a parked card is already
+// past its last rung. unreachable says whether rung i's conversation takes no message. When none is left, the card is
+// the owner's to decide: being busy, slow or silent never leads here, only a refusal of every message.
+func RungLeft(step, n int, chain, parked bool, unreachable func(rung int) bool) bool {
+	for i := step + 1; !parked && i < n; i++ {
+		if !unreachable(i) {
+			return true
+		}
+	}
+	return !chain && !unreachable(0)
+}
+
+// WithOwnerReason is d with reason as why the card is the owner's to answer, the rest of d kept; d itself is not
+// changed (it may be shared with a copy of the card already shown).
+func WithOwnerReason(d *proto.Delegate, reason string) *proto.Delegate {
+	out := proto.Delegate{}
+	if d != nil {
+		out = *d
+	}
+	out.Reason = reason
+	return &out
 }

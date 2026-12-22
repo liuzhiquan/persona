@@ -814,7 +814,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         {(chats || showWorkTabs) && (
           <div data-sidebar-workspace className="mt-2 border-t border-line pt-2">
             {chats && (
-              <div data-conv-variant={convPlacement.variant} className="mb-1.5 flex items-start gap-0.5">
+              <div data-conv-variant={convPlacement.variant} className="mb-1.5 flex items-start gap-1">
                 <div className="min-w-0 flex-1">
                   {narrow ? (
                     <PersonaRow {...mainChat} row />
@@ -822,12 +822,16 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                     <SidebarMainChatTasks node={secretary} isHiddenFiledSession={isHiddenFiledSession} row={(leading) => <PersonaRow {...mainChat} row leading={leading} />} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
                   )}
                 </div>
-                {convPlacement.actions.map((id) =>
-                  id === NAV_CONVERSATION_DISPLAY ? (
-                    <SidebarRowDisplayButton key={id} placementId={id} />
-                  ) : (
-                    <SectionAdd key={id} placementId={id} label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} className="[@media(pointer:coarse)]:size-11" />
-                  ),
+                {convPlacement.actions.length > 0 && (
+                  <div data-conv-actions="" className="sidebar-row flex shrink-0 items-center gap-1 [@media(pointer:coarse)]:h-11">
+                    {convPlacement.actions.map((id) =>
+                      id === NAV_CONVERSATION_DISPLAY ? (
+                        <SidebarRowDisplayButton key={id} placementId={id} />
+                      ) : (
+                        <SectionAdd key={id} placementId={id} label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} className="[@media(pointer:coarse)]:size-11" />
+                      ),
+                    )}
+                  </div>
                 )}
               </div>
             )}

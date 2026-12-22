@@ -2,7 +2,6 @@ package larksync
 
 import (
 	"context"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -79,10 +78,7 @@ func (s *Service) beginRegistration(ctx context.Context, botID, tier, region, ad
 	if err != nil {
 		return connectorwire.Prompt{}, err
 	}
-	expires := time.Duration(ch.ExpiresIn) * time.Second
-	if expires <= 0 {
-		expires = registerFor
-	}
+	expires := deviceExpiry(ch.ExpiresIn, registerFor)
 	reg := syncRegistration{Region: region, URL: ch.URL, Expires: s.clock().Add(expires),
 		Interval: max(ch.Interval, registerInterval), Tier: tier, AddTo: addTo}
 	if _, err := s.change(ctx, func(st *syncState) error {

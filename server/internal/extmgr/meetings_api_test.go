@@ -363,3 +363,50 @@ func TestMeetingsUpcomingExtensionAccessAndPrivateRedaction(t *testing.T) {
 		t.Fatalf("bookings as extension: %d %v, want 403", code, out)
 	}
 }
+
+type redirectCaptureProvider struct {
+	routeProvider
+	gotRedirect *string
+}
+
+func (p redirectCaptureProvider) AskCalendarGrant(ctx context.Context) (string, error) {
+	*p.gotRedirect = meetingwire.CalendarGrantRedirect(ctx)
+	return "https://accounts.example.com/authorize", nil
+}
+
+func TestMeetingsCalendarGrantRedirect(t *testing.T) {
+	w := newBotWorld(t)
+	w.h.meetingsRoutes(w.mux.(*http.ServeMux))
+	w.pair(t)
+	svc := installFakeMeetingService(w.h)
+	var got string
+	svc.provider = redirectCaptureProvider{
+		routeProvider: routeProvider{start: time.Now().Add(26 * time.Hour).Truncate(time.Second)},
+		gotRedirect:   &got,
+	}
+
+	code, out := w.doAsCaller(t, ownApp, "POST", "/api/v1/meetings/calendar-grant",
+		`{"provider":"fake","redirect_uri":"https://web.example.com/lark-oauth"}`)
+	if code != http.StatusOK || out["link"] != "https://accounts.example.com/authorize" || got != "https://web.example.com/lark-oauth" {
+		t.Fatalf("calendar-grant with redirect: %d %v redirect=%q", code, out, got)
+	}
+	code, out = w.doAsCaller(t, ownApp, "POST", "/api/v1/meetings/calendar-grant", `{"provider":"fake"}`)
+	if code != http.StatusOK || got != "" {
+		t.Fatalf("calendar-grant without redirect: %d %v redirect=%q", code, out, got)
+	}
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"ftp://hub.example.com/cb",
+		"/relative-path",
+		"https://hub.example.com/cb?next=evil",
+		"https://hub.example.com/cb#frag",
+		"https://user:pass@hub.example.com/cb",
+		"https://hub.example.com/a/../cb",
+	} {
+		code, out = w.doAsCaller(t, ownApp, "POST", "/api/v1/meetings/calendar-grant",
+			`{"provider":"fake","redirect_uri":"`+bad+`"}`)
+		if code != http.StatusBadRequest || out["code"] != codeMeetingsInvalid {
+			t.Fatalf("calendar-grant invalid redirect %q: %d %v, want 400 invalid_request", bad, code, out)
+		}
+	}
+}

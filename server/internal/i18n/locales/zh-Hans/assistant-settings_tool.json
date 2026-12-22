@@ -672,5 +672,7 @@
   "bad_pinned_skill_summary_item_bytes": "请输入 256 到 8192 字节之间的整数。",
   "unchanged_pinned_skill_summary_item_bytes": "技能摘要单项预算未变化。",
   "change_pinned_skill_summary_item_bytes": "「置顶技能摘要单项预算」：{before} → {after} 字节。",
-  "saved_pinned_skill_summary_item_bytes": "已保存技能摘要单项预算。"
+  "saved_pinned_skill_summary_item_bytes": "已保存技能摘要单项预算。",
+  "title_require_owner_acceptance": "任务完成后一律由我验收",
+  "change_require_owner_acceptance": "「任务完成后一律由我验收」：{before} → {after}"
 }

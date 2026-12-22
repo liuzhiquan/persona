@@ -1382,8 +1382,12 @@ export class AssistantFeedModel {
   }
 
   private mergeRichDirectoryRow(base: Record<string, Object>, rich: Record<string, Object>): Record<string, Object> {
-    const out: Record<string, Object> = { ...base };
+    const out: Record<string, Object> = {};
+    for (const key of Object.keys(base)) {
+      if (key !== '__proto__') out[key] = base[key];
+    }
     for (const key of Object.keys(rich)) {
+      if (key === '__proto__') continue;
       const value = rich[key];
       if (value === undefined || value === null || value === '') continue;
       const current = out[key];

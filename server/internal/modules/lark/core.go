@@ -2,6 +2,7 @@ package lark
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"sync"
 	"time"
@@ -172,19 +173,19 @@ func (s core) botPostTo(ctx context.Context, to feishuTarget, replyTo string, ca
 	if err == nil || !botcard.SensitiveContentRejected(err) {
 		return mid, err
 	}
-	// Feishu 230028 content audit / EMAIL_ADDRESS: the same body is refused on every retry and
-	// its rich-text/plain fallbacks carry the same text, so re-sending them cannot help. Send the
-	// fixed content-free sensitive fallback card with the App deep link instead (card_design.go).
-	lang := s.botLang(ctx)
-	safeCard, safeFallback := sensitiveFallbackCard(lang, s.sensitiveAppLink(ctx))
-	safeKey := key
-	if safeKey != "" {
-		safeKey = safeKey + ":sensitive"
+	// Feishu 230028 content audit / EMAIL_ADDRESS: every retry and rich-text/plain fallback carries the same refused
+	// text, so send the fixed content-free sensitive fallback card with the App deep link instead (card_design.go).
+	safeCard, safeFallback := sensitiveFallbackCard(s.botLang(ctx), s.sensitiveAppLink(ctx))
+	if key != "" {
+		key += ":sensitive"
 	}
-	smid, serr := s.h.Post(ctx, to, replyTo, safeCard, safeFallback, safeKey)
+	smid, serr := s.h.Post(ctx, to, replyTo, safeCard, safeFallback, key)
+	var fenced interface{ SendNotStarted() bool }
+	if errors.As(serr, &fenced) && fenced.SendNotStarted() {
+		return smid, serr // refused before anything was sent: the caller defers the card instead of losing it
+	}
 	if serr != nil {
-		s.logf("bots: sensitive-content fallback failed (code=%d: %v); original rejection: %v",
-			botcard.ErrorCode(serr), serr, err)
+		s.logf("bots: sensitive-content fallback failed (code=%d: %v); original rejection: %v", botcard.ErrorCode(serr), serr, err)
 		return mid, err
 	}
 	s.logf("bots: card refused by content audit (code=%d); sent sensitive-content fallback", botcard.ErrorCode(err))

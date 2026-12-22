@@ -9,7 +9,7 @@ struct WatchMeetingEntries: View {
     @Environment(WatchModel.self) private var model
     @State private var capture = RecordingCapture.shared
     @State private var allDay = WatchAllDay.shared
-    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means allowed.
+    /// The phone's word on its hub's recording module (`PhoneRecordingAllowance`, #15214); absent means off.
     @AppStorage(WatchSync.phoneRecordingKey) private var phoneRecording: String?
 
     var body: some View {

@@ -175,24 +175,32 @@ public final class HubClient {
             throw error
         case let .plan(plan):
             do {
-                let data = try await call(try request(method, plan.path, body: body, manager: manager))
-                return HubTodoRoutePolicy.convert(data, shape: plan.responseShape)
+                let answer = try await send(try request(method, plan.path, body: body, manager: manager))
+                if plan.requiresOwnerRowsHonor, !HubTodoRoutePolicy.honorsOwnerRows(answer.response) {
+                    guard let fallbackPath = plan.fallbackPath else { throw HubError.badResponse }
+                    let legacy = try await send(try request(.get, fallbackPath, body: nil, manager: manager))
+                    return HubTodoRoutePolicy.convert(legacy.data, shape: plan.fallbackResponseShape)
+                }
+                return HubTodoRoutePolicy.convert(answer.data, shape: plan.responseShape)
             } catch let error as HubError {
                 guard let fallbackPath = plan.fallbackPath, HubTodoRoutePolicy.allowsTwinRetry(error) else {
                     throw error
                 }
-                let data = try await call(try request(method, fallbackPath, body: body, manager: manager))
-                let converted = HubTodoRoutePolicy.convert(data, shape: plan.fallbackResponseShape)
-                return converted
+                let legacy = try await send(try request(method, fallbackPath, body: body, manager: manager))
+                return HubTodoRoutePolicy.convert(legacy.data, shape: plan.fallbackResponseShape)
             }
         }
     }
 
     private func call(_ request: URLRequest) async throws -> Data {
+        try await send(request).data
+    }
+
+    private func send(_ request: URLRequest) async throws -> (data: Data, response: HTTPURLResponse) {
         let (data, http) = try await transport.send(request)
         switch http.statusCode {
         case 200..<300:
-            return data.isEmpty ? Data("{}".utf8) : data
+            return (data.isEmpty ? Data("{}".utf8) : data, http)
         case 401:
             throw HubError.unauthorized
         default:

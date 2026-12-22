@@ -2,6 +2,7 @@ package larksync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -361,5 +362,86 @@ func TestOwnerAsksStartedAtOnceCoverEachOther(t *testing.T) {
 	}
 	if !grantHolds(t, w, MeetingScope, calendarScope) {
 		t.Fatal("the grant does not hold both scopes")
+	}
+}
+
+// Root-cause repro: when tokens come from an extension, the device flow is refused and CanAskOwner is false.
+func TestCalendarGrantUnreachableViaDeviceWithTokenSource(t *testing.T) {
+	w := newServiceWorld(t)
+	w.host.primaryApp = larksyncwire.App{AppID: "cli_primary", Domain: "feishu", Tokens: &primaryTokens{}}
+	w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
+	if _, ok, err := w.svc.OwnerToken(t.Context(), "ou_owner", CalendarScope, ""); ok || err != nil {
+		t.Fatalf("OwnerToken(calendar) ok=%v err=%v, want no grant", ok, err)
+	}
+	if w.svc.CanAskOwner(t.Context()) {
+		t.Fatal("CanAskOwner = true, want false with tokens from an extension")
+	}
+	if _, err := w.svc.AskOwner(t.Context(), "ou_owner", CalendarScope, nil); !errors.Is(err, errTokensFromExtension) {
+		t.Fatalf("AskOwner(calendar) err = %v, want errTokensFromExtension", err)
+	}
+}
+
+// Fix: with tokens from an extension, the owner grants calendar access through browser OAuth (/lark-oauth),
+// keeping daily sync scopes and offline_access, surfacing the pending link across polls, and clearing it on callback.
+func TestCalendarGrantInBrowserWithTokenSource(t *testing.T) {
+	w := newServiceWorld(t)
+	w.host.primaryApp = larksyncwire.App{AppID: "cli_primary", Domain: "feishu", Tokens: &primaryTokens{}}
+	w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
+	w.ua.configure = larksyncwire.RedirectReport{Configured: true}
+	if !w.svc.CanAskOwnerInBrowser(t.Context()) {
+		t.Fatal("CanAskOwnerInBrowser = false with tokens from an extension")
+	}
+	link, err := w.svc.AskOwnerInBrowser(t.Context(), "ou_owner", testRedirect, CalendarScope)
+	if err != nil || link == "" {
+		t.Fatalf("AskOwnerInBrowser = %q, %v", link, err)
+	}
+	if pending, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", CalendarScope); !ok || pending != link {
+		t.Fatalf("OwnerAskLink while pending = %q %v, want %q", pending, ok, link)
+	}
+	w.ua.mu.Lock()
+	req := w.ua.authorized[len(w.ua.authorized)-1]
+	w.ua.mu.Unlock()
+	if !slices.Contains(req.Scopes, CalendarScope) || !slices.Contains(req.Scopes, "offline_access") || !slices.Contains(req.Scopes, "docx:document:readonly") {
+		t.Fatalf("browser authorization asks %v, want calendar, offline_access, and sync scopes", req.Scopes)
+	}
+	granted := append(larksyncwire.ScopesFor(larksyncwire.TierDocs), CalendarScope)
+	w.ua.mu.Lock()
+	w.ua.exchange["code-1"] = larksyncwire.Token{AccessToken: "acc2", RefreshToken: "ref2", ExpiresAt: w.now().Add(time.Hour),
+		OpenID: "ou_owner", TenantKey: "t1", Name: "Owner", Scopes: granted}
+	w.ua.mu.Unlock()
+	if err := w.svc.callback(t.Context(), req.State, "code-1"); err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	if tok, ok, err := w.svc.OwnerToken(t.Context(), "ou_owner", CalendarScope, ""); !ok || err != nil || tok == "" {
+		t.Fatalf("OwnerToken(calendar) after browser grant = %q %v %v", tok, ok, err)
+	}
+	if pending, ok := w.svc.OwnerAskLink(t.Context(), "ou_owner", CalendarScope); ok {
+		t.Fatalf("OwnerAskLink after callback = %q, want cleared", pending)
+	}
+}
+
+// Re-authorizing Feishu sync preserves already-granted calendar scopes (both coarse and fine-grained).
+func TestSyncAuthorizeKeepsGrantedCalendarScopes(t *testing.T) {
+	for _, sc := range CalendarScopes {
+		t.Run(sc, func(t *testing.T) {
+			w := newServiceWorld(t)
+			key, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_owner", "acc", "ref", time.Hour)
+			if _, err := w.svc.change(context.Background(), func(st *syncState) error {
+				st.binding(key).GrantedScopes = append(st.binding(key).GrantedScopes, sc)
+				st.prefs.PrimaryRedirect, st.prefs.PrimaryApproval = testRedirect, larksyncwire.ApprovalReady
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.svc.authorize(t.Context(), larksyncwire.PrimaryBot, testRedirect, ""); err != nil {
+				t.Fatal(err)
+			}
+			w.ua.mu.Lock()
+			asked := w.ua.authorized[len(w.ua.authorized)-1].Scopes
+			w.ua.mu.Unlock()
+			if !slices.Contains(asked, sc) {
+				t.Fatalf("sync re-authorization asks %v and drops granted %s", asked, sc)
+			}
+		})
 	}
 }

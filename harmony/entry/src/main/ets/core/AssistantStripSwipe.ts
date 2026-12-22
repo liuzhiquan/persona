@@ -6,7 +6,18 @@
  * and push-room invariant runs in host Node tests without a device.
  */
 
+import { rubberBandOffset } from './GestureKeyboardPhysics.ts';
+
 export type AssistantStripLayout = 'separate' | 'merged' | 'tabs';
+
+// Keep the drawer inside its clipped track: the final tenth absorbs overtravel
+// instead of exposing a gap beyond the drawer or hitting a hard stop.
+export function drawerPanTravel(dx: number, widthVp: number, open: boolean): number {
+  if (!Number.isFinite(widthVp) || widthVp <= 0 || !Number.isFinite(dx)) return 0;
+  const direction = open ? -1 : 1;
+  const travel = Math.max(0, direction * dx);
+  return direction * rubberBandOffset(travel, widthVp * 0.9, 1 / 9);
+}
 
 export const PHONE_TAB_BAR_HEIGHT_VP: number = 52;
 

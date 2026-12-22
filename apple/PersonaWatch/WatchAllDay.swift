@@ -143,7 +143,7 @@ final class WatchAllDay {
     /// The phone's `recordingDay` as last stored, read when a start is asked for.
     private static var storedPhoneDay: Int? { UserDefaults.standard.object(forKey: WatchSync.phoneDayKey) as? Int }
 
-    /// The phone's word on its hub's recording module as last stored (#15214); allowed until a phone says otherwise.
+    /// The phone's word on its hub's recording module as last stored (#15214); off until explicitly allowed.
     private static var storedRecording: PhoneRecordingAllowance { .stored() }
 
     /// UserDefaults Data: the last gap said (`AllDayAlertPolicy.Gap`), so a later launch that finds the same day still
@@ -275,7 +275,7 @@ final class WatchAllDay {
     /// start, which stands for its consent (`AllDayAlertPolicy.mayStart`).
     @discardableResult func requestStart(byPhone: Bool = false) -> Bool {
         let access = access(phoneDay: Self.storedPhoneDay, recording: Self.storedRecording)
-        guard AllDayAlertPolicy.mayStart(access, askedByPhone: byPhone) else { return false }
+        guard Self.storedRecording.offersWrites, AllDayAlertPolicy.mayStart(access, askedByPhone: byPhone) else { return false }
         bringToRecording()
         return true
     }
@@ -345,7 +345,7 @@ final class WatchAllDay {
     /// just said can be taken back after a stop too. The page asks first; this confirms only an erase that was saved,
     /// since one that wasn't deletes nothing and the audio still goes to the phone.
     func eraseRecent() {
-        guard capture.allDay || capture.state == .idle else { return }
+        guard Self.storedRecording.offersWrites, capture.allDay || capture.state == .idle else { return }
         if capture.eraseRecent() { show(.erased) } else { show(.notErased) }
     }
 

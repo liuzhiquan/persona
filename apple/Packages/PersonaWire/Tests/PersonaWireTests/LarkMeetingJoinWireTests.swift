@@ -33,6 +33,8 @@ import PersonaWire
                 written = try encoder.encode(decoder.decode(LarkMeetingJoin.self, from: data))
             case "LarkUpcomingMeetings":
                 written = try encoder.encode(decoder.decode(LarkUpcomingMeetings.self, from: data))
+            case "LarkCalendarGrantRequest":
+                written = try encoder.encode(decoder.decode(LarkCalendarGrantRequest.self, from: data))
             case "LarkCalendarGrant":
                 written = try encoder.encode(decoder.decode(LarkCalendarGrant.self, from: data))
             case "LarkMeetingJoinError":

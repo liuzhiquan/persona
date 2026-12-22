@@ -164,7 +164,7 @@ func IsNodeAgentExec(pkg string) bool { return Under(pkg, NodeAgentExecRoot) }
 //
 // Wave 10 keeps the manager's control/descriptor path on the Shared
 // internal/agentdesc leaf and forbids the control-plane package trees
-// (internal/assistant, internal/manager, internal/devices, internal/extmgr)
+// (internal/assistant, internal/manager, internal/managercli, internal/devices, internal/extmgr)
 // from linking the device-execution root internal/node/agentexec directly or
 // transitively. The persona-manager program itself embeds the local node
 // (persona-manager node: nodecmd -> node -> internal/node/agentexec/...), so

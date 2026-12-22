@@ -237,7 +237,7 @@ actor HealthIntakeSyncEngine {
     func visible(model: AppModel) -> Bool {
         Self.isVisible(isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                        isDemo: model.isDemo || model.hub?.isDemo == true,
-                       supportsIntake: model.hubFeatures.contains(HealthIntake.feature))
+                       supportsIntake: model.loadsHealth && model.hubFeatures.contains(HealthIntake.feature))
     }
 
     func enabled(model: AppModel) -> Bool {

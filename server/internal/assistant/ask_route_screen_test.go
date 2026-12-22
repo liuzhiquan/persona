@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -134,7 +135,7 @@ func TestSupervisorScreenAllowAndTheUsersDialogs(t *testing.T) {
 
 func TestSupervisedScreenAndUserScreen(t *testing.T) {
 	ix := commandScreen("id", "s")
-	if !supervisedScreen(ix) || !routable(ix) || userScreen(ix) != "" || terminalQuestion(ix) {
+	if !supervisedScreen(ix) || !routable(ix) || userScreen(ix) != "" || ownercard.TerminalQuestion(ix) {
 		t.Fatal("a command approval is its supervisor's, not an ordinary terminal question")
 	}
 	for name, change := range map[string]func(*proto.Interaction){

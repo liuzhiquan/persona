@@ -212,13 +212,13 @@ private final class Gate: Sendable {
         library.change(id) { $0.locale = "en-US" }
     }
 
-    func sync() -> RecordingDaySync {
+    func sync(allowsRecording: @escaping () -> Bool = { true }) -> RecordingDaySync {
         let hub = hub, gate = gate, clock = clock
         let api = APIClient(config: ServerConfig(url: URL(string: "https://hub.invalid")!, token: "t"), transport: { request in
             try await gate.pass()
             return try hub.answer(request)
         })
-        return RecordingDaySync(store: store, library: library, api: { api }, features: { [unowned self] in self.features },
+        return RecordingDaySync(store: store, library: library, allowsRecording: allowsRecording, api: { api }, features: { [unowned self] in self.features },
                                 now: { clock.now }, audioDays: { 14 }, appState: app,
                                 noteParts: { [unowned self] day, ids in self.noted[day] = ids },
                                 removed: { [unowned self] in self.removed.append($0) },
@@ -282,6 +282,21 @@ private extension DayHub.Request {
 /// grown by appends on the day's wall clock, every contract error handled by its code, parts on `day_full`, repairs
 /// that keep every other position, crash-safe, and revisions only going up.
 @MainActor struct RecordingDaySyncTests {
+    @Test func daySupportAloneDoesNotUploadOrDropQueuedText() async throws {
+        let f = Fixture()
+        defer { f.cleanUp() }
+        try await f.chunk(0, at: 0, texts: ["Morning."])
+        f.features = [RecordingDayContract.feature]
+        var enabled = false
+        let sync = f.sync(allowsRecording: { enabled })
+        #expect(await sync.syncNow(f.id) == .blocked)
+        #expect(await sync.drain() == false)
+        #expect(f.hub.requests.isEmpty)
+        enabled = true
+        #expect(await sync.syncNow(f.id) == .done)
+        #expect(f.hub.requests.map(\.method) == ["PUT", "POST"])
+    }
+
     @Test func nothingGoesWithoutTheHubFlag() async throws {
         let f = Fixture()
         defer { f.cleanUp() }

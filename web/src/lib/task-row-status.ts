@@ -24,6 +24,8 @@ const MARK: Record<AgentRowKey, AgentState> = {
  *  (startInFlight), so a to-do nobody dispatched reads Not started (#7594). */
 export function agentRowKey(o: { live: boolean; status: string; lead?: Session; todo: boolean; starting: boolean }): AgentRowKey {
   if (o.status === "queued") return "queued";
+  // stopped before it was done: background work still listed for it does not make the row turn again
+  if (o.status === "interrupted" || o.status === "failed") return o.status;
   if (o.live) return "working";
   switch (o.status) {
     case "needs_you": case "working": case "unread": case "waiting": case "interrupted": case "usage_limit": case "failed":
@@ -42,6 +44,11 @@ export function agentRowKey(o: { live: boolean; status: string; lead?: Session; 
 /** The mark an Agent row key is drawn with (StatusMark's states). */
 export function agentRowMark(key: AgentRowKey): AgentState {
   return MARK[key];
+}
+
+/** An Agent row that stopped before it was done (interrupted or failed): drawn with a red ×, not a StatusMark. */
+export function agentRowStopped(key: AgentRowKey): boolean {
+  return key === "interrupted" || key === "failed";
 }
 
 /** The status column's words for an Agent row key; a waiting one's say what it waits on (`wait`, lib/todo-wait-reason.ts

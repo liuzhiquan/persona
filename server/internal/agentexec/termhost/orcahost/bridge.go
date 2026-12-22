@@ -122,20 +122,23 @@ type Bridge struct {
 	local              BridgeLocal
 	tabsPoll, botsPoll time.Duration
 
-	mu      sync.Mutex
-	treesID string
-	trees   []orcart.Worktree
-	orcaOf  map[string]string    // Persona session id → Orca's session id, of every chat listed (closed ones too)
-	closed  map[string]bool      // Persona session ids of the chats listed closed (from the book)
-	heads   map[string]*orcaHead // by Orca session id
-	asks    map[string]*orcaAsk  // by orcaPromptKey
-	sends   map[string]time.Time // client_msg_id → when it was first sent (its operation id's time: a retry replays)
-	pushed  string               // the rows last pushed
-	tabs    []orcart.Worktree    // the chats among the tabs last read (orcaTabsPoll), by worktree
-	tabsAt  time.Time            // when they were read; zero: read them next refresh
-	noTabs  bool                 // the host has no session.tabs.listAll (an older Orca)
-	st      *orcart.Status       // the runtime's status.get last read (bridge_controls.go status), and when
-	stAt    time.Time
+	mu              sync.Mutex
+	treesID         string
+	trees           []orcart.Worktree
+	orcaOf          map[string]string    // Persona session id → Orca's session id, of every chat listed (closed ones too)
+	closed          map[string]bool      // Persona session ids of the chats listed closed (from the book)
+	heads           map[string]*orcaHead // by Orca session id
+	asks            map[string]*orcaAsk  // by orcaPromptKey
+	sends           map[string]time.Time // client_msg_id → when it was first sent (its operation id's time: a retry replays)
+	pushed          string               // the rows last pushed
+	tabs            []orcart.Worktree    // the chats among the tabs last read (orcaTabsPoll), by worktree
+	tabTitles       map[string]string
+	tabCustomTitles map[string]string
+	tabsAt          time.Time // when they were read; zero: read them next refresh
+	tabsGen         uint64
+	noTabs          bool           // the host has no session.tabs.listAll (an older Orca)
+	st              *orcart.Status // the runtime's status.get last read (bridge_controls.go status), and when
+	stAt            time.Time
 	// Starting chats (bridge_start.go): the agents Orca found installed and runs as chats and when, the launchers
 	// last pushed, the chats Persona started that Orca does not list yet (by Orca session id), and whether the rows go
 	// to the node again on the next refresh even if unchanged (a start's answer stood in for one); the providers whose
@@ -225,7 +228,8 @@ func (b *Bridge) refresh(ctx context.Context) {
 	b.mu.Lock()
 	switch {
 	case !running:
-		b.trees, b.treesID, b.tabs = nil, "", nil // Orca quit: its chats are listed closed
+		b.trees, b.treesID, b.tabs, b.tabTitles, b.tabCustomTitles = nil, "", nil, nil, nil // Orca quit: its chats are listed closed
+		b.tabsGen++
 	case err != nil:
 		b.treesID = "" // keep the last rows; ask for everything next time
 	case unchanged:
@@ -234,8 +238,9 @@ func (b *Bridge) refresh(ctx context.Context) {
 	}
 	trees = b.trees
 	b.mu.Unlock()
-	tabs := b.chatTabs(ctx, running)
+	tabs, tabTitles, tabCustomTitles := b.chatTabs(ctx, running)
 	chats := orcaOpenChats(trees, tabs)
+	botMeta := b.bots.botMeta()
 	var st *orcart.Status
 	var agents []string // the agents Orca found installed and runs as chats (bridge_start.go)
 	if running {
@@ -257,7 +262,7 @@ func (b *Bridge) refresh(ctx context.Context) {
 		if h == nil {
 			continue
 		}
-		persona, title, updated := b.local.NoteChat(c.orca, c.agent, h.provider, c.title(), c.tree, c.rev, now)
+		persona, title, updated := b.local.NoteChat(c.orca, c.agent, h.provider, resolveChatTitle(c, tabTitles[c.orca], tabCustomTitles[c.orca], botMeta), c.tree, c.rev, now)
 		if orcaOf[persona] != "" {
 			continue // two chats on one conversation (Orca opened it again): the first listed
 		}
@@ -312,24 +317,29 @@ func (b *Bridge) refresh(ctx context.Context) {
 }
 
 // chatTabs are the chat tabs, read again every orcaTabsPoll (the last ones meanwhile); none from a host without them.
-func (b *Bridge) chatTabs(ctx context.Context, running bool) []orcart.Worktree {
+func (b *Bridge) chatTabs(ctx context.Context, running bool) ([]orcart.Worktree, map[string]string, map[string]string) {
 	b.mu.Lock()
-	tabs, due := b.tabs, running && !b.noTabs && time.Since(b.tabsAt) >= b.tabsPoll
+	tabs, tabTitles, tabCustomTitles := b.tabs, b.tabTitles, b.tabCustomTitles
+	gen := b.tabsGen
+	due := running && !b.noTabs && time.Since(b.tabsAt) >= b.tabsPoll
 	b.mu.Unlock()
 	if !due {
-		return tabs
+		return tabs, tabTitles, tabCustomTitles
 	}
-	got, err := b.c.ChatTabs(ctx)
+	got, titles, customTitles, err := b.c.ChatTabsWithTitles(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.tabsGen != gen {
+		return b.tabs, b.tabTitles, b.tabCustomTitles
+	}
 	b.tabsAt = time.Now()
 	switch {
 	case orcart.IsCode(err, "method_not_found") || orcart.IsCode(err, "method_not_supported"):
-		b.noTabs, b.tabs = true, nil
+		b.noTabs, b.tabs, b.tabTitles, b.tabCustomTitles = true, nil, nil, nil
 	case err == nil:
-		b.tabs = got
+		b.tabs, b.tabTitles, b.tabCustomTitles = got, titles, customTitles
 	}
-	return b.tabs
+	return b.tabs, b.tabTitles, b.tabCustomTitles
 }
 
 // orcaChat is one chat open in Orca: its worktree, and its worktree.ps row, else the row of its tab (orcart.ChatTabs).
@@ -383,6 +393,44 @@ func orcaOpenChats(trees, tabs []orcart.Worktree) []orcaChat {
 func (chat orcaChat) title() string {
 	if row := chat.row; row != nil {
 		return firstOf(row.ConversationName, row.DisplayName, row.TaskTitle, firstLine(row.Prompt))
+	}
+	return ""
+}
+
+func sameChatTitle(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
+func resolveChatTitle(c orcaChat, tabTitle, tabCustomTitle string, meta *botChatMeta) string {
+	wtTitle := strings.TrimSpace(c.title())
+	custom := strings.TrimSpace(tabCustomTitle)
+	tTitle := strings.TrimSpace(tabTitle)
+	botName, isBotChat := meta.botNameFor(c.orca)
+	if !isBotChat {
+		if custom != "" {
+			return custom
+		}
+		return wtTitle
+	}
+	if custom != "" {
+		return custom
+	}
+	base := ""
+	if c.tree.Path != "" {
+		base = filepath.Base(c.tree.Path)
+	}
+	isPlaceholder := func(s string) bool {
+		return sameChatTitle(s, botName) || (base != "" && sameChatTitle(s, base))
+	}
+	if wtTitle != "" && !isPlaceholder(wtTitle) {
+		return wtTitle
+	}
+	if metaTitle := strings.TrimSpace(meta.titleFor(c.orca)); metaTitle != "" && !isPlaceholder(metaTitle) {
+		return metaTitle
+	}
+	if tTitle != "" && !isPlaceholder(tTitle) {
+		return tTitle
 	}
 	return ""
 }

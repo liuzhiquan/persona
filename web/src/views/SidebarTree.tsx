@@ -261,7 +261,7 @@ const LooseBranch = memo(function LooseBranch({ g, section, ...p }: { g: LooseGr
 
 /** One todo and its agents under its own folding line (`top`: at the list's top level, "By to-do"); a direction tree's
  *  task (#4352) says its task state. */
-export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirectionEnd, ...p }: { td: TreeTodo; top?: boolean; alignDirectionEnd?: boolean } & TreeRowProps) {
+export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirectionEnd, standaloneTodo, ...p }: { td: TreeTodo; top?: boolean; alignDirectionEnd?: boolean; standaloneTodo?: boolean } & TreeRowProps) {
   const [folded, toggle] = useFolded(td.key, td.folded, { follow: true, holds: holdsRow(td.sessions, p.activeKey) });
   const count = td.sessions.length;
   const single = td.taskState && count === 1 ? td.sessions[0] : undefined;
@@ -269,7 +269,7 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirection
   // the link takes the touch row's height (touch-hit; the words truncate inside it, which would clip its square), so a
   // finger just off the words opens the to-do rather than folding it
   const title = td.todoId ? (
-    <a href={href({ name: "todos", id: td.todoId })} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); openTodoFromTag(td.todoId!, navigate, p.onNavigate); }} className="touch-hit min-w-7 flex-1 font-medium text-ink hover:underline"><span className="block truncate">{td.name}</span></a>
+    <a href={href({ name: "todos", id: td.todoId, ...(standaloneTodo && { standalone: true }) })} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); openTodoFromTag(td.todoId!, navigate, p.onNavigate, standaloneTodo); }} className="touch-hit min-w-7 flex-1 font-medium text-ink hover:underline"><span className="block truncate">{td.name}</span></a>
   ) : (
     <button type="button" onClick={toggle} className="min-w-7 flex-1 truncate text-left">{td.name}</button>
   );
@@ -331,15 +331,16 @@ function keepPlaceGo(go: GoFn, s: Session): GoFn {
 }
 
 /** A single Agent is the conversation's child, with a separate route to any backing to-do. */
-export function ConversationAgentRow({ session, todo, needsYou, keyPrefix, reg, hover, go }: {
+export function ConversationAgentRow({ session, todo, needsYou, standaloneTodo, keyPrefix, reg, hover, go }: {
   session: Session;
   todo?: { id: string; title: string };
   needsYou?: boolean;
+  standaloneTodo?: boolean;
 } & Pick<TreeRowProps, "keyPrefix" | "reg" | "hover" | "go">) {
   const conversations = useStore((s) => s.assistant?.conversations);
   const rpgIcons = useRpgRoleIcons();
   const to = filedSessionRoute(session, session, conversations);
-  const todoRoute: Route | undefined = todo && { name: "todos", id: todo.id };
+  const todoRoute: Route | undefined = todo && { name: "todos", id: todo.id, ...(standaloneTodo && { standalone: true }) };
   const key = `${keyPrefix}s:${session.machine_id}/${session.session_id}`;
   const ref = useMemo(() => reg(key), [reg, key]);
   const state = needsYou ? "needs_you" : activityOf(session);

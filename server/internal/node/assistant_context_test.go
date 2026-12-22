@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -180,4 +181,123 @@ func notifiedLine(list ...prompts.SnapshotNotified) string {
 		}
 	}
 	return ""
+}
+
+func supervisionQuestion(task, card string, decisions ...prompts.TodoDecision) string {
+	return prompts.RelayMessageText(prompts.RenderSupervise(prompts.Supervise{
+		Asked: true,
+		Entries: []prompts.SuperviseEntry{{
+			ID: task, Title: "Review", Kind: "ask",
+			Asks: []prompts.SuperviseAsk{{ID: card, Text: "Check " + card}},
+			Decisions: prompts.RenderTodoDecisions(prompts.TodoDecisions{
+				Language: "English", Title: "Review", Decisions: decisions,
+			}),
+		}},
+	}), &proto.MessageSource{Kind: proto.SourceSupervision}, card)
+}
+
+func TestSupervisionDecisionDelivery(t *testing.T) {
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	in := &fakeClaudeIn{}
+	p := viewErrorsClaude(t, n, in)
+	in.p = p
+	ctx := withSupervisionDelivery(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
+	send := func(card string, decisions ...prompts.TodoDecision) string {
+		t.Helper()
+		text := supervisionQuestion("task-1", card, decisions...)
+		if _, err := n.assistantSend(ctx, testThread, p.cwd, "claude", text, nil, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		lines := in.userLines()
+		line := lines[len(lines)-1]
+		p.commandLifecycle(line.id, "queued")
+		p.commandLifecycle(line.id, "started")
+		got := line.text
+		if !strings.Contains(got, "interaction_id="+card) || !strings.Contains(got, "Check "+card) || prompts.RelayMessageID(got) != card {
+			t.Fatalf("lost current request or relay identity: %s", got)
+		}
+		n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
+		return got
+	}
+	first := prompts.TodoDecision{N: 1, Question: "Which branch?", Choice: "keep-stable"}
+	second := prompts.TodoDecision{N: 2, Question: "Release?", Choice: "wait-for-review"}
+	if got := send("card-1", first); !strings.Contains(got, first.Choice) {
+		t.Fatalf("missing initial decision: %s", got)
+	}
+	if got := send("card-2", first, second); strings.Contains(got, first.Choice) || !strings.Contains(got, second.Choice) {
+		t.Fatalf("expected only the appended decision: %s", got)
+	}
+	if got := send("card-3", first, second); strings.Contains(got, first.Choice) || strings.Contains(got, second.Choice) {
+		t.Fatalf("replayed unchanged decisions: %s", got)
+	}
+	n.contextCompacted(testThread)
+	if got := send("card-4", first, second); !strings.Contains(got, first.Choice) || !strings.Contains(got, second.Choice) {
+		t.Fatalf("missing decisions after compaction: %s", got)
+	}
+}
+
+// Exercise invalidation through real node lifecycle events.
+func TestSupervisionDecisionNeedsSuccessfulTurn(t *testing.T) {
+	row := prompts.TodoDecision{N: 1, Question: "Release?", Choice: "Wait"}
+	text := supervisionQuestion("task", "card", row)
+	for _, test := range []string{"failed turn", "queued", "compaction during write", "replacement process", "ordinary input"} {
+		t.Run(test, func(t *testing.T) {
+			n := codexTestNode(t)
+			p := viewErrorsClaude(t, n, &stdinBuf{})
+			_, commit := p.supervisionInput(text, true, func() {})
+			success := func() {
+				n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`+"\n"))
+			}
+			supervised := true
+			switch test {
+			case "failed turn":
+				commit()
+				n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"request failed"}`+"\n"))
+			case "queued":
+				p.written = []assistantInput{{id: "pending", supervision: true}}
+				p.commandLifecycle("pending", "queued")
+				commit()
+				p.commandLifecycle("pending", "cancelled")
+				success()
+			case "compaction during write":
+				n.contextCompacted(testThread)
+				commit()
+				success()
+			case "replacement process":
+				commit()
+				success()
+				p = &assistantProc{id: testThread}
+			case "ordinary input":
+				commit()
+				success()
+				supervised = false
+			}
+			if got, _ := p.supervisionInput(text, supervised, func() {}); got != text {
+				t.Fatalf("reused an unconfirmed decision or changed ordinary input: %s", got)
+			}
+		})
+	}
+}
+
+func TestSupervisionDecisionCodexReceipts(t *testing.T) {
+	n := codexTestNode(t)
+	p, c, _ := newFakeCodex(t, n, t.TempDir())
+	p.id = testThread
+	n.processes.Register(testThread, "", p)
+	row := prompts.TodoDecision{N: 1, Question: "Which release?", Choice: "stable"}
+	text := supervisionQuestion("task", "card", row)
+	_, commit := p.supervisionInput(text, true, func() {})
+	// A fast result can beat the writer's receipt.
+	c.notification("turn/completed", json.RawMessage(`{"turn":{"id":"first","status":"completed"}}`))
+	commit()
+	got, commit := p.supervisionInput(text, true, func() {})
+	if strings.Contains(got, row.Choice) {
+		t.Fatalf("lost confirmed prefix: %s", got)
+	}
+	commit()
+	c.notification("turn/completed", json.RawMessage(`{"turn":{"id":"second","status":"interrupted"}}`))
+	if got, _ := p.supervisionInput(text, true, func() {}); got != text {
+		t.Fatalf("reused history after interruption: %s", got)
+	}
 }

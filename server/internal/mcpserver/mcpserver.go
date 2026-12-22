@@ -624,7 +624,7 @@ func checkCallParams(name *string, args *json.RawMessage) *rpcError {
 var (
 	dialNode             = nodeclient.DialInterruptible
 	retryEvery           = 500 * time.Millisecond
-	toolsListTimeout     = 15 * time.Second
+	toolsListTimeout     = 45 * time.Second
 	afterInflightCleanup func(key string)
 	watchStarted         func()
 )
@@ -824,7 +824,13 @@ func describeDiscoveryError(err error) error {
 	}
 }
 
-func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapshot, error) {
+func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (snap toolSnapshot, err error) {
+	space := previous.Space
+	defer func() {
+		if err == nil {
+			snap.Space = space
+		}
+	}()
 	req := map[string]any{"kind": "mcp.tools", "away_ok": true, "assistant": isAssistant(), "session_id": sessionID(), "guest": isGuest(),
 		"pane": nodeclient.HookPane(os.Getenv), "input": map[string]string{"revision": previous.Revision, "session": previous.Session}}
 	if !foldAliasMode() && isAssistant() {
@@ -864,6 +870,7 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 	if err := json.Unmarshal(line, &res); err != nil {
 		return toolSnapshot{}, fmt.Errorf("bad response from Persona node: %w", err)
 	}
+	space = res.Space
 	if res.Error != "" { // the node could not reach the hub (node/hooks.go)
 		return toolSnapshot{}, fmt.Errorf("Persona node could not list tools: %s", res.Error)
 	}

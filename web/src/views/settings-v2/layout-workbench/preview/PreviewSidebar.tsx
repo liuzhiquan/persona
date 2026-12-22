@@ -27,6 +27,7 @@ import {
   CONVERSATION_ACTION_IDS,
   CONVERSATION_SECTION_IDS,
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
+  NAV_CONVERSATION_DISPLAY,
   NAV_FULLSCREEN,
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
@@ -285,6 +286,48 @@ export function PreviewSidebar({
     <span className="flex size-3.5 shrink-0 items-center justify-center" data-preview-conv-dot="">
       <span className={cx("uil-preview-dot", toneClass)} aria-hidden="true" />
     </span>
+  );
+  const isThreeColumnConv = sidebarConvRegion.variant === "three-column";
+  const renderConvAction = (entry: (typeof convActionButtons)[number]) => {
+    const isDisplay = entry.item.id === NAV_CONVERSATION_DISPLAY;
+    return (
+      <div
+        key={entry.item.id}
+        data-preview-conv-action=""
+        data-preview-row-display-btn={isDisplay ? "" : undefined}
+        data-preview-conv-create-btn={!isDisplay ? "" : undefined}
+        data-ui-placement={entry.item.id}
+        data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+        data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
+        onClick={pickItem("core/navigation.sidebar-conversations", entry.item.id)}
+      >
+        <IconButton
+          icon={entry.item.icon}
+          label={t(entry.item.titleKey)}
+          size={20}
+          iconSize={12}
+          className={
+            isDisplay
+              ? "uil-preview-row-display-btn rounded-chip border border-line-strong bg-hover text-ink-2 hover:bg-hover-2 hover:text-ink dark:bg-field"
+              : "uil-preview-conv-create-btn"
+          }
+          onClick={() => {}}
+        />
+      </div>
+    );
+  };
+  const mainChatButton = (
+    <button
+      type="button"
+      className={cx("uil-preview-nav-row uil-preview-nav-row-active", isThreeColumnConv && "w-auto min-w-0 flex-1")}
+      data-ui-placement="protected/sidebar.main-chat"
+      data-ui-protected="true"
+      data-ui-focused={focusedItemId === "protected/sidebar.main-chat" ? "true" : undefined}
+      onClick={pickItem("core/navigation.sidebar-conversations", "protected/sidebar.main-chat")}
+    >
+      <Icon name="home" size={14} className="shrink-0 text-ink" />
+      <span className="min-w-0 flex-1 truncate font-medium text-ink">{t("settings-ui-layout.item_sidebar_main_chat")}</span>
+    </button>
   );
 
   if (sidebarAsRail) {
@@ -646,56 +689,47 @@ export function PreviewSidebar({
             className="mt-1 flex flex-col gap-1 border-t border-line pt-2"
           >
             <div data-conv-variant={sidebarConvRegion.variant} className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-1 px-2">
-              <span className="truncate text-meta font-semibold text-ink">{t("sidebar.persona_chats")}</span>
-              <div className="flex shrink-0 items-center gap-0.5">
-                {shown(convStatusCountsEntry) && (
-                  <button
-                    type="button"
-                    className="uil-preview-status-counts"
-                    data-ui-placement="core/navigation.conversation-status-counts"
-                    data-ui-focused={focusedItemId === "core/navigation.conversation-status-counts" ? "true" : undefined}
-                    data-ui-ghost={showHidden && convStatusCountsEntry?.visibility === "hidden" ? "true" : undefined}
-                    onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-status-counts")}
-                  >
-                    {t("settings-ui-layout.sample_sidebar_conv_status")}
-                  </button>
-                )}
-                {convActionButtons.map((entry) => (
-                  <div
-                    key={entry.item.id}
-                    data-ui-placement={entry.item.id}
-                    data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
-                    data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
-                    onClick={pickItem("core/navigation.sidebar-conversations", entry.item.id)}
-                  >
-                    <IconButton icon={entry.item.icon} label={t(entry.item.titleKey)} size={22} iconSize={12} onClick={() => {}} />
+            {isThreeColumnConv ? (
+              <>
+                <div data-preview-three-column-header="true" className="flex items-center gap-1">
+                  {mainChatButton}
+                  {convActionButtons.length > 0 && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {convActionButtons.map(renderConvAction)}
+                    </div>
+                  )}
+                </div>
+                <div
+                  data-preview-three-column-tabs="true"
+                  className="mx-1 grid grid-cols-3 gap-0.5 rounded-chip border border-line bg-inset p-0.5 text-center text-submeta"
+                >
+                  <span className="truncate rounded-chip bg-surface px-1 py-0.5 font-medium text-ink">{t("sidebar.camp_chats")}</span>
+                  <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_dispatched")}</span>
+                  <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_local")}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-1 px-2">
+                  <span className="truncate text-meta font-semibold text-ink">{t("sidebar.persona_chats")}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {shown(convStatusCountsEntry) && (
+                      <button
+                        type="button"
+                        className="uil-preview-status-counts"
+                        data-ui-placement="core/navigation.conversation-status-counts"
+                        data-ui-focused={focusedItemId === "core/navigation.conversation-status-counts" ? "true" : undefined}
+                        data-ui-ghost={showHidden && convStatusCountsEntry?.visibility === "hidden" ? "true" : undefined}
+                        onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-status-counts")}
+                      >
+                        {t("settings-ui-layout.sample_sidebar_conv_status")}
+                      </button>
+                    )}
+                    {convActionButtons.map(renderConvAction)}
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="uil-preview-nav-row uil-preview-nav-row-active"
-              data-ui-placement="protected/sidebar.main-chat"
-              data-ui-protected="true"
-              data-ui-focused={focusedItemId === "protected/sidebar.main-chat" ? "true" : undefined}
-              onClick={pickItem("core/navigation.sidebar-conversations", "protected/sidebar.main-chat")}
-            >
-              <Icon name="home" size={14} className="shrink-0 text-ink" />
-              <span className="min-w-0 flex-1 truncate font-medium text-ink">{t("settings-ui-layout.item_sidebar_main_chat")}</span>
-            </button>
-
-            {sidebarConvRegion.variant === "three-column" && (
-              <div
-                data-preview-three-column-tabs="true"
-                className="mx-1 grid grid-cols-3 gap-0.5 rounded-chip border border-line bg-inset p-0.5 text-center text-submeta"
-              >
-                <span className="truncate rounded-chip bg-surface px-1 py-0.5 font-medium text-ink">{t("sidebar.camp_chats")}</span>
-                <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_dispatched")}</span>
-                <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_local")}</span>
-              </div>
+                </div>
+                {mainChatButton}
+              </>
             )}
 
             {/* Ordered conversation subsections: Directions & Pinned, Tag Groups, Waiting, Recent */}

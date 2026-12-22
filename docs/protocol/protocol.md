@@ -3026,7 +3026,7 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET | `/api/v1/machines/{mid}/file/thumb?path=&cwd=&size=` | A file's thumbnail (hub feature `file_thumb`, node `file.thumb`): long side at most `size` pixels (default 256, 32–1024), JPEG when opaque, PNG when transparent; JPEGs are turned to their EXIF orientation first (#1303); `ETag` is "processing version-file version-size" (a node that draws differently answers a new one), `If-None-Match` gets 304, `Cache-Control: private, max-age=86400`. Can't render 404 `no_thumbnail` (the client shows an icon), old node 409 `node_outdated` |
 | GET | `/api/v1/machines/{mid}/file/convert?path=&cwd=&to=pdf` | Convert a document to PDF with that computer's LibreOffice (hub feature `file_convert`, node `file.convert`, the web's Office fallback, #1345): returns `{"path","size","mime"}`, where `path` is the PDF in the node's cache, then read with `/file/download?path=<it>&inline=1`. Cached per file version, cleared 7 days after its last use; one conversion at a time, 90-second timeout; the input is first copied to a fixed file name and a temporary profile directory is used, so it doesn't fight with a LibreOffice the user has open. Not installed 404 `no_converter`, old node 409 `node_outdated` |
 | GET | `/api/v1/machines/{mid}/file/archive?path=&cwd=` | List entries inside an archive on that computer without extracting to disk (hub feature `file_archive`, node `file.archive_list`, #23801): supports `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`/`.tbz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z`, `.rar`, and single-file `.gz`/`.bz2`/`.xz`/`.zst`. Returns `{"path","name","format","size","revision","entries":[{"path","name","is_dir","size","size_known","compressed_size"?,"mtime"?,"encrypted"?,"symlink"?,"link_target"?,"mime"?}],"total_entries","unsafe_entries"?,"max_entry_bytes"}`. Reuses `file.*` path guard; skips traversal/absolute paths (`unsafe_entries`), caps entries at 10,000 and total decompressed scan at 256 MiB. Refusals: 400 `archive_invalid_entry`, 404 `not_found`, 409 `node_outdated` / `file_changed`, 413 `archive_too_large`, 415 `archive_unsupported`, 422 `archive_encrypted` / `archive_corrupt` |
-| GET | `/api/v1/machines/{mid}/file/archive/entry?path=&cwd=&entry=&revision=&inline=` | Stream one regular file inside an archive on that computer without extracting to disk (hub feature `file_archive`, node `file.archive_entry` on `BulkLane`, #23801): reads at most 1 MiB per RPC chunk via a bounded in-memory cursor, capped at 50 MiB uncompressed per entry and 256 MiB total scan. Sets sniffed `Content-Type`, `ETag`, `X-Content-Type-Options: nosniff`, `Content-Disposition` (`inline` only for image/media/PDF when `inline=1`, `attachment` otherwise) and `Content-Security-Policy: sandbox` (except PDF). Refuses directories (`400 archive_invalid_entry`), symlinks (`422 archive_symlink`), encrypted entries (`422 archive_encrypted`), path traversal (`400 archive_invalid_entry`), oversized entries (`413 archive_too_large`), stale revision (`409 file_changed`) and old nodes (`409 node_outdated`); mid-stream failures abort the HTTP stream |
+| GET, HEAD | `/api/v1/machines/{mid}/file/archive/entry?path=&cwd=&entry=&revision=&inline=` | Stream one regular file inside an archive on that computer without extracting to disk (hub feature `file_archive`, node `file.archive_entry` on `BulkLane`, #23801): reads at most 1 MiB per RPC chunk via a bounded in-memory cursor, capped at 50 MiB uncompressed per entry and 256 MiB total scan. Known-size entries advertise `Accept-Ranges: bytes` and send `Content-Length` for identity responses. GET honors a single byte range (206 or 416) with optional `If-Range` (strong ETag or exact Last-Modified date). Unknown sizes, malformed or multiple ranges, and stale validators fall back to full responses. HEAD returns metadata only. Sets sniffed `Content-Type`, `ETag`, `X-Content-Type-Options: nosniff`, `Content-Disposition` (`inline` only for image/media/PDF when `inline=1`, `attachment` otherwise) and `Content-Security-Policy: sandbox` (except PDF). Refuses directories (`400 archive_invalid_entry`), symlinks (`422 archive_symlink`), encrypted entries (`422 archive_encrypted`), path traversal (`400 archive_invalid_entry`), oversized entries (`413 archive_too_large`), stale revision (`409 file_changed`) and old nodes (`409 node_outdated`); mid-stream failures abort the HTTP stream |
 | POST / GET / DELETE | `/api/v1/files/transfer`, `/api/v1/files/transfer/{id}` | Copy a file from one computer into another's receive folder (feature `file_transfer`; the manager does it, the hub relays), follow it, cancel it; see "Sending files between computers" |
 | GET | `/api/v1/files/transfer-audit?machine=&limit=` | The audit of the Agents' and the assistant's `file_transfer` calls (#14683, [file-transfer.md](file-transfer.md) "Agents and the assistant"): `{transfers: [{id, at, caller_machine, caller_session?, caller_kind, direction, from_machine, from_path, to_machine, to_path?, result_path?, kind?, bytes, files?, skipped?, sha256?, state, code?, error?, elapsed_ms}]}`, newest first, one machine's (as either end) with `machine`, at most `limit` (1–500, default 100). Full devices only (403 otherwise); relayed to the manager the request names, else the default |
 | GET | `/api/v1/net/audit?machine=&limit=` | The audit of tunnels between computers (#18406, "Tunnels between computers (net.*)"): `{rows: [{id, started_at, ended_at?, from_machine, to_machine, port, via?, bytes_out, bytes_in, state, failure?: {code, message}}]}`, newest first, one machine's (as either end) with `machine`, at most `limit` (1–500, default 100). Full devices only (403 otherwise); relayed to the manager the request names, else the default |
@@ -8532,7 +8532,7 @@ adds an Android reader adds it to the schema's `x-out` (dropping it from `x-guar
 | Method | Path | Answer |
 | --- | --- | --- |
 | GET | `/api/v1/meetings/upcoming?days=&from=` | 200 `MeetingsUpcoming {providers, events, until}` |
-| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider}` → 200 `MeetingCalendarGrant {link}` |
+| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider, redirect_uri?}` → 200 `MeetingCalendarGrant {link}` |
 | POST | `/api/v1/meetings/join` | `MeetingJoinRequest {provider?, event_id?, input?, passcode?}` → 200 `MeetingJoin` |
 | GET | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin` |
 | DELETE | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin`: where the join is then (`cancelled`, or `joined` when the meeting began first) |
@@ -8829,7 +8829,7 @@ never maps a Feishu code or a reason to an affordance itself.
 | POST | `/api/v1/meetings/lark/join` | `LarkMeetingJoinRequest {meeting_no, password?, event_id?}` → 200 `LarkMeetingJoin {recording_id?, state, reason?, message?, give_up_at?, retryable?, action?}` |
 | GET | `/api/v1/meetings/lark/join/{id}` | 200 `LarkMeetingJoin`: where the join `id` (a `recording_id` a join answered) is now |
 | GET | `/api/v1/meetings/lark/upcoming` | 200 `LarkUpcomingMeetings {calendar, events, grant_pending?, grant_link?}` |
-| POST | `/api/v1/meetings/lark/calendar-grant` | 200 `LarkCalendarGrant {link}` |
+| POST | `/api/v1/meetings/lark/calendar-grant` | `LarkCalendarGrantRequest {redirect_uri?}` (optional) → 200 `LarkCalendarGrant {link}` |
 
 **Refusals.** Every refusal is `LarkMeetingJoinError {error, code}`: `error` is the reason in the owner's words, `code`
 one of a closed set (an unknown code reads as a failed request):
@@ -8840,10 +8840,10 @@ one of a closed set (an unknown code reads as a failed request):
   meetings off, a member's hub).
 - `invalid_meeting_no` (400, join): `meeting_no` is not a meeting number or link, the password is longer than 64
   characters (its own words), or the body is not JSON.
+- `invalid_request` (400, calendar-grant): the request body is not valid JSON or `redirect_uri` is not a valid `/lark-oauth` URL.
 - `join_not_found` (404, status): the hub does not follow that join (below).
 - `lark_calendar_failed` (502, upcoming): Feishu's calendar could not be read; the number field still works.
-- `lark_calendar_grant_unavailable` (503, calendar-grant): the one-tap authorization is not offered here (the app's
-  tokens come from an extension, or the user authorization is not offered); the client says to type the number.
+- `lark_calendar_grant_unavailable` (503, calendar-grant): neither the one-tap device flow nor browser OAuth is offered here (for example, tokens come from an extension and `public_url` is unset, or user authorization is unavailable); the client says to type the number.
 
 A client hides the Feishu meeting option on `forbidden` and `lark_meeting_join_off`, and when hello lacks the feature.
 Every `message` and `error` is in the language of the request's `Accept-Language` ([i18n.md](i18n.md)).
@@ -8990,10 +8990,12 @@ in the next 12 hours, those going on first, then by start, at most 5. `calendar`
 `private: true` marks an event private in the owner's calendar. Its title may be shown on the owner's own screens in
 the app, but never in a notification, a lock-screen or widget surface, a Live Activity or anything shared with others.
 
-`calendar-grant` starts, or joins, the owner's one-tap device authorization of `calendar:calendar:readonly` on the
-bot's app, and answers its page. Send it only when the owner taps Allow and `upcoming` says `needs_grant` without
-`grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by Safari and
-iOS, so render it as a link or button.
+`calendar-grant` starts, or joins, the owner's authorization of `calendar:calendar:readonly` on the bot's app (one-tap
+device flow when the hub holds the app secret, or browser OAuth completing at `/lark-oauth` when tokens come from an
+extension), and answers its page. `redirect_uri` is optional on the request (used for browser OAuth; when omitted, the
+hub derives `public_url + /lark-oauth`). Send it only when the owner taps Allow and `upcoming` says `needs_grant`
+without `grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by
+Safari and iOS, so render it as a link or button.
 
 The calendar is read with the owner's user access token for the bot's app (`POST
 /open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
@@ -9460,6 +9462,11 @@ the current Manager cannot serve the contract.
   `core/media.health-starter` has Health's starter on the trial layout (#36574, Settings › Labs › Health conversations
   and dashboard): `module/health/starter-prompts`, its prompts and the report upload, and `module/health/starter-retry`,
   Retry when the earlier health chats could not be read. Both are `pinned` under the default-off `health_workspace`.
+  `core/agents.launch-bar` has the eight pre-session launch controls on the staged `/agents/new` page (#38552, Settings ›
+  Labs › Staged New Agent page): `core/agents.launch-machine`, `core/agents.launch-workspace`,
+  `core/agents.launch-empty-start` and `core/agents.launch-recent-setups` default to `pinned`, while
+  `core/agents.launch-worktree`, `core/agents.launch-compare-runs`, `core/agents.launch-project-document` and
+  `core/agents.launch-engine-host` default to `more` under the default-off `staged_new_agent` feature.
   These entries bind only Web. The remaining entries default to `pinned` at both widths.
   `core/message.process-blocks` recommends the background-activity fold switch, thinking, work steps, the answer body, turn sources and changed files in
   that order. The background-activity leaf (`core/message.background-activity`, #36137) defaults to `hidden` at both widths on every host

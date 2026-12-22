@@ -71,11 +71,11 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 	enc := m.kept.Encode(shown, owner, m.rawsFor(list))
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
-	before := h.listCache.index.Revision()
-	if h.listCache.machines != nil { // a paginated reader: its index reads the sessions themselves
+	before := h.listCache.TransportIndex().Revision()
+	if h.listCache.Enabled() { // a paginated reader: its index reads the sessions themselves
 		h.indexSessionsLocked(m.cfg.ID, stamped(shown, owner), enc)
 	}
-	revision := h.listCache.index.Revision()
+	revision := h.listCache.TransportIndex().Revision()
 	prev, sent := h.sessionsSent[m.cfg.ID]
 	changed := !sent || !sessioncache.SameRows(prev, enc)
 	if changed {

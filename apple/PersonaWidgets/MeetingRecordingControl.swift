@@ -40,6 +40,6 @@ struct MeetingRecordingControlOffer: ControlValueProvider {
     var previewValue: Bool { true }
 
     func currentValue() async throws -> Bool {
-        HomeSnapshotStore.shared.read()?.offersRecordingStart ?? true
+        HomeSnapshotStore.shared.read()?.offersRecordingStart ?? false
     }
 }

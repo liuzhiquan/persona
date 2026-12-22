@@ -3,6 +3,7 @@ package orcahost
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,6 +112,27 @@ type orcaItemAsk struct {
 	done    bool      // answered, handed back or expired: not offered again while the item waits on this question
 }
 
+type botChatMeta struct {
+	names  map[string]string
+	titles map[string]string
+	botIDs map[string]proto.OrcaRef
+}
+
+func (m *botChatMeta) botNameFor(orca string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	name, ok := m.names[orca]
+	return name, ok
+}
+
+func (m *botChatMeta) titleFor(orca string) string {
+	if m == nil {
+		return ""
+	}
+	return m.titles[orca]
+}
+
 // orcaBotsState is the bridge's part for the bots.
 type orcaBotsState struct {
 	mu      sync.Mutex
@@ -118,7 +140,43 @@ type orcaBotsState struct {
 	running bool      // a read is under way
 	asks    map[string]*orcaItemAsk
 	homes   *BotHomes
+	meta    *botChatMeta
 	logged  bool // a failed read was logged (one line until a read works again)
+}
+
+func (st *orcaBotsState) botMeta() *botChatMeta {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.meta
+}
+
+func (st *orcaBotsState) setMeta(meta *botChatMeta) {
+	st.mu.Lock()
+	st.meta = meta
+	st.mu.Unlock()
+}
+
+func (st *orcaBotsState) noteRename(orca, title string) {
+	trimmed := strings.TrimSpace(title)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.at = time.Time{}
+	if st.meta == nil {
+		return
+	}
+	if _, ok := st.meta.names[orca]; !ok {
+		return
+	}
+	titles := maps.Clone(st.meta.titles)
+	if titles == nil {
+		titles = map[string]string{}
+	}
+	if trimmed == "" {
+		delete(titles, orca)
+	} else {
+		titles[orca] = trimmed
+	}
+	st.meta = &botChatMeta{names: st.meta.names, titles: titles, botIDs: st.meta.botIDs}
 }
 
 // botsTick starts a read of the bots when orcaBotsPoll has passed since the last one and none runs: off the refresh
@@ -148,6 +206,7 @@ func (b *Bridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[stri
 	bots, err := b.c.Bots(ctx)
 	switch {
 	case errors.Is(err, orcart.ErrNotRunning), orcart.IsCode(err, "method_not_found"), orcart.IsCode(err, "method_not_supported"):
+		b.bots.setMeta(nil)
 		b.publishBotHomes(nil)
 		b.settleItemCards(nil, nil)
 		return
@@ -168,20 +227,53 @@ func (b *Bridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[stri
 			folderOf[c.orca] = filepath.Clean(c.tree.Path)
 		}
 	}
+	prev := b.bots.botMeta()
 	homes := &BotHomes{keep: map[string]bool{}}
+	meta := &botChatMeta{names: map[string]string{}, titles: map[string]string{}, botIDs: map[string]proto.OrcaRef{}}
 	live := map[string]bool{} // the cards wanted now
 	read := map[string]bool{} // the bots whose items were read
 	for i := range bots {
 		bot := &bots[i]
-		if open, err := b.c.BotChats(ctx, bot); err == nil {
+		if open, chatTitles, err := b.c.BotChatTitles(ctx, bot); err == nil {
+			botName := strings.TrimSpace(bot.Name)
 			for _, o := range open {
-				if p := personaOf[string(o)]; p != "" {
+				id := string(o)
+				if p := personaOf[id]; p != "" {
 					homes.keep[p] = true
+				}
+				meta.botIDs[id] = bot.BotID
+				if botName != "" {
+					meta.names[id] = botName
+				}
+				if title := strings.TrimSpace(chatTitles[o]); title != "" {
+					meta.titles[id] = title
 				}
 			}
 			home := string(bot.HomeSessionID)
+			if home != "" {
+				meta.botIDs[home] = bot.BotID
+				if botName != "" {
+					meta.names[home] = botName
+				}
+				if title := strings.TrimSpace(bot.HomeTitle); title != "" {
+					meta.titles[home] = title
+				}
+			}
 			if p, folder := personaOf[home], folderOf[home]; p != "" && folder != "" {
 				homes.homes = append(homes.homes, orcaBotHome{folder: folder, session: p})
+			}
+		} else if prev != nil {
+			for id, owner := range prev.botIDs {
+				if owner != bot.BotID {
+					continue
+				}
+				meta.botIDs[id] = owner
+				if name, ok := prev.names[id]; ok {
+					meta.names[id] = name
+				}
+				if title, ok := prev.titles[id]; ok {
+					meta.titles[id] = title
+				}
 			}
 		}
 		items, err := b.c.BotItems(ctx, bot.BotID, proto.OrcaItemNeedsYou)
@@ -206,6 +298,7 @@ func (b *Bridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[stri
 		}
 	}
 	slices.SortFunc(homes.homes, func(a, b orcaBotHome) int { return strings.Compare(a.folder, b.folder) })
+	b.bots.setMeta(meta)
 	b.publishBotHomes(homes)
 	b.settleItemCards(live, read)
 }

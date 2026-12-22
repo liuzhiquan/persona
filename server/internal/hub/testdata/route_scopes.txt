@@ -92,6 +92,8 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/assistant/health/intake/{id}
 agents.control       DELETE /api/v1/assistant/live-calls/{id}
 -                    DELETE /api/v1/assistant/memory/{name}
+-                    DELETE /api/v1/assistant/overview-outline/nodes/{id}/ack
+-                    DELETE /api/v1/assistant/overview-outline/prompt-config
 -                    DELETE /api/v1/assistant/places/{id}
 -                    DELETE /api/v1/assistant/repositories/{id}
 -                    DELETE /api/v1/assistant/repositories/{id}/mirrors/{machine_id}
@@ -336,6 +338,8 @@ machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/organization/snapshot
 -                    GET /api/v1/assistant/outbound-messages
 -                    GET /api/v1/assistant/overview-digest
+-                    GET /api/v1/assistant/overview-outline
+-                    GET /api/v1/assistant/overview-outline/prompt-config
 tasks.schedule       GET /api/v1/assistant/placement/audit
 tasks.schedule       GET /api/v1/assistant/placement/pending
 -                    GET /api/v1/assistant/places
@@ -801,6 +805,7 @@ agents.read          GET /api/v1/ws
 -                    PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}
 -                    PATCH /api/v1/assistant/extension-trust/{id}
 -                    PATCH /api/v1/assistant/memory/{name}
+-                    PATCH /api/v1/assistant/overview-outline/nodes/{id}
 -                    PATCH /api/v1/assistant/tasks/{id}
 -                    PATCH /api/v1/connectors/sent/chat-rules/{id}
 inbox.write          PATCH /api/v1/inbox/policies/{id}
@@ -955,6 +960,12 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/outbound-messages
 -                    POST /api/v1/assistant/outbound/adapt-tone
 -                    POST /api/v1/assistant/outbound/doc-brief
+-                    POST /api/v1/assistant/overview-outline/clear-read
+-                    POST /api/v1/assistant/overview-outline/ingest
+-                    POST /api/v1/assistant/overview-outline/nodes
+-                    POST /api/v1/assistant/overview-outline/nodes/{id}/ack
+-                    POST /api/v1/assistant/overview-outline/nodes/{id}/clear
+-                    POST /api/v1/assistant/overview-outline/nodes/{id}/restore
 machines.read        POST /api/v1/assistant/placement/recommend
 tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/assign
 tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/defer
@@ -1464,6 +1475,7 @@ agents.control       PUT /api/v1/assistant/live-calls/{id}
 -                    PUT /api/v1/assistant/memory/settings
 -                    PUT /api/v1/assistant/memory/{name}
 -                    PUT /api/v1/assistant/modules
+-                    PUT /api/v1/assistant/overview-outline/prompt-config
 tasks.schedule       PUT /api/v1/assistant/placement/machine-verdicts
 -                    PUT /api/v1/assistant/places/{id}
 -                    PUT /api/v1/assistant/repositories/mirrors/defaults

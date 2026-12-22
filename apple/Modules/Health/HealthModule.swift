@@ -9,7 +9,7 @@ import SwiftUI
 struct HealthModule: PersonaModule {
     typealias Host = PersonaHostApp
 
-    let descriptor = ModuleDescriptor(id: "health", hubGated: true, slots: [.shellPlaces])
+    let descriptor = ModuleDescriptor(id: "health", hubGated: true, slots: [.shellPlaces], requiresLiveHello: true)
 
     /// Built into every build that compiles the module (apple/modules.yml).
     var isAvailable: Bool { true }

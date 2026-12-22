@@ -12,16 +12,16 @@ import Testing
 
     // MARK: The allowance
 
-    /// The one rule (`HubModules.allows`), for the recording flag: off only with `modules` and without `module.recording`.
+    /// The one rule (`HubModules.allows`), for the recording flag: on only with `modules` and `module.recording`.
     @Test func theAllowanceFollowsTheHubsAnswer() {
         #expect(RecordingModule.descriptor.feature == "module.recording")
-        #expect(RecordingAllowance(hub: .everyOn) == .on, "nothing heard, or an older hub")
-        #expect(RecordingAllowance(hub: HubModules(hello: ["file_upload", "recording_day"])) == .on, "no marker: an older hub")
+        #expect(RecordingAllowance(hub: .everyOn) == .off, "nothing heard, or an older hub")
+        #expect(RecordingAllowance(hub: HubModules(hello: ["file_upload", "recording_day"])) == .off, "no marker: an older hub")
         #expect(RecordingAllowance(hub: HubModules(hello: ["modules", "module.recording"])) == .on)
         #expect(RecordingAllowance(hub: HubModules(hello: ["modules", "module.voice"])) == .off)
         #expect(RecordingAllowance(hub: HubModules(hello: ["modules"])) == .off)
         #expect(RecordingAllowance(hub: HubModules(stored: ["module.voice"])) == .off, "the remembered answer, before this launch's hello")
-        #expect(RecordingAllowance(hub: HubModules(stored: nil)) == .on)
+        #expect(RecordingAllowance(hub: HubModules(stored: nil)) == .off)
         #expect(RecordingAllowance.on.offersWrites && !RecordingAllowance.off.offersWrites)
     }
 

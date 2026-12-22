@@ -55,6 +55,10 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 		{"core/agents.workspace-board-toolbar", `
 			core/agents.board-select=pinned core/agents.board-move=more core/agents.board-pin=more core/agents.board-rename=more
 			core/agents.board-reorder=more`, ""},
+		{"core/agents.launch-bar", `
+			core/agents.launch-machine=pinned core/agents.launch-workspace=pinned core/agents.launch-empty-start=pinned
+			core/agents.launch-recent-setups=pinned core/agents.launch-worktree=more core/agents.launch-compare-runs=more
+			core/agents.launch-project-document=more core/agents.launch-engine-host=more`, ""},
 		{"core/files.browser-toolbar", `
 			core/files.tree=more core/files.hidden-files=more core/files.touched-only=hidden core/files.new-folder=more core/files.new-text=more
 			core/files.upload=pinned core/files.open=more core/files.download=more core/files.rename=more core/files.move=more
@@ -227,6 +231,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 			region:  "core/agents.workspace-board-toolbar",
 			android: "board-select=pinned board-move=more board-pin=more board-rename=more board-reorder=more",
 		},
+		{region: "core/agents.launch-bar"},
 		{
 			region:  "core/terminal.history-and-pane-actions",
 			android: "new=pinned shortcuts=hidden wrap=more settings=pinned find=hidden line-input=hidden",

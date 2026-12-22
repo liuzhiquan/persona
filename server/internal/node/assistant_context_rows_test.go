@@ -1,12 +1,9 @@
 package node
 
 import (
-	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
@@ -45,11 +42,11 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 	case intro != deltaIntro || view == nil:
 		t.Fatalf("a block of changes for a conversation that has %d sections starts %q", len(view), intro)
 	}
-	for _, s := range snapshotSections(body) {
-		head, rows := sectionRows(s.text)
-		if s.key == goneSection {
+	for _, s := range assistant.SnapshotSections(body) {
+		head, rows := assistant.SectionRowsText(s.Text)
+		if s.Key == goneSection {
 			for _, r := range rows {
-				key := listMark + strings.TrimPrefix(strings.TrimSpace(r), listMark)
+				key := assistant.ListMark + strings.TrimPrefix(strings.TrimSpace(r), assistant.ListMark)
 				if _, had := view[key]; !had {
 					t.Fatalf("%q is told gone and was never there:\n%s", key, block)
 				}
@@ -62,13 +59,13 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 		case unchanged:
 			head = ""
 		case len(rows) > 0 && rows[0] == "  - "+rowsMark:
-			name, rows = s.key, rows[1:]
+			name, rows = s.Key, rows[1:]
 		default:
-			view[s.key] = s.text
+			view[s.Key] = s.Text
 			continue
 		}
 		old, had := view[name]
-		if inline := inlineIDs[name]; inline != nil {
+		if inline := assistant.InlineID(name); inline != nil {
 			if !had {
 				// A compact full block intentionally has no old index. Its changed ids are asserted directly;
 				// this reader cannot reconstruct the deliberately omitted, unchanged items.
@@ -81,7 +78,7 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 		if !had || id == nil {
 			t.Fatalf("%q is told by its rows and the conversation has no such rows:\n%s", name, block)
 		}
-		oldHead, have, _, valid := snapshotRowIDs(name, old)
+		oldHead, have, _, valid := assistant.SnapshotRowIDs(name, old)
 		if !valid {
 			t.Fatalf("%q had no uniquely keyed rows:\n%s", name, old)
 		}
@@ -103,7 +100,7 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 			} else if list, ok := strings.CutPrefix(r, rowsOrder); ok {
 				order = strings.Split(strings.TrimSuffix(list, "）"), "；")
 			} else {
-				if name == knowledgeSection {
+				if name == assistant.KnowledgeSection {
 					if !strings.HasPrefix(r, "  - ") {
 						group = r
 						continue
@@ -136,7 +133,7 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 		lines := []string{head}
 		group = ""
 		for _, r := range have {
-			if name == knowledgeSection {
+			if name == assistant.KnowledgeSection {
 				heading, line, _ := strings.Cut(r, "\n")
 				if heading != group {
 					lines = append(lines, heading)
@@ -155,7 +152,7 @@ func readBlock(t *testing.T, view map[string]string, block string) map[string]st
 // its own, a new one goes first (the index lists the newest first), and the removed ones are dropped.
 func readInline(t *testing.T, old string, rows []string, id func(string) string, block string) string {
 	t.Helper()
-	head, items, ids, ok := inlineItems(old, id)
+	head, items, ids, ok := assistant.InlineItems(old, id)
 	if !ok {
 		t.Fatalf("%q is told by its items and cannot be read by them:\n%s", old, block)
 	}
@@ -192,33 +189,6 @@ func readInline(t *testing.T, old string, rows []string, id func(string) string,
 		out = append(out, trailer)
 	}
 	return head + "：" + strings.Join(out, "；")
-}
-
-// sameAsSnapshot compares every section except the deliberately compact open to-do index: a full block leaves its
-// unchanged items to todo_list. Focused index tests assert the changed ids and total directly.
-func sameAsSnapshot(t *testing.T, view map[string]string, snapshot, block string) {
-	t.Helper()
-	left := maps.Clone(view)
-	for _, s := range snapshotSections(snapshot) {
-		text := left[s.key]
-		delete(left, s.key)
-		if inlineIDs[s.key] != nil || text == s.text {
-			continue
-		}
-		// Only rank may differ. Check each complete row, including nested lines.
-		want, rows := sectionRows(s.text)
-		got, have := sectionRows(text)
-		slices.Sort(rows)
-		slices.Sort(have)
-		if assistant.RowID(s.key) == nil || want != got || !slices.Equal(rows, have) {
-			t.Fatalf("got %q, want %q after block:\n%s", text, s.text, block)
-		}
-	}
-	for key := range left {
-		if inlineIDs[key] == nil {
-			t.Fatalf("unexpected section %q after block:\n%s", key, block)
-		}
-	}
 }
 
 func snapshotOf(sections ...string) string { return strings.Join(sections, "\n") }
@@ -259,12 +229,12 @@ func TestSnapshotLeaderDecisionsRowDelta(t *testing.T) {
 	}
 	view = readBlock(t, view, block2)
 	for _, want := range []string{"Use staged rollout", "Keep beta channel", "Require targeted race tests", "Ship hotfix directly to canary"} {
-		if !strings.Contains(view[chineseLeaderDecisionsSection], want) {
-			t.Fatalf("reconstructed decisions view missing %q:\n%s", want, view[chineseLeaderDecisionsSection])
+		if !strings.Contains(view[assistant.ChineseLeaderDecisionsSection], want) {
+			t.Fatalf("reconstructed decisions view missing %q:\n%s", want, view[assistant.ChineseLeaderDecisionsSection])
 		}
 	}
-	if strings.Contains(view[chineseLeaderDecisionsSection], "Hold migration PR until backup completes") {
-		t.Fatalf("reconstructed decisions view kept removed row:\n%s", view[chineseLeaderDecisionsSection])
+	if strings.Contains(view[assistant.ChineseLeaderDecisionsSection], "Hold migration PR until backup completes") {
+		t.Fatalf("reconstructed decisions view kept removed row:\n%s", view[assistant.ChineseLeaderDecisionsSection])
 	}
 }
 
@@ -306,54 +276,4 @@ func TestTurnContextIsWholeAfterCompactionAndRestart(t *testing.T) {
 	if block, want := send(n, second), deltaBlock(now, tasksKey+rowsMark+"：", changed); block != want {
 		t.Fatalf("the row after an unsent block:\n%s\nwant\n%s", block, want)
 	}
-}
-
-// shapedSnapshots is a synthetic main conversation's snapshots, rendered by the real templates: tasks to-dos with
-// an agent each, of which one says something new before every message, one more now and then; the working agents'
-// plans move on every third message; every eighth a task ends and a new one starts, and an agent needs the user.
-func shapedSnapshots(messages, tasks int) []string {
-	say := []string{"读完了相关代码，在写实现", "实现写好了，在跑单元测试", "测试过了，在整理提交说明", "开了 PR，在等检查跑完", "检查过了，在看评审意见"}
-	type task struct{ id, rev int }
-	var open []task
-	for i := range tasks {
-		open = append(open, task{id: i + 1})
-	}
-	nextID := tasks + 1
-	var out []string
-	for m := range messages {
-		if m > 0 {
-			open[m%len(open)].rev++
-			if m%4 == 0 {
-				open[(m+3)%len(open)].rev++
-			}
-			if m%8 == 0 {
-				open = append([]task{{id: nextID}}, open[:len(open)-1]...)
-				nextID++
-			}
-		}
-		s := prompts.Snapshot{Now: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC).Add(time.Duration(m) * 7 * time.Minute), Zone: "UTC",
-			Machines: []prompts.SnapshotMachine{{Name: "服务器", ID: "server", Online: true}}, OpenTodosLoaded: true, OpenTodosTotal: len(open)}
-		for i, t := range open {
-			id := fmt.Sprintf("todo_%016x", t.id)
-			session := fmt.Sprintf("%08x", 0xa0000000+t.id)
-			title := fmt.Sprintf("示例任务 %d：整理第 %d 个模块的接口和文档", t.id, t.id)
-			s.Tasks = append(s.Tasks, prompts.SnapshotTask{ID: id, Title: title, State: "在做", Health: "正常", DoneWhen: 2, Machine: "server", Session: session,
-				Link: "http://hub.example.com/todos?id=" + id, Last: say[t.rev%len(say)], Plan: &prompts.SnapshotAgentPlan{Done: t.rev % 6, Total: 6, Current: "第 " + fmt.Sprint(t.rev%6+1) + " 步"}})
-			s.OpenTodos = append(s.OpenTodos, prompts.SnapshotOpenTodo{ID: id, Title: title})
-			a := prompts.SnapshotAgent{Label: title, Machine: "server", Session: session, Link: "http://hub.example.com/s/server/" + session}
-			switch {
-			case i == 0 && m%8 >= 6:
-				a.Line = "等你确认：先合并还是先补测试"
-				s.Needs = append(s.Needs, a)
-			case i%4 == 3:
-				a.Line = "在等检查跑完"
-				s.Waiting = append(s.Waiting, a)
-			default:
-				a.Plan = &prompts.SnapshotAgentPlan{Done: m / 3 % 6, Total: 6, Current: "第 " + fmt.Sprint(m/3%6+1) + " 步"}
-				s.Working = append(s.Working, a)
-			}
-		}
-		out = append(out, prompts.RenderSnapshot(s))
-	}
-	return out
 }

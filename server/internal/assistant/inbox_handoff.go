@@ -272,6 +272,11 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
+	// A delivery receipt is not a second grant to decide an active review.
+	if it.externalChecking || it.ExternalReview != nil {
+		b.mu.Unlock()
+		return InboxItem{}, SessionRef{}, errSuggestion{"the Inbox supervisor is reviewing this item"}
+	}
 	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op}, handoffsMax)
 	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)
 	chainKind := ChainHandling
@@ -441,7 +446,15 @@ func (b *inboxBook) handedItem(id, sid string) (*InboxItem, *SessionRef, error) 
 	if errMsg != "" {
 		return nil, nil, errSuggestion{errMsg}
 	}
+	if ref != nil && it.hasExternalReviewHistory() {
+		return nil, nil, errStaleInboxTurn
+	}
 	return it, ref, nil
+}
+
+// A receipt predating a supervisor review cannot outlive the one-turn grant.
+func (it *InboxItem) hasExternalReviewHistory() bool {
+	return it.externallyRouted() && it.ExternalAsked != ""
 }
 
 // clearDraft takes an earlier reply suggestion's mirror off the item's Agent (the old apps' draft): a hand-off
@@ -542,6 +555,7 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 		b.chainAdd(it, rejectedEntry(l, g.Text, now))
 		note = &inboxNote{Name: prompts.NoteRejected, Text: g.Text}
 	case in.Action == suggestInstruct:
+		it.invalidateExternalReview()
 		words := strings.TrimSpace(*in.Text)
 		b.chainAdd(it, instructedEntry(l, words, now))
 		instruction := it.Chain[len(it.Chain)-1]
@@ -573,6 +587,9 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 	}
 	if g.Kind == SuggestAgent {
 		return s.confirmHandedAgent(ctx, it, g, text, edited, in.StartNew, in.Readonly, to, title)
+	}
+	if g.Kind != SuggestReply {
+		return InboxItem{}, errSuggestionStale
 	}
 	return s.confirmHandedReply(ctx, it, g, text, edited, in.ClientID, to, title)
 }
