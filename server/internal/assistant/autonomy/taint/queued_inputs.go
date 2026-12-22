@@ -75,7 +75,7 @@ func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.Ra
 	}
 	line := e.extDataLines[session]
 	i := slices.IndexFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) && !m.tried })
-	if i >= 0 && !strings.HasPrefix(key, "id:") && e.pendingBeforeLocked(ranKey{session: session, id: key}, line[i].sent, now) {
+	if i >= 0 && e.pendingBeforeLocked(ranKey{session: session, id: key}, line[i].sent, now) {
 		i = -1 // the same words sent before, while no turn was seen running, are answered first: this answer is theirs
 	}
 	switch queued := answer.Queued != nil && *answer.Queued; {
@@ -86,7 +86,7 @@ func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.Ra
 	case i >= 0:
 		line[i].tried = true
 	case queued && (!strings.HasPrefix(key, "id:") || !slices.ContainsFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) })):
-		line = e.placeQueuedLocked(machine, session, key, line, now) // a text sent again is another input
+		line = e.placeQueuedLocked(machine, session, key, line, true, now) // a text sent again is another input
 	default:
 		e.pendingLocked(ranKey{session: session, id: key}, now) // answered: the send is not pending any more
 	}
@@ -101,15 +101,15 @@ func (e *Tracker) InputQueued(machine, session, clientMsgID, text string, now ti
 	e.TrackInputQueued(machine, p, json.RawMessage(`{"queued":true}`), now)
 }
 
-// placeQueuedLocked gives the input key on machine that the node answered queued, which has no place in line, one:
-// where its send went while no turn was seen running (ahead of the messages sent after it); with no such send known (a
-// picture with no words, a send the manager heard of late), ahead of the line's first mark, failing closed; else at
-// the end. At the head of the machine's line it waits out the start the entry behind it waited out: a turn not seen
-// yet runs ahead of both.
-func (e *Tracker) placeQueuedLocked(machine, session, key string, line []externalDataMark, now time.Time) []externalDataMark {
+// placeQueuedLocked gives the input key on machine that the node answered queued (tried), which has no place in line,
+// one: where its send went while no turn was seen running (ahead of the messages sent after it); with no such send
+// known (a picture with no words, a send the manager heard of late), ahead of the line's first mark, failing closed;
+// else at the end. At the head of the machine's line it waits out the start the entry behind it waited out: a turn not
+// seen yet runs ahead of both.
+func (e *Tracker) placeQueuedLocked(machine, session, key string, line []externalDataMark, tried bool, now time.Time) []externalDataMark {
 	_, running := e.extDataRunning[session]
 	e.extDataSeq++
-	m := externalDataMark{id: key, machine: machine, wait: markWait(len(line), running), tried: true, at: now, sent: e.extDataSeq}
+	m := externalDataMark{id: key, machine: machine, wait: markWait(len(line), running), tried: tried, at: now, sent: e.extDataSeq}
 	at := len(line)
 	sent, pending := e.pendingLocked(ranKey{session: session, id: key}, now)
 	if pending {
@@ -212,23 +212,28 @@ func (e *Tracker) InputSent(machine, session, key string, now time.Time) {
 
 // placeInputLocked gives the input key sent into session on machine a place at the end of the line when a turn is seen
 // running there: it may wait behind that turn. Sent while none is, it waits for the node's answer (placeQueuedLocked).
-// An id sent again while its place waits keeps that place (the manager hears of one send both as the app's message and
-// as the owner's words); a text sent again with no id gets a place of its own. None where the node reports the
-// conversation's turns.
+// An id sent again keeps the place of its first send (the manager hears of one send both as the owner's words and as
+// the app's message): the place it has, or, first heard of while no turn was seen running, where that send went, ahead
+// of the messages sent after it, now that a turn is seen running as it goes in. A text sent again with no id gets a
+// place of its own. None where the node reports the conversation's turns.
 func (e *Tracker) placeInputLocked(machine, session, key string, now time.Time) {
 	if key == "" || e.reportsLocked(externalDataKey{machine: machine, session: session}, now) {
 		return
 	}
-	line := e.extDataLines[session]
-	if strings.HasPrefix(key, "id:") && slices.ContainsFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) }) {
+	line, k, id := e.extDataLines[session], ranKey{session: session, id: key}, strings.HasPrefix(key, "id:")
+	if id && slices.ContainsFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) }) {
 		return
 	}
 	e.extDataSeq++
-	if _, running := e.extDataRunning[session]; !running {
-		e.pendLocked(ranKey{session: session, id: key}, e.extDataSeq, now)
-		return
+	_, running := e.extDataRunning[session]
+	switch {
+	case !running:
+		e.pendLocked(k, e.extDataSeq, now)
+	case id && e.pendingBeforeLocked(k, e.extDataSeq, now):
+		e.setLineLocked(session, e.placeQueuedLocked(machine, session, key, line, false, now), now) // the node's answer is to come
+	default:
+		e.setLineLocked(session, append(line, externalDataMark{id: key, machine: machine, at: now, sent: e.extDataSeq}), now)
 	}
-	e.setLineLocked(session, append(line, externalDataMark{id: key, machine: machine, at: now, sent: e.extDataSeq}), now)
 }
 
 // NoteExternalDataQueue records how many inputs a session list row of the conversation on (machine, session) shows

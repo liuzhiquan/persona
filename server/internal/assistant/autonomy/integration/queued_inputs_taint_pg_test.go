@@ -458,6 +458,27 @@ func TestAnAppMessageTheHubReportsQueuedKeepsTheMarkBehindIt(t *testing.T) {
 	}
 }
 
+// One app message sent twice under its id (a retry): first while no turn is seen running, then, after a third-party
+// message, once one is. The node answers it queued. It keeps the place of its first send, ahead of the third-party
+// message, which keeps its mark for its own turn; the turn after it asks nothing.
+func TestAnAppMessageSentAgainKeepsItsFirstSendsPlace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	svc, hub, _, _ := relayService(t, relayAnswers{})
+	listedQueue(svc, hub, proto.StatusIdle)
+	sendOwnerText(t, ctx, svc, "app-1", "Please also run the tests")
+	sendQuote(t, ctx, svc, "quote-1")
+	listedQueue(svc, hub, proto.StatusWorking) // the turn ahead is seen
+	sendOwnerText(t, ctx, svc, "app-1", "Please also run the tests")
+	svc.NodeEvent("server", "session.turn", json.RawMessage(`{"session_id":"main-sess","client_msg_id":"app-1","queued":true}`))
+	listedQueue(svc, hub, proto.StatusDone)
+	for i, want := range []bool{true, true, false} { // app-1's, the message's own, the next
+		if got := turnAsks(t, ctx, svc, hub, fmt.Sprintf("ix_sent_again_%d", i)); got != want {
+			t.Fatalf("turn %d (app-1's, the message's own, the next) asked the owner: %v, want %v", i, got, want)
+		}
+	}
+}
+
 // The same words sent again with no id ("Continue"): the first while no turn is seen running, then a third-party
 // message, then the second once the turn is seen, behind the message. The hub's report that the first was queued is
 // the first's, not the second's (answers come in the order the sends went): the first takes its place ahead of the
