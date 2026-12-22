@@ -133,21 +133,18 @@ func TestPressureSingleSlowRequestNeverTriggersInfrastructureYield(t *testing.T)
 }
 
 func TestPressureL1StretchesIntervalAndRecovers(t *testing.T) {
-	src := &fakeHistory{
-		info: history.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
-		chats: []history.HistoryChat{
-			{ID: "c1", Kind: "group", Estimate: 60},
-		},
-		convs: map[string][]history.SourceMessage{
-			"c1": historyConv("c1", 60, recentStart(60, time.Hour), time.Hour),
-		},
-		pageCap: 10,
-	}
-
 	runWithPressure := func(snap pressureSnapshot) (time.Duration, sourceStatus) {
-		s := *src
-		s.calls, s.queries, s.pages = nil, nil, 0
-		ht := newHistoryTest(t, &s)
+		s := &fakeHistory{
+			info: history.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
+			chats: []history.HistoryChat{
+				{ID: "c1", Kind: "group", Estimate: 60},
+			},
+			convs: map[string][]history.SourceMessage{
+				"c1": historyConv("c1", 60, recentStart(60, time.Hour), time.Hour),
+			},
+			pageCap: 10,
+		}
+		ht := newHistoryTest(t, s)
 		ht.cfg.Sources[0].Profile = historyProfileLocal
 		ht.pressureFn = func(context.Context) pressureSnapshot { return snap }
 		ht.plan(true, map[string]string{"c1": "full"})
