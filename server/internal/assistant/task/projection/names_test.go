@@ -84,3 +84,31 @@ func TestNamesRowSaysAWaitWithoutNamingIt(t *testing.T) {
 		t.Error("a row with nothing to say gained something")
 	}
 }
+
+func TestNamesRuntimeWaitAndCoveredPlanTask(t *testing.T) {
+	n := namesForTest()
+	for _, tc := range []struct{ id, title, wantID, wantTitle string }{
+		{"todo_shown", "Shown title", "todo_shown", "Shown title"},
+		{"todo_other", "Other title", "", "Related to-do"},
+	} {
+		wait := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitDependency,
+			Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetTodo, Ref: tc.id, Summary: tc.title}}
+		if got := n.RuntimeWait(wait).Target; got.Ref != tc.wantID || got.Summary != tc.wantTitle || got.Kind != assistantwire.WaitTargetTodo {
+			t.Errorf("%s: the reported wait's target = %+v", tc.id, got)
+		}
+		if wait.Target.Ref != tc.id || wait.Target.Summary != tc.title {
+			t.Errorf("%s: the caller's wait changed", tc.id)
+		}
+		covered := n.CoveredBy(&assistantwire.PlanTaskCoveredBy{TodoID: wireids.TodoID(tc.id), TodoTitle: tc.title, Auto: true})
+		if covered.TodoID.String() != tc.wantID || covered.TodoTitle != tc.wantTitle || !covered.Auto {
+			t.Errorf("%s: covered by = %+v", tc.id, covered)
+		}
+	}
+	person := &assistantwire.TaskWaitState{Target: assistantwire.TaskWaitTarget{Ref: "todo_other", Summary: "A person's reply"}}
+	if got := n.RuntimeWait(person); got != person {
+		t.Errorf("a wait on something else than a to-do = %+v, want it as it was", got)
+	}
+	if n.RuntimeWait(nil) != nil || n.CoveredBy(nil) != nil {
+		t.Error("a row without either gained one")
+	}
+}
