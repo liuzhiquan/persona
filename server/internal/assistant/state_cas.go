@@ -159,6 +159,7 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 	}
 	saved, newRev, err := reconcile.RunSettingCAS(ctx, cas, relayKey, maxSettingCASAttempts, b.rev, initial, s.observeStoreWriteErr, func(fresh relayState) (relayState, error) {
 		normalizeRelayStateMaps(&fresh)
+		b.rows.KeepInFlight(&fresh, &b.st)
 		if ls != nil {
 			if len(fresh.Later) > 0 || len(fresh.LaterSends) > 0 {
 				var err error
@@ -213,12 +214,16 @@ func (s *Service) admitRelayRowsLocked(to, from string, durable bool, apply func
 	before := slices.Clone(b.st.Queue[to])
 	apply(&b.st)
 	after := slices.Clone(b.st.Queue[to])
-	err := s.flushRelayLocked(to, from)
+	err := s.flushRelayLocked(to)
 	if errors.Is(err, relayrows.ErrNotReady) {
 		err = s.saveRelayLocked()
 	}
 	if err == nil {
-		return len(after), nil // the lock was released: a drain may have taken it already
+		s.saveRelayRowsLocked(from) // the message is stored: the sender's wake time can follow
+		return len(after), nil      // the lock was released: a drain may have taken it already
+	}
+	if durable && errors.Is(err, relayrows.ErrReloaded) {
+		return 0, err
 	}
 	// Refuse only while what this send changed is still untouched; otherwise another writer owns it now.
 	if durable && b.loaded && !b.draining[to] && relayrows.Refused(before, after, b.st.Queue[to]) {

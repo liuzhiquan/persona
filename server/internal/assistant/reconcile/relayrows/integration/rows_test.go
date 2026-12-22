@@ -3,15 +3,18 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/reconcile/relayrows"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -87,6 +90,25 @@ func start(t *testing.T, database *db.DB) *assistant.Service {
 	s := assistant.New(assistant.Options{Hub: hub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	t.Cleanup(s.Close)
 	return s
+}
+
+// gate holds back the single-row write of one conversation once armed.
+type gate struct {
+	*repositorystore.Store
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func newGate(database *db.DB) *gate {
+	return &gate{Store: repositorystore.New(database), entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *gate) CompareSettingRevision(ctx context.Context, key string, rev int64, value any) (int64, bool, error) {
+	if key == rowPrefix+"conv-a" && g.armed.CompareAndSwap(true, false) {
+		close(g.entered)
+		<-g.release
+	}
+	return g.Store.CompareSettingRevision(ctx, key, rev, value)
 }
 
 func spoke(s *assistant.Service, conv string) {
@@ -297,5 +319,127 @@ func TestAStalledConversationRowDoesNotHoldUpOthers(t *testing.T) {
 	s.Close()
 	if got := texts(rows(t, database)["conv-a"].Queue); got != "first,second" {
 		t.Fatalf("conv-a: %q", got)
+	}
+}
+
+func TestAConflictingWholeSaveKeepsAMessageStillBeingWritten(t *testing.T) {
+	ctx := context.Background()
+	database := open(t)
+	t.Setenv(cutover, "1")
+	store := newGate(database)
+	s := assistant.New(assistant.Options{Hub: hub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	t.Cleanup(s.Close)
+	spoke(s, "warm")
+	send(t, s, "conv-a", "first")
+	send(t, s, "conv-b", "first")
+
+	store.armed.Store(true)
+	written := make(chan struct{})
+	go func() { defer close(written); send(t, s, "conv-a", "second") }()
+	<-store.entered
+	// Another row moved on, so the whole-state save below conflicts and rereads while conv-a's row is still old.
+	var other json.RawMessage
+	if _, err := database.Setting(ctx, rowPrefix+"conv-b", &other); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutSetting(ctx, rowPrefix+"conv-b", other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueWake(ctx, "conv-b", "compact_audit", "Persona", "compact_audit", "", "audit", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	close(store.release)
+	<-written
+	s.Close()
+	if got := texts(rows(t, database)["conv-a"].Queue); got != "first,second" {
+		t.Fatalf("conv-a: %q", got)
+	}
+}
+
+type state struct {
+	Queue map[string][]message `json:"queue,omitempty"`
+}
+
+func TestRowsWrittenAroundTheBookAreNotTakenForUnchanged(t *testing.T) {
+	ctx := context.Background()
+	database := open(t)
+	t.Setenv(cutover, "1")
+	var book relayrows.Book
+	var doc state
+	rev, _, err := book.Open(ctx, repositorystore.New(database), relayKey, &doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Queue = map[string][]message{"conv-a": {{Text: "kept"}}}
+	rev, saved, err := book.CompareSettingRevision(ctx, relayKey, rev, doc)
+	if err != nil || !saved {
+		t.Fatalf("saved=%v err=%v", saved, err)
+	}
+	// An answer commit writes an existing row and a new one in its own transaction.
+	answered := state{Queue: map[string][]message{"conv-a": {{Text: "kept"}, {Text: "answer"}}, "conv-new": {{Text: "answer"}}}}
+	values, err := book.Values(relayKey, answered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutSettings(ctx, values); err != nil {
+		t.Fatal(err)
+	}
+	book.Invalidate()
+	// Both answers are delivered, so the state is what the Book last wrote.
+	if _, saved, err := book.CompareSettingRevision(ctx, relayKey, rev+1, doc); err != nil || saved {
+		t.Fatalf("a stale save went through: saved=%v err=%v", saved, err)
+	}
+	var fresh state
+	next, _, err := book.SettingWithRevision(ctx, relayKey, &fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, saved, err := book.CompareSettingRevision(ctx, relayKey, next, doc); err != nil || !saved {
+		t.Fatalf("saved=%v err=%v", saved, err)
+	}
+	stored := rows(t, database)
+	if texts(stored["conv-a"].Queue) != "kept" || len(stored["conv-new"].Queue) != 0 {
+		t.Fatalf("delivered answers stayed stored: %+v", stored)
+	}
+}
+
+func TestAReloadDuringAWriteIsReported(t *testing.T) {
+	ctx := context.Background()
+	database := open(t)
+	t.Setenv(cutover, "1")
+	store := newGate(database)
+	var book relayrows.Book
+	var live, persisted state
+	rev, _, err := book.Open(ctx, store, relayKey, &live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, saved, err := book.CompareSettingRevision(ctx, relayKey, rev, live); err != nil || !saved {
+		t.Fatalf("saved=%v err=%v", saved, err)
+	}
+	var mu sync.Mutex
+	live.Queue = map[string][]message{"conv-a": {{Text: "new"}}}
+	store.armed.Store(true)
+	result := make(chan error)
+	go func() {
+		mu.Lock()
+		defer mu.Unlock()
+		result <- book.Unlocked(ctx, &mu, &live, &persisted, "conv-a")
+	}()
+	<-store.entered
+	mu.Lock()
+	var fresh state
+	book.KeepInFlight(&fresh, &live)
+	if texts(fresh.Queue["conv-a"]) != "new" {
+		t.Errorf("the row being written is not kept: %+v", fresh)
+	}
+	live = state{}
+	if _, _, err := book.Open(ctx, store, relayKey, &live); err != nil {
+		t.Error(err)
+	}
+	mu.Unlock()
+	close(store.release)
+	if err := <-result; !errors.Is(err, relayrows.ErrReloaded) {
+		t.Fatalf("err = %v", err)
 	}
 }

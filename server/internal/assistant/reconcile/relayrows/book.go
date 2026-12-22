@@ -27,6 +27,8 @@ const (
 var (
 	// ErrNotReady: the state is not stored per conversation (or was reloaded), so the caller saves the whole state.
 	ErrNotReady = errors.New("conversation relay rows are not in use")
+	// ErrReloaded: the state was reloaded while its rows were being written, so the change may be gone from it.
+	ErrReloaded = errors.New("conversation relay state was reloaded during a write")
 	errConflict = errors.New("conversation relay row kept conflicting")
 )
 
@@ -63,6 +65,7 @@ type Book struct {
 	rows     map[string]row // by settings key, head included
 	locks    map[string]*sync.Mutex
 	pruned   bool
+	flying   map[string]int // conversations Unlocked is writing; guarded by its caller's lock
 }
 
 // Open loads the document into out. engaged false means st holds no rows and none
@@ -148,18 +151,21 @@ func (b *Book) Ready() bool {
 	return b.store != nil && b.split && b.migrated
 }
 
-// Epoch changes on every load; a flush that spans a reload must not install its state.
-func (b *Book) Epoch() int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.epoch
-}
-
-// Invalidate makes the next whole-state write reread, after rows were written around the Book.
+// Invalidate forgets the cached rows' values after rows were written around the Book, so the next write of
+// each compares revisions instead of taking it for unchanged.
 func (b *Book) Invalidate() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.version++
+	for key, r := range b.rows {
+		b.rows[key] = row{rev: r.rev}
+	}
+}
+
+func (b *Book) current() (epoch, version int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.epoch, b.version
 }
 
 // SettingWithRevision reads head and every row in one statement snapshot. The
@@ -293,6 +299,7 @@ func (b *Book) Changes(head string, rev int64, value any) (expected map[string]i
 }
 
 // Values is Changes for an unconditional write by the single writer; Invalidate follows it.
+// The rows are remembered, so a later save that leaves one out empties it.
 func (b *Book) Values(head string, value any) (map[string]any, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -300,6 +307,11 @@ func (b *Book) Values(head string, value any) (map[string]any, error) {
 		return map[string]any{head: value}, nil
 	}
 	_, values, err := b.plan(value)
+	for key := range values {
+		if _, ok := b.rows[key]; !ok {
+			b.keep(key, row{})
+		}
+	}
 	return values, err
 }
 
