@@ -10,6 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -19,11 +21,12 @@ import (
 // that reports its numbered turns, on Postgres, and check after each turn that an autonomous outward write asks the
 // owner exactly while a turn may run third-party content.
 
-// listedQueue sets main-sess's status and the queue its row shows on the node and hands the manager the node's list.
+// listedQueue sets main-sess's status and the queue its row shows on the node (its segment's, once switched: switchedTo)
+// and hands the manager the node's list.
 func listedQueue(svc *assistant.Service, hub *autonomyTestHub, status string, queued ...string) {
 	hub.mu.Lock()
 	for i := range hub.sessions["server"] {
-		if hub.sessions["server"][i].SessionID == "main-sess" {
+		if id := hub.sessions["server"][i].SessionID; id == "main-sess" || id == "main-sess-2" {
 			hub.sessions["server"][i].Status, hub.sessions["server"][i].Queued = status, queued
 		}
 	}
@@ -415,47 +418,84 @@ func TestAQueuedReportWithNoSendKnownGoesAheadOfTheMark(t *testing.T) {
 }
 
 // The hub tells the machine's manager of an app's message the node answered queued (session.input_queued, as
-// hub/send.go sends it and the manager's bus takes it; a node too old to report it does not), and the manager takes it
-// as the node's own report: the message, sent while no turn is seen running, with an id (the report names it by that
-// alone) or with none (by its words: the frame the hub's test checks its bytes against, testkit.HubQueuedInputFrame),
-// takes its place ahead of a third-party message, whether the report comes before or after that message is sent. The
-// message keeps its mark for its own turn, and the turn after it asks nothing.
+// hub/send.go sends it and the manager's bus hands it to Service.InputQueued; a node too old to report it does not),
+// and the manager takes it as the node's own report: the message, sent while no turn is seen running, with an id (the
+// report names it by that alone) or with none (by its words: the frame the hub's test checks its bytes against,
+// testkit.HubQueuedInputFrame), takes its place ahead of a third-party message, whether the report comes before or
+// after that message is sent. The message keeps its mark for its own turn, and the turn after it asks nothing. The hub
+// names the conversation as the apps do, a logical one, also once a switch (another launcher or model, a compaction's
+// new segment) runs it on another segment, whose events the node names by that segment's session.
 func TestAnAppMessageTheHubReportsQueuedKeepsTheMarkBehindIt(t *testing.T) {
-	for _, id := range []string{"", "app-1"} {
-		for _, late := range []bool{false, true} {
-			t.Run(fmt.Sprintf("id=%s/reported_after_the_message=%v", id, late), func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-				defer cancel()
-				svc, hub, _, _ := relayService(t, relayAnswers{})
-				listedQueue(svc, hub, proto.StatusIdle)
-				var frame struct {
-					Event  string          `json:"event"`
-					Params json.RawMessage `json:"params"`
+	for _, switched := range []bool{false, true} {
+		for _, id := range []string{"", "app-1"} {
+			for _, late := range []bool{false, true} {
+				if switched && id == "" {
+					continue // a switched conversation takes no message without an id
 				}
-				if err := json.Unmarshal([]byte(testkit.HubQueuedInputFrame), &frame); err != nil || frame.Event != assistantwire.EventInputQueued {
-					t.Fatalf("the hub's frame %q: %v", testkit.HubQueuedInputFrame, err)
-				}
-				report := frame.Params
-				if id != "" {
-					sent := map[string]any{"session_id": "main-sess", "client_msg_id": id, "text": "Please also run the tests"}
-					report, _ = json.Marshal(assistantwire.QueuedInput("server", sent))
-				}
-				sendOwnerText(t, ctx, svc, id, "Please also run the tests")
-				if !late {
-					svc.NodeEvent(assistantwire.QueuedTurn(report))
-				}
-				sendQuote(t, ctx, svc, "quote-1")
-				if late {
-					svc.NodeEvent(assistantwire.QueuedTurn(report))
-				}
-				for i, want := range []bool{true, true, true, false} { // the turn ahead, the owner's, the message's own, the next
-					if got := turnAsks(t, ctx, svc, hub, fmt.Sprintf("ix_hub_report_%d", i)); got != want {
-						t.Fatalf("turn %d (the turn ahead, the owner's, the message's own, the next) asked the owner: %v, want %v", i, got, want)
+				t.Run(fmt.Sprintf("switched=%v/id=%s/reported_after_the_message=%v", switched, id, late), func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					defer cancel()
+					svc, hub, _, database := relayService(t, relayAnswers{})
+					if switched {
+						switchedTo(t, ctx, database, hub)
 					}
-				}
-			})
+					listedQueue(svc, hub, proto.StatusIdle)
+					var frame struct {
+						Event  string          `json:"event"`
+						Params json.RawMessage `json:"params"`
+					}
+					if err := json.Unmarshal([]byte(testkit.HubQueuedInputFrame), &frame); err != nil || frame.Event != assistantwire.EventInputQueued {
+						t.Fatalf("the hub's frame %q: %v", testkit.HubQueuedInputFrame, err)
+					}
+					report := frame.Params
+					if id != "" {
+						sent := map[string]any{"session_id": "main-sess", "client_msg_id": id, "text": "Please also run the tests"}
+						report, _ = json.Marshal(assistantwire.QueuedInput("server", sent))
+					}
+					sendOwnerText(t, ctx, svc, id, "Please also run the tests")
+					if !late {
+						svc.InputQueued(report)
+					}
+					sendQuote(t, ctx, svc, "quote-1")
+					if late {
+						svc.InputQueued(report)
+					}
+					for i, want := range []bool{true, true, true, false} { // the turn ahead, the owner's, the message's own, the next
+						if got := turnAsks(t, ctx, svc, hub, fmt.Sprintf("ix_hub_report_%d", i)); got != want {
+							t.Fatalf("turn %d (the turn ahead, the owner's, the message's own, the next) asked the owner: %v, want %v", i, got, want)
+						}
+					}
+				})
+			}
 		}
 	}
+}
+
+// switchedTo runs main-sess on another segment from now on, as a switch to another launcher does: the node lists the
+// segment's session, main-sess-2, in place of main-sess.
+func switchedTo(t *testing.T, ctx context.Context, database *db.DB, hub *autonomyTestHub) {
+	t.Helper()
+	const session = "main-sess-2"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("switching main-sess to %s: %v", session, err)
+		}
+	}
+	request, _ := json.Marshal(map[string]any{"operation_id": "op-1", "expected_epoch": 1, "machine_id": "server", "launcher": "codex", "model": "m"})
+	must(database.AdoptConversation(ctx, "server", "main-sess", "seg-1", "claude", "h1"))
+	must(database.BeginConversationSwitch(ctx, "server", "main-sess", db.ConversationSwitch{OperationID: "op-1", ExpectedEpoch: 1, SourceSegment: "seg-1", Request: request}))
+	must(database.PutConversationHandoff(ctx, "server", "main-sess", "op-1", json.RawMessage(`{"summary":"switch","recent":[]}`)))
+	target := logwire.Segment{ID: "seg-2", MachineID: "server", SessionID: session, Engine: "codex", SourceHistory: "h2", Launcher: "codex", Model: "m"}
+	must(database.PrepareConversationSegment(ctx, "server", "main-sess", "op-1", target, db.SegmentRoute{}, 4))
+	must(database.ActivateConversationSegment(ctx, "server", "main-sess", "op-1", 1))
+	hub.mu.Lock()
+	for i := range hub.sessions["server"] {
+		if hub.sessions["server"][i].SessionID == "main-sess" {
+			hub.sessions["server"][i].SessionID = session
+		}
+	}
+	hub.mu.Unlock()
 }
 
 // One app message sent twice under its id (a retry): first while no turn is seen running, then, after a third-party

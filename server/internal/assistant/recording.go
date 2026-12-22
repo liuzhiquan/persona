@@ -87,10 +87,6 @@ const (
 	OriginMeetingFollowup = "meeting_followup"
 )
 
-// attendeeNeverOrigins are the origins of assistant conversations whose replies leave the apps: they never attend a
-// meeting (the module asks, AttendeeNeverOrigin), and no outward reader reads them.
-var attendeeNeverOrigins = []string{OriginLarkAgent, OriginChannel, OriginExtension, OriginInbox}
-
 // justMeMsgPrefix starts the client message id of a Just me message (the module's meeting_justme.go sends them).
 const justMeMsgPrefix = "just-me-"
 
