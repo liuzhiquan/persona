@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -302,4 +303,168 @@ func TestScopeEnforcementOnSearchListGet(t *testing.T) {
 			t.Fatalf("%s must fail under guest scope", badTool)
 		}
 	}
+}
+
+func TestScopeAllowlistStripsProvenanceExtraMetaLogSourcesAndHiddenChildCount(t *testing.T) {
+	h := newHost(t)
+	h.outward = true
+	e := h.e
+	st := e.Store
+
+	// Seed project hierarchy: alpha -> kid -> {hidden-grandchild-1, hidden-grandchild-2}.
+	for _, p := range []*kb.Project{
+		{
+			Slug: "alpha", Name: "Alpha", Status: "active",
+			MyRole: "SECRET_MY_ROLE", SourceURLs: []string{"https://internal.example/SECRET_SRC_URL"},
+			Tagging: kb.Tagging{Pinned: "SECRET_PINNED", LockedFields: []string{"goal"}, Tags: []string{"ops"}},
+		},
+		{Slug: "kid", Name: "Kid", Status: "active", Parent: "alpha"},
+		{Slug: "hidden-gc-1", Name: "Hidden GC 1", Status: "active", Parent: "kid"},
+		{Slug: "hidden-gc-2", Name: "Hidden GC 2", Status: "active", Parent: "kid"},
+	} {
+		if err := st.PutProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Product write path: extension writes evidence referencing a private DM into provenance.
+	if _, err := e.ApplyExtension(kb.KindProject, "alpha", kb.Update{Note: "Maintenance window"}, kb.ExtensionWrite{
+		Extension: "organizer",
+		Evidence:  []kb.Evidence{{Chat: "oc-private-dm", Day: "2026-12-01", N: 3, Note: "SECRET_PROVENANCE_QUOTE"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Timeline lines with chat source, recording source, Moments post, and unparseable line.
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	if err := st.AppendLog("alpha", at, "SECRET_DM_SOURCE", "VISIBLE_TIMELINE_EVENT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendLog("alpha", at.Add(time.Minute), "录音 · SECRET_REC_SOURCE", "VISIBLE_REC_EVENT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendLog("alpha", at.Add(2*time.Minute), "公司圈 · SECRET_MOMENT_AUTHOR", "SECRET_MOMENT_EVENT"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(st.Dir, "projects", "alpha", "log.md"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("UNPARSEABLE_SECRET_LINE\n")
+	_ = f.Close()
+
+	// Doc with signals, pinned, and extension-written provenance.
+	if err := st.PutItem(&kb.Item{
+		Kind: kb.KindDoc, ID: "d-alpha", Title: "Alpha Runbook", Projects: []string{"alpha"},
+		Content: "VISIBLE_DOC_CONTENT", Signals: []string{"SECRET_SIGNAL"},
+		Tagging: kb.Tagging{Pinned: "SECRET_DOC_PINNED"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ApplyExtension(kb.KindDoc, "d-alpha", kb.Update{Note: "Doc note"}, kb.ExtensionWrite{
+		Extension: "organizer",
+		Evidence:  []kb.Evidence{{Chat: "oc-private-dm", Day: "2026-12-01", N: 2, Note: "SECRET_DOC_PROVENANCE"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	comp := New(h)
+	ctx := WithScope(context.Background(), NewScope([]string{"alpha", "kid"}, nil, nil))
+
+	// Check kb_get across every section.
+	for _, sec := range []string{"", "all", "meta", "compact", "log"} {
+		out, err := comp.Tool(ctx, "kb_get", json.RawMessage(`{"kind":"projects","id":"alpha","section":"`+sec+`"}`))
+		if err != nil {
+			t.Fatalf("kb_get(alpha, %q) err = %v", sec, err)
+		}
+		for _, secret := range []string{
+			"oc-private-dm", "SECRET_PROVENANCE_QUOTE", "SECRET_MY_ROLE", "SECRET_SRC_URL",
+			"SECRET_PINNED", "locked_fields", "provenance",
+			"SECRET_DM_SOURCE", "SECRET_REC_SOURCE", "SECRET_MOMENT_AUTHOR", "SECRET_MOMENT_EVENT",
+			"UNPARSEABLE_SECRET_LINE", "2 under it", "hidden-gc-1", "hidden-gc-2",
+		} {
+			if strings.Contains(out, secret) {
+				t.Fatalf("kb_get(alpha, section=%q) leaked %q:\n%s", sec, secret, out)
+			}
+		}
+		if sec == "" || sec == "all" || sec == "log" {
+			if !strings.Contains(out, "VISIBLE_TIMELINE_EVENT") || !strings.Contains(out, "VISIBLE_REC_EVENT") {
+				t.Fatalf("kb_get(alpha, section=%q) dropped visible timeline text:\n%s", sec, out)
+			}
+		}
+	}
+
+	docOut, err := comp.Tool(ctx, "kb_get", json.RawMessage(`{"kind":"docs","id":"d-alpha"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"SECRET_SIGNAL", "SECRET_DOC_PINNED", "SECRET_DOC_PROVENANCE", "oc-private-dm", "provenance"} {
+		if strings.Contains(docOut, secret) {
+			t.Fatalf("kb_get(d-alpha) leaked %q:\n%s", secret, docOut)
+		}
+	}
+
+	// Check kb_search cannot find or excerpt any stripped field, timeline source, Moments line, or unparseable line.
+	for _, secret := range []string{
+		"SECRET_PROVENANCE_QUOTE", "SECRET_DOC_PROVENANCE", "oc-private-dm",
+		"SECRET_MY_ROLE", "SECRET_PINNED", "SECRET_SRC_URL", "SECRET_SIGNAL",
+		"SECRET_DM_SOURCE", "SECRET_REC_SOURCE", "SECRET_MOMENT_AUTHOR", "SECRET_MOMENT_EVENT",
+		"UNPARSEABLE_SECRET_LINE",
+	} {
+		sr, err := comp.Tool(ctx, "kb_search", json.RawMessage(`{"query":"`+secret+`"}`))
+		if err != nil {
+			t.Fatalf("kb_search(%s) err = %v", secret, err)
+		}
+		if !strings.Contains(sr, `"total_candidates":0`) {
+			t.Fatalf("kb_search(%s) leaked:\n%s", secret, sr)
+		}
+	}
+	// Searching for scrubbed timeline body succeeds without leaking the source column.
+	srLog, err := comp.Tool(ctx, "kb_search", json.RawMessage(`{"query":"VISIBLE_TIMELINE_EVENT"}`))
+	if err != nil || !strings.Contains(srLog, "VISIBLE_TIMELINE_EVENT") || strings.Contains(srLog, "SECRET_DM_SOURCE") {
+		t.Fatalf("kb_search(VISIBLE_TIMELINE_EVENT) unexpected: err=%v out=%s", err, srLog)
+	}
+
+	// N6: UnmatchedGuestRefusal fails closed on error, unknown kind, or non-plain kind.
+	if res, stop := UnmatchedGuestRefusal("kb_get", true, true, nil, "", false); !stop || !res.IsError {
+		t.Fatalf("unknown guest kind must be refused: stop=%v res=%+v", stop, res)
+	}
+	if res, stop := UnmatchedGuestRefusal("kb_get", true, true, nil, "bot_group", true); !stop || !res.IsError {
+		t.Fatalf("unmatched typed guest must be refused: stop=%v res=%+v", stop, res)
+	}
+	if _, stop := UnmatchedGuestRefusal("conn_read", true, true, nil, "", true); stop {
+		t.Fatal("verified plain guest should pass to plain connector path")
+	}
+}
+
+func TestScopeSearchConcurrentWithOwnerNoRace(t *testing.T) {
+	h := newHost(t)
+	st := h.e.Store
+	if err := st.PutProject(&kb.Project{Slug: "alpha", Name: "Alpha", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSummary(kb.KindProject, "alpha", "alpha shared cache needle\n"); err != nil {
+		t.Fatal(err)
+	}
+	comp := New(h)
+	guestCtx := WithScope(context.Background(), NewScope([]string{"alpha"}, nil, nil))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 16 {
+		ctx := context.Background()
+		if i%2 == 0 {
+			ctx = guestCtx
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 150 {
+				if _, err := comp.Tool(ctx, "kb_search", json.RawMessage(`{"query":"alpha","kind":"projects"}`)); err != nil {
+					t.Errorf("kb_search err: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
 }

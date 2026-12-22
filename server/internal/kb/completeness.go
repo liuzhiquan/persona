@@ -142,13 +142,16 @@ func (e *Engine) SearchCoverageText(query, kind string, messages bool, limit int
 // SearchCoverage runs one search and returns its rendered text, coverage counters, truncation state and whether
 // alias OR groups were active. The multiple return values avoid adding an exported legacy-package record type.
 func (e *Engine) SearchCoverage(query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool, bool) {
-	return e.SearchCoverageScoped(query, kind, messages, limit, skipPath, nil, skip...)
+	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
+	report := e.searchTieredCovered(c, query, kind, messages, limit, skipPath, skip...)
+	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits), report.AliasExpanded
 }
 
 // SearchCoverageScoped is SearchCoverage with an optional per-file text scrubber applied before matching
-// (used by scoped guest readers to strip excluded metadata fields from JSON files before scanning).
+// (used by scoped guest readers to strip excluded metadata fields and timeline sources before scanning,
+// and skip probing extraDirs).
 func (e *Engine) SearchCoverageScoped(query, kind string, messages bool, limit int, skipPath func(string) bool, scrubText func(rel, raw string) string, skip ...func(string) bool) (string, int, []string, bool, bool) {
 	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
-	report := e.searchTieredCoveredWithScrub(c, query, kind, messages, limit, skipPath, scrubText, skip...)
+	report := e.searchTieredCoveredWithScrub(c, query, kind, messages, limit, skipPath, scrubText, true, skip...)
 	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits), report.AliasExpanded
 }

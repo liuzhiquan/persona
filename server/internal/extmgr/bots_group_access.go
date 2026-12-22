@@ -242,12 +242,41 @@ func checkGroupKBScope(in *assistantwire.FeishuGroupKBScope, field string) (*ass
 	if err != nil {
 		return nil, err
 	}
+	if !in.Enabled && len(projects) == 0 && len(topics) == 0 && len(tags) == 0 {
+		return nil, nil
+	}
 	return &assistantwire.FeishuGroupKBScope{
 		Enabled:  in.Enabled,
 		Projects: projects,
 		Topics:   topics,
 		Tags:     tags,
 	}, nil
+}
+
+// keptGroupKBScopes gives each allowed chat the kb_scope it was sent with, or, for one sent
+// without the field (e.g. an older client that does not know about kb_scope), preserves the
+// stored scope from before. An explicit empty value clears it.
+func keptGroupKBScopes(chats []botGroupMember, in []assistantwire.FeishuGroupChat, before *botGroupAccess) {
+	if before == nil {
+		return
+	}
+	for i := range chats {
+		if in[i].KBScope == nil {
+			chats[i].KBScope = before.kbScope(chats[i].ID)
+		}
+	}
+}
+
+func (g *botGroupAccess) kbScope(chatID string) *assistantwire.FeishuGroupKBScope {
+	if g == nil || chatID == "" {
+		return nil
+	}
+	for _, c := range g.AllowedChats {
+		if c.ID == chatID {
+			return cloneGroupKBScope(c.KBScope)
+		}
+	}
+	return nil
 }
 
 // checkGroupMembers is checkHandoffChats' rule for one of the four lists: trimmed ids, no whitespace, no repeats, bounded.
@@ -344,6 +373,7 @@ func (h *Manager) setGroupAccess(ctx context.Context, in assistantwire.FeishuGro
 		b.mu.Unlock()
 		return botGroupAccess{}, &groupAccessConflict{}
 	}
+	keptGroupKBScopes(next.AllowedChats, in.Policy.AllowedChats, before)
 	next.Revision = in.Revision + 1
 	if groupAccessEqual(before, &next) {
 		next.Revision = before.Revision

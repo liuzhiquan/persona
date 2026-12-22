@@ -661,6 +661,9 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 				}
 				return s.roomToolCall(ctx, rec, p.Name(), p.Args())
 			}
+			if res, stop := s.unmatchedGuestRefusal(ctx, machine, p.SessionID(), p.Name(), p.Guest()); stop {
+				return res
+			}
 			res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), p.Assistant(), p.Origin())
 			if p.Assistant() {
 				res = s.a2aAttachInTurn(ctx, session, res, machine)

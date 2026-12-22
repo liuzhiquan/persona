@@ -90,7 +90,18 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if scoped && len(skips) == 0 {
 			skips = []func(string) bool{kb.PrivateProfileLine}
 		}
-		out, total, ids, truncated, aliasExpanded := e.SearchCoverageScoped(a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
+		var (
+			out           string
+			total         int
+			ids           []string
+			truncated     bool
+			aliasExpanded bool
+		)
+		if scoped {
+			out, total, ids, truncated, aliasExpanded = e.SearchCoverageScoped(a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
+		} else {
+			out, total, ids, truncated, aliasExpanded = e.SearchCoverage(a.Query, a.Kind, messages, limit, skipPath, skips...)
+		}
 		if out == "" {
 			l := c.host.Lang(ctx)
 			if strings.TrimSpace(a.Query) == "" {

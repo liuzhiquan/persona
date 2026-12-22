@@ -318,7 +318,7 @@ func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
 	if ok && s.scrubText != nil {
 		if scrubbed := s.scrubText(rel, t.raw); scrubbed != t.raw {
 			lower := fold(scrubbed)
-			t = &findText{stat: t.stat, raw: scrubbed, lower: lower, same: lower == scrubbed, gen: t.gen}
+			t = &findText{stat: t.stat, raw: scrubbed, lower: lower, same: lower == scrubbed}
 		}
 	}
 	if s.alias != nil && s.mode == fallbackNone {
@@ -612,11 +612,11 @@ func (e *Engine) searchTieredScoped(query, kindFilter string, messages bool, lim
 func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) searchReport {
-	return e.searchTieredCoveredWithScrub(coverage, query, kindFilter, messages, limit, skipPath, nil, skip...)
+	return e.searchTieredCoveredWithScrub(coverage, query, kindFilter, messages, limit, skipPath, nil, false, skip...)
 }
 
 func (e *Engine) searchTieredCoveredWithScrub(coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
-	scrubText func(rel, raw string) string, skip ...func(line string) bool,
+	scrubText func(rel, raw string) string, skipExtraDirs bool, skip ...func(line string) bool,
 ) searchReport {
 	ws := words(query)
 	report := searchReport{Query: query, Words: ws}
@@ -624,10 +624,10 @@ func (e *Engine) searchTieredCoveredWithScrub(coverage *searchCoverage, query, k
 		return report
 	}
 
-	// Both match modes use the same directory probes for this search. Skip probing extraDirs
-	// completely when skipPath already excludes absolute paths outside the archive (e.g. scoped guests).
+	// Both match modes use the same directory probes for this search. Group scopes skip probing
+	// extraDirs entirely so neither files nor timeout notices leak; meeting rooms keep main's behavior.
 	var extraDirs []string
-	if kindFilter == "" && (skipPath == nil || !skipPath("/__extra_dir_probe__")) {
+	if kindFilter == "" && !skipExtraDirs {
 		for _, dir := range e.ExtraDirs {
 			readable, unanswered := e.extraDirAnswers(dir)
 			if readable {

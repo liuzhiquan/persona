@@ -35,24 +35,25 @@ func (s *Service) StartGroupGuest(ctx context.Context, group, text, launcher str
 
 // SendGroupGuest sends one later question into the conversation that already answers group.
 func (s *Service) SendGroupGuest(ctx context.Context, machine, session, turn, text string) error {
-	if err := s.sendOnce(ctx, machine, map[string]any{"session_id": session, "text": text, "client_msg_id": "bg:" + turn}); err != nil {
-		if sessionNotFound(err) {
-			return larkhost.ErrGuestGone
-		}
-		return err
+	err := s.sendOnce(ctx, machine, map[string]any{"session_id": session, "text": text, "client_msg_id": "bg:" + turn})
+	if err != nil && sessionNotFound(err) {
+		return larkhost.ErrGuestGone
 	}
-	return nil
+	return err
 }
 
 func (s *Service) fetchGroupKBScope(ctx context.Context, chatID string, out *assistantwire.FeishuGroupKBScope) error {
 	return s.appCall(ctx, AppFeishu, assistantwire.FeishuGroupKBScopeGet, map[string]any{"chat_id": chatID}, out)
 }
-
 func (s *Service) groupGuestListed(ctx context.Context, key string, allowed []string) []proto.Tool {
 	return kbtools.FilterGroupListed(s.larkModule().HandoffTools(), exttools.GuestConnectors(ctx, s.ext),
 		func() []proto.Tool { return s.mcpTools(ctx, true) }, allowed, kbtools.ResolveGroupKBScope(ctx, key, s.fetchGroupKBScope), isPrivateKnowledgeTool)
 }
-
+func (s *Service) unmatchedGuestRefusal(ctx context.Context, machine, session, name string, guestHint bool) (proto.ToolResult, bool) {
+	_, guest, err := s.guestOf(ctx, machine, session)
+	kind, ok := s.guestKindOf(ctx, machine, session)
+	return kbtools.UnmatchedGuestRefusal(name, guest, guestHint, err, kind, ok)
+}
 func (s *Service) groupGuestToolCall(ctx context.Context, machine, session, key, name string, args json.RawMessage, origin string) proto.ToolResult {
 	lark := s.larkModule()
 	if res, own := lark.GuestToolCall(ctx, key, session, name, args); own {

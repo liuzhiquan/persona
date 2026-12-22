@@ -470,6 +470,12 @@ func projectChildren(parents map[string]string) map[string][]string {
 
 // ProjectTreeOf is project slug's place in the tree: its parent and the way down to it, its children, its milestones.
 func (e *Engine) ProjectTreeOf(slug string) (ProjectTree, bool) {
+	return e.ProjectTreeOfFiltered(slug, nil)
+}
+
+// ProjectTreeOfFiltered is ProjectTreeOf with an optional hidden predicate: hidden ancestors and
+// children are omitted, and each visible node's Children count reflects only children visible under hidden.
+func (e *Engine) ProjectTreeOfFiltered(slug string, hidden func(kind, id string) bool) (ProjectTree, bool) {
 	all := e.Store.Projects()
 	by := map[string]*Project{}
 	for _, p := range all {
@@ -481,9 +487,21 @@ func (e *Engine) ProjectTreeOf(slug string) (ProjectTree, bool) {
 	}
 	parents := e.projectParents(all)
 	kids := projectChildren(parents)
+	visibleChildCount := func(parentSlug string) int {
+		if hidden == nil {
+			return len(kids[parentSlug])
+		}
+		n := 0
+		for _, k := range kids[parentSlug] {
+			if !hidden(KindProject, k) {
+				n++
+			}
+		}
+		return n
+	}
 	ref := func(q *Project) ProjectRef {
 		return ProjectRef{ID: q.Slug, Name: q.Name, Status: q.Status, OneLine: q.OneLine, Updated: q.Updated,
-			Children: len(kids[q.Slug]), Milestones: len(q.Milestones)}
+			Children: visibleChildCount(q.Slug), Milestones: len(q.Milestones)}
 	}
 	t := ProjectTree{Ancestors: []ProjectRef{}, Children: []ProjectRef{}, Milestones: p.Milestones, Depth: 1,
 		ParentLocked: slices.Contains(p.LockedFields, "parent")}
@@ -492,6 +510,9 @@ func (e *Engine) ProjectTreeOf(slug string) (ProjectTree, bool) {
 	}
 	for at, seen := parents[slug], map[string]bool{slug: true}; at != "" && !seen[at]; at = parents[at] {
 		seen[at] = true
+		if hidden != nil && hidden(KindProject, at) {
+			continue
+		}
 		t.Ancestors = append([]ProjectRef{ref(by[at])}, t.Ancestors...)
 	}
 	t.Depth += len(t.Ancestors)
@@ -500,6 +521,9 @@ func (e *Engine) ProjectTreeOf(slug string) (ProjectTree, bool) {
 		t.Parent = &parent
 	}
 	for _, k := range kids[slug] {
+		if hidden != nil && hidden(KindProject, k) {
+			continue
+		}
 		t.Children = append(t.Children, ref(by[k]))
 	}
 	slices.SortFunc(t.Children, func(a, b ProjectRef) int { return strings.Compare(normName(a.Name), normName(b.Name)) })

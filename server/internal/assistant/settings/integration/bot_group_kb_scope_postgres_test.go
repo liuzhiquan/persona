@@ -175,7 +175,7 @@ func newGroupGuestEnv(t *testing.T, connectors []string) *groupGuestEnv {
 	case <-time.After(15 * time.Second):
 		t.Fatal("extmgr host did not start")
 	}
-	kbDir := t.TempDir()
+	kbDir := unmaskedKBTempDir(t)
 	extraDir := t.TempDir()
 	seedAdversarialKB(t, kbDir, extraDir)
 
@@ -269,6 +269,20 @@ func (e *groupGuestEnv) callTool(machine, session, name string, args map[string]
 		e.t.Fatalf("mcp.call(%s) unexpected type %T", name, res)
 	}
 	return out
+}
+
+// unmaskedKBTempDir places the test KB directory under /dev/shm when available so botcard.GuestSafeText
+// does not mask it via its /home or /tmp rules; that ensures kb_get's own path hiding is actually exercised.
+func unmaskedKBTempDir(t *testing.T) string {
+	t.Helper()
+	if st, err := os.Stat("/dev/shm"); err == nil && st.IsDir() {
+		dir, err := os.MkdirTemp("/dev/shm", "persona-kb-scope-")
+		if err == nil {
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			return dir
+		}
+	}
+	return t.TempDir()
 }
 
 func groupToolText(res proto.ToolResult) string {
@@ -693,6 +707,75 @@ func TestGroupGuestKBScopeAdversarial_PromptInjectedArgumentsGetNothing(t *testi
 		txt := groupToolText(res)
 		if !res.IsError || strings.Contains(txt, "SECRET_") || strings.Contains(txt, "BETA_VISIBLE") || strings.Contains(txt, "root:") {
 			t.Fatalf("kb_get(%v) was not blocked cleanly: %+v", args, res)
+		}
+	}
+}
+
+// Adversarial Case 8: provenance evidence, unlisted metadata fields, timeline sources/Moments,
+// and omitted-kb_scope preservation over real Postgres.
+func TestGroupGuestKBScopeAdversarial_ProvenanceTimelineAndOmittedPreserve(t *testing.T) {
+	env := newGroupGuestEnv(t, nil)
+	st, err := kb.NewStore(env.kbDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &kb.Engine{Store: st}
+	// Extension-written provenance referencing a private DM on allowed project alpha.
+	if _, err := eng.ApplyExtension(kb.KindProject, "alpha", kb.Update{Note: "Public status"}, kb.ExtensionWrite{
+		Extension: "organizer",
+		Evidence:  []kb.Evidence{{Chat: "oc-private-dm", Day: "2026-12-19", N: 7, Note: "SECRET_PROV_DM_EXCERPT"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Timeline entries with private chat source, recording source, and Moments post.
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	_ = st.AppendLog("alpha", at, "SECRET_LOG_CHAT_NAME", "VISIBLE_SHIPPED_UPDATE")
+	_ = st.AppendLog("alpha", at.Add(time.Minute), "录音 · SECRET_LOG_REC_NAME", "VISIBLE_REC_UPDATE")
+	_ = st.AppendLog("alpha", at.Add(2*time.Minute), "公司圈 · SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY")
+
+	env.putPolicy(assistantwire.FeishuGroupAccessPolicy{
+		Mode: assistantwire.FeishuGroupEveryoneInAllowedChats,
+		AllowedChats: []assistantwire.FeishuGroupChat{{
+			ChatID:  "oc_group_a",
+			KBScope: &assistantwire.FeishuGroupKBScope{Enabled: true, Projects: []string{"alpha"}},
+		}},
+	})
+	// Simulate an older client saving group-access without kb_scope: scope must be preserved.
+	env.putPolicy(assistantwire.FeishuGroupAccessPolicy{
+		Mode:          assistantwire.FeishuGroupEveryoneInAllowedChats,
+		PerChatHourly: 30,
+		AllowedChats:  []assistantwire.FeishuGroupChat{{ChatID: "oc_group_a"}},
+	})
+
+	machine, session, err := env.service.StartGroupGuest(env.ctx, "oc_group_a/om_1", "q", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range []string{"", "all", "meta", "compact", "log"} {
+		res := env.callTool(machine, session, "kb_get", map[string]any{"kind": "projects", "id": "alpha", "section": sec})
+		if res.IsError {
+			t.Fatalf("kb_get(alpha, %q) failed after omitted-kb_scope PUT: %+v", sec, res)
+		}
+		txt := groupToolText(res)
+		for _, secret := range []string{
+			"oc-private-dm", "SECRET_PROV_DM_EXCERPT", "provenance",
+			"SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME", "SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY",
+			env.kbDir,
+		} {
+			if strings.Contains(txt, secret) {
+				t.Fatalf("kb_get(alpha, section=%q) leaked %q:\n%s", sec, secret, txt)
+			}
+		}
+		if sec == "" || sec == "all" || sec == "log" {
+			if !strings.Contains(txt, "VISIBLE_SHIPPED_UPDATE") || !strings.Contains(txt, "VISIBLE_REC_UPDATE") {
+				t.Fatalf("kb_get(alpha, section=%q) missing scrubbed timeline content:\n%s", sec, txt)
+			}
+		}
+	}
+	for _, secret := range []string{"SECRET_PROV_DM_EXCERPT", "oc-private-dm", "SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME", "SECRET_LOG_MOMENT_BODY"} {
+		res := env.callTool(machine, session, "kb_search", map[string]any{"query": secret})
+		if res.IsError || !strings.Contains(groupToolText(res), `"total_candidates":0`) {
+			t.Fatalf("kb_search(%s) leaked:\n%s", secret, groupToolText(res))
 		}
 	}
 }

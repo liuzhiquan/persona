@@ -59,6 +59,21 @@ func RunGroupGuestTool(
 	return DispatchGroupKB(ctx, name, args, ResolveGroupKBScope(ctx, groupKey, fetch), withOutward, runKB, hosts)
 }
 
+// UnmatchedGuestRefusal fails closed when a guest session reaches the fallback MCP call path:
+// if guest lookup fails, or if the session is a guest whose kind cannot be read or is non-plain
+// (meaning its typed dispatcher did not handle it), the call is refused instead of falling through.
+func UnmatchedGuestRefusal(name string, guest, guestHint bool, guestErr error, kind string, kindOK bool) (proto.ToolResult, bool) {
+	if guestErr != nil {
+		return proto.TextResult("tool unavailable for the moment: "+name, true), true
+	}
+	if guest || guestHint {
+		if !kindOK || kind != "" {
+			return proto.TextResult("unknown tool "+name, true), true
+		}
+	}
+	return proto.ToolResult{}, false
+}
+
 // GroupStartTools builds the tool allowlist registered for a new bot_group guest session:
 // the reply tool(s) from handoff, owner-listed connector tools that still pass checkConnector,
 // and the three read-only KB tools if and only if scope.Active() is true. Any kb_* names

@@ -113,9 +113,43 @@ func TestGroupAccessKBScopePolicyAndTurn(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("put updated scope: %d %v", code, out)
 	}
+	rev = int(out["revision"].(float64))
 	turn2 := w.takeGuest(t, "om_kb2", "ou_s", "check beta", topicChat, "omt_2")
 	w.h.finishGuest(string(turn2.ID), "posted")
 	if turn2.KBScopeHash == "" || turn2.KBScopeHash == turn1.KBScopeHash {
 		t.Fatalf("KBScopeHash did not change after scope update: before=%q after=%q", turn1.KBScopeHash, turn2.KBScopeHash)
+	}
+
+	// 5. Omitting kb_scope in a later PUT (e.g. older Apple client) preserves the stored kb_scope.
+	code, out = w.groupPut(t, fmt.Sprintf(`{"revision":%d,"policy":{"mode":"everyone_in_allowed_chats","per_chat_hourly":40,"allowed_chats":[{"chat_id":%q,"name":"Oncall"}]}}`, rev, topicChat))
+	if code != 200 {
+		t.Fatalf("put without kb_scope: %d %v", code, out)
+	}
+	rev = int(out["revision"].(float64))
+	raw, err = w.h.feishuCall(context.Background(), assistantwire.FeishuGroupKBScopeGet, []byte(fmt.Sprintf(`{"chat_id":%q}`, topicChat)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(raw)
+	scope = assistantwire.FeishuGroupKBScope{}
+	_ = json.Unmarshal(b, &scope)
+	if !scope.Active() || !slices.Equal(scope.Projects, []string{"beta"}) {
+		t.Fatalf("omitting kb_scope cleared stored scope: %+v", scope)
+	}
+
+	// 6. Explicitly sending an empty kb_scope ({}) clears the stored scope.
+	code, out = w.groupPut(t, fmt.Sprintf(`{"revision":%d,"policy":{"mode":"everyone_in_allowed_chats","per_chat_hourly":40,"allowed_chats":[{"chat_id":%q,"name":"Oncall","kb_scope":{}}]}}`, rev, topicChat))
+	if code != 200 {
+		t.Fatalf("put explicit empty kb_scope: %d %v", code, out)
+	}
+	raw, err = w.h.feishuCall(context.Background(), assistantwire.FeishuGroupKBScopeGet, []byte(fmt.Sprintf(`{"chat_id":%q}`, topicChat)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(raw)
+	scope = assistantwire.FeishuGroupKBScope{}
+	_ = json.Unmarshal(b, &scope)
+	if scope.Active() {
+		t.Fatalf("explicit empty kb_scope did not clear stored scope: %+v", scope)
 	}
 }

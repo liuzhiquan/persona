@@ -106,7 +106,7 @@ func renderSection(
 	case "summary":
 		return FitKBGet(prefix+renderKBGetSummary(e, kind, d, limit, offset, minutesActions, recapActions), d.Path)
 	case "log":
-		return FitKBGet(prefix+renderKBGetLog(e, kind, d, limit, offset), d.Path)
+		return FitKBGet(prefix+renderKBGetLog(e, kind, d, limit, offset, scopeHidden != nil), d.Path)
 	case "memory":
 		return FitKBGet(renderKBGetMemory(e, kind, d, limit, offset, loc), d.Path)
 	case "messages":
@@ -122,13 +122,18 @@ func projectTreeTextFor(e *kb.Engine, kind, id string, restricted bool, scopeHid
 	if kind != kb.KindProject {
 		return ""
 	}
+	if scopeHidden != nil {
+		t, ok := e.ProjectTreeOfFiltered(id, scopeHidden)
+		if !ok {
+			return ""
+		}
+		return ProjectTreeText(t)
+	}
 	t, ok := e.ProjectTreeOf(id)
 	if !ok {
 		return ""
 	}
-	if scopeHidden != nil {
-		t = kb.FilterProjectTree(t, scopeHidden)
-	} else if restricted {
+	if restricted {
 		t = kb.FilterProjectTree(t, hideForGrant(e, nil))
 	}
 	return ProjectTreeText(t)
@@ -436,7 +441,7 @@ func renderKBGetSummary(
 	return b.String()
 }
 
-func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int) string {
+func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int, scoped bool) string {
 	if limit <= 0 {
 		limit = kbGetDefaultLogLimit
 	}
@@ -449,19 +454,32 @@ func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int) 
 	var all []string
 	var more bool
 	if kind == kb.KindProject {
-		want := offset + limit + 1 // +1 probe to report whether older entries remain
-		fetched := e.Store.Log(d.ID, want)
-		more = len(fetched) > offset+limit
-		if more {
-			fetched = fetched[len(fetched)-(offset+limit):]
+		if scoped {
+			raw, err := os.ReadFile(filepath.Join(d.Path, "log.md"))
+			if err == nil {
+				all = kb.ScrubGuestLogLines(strings.Split(strings.TrimRight(string(raw), "\n"), "\n"))
+				more = len(all) > offset+limit
+			}
+		} else {
+			want := offset + limit + 1 // +1 probe to report whether older entries remain
+			fetched := e.Store.Log(d.ID, want)
+			more = len(fetched) > offset+limit
+			if more {
+				fetched = fetched[len(fetched)-(offset+limit):]
+			}
+			all = fetched
 		}
-		all = fetched
 	} else {
 		raw, err := os.ReadFile(filepath.Join(d.Path, "log.md"))
 		if err == nil {
-			for _, ln := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
-				if strings.TrimSpace(ln) != "" {
-					all = append(all, ln)
+			lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+			if scoped {
+				all = kb.ScrubGuestLogLines(lines)
+			} else {
+				for _, ln := range lines {
+					if strings.TrimSpace(ln) != "" {
+						all = append(all, ln)
+					}
 				}
 			}
 			more = len(all) > offset+limit
