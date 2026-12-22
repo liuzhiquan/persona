@@ -174,7 +174,7 @@ func (s *Service) clearPlaceholderState(ctx context.Context, todo string, remove
 	}
 	if removeEntry {
 		delete(b.doc.Turns, todo)
-		delete(b.closed, SessionRef{MachineID: e.Machine, SessionID: e.Session})
+		b.proofs.ClearClosed(e.Machine, e.Session)
 	} else {
 		e.State = turnBefore
 		e.Placeholder = nil

@@ -615,8 +615,7 @@ func newTasksState() tasksState {
 		overlapCache:         map[string]planOverlapCache{},
 		overlapRefresh:       map[string]uint64{},
 		turns: turnsState{again: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
-			retry:  map[turnRecoveryKey]turnRetry{},
-			closed: map[SessionRef]rowProof{}}}
+			retry: map[turnRecoveryKey]turnRetry{}}}
 }
 
 // ---- plans and the feed: storage ----

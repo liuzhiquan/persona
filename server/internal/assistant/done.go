@@ -608,8 +608,8 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 		s.discardTurnJudgment(ctx, t.ID, work, false)
 		return
 	}
-	var since time.Time
-	if since, worked = effectiveWorkFor(t, work, worked); !worked {
+	since, workedNow := effectiveWorkFor(t, work, worked)
+	if !workedNow {
 		since = t.CreatedAt
 	}
 	if s.closedSince(t.ID, since) {

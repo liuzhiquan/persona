@@ -427,14 +427,16 @@ func FormatResumedAcceptWaitForRound(
 	agentAt func(i int) (machine, sessionID, title string, listed, unreachable, settled, activeWork bool, stateOverride string, row proto.Session),
 	lastRoundInterrupted bool,
 ) string {
-	unconfirmed := false
+	hasUnreachable, hasMissing := false, false
 	for i := range count {
 		_, _, _, listed, unreachable, _, activeWork, _, _ := agentAt(i)
 		if listed && !unreachable && activeWork {
 			return ""
 		}
-		if unreachable || !listed {
-			unconfirmed = true
+		if unreachable {
+			hasUnreachable = true
+		} else if !listed {
+			hasMissing = true
 		}
 	}
 	holders := FormatSettleHoldersWithState(count, func(i int) (string, string, string, bool, bool, bool, string, proto.Session) {
@@ -442,10 +444,14 @@ func FormatResumedAcceptWaitForRound(
 		return machine, sid, title, listed, unreachable, settled, override, row
 	})
 	if holders != "" {
-		if unconfirmed {
-			return "waiting to confirm agent status; settle held by " + holders
+		switch {
+		case hasUnreachable:
+			return "waiting to confirm agent status; settle held by " + holders + "; wait for the machine to reconnect or re-dispatch work"
+		case hasMissing:
+			return "waiting to confirm agent status; settle held by " + holders + "; check the unlisted session's transcript or re-dispatch work to a new agent"
+		default:
+			return "all agents have stopped; waiting on settle held by " + holders + "; check the agent's transcript or re-dispatch work"
 		}
-		return "all agents have stopped; waiting on settle held by " + holders
 	}
 	if lastRoundInterrupted {
 		return "the latest round was interrupted; continue or re-dispatch work"

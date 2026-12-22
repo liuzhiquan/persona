@@ -225,14 +225,7 @@ func (s *Service) taskRuntimeSettled(ctx context.Context, t Todo) bool {
 	cur := currentTaskAgents(agents, gone)
 	if reached {
 		cur = s.stoppedHistory(ctx, t, cur, gone)
-		if c, missing := s.missingPendingTurnAgent(ctx, t, cur); missing {
-			items, read := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
-			end, closed := turnEndOf(items)
-			e, known := s.turnOf(ctx, t.ID)
-			if read && closed && known && e.of(c, end) {
-				cur = append(cur, c) // fresh transcript proof, never absence alone
-			}
-		}
+		cur = s.restoreUnlistedPendingAgents(ctx, t, cur, gone)
 	}
 	return reached && taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, cur), gone)
 }

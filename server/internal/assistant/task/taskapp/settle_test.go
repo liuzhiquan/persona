@@ -197,14 +197,25 @@ func TestFormatSettleHoldersAndResumedAcceptWait(t *testing.T) {
 		t.Fatalf("settled parent should not be listed as settle holder: %q", holders)
 	}
 
-	// All agents stopped with an unreachable machine: refusal must NOT claim all agents stopped.
+	// All agents stopped with an unreachable machine: refusal must NOT claim all agents stopped and guides recovery.
 	wait := FormatResumedAcceptWait(len(items), func(i int) (string, string, string, bool, bool, bool, bool, proto.Session) {
 		it := items[i]
 		return it.machine, it.sid, it.title, it.listed, it.unreachable, it.settled, it.aw, it.row
 	})
 	err := StaleAcceptRefusalWithDetail("todo_1", "accepted", true, true, new(time.Now()), wait)
-	if err == nil || !strings.Contains(err.Error(), "waiting to confirm agent status") || strings.Contains(err.Error(), "all agents have stopped") || !strings.Contains(err.Error(), "box-a / Codex helper") {
+	if err == nil || !strings.Contains(err.Error(), "waiting to confirm agent status") || strings.Contains(err.Error(), "all agents have stopped") || !strings.Contains(err.Error(), "box-a / Codex helper") || !strings.Contains(err.Error(), "reconnect or re-dispatch") {
 		t.Fatalf("unexpected refusal with unreachable machine: %v", err)
+	}
+
+	// Reachable machine with an unlisted (missing) session: guides checking transcript or re-dispatching.
+	missingOnly := []item{{machine: "box-a", sid: "gone-04", title: "Gone worker", listed: false, unreachable: false, settled: false}}
+	waitMissing := FormatResumedAcceptWait(len(missingOnly), func(i int) (string, string, string, bool, bool, bool, bool, proto.Session) {
+		it := missingOnly[i]
+		return it.machine, it.sid, it.title, it.listed, it.unreachable, it.settled, it.aw, it.row
+	})
+	errMissing := StaleAcceptRefusalWithDetail("todo_1", "accepted", true, true, new(time.Now()), waitMissing)
+	if errMissing == nil || !strings.Contains(errMissing.Error(), "box-a / Gone worker (missing)") || !strings.Contains(errMissing.Error(), "check the unlisted session's transcript or re-dispatch work to a new agent") {
+		t.Fatalf("unexpected refusal for missing unlisted session: %v", errMissing)
 	}
 
 	// All agents listed and stopped with a settle holder: accept refusal says all agents stopped and names holder.

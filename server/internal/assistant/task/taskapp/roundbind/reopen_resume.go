@@ -2,6 +2,8 @@ package roundbind
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,21 +141,26 @@ func ClassifyUnconfirmedEnd(suppressedKey, endKey string, closed, awaitingAnswer
 // ConfirmUnconfirmedIdle verifies whether every active agent of a task with a persisted
 // unconfirmed compaction edge is now genuinely idle with no open turn or new closed turn.
 // Unreachable, active, blocked, unreadable, open, or newly-finished agents fail closed (returning
-// false and invoking onNewTurn for newly closed turns); only confirmed idle compaction calls
-// clearUnconfirmed and returns true.
+// false and invoking onNewTurn for newly closed turns). When any active agent is missing from
+// sessions, idle is never confirmed: unlisted agents are inspected via inspectUnlisted (settling
+// and judging any newly closed round while keeping the marker on unreadable/open transcripts) and
+// ConfirmUnconfirmedIdle returns false. Only when every active agent is listed and positively
+// confirmed as idle compaction does it call clearUnconfirmed and return true.
 func ConfirmUnconfirmedIdle(
 	suppressedKey string,
-	reached, hasActive bool,
+	reached bool,
+	activeCount int,
 	sessions []proto.Session,
 	sessionBlocked func(proto.Session) bool,
 	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
 	onNewTurn func(proto.Session),
+	inspectUnlisted func() (refuse bool, judge func()),
 	clearUnconfirmed func(),
 ) bool {
 	if !reached {
 		return false
 	}
-	if !hasActive {
+	if activeCount <= 0 {
 		clearUnconfirmed()
 		return true
 	}
@@ -178,15 +185,26 @@ func ConfirmUnconfirmedIdle(
 			return false
 		}
 	}
+	if len(sessions) < activeCount {
+		if inspectUnlisted != nil {
+			if refuse, judge := inspectUnlisted(); !refuse && judge != nil {
+				judge()
+			}
+		}
+		return false
+	}
 	clearUnconfirmed()
 	return true
 }
 
-// ConfirmUnconfirmedIdleTracked is ConfirmUnconfirmedIdle where newly finished turns are settled
-// via GoUnderTrackedGate so shutdown waits for them and Stop cancels their context.
+// ConfirmUnconfirmedIdleTracked is ConfirmUnconfirmedIdle where newly finished turns (both listed
+// and unlisted) are settled via GoUnderTrackedGate so shutdown waits for them and Stop cancels
+// their context.
 func ConfirmUnconfirmedIdleTracked(
 	suppressedKey string,
-	reached, hasActive, settling bool,
+	reached bool,
+	activeCount int,
+	settling bool,
 	recover *RecoverGate,
 	judging *Judging,
 	ctx context.Context,
@@ -194,10 +212,22 @@ func ConfirmUnconfirmedIdleTracked(
 	sessionBlocked func(proto.Session) bool,
 	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
 	settleNewTurn func(context.Context, proto.Session),
+	inspectUnlisted func() (refuse bool, judge func(context.Context)),
 	clearUnconfirmed func(),
 ) bool {
-	return ConfirmUnconfirmedIdle(suppressedKey, reached, hasActive, sessions, sessionBlocked, readTurn, func(c proto.Session) {
+	return ConfirmUnconfirmedIdle(suppressedKey, reached, activeCount, sessions, sessionBlocked, readTurn, func(c proto.Session) {
 		GoUnderTrackedGate(settling, recover, judging, ctx, "", func(gctx context.Context) { settleNewTurn(gctx, c) })
+	}, func() (bool, func()) {
+		if inspectUnlisted == nil {
+			return false, nil
+		}
+		refuse, judge := inspectUnlisted()
+		if refuse || judge == nil {
+			return refuse, nil
+		}
+		return false, func() {
+			GoUnderTrackedGate(settling, recover, judging, ctx, "", judge)
+		}
 	}, clearUnconfirmed)
 }
 
@@ -384,7 +414,7 @@ func UnconfirmedAcceptWaitDetail(sessions []proto.Session) string {
 	if len(parts) > 0 {
 		return "its start is not confirmed yet; agent active or blocked: " + strings.Join(parts, ", ")
 	}
-	return "its start is not confirmed yet (node not answering or transcript check pending)"
+	return "its start is not confirmed yet (node not answering or transcript check pending); wait for confirmation or re-dispatch work"
 }
 
 // ClassifyResumedPrecheck decides whether recoverUnjudgedResumed should proceed, skip, or clear a
@@ -920,40 +950,35 @@ func OpenRowCached(ok, sameLook, weak bool, at, now time.Time, weakTTL, strongTT
 	return false, true
 }
 
-// ReconcileUnlistedResumed decides how task_review(accepted) reconciles a stopped resumed task
-// whose active agents are all unlisted on reachable nodes:
-//   - An unreadable transcript does not block finish (the deadlock fix).
+// InspectUnlistedResumed inspects unlisted active agents on reachable nodes:
+//   - An unreadable transcript does not block finish/settle (returns refuse=false, no judge).
 //   - Any readable transcript with an unanswered prompt, open turn, interrupted turn, or
-//     failed/deferred ledger entry refuses (neither finish nor judge).
-//   - Any readable transcript with a closed unjudged turn not covered by checkAt (!checkCovers,
-//     endAt > checkAt, or work no longer current) invokes the newest such agent's judge callback
-//     so the new round is settled and judged before acceptance.
-//   - Only when every unlisted active agent is unreadable, empty, covered by checkAt, or already
-//     judged on the ledger does finish() run.
-func ReconcileUnlistedResumed(
+//     failed/deferred/non-done ledger entry returns refuse=true (neither finish nor judge).
+//   - Any readable transcript with a closed unjudged turn not covered by checkAt returns the
+//     newest such agent's judge callback.
+func InspectUnlistedResumed(
 	count int,
 	checkCovers bool,
 	checkAt time.Time,
 	workCurrent bool,
 	stopped func() bool,
 	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
-	finish func(),
-) {
+) (bool, func()) {
 	var judgeFn func()
 	var judgeEnd time.Time
 	for i := 0; i < count; i++ {
 		if stopped != nil && stopped() {
-			return
+			return true, nil
 		}
 		read, closed, endAt, awaitingAnswer, interrupted, items, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked, fn := inspect(i)
 		if stopped != nil && stopped() {
-			return
+			return true, nil
 		}
 		if !read {
 			continue
 		}
 		if awaitingAnswer || transcript.HasOpenTurn(items) {
-			return
+			return true, nil
 		}
 		if !closed {
 			continue
@@ -962,11 +987,11 @@ func ReconcileUnlistedResumed(
 			continue
 		}
 		if interrupted {
-			return
+			return true, nil
 		}
 		if matchesLedger {
 			if !ledgerDone || ledgerBlocked {
-				return
+				return true, nil
 			}
 			if ledgerJudged {
 				continue
@@ -977,13 +1002,173 @@ func ReconcileUnlistedResumed(
 		}
 	}
 	if stopped != nil && stopped() {
+		return true, nil
+	}
+	return false, judgeFn
+}
+
+// ReconcileUnlistedResumed decides how task_review(accepted) reconciles a stopped resumed task
+// whose active agents are all unlisted on reachable nodes.
+func ReconcileUnlistedResumed(
+	count int,
+	checkCovers bool,
+	checkAt time.Time,
+	workCurrent bool,
+	stopped func() bool,
+	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	finish func(),
+) {
+	ReconcileResumedWithUnlisted(false, count, checkCovers, checkAt, workCurrent, stopped, inspect, nil, nil, finish)
+}
+
+// ReconcileResumedWithUnlisted coordinates accept-time reconciliation when one or more active
+// unsuperseded agents are unlisted on reachable nodes:
+//   - If any unlisted agent refuses (open/awaiting/interrupted/blocked), stops immediately.
+//   - If no listed agents exist, runs the unlisted judge callback or finish.
+//   - If listed agents exist and an unlisted agent needs judgment, runs that judge callback only
+//     after listedSettled confirms every listed agent is stopped, settled, and not open.
+//   - If listed agents exist and every unlisted agent is cleared (unreadable, empty, covered, or
+//     already judged), runs recoverListed so listed agents reconcile without waiting on checked
+//     unlisted agents.
+func ReconcileResumedWithUnlisted(
+	hasListed bool,
+	unlistedCount int,
+	checkCovers bool,
+	checkAt time.Time,
+	workCurrent bool,
+	stopped func() bool,
+	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	listedSettled func() bool,
+	recoverListed func(),
+	finish func(),
+) {
+	refuse, judgeFn := InspectUnlistedResumed(unlistedCount, checkCovers, checkAt, workCurrent, stopped, inspect)
+	if refuse || stopped != nil && stopped() {
+		return
+	}
+	if !hasListed {
+		if judgeFn != nil {
+			judgeFn()
+		} else if finish != nil {
+			finish()
+		}
 		return
 	}
 	if judgeFn != nil {
-		judgeFn()
+		if listedSettled == nil || listedSettled() {
+			judgeFn()
+		}
 		return
 	}
-	if finish != nil {
-		finish()
+	if recoverListed != nil {
+		recoverListed()
 	}
+}
+
+// UnlistedPeerSettled reports whether an unlisted active peer agent on a reachable node is safe
+// to restore as settled during pending-turn judgment. An unreadable transcript or a readable
+// non-open clean/empty transcript is settled; an open turn, unanswered prompt, or uncovered
+// interrupted turn keeps settlement blocked.
+func UnlistedPeerSettled(read, closed, awaitingAnswer, interrupted, checkCovers bool, endAt, checkAt time.Time, items []proto.Item) bool {
+	if !read {
+		return true
+	}
+	if awaitingAnswer || transcript.HasOpenTurn(items) {
+		return false
+	}
+	return !(closed && interrupted && (!checkCovers || endAt.After(checkAt)))
+}
+
+// UnlistedRow constructs the synthetic archived read-capable session descriptor used when reading
+// transcripts of active-but-unlisted sessions on a reachable node.
+func UnlistedRow(machine, sid, agent string) proto.Session {
+	return proto.Session{
+		MachineID: machine, SessionID: sid, Agent: agent,
+		Status: proto.StatusDone, Archived: true,
+		Capabilities: &proto.SessionCapabilities{Read: true},
+	}
+}
+
+// UnlistedIndices returns the indices in [0, activeCount) whose (machine, sid) pair is not present
+// in listed.
+func UnlistedIndices(activeCount int, activeAt func(int) (string, string), listed []proto.Session) []int {
+	out := make([]int, 0, activeCount)
+	for i := range activeCount {
+		m, sid := activeAt(i)
+		if !slices.ContainsFunc(listed, func(c proto.Session) bool { return c.MachineID == m && c.SessionID == sid }) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// MarkAllGone clones gone and marks count additional (machine, sid) keys as excluded.
+func MarkAllGone(gone map[[2]string]bool, count int, keyAt func(int) [2]string) map[[2]string]bool {
+	out := maps.Clone(gone)
+	if out == nil {
+		out = map[[2]string]bool{}
+	}
+	for i := range count {
+		out[keyAt(i)] = true
+	}
+	return out
+}
+
+// AllListedSessionsSettled reports whether every listed session passes fresh/settled checks and has
+// no open turn or unanswered prompt in its readable transcript.
+func AllListedSessionsSettled(sessions []proto.Session, rowSettled func(proto.Session) bool, readItems func(proto.Session) ([]proto.Item, bool), awaitingAnswer func([]proto.Item) bool) bool {
+	for _, c := range sessions {
+		if !rowSettled(c) {
+			return false
+		}
+		if items, read := readItems(c); read && (awaitingAnswer(items) || transcript.HasOpenTurn(items)) {
+			return false
+		}
+	}
+	return true
+}
+
+// RestoreUnlistedPending appends verified unlisted active agents to cur when a task has an
+// unjudged pending turnDone entry on the ledger: the ledger-turn agent itself requires fresh
+// closed transcript proof matching the ledger turn, while unlisted peers on reachable nodes are
+// restored when UnlistedPeerSettled holds.
+func RestoreUnlistedPending(
+	cur []proto.Session,
+	activeCount int,
+	activeAt func(int) (machine, sid, agent string, linkedAt time.Time, queued bool),
+	ledgerMachine, ledgerSession string,
+	ledgerAt, ledgerSeen time.Time,
+	ledgerRev int64,
+	checkCovers bool,
+	checkAt time.Time,
+	readItems func(machine, sid string) ([]proto.Item, bool),
+	inspectLedger func(proto.Session, []proto.Item) bool,
+	inspectPeer func(proto.Session, []proto.Item) (closed bool, endAt time.Time, awaitingAnswer, interrupted bool),
+) []proto.Session {
+	for _, i := range UnlistedIndices(activeCount, func(i int) (string, string) {
+		m, sid, _, _, _ := activeAt(i)
+		return m, sid
+	}, cur) {
+		m, sid, agent, linkedAt, queued := activeAt(i)
+		if linkedAt.After(ledgerAt) || queued {
+			continue
+		}
+		items, read := readItems(m, sid)
+		if m == ledgerMachine && sid == ledgerSession {
+			c := proto.Session{MachineID: m, SessionID: sid, Agent: agent, Rev: ledgerRev, UpdatedAt: ledgerSeen, Status: proto.StatusDone}
+			if read && inspectLedger(c, items) {
+				cur = append(cur, c)
+			}
+			continue
+		}
+		c := proto.Session{MachineID: m, SessionID: sid, Agent: agent, Status: proto.StatusDone}
+		closed, endAt, awaiting, interrupted := false, time.Time{}, false, false
+		if read {
+			closed, endAt, awaiting, interrupted = inspectPeer(c, items)
+		}
+		if UnlistedPeerSettled(read, closed, awaiting, interrupted, checkCovers, endAt, checkAt, items) {
+			cur = append(cur, c)
+		}
+	}
+	return cur
 }

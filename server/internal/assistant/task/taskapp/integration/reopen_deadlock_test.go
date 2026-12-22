@@ -28,19 +28,30 @@ type reopenDeadlockHub struct {
 	startMu         sync.Mutex
 	nextSess        int
 	failItems       bool
+	failItemsFor    map[string]bool
 	onDeviceCall    func(context.Context, assistant.DeviceCall)
 	afterDeviceCall func(assistant.DeviceCall)
 }
 
 func (h *reopenDeadlockHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
 	h.startMu.Lock()
-	hook, after, failItems := h.onDeviceCall, h.afterDeviceCall, h.failItems
+	hook, after, failItems, failFor := h.onDeviceCall, h.afterDeviceCall, h.failItems, h.failItemsFor
 	h.startMu.Unlock()
 	if hook != nil {
 		hook(ctx, p)
 	}
-	if failItems && p.Method == assistantwire.DeviceSessionItems {
-		return nil, errors.New("session.items: transcript unavailable")
+	if p.Method == assistantwire.DeviceSessionItems {
+		if failItems {
+			return nil, errors.New("session.items: transcript unavailable")
+		}
+		if len(failFor) > 0 {
+			var args struct {
+				SessionID string `json:"session_id"`
+			}
+			if json.Unmarshal(p.Params, &args) == nil && failFor[args.SessionID] {
+				return nil, errors.New("session.items: transcript unavailable")
+			}
+		}
 	}
 	if p.Method == "sessions.exists" {
 		var args struct {
@@ -1774,4 +1785,317 @@ func TestListOnlyEmptyTranscriptRoundIsJudged(t *testing.T) {
 		cur := readReopenTodo(t, s, todoID)
 		return hub.judgeCalls.Load() > before && cur.Supervision != nil && cur.Supervision.State == "pending_review"
 	})
+}
+
+// Verifies accept reconciliation and completion judging for multi-agent reopened tasks when one
+// or more active agents are unlisted on a reachable node:
+//   - Covered or unreadable unlisted agents do not hold settlement forever (2 agents and 3 agents).
+//   - A closed post-check round on an unlisted or listed agent is settled and judged before accept.
+//   - An unanswered post-check prompt on an unlisted agent keeps accept refused with actionable guidance.
+func TestMultiAgentUnlistedReconcileAcceptsAndJudges(t *testing.T) {
+	type extraAgent struct {
+		sid        string
+		listed     bool
+		unreadable bool
+		newRound   bool
+	}
+	for _, tc := range []struct {
+		name           string
+		workerListed   bool
+		workerUnavail  bool
+		workerNewRound bool
+		workerOpen     bool
+		extras         []extraAgent
+		wantErr        bool
+		wantJudged     bool
+	}{
+		{
+			name:   "second_listed_worker_unlisted_nothing_new",
+			extras: []extraAgent{{sid: "second01", listed: true}},
+		},
+		{
+			name:   "both_unlisted_nothing_new",
+			extras: []extraAgent{{sid: "second01"}},
+		},
+		{
+			name:           "both_unlisted_new_round_on_first_worker",
+			workerNewRound: true,
+			extras:         []extraAgent{{sid: "second01"}},
+			wantJudged:     true,
+		},
+		{
+			name:           "mixed_listed_unlisted_new_round_on_unlisted",
+			workerNewRound: true,
+			extras:         []extraAgent{{sid: "second01", listed: true}},
+			wantJudged:     true,
+		},
+		{
+			name:       "mixed_listed_unlisted_open_prompt_on_unlisted",
+			workerOpen: true,
+			extras:     []extraAgent{{sid: "second01", listed: true}},
+			wantErr:    true,
+		},
+		{
+			name:          "three_agents_two_unlisted_nothing_new",
+			workerUnavail: true,
+			extras: []extraAgent{
+				{sid: "second01"},
+				{sid: "third01", listed: true},
+			},
+		},
+		{
+			name:           "three_agents_two_unlisted_new_round_on_unlisted",
+			workerNewRound: true,
+			extras: []extraAgent{
+				{sid: "second01", unreadable: true},
+				{sid: "third01", listed: true},
+			},
+			wantJudged: true,
+		},
+		{
+			name:          "three_agents_two_unlisted_new_round_on_listed",
+			workerUnavail: true,
+			extras: []extraAgent{
+				{sid: "second01"},
+				{sid: "third01", listed: true, newRound: true},
+			},
+			wantJudged: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Done"}`)
+			ctx := t.Context()
+
+			t0 := time.Now().UTC().Add(-24 * time.Hour)
+			checkAt := t0.Add(25 * time.Minute)
+			followedAt := t0.Add(time.Second)
+
+			for idx, ex := range tc.extras {
+				if _, err := database.LinkTodoAgent(ctx, todoID, "box", ex.sid, "Helper agent", "/code/app", "claude", "", t0.Add(time.Duration(15+idx)*time.Minute)); err != nil {
+					t.Fatalf("link extra agent %s: %v", ex.sid, err)
+				}
+			}
+			rows, err := database.ListTodoSupervision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.TodoID == todoID {
+					r.State = "pending_review"
+					r.ResumedAt = &t0
+					r.FollowedUpAt = &followedAt
+					r.UpdatedAt = checkAt
+					if err := database.PutTodoSupervision(ctx, r); err != nil {
+						t.Fatalf("seed supervision: %v", err)
+					}
+				}
+			}
+			if err := database.PutSetting(ctx, db.TodoStagesKey, map[string]any{
+				todoID: map[string]any{
+					"stage": "review",
+					"check": map[string]any{"verdict": "done", "reason": "Covered check", "at": checkAt, "work_since": t0},
+				},
+			}); err != nil {
+				t.Fatalf("seed todo_stages: %v", err)
+			}
+
+			s.Close()
+			failFor := map[string]bool{}
+			if tc.workerUnavail {
+				failFor[sid] = true
+			}
+			hub2 := &reopenDeadlockHub{
+				settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"Post-check round verified"}`),
+				failItemsFor:         failFor,
+			}
+			hub2.setSessions("server", proto.Session{
+				SessionID: "main0001", MachineID: "server", Assistant: true,
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
+			})
+
+			workerItems := closedClaudeItems(t0.Add(10*time.Minute), "turn-before", "Initial follow-up finished.")
+			if tc.workerOpen {
+				workerItems = append(workerItems, proto.Item{ID: "u-open", Role: "user", Kind: proto.KindText, Text: "One more follow-up", TS: t0.Add(40 * time.Minute)})
+			} else if tc.workerNewRound {
+				workerItems = append(workerItems, closedClaudeItems(t0.Add(40*time.Minute), "turn-post", "Completed post-check follow-up.")...)
+			}
+			hub2.setItems(sid, workerItems...)
+
+			var box []proto.Session
+			if tc.workerListed {
+				box = append(box, boxSession(sid, proto.StatusIdle, proto.StateIdle, 30, t0.Add(10*time.Minute), nil))
+			}
+			for idx, ex := range tc.extras {
+				if ex.unreadable {
+					failFor[ex.sid] = true
+				}
+				exItems := closedClaudeItems(t0.Add(time.Duration(20+idx)*time.Minute), "turn-ex-"+ex.sid, "Helper covered round.")
+				exAt := t0.Add(time.Duration(20+idx) * time.Minute)
+				if ex.newRound {
+					exAt = t0.Add(42 * time.Minute)
+					exItems = append(exItems, closedClaudeItems(exAt, "turn-ex-post-"+ex.sid, "Helper completed post-check round.")...)
+				}
+				hub2.setItems(ex.sid, exItems...)
+				if ex.listed {
+					box = append(box, boxSession(ex.sid, proto.StatusIdle, proto.StateIdle, int64(40+idx), exAt, nil))
+				}
+			}
+			hub2.setSessions("box", box...)
+
+			devs2 := &reopenDeadlockDevices{
+				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
+				hub2:                     hub2,
+			}
+			s2 := assistant.New(assistant.Options{
+				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
+			})
+			t.Cleanup(s2.Close)
+
+			beforeJudge := hub2.judgeCalls.Load()
+			res, err := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
+				"todo_id": todoID, "verdict": "accepted", "note": "Verified", "checks": acceptChecks(),
+			})
+			judged := hub2.judgeCalls.Load() - beforeJudge
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected refusal, got accept res=%q judged=%d", res, judged)
+				}
+				if !strings.Contains(err.Error(), "check the unlisted session's transcript or re-dispatch work") {
+					t.Fatalf("expected actionable refusal guidance, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected accept, got err=%v res=%q judged=%d", err, res, judged)
+			}
+			if tc.wantJudged && judged == 0 {
+				t.Fatalf("accepted post-check round without judging it")
+			}
+			if !tc.wantJudged && judged != 0 {
+				t.Fatalf("expected 0 judge calls when nothing new, got %d", judged)
+			}
+		})
+	}
+}
+
+// Verifies that a persisted unconfirmed_start marker with an unlisted active worker never confirms
+// idle blindly: a readable new closed round triggers judgment and refuses accept #1 before clearing
+// the marker once judged, while an unreadable transcript refuses and keeps the marker persisted.
+func TestUnconfirmedStartUnlistedWorkerInspectsTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		listed     bool
+		unreadable bool
+	}{
+		{"worker_unlisted_real_round", false, false},
+		{"worker_listed_archived_control", true, false},
+		{"worker_unlisted_unreadable_keeps_marker", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, database, todoID, sid := setupReopenDeadlockEnv(t, `{"verdict":"done","reason":"Round one done"}`)
+			ctx := t.Context()
+
+			rows, err := database.ListTodoSupervision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.TodoID == todoID {
+					r.State, r.ResumedAt = "pending_review", nil
+					if err := database.PutTodoSupervision(ctx, r); err != nil {
+						t.Fatalf("seed supervision: %v", err)
+					}
+				}
+			}
+			s.Close()
+
+			var doc map[string]any
+			if _, err := database.Setting(ctx, "assistant.task_turns", &doc); err != nil {
+				t.Fatalf("read ledger: %v", err)
+			}
+			if doc == nil {
+				doc = map[string]any{}
+			}
+			doc["unconfirmed_start"] = map[string]any{todoID: ""}
+			if err := database.PutSetting(ctx, "assistant.task_turns", doc); err != nil {
+				t.Fatalf("seed unconfirmed_start: %v", err)
+			}
+
+			now := time.Now().UTC()
+			hub2 := &reopenDeadlockHub{
+				settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"Round two done"}`),
+				failItems:            tc.unreadable,
+			}
+			hub2.setSessions("server", proto.Session{
+				SessionID: "main0001", MachineID: "server", Assistant: true,
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
+			})
+			hub2.setItems(sid, append(
+				closedClaudeItems(now.Add(-10*time.Minute), "turn-1", "Round one complete."),
+				closedClaudeItems(now.Add(-time.Minute), "turn-2", "Round two: real follow-up work.")...,
+			)...)
+			if tc.listed {
+				hub2.setSessions("box", proto.Session{
+					SessionID: sid, MachineID: "box", Agent: "claude",
+					Status: proto.StatusOffline, State: proto.StateIdle, Cwd: "/code/app",
+					Archived: true, Capabilities: &proto.SessionCapabilities{Read: true, Send: false},
+					UpdatedAt: now.Add(-2 * time.Minute), Rev: 25,
+				})
+			} else {
+				hub2.setSessions("box")
+			}
+
+			devs2 := &reopenDeadlockDevices{
+				settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub2.settleIntegrationHub},
+				hub2:                     hub2,
+			}
+			s2 := assistant.New(assistant.Options{
+				Hub: hub2, Devices: devs2, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t),
+			})
+			t.Cleanup(s2.Close)
+
+			before := hub2.judgeCalls.Load()
+			res, err := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
+				"todo_id": todoID, "verdict": "accepted", "note": "Verified", "checks": acceptChecks(),
+			})
+			if err == nil {
+				t.Fatalf("expected accept #1 refusal while unconfirmed_start is unjudged, got res=%q judged=%d", res, hub2.judgeCalls.Load()-before)
+			}
+			if tc.unreadable {
+				var after map[string]any
+				if _, err := database.Setting(ctx, "assistant.task_turns", &after); err != nil {
+					t.Fatal(err)
+				}
+				marks, _ := after["unconfirmed_start"].(map[string]any)
+				if _, kept := marks[todoID]; !kept {
+					t.Fatalf("expected unconfirmed_start marker kept on unreadable transcript, got %v", after["unconfirmed_start"])
+				}
+				if got := hub2.judgeCalls.Load() - before; got != 0 {
+					t.Fatalf("expected 0 judge calls on unreadable transcript, got %d", got)
+				}
+				return
+			}
+			if !tc.listed {
+				// Background judgment triggered by the unlisted transcript read must judge turn-2 and clear the marker.
+				waitUntil(t, "unlisted unconfirmed round judged and marker cleared", func() bool {
+					if hub2.judgeCalls.Load() <= before {
+						return false
+					}
+					var after map[string]any
+					if _, err := database.Setting(ctx, "assistant.task_turns", &after); err != nil {
+						return false
+					}
+					marks, _ := after["unconfirmed_start"].(map[string]any)
+					_, still := marks[todoID]
+					return !still
+				})
+				res2, err2 := runToolOn(t, s2, "server", "main0001", "task_review", map[string]any{
+					"todo_id": todoID, "verdict": "accepted", "note": "Verified after judgment", "checks": acceptChecks(),
+				})
+				if err2 != nil {
+					t.Fatalf("expected accept #2 to succeed once unlisted round judged: %v (%s)", err2, res2)
+				}
+			}
+		})
+	}
 }
