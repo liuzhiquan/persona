@@ -468,8 +468,8 @@ func (s *Service) saveRelayBestEffortLocked() {
 }
 func (s *Service) scheduleRelayRetryLocked(bound *db.ManagerWriterLease, err error) {
 	b := &s.relays
-	b.retry.Schedule(bound, err, relayrows.Saver{Run: s.runCtx(), Mu: &b.mu, Lease: s.boundWriterLease, Loaded: func() bool { return b.loaded },
-		Start: b.startInflight, Done: b.endInflight, Write: s.writeRelayLocked, Backoff: relayWriteBackoff})
+	b.retry.Schedule(s.runCtx(), bound, err, relayWriteBackoff, &b.mu, s.boundWriterLease, func() bool { return b.loaded },
+		b.startInflight, b.endInflight, s.writeRelayLocked)
 }
 func (s *Service) writeRelayLocked(ctx context.Context) error {
 	// An uncertain answer commit may have added a durable relay while this cache was invalidated.

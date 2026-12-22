@@ -17,48 +17,51 @@ type Retry struct{ pending context.Context }
 // Clear drops a pending retry: the state was saved or reloaded.
 func (r *Retry) Clear() { r.pending = nil }
 
-// Saver is what a retry needs of the state's owner.
-type Saver struct {
-	Run context.Context
-	Mu  interface {
-		TryLock() bool
-		Unlock()
-	}
-	Lease       func() *db.ManagerWriterLease
-	Loaded      func() bool
-	Start, Done func() // count the goroutine among the writes under way
-	Write       func(context.Context) error
-	Backoff     time.Duration
+type locker interface {
+	TryLock() bool
+	Unlock()
 }
 
-// Schedule retries after err; bound is the writer lease the failed write ran under. Callers hold the owner's mutex.
-func (r *Retry) Schedule(bound *db.ManagerWriterLease, err error, s Saver) {
+// saver is what one retry needs of the state's owner.
+type saver struct {
+	mu      locker
+	lease   func() *db.ManagerWriterLease
+	loaded  func() bool
+	write   func(context.Context) error
+	backoff time.Duration
+}
+
+// Schedule retries write after err, under the owner's mutex, which the caller holds; bound is the writer lease the
+// failed write ran under, and start and done count the goroutine among the writes under way.
+func (r *Retry) Schedule(run context.Context, bound *db.ManagerWriterLease, err error, backoff time.Duration, mu locker,
+	current func() *db.ManagerWriterLease, loaded func() bool, start, done func(), write func(context.Context) error) {
 	var lease *db.ManagerWriterLease
 	var fencedAt time.Time
 	if errors.Is(err, db.ErrWriterLeaseLost) {
-		if bound == nil || !sameLease(bound, s.Lease()) {
+		if bound == nil || !sameLease(bound, current()) {
 			return // no lease, or rebound while this write was out: nothing to retry under
 		}
 		lease, fencedAt = bound, time.Now()
 	} else if !db.IsTransientWriteError(err) {
 		return
 	}
-	if s.Run.Err() != nil || (lease == nil && r.pending != nil && r.pending.Err() == nil) {
+	if run.Err() != nil || (lease == nil && r.pending != nil && r.pending.Err() == nil) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.Run, db.BackgroundWriteTimeout)
+	ctx, cancel := context.WithTimeout(run, db.BackgroundWriteTimeout)
 	r.pending = ctx
-	s.Start()
+	start()
+	s := saver{mu: mu, lease: current, loaded: loaded, write: write, backoff: backoff}
 	go func() {
-		defer s.Done()
+		defer done()
 		defer cancel()
 		r.run(ctx, lease, fencedAt, s)
 	}()
 }
 
 // run saves the live state under the usual lock, so a retry cannot restore an older one.
-func (r *Retry) run(ctx context.Context, lease *db.ManagerWriterLease, fencedAt time.Time, s Saver) {
-	timer := time.NewTimer(s.Backoff)
+func (r *Retry) run(ctx context.Context, lease *db.ManagerWriterLease, fencedAt time.Time, s saver) {
+	timer := time.NewTimer(s.backoff)
 	defer timer.Stop()
 	for {
 		select {
@@ -67,25 +70,25 @@ func (r *Retry) run(ctx context.Context, lease *db.ManagerWriterLease, fencedAt 
 		case <-timer.C:
 		}
 		if lease != nil {
-			cur := s.Lease()
+			cur := s.lease()
 			if !sameLease(cur, lease) {
 				return
 			}
 			if !cur.ExpiresAt.After(fencedAt) { // not reclaimed yet: wait, without spending the one attempt
-				timer.Reset(s.Backoff)
+				timer.Reset(s.backoff)
 				continue
 			}
 		}
-		if s.Mu.TryLock() {
-			if !s.Loaded() || r.pending != ctx || ctx.Err() != nil {
-				s.Mu.Unlock()
+		if s.mu.TryLock() {
+			if !s.loaded() || r.pending != ctx || ctx.Err() != nil {
+				s.mu.Unlock()
 				return
 			}
-			bound := s.Lease()
-			err := s.Write(ctx)
-			s.Mu.Unlock()
+			bound := s.lease()
+			err := s.write(ctx)
+			s.mu.Unlock()
 			if errors.Is(err, db.ErrWriterLeaseLost) && lease == nil {
-				if bound == nil || !sameLease(bound, s.Lease()) {
+				if bound == nil || !sameLease(bound, s.lease()) {
 					return
 				}
 				lease, fencedAt = bound, time.Now()
@@ -93,7 +96,7 @@ func (r *Retry) run(ctx context.Context, lease *db.ManagerWriterLease, fencedAt 
 				return
 			}
 		}
-		timer.Reset(s.Backoff)
+		timer.Reset(s.backoff)
 	}
 }
 

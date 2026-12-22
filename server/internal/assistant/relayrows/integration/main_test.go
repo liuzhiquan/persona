@@ -1,3 +1,6 @@
+// Package integration_test drives conversation relay rows through a manager over Postgres.
+//
+//persona:layer testkit
 package integration_test
 
 import (
