@@ -428,13 +428,17 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
   assert.match(footerSrc, /responseRegion\(ButtonStyles\.barTouchRegion\(Tokens\.controlBar\)\)/);
   assert.match(convSrc, /cardReplyAttachedKey/);
   assert.match(convSrc, /cardReplyReceiptKey/);
-  assert.match(convSrc, /this\.atEnd\s*=\s*false/);
+  assert.match(convSrc, /private jumpToCardLine\([^}]*this\.reading\.atEnd\s*=\s*false;\s*this\.reading\.scroller\.scrollToIndex\(/);
   assert.match(convSrc, /if\s*\(this\.model\.selected\.kind === 'session'\)[\s\S]*?candidates\[i\]\.refusalFallback = meta/);
-  assert.equal(
-    (convSrc.match(/CardReplyAttachedList\(\{/g) || []).length >= 3,
-    true,
-    'Conversation.ets must render CardReplyAttachedList in unread_wrapped, card, and assistant message paths'
-  );
+  // Check each render path separately: duplicate calls in one cannot cover another.
+  const transcriptSrc = readEts('components/ConversationTranscriptList.ets');
+  for (const [start, end] of [['.each(', ".template('message'"], [".template('card'", ".template('decision'"]]) {
+    const from = transcriptSrc.indexOf(start);
+    const until = transcriptSrc.indexOf(end, from);
+    assert.ok(from >= 0 && until > from, `missing transcript branch ${start}`);
+    assert.match(transcriptSrc.slice(from, until), /if \(this\.cardReplyAttached\(entry\.item\.id\)\.length > 0\) CardReplyAttachedList\(\{ items: this\.cardReplyAttached\(entry\.item\.id\), cardId: entry\.item\.id/);
+  }
+  assert.match(convSrc, /if \(entry\.item\.message!\.role === 'assistant' && this\.cardReplyAttached\(entry\.item\.id\)\.length > 0\) CardReplyAttachedList\(/);
 
   const branchViewsSrc = readEts('components/BranchHistoryViews.ets');
   assert.match(branchViewsSrc, /branch_viewing_readonly_uncounted/);
@@ -481,7 +485,8 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
     'components/ConversationFallbackSlot.ets',
     'components/MarkdownText.ets',
     'components/AgentListPage.ets',
-    'components/Conversation.ets'
+    'components/Conversation.ets',
+    'components/ConversationTranscriptList.ets'
   ];
   function extractCallArgs(src, startIdx) {
     let depth = 0, quote = '', escape = false;

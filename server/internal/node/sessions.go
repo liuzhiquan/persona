@@ -82,12 +82,13 @@ func (n *Node) sessionListIncomplete(pass *codexListPass, recordLog bool) bool {
 	if unlistedRuntime && unlistedName == "" {
 		unlistedName = "unknown"
 	}
-	incomplete := unavailableHomes > 0 || unlistedRuntime
+	writersIncomplete := n.writersIncomplete(pass)
+	incomplete := unavailableHomes > 0 || unlistedRuntime || writersIncomplete
 	if recordLog {
 		if prev := n.listIncomplete.Swap(incomplete); prev != incomplete {
 			if incomplete {
-				n.logf("session list incomplete (unavailable_codex_homes=%d unlisted_runtime=%q): keeping hub state marks and sending whole lists until complete",
-					unavailableHomes, unlistedName)
+				n.logf("session list incomplete (unavailable_codex_homes=%d unlisted_runtime=%q writer_scan_incomplete=%t): keeping hub state marks and sending whole lists until complete",
+					unavailableHomes, unlistedName, writersIncomplete)
 			} else {
 				n.logf("session list complete again: resuming incremental session patches and hub state-mark pruning")
 			}
@@ -968,13 +969,18 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 		classifyTaskTurnFailure(s)
 	}
 	ps := s.PendingSwitchValue()
-	if hasState {
+	flight := s.Starting && ps != nil // a switch under way (switch_share.go listed): its own, as old as it is, until it ends
+	if hasState && !flight {
 		ps = st.PendingSwitch
 	}
+	late := n.switches().lateOf(s.SessionID) // its thread looked for still: under way, as old as it is, until the look ends
 	if ps == nil {
 		ps = n.unrecordedSwitch(s.SessionID)
 	}
-	if ps != nil && time.Since(ps.At) > switchMaxAge {
+	if late != nil && (ps == nil || ps.Agent == "") {
+		ps = late // a launcher of its engine picked meanwhile does not hide it
+	}
+	if ps != nil && !flight && late == nil && !n.switches().busy(s.SessionID) && time.Since(ps.At) > switchMaxAge {
 		ps = nil // dropped by the next message that would carry it out: not shown as waiting meanwhile
 	}
 	var model *proto.QueuedModel

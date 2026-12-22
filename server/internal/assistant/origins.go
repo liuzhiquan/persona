@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,8 +65,9 @@ type convOrigin struct {
 	// Ext is the extension whose token opened it (SessionView.OpenedBy): noted by the start only, never backfilled, so
 	// one opened before it was noted has none.
 	Ext string `json:"ext,omitempty"`
-	// Visitor: someone else holds it (StartParams.Visitor); noted by the start only, and kept once noted.
-	Visitor bool `json:"visitor,omitempty"`
+	// Visitor: someone else holds it; DM: whose private-DM visitor's tree it is (StartParams). Noted by the start, for good.
+	Visitor bool   `json:"visitor,omitempty"`
+	DM      string `json:"dm,omitempty"`
 }
 
 type originBook struct {
@@ -120,27 +122,29 @@ func (s *Service) originSet(ctx context.Context, machine, id, origin, ref, ext s
 	s.noteOrigin(ctx, id, convOrigin{MachineID: machine, Origin: origin, Ref: ref, Ext: ext})
 }
 
-// noteOrigin is originSet of n (its machine, origin, ref, ext and visitor), which keeps a visitor noted before.
-func (s *Service) noteOrigin(ctx context.Context, id string, n convOrigin) {
+// noteOrigin is originSet of n, which keeps a visitor noted before; an error: not noted (the book unread or unsaved, or
+// n a visitor's (DM) while a start noted id someone else's: never theirs).
+func (s *Service) noteOrigin(ctx context.Context, id string, n convOrigin) error {
 	if id == "" {
-		return
+		return nil
 	}
 	n.Origin = firstNonEmpty(n.Origin, OriginUser)
 	b := &s.origins
 	b.mu.Lock()
-	if !s.originsLocked(ctx) {
+	if !s.originsLocked(ctx) || n.DM != "" && b.m[id] != nil && b.m[id].By != originByBackfill && b.m[id].DM != n.DM {
 		b.mu.Unlock()
-		return
+		return errors.New("the conversations' origins could not be read, or name it someone else's")
 	}
 	o := b.m[id]
-	n.Visitor = n.Visitor || o != nil && o.Visitor
-	if o != nil && o.By == originByStart && o.Origin == n.Origin && o.Ref == n.Ref && o.Ext == n.Ext && o.Visitor == n.Visitor {
+	n.Visitor, n.DM = n.Visitor || o != nil && o.Visitor, cmp.Or(cmp.Or(o, &convOrigin{}).DM, n.DM)
+	if o != nil && o.By == originByStart && o.Origin == n.Origin && o.Ref == n.Ref && o.Ext == n.Ext && o.Visitor == n.Visitor && o.DM == n.DM {
 		b.mu.Unlock()
-		return
+		return nil
 	}
 	n.By, n.At = originByStart, time.Now().UTC()
 	b.m[id] = &n
 	err := s.saveOriginsLocked(ctx)
+	b.loaded = err == nil // read again after a failed save: what is saved is what holds
 	b.mu.Unlock()
 	if err != nil {
 		s.logf("conversation origins operation=save outcome=unavailable reason=store_write machine_id=%s session_id=%s", n.MachineID, id)
@@ -155,6 +159,7 @@ func (s *Service) noteOrigin(ctx context.Context, id string, n convOrigin) {
 			}
 		}
 	}
+	return err
 }
 
 // originMadeMain drops the extension that opened conversation id, which becomes the main one: it is the user's from

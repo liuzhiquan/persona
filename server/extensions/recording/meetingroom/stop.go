@@ -153,6 +153,24 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 	}
 	changed := out == nil || out.Changed
 
+	// A repeated stop must not blindly re-arm model work after a restart. For
+	// a recording the recorder itself closed before the first hub end, the
+	// persisted minutes/title markers are still untouched; that completion
+	// race is the one case where this stop owns the initial trigger.
+	var terminal *docwriter.TerminalState
+	if !changed && ((opts.TriggerMinutes && s.summaries != nil) || (opts.TriggerTitles && s.titles != nil)) {
+		terminal, err = s.readTerminal(ctx, id)
+		if err != nil {
+			return stopOutcome{}, err
+		}
+	}
+	triggerMinutes := changed || minutesWorkUntouched(terminal)
+	// Live title generation only considers incomplete recordings. A repeated
+	// stop for an already-complete record therefore has no title work to wake;
+	// for a stopped-but-incomplete record, allow one sweep only when no title
+	// attempt is persisted.
+	triggerTitles := changed || (terminal != nil && !terminal.Complete && titleWorkUntouched(terminal))
+
 	side := s.ends.forID(id)
 	side.mu.Lock()
 	defer side.mu.Unlock()
@@ -171,14 +189,20 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 
 	minutes := false
 	if opts.TriggerMinutes && s.summaries != nil && !side.minutes {
-		if _, err := s.summaries.AskMinutesSilent(ctx, id, true); err == nil {
+		if !triggerMinutes {
+			// Minutes work is already persisted (or the terminal reader is
+			// unavailable); do not reconsider on every repeated stop.
+			side.minutes = true
+		} else if _, err := s.summaries.AskMinutesSilent(ctx, id, true); err == nil {
 			side.minutes = true
 			minutes = true
 		}
 	}
 	titles := false
 	if opts.TriggerTitles && s.titles != nil && !side.titles {
-		if _, err := s.titles.TitleRecordings(ctx, 1); err == nil {
+		if !triggerTitles {
+			side.titles = true
+		} else if _, err := s.titles.TitleRecordings(ctx, 1); err == nil {
 			side.titles = true
 			titles = true
 		}
@@ -190,18 +214,43 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 // that only implement the original two-method Docs seam keep the old in-memory
 // behavior; the real docwriter always supplies this reader.
 func (s *Service) recordingClosed(ctx context.Context, id string) (bool, error) {
-	reader, ok := s.docs.(terminalDocs)
-	if !ok {
-		return false, nil
-	}
-	st, err := reader.RecordingTerminal(ctx, id)
-	if err != nil {
+	st, err := s.readTerminal(ctx, id)
+	if err != nil || st == nil {
 		return false, err
 	}
-	if st == nil {
-		return false, nil
-	}
 	return st.Complete || !st.EndedAt.IsZero() || st.Stopped, nil
+}
+
+// readTerminal returns nil when the docs seam lacks the optional reader.
+func (s *Service) readTerminal(ctx context.Context, id string) (*docwriter.TerminalState, error) {
+	reader, ok := s.docs.(terminalDocs)
+	if !ok {
+		return nil, nil
+	}
+	return reader.RecordingTerminal(ctx, id)
+}
+
+// minutesWorkUntouched reports whether no minutes request, attempt or result
+// has ever been persisted. Any lifecycle state or version means a previous
+// stop/queue owns the next step, so a repeated stop must not arm minutes
+// again. A nil state (reader unavailable or no document) is conservative.
+func minutesWorkUntouched(st *docwriter.TerminalState) bool {
+	if st == nil {
+		return false
+	}
+	return st.MinutesState == "" && !st.MinutesAsked && st.MinutesRev == 0 &&
+		st.MinutesVersion == 0 && st.MinutesAsks == 0
+}
+
+// titleWorkUntouched is the title-side counterpart: once a title was supplied
+// or a live/AI title attempt was persisted, a repeated stop after restart does
+// not invoke the global title sweep again.
+func titleWorkUntouched(st *docwriter.TerminalState) bool {
+	if st == nil {
+		return false
+	}
+	return st.Title == "" && st.Renamed == "" && st.AITitle == "" &&
+		st.AITitleFrom == "" && st.LiveTitles == 0 && st.LiveTitleAt.IsZero()
 }
 
 func (s *Service) dropRoomLocal(ctx context.Context, id string) error {

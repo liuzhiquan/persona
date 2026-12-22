@@ -142,8 +142,12 @@ test('2. Row preview, ProjectAgent, AgentDirectoryRowContent, and Conversation r
   assert.match(convSrc, /codex_first_message_placeholder/);
   assert.match(convSrc, /this\.model\.selected\.kind === 'conversation'[\s\S]*tr\('chat_ask_persona'\)[\s\S]*if \(this\.isCodexWaiting\(\)\)/);
   assert.match(convSrc, /supportsImagePaste:\s*!this\.model\.agentInputNotice\(\)\s*&&\s*!this\.isCodexWaiting\(\)\s*&&\s*this\.composerAvailable\(\)/);
-  const transcriptStart = convSrc.indexOf('@Builder transcriptList()');
-  const transcriptSlice = convSrc.slice(transcriptStart, convSrc.indexOf('Repeat(this.lines)', transcriptStart));
+  assert.match(convSrc, /isCodexWaiting:\s*\(\): boolean => this\.isCodexWaiting\(\)/);
+  const transcriptSrc = readEts('components/ConversationTranscriptList.ets');
+  const transcriptStart = transcriptSrc.indexOf('@Builder transcriptList()');
+  const repeatStart = transcriptSrc.indexOf('Repeat(this.lines)', transcriptStart);
+  assert.ok(transcriptStart >= 0 && repeatStart > transcriptStart);
+  const transcriptSlice = transcriptSrc.slice(transcriptStart, repeatStart);
   assert.match(transcriptSlice, /this\.isCodexWaiting\(\)[\s\S]*identity:\s*'chat\.codex_waiting'/);
 });
 

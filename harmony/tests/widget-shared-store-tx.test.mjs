@@ -218,3 +218,44 @@ test('resetForTests during in-flight openDb does not cache stale RDB handle', as
   assert.equal(val, 'fresh', 'stale openDb resolving after resetForTests must not populate stores cache');
   widgetSharedStore.resetForTests();
 });
+
+test('a synchronous RDB open failure leaves the next read free to retry', async () => {
+  const hooks = globalThis.__wssTestHooks;
+  hooks.reset();
+  widgetSharedStore.resetForTests();
+  const db = hooks.makeFakeRdb();
+  db.rows.set('k', 'recovered');
+  let calls = 0;
+  hooks.setGetRdbStore(() => {
+    if (++calls === 1) throw new Error('open rejected before returning a promise');
+    return Promise.resolve(db);
+  });
+
+  assert.equal(await widgetSharedStore.get({}, 'k'), '');
+  assert.equal(await widgetSharedStore.get({}, 'k'), 'recovered');
+  assert.equal(calls, 2);
+  widgetSharedStore.resetForTests();
+});
+
+test('an old RDB open completing after reset preserves the new opener', async () => {
+  const hooks = globalThis.__wssTestHooks;
+  hooks.reset();
+  widgetSharedStore.resetForTests();
+  const first = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  let calls = 0;
+  hooks.setGetRdbStore(() => (++calls === 1 ? first : replacement).promise);
+  const old = widgetSharedStore.get({}, 'k');
+  widgetSharedStore.resetForTests();
+  const current = widgetSharedStore.get({}, 'k');
+  first.resolve(hooks.makeFakeRdb());
+  await old;
+  const concurrent = widgetSharedStore.get({}, 'k');
+  const db = hooks.makeFakeRdb();
+  db.rows.set('k', 'new');
+  replacement.resolve(db);
+
+  assert.deepEqual(await Promise.all([current, concurrent]), ['new', 'new']);
+  assert.equal(calls, 2);
+  widgetSharedStore.resetForTests();
+});

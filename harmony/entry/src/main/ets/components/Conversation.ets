@@ -1,3 +1,5 @@
+import { ConversationTranscriptList } from './ConversationTranscriptList';
+import { ConversationFrame, ConversationLine, ConversationTranscriptReading } from '../models/ConversationTranscriptReading';
 import { ComposerAttachmentChoiceList, ComposerAttachmentChoicesMenu, ComposerAttachmentLauncher,
   ComposerChoice, composerAttachmentChoices, ComposerPinnedTools, separateReferenceChoices } from './ConversationComposerTools';
 import type { ComposerAttachmentSurface } from './ConversationComposerTools';
@@ -13,7 +15,6 @@ import { SessionComposerModeChip } from './SessionComposerModeChip';
 import { ComposerSize, restingComposerSize, ComposerReadingSize, composerReadingSize, composerTypeSample, CompactDraftRoom, compactDraftRoom } from '../core/ComposerSize';
 import { PhoneMessageLift, PhoneMessageLiftHost, PhoneLiftPresentation } from './PhoneMessageLift';
 import { MessageLiftFrame } from '../core/MessageLift';
-import { ConversationRecap } from './ConversationRecap';
 import { AssistantWelcome } from './AssistantWelcome';
 import { agentBrand, agentBrandColor } from '../design/AgentBrand';
 import { ComposerIdentity, sessionComposerIdentity } from '../core/ComposerIdentity';
@@ -30,14 +31,13 @@ import { deviceLookQuoteInk, DeviceLookColorSet } from '../core/DeviceLook';
 import { ConversationMarkdownCache, parseMarkdown, markdownInlineText, structuredBubble } from '../core/Markdown';
 import { ToolGlyph } from '../design/ToolGlyph';
 import { IconActions } from '../design/IconActions';
-import { Theme, UIContext, UIObserver, SymbolGlyphModifier, FoldSplitContainer, HoverModeStatus, FrameCallback, LengthMetrics, window, promptAction } from '@kit.ArkUI';
+import { Theme, UIContext, UIObserver, SymbolGlyphModifier, FoldSplitContainer, HoverModeStatus, LengthMetrics, window, promptAction } from '@kit.ArkUI';
 import { ComposerOverlayWorkspace, ComposerOverlaySession } from '../models/ComposerOverlayWorkspace';
 import { composerPopupLayout, ComposerPopupLayout } from '../core/ComposerPopupLayout';
 import { util } from '@kit.ArkTS';
 import type { AgentReadingHeader } from '../models/AgentReadingHeader';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { isQuestionAnswerUnread, questionEntryKey } from '../core/QuestionReads';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { nativeMessageTheme } from '../design/LookTheme';
@@ -47,8 +47,6 @@ import { agentEventDisplay, AgentEventDisplay, eventClock, recordedDuration, ses
 import { transcriptRecord } from '../core/Domain';
 import type { JsonObject, ToolInspectionStep, TranscriptItem, ToolTurnProjection, WorkInspectionStep } from '../core/Domain';
 import { SessionLinks } from './SessionLinks';
-import { NextStepCard } from './NextStepCard';
-import { ConversationPlanCard } from './ConversationPlanCard';
 import { onlyPlanUpdates, planPinned, planPosition } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
 import { ConversationWork } from './ConversationWork';
@@ -68,10 +66,9 @@ import type { UnifiedContextUsage } from '../core/ContextUsage';
 import { ContextUsagePill, contextLocations } from './ContextUsageGauge';
 import type { ContextLine } from './ContextUsageGauge';
 import { InPlaceEditBubble } from './InPlaceEditBubble';
-import { BranchHistorySheet, BranchSwitcherPill, HistoryBranchBanner, HistoryReadOnlyComposer, RewoundTailRow } from './BranchHistoryViews';
+import { BranchHistorySheet, BranchSwitcherPill, HistoryBranchBanner, HistoryReadOnlyComposer } from './BranchHistoryViews';
 import { TranscriptImage } from './TranscriptImage';
-import { BeautifulSendStatus } from './BeautifulSendStatus';
-import { BeautifulElapsedTimer, BeautifulSendStatusAccessory, PixelLoader } from './BeautifulUI';
+import { BeautifulElapsedTimer, PixelLoader } from './BeautifulUI';
 import { ConversationPhotoViewer } from './ConversationPhotoViewer';
 import { ImageAnnotationEditor } from './ImageAnnotationEditor';
 import { buildDemoAnnotationSamplePng } from '../core/ImageAnnotation';
@@ -95,7 +92,7 @@ import { InteractionDecisionForm } from './InteractionDecisionForm';
 import { ConversationQuestionCard } from './QuestionContextCard';
 import { AgentPendingCards } from './AgentPendingCards';
 import { ReanswerSession } from '../models/InteractionHistory';
-import { DelegatedCard, ReanswerSheet } from './DelegateViews';
+import { ReanswerSheet } from './DelegateViews';
 import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import { AssistantFeedModel, resolveFeedPlan } from '../models/AssistantFeed';
 import { directStartFeedIds } from '../core/AssistantDispatch';
@@ -115,7 +112,7 @@ import type { ModelChangeCandidateLine, ModelChangePoint, RefusalFallbackMeta } 
 import { markModelChanges } from '../core/EngineSwitch';
 import { shouldUseSideSplitPane } from '../core/SideFold';
 import { isAssistantConversation, pickerAvailable } from '../core/AssistantModelSwitchLogic';
-import { EngineSwitchDivider, ModelChangeDivider } from './ModelChangeDivider';
+import { EngineSwitchDivider } from './ModelChangeDivider';
 import { AskOnSideSheetContent, SideSessionPage, SideSessionsSheet } from './SideSessionsViews';
 import { AssistantModelSheet } from './AssistantModelSheet';
 import { isHandoverTaskFeedItem, lineSummaryViewKey } from '../core/PinnedProgressModel';
@@ -124,7 +121,6 @@ import { ReplyFileRows } from './ReplyFileRows';
 import { Disclosure, DisclosureChevron } from './Disclosure';
 import { InlinePasteOffer, resolveInlinePasteOffer } from '../core/ComposerPastePrompt';
 import { clipboardOfferWatcher, NativeClipboardOfferWatcher } from '../platform/NativeClipboardOffer';
-import { refusalDividerReason } from '../core/ModelFallback';
 import { ReplyModelLabel } from './ReplyModelLabel';
 import { contextMeter } from '../core/ModelDisplay';
 import { ReplyCostSheet } from './ReplyCostSheet';
@@ -144,7 +140,6 @@ import type { SentQuotesSplit } from '../core/SentQuotes';
 import { SideRequestLabel } from './SideRequestLabel';
 import { ConversationCompactionPill } from './ConversationCompactionPill';
 import { codexWaitingComputerName, isCodexWaitingSession } from '../core/CodexWaiting';
-import { PersonaEmptyState } from './PersonaEmptyState';
 import {
   collectMissingReplyCatalogIds,
   computeMessageExchangeUsages,
@@ -163,8 +158,7 @@ import { ButtonStyles } from '../design/Controls';
 import { nativeSheetInset } from '../platform/NativeInsets';
 import { ContextPicker } from './ContextPicker';
 import type { ClientViewLease } from '../models/ClientModel';
-import { AutoEarlierFillBudget, DirectionReadingCoordinator, DirectionReadingMemory, measuredReadingBoundary, readingAnchorIndex, readingSizeClassChanges } from '../core/ConversationReading';
-import type { ReadingAnchor, ReadingBoundary, RelatedReadingPosition } from '../core/ConversationReading';
+import type { RelatedReadingPosition } from '../core/ConversationReading';
 import { workingTurnLabel } from '../core/PhoneDate';
 import { Motion } from '../design/Motion';
 import { MotionTokens } from '../core/MotionTokens';
@@ -186,7 +180,6 @@ import { evaluateBubbleFold } from '../core/BubbleFold';
 import type { BubbleFoldDecision } from '../core/BubbleFold';
 import { buildEdgeScrubMarks } from '../core/EdgeScrub';
 import type { EdgeScrubMark, EdgeScrubSourceLine } from '../core/EdgeScrub';
-import { ChatEdgeScrubOverlay } from './ChatEdgeScrubOverlay';
 import { ImportantTurnsSheet } from './ImportantTurnsSheet';
 import type { HighlightTurnItem } from '../core/TimelineHighlights';
 import { TimelineHighlightsStore, type HighlightJumpHost } from '../models/TimelineHighlightsStore';
@@ -264,11 +257,6 @@ import {
 import { buildConversationSharePayload } from '../core/HarmonySharePayload';
 import { NativeVisionTools } from '../platform/NativeVisionTools';
 const EMPTY_AGENT_EVENT: AgentEventDisplay = { label: '', title: '', body: '', meta: '', tone: 'normal' };
-class ConversationFrame extends FrameCallback {
-  private action: () => void;
-  constructor(action: () => void) { super(); this.action = action; }
-  onFrame(_time: number): void { this.action(); }
-}
 interface ComposerAttachmentContinuation {
   session: ComposerOverlaySession;
   owner: string;
@@ -339,32 +327,6 @@ struct MessageSurface {
 }
 
 @ComponentV2
-struct ChatSendStatus {
-  @Require @Param phase: string;
-  @Require @Param reduced: boolean;
-  @Local private env: NativeEnvironment = nativeEnvironment;
-  @Local lit: boolean = false;
-  build() {
-    Row({space:12}) {
-      Row({space:4}) {
-        ForEach([0,1,2], (index:number) => {
-          Circle().width(7).height(7).fill(Colors.interfaceAccent)
-            .opacity(this.reduced ? .35+.325*index : this.lit ? 1 : .35)
-            .animation(this.reduced ? undefined : { duration:600, delay:index*110, curve:Curve.EaseInOut, iterations:-1, playMode:PlayMode.Alternate })
-        }, (index:number) => String(index))
-      }
-      Text(tr('chat_feedback_'+this.phase))
-        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary)
-    }.width('100%').padding({left:Tokens.page,right:Tokens.page,top:2,bottom:3})
-      .accessibilityGroup(true).accessibilityText(tr('chat_feedback_'+this.phase)).id('chat.sendFeedback.'+this.phase)
-      .onAppear(() => { this.lit = true; })
-  }
-}
-
-@ComponentV2
 struct RunningTurnLabel {
   @Require @Param start: number;
   @Require @Param active: boolean;
@@ -393,65 +355,9 @@ struct RunningTurnLabel {
   }
 }
 
-interface ReadingTailPosition {
-  index: number;
-  id: string;
-  scale: number;
-  fromViewportBottom: number;
-  rowHeight: number;
-  distance: number;
-  count: number;
-  lastId: string;
-}
-
-interface MeasuredReadingRow {
-  line: ConversationLine;
-  height: number;
-  atNewest?: number;
-  count?: number;
-  tail?: ConversationLine;
-}
-
-interface ReadingFrameOrigin {
-  scale: number;
-  width: number;
-  epoch: number;
-  rows: Map<number, MeasuredReadingRow>;
-}
-
 // Long disclosures participate in the transcript's own virtual list. Only nearby batches acquire ArkUI nodes.
 const workBatchSize: number = 6;
-// A failed history page is read again on the next pull at the top, but not more often than this.
-const historyRetryMs: number = 3000;
 const inlineWorkLimit: number = 18;
-class ConversationLine {
-  workBatch?: WorkInspectionStep[];
-  continuation: boolean = false;
-  joinsNext: boolean = false;
-  id: string;
-  readingId: string;
-  message: ChatMessage | undefined;
-  card: Record<string, Object> | undefined;
-  decision: Decision | undefined;
-  plan?: ConversationPlan;
-  /** The plan stays under the newest content because the owner wrote after it (planPinned). */
-  planPinned: boolean = false;
-  processReply?: ChatMessage;
-  modelChange?: ModelChangePoint;
-  cardReplyAttachedKey: string = '';
-  cardReplyReceiptKey: string = '';
-  summaryViewKey: string = '';
-  static same(a: ConversationLine, b: ConversationLine): boolean {
-    return a.workBatch === b.workBatch && a.joinsNext === b.joinsNext && a.message === b.message && a.card === b.card && a.decision === b.decision && a.plan === b.plan && a.planPinned === b.planPinned &&
-      a.processReply === b.processReply && a.hasProcess === b.hasProcess && a.soleProcessGroup === b.soleProcessGroup && a.modelChange === b.modelChange &&
-      a.cardReplyAttachedKey === b.cardReplyAttachedKey && a.cardReplyReceiptKey === b.cardReplyReceiptKey && a.summaryViewKey === b.summaryViewKey;
-  }
-  hasProcess: boolean = false;
-  soleProcessGroup: boolean = false;
-  constructor(id: string, message?: ChatMessage, card?: Record<string, Object>, decision?: Decision) {
-    this.id = id; this.readingId = message ? 'message:' + (message.itemId || message.id) : id; this.message = message; this.card = card; this.decision = decision;
-  }
-}
 
 @ComponentV2
 export struct Conversation {
@@ -522,8 +428,6 @@ export struct Conversation {
   }
   @Event onRelated: (row: ResourceRow, anchor?: RelatedReadingPosition) => void = () => {};
   @Event takeReturnAnchor: () => RelatedReadingPosition | undefined = () => undefined;
-  private relationAnchor: ReadingAnchor | undefined;
-  private relationLoading: boolean = false;
   @Event onOpenResource: (row: ResourceRow) => void = () => {};
   @Local feed: AssistantFeedModel = new AssistantFeedModel();
   @Local look: DeviceLook = deviceLook;
@@ -622,33 +526,7 @@ export struct Conversation {
   @Local workReady: boolean = false;
   private workTarget: string = '';
   private shownPlanReport: string = '';
-  private readingPlan: string = '';
-  private beforePlan: string = '';
   private workView: ClientViewLease | undefined;
-  private scroller: Scroller = new Scroller();
-  private readingLease: ClientViewLease | undefined;
-  private readingKey: string = '';
-  private readingEpoch: number = 0;
-  private readingRestoring: boolean = true;
-  private readingAnchorReady: boolean = false;
-  private readingFetching: boolean = false;
-  @Local readingLoading: boolean = false;
-  private readingMotion: number = 0;
-  private typeChange: number = 0;
-  private tailPosition: ReadingTailPosition | undefined;
-  private measuredRows: Map<number, MeasuredReadingRow> = new Map();
-  private measuredScale: number = -1;
-  private measuredWidth: number = -1;
-  private precedingRows: Map<number, MeasuredReadingRow> = new Map();
-  private precedingScale: number = -1;
-  private lastReadingFrame: ReadingFrameOrigin | undefined;
-  private priorReadingFrame: ReadingFrameOrigin | undefined;
-  private scrollingByHand: boolean = false;
-  private lastDragSample: number = 0;
-  private lastManualAnchor: ReadingAnchor | undefined = undefined;
-  private manuallyReading: boolean = false;
-  private selectedReadingLine: string = '';
-  private readingMenuLine: string = '';
   private ownedLift: PhoneLiftPresentation | undefined;
   @Local liftOpen: boolean = false;
   @Local liftMessage: ChatMessage | undefined;
@@ -656,80 +534,16 @@ export struct Conversation {
   @Local liftSelectOnOpen: boolean = false;
   private liftGeneration: number = -1;
   private liftScope: string = '';
-  private readingCursors: Set<string> = new Set();
-  @Local readingFailed: boolean = false;
-  private inspectingWork: boolean = false;
-  private inspectionRevision: number = 0;
   @Local openProcesses: string[] = [];
   @Local closedSoloGroups: string[] = [];
   private processRevision: number = 0;
   private documents: ConversationMarkdownCache = new ConversationMarkdownCache();
   private workBatches: WeakMap<ToolTurnProjection, WorkInspectionStep[][]> = new WeakMap();
   private hiddenProcessAnchors: Map<string, string> = new Map();
-  private firstVisibleIndex: number = 0;
-  private lastVisibleIndex: number = -1;
-  private searchedHit: string = '';
-  private seekingHit: string = '';
-  private searchHighlightTimer: number = -1;
-  @Local highlightedLine: string = '';
-  private hitScope(): string {
-    return JSON.stringify([this.model.scope(),this.model.connectionGeneration(),this.model.target(),this.searchHitId,this.decisionTool]);
-  }
-  private findSearchLine(hit:string): number {
-    const direct = this.lines.findIndex((line:ConversationLine) => !!line.message &&
-      (line.message.id === hit || line.message.itemId === hit || (line.message.role === 'recap' && line.message.recaps.some((recap) => recap.id === hit))));
-    if (direct >= 0) return direct;
-    return this.lines.findIndex((line:ConversationLine) => {
-      return line.message?.work?.events.some((item: TranscriptItem) => item.id === hit) === true;
-    });
-  }
-  private clearSearchHighlight(): void {
-    if (this.searchHighlightTimer !== -1) clearTimeout(this.searchHighlightTimer);
-    this.searchHighlightTimer = -1; this.highlightedLine = '';
-  }
   @Monitor('searchHitId','decisionTool') requestedHitChanged(): void {
-    this.searchedHit = ''; this.seekingHit = ''; this.clearSearchHighlight(); this.scheduleReading();
+    this.reading.searchedHit = ''; this.reading.seekingHit = ''; this.reading.failedHit = '';
+    this.reading.clearSearchHighlight(); this.reading.scheduleReading();
   }
-  private async seekSearchHit(key:string): Promise<void> {
-    if (this.seekingHit === key) return;
-    this.lastManualAnchor = undefined;
-    const owner = this.model, source = this.decisionTool, epoch = this.readingEpoch, motion = this.readingMotion;
-    let hit = this.searchHitId;
-    const current = (): boolean => this.active && this.model === owner && this.seekingHit === key &&
-      epoch === this.readingEpoch && this.hitScope() === key && this.readingMotion === motion;
-    this.seekingHit = key;
-    try {
-      for (let page = 0; page <= 6 && current(); page++) {
-        if (source !== undefined) hit = owner.decisionSourceMessage(source);
-        const index = hit ? this.findSearchLine(hit) : -1;
-        if (index >= 0) {
-          const line = this.lines[index];
-          this.readingRestoring = false;
-          this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-            if (!this.active || this.model !== owner || epoch !== this.readingEpoch || this.hitScope() !== key || this.readingMotion !== motion) return;
-            const visible = this.findSearchLine(hit);
-            if (visible < 0) return;
-            this.clearSearchHighlight(); this.readingRestoring = false; this.atEnd = false;
-            this.scroller.scrollToIndex(visible + this.readingPrefix(), false, ScrollAlign.CENTER);
-            this.highlightedLine = line.id;
-            this.searchHighlightTimer = setTimeout(() => { this.highlightedLine = ''; this.searchHighlightTimer = -1; }, 2600);
-          }));
-          return;
-        }
-        if (source === '' || page === 6 || !owner.hasMoreMessages || !owner.connected || !await owner.loadOlder()) break;
-        if (current()) this.syncTimeline();
-      }
-    } catch (_) { /* Leave this conversation readable when more history is unavailable. */ } finally {
-      if (current() && source !== undefined && (!hit || this.findSearchLine(hit) < 0)) {
-        this.scroller.scrollEdge(Edge.Bottom); this.atEnd = true; this.readingRestoring = false;
-      }
-      if (this.seekingHit === key) {
-        this.seekingHit = ''; this.searchedHit = key;
-        if (this.readingRestoring && this.findSearchLine(hit) < 0) this.scheduleReading();
-      }
-    }
-  }
-  private anchor: ReadingAnchor = { id: '', offset: 0, atEnd: true };
   private showWelcome(): boolean {
     return this.model.selected.kind === 'conversation' && this.active && this.model.connected && this.model.transcriptHistoryReady &&
       this.model.itemsAnchored && !this.model.itemsPageError &&
@@ -740,24 +554,6 @@ export struct Conversation {
     return this.composerAvailable() && !this.model.draftLoading && !this.model.draft && !this.model.sourceContext &&
       !this.attachments.busy && !this.attachments.attachments.length && !this.sending;
   }
-  private resumeHistory?: () => void;
-  private timelinePending: boolean = false;
-  private autoPageCursor: number = -1;
-  private autoEarlierBudget: AutoEarlierFillBudget = new AutoEarlierFillBudget();
-  private revealOlder: boolean = false;
-  @Local earlierFailed: boolean = false;
-  private earlierFailedAt: number = 0;
-  private userScrolling: boolean = false;
-  private followEpoch: number = -1;
-  private tailMarker: string = '';
-  @Local unseenLatest: boolean = false;
-  // The feed notice and Load more rows are always in the list, empty when unused. A notice or the control coming and
-  // going would otherwise shift every row index, and the list keeps indices, not content (docs/lessons/harmony.md).
-  private readingPrefix(): number {
-    return (this.model.selected.kind === 'conversation' ? 1 : 0) + 2;
-  }
-  private readingGuard: DirectionReadingCoordinator = new DirectionReadingCoordinator();
-  private saveReading(): void { const lease = this.readingLease; if (!this.readingRestoring) this.readingGuard.save(this.lastManualAnchor || this.anchor, (p: string) => { if (lease?.valid()) lease.write(p).catch(() => {}); }); }
   @Local dismissedNextStep: string = '';
   @Local answeredNextStepId: string = '';
   @Local nextStepAnswer: string = '';
@@ -782,47 +578,33 @@ export struct Conversation {
   }
   private async useNextStep(message: ChatMessage, label: string): Promise<void> {
     if (!this.canSendNextStep() || !this.nextStepCurrent(message)) return;
-    const model = this.model, owner = this.composerOwnerKey(), epoch = this.readingEpoch;
+    const model = this.model, owner = this.composerOwnerKey(), epoch = this.reading.readingEpoch;
     const current = (): boolean => this.model === model && this.composerOwnerKey() === owner &&
-      this.readingEpoch === epoch && this.nextStepCurrent(message);
+      this.reading.readingEpoch === epoch && this.nextStepCurrent(message);
     this.sending = true;
     try {
-      if (await model.send(current, label) && current()) {
+      if (await model.send(current, label, this.sendAnchor()) && current()) {
         this.answeredNextStepId = message.id; this.nextStepAnswer = label;
         void model.captureView('next-step:' + model.target()).write(JSON.stringify({id:message.id,answer:label})).catch(() => {});
       }
     } catch (error) { if (current()) model.reportError(error as Error); }
     finally { this.sending = false; }
   }
-  private syncReading(): void {
-    const key = JSON.stringify([this.model.scope(), this.model.target()]);
-    if (!this.active || this.readingKey === key) return;
+  private resetReadingUI(position: RelatedReadingPosition | undefined, epoch: number, key: string): void {
     this.voiceHost?.reset();
-    this.saveReading();
-    this.manuallyReading = false; this.selectedReadingLine = ''; this.lastManualAnchor = undefined;
     this.documents.clear();
-    if (this.resumeHistory) this.releaseHistoryRendering();
-    const epoch = ++this.readingEpoch;
-    this.readingKey = key;
-    this.inspectionRevision++; this.inspectingWork = false; this.readingPlan = ''; this.beforePlan = '';
-    this.followEpoch = -1; this.userScrolling = false; this.scrollingByHand = false; this.unseenLatest = false; this.tailMarker = '';
-    const position = this.takeReturnAnchor();
-    this.relationAnchor = position;
-    this.relationLoading = false;
     this.openProcesses = position?.openProcesses || [];
     this.expanded = position?.expandedTools || [];
     this.closedSoloGroups = position?.closedSoloGroups || [];
     this.hiddenProcessAnchors.clear();
-    this.autoPageCursor = -1; this.autoEarlierBudget.reset(); this.earlierFailed = false; this.readingLoading = false; this.revealOlder = false;
     this.retirePhoto();
     this.timeMessageId = '';
     this.branchPickerOpen = false;
     this.branchPickerGroup = undefined;
     this.mentionMenu?.close();
-    this.atEnd = true; this.firstVisibleIndex = 0; this.lastVisibleIndex = 0;
     this.dismissedNextStep = ''; this.answeredNextStepId = ''; this.nextStepAnswer = ''; this.nextStepStateReady = false;
     const saved = this.model.captureView('next-step:' + this.model.target());
-    const current = (): boolean => saved.valid() && this.readingEpoch === epoch && this.readingKey === key;
+    const current = (): boolean => saved.valid() && this.reading.readingEpoch === epoch && this.reading.readingKey === key;
     void saved.read().then((value: string) => {
       if (!value || !current() || this.dismissedNextStep) return;
       if (value.startsWith('{')) {
@@ -831,630 +613,86 @@ export struct Conversation {
       } else this.dismissedNextStep = value;
       this.syncTimeline();
     }).catch(() => {}).finally(() => { if (current()) this.nextStepStateReady = true; });
-    this.readingLease = undefined; this.readingCursors.clear(); this.readingFetching = false;
-    this.readingAnchorReady = true; this.readingFailed = false; this.readingRestoring = false; this.readingGuard.reset();
-    if (this.model.selected.kind === 'conversation') {
-      const start = this.readingGuard.begin(key, DirectionReadingMemory.key(this.model.scope(), this.model.profile.manager || '', this.model.target()), !!(this.searchHitId || this.decisionTool !== undefined), DirectionReadingCoordinator.parseClearFloor(this.model.selected.data()['clear_floor_seq']), this.model.transcriptHistory());
-      if (start.remembered) { this.anchor = start.remembered; this.atEnd = start.remembered.atEnd; if (start.remembered.id && !start.remembered.atEnd) this.lastManualAnchor = start.remembered; } else if (start.cancelled) { this.anchor = { id: '', offset: 0, atEnd: true }; this.lastManualAnchor = undefined; this.atEnd = true; }
-      const lease = this.model.captureView('reading:' + this.model.target());
-      this.readingLease = lease; this.readingCursors.clear(); this.readingFetching = false; this.readingRestoring = true; this.readingAnchorReady = false; this.readingFailed = false;
-      lease.read().then((value: string) => {
-        if (epoch !== this.readingEpoch || key !== this.readingKey || !lease.valid()) return;
-        const loaded = this.readingGuard.applyLoaded(key, value, start.remembered, DirectionReadingCoordinator.parseClearFloor(this.model.selected.data()['clear_floor_seq']), this.model.transcriptHistory(), start.hasMemory);
-        this.anchor = loaded.anchor; this.atEnd = loaded.anchor.atEnd; this.readingAnchorReady = true; this.lastManualAnchor = loaded.anchor.id && !loaded.anchor.atEnd ? loaded.anchor : undefined; this.scheduleReading();
-      }).catch(() => {
-        if (epoch !== this.readingEpoch || key !== this.readingKey || !lease.valid()) return;
-        this.readingFailed = true;
-        if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
-      });
-    } else if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
-    else if (this.relationAnchor) this.atEnd = false;
-    else this.followReading();
-  }
-  private scheduleReading(): void {
-    const epoch = this.readingEpoch;
-    this.getUIContext().postFrameCallback(new ConversationFrame(() => { if (epoch === this.readingEpoch && this.active) this.restoreReading(); }));
-  }
-  private async restoreReading(): Promise<void> {
-    if (this.active && (this.searchHitId || this.decisionTool !== undefined) && this.searchedHit !== this.hitScope()) {
-      if ((this.readingAnchorReady || this.readingFailed) && this.model.transcriptHistoryReady) await this.seekSearchHit(this.hitScope());
-      return;
-    }
-    if (!this.active || !this.readingRestoring || !this.readingAnchorReady || this.readingFetching || this.readingFailed) return;
-    if (this.model.selected.kind === 'conversation' && this.feedKey && !this.feed.hasLoaded && !this.feed.feedUnavailable) return;
-    if (this.showWelcome()) { this.scroller.scrollEdge(Edge.Top); this.readingRestoring = false; return; }
-    if (this.anchor.atEnd || !this.anchor.id) { this.scroller.scrollEdge(Edge.Bottom); this.readingRestoring = false; return; }
-    const index = readingAnchorIndex(this.lines.map((line: ConversationLine) => line.readingId), this.anchor);
-    if (index >= 0) {
-      this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-this.anchor.offset) });
-      this.atEnd = false; this.readingRestoring = false; return;
-    }
-    if (!this.model.hasMoreMessages && !this.feed.nextCursor) {
-      if (!this.model.transcriptHistoryReady || !this.model.connected || this.feed.error) return;
-      if (this.lines.length > 0) { this.scroller.scrollToIndex(this.readingPrefix(), false, ScrollAlign.START); this.readingRestoring = false; this.atEnd = false; }
-      return;
-    }
-    if (this.feed.nextCursor) {
-      if (this.readingCursors.has(this.feed.nextCursor)) { this.readingFailed = true; return; }
-      this.readingCursors.add(this.feed.nextCursor);
-    }
-    const epoch = this.readingEpoch, before = this.readingProgress();
-    this.readingFetching = true;
-    try {
-      const results = await Promise.all([this.model.hasMoreMessages ? this.model.loadOlder() : Promise.resolve(true), this.feed.nextCursor ? this.feed.loadMore() : Promise.resolve(true)]);
-      if (epoch !== this.readingEpoch || !this.active) return;
-      const after = this.readingProgress();
-      if (before === after || results.some((ok: boolean) => ok === false)) this.readingFailed = true;
-    } finally { if (epoch === this.readingEpoch) { this.readingFetching = false; if (!this.readingFailed) this.scheduleReading(); } }
   }
   @Monitor('model.chatHistoryLoading') chatHistoryLoaded(): void {
-    if (!this.model.chatHistoryLoading) this.restoreRelationAnchor();
-  }
-  private restoreRelationAnchor(): void {
-    const anchor = this.relationAnchor;
-    if (!anchor || !this.active || this.relationLoading || this.model.chatHistoryLoading) return;
-    const epoch = this.readingEpoch;
-    this.atEnd = false;
-    const current = (): boolean => this.active && epoch === this.readingEpoch && this.relationAnchor === anchor;
-    const visibleId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-    const found = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visibleId) >= 0;
-    if (!found && !this.model.transcriptHistoryReady) return;
-    if (!found && this.model.connected && this.model.hasMoreMessages) {
-      const before = this.model.oldestTranscriptSeq;
-      this.relationLoading = true;
-      this.model.loadOlder().then((ok: boolean) => {
-        if (!current()) return;
-        if (!ok || before === this.model.oldestTranscriptSeq) this.jumpToLatest();
-      }).finally(() => {
-        if (epoch !== this.readingEpoch) return;
-        this.relationLoading = false;
-        if (current()) this.syncTimeline();
-      });
-      return;
-    }
-    if (!found) { this.jumpToLatest(); return; }
-    this.relationLoading = true;
-    this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-      if (epoch !== this.readingEpoch) return;
-      if (!current()) { this.relationLoading = false; return; }
-      const targetId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-      const target = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', targetId);
-      if (target < 0) { this.relationLoading = false; this.restoreRelationAnchor(); return; }
-      const wantedY = targetId === anchor.id ? anchor.offset : 0;
-      this.scroller.scrollToIndex(target + this.readingPrefix(), false, ScrollAlign.START,
-        {extraOffset:LengthMetrics.vp(targetId === anchor.id ? -anchor.offset : 0)});
-      // Virtual rows before the target can still have estimated heights at scrollToIndex.
-      // Once it is laid out, correct its measured position without overriding a new gesture.
-      this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-        if (epoch !== this.readingEpoch) return;
-        this.relationLoading = false;
-        if (!current()) return;
-        this.relationAnchor = undefined;
-        const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', targetId);
-        if (index < 0) return;
-        try {
-          const rect = this.scroller.getItemRect(index + this.readingPrefix());
-          const delta = rect.y - wantedY;
-          if (rect.height > 0 && Number.isFinite(delta) && Math.abs(delta) > 0.5) this.scroller.scrollBy(0, delta);
-        } catch (_) { /* The list may have detached before the layout callback. */ }
-      }));
-    }));
+    if (!this.model.chatHistoryLoading) this.reading.restoreRelationAnchor();
   }
   private relatedReadingPosition(): RelatedReadingPosition | undefined {
-    const anchor = this.atEnd ? undefined : this.visibleReadingAnchor();
+    const anchor = this.atEnd ? undefined : this.reading.visibleReadingAnchor();
     if (!anchor) return undefined;
     return {id:anchor.id, offset:anchor.offset, atEnd:anchor.atEnd, openProcesses:this.openProcesses.slice(),
       expandedTools:this.expanded.slice(), closedSoloGroups:this.closedSoloGroups.slice()};
   }
-  private readingProgress(): string { return JSON.stringify([this.model.transcriptItems().map((item) => item.id), this.model.hasMoreMessages, this.feed.nextCursor]); }
-  private visibleReadingAnchor(): ReadingAnchor | undefined {
-    const prefix = this.readingPrefix(), index = Math.max(prefix, this.firstVisibleIndex), line = this.lines[index - prefix];
-    if (!line) return undefined;
-    try {
-      const rect = this.scroller.getItemRect(index);
-      if (Number.isFinite(rect.y) && Number.isFinite(rect.height) && rect.height > 0) return { id: line.readingId, offset: rect.y, atEnd: false };
-    } catch (_) {}
-    return undefined;
-  }
-  private async loadEarlier(manual: boolean = true): Promise<void> {
-    if (!this.active || !this.model.connected) return; if (manual) this.autoEarlierBudget.reset();
-    if (this.readingLoading) { if (manual) this.revealOlder = true; return; }
-    const anchor = this.visibleReadingAnchor(), known = new Set(this.lines.map(line => line.readingId));
-    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
-    const epoch = this.readingEpoch, key = this.readingKey, motion = this.readingMotion;
-    const valid = (): boolean => this.active && this.model === owner && owner.owns(generation, scope) && owner.target() === target &&
-      this.readingEpoch === epoch && this.readingKey === key && this.readingMotion === motion;
-    this.atEnd = false; this.readingLoading = true; this.earlierFailed = false; this.revealOlder = manual;
-    try {
-      let boundary = 0;
-      do {
-        const before = owner.oldestTranscriptSeq, cursor = this.feed.nextCursor;
-        const results = await Promise.all([owner.hasMoreMessages ? owner.loadOlder() : Promise.resolve(true),
-          cursor ? this.feed.loadMore() : Promise.resolve(true)]);
-        if (!valid()) return;
-        // A gesture keeps its momentum: the older rows go in when it settles, above the row the reader is on (finishScroll).
-        if (this.userScrolling && !this.revealOlder) this.timelinePending = true;
-        else { this.syncTimeline(); boundary = this.lines.findIndex(line => known.has(line.readingId)); }
-        const stalled = owner.oldestTranscriptSeq === before && this.feed.nextCursor === cursor;
-        this.earlierFailed = results.some(ok => !ok) || (stalled && boundary === 0 && (owner.hasMoreMessages || !!this.feed.nextCursor));
-        if (this.earlierFailed) this.earlierFailedAt = Date.now();
-        if (boundary !== 0 || !this.revealOlder || this.earlierFailed) break;
-      } while (owner.hasMoreMessages || this.feed.nextCursor);
-      if (!valid()) return;
-      const reveal = this.revealOlder && boundary > 0;
-      let destination: ReadingAnchor | undefined = anchor;
-      if (reveal) {
-        let index = boundary - 1;
-        for (let i = index; i >= 0; i--) {
-          if (this.lines[i].message?.role === 'user') { index = i; break; }
-        }
-        destination = { id:this.lines[index].readingId, offset:0, atEnd:false };
-      }
-      if (destination && (reveal || !this.userScrolling)) {
-        const focus = destination;
-        this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-          if (!valid()) return;
-          const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', focus.id);
-          if (index < 0) return;
-          this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset:LengthMetrics.vp(-focus.offset) });
-        }));
-      }
-    } finally { if (epoch === this.readingEpoch) { this.readingLoading = false; this.revealOlder = false; } }
-  }
-  private retryReading(): void {
-    if (!this.readingAnchorReady) { this.readingKey = ''; this.syncReading(); }
-    else { this.readingCursors.clear(); this.readingFailed = false; this.scheduleReading(); }
-  }
-  private recordReading(start: number): void {
-    if (!this.active || this.readingRestoring) return;
-    // A growing or newly laid out Agent transcript can be off the bottom before the pending scroll runs.
-    // Only a user gesture or an explicit navigation target detaches it from the latest output.
-    if (this.model.selected.kind !== 'session') this.atEnd = this.scroller.isAtEnd();
-    this.updateJumpAvailability();
-    const prefix = this.readingPrefix(), index = Math.max(prefix, start), line = this.lines[index - prefix];
-    if (!line) return;
-    try {
-      const rectangle = this.scroller.getItemRect(index);
-      this.anchor = { id: line.readingId, offset: rectangle.y, atEnd: this.atEnd };
-      if (this.scrollingByHand) this.lastManualAnchor = this.atEnd ? undefined : { id: line.readingId, offset: rectangle.y, atEnd: false };
-    } catch (_) {}
-  }
-  private trackScrollMotion(offset: number, source: ScrollSource): void {
-    if (!offset || source === ScrollSource.SCROLLER || source === ScrollSource.SCROLLER_ANIMATION || source === ScrollSource.EDGE_EFFECT) return;
-    if (source === ScrollSource.DRAG && (this.fieldFocused || (this.environment?.keyboardHeightPx || 0) > 0) && !this.draftEditorOpen) {
-      this.inlineField?.stopEditing();
-    }
-    if (this.readingHeader && this.headerOwner && this.active && !this.readingRestoring && this.admission()) {
-      const drag=source===ScrollSource.DRAG || source===ScrollSource.SCROLL_BAR || source===ScrollSource.OTHER_USER_INPUT;
-      if (drag || source===ScrollSource.FLING || source===ScrollSource.SCROLL_BAR_FLING)
-        this.readingHeader.scroll(this.headerOwner,offset,!drag);
-    }
-    this.readingMotion++; this.scrollingByHand = true;
-    if (this.searchHitId && this.seekingHit) this.readingRestoring = false;
-  }
-  private sampleDragAnchor(): void {
-    if (!this.scrollingByHand) return;
-    const now = Date.now();
-    if (now - this.lastDragSample < 100) return;
-    this.lastDragSample = now;
-    this.recordReading(this.firstVisibleIndex);
-  }
-
-  private finishReadingMotion(): void {
-    if (!this.scrollingByHand) return;
-    this.scrollingByHand = false;
-    if (!this.active || this.readingRestoring) return;
-    // The disappearing composer can resize the list during navigation. Persist the last position the reader chose.
-    this.lastManualAnchor = this.scroller.isAtEnd() ? undefined : this.visibleReadingAnchor();
-    this.manuallyReading = this.lastManualAnchor !== undefined;
-    if (this.readingHeader && this.headerOwner && this.admission()) {
-      let near=this.scroller.isAtEnd();
-      const last=this.readingPrefix()+this.lines.length-1;
-      if (!near && last>=0 && this.lastVisibleIndex>=last) {
-        const row=this.scroller.getItemRect(last);
-        near=row.height>0 && row.y+row.height+this.transcriptEndInset()-this.transcriptHeight<40;
-      }
-      this.readingHeader.settle(this.headerOwner,near);
-    }
-  }
+  private retryReading(): void { this.reading.retryReading(); }
   private selectReadingText(line: string, selected: boolean): void {
-    if (selected) this.selectedReadingLine = line;
-    else if (this.selectedReadingLine === line) this.selectedReadingLine = '';
+    if (selected) this.reading.selectedReadingLine = line;
+    else if (this.reading.selectedReadingLine === line) this.reading.selectedReadingLine = '';
     if (this.readingHeader && this.headerOwner) this.readingOverlayChanged();
-  }
-  private keepSelectedReadingVisible(next: number, change: number): boolean {
-    const selected = this.selectedReadingLine, owner = this.model;
-    if (!selected || !this.active || !this.mounted || !this.admission() || owner.selected.kind !== 'session' ||
-      !owner.isForegroundChat() || this.readingRestoring || this.fieldFocused || this.draftEditorOpen || this.searchPresented ||
-      this.actionsVisible || this.environment.keyboardHeightPx || this.transcriptHeight <= 0) return false;
-    const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', selected);
-    if (index < 0) return false;
-    const listIndex = this.readingPrefix()+index, before = this.scroller.getItemRect(listIndex);
-    const top = Math.max(0,before.y), bottom = Math.min(this.transcriptHeight,before.y+before.height);
-    if (before.height <= 0 || bottom <= top) return false;
-    const focus = (top+bottom)/2, fraction = (focus-before.y)/before.height;
-    const generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target(), motion = this.readingMotion;
-    const valid = (): boolean => this.active && this.mounted && this.admission() && this.typeChange === change && this.readingMotion === motion &&
-      this.environment.fontScale === next && this.model === owner && owner.owns(generation,scope) && owner.target() === target &&
-      this.lines[index]?.id === selected && (!this.selectedReadingLine || this.selectedReadingLine === selected) &&
-      !this.fieldFocused && !this.draftEditorOpen && !this.searchPresented && !this.actionsVisible && !this.environment.keyboardHeightPx;
-    const context = this.getUIContext(), observer = context.getUIObserver();
-    const afterLayout = (): void => {
-      observer.off('didLayout',afterLayout);
-      if (!valid()) return;
-      const realign = (): void => {
-        if (!valid()) return;
-        const row = this.scroller.getItemRect(this.readingPrefix()+index);
-        if (row.height <= 0) return;
-        const point = row.y+fraction*row.height;
-        if (point < 0 || point > this.transcriptHeight) this.scroller.scrollBy(0,point-Math.min(focus,this.transcriptHeight));
-      };
-      const row = this.scroller.getItemRect(this.readingPrefix()+index);
-      if (row.height <= 0) {
-        this.scroller.scrollToIndex(this.readingPrefix()+index,false,ScrollAlign.START,{ extraOffset:LengthMetrics.vp(-top) });
-      }
-      context.postFrameCallback(new ConversationFrame(realign));
-    };
-    observer.on('didLayout',afterLayout);
-    return true;
   }
   private canReflowManualHistory(): boolean {
     return this.mounted && this.active && this.admission() && this.model.selected.kind === 'session' && this.model.isForegroundChat() &&
-      this.manuallyReading && !!this.lastManualAnchor && this.jumpAvailable && !this.atEnd && !this.scrollingByHand && !this.readingRestoring && !this.readingLoading &&
-      !this.searchPresented && !this.searchHitId && !this.seekingHit && !this.highlightedLine && this.decisionTool === undefined &&
-      !this.selectedReadingLine && !this.readingMenuLine && !this.fieldFocused && !this.draftEditorOpen &&
+      this.reading.manuallyReading && !!this.reading.lastManualAnchor && this.jumpAvailable && !this.atEnd && !this.reading.scrollingByHand && !this.reading.readingRestoring && !this.readingLoading &&
+      !this.searchPresented && !this.searchHitId && !this.reading.seekingHit && !this.reading.highlightedLine && this.decisionTool === undefined &&
+      !this.reading.selectedReadingLine && !this.reading.readingMenuLine && !this.fieldFocused && !this.draftEditorOpen &&
       this.selectionStart === this.selectionEnd && !this.environment.keyboardHeightPx && !this.model.draftLoading && !this.model.draft &&
       !this.model.sourceContext && !this.attachments.attachments.length && !this.attachmentSheet && !this.chooser.session && !this.actionsVisible;
   }
   @Monitor('environment.fontScale') readingTextSizeChanged(change: IMonitor): void {
     const size = change.value<number>('environment.fontScale');
-    if (size) this.reflowReadingSize(size.before, size.now);
+    if (size) this.reading.reflowReadingSize(size.before, size.now);
   }
-  private transcriptEndInset(): number {
-    if (!this.lines.length) return 0;
-    if (this.model.selected.kind === 'session') return 44;
-    // On iPhone the newest briefing card rests 40 pt above the pinned decision dock.
-    // Keep that space in the scrolling list so older messages can still reach the dock.
-    const phoneDock = this.assistantDockVisible && this.availableWidth > 0 && this.availableWidth < 600;
-    return this.model.selected.kind === 'conversation' && phoneDock ? 32 + Tokens.gap : 0;
-  }
-  private sampleVisibleReadingRows(): void {
-    if (!this.active || this.model.selected.kind !== 'session' || this.transcriptHeight <= 0 || !this.lines.length) return;
-    const scale = this.environment.fontScale, width = this.availableWidth;
-    if (width !== this.measuredWidth) {
-      this.measuredRows.clear(); this.precedingRows.clear();
-      this.measuredScale = scale; this.measuredWidth = width; this.precedingScale = -1;
-    } else if (scale !== this.measuredScale) {
-      const previous = this.measuredRows;
-      this.measuredRows = scale === this.precedingScale ? this.precedingRows : new Map<number, MeasuredReadingRow>();
-      this.precedingRows = previous; this.precedingScale = this.measuredScale; this.measuredScale = scale;
-    }
-    const prefix = this.readingPrefix();
-    const first = Math.max(0,this.firstVisibleIndex-prefix), last = Math.min(this.lines.length-1,this.lastVisibleIndex-prefix);
-    const keepAhead = Math.max(32,(last-first+1)*4);
-    this.measuredRows.forEach((_v: MeasuredReadingRow, index: number): void => {
-      if (index < first || index > last+keepAhead) this.measuredRows.delete(index);
-    });
-    try {
-      const count = this.lines.length, tail = this.lines[count-1], end = this.scroller.getItemRect(prefix+count-1);
-      const aligned = end.height > 0 && Math.abs(end.y+end.height+this.transcriptEndInset()-this.transcriptHeight) < 0.67;
-      for (let index = first; index <= last; index++) {
-        const rect = this.scroller.getItemRect(prefix+index);
-        if (rect.height <= 0) continue;
-        const line = this.lines[index], previous = this.measuredRows.get(index);
-        const retained = previous?.line === line && previous.tail === tail && previous.count === count &&
-          Math.abs(previous.height-rect.height) < 0.67 ? previous.atNewest : undefined;
-        this.measuredRows.set(index,{ line: line, height: rect.height, count: count, tail: tail,
-          atNewest: aligned ? rect.y-this.transcriptHeight : retained });
-      }
-    } catch (_) { /* A row may leave the measured native viewport before the callback. */ }
-  }
-  private captureReadingFrame(scale: number, distance: number): void {
-    if (this.measuredScale !== scale || this.measuredWidth !== this.availableWidth) return;
-    const count = this.lines.length, prefix = this.readingPrefix(), rows = new Map<number,MeasuredReadingRow>();
-    const first = Math.max(0,this.firstVisibleIndex-prefix), last = Math.min(count-1,this.lastVisibleIndex-prefix);
-    try {
-      for (let index = first; index <= last; index++) {
-        const rect = this.scroller.getItemRect(prefix+index);
-        if (rect.height > 0) rows.set(index,{ line:this.lines[index], height:rect.height, count:count,
-          tail:this.lines[count-1], atNewest:rect.y-this.transcriptHeight-distance });
-      }
-    } catch (_) { return; }
-    if (!rows.size) return;
-    if (this.lastReadingFrame?.scale !== scale) this.priorReadingFrame = this.lastReadingFrame;
-    this.lastReadingFrame = { scale:scale,width:this.availableWidth,epoch:this.readingEpoch,rows:rows };
-  }
-  private readingFrameForSize(scale: number): ReadingFrameOrigin | undefined {
-    if (this.lastReadingFrame?.scale === scale) return this.lastReadingFrame;
-    return this.priorReadingFrame?.scale === scale ? this.priorReadingFrame : undefined;
-  }
-  private measuredDistanceFromNewest(scale: number, reference?: ReadingFrameOrigin): number | undefined {
-    if (reference ? reference.scale !== scale || reference.width !== this.availableWidth || reference.epoch !== this.readingEpoch :
-      this.measuredScale !== scale || this.measuredWidth !== this.availableWidth) return undefined;
-    const count = this.lines.length, prefix = this.readingPrefix();
-    const first = Math.max(0,this.firstVisibleIndex-prefix), last = Math.min(count-1,this.lastVisibleIndex-prefix);
-    const rows = reference ? reference.rows : this.measuredRows;
-    let distance: number | undefined;
-    try {
-      for (let index = first; index <= last; index++) {
-        const saved = rows.get(index);
-        if (saved?.atNewest === undefined || saved.line !== this.lines[index] || saved.count !== count || saved.tail !== this.lines[count-1]) continue;
-        const rect = this.scroller.getItemRect(prefix+index);
-        if (rect.height <= 0 || Math.abs(rect.height-saved.height) >= 0.67) continue;
-        const measured = Math.max(0,rect.y-this.transcriptHeight-saved.atNewest);
-        if (distance !== undefined && Math.abs(measured-distance) > 0.67) return undefined;
-        distance = measured;
-      }
-    } catch (_) { return undefined; }
-    return distance;
-  }
-  private readingBoundary(scale: number, requested: number = -1, reference?: ReadingFrameOrigin): ReadingBoundary | undefined {
-    if (this.measuredScale !== scale || this.measuredWidth !== this.availableWidth) return undefined;
-    const prefix = this.readingPrefix(), last = Math.min(this.lines.length-1,this.lastVisibleIndex-prefix);
-    if (last < 0) return undefined;
-    try {
-      if (requested === this.lines.length) {
-        const physical = (reference ? this.measuredDistanceFromNewest(scale,reference) : undefined) ?? this.measuredDistanceFromNewest(scale);
-        if (physical !== undefined) return { nextIndex: requested, fromBottom: physical-this.transcriptEndInset() };
-      }
-      if (requested >= 0 && requested < this.lines.length) {
-        const destination = this.scroller.getItemRect(prefix+requested);
-        if (destination.height > 0) return { nextIndex: requested, fromBottom: destination.y-this.transcriptHeight };
-        if (requested <= last) return undefined;
-      }
-      const rect = this.scroller.getItemRect(prefix+last);
-      if (rect.height <= 0) return undefined;
-      return measuredReadingBoundary(last,rect.y+rect.height,this.transcriptHeight,Tokens.gap,this.lines.length,
-        (index: number): number => {
-          const row = this.measuredRows.get(index);
-          return row && row.line === this.lines[index] ? row.height : 0;
-        },requested);
-    } catch (_) { return undefined; }
-  }
-  private distanceFromTranscriptEnd(scale: number): number {
-    if (this.transcriptHeight <= 0 || !this.lines.length) return -1;
-    try {
-      const end = this.scroller.getItemRect(this.readingPrefix()+this.lines.length-1);
-      if (end.height > 0 && Number.isFinite(end.y)) {
-        return Math.max(0,end.y+end.height+this.transcriptEndInset()-this.transcriptHeight);
-      }
-      const physical = this.measuredDistanceFromNewest(scale);
-      if (physical !== undefined) return physical;
-      const prior = this.tailPosition;
-      if (prior && prior.scale === scale && prior.count === this.lines.length && this.lines[prior.count-1]?.readingId === prior.lastId &&
-        this.lines[prior.index]?.readingId === prior.id) {
-        const row = this.scroller.getItemRect(this.readingPrefix()+prior.index);
-        if (row.height > 0 && Math.abs(row.height-prior.rowHeight) < 0.5) {
-          return Math.max(0,prior.distance + row.y-this.transcriptHeight-prior.fromViewportBottom);
-        }
-      }
-      // contentSize excludes the content end inset. The offset and the native viewport are both in vp.
-      const distance = this.scroller.contentSize().height + this.transcriptEndInset() -
-        this.scroller.currentOffset().yOffset - this.transcriptHeight;
-      return Number.isFinite(distance) ? Math.max(0,distance) : -1;
-    } catch (_) { return -1; }
-  }
-  private rememberTailPosition(known: number = -1): void {
-    this.sampleVisibleReadingRows();
-    if (!this.active || this.readingRestoring || this.model.selected.kind !== 'session' || !this.lines.length ||
-      this.transcriptHeight <= 0 || known < 0 && !this.scrollingByHand && !this.atEnd) return;
-    try {
-      const scale = this.environment.fontScale;
-      const distance = known >= 0 ? known : this.distanceFromTranscriptEnd(scale);
-      if (distance < 0) return;
-      const prefix = this.readingPrefix(), index = Math.min(this.lines.length-1,Math.max(0,Math.floor((this.firstVisibleIndex+this.lastVisibleIndex)/2)-prefix));
-      const row = this.scroller.getItemRect(prefix+index);
-      if (row.height > 0) this.tailPosition = { index:index,id:this.lines[index].readingId,scale:scale,
-        fromViewportBottom:row.y-this.transcriptHeight,rowHeight:row.height,distance:distance,
-        count:this.lines.length,lastId:this.lines[this.lines.length-1].readingId };
-    } catch (_) { /* A row can leave the measured area before the scroll callback runs. */ }
-  }
-  private settleReadingBoundary(index: number, expected: number, scale: number, current: () => boolean, reference?: ReadingFrameOrigin): void {
-    let previous = NaN, stable = 0, frames = 0, corrections = 0;
-    const inspect = (): void => {
-      if (!current()) return;
-      this.sampleVisibleReadingRows();
-      const measured = this.readingBoundary(scale,index,reference);
-      const position = measured ? measured.fromBottom : NaN;
-      stable = Math.abs(position-previous) < 0.35 ? stable+1 : 0;
-      previous = position; frames++;
-      if (frames < 10 && stable < 2) {
-        this.getUIContext().postFrameCallback(new ConversationFrame(inspect)); return;
-      }
-      // An estimated native scroll offset can already equal the request while real rows still lie elsewhere.
-      // A correction uses only the measured row geometry for this width, type size and transcript.
-      if (measured && Math.abs(position-expected) > 0.67 && corrections < 2) {
-        this.scroller.scrollBy(0,position-expected); corrections++; previous = NaN; stable = 0; frames = 0;
-        this.getUIContext().postFrameCallback(new ConversationFrame(inspect)); return;
-      }
-      this.lastManualAnchor = this.visibleReadingAnchor() || this.lastManualAnchor;
-      if (index === this.lines.length) this.rememberTailPosition(Math.max(0,(measured ? position : expected)+this.transcriptEndInset()));
-    };
-    this.getUIContext().postFrameCallback(new ConversationFrame(inspect));
-  }
-  private reflowReadingSize(before: number, next: number): void {
-    const change = ++this.typeChange;
-    if (before === next || this.keepSelectedReadingVisible(next,change) || !this.canReflowManualHistory()) return;
-    const crossesClass = readingSizeClassChanges(before, next);
-    const range = crossesClass ? undefined : this.readingBoundary(before);
-    const boundary = range && range.nextIndex < this.lines.length ? range : undefined;
-    const oldFrame = this.readingFrameForSize(before);
-    const observed = !crossesClass && !boundary && oldFrame ? this.measuredDistanceFromNewest(before,oldFrame) : undefined;
-    const distance = crossesClass || boundary ? 0 : observed ??
-      (range ? Math.max(0,range.fromBottom+this.transcriptEndInset()) : this.distanceFromTranscriptEnd(before));
-    if (distance < 0) return;
-    const reference = this.readingFrameForSize(next);
-    // Preserve the measured positions before the type change. After returning to a size, native estimates for
-    // off-screen row heights may still be stale even while these same visible rows are correctly placed.
-    if (observed !== undefined || range?.nextIndex === this.lines.length) this.captureReadingFrame(before,distance);
-    const epoch = this.readingEpoch, motion = this.readingMotion, target = this.model.target();
-    const generation = this.model.connectionGeneration(), scope = this.model.scope();
-    const count = this.lines.length, last = this.lines[count-1];
-    const current = (): boolean => change === this.typeChange && this.readingEpoch === epoch &&
-      this.readingMotion === motion && this.environment.fontScale === next && this.model.owns(generation,scope) &&
-      this.model.target() === target && this.lines.length === count && this.lines[count-1] === last &&
-      this.canReflowManualHistory();
-    const observer = this.getUIContext().getUIObserver();
-    const afterLayout = (): void => {
-      observer.off('didLayout', afterLayout);
-      if (!current()) return;
-      if (crossesClass) { this.jumpToLatest(); return; }
-      let previousExtent = -1, previousViewport = -1, stableFrames = 0, remaining = 12;
-      const afterResize = (): void => {
-        if (!current()) return;
-        const extent = this.scroller.contentSize().height, viewport = this.transcriptHeight;
-        stableFrames = Math.abs(extent-previousExtent) < 0.1 && Math.abs(viewport-previousViewport) < 0.1 ? stableFrames+1 : 0;
-        previousExtent = extent; previousViewport = viewport;
-        if (stableFrames < 2 && --remaining > 0) {
-          this.getUIContext().postFrameCallback(new ConversationFrame(afterResize));
-          return;
-        }
-        // The inverted iPhone transcript keeps the distance from its newest row within a size class.
-        // Native end alignment recalculates the off-screen tail without materializing an entire long history.
-        if (boundary) {
-          this.tailPosition = undefined;
-          this.scroller.scrollToIndex(this.readingPrefix()+boundary.nextIndex,false,ScrollAlign.START,
-            { extraOffset:LengthMetrics.vp(-(viewport+boundary.fromBottom)) });
-        } else {
-          this.scroller.scrollToIndex(this.readingPrefix()+count-1,false,ScrollAlign.END,{ extraOffset:LengthMetrics.vp(-distance) });
-        }
-        this.settleReadingBoundary(boundary ? boundary.nextIndex : count,
-          boundary ? boundary.fromBottom : distance-this.transcriptEndInset(),next,current,reference);
-      };
-      this.getUIContext().postFrameCallback(new ConversationFrame(afterResize));
-    };
-    observer.on('didLayout', afterLayout);
-  }
-  private approachHistory(start: number): void {
-    if (start < this.firstVisibleIndex) this.pageHistory(start);
-  }
-  /** At the top, a pull reads the next page even when the list did not move; a failed page is read again. */
-  private pullHistory(offset: number): void {
-    if (offset < 0 && this.firstVisibleIndex < this.readingPrefix()) { this.autoEarlierBudget.rearmForGesture(); this.pageHistory(this.firstVisibleIndex); }
-  }
-  private reachedEarliest(): void {
-    if (this.userScrolling) { this.autoEarlierBudget.rearmForGesture(); this.pageHistory(this.firstVisibleIndex); }
-  }
-  /** Read the next older page as the reader nears the top. Each page is read once, unless its read failed. */
-  private pageHistory(start: number): void {
-    const cursor = this.model.oldestTranscriptSeq;
-    const retry = this.earlierFailed && Date.now() - this.earlierFailedAt >= historyRetryMs;
-    if (this.model.selected.kind !== 'session' || !this.userScrolling || this.atEnd ||
-      this.readingLoading || !this.model.hasMoreMessages || cursor <= 0 || (this.autoPageCursor === cursor && !retry) ||
-      start > this.readingPrefix() + 5 || !this.autoEarlierBudget.allowAutoFill()) return;
-    this.autoPageCursor = cursor;
-    void this.loadEarlier(false);
-  }
-  @Local atEnd: boolean = true;
-  @Local jumpAvailable: boolean = false;
+  @Local private reading: ConversationTranscriptReading = new ConversationTranscriptReading({
+    model: (): ClientModel => this.model,
+    feed: (): AssistantFeedModel => this.feed,
+    feedKey: (): string => this.feedKey,
+    active: (): boolean => this.active,
+    mounted: (): boolean => this.mounted,
+    environment: (): NativeEnvironment => this.environment,
+    lines: (): ConversationLine[] => this.lines,
+    linesPosVersion: (): number => this.linesPosVersion,
+    lineIndexCache: (): TimelinePositionIndex => this.lineIndexCache,
+    hiddenProcessAnchors: (): Map<string, string> => this.hiddenProcessAnchors,
+    readingHeader: (): AgentReadingHeader | undefined => this.readingHeader,
+    headerOwner: (): string => this.headerOwner,
+    searchHitId: (): string => this.searchHitId,
+    decisionTool: (): string | undefined => this.decisionTool,
+    fieldFocused: (): boolean => this.fieldFocused,
+    draftEditorOpen: (): boolean => this.draftEditorOpen,
+    searchPresented: (): boolean => this.searchPresented,
+    actionsVisible: (): boolean => this.actionsVisible,
+    photoOpen: (): boolean => this.photoOpen,
+    availableWidth: (): number => this.availableWidth,
+    assistantDockVisible: (): boolean => this.assistantDockVisible,
+    latestDiameter: (): number => this.latestDiameter,
+    getUIContext: (): UIContext => this.getUIContext(),
+    showWelcome: (): boolean => this.showWelcome(),
+    admission: (): boolean => this.admission(),
+    canReflowManualHistory: (): boolean => this.canReflowManualHistory(),
+    syncTimeline: (): void => this.syncTimeline(),
+    takeReturnAnchor: (): RelatedReadingPosition | undefined => this.takeReturnAnchor(),
+    resetReadingUI: (position: RelatedReadingPosition | undefined, epoch: number, key: string): void => this.resetReadingUI(position, epoch, key),
+    stopEditing: (): void => this.inlineField.stopEditing()
+  });
+  @Computed get atEnd(): boolean { return this.reading.atEnd; }
+  @Computed get unseenLatest(): boolean { return this.reading.unseenLatest; }
+  @Computed get jumpAvailable(): boolean { return this.reading.jumpAvailable; }
+  @Computed get readingFailed(): boolean { return this.reading.readingFailed; }
+  @Computed get readingLoading(): boolean { return this.reading.readingLoading; }
+  @Computed get earlierFailed(): boolean { return this.reading.earlierFailed; }
+  private loadEarlier(): void { void this.reading.loadEarlier(); }
+  private historyLabel(): string { return this.reading.historyLabel(); }
   @Local private latestPressed: boolean = false;
   @Local private sendPressed: boolean = false;
-  private transcriptHeight: number = 0;
-  private lastKeyboardHeightPx: number = 0;
   @Monitor('environment.keyboardHeightPx')
-  private keyboardHeightChanged(): void {
-    const next = this.environment.keyboardHeightPx;
-    const prev = this.lastKeyboardHeightPx;
-    this.lastKeyboardHeightPx = next;
-    if (next === prev || !this.active || this.readingRestoring || this.showWelcome()) return;
-    if (next > 0 && this.atEnd) {
-      this.atEnd = true;
-      this.anchor.atEnd = true;
-      const epoch = this.readingEpoch, motion = this.readingMotion;
-      this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-        if (!this.active || this.readingEpoch !== epoch || this.readingRestoring || this.showWelcome()) return;
-        if (this.atEnd && this.readingMotion === motion) {
-          Motion.run(this.getUIContext(), Motion.keyboard(this.environment), () => {
-            this.scroller.scrollEdge(Edge.Bottom);
-          });
-        }
-      }));
-    }
-  }
-  private transcriptViewportChanged(height:number):void {
-    if (!Number.isFinite(height) || height <= 0 || Math.abs(height-this.transcriptHeight) < 0.1) return;
-    this.transcriptHeight = height;
-    if (this.active && !this.readingRestoring) this.timelinePositionChanged();
-  }
-  private updateJumpAvailability(): void {
-    if (this.atEnd || !this.lines.length || this.transcriptHeight <= 0) {
-      this.jumpAvailable = false;
-      return;
-    }
-    const index = this.readingPrefix() + this.lines.length - 1;
-    if (this.lastVisibleIndex < index) {
-      this.jumpAvailable = this.lastVisibleIndex >= 0;
-      return;
-    }
-    // A visible last row can be taller than the viewport. iPhone allows a 100pt
-    // glance above the latest reply before the arrow appears.
-    try {
-      const last = this.scroller.getItemRect(index);
-      this.jumpAvailable = last.height > 0 && last.y + last.height - this.transcriptHeight > 100;
-    } catch (_) { /* The row can leave the viewport between the index and geometry callbacks. */ }
-  }
-  private userScroll(offset: number, source: ScrollSource): void {
-    if (!offset || ![ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.OTHER_USER_INPUT,
-      ScrollSource.SCROLL_BAR, ScrollSource.SCROLL_BAR_FLING].includes(source)) return;
-    this.trackScrollMotion(offset, source);
-    this.userScrolling = true;
-    this.relationAnchor = undefined;
-    if (offset < 0) this.atEnd = false; else this.autoEarlierBudget.observeUserScroll(offset);
-    if (!this.atEnd && !this.resumeHistory) this.trackHistoryRendering(this.lastVisibleIndex);
-  }
-  private reachedLatest(): void {
-    if (!this.active || this.relationAnchor || this.photoOpen || !this.scroller.isAtEnd()) return;
-    this.atEnd = true; this.unseenLatest = false;
-  }
-  private jumpToLatest(): void {
-    this.relationAnchor = undefined;
-    if (this.readingHeader && this.headerOwner) this.readingHeader.overlay(this.headerOwner,'jump',false);
-    this.readingMotion++; this.inspectionRevision++; this.inspectingWork = false; this.userScrolling = false;
-    this.tailPosition = undefined; this.scrollingByHand = false; this.lastManualAnchor = undefined; this.jumpAvailable = false;
-    if (this.anchor) this.anchor.atEnd = true;
-    this.followEpoch = -1;
-    this.atEnd = true; this.unseenLatest = false;
-    if (this.resumeHistory) this.releaseHistoryRendering();
-    if (this.timelinePending) this.syncTimeline();
-    if (this.readingPlan) this.setPlanReading(this.readingPlan, false);
-    this.scroller.scrollEdge(Edge.Bottom);
-    this.followReading();
-  }
+  private keyboardHeightChanged(): void { this.reading.keyboardHeightChanged(); }
   private smoothJumpToLatest(): void {
     Haptics.tap();
-    this.jumpToLatest();
+    this.reading.jumpToLatest();
   }
   @Monitor('questions.shown','attachmentSheet','draftEditorOpen','modeMenuOpen','searchPresented','fieldFocused','headerOwner')
   readingOverlayChanged():void {
     this.readingHeader?.overlay(this.headerOwner,'chat-editor',this.questions.shown || this.attachmentSheet || this.draftEditorOpen ||
-      this.modeMenuOpen || this.searchPresented || this.fieldFocused || !!this.selectedReadingLine);
-  }
-  private releaseHistoryRendering(): void {
-    const resume = this.resumeHistory;
-    this.resumeHistory = undefined;
-    resume?.();
-  }
-  private trackHistoryRendering(last: number): void {
-    const hold = this.active && this.userScrolling && !this.atEnd &&
-      this.model.selected.kind === 'session' && (this.scrollingByHand || last < this.readingPrefix() + this.lines.length - 1);
-    if (hold && !this.resumeHistory) this.resumeHistory = this.model.holdHistoryRendering();
-    else if (!hold && this.resumeHistory) this.releaseHistoryRendering();
-  }
-  private finishScroll(): void {
-    if (this.userScrolling) this.reachedLatest();
-    if (this.scrollingByHand) {
-      this.recordReading(this.firstVisibleIndex);
-      this.rememberTailPosition();
-    }
-    this.lastDragSample = 0;
-    this.finishReadingMotion();
-    this.userScrolling = false;
-    if (this.resumeHistory) this.releaseHistoryRendering();
-    if (this.timelinePending) this.syncTimeline();
-    this.tailLayoutChanged();
-  }
-  private tailLayoutChanged(): void {
-    if (this.active && this.atEnd && !this.userScrolling && !this.scroller.isAtEnd()) this.followReading();
+      this.modeMenuOpen || this.searchPresented || this.fieldFocused || !!this.reading.selectedReadingLine);
   }
   @Local availableHeight: number = 800;
   @Local availableWidth: number = 360;
@@ -1541,7 +779,6 @@ export struct Conversation {
   @Local private reanswerTarget: ReanswerSession | undefined = undefined;
   private questionNodeId: string = 'chat.question.' + util.generateRandomUUID();
   private questionLayoutReady: boolean = false;
-  private presentedQuestion: QuestionSheet | undefined;
   @Local chooser: ComposerOverlayWorkspace = new ComposerOverlayWorkspace();
   @Local chooserItems: ComposerChoice[] = [];
   @Local chooserHeights: number[] = [];
@@ -1965,12 +1202,12 @@ export struct Conversation {
   }
   @Monitor('model.messages', 'model.transcriptHistoryReady', 'model.tailBranches') messagesChanged(): void {
     this.syncRevision(); this.refreshFeed();
-    if (this.userScrolling && !this.atEnd && this.active && this.model.selected.kind === 'session' &&
-      this.lastVisibleIndex < this.readingPrefix() + this.lines.length - 1) {
-      this.timelinePending = true;
+    if (this.reading.userScrolling && !this.atEnd && this.active && this.model.selected.kind === 'session' &&
+      this.reading.lastVisibleIndex < this.reading.readingPrefix() + this.lines.length - 1) {
+      this.reading.timelinePending = true;
       return;
     }
-    this.syncTimeline(); this.timelinePositionChanged();
+    this.syncTimeline(); this.reading.timelinePositionChanged();
   }
   @Monitor('revisions.branchRevision', 'revisions.editState', 'revisions.editItemId', 'revisions.editOptimisticText')
   revisionViewChanged(): void {
@@ -2113,7 +1350,7 @@ export struct Conversation {
       }
     }, draftText);
   }
-  @Monitor('feed.items', 'feed.plans', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.timelinePositionChanged(); }
+  @Monitor('feed.items', 'feed.plans', 'feed.hasLoaded', 'feed.feedUnavailable', 'feed.views', 'feed.viewBlocks', 'feed.todos') feedChanged(): void { this.syncTimeline(); this.reading.timelinePositionChanged(); }
   @Monitor('active', 'model.selected', 'model.connected') feedContextChanged(): void {
     this.turnReviewOpen = false;
     this.turnReviewChanges = undefined;
@@ -2130,7 +1367,7 @@ export struct Conversation {
       this.assistantModelSheetOpen = false;
     }
     if (this.active) {
-      this.syncReading();
+      this.reading.syncReading();
       if (this.model.selected.kind === 'session') {
         this.engineStretches?.sync(this.model, this.model.selected);
       } else {
@@ -2138,7 +1375,7 @@ export struct Conversation {
       }
       if (typeof this.consumeSideLanding === 'function') this.consumeSideLanding();
     } else {
-      this.readingMotion++; this.readingEpoch++; this.readingKey = '';
+      this.reading.readingMotion++; this.reading.readingEpoch++; this.reading.readingKey = '';
       this.activeSideRow = undefined;
       this.activeSideTabId = '';
       this.pendingSideRow = undefined;
@@ -2146,7 +1383,7 @@ export struct Conversation {
       this.sideListOpen = false;
       this.sideSheetOpen = false;
       this.assistantModelSheetOpen = false;
-      if (this.resumeHistory) this.releaseHistoryRendering();
+      if (this.reading.resumeHistory) this.reading.releaseHistoryRendering();
     }
     this.syncFeed(); this.syncAttachments(); this.syncRevision();
   }
@@ -2158,7 +1395,7 @@ export struct Conversation {
       this.docScannerSheet = false;
     }
   }
-  @Monitor('model.decision') decisionChanged(): void { this.measuredDecision = ''; this.refreshFeed(); this.scheduleReading(); }
+  @Monitor('model.decision') decisionChanged(): void { this.measuredDecision = ''; this.refreshFeed(); this.reading.scheduleReading(); }
   @Monitor('active', 'model.selected', 'model.profile', 'model.connected', 'model.personaQuestions')
   questionsContextChanged(): void {
     if (this.reanswerOpen && (!this.active || !this.reanswerTarget?.matches(this.model))) this.reanswerOpen = false;
@@ -2167,48 +1404,7 @@ export struct Conversation {
   }
   @Monitor('model.personaQuestions') personaQuestionsChanged(): void {
     this.syncTimeline(); this.refreshFeed();
-    this.timelinePositionChanged();
-  }
-  private timelinePositionChanged(): void {
-    if (this.readingRestoring || this.searchHitId && this.searchedHit !== this.hitScope()) { this.scheduleReading(); return; }
-    if (!this.active || this.showWelcome()) return;
-    const epoch = this.readingEpoch, motion = this.readingMotion, follow = this.atEnd;
-    this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-      if (!this.active || this.readingEpoch !== epoch || this.readingRestoring || this.showWelcome()) return;
-      if (follow && this.atEnd && this.readingMotion === motion) this.scroller.scrollEdge(Edge.Bottom);
-      else this.updateJumpAvailability();
-    }));
-  }
-  private holdWorkReading(change: () => void): void {
-    const anchor = this.active ? this.visibleReadingAnchor() : undefined;
-    if (!anchor) { change(); return; }
-    const epoch = this.readingEpoch, motion = this.readingMotion, ticket = ++this.inspectionRevision;
-    this.inspectingWork = true;
-    change();
-    this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-      if (ticket !== this.inspectionRevision) return;
-      this.inspectingWork = false;
-      if (!this.active || epoch !== this.readingEpoch || motion !== this.readingMotion) return;
-      const visibleId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-      const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visibleId);
-      if (index < 0) return;
-      const nativeIndex = this.readingPrefix() + index;
-      try {
-        const rect = this.scroller.getItemRect(nativeIndex);
-        if (!rect.height || Math.abs(rect.y - anchor.offset) > Tokens.hairline) {
-          this.scroller.scrollToIndex(nativeIndex, false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-anchor.offset) });
-        }
-      } catch (_) { /* The destination can disappear between measuring the row and the layout callback. */ }
-    }));
-  }
-  private followReading(): void {
-    if (this.relationAnchor || !this.active || !this.atEnd || this.userScrolling || this.inspectingWork || this.photoOpen || this.followEpoch === this.readingEpoch) return;
-    const epoch = this.readingEpoch, inspection = this.inspectionRevision;
-    this.followEpoch = epoch;
-    this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-      if (this.followEpoch === epoch) this.followEpoch = -1;
-      if (epoch === this.readingEpoch && inspection === this.inspectionRevision && !this.inspectingWork && !this.userScrolling && !this.photoOpen && this.active && this.atEnd) this.scroller.scrollEdge(Edge.Bottom);
-    }));
+    this.reading.timelinePositionChanged();
   }
   private syncFeed(): void {
     if (!this.active || !this.model.connected || this.model.selected.kind !== 'conversation') {
@@ -2367,6 +1563,15 @@ export struct Conversation {
     return this.sendCurrent() && (this.primaryStop() || onlineReady || offlineOptInReady);
   }
   private sendCurrent(): boolean { return this.mounted && this.active && this.admission(); }
+  private sendAnchor(): () => void {
+    // Preparing attachments or staging the outbox can outlive the current viewport.
+    const owner = this.model, epoch = this.reading.readingEpoch, motion = this.reading.sendAnchorMotion;
+    return (): void => {
+      if (this.sendCurrent() && this.model === owner && epoch === this.reading.readingEpoch && motion === this.reading.sendAnchorMotion) {
+        this.reading.jumpToLatest();
+      }
+    };
+  }
   private async sendDraft(): Promise<void> {
     if (typeof this.attachments.hasPreparing === 'function' && this.attachments.hasPreparing()) {
       toastCenter.info(tr('chat_preparing_images'));
@@ -2374,24 +1579,26 @@ export struct Conversation {
     }
     if (!this.sendCurrent() || this.sending || this.attachments.busy) return;
     if (!this.model.connected && this.model.offlineQueueOptIn && this.canOfflineStageTextDraft()) {
-      await this.model.queueOfflineMessage(this.model.draft, false);
+      const anchor = this.sendAnchor(), target = this.model.target(), scope = this.model.scope();
+      if (await this.model.queueOfflineMessage(this.model.draft, false) && this.model.scope() === scope && this.model.target() === target) anchor();
       return;
     }
     if (!this.model.canSend()) return;
     if (!this.attachments.attachments.length && !this.model.sourceContext && this.tryHandleSlashSubmit(this.model.draft)) {
       return;
     }
+    const anchor = this.sendAnchor();
     const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target(), draft = owner.draft, context = owner.sourceContext;
     const current = (): boolean => this.sendCurrent() && this.model === owner && owner.owns(generation, scope) && owner.target() === target;
     if (!this.attachments.attachments.length) {
-      const sent = await owner.send(current);
+      const sent = await owner.send(current, undefined, anchor);
       if (sent && owner.demo && current() && typeof owner.refresh === 'function') void owner.refresh();
       return;
     }
     if (owner.demo) {
       const names = this.attachments.attachments.map((item: ChatAttachment) => item.name).join(', ');
       const messageText = draft.trim() ? owner.prepareMessageText(draft, 'chat_context_image_note') : '[' + tr('annotate') + ': ' + names + ']';
-      const sent = await owner.send(current, messageText);
+      const sent = await owner.send(current, messageText, anchor);
       if (sent && current()) {
         this.attachments.clearDemo();
         owner.sourceContext = '';
@@ -2405,7 +1612,7 @@ export struct Conversation {
       const hasImage=this.attachments.attachments.some((item:ChatAttachment)=>item.kind==='image');
       const attachmentNote=hasImage ? 'chat_context_image_note' : 'chat_context_files_note';
       const prepared = await this.attachments.prepareSend(owner.prepareMessageText(draft,attachmentNote), current);
-      const sent = await owner.sendPrepared(prepared, draft, context, current);
+      const sent = await owner.sendPrepared(prepared, draft, context, current, anchor);
       if (sent && current() && prepared.overflowNoticeKey) {
         this.getUIContext().getPromptAction().showToast({ message: tr(prepared.overflowNoticeKey) });
       }
@@ -2943,11 +2150,11 @@ export struct Conversation {
     const card = new ConversationLine('plan:' + this.model.target());
     card.plan = plan;
     card.planPinned = planPinned(lines, plan, this.model.turnWorking());
-    const anchor = this.readingPlan === card.id ? lines.findIndex((line: ConversationLine) => line.id === this.beforePlan) : -1;
+    const anchor = this.reading.readingPlan === card.id ? lines.findIndex((line: ConversationLine): boolean => line.id === this.reading.beforePlan) : -1;
     lines.splice(anchor >= 0 ? anchor + 1 : planPosition(lines, plan.sourceId, card.planPinned), 0, card);
   }
   private syncTimeline(): void {
-    this.timelinePending = false;
+    this.reading.timelinePending = false;
     const rawFeed: JsonObject[] = this.feed.items.map((item: Record<string, Object>) => item as Object as JsonObject);
     const view = this.revisions.branchView(rawFeed);
     const keepBranchWhileLoading = !view.viewing_history && this.revisions.branchLoading && this.lastBranchMessages.length > 0;
@@ -3026,7 +2233,7 @@ export struct Conversation {
     const plan = view.viewing_history ? undefined : this.model.executionPlan(report);
     if (plan) this.insertTimelinePlan(lines, plan);
     if (!view.viewing_history) this.model.personaQuestions.forEach((request: Decision) => lines.push(new ConversationLine('persona-question:' + request.id, undefined, undefined, request)));
-    if ((!plan || this.readingPlan !== 'plan:' + this.model.target()) && this.readingPlan) this.setPlanReading(this.readingPlan, false);
+    if ((!plan || this.reading.readingPlan !== 'plan:' + this.model.target()) && this.reading.readingPlan) this.reading.setPlanReading(this.reading.readingPlan, false);
     const baseVisible = lines.filter((line: ConversationLine) =>
       (line.message?.id !== this.dismissedNextStep || !!line.message?.nextStep?.selected) &&
       !onlyPlanUpdates(line.message?.work));
@@ -3055,16 +2262,16 @@ export struct Conversation {
       line.cardReplyReceiptKey = receipt ? receipt.viewId + ':' + receipt.targetLineId : '';
       line.summaryViewKey = !view.viewing_history && line.card ? lineSummaryViewKey(line.card, this.feed.views, this.feed.conversationId, this.feed.viewBlocks) : '';
     }
-    this.markLatest(display);
+    this.reading.markLatest(display);
     this.prefetchReplyCatalogPrices(displayMessages);
-    const place = this.readingPlace(), placed = place ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id) : -1;
+    const place = this.reading.readingPlace(), placed = place ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id) : -1;
     if (reconcileTimelineRows(this.lines, display, ConversationLine.same)) this.linesPosVersion++;
     const traceKey = this.model.target();
     if (chatTrace.isEnabled(traceKey)) chatTrace.noteLines(traceKey, display.length, this.model.turnWorking());
-    this.restoreRelationAnchor();
-    this.keepReadingPlace(place, placed);
-    this.pinLatest();
-    this.followReading();
+    this.reading.restoreRelationAnchor();
+    this.reading.keepReadingPlace(place, placed);
+    this.reading.pinLatest();
+    this.reading.followReading();
   }
   private extractRefusalFallbackMeta(line: ConversationLine): RefusalFallbackMeta | undefined {
     const eventItem = line.message?.event;
@@ -3083,15 +2290,6 @@ export struct Conversation {
       explanation: textField('explanation'),
       text: textField('text')
     };
-  }
-
-  private modelChangeReasonLabel(point: ModelChangePoint): string {
-    return refusalDividerReason(
-      point.hasRefusal === true,
-      point.refusalCategory,
-      point.standaloneRefusalOnly === true,
-      tr
-    );
   }
 
   private insertModelChangeDividers(lines: ConversationLine[]): ConversationLine[] {
@@ -3140,27 +2338,6 @@ export struct Conversation {
       }
     }
     return out;
-  }
-  /** The row the reader is on, unless the view follows the latest. Work disclosure and a linked-chat return keep their own anchors. */
-  private readingPlace(): ReadingAnchor | undefined {
-    return this.active && !this.atEnd && !this.inspectingWork && !this.relationAnchor ? this.visibleReadingAnchor() : undefined;
-  }
-  /** Rows added or removed above the reader leave that row where it was, in the same layout pass. */
-  private keepReadingPlace(place: ReadingAnchor | undefined, before: number): void {
-    if (!place) return;
-    const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id);
-    if (index < 0 || index === before) return;
-    try {
-      this.scroller.scrollToIndex(this.readingPrefix() + index, false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-place.offset) });
-    } catch (_) { /* A list that is not laid out yet has no place to keep. */ }
-  }
-  /** While the view follows the latest, the next layout starts at the end; the frame callback then settles measured rows. */
-  private pinLatest(): void {
-    if (!this.active || !this.atEnd || this.userScrolling || this.inspectingWork || this.photoOpen || !this.lines.length) return;
-    try { this.scroller.scrollEdge(Edge.Bottom); } catch (_) { /* A list that is not laid out yet starts at its end. */ }
-  }
-  private historyLabel(): string {
-    return !this.model.connected ? 'offline' : this.readingLoading ? 'loading' : this.earlierFailed ? 'chat_history_failed' : 'load_more';
   }
   @Monitor('expanded', 'closedSoloGroups') expandedWorkChanged(): void {
     if (this.mounted) this.syncTimeline();
@@ -3227,7 +2404,7 @@ export struct Conversation {
         if (owner.leadIds?.length) addHeader(owner);
         if (!this.openProcesses.includes(key)) {
           hidden.add(key); this.hiddenProcessAnchors.set(line.readingId, 'process:' + key);
-          if (line.plan && this.readingPlan === line.id) this.setPlanReading(line.id, false);
+          if (line.plan && this.reading.readingPlan === line.id) this.reading.setPlanReading(line.id, false);
           continue;
         }
         addHeader(owner);
@@ -3243,37 +2420,32 @@ export struct Conversation {
   private toggleProcess(reply: ChatMessage): void {
     if (!this.active || reply.ownerTarget !== this.model.target()) return;
     const opening = !this.openProcesses.includes(reply.itemId);
-    const revision = ++this.processRevision, epoch = this.readingEpoch, motion = this.readingMotion;
+    const revision = ++this.processRevision, epoch = this.reading.readingEpoch, motion = this.reading.readingMotion;
     const headerId = 'process:' + reply.itemId;
-    const nativeIndex = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId) + this.readingPrefix();
-    const offset = this.scroller.getItemRect(nativeIndex).y;
-    this.holdWorkReading(() => {
+    const nativeIndex = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId) + this.reading.readingPrefix();
+    let offset: number = Number.NaN;
+    try { offset = this.reading.scroller.getItemRect(nativeIndex).y; } catch (_) {}
+    this.reading.holdWorkReading((): void => {
       if (opening) {
-        this.atEnd = false;
+        this.reading.atEnd = false;
         this.openProcesses = this.openProcesses.concat([reply.itemId]);
       } else this.openProcesses = this.openProcesses.filter(id => id !== reply.itemId);
       this.syncTimeline();
     });
     if (!opening) return;
-    const isOpen = (): boolean => this.mounted && this.active && epoch === this.readingEpoch && this.openProcesses.includes(reply.itemId);
+    const isOpen = (): boolean => this.mounted && this.active && epoch === this.reading.readingEpoch && this.openProcesses.includes(reply.itemId);
     void this.model.expandTurnProcess(reply, isOpen).then(() => {
       if (!isOpen()) return;
       this.getUIContext().postFrameCallback(new ConversationFrame(() => {
-        if (!isOpen() || this.processRevision !== revision || this.readingMotion !== motion || !Number.isFinite(offset)) return;
+        if (!isOpen() || this.processRevision !== revision || this.reading.readingMotion !== motion || !Number.isFinite(offset)) return;
         const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId);
         if (index < 0) return;
-        const nativeIndex = this.readingPrefix() + index, rect = this.scroller.getItemRect(nativeIndex);
+        const nativeIndex = this.reading.readingPrefix() + index, rect = this.reading.scroller.getItemRect(nativeIndex);
         if (!rect.height || Math.abs(rect.y - offset) > Tokens.hairline) {
-          this.scroller.scrollToIndex(nativeIndex, false, ScrollAlign.START, {extraOffset:LengthMetrics.vp(-offset)});
+          this.reading.scroller.scrollToIndex(nativeIndex, false, ScrollAlign.START, {extraOffset:LengthMetrics.vp(-offset)});
         }
       }));
     });
-  }
-  private planRunning(plan: ConversationPlan, pinned: boolean = false): boolean {
-    if (!this.model.turnWorking()) return false;
-    if (!plan.sourceId || pinned) return true;
-    const origin = this.model.messages.find(message => message.work?.inspectionSteps.some(step => step.id === plan.sourceId));
-    return origin?.work?.latestExchange === true && origin.work.running;
   }
   private processLabel(reply: ChatMessage): string {
     const ms = reply.turnMilliseconds;
@@ -3282,41 +2454,23 @@ export struct Conversation {
     const key = min >= 60 ? 'turn_elapsed_hours' : min ? 'turn_elapsed_minutes' : ms > 0 && ms < 1000 ? 'turn_elapsed_short' : 'turn_elapsed_seconds';
     return tr(key).replace('{h}', String(Math.floor(min / 60))).replace('{m}', String(min % 60)).replace('{s}', String(sec % 60));
   }
-  @Builder processHeader(reply: ChatMessage) {
+  @LocalBuilder processHeader(entry: RepeatItem<ConversationLine>) {
     Button({type:ButtonType.Normal, buttonStyle:ButtonStyleMode.TEXTUAL}) {
       Row({space:5}) {
-        DisclosureChevron({ open: this.openProcesses.includes(reply.itemId), tint: Colors.activity, chevronSize: '12vp' })
-        Text(this.processLabel(reply)).fontSize(Tokens.progressBody).minFontScale(Tokens.typeMinScaleFor(Tokens.progressBody)).maxFontScale(Tokens.interfaceScaleFor(Tokens.progressBody)).fontColor(Colors.activity).fontWeight(FontWeight.Normal)
+        DisclosureChevron({ open: this.openProcesses.includes(entry.item.processReply!.itemId), tint: Colors.activity, chevronSize: '12vp' })
+        Text(this.processLabel(entry.item.processReply!)).fontSize(Tokens.progressBody).minFontScale(Tokens.typeMinScaleFor(Tokens.progressBody)).maxFontScale(Tokens.interfaceScaleFor(Tokens.progressBody)).fontColor(Colors.activity).fontWeight(FontWeight.Normal)
       }.constraintSize({minHeight:Tokens.touch}).width('100%').justifyContent(FlexAlign.Start)
     }.width('100%').height('auto').padding(0).backgroundColor(Color.Transparent)
       .responseRegion(ButtonStyles.touchRegion(Tokens.touch))
-      .accessibilityText(this.processLabel(reply)).accessibilityStateDescription(tr(this.openProcesses.includes(reply.itemId) ? 'work_expanded' : 'work_collapsed'))
-      .onClick(() => this.toggleProcess(reply)).id('chat.turn.process.' + reply.itemId)
-  }
-  private markLatest(lines: ConversationLine[]): void {
-    const m = this.model.messages[this.model.messages.length - 1], last = lines[lines.length - 1];
-    const work = m?.work, steps = work?.inspectionSteps;
-    const step = steps?.length ? steps[steps.length - 1] : undefined;
-    const result = step?.kind === 'tool' ? step.result : undefined;
-    const text = m?.text || '';
-    const marker = last ? JSON.stringify([last.id, last.plan?.current, last.plan?.done, last.decision?.status, m?.id,
-      text.length, text.slice(-128), m?.liveSummary, m?.deliveryState, m?.failed, m?.turnDuration,
-      work?.toolCount, work?.unresolvedToolCount, work?.thoughtCount, step?.id, result?.id, result?.text?.length]) : '';
-    if (this.tailMarker && marker && marker !== this.tailMarker && (!this.atEnd || this.photoOpen)) this.unseenLatest = true;
-    this.tailMarker = marker;
-  }
-  private setPlanReading(id: string, open: boolean): void {
-    if (!open && id !== this.readingPlan) return;
-    this.readingPlan = open ? id : '';
-    const index = open ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', id) : -1;
-    this.beforePlan = index > 0 ? this.lines[index - 1].id : '';
+      .accessibilityText(this.processLabel(entry.item.processReply!)).accessibilityStateDescription(tr(this.openProcesses.includes(entry.item.processReply!.itemId) ? 'work_expanded' : 'work_collapsed'))
+      .onClick(() => this.toggleProcess(entry.item.processReply!)).id('chat.turn.process.' + entry.item.processReply!.itemId)
   }
   @Monitor('model.memoryTrimGeneration') onMemoryTrim(): void { this.model.trimDocumentCache(this.documents, this.environment.activePaneCount, this.active); }
   aboutToAppear(): void {
     this.onLongDraftHeader(this.floatsDraftHeader);
     this.mounted = true;
     this.questions.sync(this.model, this.active); this.chooser.sync(this.model, this.active);
-    this.syncReading(); this.syncFeed(); this.syncAttachments(); this.syncRevision(); this.syncTimeline(); this.primaryStopChanged();
+    this.reading.syncReading(); this.syncFeed(); this.syncAttachments(); this.syncRevision(); this.syncTimeline(); this.primaryStopChanged();
     this.syncHarmonyShare();
     this.syncWork();
     this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, false);
@@ -3331,19 +2485,19 @@ export struct Conversation {
     this.fieldHoldCtrl.cancel((p: boolean) => { this.fieldPressPressed = p; }, this.voiceHost.fieldHoldCatcher, this.fieldHoldCallbacks(), false);
     this.voiceHost.cancelFieldHold();
     this.releaseInlineLayout();
-    this.mounted = false; if (this.resumeHistory) this.releaseHistoryRendering();
-    this.inspectionRevision++; this.inspectingWork = false;
+    this.mounted = false; if (this.reading.resumeHistory) this.reading.releaseHistoryRendering();
+    this.reading.inspectionRevision++; this.reading.inspectingWork = false;
     this.workView = undefined; this.workTarget = '';
     this.closeOwnedLift();
     this.clearFocusTimer();
-    this.seekingHit = ''; this.clearSearchHighlight();
+    this.reading.seekingHit = ''; this.reading.clearSearchHighlight();
     this.docScannerSheet = false;
     nativeHarmonyShare.unregister(this.harmonyShareProviderId);
     this.questions.retire(); this.actionIntent = undefined; this.chooser.retire();
     this.onLongDraftHeader(false);
     this.retirePhoto();
     this.retireAnnotation();
-    this.onPrimaryStop(false); this.saveReading(); this.readingKey = ''; this.readingEpoch++;
+    this.onPrimaryStop(false); this.reading.saveReading(); this.reading.readingKey = ''; this.reading.readingEpoch++;
     this.model.pauseTranscriptAutoRetry();
     if (this.feedTimer !== -1) clearTimeout(this.feedTimer); this.feedTimer = -1; this.feed.close(); this.feedKey = '';
     this.attachmentKey = ''; this.attachments.close(); this.invalidateRevisionMenuContext(); this.revisionContextKey = '';
@@ -3807,7 +2961,7 @@ export struct Conversation {
   private finishPhoto(dialog: promptAction.DialogController): void {
     if (this.photoDialog !== dialog) return;
     this.photoDialog = undefined;
-    if (this.unseenLatest) { this.atEnd = false; }
+    if (this.unseenLatest) { this.reading.atEnd = false; }
     this.photoOpen = false;
   }
   private retirePhoto(): void {
@@ -3970,7 +3124,7 @@ export struct Conversation {
   }
   private toggleMessageTime(message: ChatMessage): void {
     if (!this.active || !this.timeHint(message) || (message.ownerTarget && message.ownerTarget !== this.model.target())) return;
-    this.holdWorkReading(() => { this.timeMessageId = this.timeMessageId === message.id ? '' : message.id; });
+    this.reading.holdWorkReading((): void => { this.timeMessageId = this.timeMessageId === message.id ? '' : message.id; });
   }
   @Builder messageTime(message: ChatMessage) {
     if (this.timeMessageId === message.id) {
@@ -4003,7 +3157,7 @@ export struct Conversation {
           awaitingStepIds: entry.item.message!.historical || entry.item.message!.ownerTarget !== this.model.target() ? [] : awaitingApprovalStepIds(this.model.pendingDecisions, entry.item.message!.work!.inspectionSteps, this.model.selected.machine, this.model.selected.session || this.model.selected.id),
           beautifulStyle: this.model.style === 'beautiful',
           batch:entry.item.workBatch, batched:entry.item.message!.work!.inspectionSteps.length > inlineWorkLimit, continuation:entry.item.continuation, joinsNext:entry.item.joinsNext, liveSummary:entry.item.message!.liveSummary, providerRetry:entry.item.message!.providerRetry, expanded: entry.item.continuation || (entry.item.soleProcessGroup ? !this.closedSoloGroups.includes(entry.item.message!.id) : this.expanded.includes(entry.item.message!.id)),
-          hold: (change: () => void): void => this.holdWorkReading(change),
+          hold: (change: () => void): void => this.reading.holdWorkReading(change),
           images: (step: ToolInspectionStep, thumbnail?: TranscriptItem): void => this.workImages(entry.item.message!, step, thumbnail),
           ready: this.workReady, active: this.active, onToggle: () => {
             const message = entry.item.message!;
@@ -4056,8 +3210,8 @@ export struct Conversation {
     } else {
       Column() { this.messageBody(entry) }.width('100%')
         .bindContextMenu(this.messageMenuBuilder(entry), ResponseType.LongPress, {preview:MenuPreviewMode.IMAGE,
-          onAppear:() => { this.readingMenuLine=entry.item.id; },
-          onDisappear:() => { if (this.readingMenuLine===entry.item.id) this.readingMenuLine=''; }})
+          onAppear: (): void => { this.reading.readingMenuLine=entry.item.id; },
+          onDisappear: (): void => { if (this.reading.readingMenuLine===entry.item.id) this.reading.readingMenuLine=''; }})
     }
   }
   private isStreamingMessage(message: ChatMessage): boolean {
@@ -4085,7 +3239,7 @@ export struct Conversation {
   private cardReplyReceipt(messageId: string): CardReplyPlacementItem | undefined { return this.cardReplyPlan.receiptByMessageId.get(messageId); }
   private jumpToCardLine(lineId: string): void {
     const idx = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', lineId);
-    if (idx >= 0) { this.atEnd = false; this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.CENTER); }
+    if (idx >= 0) { this.reading.atEnd = false; this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.CENTER); }
   }
   private toggleBubbleFold(id: string): void {
     Haptics.tap();
@@ -4167,341 +3321,116 @@ export struct Conversation {
     );
   }
 
-  @Builder transcriptList() {
-        List({ scroller: this.scroller }) {
-          if (this.model.selected.kind === 'session' && this.model.chatHistoryLoading && !this.model.transcriptHistoryReady &&
-            !this.lines.length && !this.model.error && !this.model.itemsPageError) ListItem() {
-            Text(tr('loading')).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).fontColor(Colors.secondary).padding(Tokens.page).id('chat.history.loading')
-          }
-          ListItem() {
-            if (this.feed.error && this.feed.error !== this.model.error) Row({ space: Tokens.gap }) { Text(tr(this.feed.error)).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).layoutWeight(1); Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.feed.refresh()) }.padding(Tokens.inset)
-            else if (this.readingFailed) Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)])
-            }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.retryReading())
-          }
-          if (this.model.selected.kind === 'conversation' || (this.model.selected.kind === 'session' && !this.lines.length &&
-            !this.model.chatHistoryLoading && !this.model.error && !this.model.itemsPageError && !this.readingFailed &&
-            this.isCodexWaiting())) ListItem() {
-            if (this.model.selected.kind === 'conversation') {
-              if (this.showWelcome()) {
-                AssistantWelcome({ model: this.model, canAsk: this.welcomeCanAsk(), onPlace: (name: string) => this.onPlace(name),
-                  onOpenResource: (row: ResourceRow) => this.onOpenResource(row),
-                  onFocusComposer: () => this.requestFocusSafely('chat.input'),
-                  onAsk: (prompt: string) => {
-                    if (this.sendCurrent() && this.welcomeCanAsk()) { this.model.updateDraft(prompt); this.sendDraft(); }
-                  } })
-              } else if (!this.viewingHistory) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), dockOnly: true, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
-                onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
-            } else {
-              PersonaEmptyState({
-                symbol: $r('sys.symbol.computer'), title: tr('codex_waiting_empty_title').replace('{computer}', () => this.codexWaitingComputer()),
-                message: tr('codex_waiting_empty_hint'), compact: true, identity: 'chat.codex_waiting'
-              })
-            }
-          }
-          ListItem() {
-            if (this.model.hasMoreMessages || this.feed.nextCursor) Row() {
-              if (!this.viewingHistory) Button({ type:ButtonType.Normal, buttonStyle:ButtonStyleMode.TEXTUAL }) {
-                Row({space:4}) {
-                  if (this.readingLoading && this.model.connected) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.activity)
-                  else SymbolGlyph(this.earlierFailed ? IconActions.symbol('retry') : Symbols.up).fontSize('12vp').fontColor([Colors.activity])
-                  Text(tr(this.historyLabel())).fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
-                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-              }.width('100%').constraintSize({ minHeight: 44 }).padding({left:8,right:8}).backgroundColor(Color.Transparent).enabled(this.model.connected)
-                .accessibilityText(tr(this.historyLabel())).onClick(() => this.loadEarlier()).id('chat.history.more')
-            }.width('100%').justifyContent(FlexAlign.Center)
-            else if (!this.viewingHistory && this.model.selected.kind === 'session' &&
-              (this.engineStretches.hasMore || this.engineStretches.loading || !!this.engineStretches.errorAgent)) Row({ space: Tokens.gap }) {
-              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                Row({ space: Tokens.spaceXs }) {
-                  if (this.engineStretches.loading) {
-                    LoadingProgress().width(16).height(16).color(Colors.activity)
-                    Text(tr('engine_earlier_loading').replace('{engine}', this.engineStretches.nextLegAgentLabel || this.engineStretches.errorAgent || tr('agents')))
-                      .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
-                  } else if (this.engineStretches.errorAgent) {
-                    SymbolGlyph(IconActions.symbol('retry')).fontSize('13vp').fontColor([Colors.danger])
-                    Text(tr('engine_earlier_failed').replace('{engine}', this.engineStretches.errorAgent))
-                      .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.danger)
-                  } else {
-                    SymbolGlyph(Symbols.up).fontSize('12vp').fontColor([Colors.activity])
-                    Text(tr('engine_load_more_earlier').replace('{engine}', this.engineStretches.nextLegAgentLabel || tr('agents')))
-                      .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
-                  }
-                }
-              }
-              .constraintSize({ minHeight: Tokens.touch })
-              .padding({ left: Tokens.gap, right: Tokens.gap })
-              .backgroundColor(Color.Transparent)
-              .enabled(!this.engineStretches.loading && this.model.connected)
-              .onClick(() => { void this.engineStretches.loadOlder(this.model, this.model.selected); })
-              .id('chat.engine.earlier_more')
-            }.width('100%').justifyContent(FlexAlign.Center)
-          }
-          Repeat(this.lines)
-            .each((entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (this.firstUnreadLineId && entry.item.id === this.firstUnreadLineId) this.unreadSeparatorRow()
-                  if (entry.item.modelChange) {
-                    ModelChangeDivider({
-                      rawFrom: entry.item.modelChange!.from,
-                      rawTo: entry.item.modelChange!.to,
-                      identity: entry.item.id,
-                      reason: this.modelChangeReasonLabel(entry.item.modelChange!),
-                      standaloneRefusal: entry.item.modelChange!.standaloneRefusalOnly === true
-                    })
-                  } else if (entry.item.processReply) this.processHeader(entry.item.processReply!)
-                  else if (entry.item.message?.nextStep) {
-                    NextStepCard({ proposal: entry.item.message!.nextStep!, selected: this.selectedNextStep(entry.item.message!), choicesEnabled: this.canSendNextStep(),
-                      choose: (label: string): void => { void this.useNextStep(entry.item.message!, label); },
-                      dismiss: (): void => this.dismissNextStep(entry.item.message!) })
-                  } else if (entry.item.plan) {
-                    ConversationPlanCard({ plan: entry.item.plan!, scope: entry.item.id, active: this.active, running: this.planRunning(entry.item.plan!, entry.item.planPinned),
-                      note: entry.item.planPinned ? tr('plan_before_last_message') : '',
-                      onExpansion: (open: boolean): void => this.setPlanReading(entry.item.id, open),
-                      hold: (change: () => void): void => this.holdWorkReading(change),
-                      read: (plan: ConversationPlan, valid: () => boolean): Promise<ConversationPlan | undefined> => this.model.readPlanDetails(plan, valid) })
-                  } else if (entry.item.continuation) {
-                    Column() { this.workBody(entry) }.width('100%').padding({left:Tokens.page,right:Tokens.page})
-                  } else if (entry.item.message?.role === 'recap') {
-                    ConversationRecap({ model:this.model, message:entry.item.message!, active:this.active,
-                      onSheetChange:(shown:boolean) => this.readingHeader?.overlay(this.headerOwner,'recap',shown), onLink:(address:string) => this.onLink(address) })
-                  } else if (entry.item.message) {
-                    this.message(entry)
-                  }
-                  else if (entry.item.card) {
-                    AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
-                      onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
-                    if (this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
-                  }
-                  else if (entry.item.decision) this.questionCard(entry)
-                }.width('100%')
-              }.padding({ left: entry.item.message && !entry.item.message.nextStep ? 0 : Tokens.page, right: entry.item.message && !entry.item.message.nextStep ? 0 : Tokens.page }).margin({bottom:entry.item.processReply || entry.item.joinsNext ? 0 : Tokens.fine}).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            })
-            .template('message', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  this.message(entry)
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 8 })
-            .template('message_user', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  this.message(entry)
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 6 })
-            .template('message_work', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  this.message(entry)
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 6 })
-            .template('message_event', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  this.message(entry)
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 3 })
-            .template('message_engine_switch', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  this.message(entry)
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .template('continuation', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  Column() { this.workBody(entry) }.width('100%').padding({ left: Tokens.page, right: Tokens.page })
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 4 })
-            .template('process_reply', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.processReply) this.processHeader(entry.item.processReply!)
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: 0 }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 4 })
-            .template('plan', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.plan) {
-                    ConversationPlanCard({ plan: entry.item.plan!, scope: entry.item.id, active: this.active, running: this.planRunning(entry.item.plan!, entry.item.planPinned),
-                      note: entry.item.planPinned ? tr('plan_before_last_message') : '',
-                      onExpansion: (open: boolean): void => this.setPlanReading(entry.item.id, open),
-                      hold: (change: () => void): void => this.holdWorkReading(change),
-                      read: (plan: ConversationPlan, valid: () => boolean): Promise<ConversationPlan | undefined> => this.model.readPlanDetails(plan, valid) })
-                  }
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .template('next_step', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.message?.nextStep) {
-                    NextStepCard({ proposal: entry.item.message!.nextStep!, selected: this.selectedNextStep(entry.item.message!), choicesEnabled: this.canSendNextStep(),
-                      choose: (label: string): void => { void this.useNextStep(entry.item.message!, label); },
-                      dismiss: (): void => this.dismissNextStep(entry.item.message!) })
-                  }
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .template('recap', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.message) {
-                    ConversationRecap({ model: this.model, message: entry.item.message!, active: this.active,
-                      onSheetChange: (shown: boolean) => this.readingHeader?.overlay(this.headerOwner, 'recap', shown), onLink: (address: string) => this.onLink(address) })
-                  }
-                }.width('100%')
-              }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .template('card', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.card) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow) => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string) => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow) => this.onOpenResource(row),
-                    onOpenTodo: (row: ResourceRow) => this.onOpenResource(row), onOpenInbox: (row: ResourceRow) => this.onOpenResource(row), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager) })
-                  if (this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 4 })
-            .template('decision', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.decision) this.questionCard(entry)
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .template('model_change', (entry: RepeatItem<ConversationLine>) => {
-              ListItem() {
-                Column() {
-                  if (entry.item.modelChange) {
-                    ModelChangeDivider({
-                      rawFrom: entry.item.modelChange!.from,
-                      rawTo: entry.item.modelChange!.to,
-                      identity: entry.item.id,
-                      reason: this.modelChangeReasonLabel(entry.item.modelChange!),
-                      standaloneRefusal: entry.item.modelChange!.standaloneRefusalOnly === true
-                    })
-                  }
-                }.width('100%')
-              }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
-                .onSizeChange(() => this.followReading())
-            }, { cachedCount: 2 })
-            .templateId((line: ConversationLine): string => this.lineTemplateId(line))
-            .key((line: ConversationLine) => line.id)
-            .virtualScroll({
-              totalCount: this.lines.length,
-              reusable: true,
-              memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
-            })
-      if (!this.viewingHistory && this.tailDisclosure !== null && this.tailDisclosure.count > 0) ListItem() {
-        RewoundTailRow({
-          count: this.tailDisclosure?.count ?? 0,
-          enabledState: !this.revisions.branchLoading && this.revisions.editState === 'idle',
-          rowId: 'chat.branch.tail_disclosure',
-          onOpen: () => {
-            if (this.model.tailBranches.length > 1) {
-              this.branchPickerGroup = undefined;
-              this.branchPickerOpen = true;
-            } else {
-              const firstBranchId = this.tailDisclosure?.branch_ids?.[0];
-              if (firstBranchId) void this.revisions.openTailBranch(firstBranchId);
-            }
-          }
-        })
-      }
-      if (this.active && !this.viewingHistory && this.model.sendFeedbackPhase()) ListItem() {
-        Row({ space: 0 }) {
-          Column() {
-            if (this.model.style === 'beautiful') BeautifulSendStatus({phase:this.model.sendFeedbackPhase(),workHeader:this.model.sendFeedbackWorkHeader()})
-            else ChatSendStatus({phase:this.model.sendFeedbackPhase(),reduced:this.environment.reduceMotion})
-          }.layoutWeight(1)
-          if (this.model.style === 'beautiful') {
-            BeautifulSendStatusAccessory({
-              workHeader: this.model.sendFeedbackWorkHeader(),
-              showLoader: this.model.sendFeedbackPhase() !== 'queued',
-              startedAt: this.model.sendFeedbackStartedAt(),
-              active: this.active
-            })
-          }
-        }.width('100%').alignItems(VerticalAlign.Center)
-      }
-          if (!this.viewingHistory && this.model.delegatedForSelected().length > 0) {
-            ForEach(this.model.delegatedForSelected(), (answer: DelegatedAnswer) => {
-              ListItem() {
-                DelegatedCard({
-                  answer: answer,
-                  reanswered: this.model.reansweredFor(answer.id),
-                  onChangeAnswer: () => {
-                    this.reanswerTarget = new ReanswerSession(this.model, answer);
-                    this.reanswerOpen = true;
-                  },
-                  onDismiss: () => { this.model.dropDelegated(answer.id); },
-                  onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager)
-                }).padding({ left: Tokens.page, right: Tokens.page, top: 4, bottom: 4 })
-              }.id('chat.delegated.' + answer.interactionId)
-            }, (answer: DelegatedAnswer) => answer.id + ':' + String(this.model.delegatedRevision))
-          }
-          if (!this.viewingHistory && this.sessionIssue && !this.issueEchoId) ListItem() {
-            AgentEventLine({ event: this.sessionIssue ?? EMPTY_AGENT_EVENT, identity: this.model.target() + (this.sessionIssue?.label ?? '') })
-          }.padding({ left: Tokens.page, right: Tokens.page }).id('chat.turn.issue')
-        }.cachedCount(this.model.listCachedCount('transcript', this.environment.activePaneCount)).contentEndOffset(this.transcriptEndInset()).width('100%').height('100%').id('chat.transcript')
-          .onAreaChange((_old: Area, area: Area) => this.transcriptViewportChanged(Number(area.height)))
-          .bindSheet(this.questions.shown, this.questionContent(), { title: { title: tr('interaction_question_reopen') }, height: SheetSize.LARGE, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, showClose: true, onWillAppear: () => this.presentedQuestion = this.questions.beginPresentation(), onAppear: () => { this.questionLayoutReady = true; this.measureQuestion(); }, onWillDismiss: (action: DismissSheetAction) => this.questions.dismiss(this.presentedQuestion, () => action.dismiss()), onDisappear: () => { this.questionLayoutReady = false; this.questions.endPresentation(this.presentedQuestion); this.presentedQuestion = undefined; } })
-          .maintainVisibleContentPosition(!this.atEnd || this.photoOpen)
-          .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource) => { this.userScroll(offset, source); this.pullHistory(offset); })
-          .onReachStart(() => this.reachedEarliest())
-          .onScrollIndex((start: number, end: number) => {
-            this.trackHistoryRendering(end);
-            this.approachHistory(start);
-            this.lastVisibleIndex = end;
-            this.firstVisibleIndex = start;
-            this.markVisibleQuestionsInViewport(start, end);
-            if (!this.scrollingByHand) { this.recordReading(start); this.rememberTailPosition(); }
-          })
-          .onDidScroll(() => this.sampleDragAnchor())
-          .onReachEnd(() => this.reachedLatest())
-          .onScrollStop(() => this.finishScroll())
-  }
-
-  private lineTemplateId(line: ConversationLine): string {
-    if (this.firstUnreadLineId && line.id === this.firstUnreadLineId) return 'unread_wrapped';
-    if (line.modelChange) return 'model_change';
-    if (line.processReply) return 'process_reply';
-    if (line.message?.nextStep) return 'next_step';
-    if (line.plan) return 'plan';
-    if (line.continuation) return 'continuation';
-    if (line.message?.role === 'recap') return 'recap';
-    if (line.message) {
-      if (line.message.engineSwitch) return 'message_engine_switch';
-      if (line.message.role === 'user') return 'message_user';
-      if (line.message.role === 'work' || !!line.message.work) return 'message_work';
-      if (!!line.message.event) return 'message_event';
-      return 'message';
+  @LocalBuilder transcriptNoticeSlot() {
+    if ((this.feed.error && this.feed.error !== this.model.error) || this.readingFailed) {
+      TranscriptNotice({
+        error: this.feed.error !== this.model.error ? this.feed.error : '',
+        refresh: (): Promise<void> => this.feed.refresh(),
+        retryReading: (): void => this.retryReading()
+      })
     }
-    if (line.card) return 'card';
-    if (line.decision) return 'decision';
-    return 'other';
+  }
+  @LocalBuilder transcriptWelcomeSlot() {
+    AssistantWelcome({ model: this.model, canAsk: this.welcomeCanAsk(), onPlace: (name: string): void => this.onPlace(name),
+      onOpenResource: (row: ResourceRow): void => this.onOpenResource(row),
+      onFocusComposer: (): void => this.requestFocusSafely('chat.input'),
+      onAsk: (prompt: string): void => {
+        if (this.sendCurrent() && this.welcomeCanAsk()) { this.model.updateDraft(prompt); this.sendDraft(); }
+      } })
+  }
+  // The history and header slots retain their registered conversation-tools container names.
+  @LocalBuilder transcriptList() {
+    if (this.model.hasMoreMessages || this.feed.nextCursor) Row() {
+      if (!this.viewingHistory) Button({ type:ButtonType.Normal, buttonStyle:ButtonStyleMode.TEXTUAL }) {
+        Row({space:4}) {
+          if (this.readingLoading && this.model.connected) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.activity)
+          else SymbolGlyph(this.earlierFailed ? IconActions.symbol('retry') : Symbols.up).fontSize('12vp').fontColor([Colors.activity])
+          Text(tr(this.historyLabel())).fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }.width('100%').constraintSize({ minHeight: 44 }).padding({left:8,right:8}).backgroundColor(Color.Transparent).enabled(this.model.connected)
+        .accessibilityText(tr(this.historyLabel())).onClick((): void => this.loadEarlier()).id('chat.history.more')
+    }.width('100%').justifyContent(FlexAlign.Center)
+    else if (!this.viewingHistory && this.model.selected.kind === 'session' &&
+      (this.engineStretches.hasMore || this.engineStretches.loading || !!this.engineStretches.errorAgent)) Row({ space: Tokens.gap }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: Tokens.spaceXs }) {
+          if (this.engineStretches.loading) {
+            LoadingProgress().width(16).height(16).color(Colors.activity)
+            Text(tr('engine_earlier_loading').replace('{engine}', this.engineStretches.nextLegAgentLabel || this.engineStretches.errorAgent || tr('agents')))
+              .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
+          } else if (this.engineStretches.errorAgent) {
+            SymbolGlyph(IconActions.symbol('retry')).fontSize('13vp').fontColor([Colors.danger])
+            Text(tr('engine_earlier_failed').replace('{engine}', this.engineStretches.errorAgent))
+              .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.danger)
+          } else {
+            SymbolGlyph(Symbols.up).fontSize('12vp').fontColor([Colors.activity])
+            Text(tr('engine_load_more_earlier').replace('{engine}', this.engineStretches.nextLegAgentLabel || tr('agents')))
+              .fontSize(Tokens.toolLabel).minFontScale(Tokens.typeMinScaleFor(Tokens.toolLabel)).maxFontScale(Tokens.interfaceScaleFor(Tokens.toolLabel)).fontColor(Colors.activity)
+          }
+        }
+      }
+      .constraintSize({ minHeight: Tokens.touch })
+      .padding({ left: Tokens.gap, right: Tokens.gap })
+      .backgroundColor(Color.Transparent)
+      .enabled(!this.engineStretches.loading && this.model.connected)
+      .onClick((): void => { void this.engineStretches.loadOlder(this.model, this.model.selected); })
+      .id('chat.engine.earlier_more')
+    }.width('100%').justifyContent(FlexAlign.Center)
+  }
+  @Builder readingPane() {
+    ConversationTranscriptList({
+      model: this.model,
+      feed: this.feed,
+      reading: this.reading,
+      lines: this.lines,
+      environment: this.environment,
+      active: this.active,
+      viewingHistory: this.viewingHistory,
+      legacyInterface: this.legacyInterface,
+      photoOpen: this.photoOpen,
+      revisions: this.revisions,
+      tailDisclosure: this.tailDisclosure,
+      firstUnreadLineId: this.firstUnreadLineId,
+      sessionIssue: this.sessionIssue,
+      issueEchoId: this.issueEchoId,
+      handPref: this.handPref,
+      edgeScrubMarks: this.edgeScrubMarks,
+      questions: this.questions,
+      readingHeader: this.readingHeader,
+      headerOwner: this.headerOwner,
+      onOpenCard: (itemId: string, kind: string): void => this.onOpenCard(itemId, kind),
+      onOpenResource: (row: ResourceRow): void => this.onOpenResource(row),
+      onLink: (address: string): void => this.onLink(address),
+      forwardScopedLink: (address: string, manager: string): void => this.forwardScopedLink(address, manager),
+      showWelcome: (): boolean => this.showWelcome(),
+      isCodexWaiting: (): boolean => this.isCodexWaiting(),
+      codexWaitingComputer: (): string => this.codexWaitingComputer(),
+      selectedNextStep: (message: ChatMessage): string => this.selectedNextStep(message),
+      canSendNextStep: (): boolean => this.canSendNextStep(),
+      useNextStep: (message: ChatMessage, label: string): Promise<void> => this.useNextStep(message, label),
+      dismissNextStep: (message: ChatMessage): void => this.dismissNextStep(message),
+      cardReplyAttached: (lineId: string): readonly CardReplyPlacementItem[] => this.cardReplyAttached(lineId),
+      jumpToEdgeMark: (mark: EdgeScrubMark): void => this.jumpToEdgeMark(mark),
+      onPreviewMark: (mark: EdgeScrubMark): void => {
+        if (this.model.timelineHighlights === true && mark.loadPreview && mark.itemId && mark.seq) {
+          this.highlightsStore.requestPreviewFor(this.model, (): boolean => this.active, (): boolean => this.mounted, mark.itemId, mark.seq);
+        }
+      },
+      onPickBranch: (): void => { this.branchPickerGroup = undefined; this.branchPickerOpen = true; },
+      onReanswer: (answer: DelegatedAnswer): void => { this.reanswerTarget = new ReanswerSession(this.model, answer); this.reanswerOpen = true; },
+      onQuestionLayout: (ready: boolean): void => { this.questionLayoutReady = ready; if (ready) this.measureQuestion(); },
+      notice: this.transcriptNoticeSlot,
+      welcome: this.transcriptWelcomeSlot,
+      history: this.transcriptList,
+      latest: this.readingLatestSlot,
+      questionContent: (): void => this.questionContent(),
+      unreadSeparatorRow: (): void => this.unreadSeparatorRow(),
+      message: (entry: RepeatItem<ConversationLine>): void => this.message(entry),
+      questionCard: (entry: RepeatItem<ConversationLine>): void => this.questionCard(entry),
+      workBody: (entry: RepeatItem<ConversationLine>): void => this.workBody(entry),
+      processHeader: this.processHeader
+    }).layoutWeight(1).width('100%')
   }
 
   @Computed get highlightTurns(): HighlightTurnItem[] { return this.highlightsStore.buildHighlightTurns(this.model, this.starred, this.lines); }
@@ -4519,55 +3448,17 @@ export struct Conversation {
       scrollToLine: (idx: number, lineId: string) => this.getUIContext().postFrameCallback(new ConversationFrame(() => {
         if (!this.mounted || !this.active || idx < 0 || idx >= this.lines.length) return;
         try {
-          this.atEnd = false;
-          this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
+          this.reading.atEnd = false;
+          this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
           if (this.model.timelineHighlights === true) {
-            this.clearSearchHighlight(); this.highlightedLine = lineId;
-            this.searchHighlightTimer = setTimeout(() => { this.highlightedLine = ''; this.searchHighlightTimer = -1; }, 2200);
+            this.reading.clearSearchHighlight(); this.reading.highlightedLine = lineId;
+            this.reading.searchHighlightTimer = setTimeout((): void => { this.reading.highlightedLine = ''; this.reading.searchHighlightTimer = -1; }, 2200);
           }
         } catch (_) {}
       })) };
   }
   private jumpToEdgeMark(mark: EdgeScrubMark): void { void this.highlightsStore.jumpToTurn(this.jumpHost(), mark.itemId || mark.id, mark.lineIndex, mark.seq || 0); }
   private jumpToImportantTurn(turn: HighlightTurnItem): void { this.importantTurnsOpen = false; void this.highlightsStore.jumpToTurn(this.jumpHost(), turn.id, turn.lineIndex ?? -1, turn.seq); }
-  private markVisibleQuestionsInViewport(start: number, end: number): void {
-    if (!this.active || !this.model.isChat()) return;
-    const prefix = this.readingPrefix();
-    const firstIdx = Math.max(0, start - prefix);
-    const lastIdx = Math.min(this.lines.length - 1, end - prefix);
-    if (lastIdx < firstIdx || !this.lines.length) return;
-    const reads = this.model.questionReadsFor(this.model.selected);
-    const toMark: string[] = [];
-    for (let i = 0; i <= lastIdx && i < this.lines.length; i++) {
-      const msg = this.lines[i]?.message;
-      if (!msg || msg.role !== 'user') continue;
-      // Scan forward across intermediate process/work/plan lines until the next user turn
-      // to find this question's assistant reply line and check whether it entered the viewport.
-      let firstReplyIdx = -1;
-      let replyMsg: ChatMessage | undefined = undefined;
-      for (let j = i + 1; j < this.lines.length; j++) {
-        const candidateMsg = this.lines[j]?.message;
-        if (candidateMsg?.role === 'user') break;
-        if (candidateMsg?.role === 'assistant') {
-          if (firstReplyIdx < 0) firstReplyIdx = j;
-          if (!candidateMsg.narration) {
-            firstReplyIdx = j;
-            replyMsg = candidateMsg;
-            break;
-          }
-          if (!replyMsg) replyMsg = candidateMsg;
-        }
-      }
-      if (firstReplyIdx < firstIdx || firstReplyIdx > lastIdx || !replyMsg) continue;
-      const key = questionEntryKey(msg.itemId || msg.id);
-      if (key && isQuestionAnswerUnread(key, replyMsg.at, reads) && !toMark.includes(key)) {
-        toMark.push(key);
-      }
-    }
-    if (toMark.length > 0) {
-      void this.model.markQuestionAnswersRead(toMark, this.model.selected);
-    }
-  }
 
   @Builder taskInstructions(entry: RepeatItem<ConversationLine>) {
     Column({ space: Tokens.spaceS }) {
@@ -4576,7 +3467,7 @@ export struct Conversation {
       MarkdownText({ documents:this.documents, text:entry.item.message!.text, transcript:true, agentTranscript:true, ownMessage:true,
         ownWidth:Math.max(1,Math.min(Tokens.readingMax,this.availableWidth - 2 * Tokens.page) - 2 * Tokens.inset),
         messageId:entry.item.message!.id, clipped:entry.item.message!.userTextClipped, messageInk:Colors.ink,
-        readOriginal:() => this.model.readFullUserText(entry.item.message!), hold:(change: () => void) => this.holdWorkReading(change),
+        readOriginal: (): Promise<string> => this.model.readFullUserText(entry.item.message!), hold: (change: () => void): void => this.reading.holdWorkReading(change),
         onBodyTap:() => this.toggleMessageTime(entry.item.message!), workspaceRoot:this.markdownWorkspace,
         onOpenFile:(path: string) => this.onOpenFile(path), onLink:(address: string) => this.onLink(address) })
     }.width('100%').constraintSize({ maxWidth: Tokens.readingMax }).alignItems(HorizontalAlign.Start)
@@ -4675,7 +3566,7 @@ export struct Conversation {
         } else {
           AgentEventLine({ event: agentEventDisplay(entry.item.message!.event!, tr), sourceMessage: entry.item.message!.event!.kind === 'text',
             model: this.model, message: entry.item.message!, active: this.active && this.sendCurrent(),
-            onLink: (address: string): void => entry.item.message!.supervisionActivity ? this.handleChatLink(address) : this.onLink(address), hold: (change: () => void): void => this.holdWorkReading(change),
+            onLink: (address: string): void => entry.item.message!.supervisionActivity ? this.handleChatLink(address) : this.onLink(address), hold: (change: () => void): void => this.reading.holdWorkReading(change),
             identity: this.model.target() + entry.item.message!.id,
             clock: eventClock(entry.item.message!.event!.ts), collaborationRolesEnabled: !!entry.item.message!.supervisionActivity })
         }
@@ -4764,7 +3655,7 @@ export struct Conversation {
             readOriginal:() => this.model.readFullUserText(entry.item.message!),
             messageInk:this.bubbleColors.userBubbleText,
             messageQuoteInk:deviceLookQuoteInk(this.bubbleColors), ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
-            hold:(change: () => void) => this.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
+            hold: (change: () => void): void => this.reading.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
             workspaceRoot:this.markdownWorkspace,
             onOpenFile: (path: string) => this.onOpenFile(path), onLink: (address: string) => this.handleChatLink(address), onQuoteSelection: (text: string) => this.quoteSelectionFromMessage(entry.item.message!, text), onCreateTodoSelection: (text: string) => { void this.createTodoFromSelection(text); },
             onReadAloudSelection: (text: string) => { void this.readAloudText(text, this.model.selected.title || tr('persona'), (entry.item.message!.itemId || entry.item.message!.id) + ':sel'); } })
@@ -4774,7 +3665,7 @@ export struct Conversation {
             readOriginal:() => this.model.readFullUserText(entry.item.message!),
             messageInk:this.bubbleColors.userBubbleText,
             messageQuoteInk:deviceLookQuoteInk(this.bubbleColors), ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
-            hold:(change: () => void) => this.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
+            hold: (change: () => void): void => this.reading.holdWorkReading(change), fitContent: !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
             workspaceRoot:this.markdownWorkspace,
             onOpenFile: (path: string) => this.onOpenFile(path), onLink: (address: string) => this.handleChatLink(address), onQuoteSelection: (text: string) => this.quoteSelectionFromMessage(entry.item.message!, text), onCreateTodoSelection: (text: string) => { void this.createTodoFromSelection(text); },
             onReadAloudSelection: (text: string) => { void this.readAloudText(text, this.model.selected.title || tr('persona'), (entry.item.message!.itemId || entry.item.message!.id) + ':sel'); } })
@@ -4784,7 +3675,7 @@ export struct Conversation {
             readOriginal:() => this.model.readFullUserText(entry.item.message!),
             messageInk:entry.item.message!.role === 'user' ? this.bubbleColors.userBubbleText : undefined,
             messageQuoteInk:entry.item.message!.role === 'user' ? deviceLookQuoteInk(this.bubbleColors) : undefined, ownWidth:Math.max(1,this.messageMaximum(entry.item.message!) - 2 * Tokens.inset),
-            hold:(change: () => void) => this.holdWorkReading(change), fitContent: entry.item.message!.role === 'user' && !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
+            hold: (change: () => void): void => this.reading.holdWorkReading(change), fitContent: entry.item.message!.role === 'user' && !structuredBubble(this.renderedUserMessageText(entry.item.message!)),
             workspaceRoot:this.markdownWorkspace, mediaModel:undefined,
             mediaActive:this.active, mediaTarget:entry.item.message!.ownerTarget, mediaWidth:Math.min(Tokens.readingMax,this.availableWidth - 2 * Tokens.page),
             onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEditImage:(image: LoadedMessageImage) => this.editReceivedImage(image),
@@ -5039,13 +3930,13 @@ export struct Conversation {
   }
 
   private jumpToUserTurn(direction: -1 | 1): void {
-    const anchor = Math.max(0, this.firstVisibleIndex - this.readingPrefix());
+    const anchor = Math.max(0, this.reading.firstVisibleIndex - this.reading.readingPrefix());
     const idx = findAdjacentUserTurnIndex(this.diagnosticLines(), anchor, direction);
     if (idx < 0) return;
     Haptics.tap();
     try {
-      this.atEnd = false;
-      this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
+      this.reading.atEnd = false;
+      this.reading.scroller.scrollToIndex(this.reading.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
     } catch (_) {}
   }
   @Builder unreadSeparatorRow() {
@@ -5071,172 +3962,145 @@ export struct Conversation {
 
   @Builder itemsLoadErrorBanner() { ConversationItemsLoadErrorBanner({ model: this.model }) }
 
-  @Builder readingContent() {
-    Column() {
-      this.branchHistoryBanner()
-      if (this.model.isReadOnlySideSession()) {
-        ConversationAsideProvenanceBanner({
-          parentRow: this.model.sideParentRow(),
-          compactSlab: this.environment.isCompactSlab,
-          onOpenParent: (parent: ResourceRow): void => this.onOpenResource(parent)
+  @LocalBuilder readingContent() {
+    this.branchHistoryBanner()
+    if (this.model.isReadOnlySideSession()) {
+      ConversationAsideProvenanceBanner({
+        parentRow: this.model.sideParentRow(),
+        compactSlab: this.environment.isCompactSlab,
+        onOpenParent: (parent: ResourceRow): void => this.onOpenResource(parent)
+      })
+    }
+    ConversationSpaceCategoriesStrip({
+      model: this.model,
+      active: this.mounted,
+      compactSlab: this.environment.isCompactSlab
+    })
+    ConversationArchivedBanner({
+      data: this.model.selected.data(),
+      compactSlab: this.environment.isCompactSlab
+    })
+    if (this.sessionDiagnostics !== null || this.userTurnCount >= 2 || (this.handoffComputer && !this.viewingHistory)) {
+      Row({ space: Tokens.spaceS }) {
+        if (this.sessionDiagnostics !== null) {
+          Text(this.sessionDiagnosticText())
+            .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+            .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Medium)
+            .fontColor(this.sessionDiagnostics?.tier === 'danger' ? Colors.danger : this.sessionDiagnostics?.tier === 'warn' ? Colors.working : Colors.secondary)
+            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+            .backgroundColor(Colors.control).borderRadius(Tokens.radiusCapsule).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            .id('chat.diagnostics.context')
+        }
+        Blank().layoutWeight(1)
+        if (this.handoffComputer && !this.viewingHistory) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.display')).fontSize('13vp').fontColor([Colors.link]).accessibilityLevel('no')
+              Text(tr('in_chat_screen_open')).fontSize(Tokens.typeSize('label', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+                .fontWeight(FontWeight.Medium).fontColor(Colors.link).maxLines(1)
+            }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+          }.constraintSize({ minHeight: 30 }).responseRegion(ButtonStyles.barTouchRegion(30)).backgroundColor(Colors.control).accessibilityText(tr('in_chat_screen_open'))
+            .onClick(() => { const computer = this.handoffComputer; if (this.admission() && computer) { Haptics.tap(); this.onOpenInChatScreen(computer); } }).id('chat.diagnostics.screen')
+        }
+        if (this.userTurnCount >= 2) {
+          Row({ space: Tokens.spaceXs }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(Symbols.up).fontSize('13vp').fontColor([Colors.ink])
+            }.width(32).height(32).padding(0).responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
+              .backgroundColor(Colors.control).accessibilityText(tr('chat_turn_prev')).bindTips(tr('chat_turn_prev'))
+              .onClick(() => this.jumpToUserTurn(-1)).id('chat.turn.prev')
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(Symbols.down).fontSize('13vp').fontColor([Colors.ink])
+            }.width(32).height(32).padding(0).responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
+              .backgroundColor(Colors.control).accessibilityText(tr('chat_turn_next')).bindTips(tr('chat_turn_next'))
+              .onClick(() => this.jumpToUserTurn(1)).id('chat.turn.next')
+          }.alignItems(VerticalAlign.Center)
+        }
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs }).alignItems(VerticalAlign.Center)
+    }
+    if (!this.viewingHistory && this.isBotmuxSession && this.botmuxExternalTrigger) {
+      Column() {
+        BotmuxExternalTriggerBanner({ trigger: this.botmuxExternalTrigger! })
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    }
+    if (!this.viewingHistory && this.model.selected.kind === 'session' && this.visibleHeaderWorkflows.length > 0) {
+      Column() {
+        WorkflowSection({
+          runs: this.visibleHeaderWorkflows,
+          onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId)
         })
-      }
-      ConversationSpaceCategoriesStrip({
-        model: this.model,
-        active: this.mounted,
-        compactSlab: this.environment.isCompactSlab
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    }
+    if (!this.viewingHistory && this.showsCloseoutCard && this.currentSessionData) {
+      Column() {
+        CloseoutCard({
+          sessionData: this.currentSessionData!,
+          startsOpen: this.visibleHeaderWorkflows.length === 0,
+          maxHeight: 280,
+          onOpenLink: (url: string): void => this.onLink(url),
+          onNeedDetail: (): void => { void this.model.refreshSessionDetail(this.model.selected); }
+        })
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    }
+    if (this.revisions.forkState === 'branching' || (this.revisions.rewindState === 'rewinding' && this.revisions.editState === 'idle')) LoadingProgress().width(Tokens.touch).height(Tokens.touch)
+    if (this.revisionResult || this.revisions.forkError || (this.revisions.rewindError && this.revisions.editState === 'idle')) Text(trError(this.revisions.forkError || (this.revisions.editState === 'idle' ? this.revisions.rewindError : '') || this.revisionResult))
+      .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('secondary'))
+      .maxFontScale(Tokens.typeMaxScale('secondary'))
+      .padding(Tokens.inset).width('100%')
+    if (this.revisionCacheError) Text(tr(this.revisionCacheError))
+      .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('secondary'))
+      .maxFontScale(Tokens.typeMaxScale('secondary'))
+      .fontColor($r('app.color.persona_danger')).padding(Tokens.inset).width('100%')
+    if (this.model.itemsPageError) {
+      this.itemsLoadErrorBanner()
+    }
+    if (this.model.error && this.model.error !== this.model.itemsPageError) {
+      Row() {
+        Text(tr(this.model.error))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.model.refresh())
+      }.padding(Tokens.inset)
+    }
+    if (this.model.unresolvedWrites.length) {
+      Row({ space: Tokens.gap }) {
+        Text(tr('result_unknown'))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() => this.model.reconcileWrites())
+        if (this.model.unresolvedWrites.some((record) => record.state === 'unknown' && !record.requiresReceipt))
+          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('checked')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('checked', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('checked')).bindTips(tr('checked')).onClick(() => { const record = this.model.unresolvedWrites.find((item) => item.state === 'unknown' && !item.requiresReceipt); if (record) this.confirmChecked(record.id); })
+      }.padding(Tokens.inset)
+    }
+  }
+  @LocalBuilder readingLatestSlot() {
+    if (this.jumpAvailable || this.unseenLatest || (!this.atEnd && this.lines.length > 0)) {
+      TranscriptLatest({
+        latestDiameter: this.latestDiameter, latestArrowSize: this.latestArrowSize, dark: this.environment.dark,
+        smoothJumpToLatest: (): void => this.smoothJumpToLatest()
       })
-      ConversationArchivedBanner({
-        data: this.model.selected.data(),
-        compactSlab: this.environment.isCompactSlab
-      })
-      if (this.sessionDiagnostics !== null || this.userTurnCount >= 2 || (this.handoffComputer && !this.viewingHistory)) {
-        Row({ space: Tokens.spaceS }) {
-          if (this.sessionDiagnostics !== null) {
-            Text(this.sessionDiagnosticText())
-              .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-              .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Medium)
-              .fontColor(this.sessionDiagnostics?.tier === 'danger' ? Colors.danger : this.sessionDiagnostics?.tier === 'warn' ? Colors.working : Colors.secondary)
-              .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-              .backgroundColor(Colors.control).borderRadius(Tokens.radiusCapsule).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-              .id('chat.diagnostics.context')
-          }
-          Blank().layoutWeight(1)
-          if (this.handoffComputer && !this.viewingHistory) {
-            Button({ type: ButtonType.Capsule }) {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.display')).fontSize('13vp').fontColor([Colors.link]).accessibilityLevel('no')
-                Text(tr('in_chat_screen_open')).fontSize(Tokens.typeSize('label', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-                  .fontWeight(FontWeight.Medium).fontColor(Colors.link).maxLines(1)
-              }.padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            }.constraintSize({ minHeight: 30 }).responseRegion(ButtonStyles.barTouchRegion(30)).backgroundColor(Colors.control).accessibilityText(tr('in_chat_screen_open'))
-              .onClick(() => { const computer = this.handoffComputer; if (this.admission() && computer) { Haptics.tap(); this.onOpenInChatScreen(computer); } }).id('chat.diagnostics.screen')
-          }
-          if (this.userTurnCount >= 2) {
-            Row({ space: Tokens.spaceXs }) {
-              Button({ type: ButtonType.Circle }) {
-                SymbolGlyph(Symbols.up).fontSize('13vp').fontColor([Colors.ink])
-              }.width(32).height(32).padding(0).responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
-                .backgroundColor(Colors.control).accessibilityText(tr('chat_turn_prev')).bindTips(tr('chat_turn_prev'))
-                .onClick(() => this.jumpToUserTurn(-1)).id('chat.turn.prev')
-              Button({ type: ButtonType.Circle }) {
-                SymbolGlyph(Symbols.down).fontSize('13vp').fontColor([Colors.ink])
-              }.width(32).height(32).padding(0).responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
-                .backgroundColor(Colors.control).accessibilityText(tr('chat_turn_next')).bindTips(tr('chat_turn_next'))
-                .onClick(() => this.jumpToUserTurn(1)).id('chat.turn.next')
-            }.alignItems(VerticalAlign.Center)
-          }
-        }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs }).alignItems(VerticalAlign.Center)
-      }
-      if (!this.viewingHistory && this.isBotmuxSession && this.botmuxExternalTrigger) {
-        Column() {
-          BotmuxExternalTriggerBanner({ trigger: this.botmuxExternalTrigger! })
-        }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-      }
-      if (!this.viewingHistory && this.model.selected.kind === 'session' && this.visibleHeaderWorkflows.length > 0) {
-        Column() {
-          WorkflowSection({
-            runs: this.visibleHeaderWorkflows,
-            onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId)
-          })
-        }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-      }
-      if (!this.viewingHistory && this.showsCloseoutCard && this.currentSessionData) {
-        Column() {
-          CloseoutCard({
-            sessionData: this.currentSessionData!,
-            startsOpen: this.visibleHeaderWorkflows.length === 0,
-            maxHeight: 280,
-            onOpenLink: (url: string): void => this.onLink(url),
-            onNeedDetail: (): void => { void this.model.refreshSessionDetail(this.model.selected); }
-          })
-        }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-      }
-      if (this.revisions.forkState === 'branching' || (this.revisions.rewindState === 'rewinding' && this.revisions.editState === 'idle')) LoadingProgress().width(Tokens.touch).height(Tokens.touch)
-      if (this.revisionResult || this.revisions.forkError || (this.revisions.rewindError && this.revisions.editState === 'idle')) Text(trError(this.revisions.forkError || (this.revisions.editState === 'idle' ? this.revisions.rewindError : '') || this.revisionResult))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .padding(Tokens.inset).width('100%')
-      if (this.revisionCacheError) Text(tr(this.revisionCacheError))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('app.color.persona_danger')).padding(Tokens.inset).width('100%')
-      if (this.model.itemsPageError) {
-        this.itemsLoadErrorBanner()
-      }
-      if (this.model.error && this.model.error !== this.model.itemsPageError) {
-        Row() {
-          Text(tr(this.model.error))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .layoutWeight(1)
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.model.refresh())
-        }.padding(Tokens.inset)
-      }
-      if (this.model.unresolvedWrites.length) {
-        Row({ space: Tokens.gap }) {
-          Text(tr('result_unknown'))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .layoutWeight(1)
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() => this.model.reconcileWrites())
-          if (this.model.unresolvedWrites.some((record) => record.state === 'unknown' && !record.requiresReceipt))
-            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('checked')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('checked', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('checked')).bindTips(tr('checked')).onClick(() => { const record = this.model.unresolvedWrites.find((item) => item.state === 'unknown' && !item.requiresReceipt); if (record) this.confirmChecked(record.id); })
-        }.padding(Tokens.inset)
-      }
-      Stack({ alignContent: this.handPref.effectiveSide === 'left' ? Alignment.BottomStart : Alignment.BottomEnd }) {
-        this.transcriptList()
-        if (this.active && this.edgeScrubMarks.length >= 2) {
-          ChatEdgeScrubOverlay({ marks: this.edgeScrubMarks, viewportHeight: this.transcriptHeight, side: this.handPref.effectiveSide,
-            timelineHighlightsEnabled: this.model.timelineHighlights, activeLineIndex: Math.max(-1, this.firstVisibleIndex - this.readingPrefix()),
-            onJump: (mark: EdgeScrubMark) => this.jumpToEdgeMark(mark),
-            onPreviewMark: (mark: EdgeScrubMark) => { if (this.model.timelineHighlights === true && mark.loadPreview && mark.itemId && mark.seq) this.highlightsStore.requestPreviewFor(this.model, () => this.active, () => this.mounted, mark.itemId, mark.seq); } })
-        }
-        if (!this.legacyInterface && !Colors.stylePage) {
-          Row()
-            .width('100%')
-            .height(22)
-            .linearGradient({
-              direction: GradientDirection.Bottom,
-              colors: [
-                [Colors.canvasFogStart, 0],
-                [Colors.canvasFogEnd, 1]
-              ]
-            })
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no')
-            .id('chat.footer.fog')
-        }
-        if (this.jumpAvailable || this.unseenLatest || (!this.atEnd && this.lines.length > 0)) {
-          Button({ type: ButtonType.Normal }) {
-            Stack() {
-              SymbolGlyph(IconActions.symbol('latest')).fontSize(String(this.latestArrowSize)+'vp')
-                .fontWeight(FontWeight.Medium).fontColor([Colors.link])
-                .width(this.latestArrowSize).height(this.latestArrowSize)
-            }.width(this.latestDiameter).height(this.latestDiameter).borderRadius(this.latestDiameter/2).clip(true)
-              .backgroundColor(Colors.styleID==='glass' ? Colors.elevatedGlass : Colors.surface)
-              .backgroundBlurStyle(Colors.styleID==='glass' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE)
-              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.floatingBorder(this.environment.dark), radius: this.latestDiameter / 2 })
-              .shadow(PhoneStyle.floatingElevation(this.environment.dark))
-          }.width(this.latestDiameter+10).height(this.latestDiameter).padding(0).backgroundColor(Color.Transparent)
-            .margin(this.handPref.effectiveSide === 'left' ? { left: Tokens.page, bottom: 14 } : { right: Tokens.page, bottom: 14 })
-            .scale({ x: this.latestPressed ? MotionTokens.pressScale : 1, y: this.latestPressed ? MotionTokens.pressScale : 1 })
-            .animation(Motion.release(this.environment.reduceMotion))
-            .transition(Motion.fadeScale(this.environment.reduceMotion, 0.85))
-            .onTouch((event: TouchEvent) => {
-              if (event.type === TouchType.Down) this.latestPressed = true;
-              else if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.latestPressed = false;
-            })
-            .accessibilityText(tr('latest')).bindTips(tr('latest')).id('chat.latest')
-            .onClick(() => this.smoothJumpToLatest())
-        }
-      }.layoutWeight(1).width('100%')
+        .margin(this.handPref.effectiveSide === 'left' ? { left: Tokens.page, bottom: this.reading.latestBottom } : { right: Tokens.page, bottom: this.reading.latestBottom })
+        .scale({ x: this.latestPressed ? MotionTokens.pressScale : 1, y: this.latestPressed ? MotionTokens.pressScale : 1 })
+        .animation(Motion.release(this.environment.reduceMotion))
+        .transition(Motion.fadeScale(this.environment.reduceMotion, 0.85))
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) this.latestPressed = true;
+          else if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.latestPressed = false;
+        })
+    }
+  }
+  @Builder readingSection() {
+    Column() {
+      this.readingContent()
+      this.readingPane()
     }.width('100%').constraintSize({ maxWidth: Tokens.readingMax }).height('100%')
-      .parallelGesture(TapGesture().onAction(() => this.dismissEditor()))
+      .parallelGesture(TapGesture().onAction((): void => this.dismissEditor()))
   }
 
   // The iPhone glass button has a circular face inside a slightly wider native hit area.
@@ -5642,7 +4506,10 @@ export struct Conversation {
     const stillCurrent = (gen: number, scope: string, target: string): boolean =>
       this.active && this.model === owner && owner.owns(gen, scope) && owner.target() === target;
     await runConversationQueueSendNow(owner, row, this.queueSendNowKey(owner, row),
-      () => this.queueSendNowTarget, (v: string) => { this.queueSendNowTarget = v; }, stillCurrent);
+      (): string => this.queueSendNowTarget, (v: string): void => {
+        this.queueSendNowTarget = v;
+        if (v) this.reading.jumpToLatest();
+      }, stillCurrent);
   }
   private async mutateQueued(index: number, action: 'edit' | 'delete' | 'move', delta: -1 | 1 = -1): Promise<void> {
     if (!this.sendCurrent()) return;
@@ -6226,7 +5093,10 @@ export struct Conversation {
         const height = Number(area.height);
         if (this.model.decision && Number.isFinite(height) && height > 0) {
           this.measuredDecision = this.model.decision.id;
-          if (Math.abs(height - this.controlsHeight) > 1) this.controlsHeight = height;
+          if (Math.abs(height - this.controlsHeight) > 1) {
+            this.controlsHeight = height;
+            this.reading.dockHeightChanged();
+          }
         }
       })
   }
@@ -6299,6 +5169,7 @@ export struct Conversation {
         const height = Number(area.height);
         if (Number.isFinite(height) && height > 0 && Math.abs(height - this.controlsHeight) > 1) {
           this.controlsHeight = height;
+          this.reading.dockHeightChanged();
           this.revealOverflowingActions();
         }
       })
@@ -6368,7 +5239,7 @@ export struct Conversation {
             })
           }
           if (this.useNativeHover) {
-            FoldSplitContainer({ primary: (): void => this.readingContent(), secondary: (): void => this.interactionContent(),
+            FoldSplitContainer({ primary: (): void => this.readingSection(), secondary: (): void => this.interactionContent(),
               expandedLayoutOptions: { verticalSplitRatio: this.ordinarySplitRatio() },
               foldedLayoutOptions: { verticalSplitRatio: this.ordinarySplitRatio() },
               hoverModeLayoutOptions: { showExtraRegion: false }, animationOptions: null,
@@ -6377,7 +5248,7 @@ export struct Conversation {
                   status.foldStatus, String(status.isHoverMode), status.appRotation, status.windowStatusType);
               } }).onAreaChange((_old: Area, area: Area): void => { const height = Number(area.height); if (Number.isFinite(height) && height > 0 && Math.abs(height - this.foldContainerHeight) > 0.1) this.foldContainerHeight = height; })
           } else {
-            Column() { this.readingContent() }.width('100%').layoutWeight(1).clip(true)
+            Column() { this.readingSection() }.width('100%').layoutWeight(1).clip(true)
             if (this.forwardState.isPicking(this.model)) PhoneChatPickBar({source:this.model,state:this.forwardState})
             else if (this.pendingHost !== 'none') this.blockingContent()
             else Column() { this.interactionContent() }.width('100%')
@@ -6495,4 +5366,46 @@ export struct Conversation {
       if (Number.isFinite(height) && height > 0 && Math.abs(height - this.availableHeight) > 1) this.availableHeight = height;
     })
   }
+}
+
+// Keep the actions in their catalogued containers. The local slots own visibility and pass
+// live values to these controls; neither needs a reference to the Conversation host.
+@ComponentV2
+struct TranscriptNotice {
+  @Require @Param error: string;
+  @Event refresh: () => Promise<void> = (): Promise<void> => Promise.resolve();
+  @Event retryReading: () => void = (): void => {};
+
+  @Builder transcriptList() {
+    if (this.error) Row({ space: Tokens.gap }) { Text(tr(this.error)).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).layoutWeight(1); Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick((): Promise<void> => this.refresh()) }.padding(Tokens.inset)
+    else Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)])
+    }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick((): void => this.retryReading())
+  }
+  build() { this.transcriptList() }
+}
+
+@ComponentV2
+struct TranscriptLatest {
+  @Require @Param latestDiameter: number;
+  @Require @Param latestArrowSize: number;
+  @Require @Param dark: boolean;
+  @Event smoothJumpToLatest: () => void = (): void => {};
+
+  @Builder readingContent() {
+    Button({ type: ButtonType.Normal }) {
+      Stack() {
+        SymbolGlyph(IconActions.symbol('latest')).fontSize(String(this.latestArrowSize)+'vp')
+          .fontWeight(FontWeight.Medium).fontColor([Colors.link])
+          .width(this.latestArrowSize).height(this.latestArrowSize)
+      }.width(this.latestDiameter).height(this.latestDiameter).borderRadius(this.latestDiameter/2).clip(true)
+        .backgroundColor(Colors.styleID==='glass' ? Colors.elevatedGlass : Colors.surface)
+        .backgroundBlurStyle(Colors.styleID==='glass' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.floatingBorder(this.dark), radius: this.latestDiameter / 2 })
+        .shadow(PhoneStyle.floatingElevation(this.dark))
+    }.width(this.latestDiameter+10).height(this.latestDiameter).padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText(tr('latest')).bindTips(tr('latest')).id('chat.latest')
+      .onClick(() => this.smoothJumpToLatest())
+  }
+  build() { this.readingContent() }
 }

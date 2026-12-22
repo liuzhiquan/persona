@@ -32,6 +32,9 @@ type BackgroundFoldOptions struct {
 	activePlanIDs []string
 	// tailLive marks the page's newest round as an unfinished live turn. It is never folded.
 	tailLive bool
+	// pageTailTruncated marks a bounded page whose final loaded round may continue beyond the page. Its range is not
+	// stable enough for timeline metadata or selected-class folding.
+	pageTailTruncated bool
 }
 
 // NewBackgroundFoldOptions builds the fold options from the caller's live pending-id set and tail liveness.
@@ -48,6 +51,12 @@ func (o BackgroundFoldOptions) WithTailLive(tailLive bool) BackgroundFoldOptions
 // WithActivePlanIDs returns a copy carrying the open task-plan id set.
 func (o BackgroundFoldOptions) WithActivePlanIDs(activePlanIDs []string) BackgroundFoldOptions {
 	o.activePlanIDs = activePlanIDs
+	return o
+}
+
+// WithPageTailTruncated returns a copy marking the loaded page's final round as potentially cut off at the tail.
+func (o BackgroundFoldOptions) WithPageTailTruncated(truncated bool) BackgroundFoldOptions {
+	o.pageTailTruncated = truncated
 	return o
 }
 

@@ -5,56 +5,30 @@ import {
   permissionModeKey,
   resolveExecutionChoice
 } from '../core/ExecutionPermission';
-import { directUserRequest, interactionIsDelegated, interactionPermissionSubject } from '../models/InteractionDecision';
+import {
+  directUserRequest,
+  interactionIsDelegated,
+  interactionPermissionSubject
+} from '../models/InteractionDecision';
 import { IconActions } from '../design/IconActions';
-import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { Symbols } from '../design/Symbols';
 import { AgentDecisionQueue, AgentDecisionCard } from '../models/AgentDecisionQueue';
-import { InteractionDecisionForm } from './InteractionDecisionForm';
-import { OutboundSenderPicker } from './OutboundSenderPicker';
-import { SecondOpinionPanel } from './SecondOpinionPanel';
-import { decisionContentHash, decisionInputFromRawAsk, supportsSecondOpinion } from '../core/CrossModelReview';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
-import { TaskTrayStartActions } from './TaskTrayStartActions';
 import { TaskStartFailureSheet } from './TaskStartFailureSheet';
 import { TaskStartRecovery } from '../models/TaskStartRecovery';
 import { AssistantViewCard } from './AssistantViewCard';
 import { AssistantBriefCard } from './AssistantBriefCard';
 import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
-import { CardLinksView } from './CardLinksView';
-import { Disclosure, DisclosureChevron } from './Disclosure';
 import { VerifyDrawerSheet } from './VerifyDrawerSheet';
-import {
-  acceptanceRecheckDetailKey,
-  acceptanceRecheckReasonKey,
-  parseAcceptanceRecheck
-} from '../core/AcceptVerifications';
-import { extractBriefRowDeliverables } from '../core/CardLinks';
-import type {
-  BlockedDecisionControlState,
-  CardActionState,
-  DecisionCardActions,
-  ReplyDraftCardActions,
-  WriteBackCardActions
-} from '../core/CardActions';
-import {
-  DecisionEvidenceRetryTracker,
-  changedDecisionEvidenceUrls,
-  decisionEvidenceShotsKey
-} from '../core/DecisionEvidenceState';
+import type { BlockedDecisionControlState, CardActionState, DecisionCardActions } from '../core/CardActions';
 import {
   blockedDecisionChoice,
-  foldCardText,
-  outwardSafeMarkdown,
   resolveBlockedDecisionControls,
   resolveBlockedDecisionRound,
-  resolveDecisionCardActions,
-  resolveReplyDraftCardActions,
-  resolveWriteBackCardActions
+  resolveDecisionCardActions
 } from '../core/CardActions';
 import { assistantCardResource } from '../models/AssistantCardLinks';
 import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
-import { image } from '@kit.ImageKit';
 import {
   FoldRunningTaskResult,
   PlanSettledCoveredTask,
@@ -64,26 +38,18 @@ import {
   SupersededTarget,
   UnstartedHandoffMeta,
   VisualEvidenceScreenshot,
-  extractVisualEvidenceScreenshots,
   fileBaseName,
   findSupersededFailedStartTargets,
   foldRunningTaskIds,
-  formatRowStepsLine,
   isFreshFinishedTodo,
-  parseDecisionProse,
   parseTodoUrlId,
-  resolveSupersededSummary,
-  shouldClampDecisionText,
-  startFailureRowLine
+  resolveSupersededSummary
 } from '../core/AssistantCardText';
 import { ClientModel } from '../models/ClientModel';
-import { deviceFeatures } from '../models/DeviceFeatures';
 import { AssistantFeedModel, PlanEditTask } from '../models/AssistantFeed';
-import { decodeDirectStartReceipt, dispatchBindingLabel, receiptDispatchLink } from '../core/AssistantDispatch';
 import { NavigationContext } from '../models/NavigationContext';
 import { DecisionPager, orderedDecisions } from '../models/DecisionPager';
 import { Decision, ResourceRow, Wire } from '../models/Wire';
-import { MarkdownText } from './MarkdownText';
 import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -92,18 +58,15 @@ import { MotionTokens } from '../core/MotionTokens';
 import {
   generateClientUuidV4,
   PinnedProgressView,
-  projectCarryoverTask,
   resolveTranscriptSummaryView,
   selectPinnedTopView,
   shouldSendSummaryOpened,
   SUMMARY_BORDER_MEDIUM,
   summaryEntryCount,
-  summaryEnvelopeItem,
-  summaryTrayHeaderText,
-  summaryTrayTitle
+  summaryEnvelopeItem
 } from '../core/PinnedProgressModel';
-import type { ProgressCardActionSpec } from '../core/PinnedProgressModel';
-import { PinnedProgressActionStrip, SummaryLine } from './PinnedProgressCard';
+import type { CarryoverTaskSummary, ProgressCardActionSpec } from '../core/PinnedProgressModel';
+import { SummaryLine } from './PinnedProgressCard';
 import type { ExtensionUIPageActionSlot } from '../core/ExtensionViewTree';
 import { AssistantViewModel } from '../models/AssistantView';
 import {
@@ -131,55 +94,47 @@ import {
 } from '../models/AssistantTrays';
 import { ButtonStyles } from '../design/Controls';
 import { tr } from '../design/Strings';
-import { projectAssistantReceipt, AssistantReceiptProjection, AssistantReceiptCriterion } from '../models/AssistantReceipt';
-import { fastTextHash } from '../core/StreamMarkdown';
-import {
-  NeedsYouTimePart,
-  NeedsYouTimeStrings,
-  NeedsYouTimeTone,
-  formatNeedsYouTimeLine,
-  interactionNeedsYouTime,
-  sessionNeedsYouTime,
-  todoAskNeedsYouTime
-} from '../core/NeedsYouTime';
+import { AssistantReceiptProjection } from '../models/AssistantReceipt';
+import { NeedsYouTimePart } from '../core/NeedsYouTime';
 import {
   AssistantPlanCard,
   AssistantPlanEditor,
-  AssistantPlanOutline,
-  DispatchBindingLine,
   allFeedTodos,
   assistantPlanId,
-  dispatchSession,
-  dispatchTodo,
   moreDotsGlyph,
   outlineOpenTaskContent,
   PlanSummaryView,
   planSubtaskContent,
   planSummaryContent,
   planExecutionChoice,
-  startFailureStrings,
   supersededCopyStrings,
   trayOutlineSteps
 } from './AssistantPlanCard';
-
-class TaskQuestionRow {
-  readonly todoId:string;
-  readonly title:string;
-  readonly agent:ResourceRow;
-  readonly card:AgentDecisionCard;
-  readonly at:number;
-  constructor(todoId:string,title:string,agent:ResourceRow,card:AgentDecisionCard,at:number) {
-    this.todoId=todoId; this.title=title; this.agent=agent; this.card=card; this.at=at;
-  }
-}
-
-interface DirectStartPresentation {
-  readonly title: string;
-  readonly binding: string;
-  readonly state: string;
-  readonly status: string;
-  readonly destination?: ResourceRow;
-}
+import { AssistantTaskBoard, boardRowContent } from './AssistantTaskBoard';
+import {
+  AssistantTrayDecisionMenu,
+  AssistantTrayImageViewer,
+  AssistantTrayPanel,
+  TrayDecisionImages,
+  todoIsUserCheck,
+  todoAcceptanceRecheckWaiting,
+  todoReturnCriteria,
+  todoVerifyRow,
+  todoDecisionOptions,
+  todoIsHeldDelivery,
+  inlineImageContent,
+  needsTimeTint,
+  trayColor,
+  trayTimeInfo,
+  trayRowContent,
+  visualShotContent
+} from './AssistantTrayPanel';
+import {
+  AssistantActivityCards, AssistantApprovalCard, DirectStartPresentation, TaskQuestionRow,
+  asidePillContent, decisionArrow, decisionEntry, directStartCard, directStartPresentation, feedStateLabel,
+  messageAsideDismiss, messageAsideLater, receiptAgentContent, receiptAgents, receiptSummaryContent,
+  summaryEntryContent, taskCarryover, taskQuestionRows
+} from './AssistantApprovalCard';
 
 @ComponentV2
 export struct AssistantCards {
@@ -193,11 +148,6 @@ export struct AssistantCards {
   @Param mainDockSpace:number = -1;
   @Event onDockVisibility:(shown:boolean)=>void = (_shown:boolean)=>{};
   @Local private actionBarHeight: number = 28;
-  @Local private measuredDockHeight: number = 0;
-  @Local private pagerHeight: number = 28;
-  @Local private dragHeight: number = -1;
-  private dragStart: number = 0;
-  @Local private dragCard: string = '';
   @Param detailOnly: boolean = false;
   @Param active: boolean = false;
   @Event onOpenResource: (row: ResourceRow) => void = () => {};
@@ -238,21 +188,9 @@ export struct AssistantCards {
   @Local private waveTrayInputFocused: boolean = false;
   private keptServerTray: TraySyncSnapshot | undefined = undefined;
   private keptServerTrayScope: string = '';
-  @Local private decisionImagePixels: Record<string, image.PixelMap> = {};
-  @Local private decisionImageFailed: Record<string, boolean> = {};
-  @Local private decisionImageAttempt: Record<string, number> = {};
-  @Local private enlargedImageOpen: boolean = false;
-  @Local private enlargedImageTitle: string = '';
-  @Local private enlargedImageCaption: string = '';
-  @Local private enlargedImageUrl: string = '';
-  @Local private enlargedImageKey: string = '';
-  private decisionImageOrder: string[] = [];
-  private decisionImagesUnmounted: boolean = false;
-  private decisionImagesGeneration: number = 0;
-  private loadingDecisionImageKeys: Set<string> = new Set<string>();
-  private loadingDecisionImageTokens: Map<string, number> = new Map<string, number>();
-  private decisionEvidenceTracker: DecisionEvidenceRetryTracker = new DecisionEvidenceRetryTracker();
-  private decisionShotsKeys: Map<string, string> = new Map<string, string>();
+  @Local private images: TrayDecisionImages = new TrayDecisionImages(
+    (): AssistantFeedModel => this.feed, (): string => this.model.selected.machine || '',
+    (): string => this.trayScope(), (): boolean => this.active);
   private cachedSupersededTodos: readonly Record<string, Object>[] | undefined = undefined;
   private cachedSupersededViews: Record<string, Object> | undefined = undefined;
   private cachedSupersededAt: number = 0;
@@ -283,31 +221,7 @@ export struct AssistantCards {
   }
 
   @Computed get taskQuestions():TaskQuestionRow[] {
-    const questions:TaskQuestionRow[]=[];
-    if (!this.dockOnly || !this.active || !this.feed.todosReady || this.feed.owner!==this.model.profile.manager) return questions;
-    const tasks=this.feed.todos.filter((todo:Record<string,Object>) =>
-      Wire.text(todo,'origin')===this.feed.conversationId && Wire.text(todo,'manager',this.feed.owner)===this.feed.owner);
-    tasks.sort((a:Record<string,Object>,b:Record<string,Object>) =>
-      (Date.parse(Wire.text(b,'created_at')) || 0) - (Date.parse(Wire.text(a,'created_at')) || 0));
-    for (const todo of tasks) {
-      const todoId=Wire.text(todo,'id');
-      if (!todoId) continue;
-      // Each supervising task gets its own turn in the queue. Repeated links inside one task do not.
-      const seen=new Set<string>();
-      for (const agent of Wire.rows(todo,'agents')) {
-        if (Wire.text(agent,'released_at') || Wire.text(agent,'dismissed_at')) continue;
-        const machine=Wire.text(agent,'machine_id'), session=Wire.text(agent,'session_id');
-        const row=this.model.sessions.find((candidate:ResourceRow) => candidate.manager===this.feed.owner &&
-          (!candidate.group || candidate.group===this.model.profile.id) && candidate.machine===machine && (candidate.session || candidate.id)===session);
-        if (!row) continue;
-        for (const card of this.requests.forSession(this.model,row)) {
-          if (seen.has(card.key) || card.owner!==this.model) continue;
-          seen.add(card.key);
-          questions.push(new TaskQuestionRow(todoId,Wire.text(todo,'title'),row,card,card.since));
-        }
-      }
-    }
-    return questions.sort((a:TaskQuestionRow,b:TaskQuestionRow) => a.at-b.at);
+    return this.dockOnly && this.active ? taskQuestionRows(this.feed, this.model, this.requests) : [];
   }
 
   @Computed get decisionPages(): Decision[] {
@@ -337,10 +251,6 @@ export struct AssistantCards {
   private decisionVisible(request: Decision, scope: string): boolean {
     return this.active && this.model.connected && this.subscribedOwner === scope && this.trayScope() === scope &&
       this.shownDecisions.some((shown:Decision) => shown.id === request.id && shown.raw === request.raw && shown.machine === request.machine && shown.session === request.session);
-  }
-  private decisionAdmission(request: Decision): () => boolean {
-    const scope = this.trayScope();
-    return ():boolean => this.decisionVisible(request, scope);
   }
   private openQuestionSource(row: TaskQuestionRow, scope: string): void {
     if (!this.decisionVisible(row.card.request, scope)) return;
@@ -372,8 +282,8 @@ export struct AssistantCards {
       this.trayVerifyDrawerItem = undefined;
       this.trayVerifyDrawerRow = undefined;
       this.cardDetailsOpen = false;
-      this.enlargedImageOpen = false;
-      this.releaseDecisionImages();
+      this.images.enlargedImageOpen = false;
+      this.images.releaseDecisionImages();
       this.markDoneArmedId = '';
       this.expandedEntry = '';
       this.setWaveTrayInputFocus(false);
@@ -549,60 +459,14 @@ export struct AssistantCards {
       if(row && this.active && this.trayScope()===this.trayOwner) { this.hideFailure();this.onOpenTodo(row); }
     }})
   }
-  private boardSectionTitle(bucket: string): string {
-    return tr(bucket==='needs' ? 'needs_you' : bucket==='working' ? 'working' : bucket==='failed' ? 'tray_did_not_start' :
-      bucket==='done' ? 'done' : bucket==='unread' ? 'agent_task_state_unread' : 'todo_state_followup');
-  }
-  private needsYouTimeStrings(): NeedsYouTimeStrings {
-    return {
-      justNow: tr('agent_time_just_now'),
-      minutesAgo: tr('needs_time_minutes_ago'),
-      hoursAgo: tr('needs_time_hours_ago'),
-      askedPrefix: tr('needs_time_asked'),
-      dueAt: tr('needs_time_due'),
-      leftUnderMin: tr('needs_time_left_under_min'),
-      leftSpan: tr('needs_time_left_span'),
-      justOverdue: tr('needs_time_just_overdue'),
-      overdueSpan: tr('needs_time_overdue_span'),
-      stillWaiting: tr('needs_time_still_waiting'),
-      unitMinutes: tr('needs_time_unit_minutes'),
-      unitHours: tr('needs_time_unit_hours'),
-      unitDays: tr('needs_time_unit_days')
-    };
-  }
+
   private needsTimeInfo(entry: TaskTrayRow): NeedsYouTimePart {
-    if (entry.bucket !== 'needs' && entry.status !== 'needs_you') {
-      const empty: NeedsYouTimePart = { text: '', tone: 'normal' };
-      return empty;
-    }
-    let model = entry.kind === 'todo' ? todoAskNeedsYouTime(entry.data) : undefined;
-    if (model && entry.kind === 'todo' && this.blockedChoiceFor(entry.data)) {
-      model = { since: model.since, asked: model.asked, deadline: undefined, holds: true };
-    }
-    if (!model && entry.kind === 'question') {
-      const card = this.requests.cards.find((c: AgentDecisionCard) => c.request.id === entry.id);
-      if (card) model = interactionNeedsYouTime(Wire.parse(card.request.raw));
-    }
-    if (!model && entry.kind === 'agent') model = sessionNeedsYouTime(entry.data);
-    if (!model && entry.kind === 'plan') {
-      const created = Wire.text(entry.data, 'created_at');
-      if (created) model = { since: created, asked: false, holds: false };
-    }
-    if (!model && entry.kind === 'message') {
-      const at = Wire.text(entry.data, 'at');
-      if (at) model = { since: at, asked: false, holds: false };
-    }
-    return formatNeedsYouTimeLine(model, this.needsTimeNow, this.needsYouTimeStrings());
+    return trayTimeInfo(entry, this.needsTimeNow, this.requests,
+      (todo: Record<string, Object>): string => this.blockedChoiceFor(todo));
   }
-  private needsTimeTint(tone: NeedsYouTimeTone): ResourceColor {
-    if (tone === 'overdue') return Colors.danger;
-    if (tone === 'soon') return Colors.working;
-    return Colors.secondary;
-  }
+
   private todoIsHeldDelivery(todo: Record<string, Object>): boolean {
-    const delivery = Wire.object(todo, 'delivery');
-    const done = !!Wire.text(todo, 'done_at') || Wire.bool(todo, 'done');
-    return !done && Wire.text(delivery, 'unblock') === 'user' && ['pr', 'merged', 'off'].includes(Wire.text(delivery, 'state'));
+    return todoIsHeldDelivery(todo);
   }
 
   private blockedChoiceFor(todo: Record<string, Object>): string {
@@ -615,17 +479,6 @@ export struct AssistantCards {
     return this.todoFixedResponses(todo).includes(rawChoice)
       ? this.fixedResponseLabel(rawChoice)
       : rawChoice;
-  }
-
-  private decisionReceipt(todo: Record<string, Object>): string {
-    if (this.blockedChoiceFor(todo)) return '';
-    const key = this.feed.decisionRoundKey(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-    const outcome = this.feed.decisionOutcome(key);
-    const reply = this.feed.decisionReplyState(key);
-    if (outcome === 'pending' || reply === 'pending') return 'pending';
-    if (outcome === 'recorded' || reply === 'recorded') return 'recorded';
-    if (['accepted', 'handled', 'already_handled', 'dismissed'].includes(outcome) || reply === 'done') return 'done';
-    return '';
   }
 
   private blockedControlsFor(entryId: string, todo: Record<string, Object>): BlockedDecisionControlState {
@@ -712,7 +565,7 @@ export struct AssistantCards {
     if (state === 'needs_you') return tr('needs_you');
     if (state === 'failed') return tr('failed');
     if (state === 'done') return tr('done');
-    if (state === 'interrupted' || state === 'usage_limit') return this.stateLabel(state);
+    if (state === 'interrupted' || state === 'usage_limit') return feedStateLabel(state);
     if (state === 'unread') return tr('todo_state_checking');
     if (state === 'waiting') return tr('todo_state_working');
     if (state === 'working') return tr('todo_state_working');
@@ -786,401 +639,13 @@ export struct AssistantCards {
     }
   }
 
-  private decisionMachineId(todo: Record<string, Object>): string {
-    const ask = Wire.object(todo, 'ask');
-    const from = Wire.object(ask, 'from');
-    const fromMid = Wire.text(from, 'machine_id') || Wire.text(from, 'machine');
-    if (fromMid) return fromMid;
-    const agents = Wire.rows(todo, 'agents');
-    for (let i = 0; i < agents.length; i++) {
-      const m = Wire.text(agents[i], 'machine_id');
-      if (m) return m;
-    }
-    return this.model.selected.machine || '';
-  }
-
-  private releaseDecisionImages(): void {
-    const entries = Object.values(this.decisionImagePixels);
-    for (let i = 0; i < entries.length; i++) {
-      try { entries[i].release(); } catch (_) {}
-    }
-    this.decisionImagePixels = {};
-    this.decisionImageOrder = [];
-    this.decisionImageFailed = {};
-    this.decisionImageAttempt = {};
-    this.decisionImagesGeneration++;
-    this.loadingDecisionImageKeys.clear();
-    this.loadingDecisionImageTokens.clear();
-    this.decisionEvidenceTracker.clearScope();
-    this.decisionShotsKeys.clear();
-    this.enlargedImageKey = '';
-    this.enlargedImageUrl = '';
-    this.enlargedImageOpen = false;
-  }
-
-  private markDecisionImageFailed(cacheKey: string, scope: string): void {
-    if (this.decisionImagesUnmounted || !this.active || this.trayScope() !== scope) return;
-    const failNext: Record<string, boolean> = {};
-    Object.keys(this.decisionImageFailed).forEach((k: string) => { failNext[k] = this.decisionImageFailed[k]; });
-    failNext[cacheKey] = true;
-    this.decisionImageFailed = failNext;
-  }
-
-  private isDecisionImageRequestCurrent(cacheKey: string, scope: string, loadGen: number, reqToken: number): boolean {
-    return !this.decisionImagesUnmounted &&
-      this.active &&
-      this.trayScope() === scope &&
-      this.decisionImagesGeneration === loadGen &&
-      this.loadingDecisionImageTokens.get(cacheKey) === reqToken;
-  }
-
-  private retireDecisionImageBaseKey(scope: string, baseKey: string): void {
-    this.decisionEvidenceTracker.resetForManualRetry(scope, baseKey);
-    const keyPrefix = baseKey + '#';
-    const dropLoading: string[] = [];
-    this.loadingDecisionImageKeys.forEach((k: string) => {
-      if (k.startsWith(keyPrefix)) dropLoading.push(k);
-    });
-    for (let i = 0; i < dropLoading.length; i++) {
-      this.loadingDecisionImageKeys.delete(dropLoading[i]);
-      this.loadingDecisionImageTokens.delete(dropLoading[i]);
-    }
-    const dropPixels: image.PixelMap[] = [];
-    const nextPixels: Record<string, image.PixelMap> = {};
-    let droppedPixel = false;
-    Object.keys(this.decisionImagePixels).forEach((k: string) => {
-      if (k.startsWith(keyPrefix)) {
-        dropPixels.push(this.decisionImagePixels[k]);
-        droppedPixel = true;
-      } else {
-        nextPixels[k] = this.decisionImagePixels[k];
-      }
-    });
-    if (droppedPixel) {
-      this.decisionImagePixels = nextPixels;
-      this.decisionImageOrder = this.decisionImageOrder.filter((k: string) => !k.startsWith(keyPrefix));
-      if (this.enlargedImageKey.startsWith(keyPrefix)) this.enlargedImageKey = '';
-      for (let i = 0; i < dropPixels.length; i++) {
-        try { dropPixels[i].release(); } catch (_) {}
-      }
-    }
-    const nextFail: Record<string, boolean> = {};
-    let droppedFail = false;
-    Object.keys(this.decisionImageFailed).forEach((k: string) => {
-      if (k.startsWith(keyPrefix)) {
-        droppedFail = true;
-      } else {
-        nextFail[k] = this.decisionImageFailed[k];
-      }
-    });
-    if (droppedFail) this.decisionImageFailed = nextFail;
-    if (this.decisionImageAttempt[baseKey] !== undefined) {
-      const nextAttempt: Record<string, number> = {};
-      Object.keys(this.decisionImageAttempt).forEach((k: string) => {
-        if (k !== baseKey) nextAttempt[k] = this.decisionImageAttempt[k];
-      });
-      this.decisionImageAttempt = nextAttempt;
-    }
-  }
-
-  private async decodeDecisionImageBytes(
-    cacheKey: string,
-    bytes: ArrayBuffer,
-    scope: string,
-    loadGen: number,
-    reqToken: number
-  ): Promise<void> {
-    if (!this.isDecisionImageRequestCurrent(cacheKey, scope, loadGen, reqToken)) return;
-    if (!bytes || bytes.byteLength === 0) {
-      this.markDecisionImageFailed(cacheKey, scope);
-      return;
-    }
-    const source = image.createImageSource(bytes);
-    let pixels: image.PixelMap | undefined = undefined;
-    try {
-      const info = await source.getImageInfo();
-      if (!this.isDecisionImageRequestCurrent(cacheKey, scope, loadGen, reqToken)) return;
-      const w = info.size.width;
-      const h = info.size.height;
-      if (!(w > 0 && h > 0) || w * h > 40000000) throw new Error('preview_unavailable');
-      const factor = Math.min(1, 2048 / Math.max(w, h));
-      pixels = await source.createPixelMap({
-        desiredSize: { width: Math.max(1, Math.round(w * factor)), height: Math.max(1, Math.round(h * factor)) }
-      });
-      if (!this.isDecisionImageRequestCurrent(cacheKey, scope, loadGen, reqToken)) {
-        try { pixels.release(); } catch (_) {}
-        pixels = undefined;
-        return;
-      }
-      const nextOrder = this.decisionImageOrder.filter((k: string) => k !== cacheKey);
-      nextOrder.push(cacheKey);
-      const evictedKeys = new Set<string>();
-      while (nextOrder.length > 24) {
-        const evictIdx = nextOrder.findIndex((k: string) => k !== cacheKey && k !== this.enlargedImageKey);
-        if (evictIdx < 0) break;
-        evictedKeys.add(nextOrder.splice(evictIdx, 1)[0]);
-      }
-      const next: Record<string, image.PixelMap> = {};
-      const evicted: image.PixelMap[] = [];
-      const prev = this.decisionImagePixels[cacheKey];
-      Object.keys(this.decisionImagePixels).forEach((k: string) => {
-        if (k === cacheKey) return;
-        if (evictedKeys.has(k)) {
-          evicted.push(this.decisionImagePixels[k]);
-        } else {
-          next[k] = this.decisionImagePixels[k];
-        }
-      });
-      next[cacheKey] = pixels;
-      pixels = undefined;
-      this.decisionImageOrder = nextOrder;
-      this.decisionImagePixels = next;
-      if (prev) {
-        try { prev.release(); } catch (_) {}
-      }
-      for (let i = 0; i < evicted.length; i++) {
-        try { evicted[i].release(); } catch (_) {}
-      }
-      if (this.decisionImageFailed[cacheKey]) {
-        const cleanFail: Record<string, boolean> = {};
-        Object.keys(this.decisionImageFailed).forEach((k: string) => {
-          if (k !== cacheKey) cleanFail[k] = this.decisionImageFailed[k];
-        });
-        this.decisionImageFailed = cleanFail;
-      }
-    } catch (_) {
-      if (pixels) {
-        try { pixels.release(); } catch (_) {}
-        pixels = undefined;
-      }
-      this.markDecisionImageFailed(cacheKey, scope);
-    } finally {
-      try { await source.release(); } catch (_) {}
-    }
-  }
-
-  private ensureVisualShotLoaded(todoId: string, shot: VisualEvidenceScreenshot): void {
-    if (!shot.imageUrl || this.decisionImagesUnmounted) return;
-    const baseKey = 'vs:' + todoId + ':' + shot.imageUrl;
-    const scope = this.trayScope();
-    const attempt = this.decisionImageAttempt[baseKey] || 0;
-    const cacheKey = baseKey + '#' + String(attempt);
-    if (this.decisionImagePixels[cacheKey] || this.loadingDecisionImageKeys.has(cacheKey)) return;
-    if (!this.decisionEvidenceTracker.shouldFetch(scope, baseKey)) return;
-    if (this.decisionImageFailed[cacheKey]) {
-      const cleanFail: Record<string, boolean> = {};
-      Object.keys(this.decisionImageFailed).forEach((k: string) => {
-        if (k !== cacheKey) cleanFail[k] = this.decisionImageFailed[k];
-      });
-      this.decisionImageFailed = cleanFail;
-    }
-    const loadGen = this.decisionImagesGeneration;
-    const reqToken = this.decisionEvidenceTracker.markLoading(scope, baseKey);
-    this.loadingDecisionImageKeys.add(cacheKey);
-    this.loadingDecisionImageTokens.set(cacheKey, reqToken);
-    void this.feed.fetchDecisionVisualImageResult(todoId, shot.imageUrl).then(async (res) => {
-      if (this.decisionImagesUnmounted || !this.active || this.trayScope() !== scope || this.decisionImagesGeneration !== loadGen) {
-        this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-        return;
-      }
-      if (res.bytes) {
-        await this.decodeDecisionImageBytes(cacheKey, res.bytes, scope, loadGen, reqToken);
-        if (!this.isDecisionImageRequestCurrent(cacheKey, scope, loadGen, reqToken)) {
-          this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-          return;
-        }
-        if (this.decisionImagePixels[cacheKey]) {
-          this.decisionEvidenceTracker.markLoaded(scope, baseKey, reqToken);
-        } else if (this.decisionEvidenceTracker.markFailed(scope, baseKey, 0, true, Date.now(), reqToken)) {
-          this.markDecisionImageFailed(cacheKey, scope);
-        }
-      } else if (this.decisionEvidenceTracker.markFailed(scope, baseKey, res.status, res.permanent, Date.now(), reqToken)) {
-        this.markDecisionImageFailed(cacheKey, scope);
-      }
-    }).catch(() => {
-      if (this.decisionImagesUnmounted || !this.active || this.trayScope() !== scope || this.decisionImagesGeneration !== loadGen) {
-        this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-        return;
-      }
-      if (this.decisionEvidenceTracker.markFailed(scope, baseKey, 0, false, Date.now(), reqToken)) {
-        this.markDecisionImageFailed(cacheKey, scope);
-      }
-    }).finally(() => {
-      if (this.loadingDecisionImageTokens.get(cacheKey) === reqToken) {
-        this.loadingDecisionImageTokens.delete(cacheKey);
-        this.loadingDecisionImageKeys.delete(cacheKey);
-      }
-    });
-  }
-
-  private ensureInlineImageLoaded(todoId: string, machineId: string, filePath: string): void {
-    if (!machineId || !filePath || this.decisionImagesUnmounted) return;
-    const baseKey = 'in:' + todoId + ':' + machineId + ':' + filePath;
-    const scope = this.trayScope();
-    const attempt = this.decisionImageAttempt[baseKey] || 0;
-    const cacheKey = baseKey + '#' + String(attempt);
-    if (this.decisionImagePixels[cacheKey] || this.loadingDecisionImageKeys.has(cacheKey)) return;
-    if (!this.decisionEvidenceTracker.shouldFetch(scope, baseKey)) return;
-    if (this.decisionImageFailed[cacheKey]) {
-      const cleanFail: Record<string, boolean> = {};
-      Object.keys(this.decisionImageFailed).forEach((k: string) => {
-        if (k !== cacheKey) cleanFail[k] = this.decisionImageFailed[k];
-      });
-      this.decisionImageFailed = cleanFail;
-    }
-    const loadGen = this.decisionImagesGeneration;
-    const reqToken = this.decisionEvidenceTracker.markLoading(scope, baseKey);
-    this.loadingDecisionImageKeys.add(cacheKey);
-    this.loadingDecisionImageTokens.set(cacheKey, reqToken);
-    void this.feed.fetchDecisionMachineImageResult(machineId, filePath).then(async (res) => {
-      if (this.decisionImagesUnmounted || !this.active || this.trayScope() !== scope || this.decisionImagesGeneration !== loadGen) {
-        this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-        return;
-      }
-      if (res.bytes) {
-        await this.decodeDecisionImageBytes(cacheKey, res.bytes, scope, loadGen, reqToken);
-        if (!this.isDecisionImageRequestCurrent(cacheKey, scope, loadGen, reqToken)) {
-          this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-          return;
-        }
-        if (this.decisionImagePixels[cacheKey]) {
-          this.decisionEvidenceTracker.markLoaded(scope, baseKey, reqToken);
-        } else if (this.decisionEvidenceTracker.markFailed(scope, baseKey, 0, true, Date.now(), reqToken)) {
-          this.markDecisionImageFailed(cacheKey, scope);
-        }
-      } else if (this.decisionEvidenceTracker.markFailed(scope, baseKey, res.status, res.permanent, Date.now(), reqToken)) {
-        this.markDecisionImageFailed(cacheKey, scope);
-      }
-    }).catch(() => {
-      if (this.decisionImagesUnmounted || !this.active || this.trayScope() !== scope || this.decisionImagesGeneration !== loadGen) {
-        this.decisionEvidenceTracker.cancelLoading(scope, baseKey, reqToken);
-        return;
-      }
-      if (this.decisionEvidenceTracker.markFailed(scope, baseKey, 0, false, Date.now(), reqToken)) {
-        this.markDecisionImageFailed(cacheKey, scope);
-      }
-    }).finally(() => {
-      if (this.loadingDecisionImageTokens.get(cacheKey) === reqToken) {
-        this.loadingDecisionImageTokens.delete(cacheKey);
-        this.loadingDecisionImageKeys.delete(cacheKey);
-      }
-    });
-  }
-
-  private prefetchDecisionImages(todo: Record<string, Object>): void {
-    const todoId = Wire.text(todo, 'id');
-    if (!todoId || !this.active || this.decisionImagesUnmounted) return;
-    const shots = this.visualScreenshotsFor(todoId, todo);
-    const scope = this.trayScope();
-    const scopeKey = scope + ':' + todoId;
-    const nextShotsKey = decisionEvidenceShotsKey(shots);
-    const prevShotsKey = this.decisionShotsKeys.get(scopeKey);
-    if (prevShotsKey !== nextShotsKey) {
-      if (prevShotsKey !== undefined) {
-        const changedUrls = changedDecisionEvidenceUrls(prevShotsKey, nextShotsKey);
-        for (let i = 0; i < changedUrls.length; i++) {
-          this.retireDecisionImageBaseKey(scope, 'vs:' + todoId + ':' + changedUrls[i]);
-        }
-      }
-      this.decisionShotsKeys.delete(scopeKey);
-      this.decisionShotsKeys.set(scopeKey, nextShotsKey);
-      while (this.decisionShotsKeys.size > 128) {
-        const dropKeys: string[] = [];
-        this.decisionShotsKeys.forEach((_val: string, k: string) => {
-          if (dropKeys.length === 0) dropKeys.push(k);
-        });
-        if (dropKeys.length === 0) break;
-        this.decisionShotsKeys.delete(dropKeys[0]);
-      }
-    }
-    for (let i = 0; i < shots.length; i++) {
-      if (shots[i].hasFetchableImage && shots[i].imageUrl) {
-        this.ensureVisualShotLoaded(todoId, shots[i]);
-      }
-    }
-    const mid = this.decisionMachineId(todo);
-    if (mid) {
-      const paths = this.decisionInlineImagePaths(todo);
-      for (let i = 0; i < paths.length; i++) {
-        this.ensureInlineImageLoaded(todoId, mid, paths[i]);
-      }
-    }
-  }
-
   @Monitor('trayOpen', 'expandedEntry', 'feed.todos', 'feed.directoryTodos', 'active')
   syncExpandedTodoImages(): void {
-    if (!this.active || !this.trayOpen || !this.expandedEntry.startsWith('todo:') || this.decisionImagesUnmounted) return;
+    if (!this.active || !this.trayOpen || !this.expandedEntry.startsWith('todo:') || this.images.decisionImagesUnmounted) return;
     const row = this.trayRows.find((r: TaskTrayRow) => r.key() === this.expandedEntry && r.kind === 'todo');
     if (row) {
-      this.prefetchDecisionImages(row.data);
+      this.images.prefetchDecisionImages(row.data);
     }
-  }
-
-  private retryDecisionImage(baseKey: string): void {
-    const prevAttempt = this.decisionImageAttempt[baseKey] || 0;
-    const prevCacheKey = baseKey + '#' + String(prevAttempt);
-    this.loadingDecisionImageKeys.delete(prevCacheKey);
-    this.loadingDecisionImageTokens.delete(prevCacheKey);
-    this.decisionEvidenceTracker.resetForManualRetry(this.trayScope(), baseKey);
-    const prevPixel = this.decisionImagePixels[prevCacheKey];
-    if (prevPixel) {
-      const nextPixels: Record<string, image.PixelMap> = {};
-      Object.keys(this.decisionImagePixels).forEach((k: string) => {
-        if (k !== prevCacheKey) nextPixels[k] = this.decisionImagePixels[k];
-      });
-      this.decisionImagePixels = nextPixels;
-      this.decisionImageOrder = this.decisionImageOrder.filter((k: string) => k !== prevCacheKey);
-      if (this.enlargedImageKey === prevCacheKey) this.enlargedImageKey = '';
-      try { prevPixel.release(); } catch (_) {}
-    }
-    if (this.decisionImageFailed[prevCacheKey]) {
-      const cleanFail: Record<string, boolean> = {};
-      Object.keys(this.decisionImageFailed).forEach((k: string) => {
-        if (k !== prevCacheKey) cleanFail[k] = this.decisionImageFailed[k];
-      });
-      this.decisionImageFailed = cleanFail;
-    }
-    const next: Record<string, number> = {};
-    Object.keys(this.decisionImageAttempt).forEach((k: string) => { next[k] = this.decisionImageAttempt[k]; });
-    next[baseKey] = prevAttempt + 1;
-    this.decisionImageAttempt = next;
-  }
-
-  private openEnlargedDecisionImage(title: string, caption: string, cacheKey: string, url: string = ''): void {
-    const hasPixel = Boolean(cacheKey && this.decisionImagePixels[cacheKey]);
-    if (!hasPixel && !url) return;
-    Haptics.selection();
-    this.enlargedImageTitle = title;
-    this.enlargedImageCaption = caption;
-    this.enlargedImageKey = hasPixel ? cacheKey : '';
-    this.enlargedImageUrl = url;
-    this.enlargedImageOpen = true;
-  }
-
-  private todoDecisionHeadline(todo: Record<string, Object>): string {
-    const ask = Wire.object(todo, 'ask');
-    const kept = this.blockedChoiceFor(todo);
-    if (kept) {
-      return tr('w42b2_ask_blocked_kept').replace('{option}', kept);
-    }
-    const key = this.feed.decisionRoundKey(Wire.text(todo, 'id'), Wire.text(ask, 'asked_at'));
-    if (this.feed.decisionBlocker(key)?.recorded) {
-      return tr('w42b2_recorded_refused_short');
-    }
-    return Wire.text(ask, 'headline') || Wire.text(ask, 'verdict') || Wire.text(ask, 'question');
-  }
-
-  private todoIsUserCheck(todo: Record<string, Object>): boolean {
-    const sup = Wire.object(todo, 'supervision');
-    const ask = Wire.object(todo, 'ask');
-    const outcome = Wire.text(ask, 'outcome');
-    const opts = Wire.rows(ask, 'options');
-    return Wire.text(sup, 'state') === 'user_check' && !Wire.text(ask, 'question') && opts.length === 0 && (!outcome || outcome !== 'decide');
-  }
-
-  private todoDecisionOptions(todo: Record<string, Object>): Record<string, Object>[] {
-    const ask = Wire.object(todo, 'ask');
-    return Wire.rows(ask, 'options').filter((opt: Record<string, Object>) => !!Wire.text(opt, 'label').trim());
   }
 
   private todoFixedResponses(todo: Record<string, Object>): string[] {
@@ -1195,22 +660,15 @@ export struct AssistantCards {
     return code;
   }
 
-  private fixedResponseDetail(code: string): string {
-    if (code === 'decide_yourself') return tr('card_action_fixed_decide_yourself_detail');
-    if (code === 'not_what_i_asked') return tr('card_action_fixed_not_asked_detail');
-    if (code === 'explain_first') return tr('card_action_fixed_explain_first_detail');
-    return '';
-  }
-
   private decisionActionsFor(todo: Record<string, Object>, inTray: boolean): DecisionCardActions {
     const ask = Wire.object(todo, 'ask');
     const review = Wire.object(todo, 'decision_review');
-    const opts = this.todoDecisionOptions(todo);
+    const opts = todoDecisionOptions(todo);
     const askedAt = Wire.text(ask, 'asked_at');
     const reviewAt = Wire.text(review, 'review_at');
     const dismissalId = Wire.text(review, 'dismissal_id');
     const sameRoundDismissed = !!dismissalId && (!askedAt || reviewAt === askedAt);
-    const isVerify = this.todoIsUserCheck(todo);
+    const isVerify = todoIsUserCheck(todo);
     const hasAsk = !!Wire.text(ask, 'asked_at') || !!Wire.text(ask, 'verdict') || opts.length > 0;
     const roundKey = this.feed.decisionRoundKey(Wire.text(todo, 'id'), askedAt);
     const blocker = this.feed.decisionBlocker(roundKey);
@@ -1235,61 +693,8 @@ export struct AssistantCards {
     });
   }
 
-  private todoVerifyRow(todo: Record<string, Object>): Record<string, Object> {
-    const ask = Wire.object(todo, 'ask');
-    const sup = Wire.object(todo, 'supervision');
-    const latest = Wire.object(sup, 'latest_review');
-    const artifacts = Wire.rows(todo, 'artifacts');
-    return Wire.payload(
-      ['id', 'title', 'verdict', 'detail', 'asked_at', 'recommend', 'outcome', 'artifacts'],
-      [
-        Wire.text(todo, 'id'),
-        Wire.text(todo, 'title'),
-        Wire.text(ask, 'summary') || Wire.text(latest, 'summary') || Wire.text(ask, 'verdict'),
-        Wire.text(ask, 'detail') || Wire.text(latest, 'note'),
-        Wire.text(ask, 'asked_at'),
-        Wire.text(ask, 'recommend'),
-        Wire.text(ask, 'outcome'),
-        artifacts
-      ]
-    );
-  }
-
   private todoReturnCriteria(todo: Record<string, Object>): Record<string, string>[] {
-    const sup = Wire.object(todo, 'supervision');
-    const criteria = Wire.rows(sup, 'criteria');
-    const out: Record<string, string>[] = [];
-    for (let i = 0; i < criteria.length; i++) {
-      const c = Wire.text(criteria[i], 'criterion').trim();
-      const rev = Wire.text(criteria[i], 'revision').trim();
-      if (c && rev) {
-        const rec: Record<string, string> = {};
-        rec['criterion'] = c;
-        rec['revision'] = rev;
-        out.push(rec);
-      }
-    }
-    return out;
-  }
-
-  private isTrayRowExpandableInPlace(entry: TaskTrayRow): boolean {
-    return ((entry.bucket === 'needs' || entry.bucket === 'verify') && entry.kind === 'todo' && entry.status !== 'failed') ||
-      (entry.bucket === 'progress' && entry.kind === 'todo' && Boolean(this.rowStepsFor(entry)?.opens)) ||
-      entry.kind === 'message' ||
-      entry.kind === 'plan';
-  }
-
-  private todoIsDecisionInteractive(todo: Record<string, Object>): boolean {
-    if (this.todoIsUserCheck(todo)) return false;
-    const ask = Wire.object(todo, 'ask');
-    const opts = this.todoDecisionOptions(todo);
-    const fixed = this.todoFixedResponses(todo);
-    const blocked = resolveBlockedDecisionRound(Wire.text(ask, 'delivery'), Wire.text(ask, 'chosen')).blocked || Boolean(this.blockedChoiceFor(todo));
-    return opts.length > 0 ||
-      Wire.text(ask, 'outcome') === 'decide' ||
-      fixed.length > 0 ||
-      blocked ||
-      (!!Wire.text(ask, 'asked_at') && !!this.decisionActionsFor(todo, true).writeOther);
+    return todoReturnCriteria(todo);
   }
 
   private openAssistantMainChat(todo: Record<string, Object>): void {
@@ -1329,7 +734,7 @@ export struct AssistantCards {
         break;
       }
     }
-    this.trayVerifyDrawerRow = matchedRow || this.todoVerifyRow(todo);
+    this.trayVerifyDrawerRow = matchedRow || todoVerifyRow(todo);
     this.trayVerifyDrawerItem = matchedItem || Wire.payload(['id', 'conversation', 'manager'], [
       todoId,
       Wire.text(todo, 'origin') || this.feed.conversationId,
@@ -1386,31 +791,6 @@ export struct AssistantCards {
     });
   }
 
-  private rowNote(entry: TaskTrayRow): string {
-    if (entry.kind === 'todo') {
-      const superseded = this.supersededInfoForTodo(entry.data, entry.id);
-      if (superseded) return superseded.text;
-      if (entry.status === 'failed') {
-        const rawErr = Wire.text(entry.data, 'start_error') || entry.note;
-        return startFailureRowLine(rawErr, startFailureStrings());
-      }
-      if (this.todoIsHeldDelivery(entry.data) && entry.note) {
-        return entry.note;
-      }
-      const headline = this.todoDecisionHeadline(entry.data);
-      if (headline) return headline;
-      if (entry.bucket === 'progress') {
-        const detail = entry.waitingForOwner ? tr('tray_waiting_answer') : entry.note;
-        const stepsLine = formatRowStepsLine(this.rowStepsFor(entry), detail);
-        if (stepsLine) return stepsLine;
-      }
-    }
-    return entry.waitingForOwner ? tr('tray_waiting_answer') : entry.note;
-  }
-  private trayDetail(entry: TaskTrayRow): string {
-    const state=entry.kind==='message' ? tr('tray_draft_reply') : entry.status==='needs_you' ? tr('needs_you') : this.rowState(entry);
-    return state+(entry.agentCount>1 ? ' · '+tr('project_agent_count').replace('{count}',String(entry.agentCount)) : '');
-  }
   private trayHeight(): number {
     const ratioCap = this.dockRoom > 0 ? Math.round(this.dockRoom * 0.7) : 520;
     const cap = this.expandedEntry || this.trayBucket === 'summary'
@@ -1438,14 +818,12 @@ export struct AssistantCards {
   private rowState(entry:TaskTrayRow):string {
     if (entry.kind==='plan' || entry.kind==='message') return tr('assistant_feed_'+entry.kind);
     if (entry.status==='failed') return tr('failed');
-    if (entry.status==='interrupted' || entry.status==='usage_limit') return this.stateLabel(entry.status);
+    if (entry.status==='interrupted' || entry.status==='usage_limit') return feedStateLabel(entry.status);
     if (entry.status==='unread') return tr('todo_state_checking');
     if (entry.status==='waiting') return tr('todo_state_working');
     return tr('todo_state_'+entry.status);
   }
-  private trayGroupTitle(id:string):string {
-    return this.model.conversations.find((r:ResourceRow) => r.id===id && r.manager===this.feed.owner && (!r.group || r.group===this.model.profile.id))?.title || tr('chat_tray_other');
-  }
+
   private activateTray(entry:TaskTrayRow):void {
     if (!this.active || !this.trayOpen || this.trayScope()!==this.trayOwner) return;
     const actual=this.trayRows.find((r:TaskTrayRow) => r.key()===entry.key());
@@ -1468,7 +846,7 @@ export struct AssistantCards {
         const id=this.planId(actual.data);
         if (!this.feed.planIsFresh(id) && !this.feed.planLoading(id)) this.feed.refreshPlan(id);
       } else if (this.expandedEntry && actual.kind === 'todo') {
-        this.prefetchDecisionImages(actual.data);
+        this.images.prefetchDecisionImages(actual.data);
       }
       return;
     }
@@ -1487,14 +865,6 @@ export struct AssistantCards {
     if (bucket === 'review') return tr('chat_tray_review');
     if (bucket === 'done') return tr('done');
     return tr('chat_tray_progress');
-  }
-  private trayColor(bucket: string): ResourceColor {
-    if (bucket === 'needs') return Colors.needs;
-    if (bucket === 'verify') return Colors.link;
-    if (bucket === 'review') return Colors.ai;
-    if (bucket === 'parked') return Colors.secondary;
-    if (bucket === 'done') return Colors.positive;
-    return Colors.working;
   }
 
   private acceptAllCandidates(): AcceptVerificationItem[] {
@@ -1577,13 +947,10 @@ export struct AssistantCards {
   }
 
   @Local private editorReady: boolean = false;
-  @Local receiptView: AssistantReceiptProjection = projectAssistantReceipt({}, {}, false);
-  @Local receiptViewStamp: string = '';
   @Local private needsTimeNow: number = Date.now();
   private needsTickTimer: number = -1;
   aboutToAppear(): void {
-    this.decisionImagesUnmounted = false;
-    this.updateReceiptView();
+    this.images.decisionImagesUnmounted = false;
     this.syncRequests();
     if (this.dockOnly) this.onDockVisibility(this.visibleDock);
     this.needsTimeNow = Date.now();
@@ -1591,27 +958,10 @@ export struct AssistantCards {
   }
   aboutToDisappear():void {
     if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; }
-    this.decisionImagesUnmounted = true;
+    this.images.decisionImagesUnmounted = true;
     this.setWaveTrayInputFocus(false);
-    this.releaseDecisionImages();
+    this.images.releaseDecisionImages();
     this.hideFailure(); if (this.dockOnly) this.onDockVisibility(false); this.offRequests?.(); this.offRequests=undefined; this.requests.clear(); this.subscribedOwner=''; this.requestModel=undefined;
-  }
-  @Monitor('item', 'feed.items', 'feed.todos', 'feed.todosReady', 'feed.todoError', 'feed.busyKeys', 'feed.uncertainKeys', 'model.sessions', 'model.machines', 'model.unresolvedWrites', 'model.selected', 'model.profile', 'model.pendingDecisions', 'model.decision', 'model.connected')
-  receiptFactsChanged(): void { this.updateReceiptView(); }
-  private updateReceiptView(): void {
-    if (!this.item || Wire.text(this.item, 'kind') !== 'receipt') return;
-    const projection = this.receiptProjection(this.item), todo = Wire.text(this.item, 'ref');
-    this.receiptView = projection;
-    const task = this.receiptTodo(this.item), agents = Wire.rows(task, 'agents');
-    const sessions = this.model.sessions.filter((row: ResourceRow) => agents.some((agent: Record<string, Object>) => Wire.text(agent, 'machine_id') === row.machine && Wire.text(agent, 'session_id') === (row.session || row.id)))
-      .map((row: ResourceRow) => [row.key(), row.title, row.machine, this.model.machineName(row.machine)]);
-    this.receiptViewStamp = JSON.stringify([Wire.text(this.item, 'id'), todo, projection, this.feed.todosReady, Wire.text(task, 'id'), agents, sessions, this.feed.busyKeys.includes('todo:' + todo)]);
-  }
-
-
-  private stateLabel(state: string): string {
-    const known: string[] = ['not_started', 'working', 'waiting', 'needs_you', 'interrupted', 'usage_limit', 'unread', 'followup', 'done', 'failed', 'cancelled', 'accepted'];
-    return tr(known.includes(state) ? 'assistant_feed_state_' + state : 'assistant_feed_state_unknown');
   }
 
   private machineLabel(id: string): string { return id ? this.model.machineName(id) || id : ''; }
@@ -1628,55 +978,8 @@ export struct AssistantCards {
     const c = this.optionExecChoice(opt);
     return c !== null && c.isBlocked;
   }
-  private todoHasNeedsUserDecision(todo: Record<string, Object>): boolean {
-    if (Wire.text(todo, 'done_at') || Wire.text(todo, 'cancelled_at')) return false;
-    const ask = Wire.object(todo, 'ask');
-    if (Object.keys(ask).length === 0) return false;
-    return Wire.text(ask, 'verdict') === 'needs_user' ||
-      !!Wire.text(ask, 'question') ||
-      !!Wire.text(ask, 'headline');
-  }
-  private decisionHashFor(todoId: string, title: string, ask: Record<string, Object>, fallbackAskedAt: string = ''): string {
-    return decisionContentHash(decisionInputFromRawAsk(todoId, title, ask, fallbackAskedAt));
-  }
-  private reviewDecisionTodoId(item: Record<string, Object>): string {
-    return Wire.text(this.itemBody(item), 'todo_id') || Wire.text(item, 'ref');
-  }
-  private reviewHasTodoAsk(item: Record<string, Object>): boolean {
-    const todoId = this.reviewDecisionTodoId(item);
-    if (!todoId) return false;
-    return Object.keys(Wire.object(this.feed.todo(todoId), 'ask')).length > 0;
-  }
-  private reviewDecisionAsk(item: Record<string, Object>): Record<string, Object> {
-    const todoId = this.reviewDecisionTodoId(item);
-    const todo = todoId ? this.feed.todo(todoId) : Wire.payload([], []);
-    const ask = Wire.object(todo, 'ask');
-    return Object.keys(ask).length > 0 ? ask : Wire.payload([], []);
-  }
-  private reviewDecisionTitle(item: Record<string, Object>): string {
-    const todoId = this.reviewDecisionTodoId(item);
-    const todo = todoId ? this.feed.todo(todoId) : Wire.payload([], []);
-    return Wire.text(todo, 'title') || Wire.text(this.itemBody(item), 'title');
-  }
-  private reviewDecisionManager(item: Record<string, Object>): string {
-    const todoId = this.reviewDecisionTodoId(item);
-    const todo = todoId ? this.feed.todo(todoId) : Wire.payload([], []);
-    return Wire.text(todo, 'manager') || this.feed.owner;
-  }
+
   private itemBody(item: Record<string, Object>): Record<string, Object> { return Wire.object(item, 'body'); }
-  private reportText(item: Record<string, Object>): string {
-    const body = this.itemBody(item);
-    return Wire.text(body, 'detail', Wire.text(body, 'text', Wire.text(body, 'summary')));
-  }
-  private todoId(card: Record<string, Object>): string { return Wire.text(card, 'todo_id'); }
-  private taskTodo(card: Record<string, Object>): Record<string, Object> { return this.feed.todo(this.todoId(card)); }
-  private activeAgents(card: Record<string, Object>): Record<string, Object>[] {
-    return Wire.rows(this.taskTodo(card), 'agents').filter((agent: Record<string, Object>) =>
-      !Wire.text(agent, 'released_at') && !Wire.text(agent, 'dismissed_at'));
-  }
-  private todoAgents(todoId: string): Record<string, Object>[] {
-    return this.activeAgents(Wire.payload(['todo_id'], [todoId]));
-  }
   private openTodo(id: string): void {
     const row = this.feed.openTodo(id);
     if (row) { this.trayOpen = false; this.onOpenTodo(row); }
@@ -1684,14 +987,6 @@ export struct AssistantCards {
   private openAgentSession(todoId: string, agent: Record<string, Object>): void {
     const row = this.feed.openAgent(todoId, agent);
     if (row) { this.trayOpen = false; this.onOpenSession(row); }
-  }
-  private agentTitle(todoId: string, agent: Record<string, Object>): string {
-    const row = this.feed.openAgent(todoId, agent);
-    return row ? row.title || row.session : Wire.text(agent, 'agent');
-  }
-  private agentMachine(todoId: string, agent: Record<string, Object>): string {
-    const row = this.feed.openAgent(todoId, agent);
-    return row ? this.machineLabel(row.machine) : '';
   }
   private messageId(item: Record<string, Object>): string { return Wire.text(item, 'id'); }
   private messageState(item: Record<string, Object>): string { return this.feed.messageState(item); }
@@ -1822,9 +1117,9 @@ export struct AssistantCards {
     }
   }
 
-  @Builder renderPlan(item: Record<string, Object>, summary: boolean, actionsPinned: boolean) {
+  @Builder renderPlan(item: () => Record<string, Object>, summary: boolean, actionsPinned: boolean) {
     AssistantPlanCard({
-      model: this.model, feed: this.feed, item: item, active: this.active, detailOnly: this.detailOnly,
+      model: this.model, feed: this.feed, item: item(), active: this.active, detailOnly: this.detailOnly,
       summary: summary, actionsPinned: actionsPinned,
       detailButton: (current: Record<string, Object>, view: () => PlanSummaryView): void => this.planDetailButton(current, view),
       editButton: (current: Record<string, Object>): void => this.planEditButton(current),
@@ -1841,149 +1136,71 @@ export struct AssistantCards {
     })
   }
 
-  private sessionProgress(todoId: string, agent: Record<string, Object>): string {
-    const row = this.feed.openAgent(todoId, agent);
-    if (!row) return '';
-    const detail: string[] = [];
-    const place = [this.machineLabel(row.machine), row.path].filter((value: string) => !!value).join(' · ');
-    if (place) detail.push(place);
-    if (row.detail) detail.push(row.detail);
-    const plan = Wire.object(row.data(), 'plan');
-    const total = Wire.number(plan, 'total'), done = Wire.number(plan, 'done');
-    if (total > 0 && done >= 0) detail.push(tr('assistant_feed_progress') + ' ' + String(done) + '/' + String(total));
-    return detail.join(' · ');
-  }
-
   @Builder agentRow(todoId: string, agent: Record<string, Object>) {
     if (this.feed.openAgent(todoId, agent)) {
-      ComposeListItemV2({ contentItemV2: new ContentItemV2({
-        primaryText: this.agentTitle(todoId, agent),
-        secondaryText: this.sessionProgress(todoId, agent) || Wire.text(agent, 'agent') || this.agentMachine(todoId, agent)
-      }) }).onClick(() => this.openAgentSession(todoId, agent)).accessibilityText(tr('assistant_feed_open_agent'))
+      ComposeListItemV2({ contentItemV2: receiptAgentContent(this.model, this.feed.openAgent(todoId, agent), agent) })
+        .onClick(() => this.openAgentSession(todoId, agent)).accessibilityText(tr('assistant_feed_open_agent'))
     }
   }
 
-  @Builder taskMark(entry: TaskTrayRow) {
-    Stack({alignContent:Alignment.Center}) {
-      if (entry.kind==='message') {
-        SymbolGlyph(Wire.text(Wire.object(entry.data,'body'),'source')==='mail' ? $r('sys.symbol.envelope') : Symbols.persona)
-          .fontSize(Tokens.cappedFontVp('secondary', this.environment.fontScale, this.environment.isCompactSlab)).fontColor([Colors.link])
-      } else {
-        Circle().width(9).height(9).fill(this.trayColor(entry.bucket))
+  @Builder decisionAsideItems(todo: Record<string, Object>, actions: DecisionCardActions) {
+    if (actions.later || actions.dismiss) {
+      if (actions.later) {
+        MenuItem({ content: tr('card_action_later') })
+          .onClick(() => {
+            this.feed.putDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+            if (this.expandedEntry === 'todo:' + Wire.text(todo, 'id')) this.expandedEntry = '';
+          })
       }
-    }.width(14).accessibilityLevel('no')
-  }
-
-  @Builder trayDecisionMenu(todo: Record<string, Object>, actions: DecisionCardActions) {
-    Menu() {
-      if (actions.later || actions.dismiss) {
-        MenuItemGroup({ header: tr('card_action_put_it_aside') }) {
-          if (actions.later) {
-            MenuItem({ content: tr('card_action_later') })
-              .onClick(() => {
-                this.feed.putDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                if (this.expandedEntry === 'todo:' + Wire.text(todo, 'id')) this.expandedEntry = '';
-              })
-          }
-          if (actions.dismiss) {
-            MenuItem({ content: tr('card_action_dismiss') })
-              .enabled(!actions.dismiss.disabled && this.feed.decisionOutcome(
-                this.feed.decisionRoundKey(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))
-              ) !== 'busy')
-              .onClick(() => {
-                if (actions.dismiss && actions.dismiss.disabled) return;
-                const ask = Wire.object(todo, 'ask');
-                void this.feed.dismissTodoDecision(
-                  Wire.text(todo, 'id'),
-                  Wire.text(ask, 'asked_at'),
-                  '',
-                  actions.isBlockedRound || Boolean(this.blockedChoiceFor(todo))
-                );
-              })
-          }
-        }
-      }
-      if (!actions.isBlockedRound && !this.blockedChoiceFor(todo) &&
-        (actions.askInMain || this.todoFixedResponses(todo).length > 0)) {
-        MenuItemGroup({ header: tr('card_action_answer_another_way') }) {
-          if (actions.askInMain) {
-            MenuItem({ content: tr('card_action_ask_in_main') })
-              .onClick(() => this.openAssistantMainChat(todo))
-          }
-          ForEach(this.todoFixedResponses(todo), (code: string) => {
-            MenuItem({ content: this.fixedResponseLabel(code) })
-              .onClick(() => {
-                void this.feed.answerTodoDecision(
-                  Wire.text(todo, 'id'),
-                  Wire.text(Wire.object(todo, 'ask'), 'asked_at'),
-                  '',
-                  code,
-                  this.fixedResponseLabel(code)
-                );
-              })
-          }, (code: string) => code)
-        }
+      if (actions.dismiss) {
+        MenuItem({ content: tr('card_action_dismiss') })
+          .enabled(!actions.dismiss.disabled && this.feed.decisionOutcome(
+            this.feed.decisionRoundKey(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))
+          ) !== 'busy')
+          .onClick(() => {
+            if (actions.dismiss && actions.dismiss.disabled) return;
+            const ask = Wire.object(todo, 'ask');
+            void this.feed.dismissTodoDecision(
+              Wire.text(todo, 'id'),
+              Wire.text(ask, 'asked_at'),
+              '',
+              actions.isBlockedRound || Boolean(this.blockedChoiceFor(todo))
+            );
+          })
       }
     }
   }
 
-  private decisionAskText(todo: Record<string, Object>): string {
-    const ask = Wire.object(todo, 'ask');
-    return Wire.text(ask, 'verdict') || Wire.text(ask, 'question') || Wire.text(ask, 'headline');
+  @Builder decisionResponseItems(todo: Record<string, Object>, actions: DecisionCardActions) {
+    if (!actions.isBlockedRound && !this.blockedChoiceFor(todo) &&
+      (actions.askInMain || this.todoFixedResponses(todo).length > 0)) {
+      if (actions.askInMain) {
+        MenuItem({ content: tr('card_action_ask_in_main') })
+          .onClick(() => this.openAssistantMainChat(todo))
+      }
+      ForEach(this.todoFixedResponses(todo), (code: string) => {
+        MenuItem({ content: this.fixedResponseLabel(code) })
+          .onClick(() => {
+            void this.feed.answerTodoDecision(
+              Wire.text(todo, 'id'),
+              Wire.text(Wire.object(todo, 'ask'), 'asked_at'),
+              '',
+              code,
+              this.fixedResponseLabel(code)
+            );
+          })
+      }, (code: string) => code)
+    }
   }
 
-  private decisionSourceText(todo: Record<string, Object>): string {
-    const ask = Wire.object(todo, 'ask');
-    const from = Wire.object(ask, 'from');
-    return Wire.text(from, 'message');
-  }
-
-  private decisionProseText(todo: Record<string, Object>, rawText: string): string {
-    return parseDecisionProse(rawText, this.decisionSourceText(todo)).text;
-  }
-
-  private decisionInlineImagePaths(todo: Record<string, Object>): string[] {
-    const ask = Wire.object(todo, 'ask');
-    const combined = [
-      this.decisionAskText(todo),
-      Wire.text(ask, 'detail'),
-      Wire.text(ask, 'background'),
-      this.decisionSourceText(todo)
-    ].filter((part: string) => part.length > 0).join('\n');
-    return parseDecisionProse(combined, this.decisionSourceText(todo)).imagePaths as string[];
-  }
-
-  private visualScreenshotsFor(todoId: string, todo: Record<string, Object>): VisualEvidenceScreenshot[] {
-    const ask = Wire.object(todo, 'ask');
-    return extractVisualEvidenceScreenshots(ask, todoId, tr('w42b2_image_label'));
-  }
-
-  private visualShotCacheKey(todoId: string, shot: VisualEvidenceScreenshot): string {
-    const attempt = this.decisionImageAttempt['vs:' + todoId + ':' + shot.imageUrl] || 0;
-    return 'vs:' + todoId + ':' + shot.imageUrl + '#' + String(attempt);
-  }
-
-  private visualShotPixel(todoId: string, shot: VisualEvidenceScreenshot): image.PixelMap | undefined {
-    return this.decisionImagePixels[this.visualShotCacheKey(todoId, shot)];
-  }
-
-  private visualShotFailed(todoId: string, shot: VisualEvidenceScreenshot): boolean {
-    if (!shot.imageUrl || shot.previewUrl) return false;
-    return Boolean(this.decisionImageFailed[this.visualShotCacheKey(todoId, shot)]);
-  }
-
-  private inlineImageCacheKey(todoId: string, machineId: string, filePath: string): string {
-    const attemptKey = 'in:' + todoId + ':' + machineId + ':' + filePath;
-    const attempt = this.decisionImageAttempt[attemptKey] || 0;
-    return attemptKey + '#' + String(attempt);
-  }
-
-  private inlineImagePixel(todoId: string, machineId: string, filePath: string): image.PixelMap | undefined {
-    return this.decisionImagePixels[this.inlineImageCacheKey(todoId, machineId, filePath)];
-  }
-
-  private inlineImageFailed(todoId: string, machineId: string, filePath: string): boolean {
-    return Boolean(this.decisionImageFailed[this.inlineImageCacheKey(todoId, machineId, filePath)]);
+  @Builder decisionMenuContent(todo: Record<string, Object>, actions: DecisionCardActions) {
+    AssistantTrayDecisionMenu({
+      actions: actions,
+      showResponses: !actions.isBlockedRound && !this.blockedChoiceFor(todo) &&
+        (Boolean(actions.askInMain) || this.todoFixedResponses(todo).length > 0),
+      asideItems: (): void => this.decisionAsideItems(todo, actions),
+      responseItems: (): void => this.decisionResponseItems(todo, actions)
+    })
   }
 
   private blockedTerminalTarget(todo: Record<string, Object>): string[] | undefined {
@@ -2039,175 +1256,70 @@ export struct AssistantCards {
     return Boolean(this.blockedTerminalTarget(todo));
   }
 
-  @Builder decisionVisualEvidenceSection(todoId: string, todo: Record<string, Object>) {
+  private visualScreenshotsFor(todoId: string, todo: Record<string, Object>): VisualEvidenceScreenshot[] {
+    return this.images.visualScreenshotsFor(todoId, todo);
+  }
+  private decisionMachineId(todo: Record<string, Object>): string {
+    return this.images.decisionMachineId(todo);
+  }
+  private decisionInlineImagePaths(todo: Record<string, Object>): string[] {
+    return this.images.decisionInlineImagePaths(todo);
+  }
+
+  @Builder visualShotButton(todoId: string, todo: Record<string, Object>, shot: VisualEvidenceScreenshot) {
     if (this.visualScreenshotsFor(todoId, todo).length > 0) {
-      Column({ space: Tokens.spaceXs }) {
-        Text(tr('w42b2_images_section').replace('{count}', String(this.visualScreenshotsFor(todoId, todo).length)))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Colors.secondary)
-          .width('100%')
-        Flex({
-          wrap: FlexWrap.Wrap,
-          alignItems: ItemAlign.Start,
-          alignContent: FlexAlign.Center,
-          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceS) }
-        }) {
-          ForEach(this.visualScreenshotsFor(todoId, todo), (shot: VisualEvidenceScreenshot) => {
-            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Column({ space: Tokens.fine }) {
-                if (this.visualShotPixel(todoId, shot)) {
-                  Image(this.visualShotPixel(todoId, shot)!)
-                    .width(152)
-                    .height(96)
-                    .objectFit(ImageFit.Contain)
-                    .borderRadius(Tokens.radiusControl)
-                    .backgroundColor(Colors.subtle)
-                } else if (shot.previewUrl) {
-                  Image(shot.previewUrl)
-                    .width(152)
-                    .height(96)
-                    .objectFit(ImageFit.Contain)
-                    .borderRadius(Tokens.radiusControl)
-                    .backgroundColor(Colors.subtle)
-                } else if (this.visualShotFailed(todoId, shot)) {
-                  Row({ space: Tokens.spaceXs }) {
-                    SymbolGlyph(IconActions.symbol('retry')).fontSize('14vp').fontColor([Colors.link])
-                    Text(tr('w42b2_image_retry'))
-                      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
-                      .fontColor(Colors.link)
-                  }
-                  .width(152)
-                  .height(96)
-                  .justifyContent(FlexAlign.Center)
-                  .backgroundColor(Colors.subtle)
-                  .borderRadius(Tokens.radiusControl)
-                } else if (shot.hasFetchableImage) {
-                  Column() {
-                    LoadingProgress().width(20).height(20).color(Colors.activity)
-                  }
-                  .width(152)
-                  .height(96)
-                  .justifyContent(FlexAlign.Center)
-                  .backgroundColor(Colors.subtle)
-                  .borderRadius(Tokens.radiusControl)
-                }
-                Text(shot.label)
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Colors.ink)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width(152)
-                if (shot.caption) {
-                  Text(shot.caption)
-                    .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('label'))
-                    .maxFontScale(Tokens.typeMaxScale('label'))
-                    .fontColor(Colors.secondary)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width(152)
-                }
-              }.alignItems(HorizontalAlign.Start)
-            }
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .constraintSize({ minHeight: Tokens.touch })
-            .accessibilityText(tr('w42b2_image_open').replace('{name}', shot.label))
-            .onClick(() => {
-              if (this.visualShotFailed(todoId, shot)) {
-                this.retryDecisionImage('vs:' + todoId + ':' + shot.imageUrl);
-                this.ensureVisualShotLoaded(todoId, shot);
-                return;
-              }
-              this.openEnlargedDecisionImage(
-                shot.label,
-                shot.caption,
-                this.visualShotCacheKey(todoId, shot),
-                shot.previewUrl
-              );
-            })
-            .id('tray.decision.visual.' + todoId + '.' + shot.id)
-          }, (shot: VisualEvidenceScreenshot) => todoId + ':' + shot.id + ':' + shot.imageUrl + ':' + shot.previewUrl)
-        }.width('100%')
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        visualShotContent(this.images, todoId, shot, this.environment)
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .onAppear(() => this.prefetchDecisionImages(todo))
-      .id('tray.decision.visual_evidence.' + todoId)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .constraintSize({ minHeight: Tokens.touch })
+      .accessibilityText(tr('w42b2_image_open').replace('{name}', shot.label))
+      .onClick(() => {
+        if (this.images.visualShotFailed(todoId, shot)) {
+          this.images.retryVisualShot(todoId, shot);
+        } else {
+          this.images.previewVisualShot(todoId, shot);
+        }
+      })
+      .id('tray.decision.visual.' + todoId + '.' + shot.id)
     }
   }
 
-  @Builder decisionInlineImagesSection(todoId: string, todo: Record<string, Object>) {
+  @Builder inlineImageButton(todoId: string, todo: Record<string, Object>, filePath: string, idx: number) {
     if (this.decisionMachineId(todo) && this.decisionInlineImagePaths(todo).length > 0) {
-      Flex({
-        wrap: FlexWrap.Wrap,
-        alignItems: ItemAlign.Start,
-        alignContent: FlexAlign.Center,
-        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceS) }
-      }) {
-        ForEach(this.decisionInlineImagePaths(todo), (filePath: string, idx: number) => {
-          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            if (this.inlineImagePixel(todoId, this.decisionMachineId(todo), filePath)) {
-              Image(this.inlineImagePixel(todoId, this.decisionMachineId(todo), filePath)!)
-                .constraintSize({ maxWidth: '100%', maxHeight: 160 })
-                .objectFit(ImageFit.Contain)
-                .borderRadius(Tokens.radiusControl)
-            } else if (this.inlineImageFailed(todoId, this.decisionMachineId(todo), filePath)) {
-              Row({ space: Tokens.spaceXs }) {
-                SymbolGlyph(IconActions.symbol('retry')).fontSize('14vp').fontColor([Colors.link])
-                Text(tr('w42b2_image_retry') + ' · ' + fileBaseName(filePath))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.link)
-              }
-              .padding(Tokens.spaceS)
-              .backgroundColor(Colors.subtle)
-              .borderRadius(Tokens.radiusControl)
-            } else {
-              Row({ space: Tokens.spaceXs }) {
-                LoadingProgress().width(16).height(16).color(Colors.activity)
-                Text(fileBaseName(filePath))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
-              }
-              .padding(Tokens.spaceS)
-              .backgroundColor(Colors.subtle)
-              .borderRadius(Tokens.radiusControl)
-            }
-          }
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .constraintSize({ minHeight: Tokens.touch })
-          .accessibilityText(tr('w42b2_image_open').replace('{name}', fileBaseName(filePath)))
-          .onClick(() => {
-            const mid = this.decisionMachineId(todo);
-            if (this.inlineImageFailed(todoId, mid, filePath)) {
-              this.retryDecisionImage('in:' + todoId + ':' + mid + ':' + filePath);
-              this.ensureInlineImageLoaded(todoId, mid, filePath);
-              return;
-            }
-            this.openEnlargedDecisionImage(
-              fileBaseName(filePath),
-              '',
-              this.inlineImageCacheKey(todoId, mid, filePath),
-              ''
-            );
-          })
-          .id('tray.decision.inline_img.' + todoId + '.' + String(idx))
-        }, (filePath: string, idx: number) => String(idx) + ':' + filePath)
-      }.width('100%').onAppear(() => this.prefetchDecisionImages(todo))
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        inlineImageContent(this.images, todoId, todo, filePath, this.environment)
+      }
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .constraintSize({ minHeight: Tokens.touch })
+      .accessibilityText(tr('w42b2_image_open').replace('{name}', fileBaseName(filePath)))
+      .onClick(() => {
+        const mid = this.decisionMachineId(todo);
+        if (this.images.inlineImageFailed(todoId, mid, filePath)) {
+          this.images.retryInlineImage(todoId, mid, filePath);
+        } else {
+          this.images.previewInlineImage(todoId, mid, filePath);
+        }
+      })
+      .id('tray.decision.inline_img.' + todoId + '.' + String(idx))
     }
+  }
+
+  @Builder imageCloseButton() {
+    Button(tr('close'), { type: ButtonType.Capsule })
+      .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .constraintSize({ minHeight: Tokens.touch })
+      .onClick(() => { this.images.enlargedImageOpen = false; })
+      .id('tray.decision.image_viewer.close')
+  }
+
+  @Builder renderTrayImage() {
+    AssistantTrayImageViewer({ images: this.images, closeButton: (): void => this.imageCloseButton() })
   }
 
   @Builder traySubtaskButton(sub: RowStepsSubtask) {
@@ -2233,966 +1345,412 @@ export struct AssistantCards {
     }
   }
 
-  @Builder trayProgressStepsBody(entry: TaskTrayRow, steps: RowStepsModel) {
-    AssistantPlanOutline({
-      entry: entry, steps: steps,
-      subtaskButton: (sub: RowStepsSubtask): void => this.traySubtaskButton(sub),
-      openTaskButton: (row: TaskTrayRow): void => this.trayOpenTaskButton(row)
-    })
+  @Builder restoreButton(entry: TaskTrayRow, todo: Record<string, Object>) {
+    if (this.feed.isDecisionPutAside(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) {
+      Button(tr('card_action_undo'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .onClick(() => {
+          this.feed.restoreDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+        })
+        .id('tray.decision.restore.' + entry.id)
+    }
   }
 
-  @Builder enlargedImageSheetBuilder() {
-    Column({ space: 0 }) {
-      Row({ space: Tokens.spaceS }) {
-        Text(this.enlargedImageTitle || tr('image'))
-          .fontSize(Tokens.typeSize('navTitle', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('navTitle'))
-          .maxFontScale(Tokens.typeMaxScale('navTitle'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Colors.ink)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        Button(tr('close'), { type: ButtonType.Capsule })
+  @Builder blockedButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
+    if (this.blockedChoiceFor(todo)) {
+      Button(tr('w42b2_ask_blocked_resend'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+        .constraintSize({ minHeight: Tokens.touch })
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .enabled(this.blockedControlsFor(entry.id, todo).canResend)
+        .onClick(() => { void this.resendBlockedDecision(todo); })
+        .accessibilityText(tr('w44c_resend_answer').replace('{answer}', this.blockedChoiceFor(todo)))
+        .id('tray.decision.blocked_resend.' + entry.id)
+      if (this.blockedControlsFor(entry.id, todo).showInlineDismiss) {
+        Button(tr('card_action_dismiss'), { type: ButtonType.Capsule })
+          .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+          .constraintSize({ minHeight: Tokens.touch })
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .enabled(this.blockedControlsFor(entry.id, todo).canDismiss)
+          .onClick(() => this.dismiss(entry.id, todo))
+          .accessibilityText(tr('card_action_dismiss') + ': ' + this.blockedChoiceFor(todo))
+          .id('tray.decision.blocked_dismiss.' + entry.id)
+      }
+      if (this.hasBlockedTerminalTarget(todo)) {
+        Button(tr('screen_view_terminal'), { type: ButtonType.Capsule })
+          .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+          .constraintSize({ minHeight: Tokens.touch })
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .onClick(() => this.openBlockedTerminal(todo))
+          .id('tray.decision.blocked_terminal.' + entry.id)
+      }
+      Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
+        .attributeModifier(ButtonStyles.chrome)
+        .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+        .accessibilityText(tr('more'))
+        .bindMenu(this.decisionMenuContent(todo, this.decisionActionsFor(todo, true)))
+        .id('tray.decision.more.' + entry.id)
+    }
+  }
+
+  @Builder decisionButtons(entry: TaskTrayRow, todo: Record<string, Object>, confirmationKey: string) {
+    ForEach(todoDecisionOptions(todo), (opt: Record<string, Object>, idx: number) => {
+      Button(
+        this.feed.isDecisionArmed(confirmationKey, idx)
+          ? tr('confirm') + ': ' + Wire.text(opt, 'label')
+          : Wire.text(opt, 'label'),
+        { type: ButtonType.Capsule }
+      )
+        .attributeModifier(idx === 0 ? ButtonStyles.primaryFor(this.environment.isCompactSlab) : ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .constraintSize({ minHeight: Tokens.touch })
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy' && !this.optionExecBlocked(opt))
+        .onClick(() => {
+          const ask = Wire.object(todo, 'ask');
+          const exec = this.optionExecChoice(opt);
+          if (this.feed.armDecisionOption(confirmationKey, idx)) {
+            void this.feed.answerTodoDecision(
+              entry.id,
+              Wire.text(ask, 'asked_at'),
+              Wire.text(opt, 'label'),
+              '',
+              '',
+              exec ? exec.selectedMode : '',
+              exec ? exec.revision : ''
+            );
+          }
+        })
+        .id('tray.decision.option.' + String(idx) + '.' + entry.id)
+    }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
+
+    if (this.decisionActionsFor(todo, true).writeOther &&
+      !this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+      Button(tr('card_action_other'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .constraintSize({ minHeight: Tokens.touch })
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .accessibilityText(tr('card_action_other_a11y').replace('{title}', entry.title))
+        .onClick(() => {
+          Haptics.tap();
+          const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+          this.feed.openDecisionReply(key);
+        })
+        .id('tray.decision.other.' + entry.id)
+    }
+
+    if (this.decisionActionsFor(todo, true).later || this.decisionActionsFor(todo, true).dismiss ||
+      this.decisionActionsFor(todo, true).askInMain || this.todoFixedResponses(todo).length > 0) {
+      Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
+        .attributeModifier(ButtonStyles.chrome)
+        .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+        .accessibilityText(tr('more'))
+        .bindMenu(this.decisionMenuContent(todo, this.decisionActionsFor(todo, true)))
+        .id('tray.decision.more.' + entry.id)
+    }
+  }
+
+  @Builder replyButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
+    if (this.decisionActionsFor(todo, true).writeOther &&
+      this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+      Button(tr('cancel'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .accessibilityText(tr('cancel'))
+        .enabled(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending')
+        .onClick(() => {
+          const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+          this.feed.closeDecisionReply(key);
+        })
+        .id('tray.decision.reply_cancel.' + entry.id)
+      if (this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'unsure') {
+        Button(tr('card_action_reply_check'), { type: ButtonType.Capsule })
           .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
-          .constraintSize({ minHeight: Tokens.touch })
-          .onClick(() => { this.enlargedImageOpen = false; })
-          .id('tray.decision.image_viewer.close')
+          .accessibilityText(tr('card_action_reply_check'))
+          .onClick(() => {
+            const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+            void this.feed.refreshDecisionReplyStatus(key);
+          })
+          .id('tray.decision.reply_check.' + entry.id)
       }
-      .width('100%')
-      .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceM, bottom: Tokens.spaceS })
-
-      if (this.enlargedImageCaption) {
-        Text(this.enlargedImageCaption)
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.spaceS })
-      }
-
-      Column() {
-        if (this.enlargedImageKey && this.decisionImagePixels[this.enlargedImageKey]) {
-          Image(this.decisionImagePixels[this.enlargedImageKey]!)
-            .width('100%')
-            .height('100%')
-            .objectFit(ImageFit.Contain)
-        } else if (this.enlargedImageUrl) {
-          Image(this.enlargedImageUrl)
-            .width('100%')
-            .height('100%')
-            .objectFit(ImageFit.Contain)
-        }
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .padding(Tokens.page)
-      .backgroundColor(Colors.canvas)
+      Button(
+        tr(
+          this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'sending'
+            ? 'card_action_reply_sending'
+            : 'card_action_reply_send'
+        ),
+        { type: ButtonType.Capsule }
+      )
+        .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .accessibilityText(tr('card_action_reply_send'))
+        .enabled(
+          !!this.feed.decisionReplyDraft(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))).trim() &&
+          !['sending', 'unsure'].includes(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
+        )
+        .onClick(() => {
+          const ask = Wire.object(todo, 'ask');
+          const askId = Wire.text(ask, 'id') || Wire.text(ask, 'ask_id');
+          const key = this.feed.decisionRoundKey(entry.id, Wire.text(ask, 'asked_at'));
+          void this.feed.sendTodoDecisionWords(
+            entry.id,
+            Wire.text(ask, 'asked_at'),
+            askId,
+            Wire.text(todo, 'origin') || this.feed.conversationId,
+            this.feed.decisionReplyDraft(key)
+          );
+        })
+        .id('tray.decision.reply_send.' + entry.id)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Colors.sheetBackground)
-    .id('tray.decision.image_viewer')
   }
 
-  @Builder trayTodoDecisionBody(entry: TaskTrayRow, todo: Record<string, Object>) {
-    Column({ space: Tokens.spaceS }) {
-      if (this.feed.isDecisionPutAside(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) {
-        Flex({
-          wrap: FlexWrap.Wrap,
-          alignItems: ItemAlign.Center,
-          alignContent: FlexAlign.Center,
-          justifyContent: FlexAlign.SpaceBetween,
-          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-        }) {
-          Text(tr('card_action_later'))
+  @Builder criterionButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
+    if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+      if (this.todoReturnCriteria(todo).length > 1) {
+        ForEach(this.todoReturnCriteria(todo), (opt: Record<string, string>) => {
+          Button(opt['criterion'], { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: Tokens.touch })
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.secondary)
-          Button(tr('card_action_undo'), { type: ButtonType.Capsule })
-            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .backgroundColor(
+              this.feed.selectedVerifyReturnCriterion(
+                this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
+                this.todoReturnCriteria(todo)[0]['criterion']
+              ) === opt['criterion']
+                ? Colors.action
+                : Colors.control
+            )
+            .fontColor(
+              this.feed.selectedVerifyReturnCriterion(
+                this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
+                this.todoReturnCriteria(todo)[0]['criterion']
+              ) === opt['criterion']
+                ? Colors.onAction
+                : Colors.ink
+            )
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .accessibilityText(opt['criterion'])
+            .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
             .onClick(() => {
-              this.feed.restoreDecisionAsideLater(Wire.text(todo, 'id'), Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+              const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+              this.feed.selectVerifyReturnCriterion(key, opt['criterion']);
             })
-            .id('tray.decision.restore.' + entry.id)
-        }.width('100%')
-      } else if (this.decisionReceipt(todo) === 'pending') {
-        Text(tr('card_action_recorded_pending'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .id('tray.decision.pending.' + entry.id)
-      } else if (this.decisionReceipt(todo) === 'recorded') {
-        Text(tr('card_action_recorded_supervisor'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .id('tray.decision.outcome.' + entry.id)
-      } else if (this.decisionReceipt(todo) === 'done') {
-        Text(tr('card_action_answer_recorded'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .id('tray.decision.outcome.' + entry.id)
-      } else {
-        if (this.decisionAskText(todo)) {
-          Text(this.decisionProseText(todo, this.decisionAskText(todo)))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.environment.isCompactSlab))
-            .fontColor(Colors.ink)
-            .maxLines(shouldClampDecisionText(this.decisionProseText(todo, this.decisionAskText(todo)), false) ? 30 : 200)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .id('tray.decision.question.' + entry.id)
-        }
-        if (Wire.text(Wire.object(todo, 'ask'), 'detail')) {
-          Text(this.decisionProseText(todo, Wire.text(Wire.object(todo, 'ask'), 'detail')))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
-            .fontColor(Colors.secondary)
-            .maxLines(shouldClampDecisionText(this.decisionProseText(todo, Wire.text(Wire.object(todo, 'ask'), 'detail')), false) ? 30 : 200)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .id('tray.decision.detail.' + entry.id)
-        }
-        if (Wire.text(Wire.object(todo, 'ask'), 'follow_up')) {
-          Text(this.decisionProseText(todo, Wire.text(Wire.object(todo, 'ask'), 'follow_up')))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.secondary)
-            .width('100%')
-            .padding(Tokens.spaceS)
-            .backgroundColor(Colors.subtle)
-            .borderRadius(Tokens.radiusControl)
-            .id('tray.decision.follow_up.' + entry.id)
-        }
-        this.decisionVisualEvidenceSection(entry.id, todo)
-        this.decisionInlineImagesSection(entry.id, todo)
-        if (!this.blockedChoiceFor(todo) && this.feed.decisionBlocker(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-          Column({ space: Tokens.spaceXxs }) {
-            Text(tr('w42b2_recorded_refused_short'))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.needs)
-              .width('100%')
-          }
-          .width('100%')
-          .padding(Tokens.spaceS)
-          .backgroundColor(Colors.needsWash)
-          .borderRadius(Tokens.radiusControl)
-          .id('tray.decision.blocker.' + entry.id)
-        }
-        if (this.blockedChoiceFor(todo)) {
-          Column({ space: Tokens.spaceXs }) {
-            Column({ space: Tokens.spaceXxs }) {
-              Text(tr('w42b2_ask_blocked_kept').replace('{option}', this.blockedChoiceFor(todo)))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.needs)
-                .width('100%')
-              if (this.feed.decisionBlocker(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))?.dialog) {
-                Text(this.feed.decisionBlocker(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))!.dialog)
-                  .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('label'))
-                  .maxFontScale(Tokens.typeMaxScale('label'))
-                  .fontColor(Colors.needs)
-                  .width('100%')
-              }
-            }
-            .width('100%')
-            .padding(Tokens.spaceS)
-            .backgroundColor(Colors.needsWash)
-            .borderRadius(Tokens.radiusControl)
-            .id('tray.decision.blocked_banner.' + entry.id)
-            Text(tr('w42b2_dismiss_blocked_detail').replace('{option}', this.blockedChoiceFor(todo)))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary)
-              .width('100%')
-            Flex({
-              wrap: FlexWrap.Wrap,
-              alignItems: ItemAlign.Center,
-              alignContent: FlexAlign.Center,
-              space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-            }) {
-              Button(tr('w42b2_ask_blocked_resend'), { type: ButtonType.Capsule })
-                .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
-                .constraintSize({ minHeight: Tokens.touch })
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .enabled(this.blockedControlsFor(entry.id, todo).canResend)
-                .onClick(() => { void this.resendBlockedDecision(todo); })
-                .accessibilityText(tr('w44c_resend_answer').replace('{answer}', this.blockedChoiceFor(todo)))
-                .id('tray.decision.blocked_resend.' + entry.id)
-              if (this.blockedControlsFor(entry.id, todo).showInlineDismiss) {
-                Button(tr('card_action_dismiss'), { type: ButtonType.Capsule })
-                  .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .enabled(this.blockedControlsFor(entry.id, todo).canDismiss)
-                  .onClick(() => this.dismiss(entry.id, todo))
-                  .accessibilityText(tr('card_action_dismiss') + ': ' + this.blockedChoiceFor(todo))
-                  .id('tray.decision.blocked_dismiss.' + entry.id)
-              }
-              if (this.hasBlockedTerminalTarget(todo)) {
-                Button(tr('screen_view_terminal'), { type: ButtonType.Capsule })
-                  .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .onClick(() => this.openBlockedTerminal(todo))
-                  .id('tray.decision.blocked_terminal.' + entry.id)
-              }
-              Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
-                .attributeModifier(ButtonStyles.chrome)
-                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
-                .accessibilityText(tr('more'))
-                .bindMenu(this.trayDecisionMenu(todo, this.decisionActionsFor(todo, true)))
-                .id('tray.decision.more.' + entry.id)
-            }.width('100%')
-          }.width('100%').alignItems(HorizontalAlign.Start)
+            .id('tray.verify.criterion.' + entry.id + '.' + opt['criterion'])
+        }, (opt: Record<string, string>, idx: number) => String(idx) + ':' + (opt['criterion'] || ''))
+      }
+    }
+  }
+
+  @Builder returnButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
+    if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
+      Button(tr('cancel'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .accessibilityText(tr('cancel'))
+        .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+        .onClick(() => {
+          const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+          this.feed.cancelVerifyReturn(key);
+        })
+        .id('tray.verify.return_cancel.' + entry.id)
+      Button(tr('card_action_verify_return_submit'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .accessibilityText(tr('card_action_verify_return_submit'))
+        .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+        .onClick(() => {
+          const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+          const key = this.feed.verifyReturnKey(entry.id, askAt);
+          const criteria = this.todoReturnCriteria(todo);
+          const selectedName = this.feed.selectedVerifyReturnCriterion(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
+          const picked = criteria.find((c: Record<string, string>) => c['criterion'] === selectedName) || (criteria.length > 0 ? criteria[0] : undefined);
+          void this.feed.submitVerifyReturn(
+            entry.id,
+            askAt,
+            picked ? picked['criterion'] : '',
+            picked ? picked['revision'] : '',
+            Wire.text(todo, 'origin') || this.feed.conversationId,
+            this.feed.verifyReturnDraft(key),
+            tr('card_action_verify_returned')
+          );
+        })
+        .id('tray.verify.return_submit.' + entry.id)
+    }
+  }
+
+  @Builder verifyButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
+    Button(tr('verify_drawer_open_action'), { type: ButtonType.Capsule })
+      .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .accessibilityText(tr('verify_drawer_open_action') + ' ' + entry.title)
+      .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+      .onClick(() => this.openTrayVerifySheet(todo))
+      .id('tray.verify.details.' + entry.id)
+    Button(tr('card_action_verify_return'), { type: ButtonType.Capsule })
+      .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .accessibilityText(tr('card_action_verify_return') + ' ' + entry.title)
+      .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+      .onClick(() => {
+        const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+        const key = this.feed.verifyReturnKey(entry.id, askAt);
+        const criteria = this.todoReturnCriteria(todo);
+        this.feed.openVerifyReturn(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
+      })
+      .id('tray.verify.return.' + entry.id)
+    if (!askHasExecutionOffer(Wire.object(todo, 'ask'))) Button(tr('card_action_verify_pass'), { type: ButtonType.Capsule })
+      .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .accessibilityText(tr('card_action_verify_pass') + ' ' + entry.title)
+      .enabled(
+        !todoAcceptanceRecheckWaiting(this.feed, entry, todo) &&
+        this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy'
+      )
+      .onClick(() => {
+        const ask = Wire.object(todo, 'ask');
+        void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), '');
+      })
+      .id('tray.verify.pass.' + entry.id)
+  }
+
+  @Builder expandedTaskButtons(entry: TaskTrayRow) {
+    if (this.todoIsHeldDelivery(entry.data)) {
+      Button(this.markDoneButtonText(entry.data), { type: ButtonType.Capsule })
+        .attributeModifier(
+          this.markDoneArmedId === entry.id
+            ? ButtonStyles.primaryFor(this.environment.isCompactSlab)
+            : ButtonStyles.secondaryFor(this.environment.isCompactSlab)
+        )
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .onClick(() => this.tapTrayMarkDone(entry.data))
+        .id(this.markDoneArmedId === entry.id ? 'action-tray.mark-done.confirm' : 'action-tray.mark-done')
+    }
+    if (entry.resource) {
+      Button(tr('card_action_open_task'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .onClick(() => {
+          this.trayOpen = false;
+          this.onOpenTodo(entry.resource!);
+        })
+        .id('action-tray.open-task.' + entry.id)
+    }
+  }
+
+  @Builder headerButtons() {
+    if ((this.trayBucket === 'needs' || this.trayBucket === 'verify') && isAcceptAllEligibleCount(this.acceptAllCandidates().length)) {
+      Button({ type: ButtonType.Capsule }) {
+        if (this.feed.acceptingVerifications) {
+          LoadingProgress().width(16).height(16).color(Colors.onAction)
         } else {
-          Flex({
-            wrap: FlexWrap.Wrap,
-            alignItems: ItemAlign.Center,
-            alignContent: FlexAlign.Center,
-            space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-          }) {
-            ForEach(this.todoDecisionOptions(todo), (opt: Record<string, Object>, idx: number) => {
-              Button(
-                this.feed.isDecisionArmed(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')), idx)
-                  ? tr('confirm') + ': ' + Wire.text(opt, 'label')
-                  : Wire.text(opt, 'label'),
-                { type: ButtonType.Capsule }
-              )
-                .attributeModifier(idx === 0 ? ButtonStyles.primaryFor(this.environment.isCompactSlab) : ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                .constraintSize({ minHeight: Tokens.touch })
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy' && !this.optionExecBlocked(opt))
-                .onClick(() => {
-                  const ask = Wire.object(todo, 'ask');
-                  const roundKey = this.feed.decisionRoundKey(entry.id, Wire.text(ask, 'asked_at'));
-                  const exec = this.optionExecChoice(opt);
-                  if (this.feed.armDecisionOption(roundKey, idx)) {
-                    void this.feed.answerTodoDecision(
-                      entry.id,
-                      Wire.text(ask, 'asked_at'),
-                      Wire.text(opt, 'label'),
-                      '',
-                      '',
-                      exec ? exec.selectedMode : '',
-                      exec ? exec.revision : ''
-                    );
-                  }
-                })
-                .id('tray.decision.option.' + String(idx) + '.' + entry.id)
-            }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
-
-            if (this.decisionActionsFor(todo, true).writeOther &&
-              !this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-              Button(tr('card_action_other'), { type: ButtonType.Capsule })
-                .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                .constraintSize({ minHeight: Tokens.touch })
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .accessibilityText(tr('card_action_other_a11y').replace('{title}', entry.title))
-                .onClick(() => {
-                  Haptics.tap();
-                  const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                  this.feed.openDecisionReply(key);
-                })
-                .id('tray.decision.other.' + entry.id)
-            }
-
-            if (this.decisionActionsFor(todo, true).later || this.decisionActionsFor(todo, true).dismiss ||
-              this.decisionActionsFor(todo, true).askInMain || this.todoFixedResponses(todo).length > 0) {
-              Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
-                .attributeModifier(ButtonStyles.chrome)
-                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
-                .accessibilityText(tr('more'))
-                .bindMenu(this.trayDecisionMenu(todo, this.decisionActionsFor(todo, true)))
-                .id('tray.decision.more.' + entry.id)
-            }
-          }.width('100%')
-
-          if (this.decisionActionsFor(todo, true).writeOther &&
-            this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-            Column({ space: Tokens.spaceXs }) {
-              TextInput({
-                text: this.feed.decisionReplyDraft(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))),
-                placeholder: tr('card_action_reply_placeholder')
-              })
-                .width('100%')
-                .constraintSize({ minHeight: Tokens.touch })
-                .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('bodyReading'))
-                .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-                .backgroundColor(Colors.subtle)
-                .borderRadius(Tokens.radiusControl)
-                .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                .enabled(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending')
-                .onFocus(() => this.setWaveTrayInputFocus(true))
-                .onBlur(() => this.setWaveTrayInputFocus(false))
-                .onChange((val: string) => {
-                  const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                  this.feed.setDecisionReplyDraft(key, val);
-                })
-                .id('tray.decision.reply_input.' + entry.id)
-
-              if (this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'unsure') {
-                Text(tr('card_action_reply_unsure'))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.needsMark)
-                  .width('100%')
-                  .id('tray.decision.reply_unsure.' + entry.id)
-              } else if (this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-                Text(
-                  this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'card_action_recorded_refused'
-                    ? tr('card_action_recorded_refused')
-                    : this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
-                )
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(
-                    this.feed.decisionReplyError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'card_action_recorded_refused'
-                      ? Colors.secondary
-                      : Colors.danger
-                  )
-                  .width('100%')
-              }
-
-              Flex({
-                wrap: FlexWrap.Wrap,
-                justifyContent: FlexAlign.End,
-                alignItems: ItemAlign.Center,
-                alignContent: FlexAlign.Center,
-                space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-              }) {
-                Button(tr('cancel'), { type: ButtonType.Capsule })
-                  .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .accessibilityText(tr('cancel'))
-                  .enabled(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending')
-                  .onClick(() => {
-                    const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                    this.feed.closeDecisionReply(key);
-                  })
-                  .id('tray.decision.reply_cancel.' + entry.id)
-                if (this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'unsure') {
-                  Button(tr('card_action_reply_check'), { type: ButtonType.Capsule })
-                    .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-                    .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('caption'))
-                    .maxFontScale(Tokens.typeMaxScale('caption'))
-                    .accessibilityText(tr('card_action_reply_check'))
-                    .onClick(() => {
-                      const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                      void this.feed.refreshDecisionReplyStatus(key);
-                    })
-                    .id('tray.decision.reply_check.' + entry.id)
-                }
-                Button(
-                  tr(
-                    this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'sending'
-                      ? 'card_action_reply_sending'
-                      : 'card_action_reply_send'
-                  ),
-                  { type: ButtonType.Capsule }
-                )
-                  .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .accessibilityText(tr('card_action_reply_send'))
-                  .enabled(
-                    !!this.feed.decisionReplyDraft(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))).trim() &&
-                    !['sending', 'unsure'].includes(this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
-                  )
-                  .onClick(() => {
-                    const ask = Wire.object(todo, 'ask');
-                    const askId = Wire.text(ask, 'id') || Wire.text(ask, 'ask_id');
-                    const key = this.feed.decisionRoundKey(entry.id, Wire.text(ask, 'asked_at'));
-                    void this.feed.sendTodoDecisionWords(
-                      entry.id,
-                      Wire.text(ask, 'asked_at'),
-                      askId,
-                      Wire.text(todo, 'origin') || this.feed.conversationId,
-                      this.feed.decisionReplyDraft(key)
-                    );
-                  })
-                  .id('tray.decision.reply_send.' + entry.id)
-              }.width('100%')
-            }.width('100%').alignItems(HorizontalAlign.Start)
-          }
-        }
-        if (this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-          Text(this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
+          Text(tr('accept_all_button').replace('{count}', String(this.acceptAllCandidates().length)))
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.danger)
-            .width('100%')
+            .fontFeature(Tokens.tabularNumerals)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.onAction)
+            .maxLines(1)
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-  }
-
-  private todoAcceptanceRecheckHeadline(todo: Record<string, Object>): string {
-    const recheck = parseAcceptanceRecheck(todo);
-    if (!recheck) return tr('brief_row_recheck_loading');
-    return tr('brief_row_recheck_returned').replace('{reason}', tr(acceptanceRecheckReasonKey(recheck.reason)));
-  }
-
-  private todoAcceptanceRecheckWaiting(entry: TaskTrayRow, todo: Record<string, Object>): boolean {
-    if (parseAcceptanceRecheck(todo)) return true;
-    const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-    return this.feed.decisionOutcome(key) === 'recheck_waiting';
-  }
-
-  @Builder trayTodoVerifyBody(entry: TaskTrayRow, todo: Record<string, Object>) {
-    Column({ space: Tokens.spaceS }) {
-      if (this.todoAcceptanceRecheckWaiting(entry, todo)) {
-        Column({ space: Tokens.spaceXs }) {
-          Text(this.todoAcceptanceRecheckHeadline(todo))
+        .constraintSize({ minHeight: 32 })
+        .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
+        .padding({ left: 10, right: 10 })
+        .backgroundColor(Colors.action)
+        .enabled(!this.feed.acceptingVerifications && this.model.connected)
+        .onClick(() => { this.promptAcceptAll(this.acceptAllCandidates()); })
+        .id('tray-accept-all')
+    }
+    if (this.trayBucket !== 'summary') {
+      Button({type:ButtonType.Normal}) {
+        Row({ space: Tokens.spaceXxs }) {
+          Text(tr('card_action_all_tasks'))
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
             .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.ink)
-            .width('100%')
-          if (parseAcceptanceRecheck(todo)) {
-            Text(tr(acceptanceRecheckDetailKey(parseAcceptanceRecheck(todo)!.queued)))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary)
-              .width('100%')
-          }
+            .fontColor(Colors.secondary)
+            .maxLines(1)
+          SymbolGlyph(Symbols.expand)
+            .fontSize('11vp')
+            .fontColor([Colors.tertiary])
+            .accessibilityLevel('no')
         }
-        .width('100%')
-        .padding(Tokens.spaceS)
-        .backgroundColor(Colors.subtle)
-        .borderRadius(Tokens.radiusControl)
-        .id('tray.verify.recheck.' + entry.id)
-      }
-      if (this.todoVerifyRow(todo)['verdict']) {
-        Text(foldCardText(Wire.text(this.todoVerifyRow(todo), 'verdict'), { maxLines: 3 }).text)
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.ink)
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .id('tray.verify.summary.' + entry.id)
-      }
-      if (extractBriefRowDeliverables(this.todoVerifyRow(todo), entry.id).length > 0) {
-        CardLinksView({
-          links: extractBriefRowDeliverables(this.todoVerifyRow(todo), entry.id),
-          todoId: entry.id,
-          idPrefix: 'tray.verify.link.' + entry.id,
-          compact: true,
-          onLink: (address: string) => this.onLink(address)
-        })
-      }
-      if (['returned', 'pending', 'already'].includes(
-        this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
-      )) {
-        Text(tr(
-          this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending'
-            ? 'card_action_verify_returned_delivering'
-            : this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'already'
-              ? 'brief_row_already'
-              : 'card_action_verify_returned'
-        ))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-      } else if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-        Column({ space: Tokens.spaceXs }) {
-          if (this.todoReturnCriteria(todo).length > 1) {
-            Flex({
-              wrap: FlexWrap.Wrap,
-              alignItems: ItemAlign.Center,
-              alignContent: FlexAlign.Center,
-              space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
-            }) {
-              ForEach(this.todoReturnCriteria(todo), (opt: Record<string, string>) => {
-                Button(opt['criterion'], { type: ButtonType.Capsule })
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .backgroundColor(
-                    this.feed.selectedVerifyReturnCriterion(
-                      this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
-                      this.todoReturnCriteria(todo)[0]['criterion']
-                    ) === opt['criterion']
-                      ? Colors.action
-                      : Colors.control
-                  )
-                  .fontColor(
-                    this.feed.selectedVerifyReturnCriterion(
-                      this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
-                      this.todoReturnCriteria(todo)[0]['criterion']
-                    ) === opt['criterion']
-                      ? Colors.onAction
-                      : Colors.ink
-                  )
-                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                  .accessibilityText(opt['criterion'])
-                  .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-                  .onClick(() => {
-                    const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                    this.feed.selectVerifyReturnCriterion(key, opt['criterion']);
-                  })
-                  .id('tray.verify.criterion.' + entry.id + '.' + opt['criterion'])
-              }, (opt: Record<string, string>, idx: number) => String(idx) + ':' + (opt['criterion'] || ''))
-            }.width('100%')
-          }
-          TextArea({
-            text: this.feed.verifyReturnDraft(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))),
-            placeholder: tr('card_action_verify_return_placeholder')
-          })
-            .width('100%')
-            .constraintSize({ minHeight: 68 })
-            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyReading'))
-            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-            .backgroundColor(Colors.subtle)
-            .borderRadius(Tokens.radiusControl)
-            .padding(Tokens.spaceS)
-            .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-            .onFocus(() => this.setWaveTrayInputFocus(true))
-            .onBlur(() => this.setWaveTrayInputFocus(false))
-            .onChange((v: string) => {
-              const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-              this.feed.setVerifyReturnDraft(key, v);
-            })
-            .id('tray.verify.return_input.' + entry.id)
-          if (this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'stale') {
-            Text(tr('card_action_verify_stale'))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.needsMark)
-              .width('100%')
-          } else if (this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'failed') {
-            Text(
-              this.feed.verifyReturnError(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) ||
-              tr('failed')
-            )
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.danger)
-              .width('100%')
-          }
-          Flex({
-            wrap: FlexWrap.Wrap,
-            justifyContent: FlexAlign.End,
-            alignItems: ItemAlign.Center,
-            alignContent: FlexAlign.Center,
-            space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-          }) {
-            Button(tr('cancel'), { type: ButtonType.Capsule })
-              .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .accessibilityText(tr('cancel'))
-              .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-              .onClick(() => {
-                const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-                this.feed.cancelVerifyReturn(key);
-              })
-              .id('tray.verify.return_cancel.' + entry.id)
-            Button(tr('card_action_verify_return_submit'), { type: ButtonType.Capsule })
-              .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .accessibilityText(tr('card_action_verify_return_submit'))
-              .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-              .onClick(() => {
-                const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
-                const key = this.feed.verifyReturnKey(entry.id, askAt);
-                const criteria = this.todoReturnCriteria(todo);
-                const selectedName = this.feed.selectedVerifyReturnCriterion(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
-                const picked = criteria.find((c: Record<string, string>) => c['criterion'] === selectedName) || (criteria.length > 0 ? criteria[0] : undefined);
-                void this.feed.submitVerifyReturn(
-                  entry.id,
-                  askAt,
-                  picked ? picked['criterion'] : '',
-                  picked ? picked['revision'] : '',
-                  Wire.text(todo, 'origin') || this.feed.conversationId,
-                  this.feed.verifyReturnDraft(key),
-                  tr('card_action_verify_returned')
-                );
-              })
-              .id('tray.verify.return_submit.' + entry.id)
-          }.width('100%')
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      } else if (this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'pending') {
-        Text(tr('card_action_recorded_pending'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-      } else if (this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) === 'recorded') {
-        Text(tr('card_action_recorded_supervisor'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-      } else if (['accepted', 'handled', 'already_handled'].includes(
-        this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))
-      )) {
-        Text(tr('card_action_answer_recorded'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-      } else {
-        Flex({
-          wrap: FlexWrap.Wrap,
-          alignItems: ItemAlign.Center,
-          alignContent: FlexAlign.Center,
-          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-        }) {
-          Button(tr('verify_drawer_open_action'), { type: ButtonType.Capsule })
-            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .accessibilityText(tr('verify_drawer_open_action') + ' ' + entry.title)
-            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-            .onClick(() => this.openTrayVerifySheet(todo))
-            .id('tray.verify.details.' + entry.id)
-          Button(tr('card_action_verify_return'), { type: ButtonType.Capsule })
-            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .accessibilityText(tr('card_action_verify_return') + ' ' + entry.title)
-            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-            .onClick(() => {
-              const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
-              const key = this.feed.verifyReturnKey(entry.id, askAt);
-              const criteria = this.todoReturnCriteria(todo);
-              this.feed.openVerifyReturn(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
-            })
-            .id('tray.verify.return.' + entry.id)
-          if (!askHasExecutionOffer(Wire.object(todo, 'ask'))) Button(tr('card_action_verify_pass'), { type: ButtonType.Capsule })
-            .attributeModifier(ButtonStyles.primaryFor(this.environment.isCompactSlab))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .accessibilityText(tr('card_action_verify_pass') + ' ' + entry.title)
-            .enabled(
-              !this.todoAcceptanceRecheckWaiting(entry, todo) &&
-              this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy'
-            )
-            .onClick(() => {
-              const ask = Wire.object(todo, 'ask');
-              void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), '');
-            })
-            .id('tray.verify.pass.' + entry.id)
-        }.width('100%')
-        if (this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-          Text(this.feed.decisionError(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.danger)
-            .width('100%')
-        }
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder trayTodoExpanded(entry: TaskTrayRow) {
-    Column({ space: Tokens.spaceS }) {
-      if (entry.status === 'failed' && entry.resource) {
-        TaskTrayStartActions({
-          model: this.model,
-          feed: this.feed,
-          row: entry.resource!,
-          visible: (): boolean => this.trayOpen && this.active && this.trayScope() === this.trayOwner
-        })
-      }
-      if (this.todoIsDecisionInteractive(entry.data)) {
-        this.trayTodoDecisionBody(entry, entry.data)
-      } else if (this.todoIsUserCheck(entry.data)) {
-        this.trayTodoVerifyBody(entry, entry.data)
-      } else if (entry.note && entry.note !== this.rowNote(entry)) {
-        Text(entry.note)
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-      }
-      if (this.todoHasNeedsUserDecision(entry.data) && supportsSecondOpinion(this.model.features)) {
-        SecondOpinionPanel({
-          model: this.model,
-          kind: 'decision',
-          todoId: entry.id,
-          decisionTitle: entry.title || Wire.text(entry.data, 'title'),
-          decisionAsk: Wire.object(entry.data, 'ask'),
-          askedAt: Wire.text(Wire.object(entry.data, 'ask'), 'asked_at'),
-          currentHash: this.decisionHashFor(
-            entry.id,
-            entry.title || Wire.text(entry.data, 'title'),
-            Wire.object(entry.data, 'ask'),
-            Wire.text(Wire.object(entry.data, 'ask'), 'asked_at')
-          ),
-          manager: Wire.text(entry.data, 'manager') || this.feed.owner,
-          readOnly: !this.active || !this.model.canApprove(),
-          idPrefix: 'assistant.tray.second_opinion.' + entry.id
-        })
-      }
-      Flex({
-        wrap: FlexWrap.Wrap,
-        alignItems: ItemAlign.Center,
-        alignContent: FlexAlign.Center,
-        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
-      }) {
-        if (this.todoIsHeldDelivery(entry.data)) {
-          Button(this.markDoneButtonText(entry.data), { type: ButtonType.Capsule })
-            .attributeModifier(
-              this.markDoneArmedId === entry.id
-                ? ButtonStyles.primaryFor(this.environment.isCompactSlab)
-                : ButtonStyles.secondaryFor(this.environment.isCompactSlab)
-            )
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .onClick(() => this.tapTrayMarkDone(entry.data))
-            .id(this.markDoneArmedId === entry.id ? 'action-tray.mark-done.confirm' : 'action-tray.mark-done')
-        }
-        if (entry.resource) {
-          Button(tr('card_action_open_task'), { type: ButtonType.Capsule })
-            .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .onClick(() => {
-              this.trayOpen = false;
-              this.onOpenTodo(entry.resource!);
-            })
-            .id('action-tray.open-task.' + entry.id)
-        }
-      }.width('100%')
+        .padding({ left: Tokens.spaceS, right: Tokens.spaceXs })
+      }.constraintSize({ minWidth: Tokens.touch, minHeight: Tokens.touch }).padding(0).backgroundColor(Color.Transparent)
+        .accessibilityText(tr('card_action_all_tasks'))
+        .onClick(() => { this.trayOpen=false; this.boardOpen=true; }).id('action-tray.board')
     }
-    .width('100%')
-    .padding({ left: 34, right: 12, top: 4, bottom: 10 })
-    .alignItems(HorizontalAlign.Start)
-    .id('action-tray.todo-expanded.' + entry.id)
+    Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('15vp').fontColor([Colors.secondary]) }
+      .width(44).height(44).padding(0).backgroundColor(Color.Transparent).accessibilityText(tr('close')).onClick(() => this.trayOpen=false).id('action-tray.close')
   }
 
-  @Builder taskRow(entry: TaskTrayRow) {
-    Column() {
+  @Builder trayRowButton(entry: TaskTrayRow, detail: () => string, note: () => string, expandable: () => boolean) {
+    Button({type:ButtonType.Normal}) {
+      trayRowContent(entry, this.environment, (): string => this.rowState(entry), detail, note,
+        (): NeedsYouTimePart => this.needsTimeInfo(entry), expandable, (): boolean => this.expandedEntry === entry.key())
+    }.width('100%').padding(0).backgroundColor(Color.Transparent)
+      .id('chat.tasks.'+entry.kind+'.'+entry.id).accessibilityText([entry.title,detail(),note()].filter((v:string) => !!v).join('、'))
+      .onClick(() => { Haptics.tap(); this.activateTray(entry); })
+  }
+
+  @Builder boardCloseButton() {
+    Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('16vp').fontColor([Colors.ink]) }
+      .width(36).height(36).responseRegion(ButtonStyles.touchRegion(36)).backgroundColor(Colors.sheetControl).accessibilityText(tr('close')).onClick(() => this.boardOpen=false).id('tasks-board-close')
+  }
+
+  @Builder boardRowButton(bucket: string, row: TaskTrayRow) {
+    if (this.boardRows.some((row: TaskTrayRow) => row.bucket === bucket)) {
       Button({type:ButtonType.Normal}) {
-        Row({space:8}) {
-          this.taskMark(entry)
-          Column({space:2}) {
-            Row({space:8}) {
-              Text(entry.title || this.rowState(entry))
-                .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('cardTitle'))
-                .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-                .fontColor(Colors.ink)
-                .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
-              Text(this.trayDetail(entry))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontFeature(Tokens.tabularNumerals)
-                .fontColor(this.trayColor(entry.bucket)).maxLines(1)
-            }.width('100%')
-            if (this.rowNote(entry)) Text(this.rowNote(entry))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary).textAlign(TextAlign.Start).width('100%').maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-            if (this.needsTimeInfo(entry).text) {
-              Text(this.needsTimeInfo(entry).text)
-                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontFeature(Tokens.tabularNumerals)
-                .fontColor(this.needsTimeTint(this.needsTimeInfo(entry).tone))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-                .id('chat.tasks.time.' + entry.kind + '.' + entry.id)
-            }
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          if (this.isTrayRowExpandableInPlace(entry)) {
-            DisclosureChevron({
-              open: this.expandedEntry === entry.key(),
-              tint: Colors.tertiary,
-              chevronSize: '12vp'
-            })
-          } else {
-            SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
-          }
-        }.width('100%').padding({left:12,right:12,top:7,bottom:7}).constraintSize({minHeight:this.rowNote(entry) ? 54 : 40})
-      }.width('100%').padding(0).backgroundColor(Color.Transparent)
-        .id('chat.tasks.'+entry.kind+'.'+entry.id).accessibilityText([entry.title,this.trayDetail(entry),this.rowNote(entry)].filter((v:string) => !!v).join('、'))
-        .onClick(() => { Haptics.tap(); this.activateTray(entry); })
-      if (this.expandedEntry === entry.key() && entry.kind === 'todo' && (entry.bucket === 'needs' || entry.bucket === 'verify')) this.trayTodoExpanded(entry)
-      if (this.expandedEntry === entry.key() && entry.kind === 'todo' && entry.bucket === 'progress' && this.rowStepsFor(entry)?.opens) this.trayProgressStepsBody(entry, this.rowStepsFor(entry)!)
-      if (this.expandedEntry===entry.key() && entry.kind==='message') this.message(entry.data)
-      if (this.expandedEntry === entry.key() && entry.kind === 'plan') this.renderPlan(entry.data, false, this.pinnedTrayPlan?.id === entry.id)
-    }.width('100%').alignItems(HorizontalAlign.Start)
-      .onAreaChange((_before:Area,area:Area) => this.alignOpenedTrayPlan(entry,area))
-  }
-
-  @Builder boardMark(row:TaskTrayRow) {
-    Stack({alignContent:Alignment.Center}) {
-      if (row.bucket==='failed' || row.bucket==='done' || row.bucket==='unread') {
-        SymbolGlyph(row.bucket==='failed' ? $r('sys.symbol.exclamationmark_circle_fill') : $r('sys.symbol.checkmark_circle_fill'))
-          .fontSize('13vp').fontColor([row.bucket==='failed' ? Colors.danger : row.bucket==='done' ? Colors.secondary : Colors.positive])
-      } else {
-        Circle().width(9).height(9).fill(row.bucket==='needs' ? Colors.needsMark : row.bucket==='working' ? Colors.workingMark : Colors.tertiary)
-      }
-    }.width(16).accessibilityLevel('no')
-  }
-
-  private boardBucketsOrder(): string[] {
-    if (this.boardBucketFilter === 'progress' && this.boardRows.some((row: TaskTrayRow) => row.bucket === 'working')) {
-      return ['working'];
+        boardRowContent(row, this.environment, (): NeedsYouTimePart => this.needsTimeInfo(row), needsTimeTint)
+      }.width('100%').padding(0).backgroundColor(Color.Transparent).onClick(() => this.openBoardRow(row)).id('tasks-board.'+row.kind+'.'+row.id)
     }
-    return ['needs', 'working', 'unread', 'followup', 'done', 'failed'];
   }
 
-  @Builder taskBoard() {
-    Column() {
-      Row().width(36).height(5).borderRadius(Tokens.radiusCapsule).backgroundColor(Colors.tertiary).margin({top:5,bottom:6}).accessibilityLevel('no')
-      Stack({alignContent:Alignment.Center}) {
-        Text(tr('task'))
-          .fontSize(Tokens.typeSize('navTitle', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('navTitle'))
-          .maxFontScale(Tokens.typeMaxScale('navTitle'))
-          .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
-        Row() {
-          Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('16vp').fontColor([Colors.ink]) }
-            .width(36).height(36).responseRegion(ButtonStyles.touchRegion(36)).backgroundColor(Colors.sheetControl).accessibilityText(tr('close')).onClick(() => this.boardOpen=false).id('tasks-board-close')
-          Blank()
-        }.width('100%')
-      }.width('100%').constraintSize({minHeight:56}).padding({left:20,right:20,top:8,bottom:8})
-      if (!this.boardRows.length) {
-        Blank()
-        Text(tr('tray_empty_tasks'))
-          .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('cardTitle'))
-          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-          .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
-        Text(tr('tray_empty_tasks_detail'))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.secondary).textAlign(TextAlign.Center).padding(12)
-        Blank()
-      } else {
-        Scroll() {
-          Column({space:18}) {
-            ForEach(this.boardBucketsOrder(),(bucket:string) => {
-              if (this.boardRows.some((row:TaskTrayRow) => row.bucket===bucket)) {
-                Column() {
-                  Text(this.boardSectionTitle(bucket)+' · '+this.boardRows.filter((row:TaskTrayRow) => row.bucket===bucket).length)
-                    .fontSize(Tokens.typeSize('sectionHeader', this.environment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('sectionHeader'))
-                    .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
-                    .fontFeature(Tokens.tabularNumerals)
-                    .fontWeight(FontWeight.Medium).fontColor(Colors.secondary)
-                    .padding({left:20,top:12,bottom:10}).constraintSize({minHeight:40}).id('tasks-board.section.'+bucket)
-                  Column() {
-                    ForEach(this.boardRows.filter((row:TaskTrayRow) => row.bucket===bucket),(row:TaskTrayRow,index:number) => {
-                      if (index>0) Divider().strokeWidth(0.5).color(Colors.divider).margin({left:48})
-                      Button({type:ButtonType.Normal}) {
-                        Row({space:12}) {
-                          this.boardMark(row)
-                          Column({space:2}) {
-                            Text(row.title).fontColor(Colors.ink)
-                              .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-                              .minFontScale(Tokens.typeMinScale('bodyUi'))
-                              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                              .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-                            Row({space:5}) {
-                              if (row.kind==='agent') SymbolGlyph(Symbols.agents).fontSize('13vp').fontColor([Colors.secondary])
-                              Text(row.note).fontColor(Colors.secondary)
-                                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                                .minFontScale(Tokens.typeMinScale('caption'))
-                                .maxFontScale(Tokens.typeMaxScale('caption'))
-                                .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-                            }.constraintSize({minHeight:14})
-                            if (this.needsTimeInfo(row).text) {
-                              Text(this.needsTimeInfo(row).text)
-                                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
-                                .minFontScale(Tokens.typeMinScale('label'))
-                                .maxFontScale(Tokens.typeMaxScale('label'))
-                                .fontFeature(Tokens.tabularNumerals)
-                                .fontColor(this.needsTimeTint(this.needsTimeInfo(row).tone))
-                                .maxLines(1)
-                                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            }
-                          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                          SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary])
-                        }.width('100%').padding({left:20,right:20,top:14,bottom:14}).constraintSize({minHeight:row.note ? 67.5 : 66})
-                      }.width('100%').padding(0).backgroundColor(Color.Transparent).onClick(() => this.openBoardRow(row)).id('tasks-board.'+row.kind+'.'+row.id)
-                    },(row:TaskTrayRow,index:number) => String(index) + ':' + row.key() + ':' + row.title + ':' + row.note + ':' + row.status)
-                  }.width('100%').backgroundColor(Colors.sheetCard).borderRadius(Tokens.radiusCard).clip(true)
-                }.width('100%').alignItems(HorizontalAlign.Start)
-              }
-            },(bucket:string) => bucket)
-          }.width('100%').padding({left:16,right:16,bottom:24})
-        }.layoutWeight(1).width('100%').align(Alignment.Top)
-      }
-    }.width('100%').height('100%').backgroundColor(Colors.sheetBackground).id('tasks-board')
+  @Builder renderTaskBoard() {
+    AssistantTaskBoard({
+      boardRows: this.boardRows, boardBucketFilter: this.boardBucketFilter,
+      timeKey: (row: TaskTrayRow): string => {
+        const time = this.needsTimeInfo(row);
+        return time.text ? ':' + time.tone + ':' + time.text : '';
+      },
+      closeButton: (): void => this.boardCloseButton(),
+      rowButton: (bucket: string, row: TaskTrayRow): void => this.boardRowButton(bucket, row)
+    })
   }
 
   @Builder trayPlanButtons(entry: TaskTrayRow, label: () => string, enabled: () => boolean, trayPlanAction: (kind: string) => void) {
@@ -3221,276 +1779,79 @@ export struct AssistantCards {
       }
     })
   }
-  @Builder trayList() {
-    Column() {
-      Flex({
-        wrap: FlexWrap.Wrap,
-        alignItems: ItemAlign.Center,
-        alignContent: FlexAlign.Center,
-        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) }
-      }) {
-        Text(
-          this.trayBucket === 'summary'
-            ? summaryTrayHeaderText(
-                summaryTrayTitle(this.summaryProgressView(), tr('summary_entry_title')),
-                summaryEntryCount(this.summaryProgressView())
-              )
-            : this.trayTitleHasCount(this.trayBucket)
-              ? tr('card_action_section_count')
-                  .replace('{title}', this.trayLabel(this.trayBucket))
-                  .replace('{count}', String(this.trayCount(this.trayBucket)))
-              : this.trayLabel(this.trayBucket)
-        )
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontFeature(Tokens.tabularNumerals)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Colors.secondary)
-          .flexGrow(1)
-          .flexShrink(1)
-          .id('action-tray.title')
-        if ((this.trayBucket === 'needs' || this.trayBucket === 'verify') && isAcceptAllEligibleCount(this.acceptAllCandidates().length)) {
-          Button({ type: ButtonType.Capsule }) {
-            if (this.feed.acceptingVerifications) {
-              LoadingProgress().width(16).height(16).color(Colors.onAction)
-            } else {
-              Text(tr('accept_all_button').replace('{count}', String(this.acceptAllCandidates().length)))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontFeature(Tokens.tabularNumerals)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.onAction)
-                .maxLines(1)
-            }
-          }
-            .constraintSize({ minHeight: 32 })
-            .responseRegion({ x: 0, y: -6, width: '100%', height: Tokens.controlBar })
-            .padding({ left: 10, right: 10 })
-            .backgroundColor(Colors.action)
-            .enabled(!this.feed.acceptingVerifications && this.model.connected)
-            .onClick(() => { this.promptAcceptAll(this.acceptAllCandidates()); })
-            .id('tray-accept-all')
-        }
-        if (this.trayBucket !== 'summary') {
-          Button({type:ButtonType.Normal}) {
-            Row({ space: Tokens.spaceXxs }) {
-              Text(tr('card_action_all_tasks'))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.secondary)
-                .maxLines(1)
-              SymbolGlyph(Symbols.expand)
-                .fontSize('11vp')
-                .fontColor([Colors.tertiary])
-                .accessibilityLevel('no')
-            }
-            .padding({ left: Tokens.spaceS, right: Tokens.spaceXs })
-          }.constraintSize({ minWidth: Tokens.touch, minHeight: Tokens.touch }).padding(0).backgroundColor(Color.Transparent)
-            .accessibilityText(tr('card_action_all_tasks'))
-            .onClick(() => { this.trayOpen=false; this.boardOpen=true; }).id('action-tray.board')
-        }
-        Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('15vp').fontColor([Colors.secondary]) }
-          .width(44).height(44).padding(0).backgroundColor(Color.Transparent).accessibilityText(tr('close')).onClick(() => this.trayOpen=false).id('action-tray.close')
-      }.width('100%').padding({left:12}).constraintSize({minHeight:44})
-      Scroll(this.trayScroller) {
-        Column() {
-          if (this.trayBucket === 'summary') {
-            if (this.summaryProgressView()) {
-              Column({ space: Tokens.spaceS }) {
-                if (this.summaryProgressView()!.status) {
-                  Text(this.summaryProgressView()!.status)
-                    .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('caption'))
-                    .maxFontScale(Tokens.typeMaxScale('caption'))
-                    .fontColor(Colors.secondary)
-                    .width('100%')
-                    .padding({ left: 12, right: 12, top: 2 })
-                    .id('action-tray.summary-status')
-                }
-                PinnedProgressActionStrip({
-                  view: this.summaryProgressView()!,
-                  onTriggerAction: (spec: ProgressCardActionSpec): void => {
-                    void this.runProgressStripAction(this.summaryProgressView()!, spec);
-                  }
-                })
-                AssistantViewCard({
-                  model: this.model,
-                  feed: this.feed,
-                  item: summaryEnvelopeItem(this.summaryProgressView()!),
-                  cardKey: this.summaryProgressView()!.id,
-                  active: this.active && this.trayOpen && this.trayBucket === 'summary',
-                  showTitle: false,
-                  stripLeadingStatus: true,
-                  onLink: (address: string): void => this.onLink(address),
-                  onOpenResource: (address: string): void => this.openCardResource(address)
-                })
-              }
-              .width('100%')
-              .padding({ left: 8, right: 8, bottom: 8 })
-              .alignItems(HorizontalAlign.Start)
-              .id('action-tray.summary-card')
-            } else {
-              Text(tr('summary_empty'))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.secondary)
-                .padding(16)
-                .id('action-tray.empty')
-            }
-          } else {
-            ForEach(this.visibleTrayRows(this.trayBucket),(row:TaskTrayRow) => {
-              if (row.groupHeading) Text(this.trayGroupTitle(row.groupHeading))
-                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontWeight(FontWeight.Medium).fontColor(Colors.secondary).textAlign(TextAlign.Start)
-                .padding({left:12,top:6,bottom:2}).width('100%').constraintSize({minHeight:24}).id('chat.tasks.group.'+row.groupHeading)
-              this.taskRow(row)
-            },(row:TaskTrayRow) => row.key() + ':' + row.title + ':' + row.status + ':' + row.note + ':' + row.groupHeading + ':' + String(row.agentCount) + ':' + String(row.waitingForOwner))
-            if (!this.visibleTrayRows(this.trayBucket).length) Text(this.trayEmptyText(this.trayBucket))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary).padding(16)
-            if (this.feed.todoError) Text(tr(this.feed.todoError))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.danger)
-          }
-        }.width('100%').onAreaChange((_old:Area,area:Area) => {this.trayContentHeight=Number(area.height);})
-      }.width('100%').height(this.trayHeight()).align(Alignment.TopStart).scrollBar(BarState.Auto).id('action-tray.rows')
-      if (this.pinnedTrayPlan) this.pinnedPlanActions(this.pinnedTrayPlan!,this.trayOwner)
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({bottom:4}).margin({bottom:16})
-      .backgroundColor(Colors.styleID === 'glass' ? Colors.glassSurface : Colors.surface)
-      .backgroundBlurStyle(Colors.styleID === 'glass' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE)
-      .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.floatingBorder(this.environment.dark),radius:Tokens.radiusSheetCard})
-      .borderRadius(Tokens.radiusSheetCard)
-      .shadow(PhoneStyle.floatingElevation(this.environment.dark))
-      .transition(Motion.slideFade(this.environment.reduceMotion, 8))
-      .id('chat.tasks.tray')
+  @Builder renderTrayPanel() {
+    AssistantTrayPanel({
+      model: this.model, feed: this.feed, images: this.images,
+      visibleRows: this.visibleTrayRows(this.trayBucket), trayScroller: this.trayScroller,
+      active: this.active, trayOpen: this.trayOpen, trayOwner: this.trayOwner, trayBucket: this.trayBucket,
+      expandedEntry: this.expandedEntry, pinnedTrayPlan: this.pinnedTrayPlan, panelHeight: this.trayHeight(),
+      showTitleCount: this.trayTitleHasCount(this.trayBucket), bucketCount: this.trayCount(this.trayBucket),
+      bucketLabel: this.trayLabel(this.trayBucket),
+      visualShotButton: (todoId: string, todo: Record<string, Object>, shot: VisualEvidenceScreenshot): void =>
+        this.visualShotButton(todoId, todo, shot),
+      inlineImageButton: (todoId: string, todo: Record<string, Object>, filePath: string, idx: number): void =>
+        this.inlineImageButton(todoId, todo, filePath, idx),
+      restoreButton: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.restoreButton(entry, todo),
+      blockedButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.blockedButtons(entry, todo),
+      decisionButtons: (entry: TaskTrayRow, todo: Record<string, Object>, confirmationKey: string): void =>
+        this.decisionButtons(entry, todo, confirmationKey),
+      replyButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.replyButtons(entry, todo),
+      criterionButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.criterionButtons(entry, todo),
+      returnButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.returnButtons(entry, todo),
+      verifyButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.verifyButtons(entry, todo),
+      expandedTaskButtons: (entry: TaskTrayRow): void => this.expandedTaskButtons(entry),
+      headerButtons: (): void => this.headerButtons(),
+      traySubtaskButton: (sub: RowStepsSubtask): void => this.traySubtaskButton(sub),
+      trayOpenTaskButton: (entry: TaskTrayRow): void => this.trayOpenTaskButton(entry),
+      rowButton: (entry: TaskTrayRow, detail: () => string, note: () => string, expandable: () => boolean): void =>
+        this.trayRowButton(entry, detail, note, expandable),
+      message: (item: Record<string, Object>): void => this.renderActivity((): Record<string, Object> =>
+        this.trayRows.find((row: TaskTrayRow): boolean => row.kind === 'message' && row.id === Wire.text(item, 'id'))?.data || item, true),
+      renderPlan: (item: Record<string, Object>, summary: boolean, pinned: boolean): void =>
+        this.renderPlan((): Record<string, Object> =>
+          this.trayRows.find((row: TaskTrayRow): boolean => row.kind === 'plan' && row.id === Wire.text(item, 'id'))?.data || item, summary, pinned),
+      pinnedPlanActions: (entry: TaskTrayRow, owner: string): void => this.pinnedPlanActions(entry, owner),
+      trayIsCurrent: (owner: string): boolean => this.trayOpen && this.active && this.trayOwner === owner && this.trayScope() === owner,
+      onContentHeight: (height: number): void => { this.trayContentHeight = height; },
+      onLink: (address: string): void => this.onLink(address),
+      summaryProgressView: (): PinnedProgressView | null => this.summaryProgressView(),
+      runProgressStripAction: (view: PinnedProgressView, spec: ProgressCardActionSpec, current: () => boolean): void => {
+        void this.runProgressStripAction(view, spec, current);
+      },
+      openCardResource: (address: string): void => this.openCardResource(address),
+      setWaveTrayInputFocus: (focused: boolean): void => this.setWaveTrayInputFocus(focused),
+      alignOpenedTrayPlan: (entry: TaskTrayRow, area: Area): void => this.alignOpenedTrayPlan(entry, area),
+      rowStepsFor: (entry: TaskTrayRow): RowStepsModel | undefined => this.rowStepsFor(entry),
+      rowState: (entry: TaskTrayRow): string => this.rowState(entry),
+      supersededInfoForTodo: (todo: Record<string, Object>, todoId: string): SupersededInfo | undefined =>
+        this.supersededInfoForTodo(todo, todoId),
+      canWriteOther: (todo: Record<string, Object>): boolean => !!this.decisionActionsFor(todo, true).writeOther,
+      blockedChoiceFor: (todo: Record<string, Object>): string => this.blockedChoiceFor(todo),
+      todoFixedResponses: (todo: Record<string, Object>): string[] => this.todoFixedResponses(todo)
+    })
   }
 
   private metric(points:number):number {
     return points*Math.min(67/51,Math.max(1,this.environment.fontScale));
   }
-  private measuredMainPlanRoom():number {
-    if (this.mainDockSpace<0 || this.shownDecisions[0]?.kind!=='plan') return 0;
-    // The action strip sits below the card. Using its rendered bottom here made
-    // its line limit follow the preceding layout when the outer scroll viewport resized.
-    const below = this.actionBarHeight + Tokens.page + 2 * Tokens.fine;
-    const free = Math.max(44,this.mainDockSpace-below-Tokens.gap-(Tokens.gap+1));
-    if (this.dockRoom < 680) {
-      if (this.environment && this.environment.fontScale >= 1.30) return free;
-      return Math.min(free, Math.min(Math.round(this.dockRoom * 0.44), Math.max(180, free - 156)));
-    }
-    return Math.min(free,Math.max(this.dockRoom/2,free-72));
-  }
-  private dockHeightLimit():number {
-    // The navigation bar sits outside this pane. Leave the other footer controls, list floor,
-    // and a strip of conversation visible as the keyboard and the real window change size.
-    const rest=Math.max(0,this.composerHeight)+this.actionBarHeight+20+Tokens.gap*3;
-    const free=Math.max(44,this.dockRoom-rest-Tokens.gap-1);
-    const compactCap = this.dockRoom < 680
-      ? ((this.environment && this.environment.fontScale >= 1.30) ? free : Math.min(Math.round(this.dockRoom * 0.44), Math.max(180, free - 156)))
-      : Math.max(this.dockRoom / 2, free - 72);
-    const fallback=this.environment.keyboardHeightPx>0 ? free : Math.min(free,compactCap);
-    if (this.environment.keyboardHeightPx>0) return fallback;
-    if (deviceFeatures.boundTo(this.model) && deviceFeatures.voiceActive) return Math.min(free,Math.max(44,this.dockRoom/2));
-    const tallest=this.tallestDock(), shortest=Math.min(150,tallest);
-    if (this.dragCard===this.shownDecisions[0]?.id && this.dragHeight>=0) return Math.max(shortest,Math.min(tallest,this.dragHeight));
-    const share=this.model.questionCardHeightShare;
-    return share<0 ? this.measuredMainPlanRoom() || fallback : shortest+share*(tallest-shortest);
-  }
-  private tallestDock():number {
-    const rest=Math.max(0,this.composerHeight)+this.actionBarHeight+20+Tokens.gap*3;
-    return Math.max(44,this.dockRoom-rest-Tokens.gap-1-24);
-  }
-  private resizeCard(request:Decision,progress:string,delta:number):void {
-    if (this.shownDecisions[0]?.id!==request.id || this.environment.keyboardHeightPx>0) return;
-    if (progress==='toggle') {
-      this.model.setQuestionCardHeight(this.model.questionCardHeightShare===1 ? -1 : 1).catch(() => {});
-      return;
-    }
-    const top=this.tallestDock(),low=Math.min(150,top),span=top-low;
-    if (progress==='up' || progress==='down') {
-      const choice=this.model.questionCardHeightShare>=0 ? this.model.questionCardHeightShare :
-        span>0 ? (Math.max(low,Math.min(top,this.measuredDockHeight))-low)/span : 1;
-      this.model.setQuestionCardHeight(Math.max(0,Math.min(1,choice+(progress==='up' ? .25 : -.25)))).catch(() => {});
-      return;
-    }
-    if (progress==='begin') { this.dragStart=this.measuredDockHeight;this.dragCard=request.id; }
-    if (this.dragCard!==request.id) return;
-    if (progress==='cancel') { this.dragCard='';this.dragHeight=-1;return; }
-    this.dragHeight=Math.max(low,Math.min(top,this.dragStart-delta));
-    if (progress==='end') {
-      const chosen=span>0 ? (this.dragHeight-low)/span : 1;
-      this.model.setQuestionCardHeight(chosen).catch(() => {});this.dragCard='';this.dragHeight=-1;
-    }
-  }
-  @Computed get dockCardLimit():number {
-    return Math.max(44,this.dockHeightLimit()-(this.decisionIds.length>1 ? this.pagerHeight+4 : 0));
+  private adjustDockHeight(up: boolean, low: number, span: number, measured: number): void {
+    const choice = this.model.questionCardHeightShare >= 0 ? this.model.questionCardHeightShare :
+      span > 0 ? (Math.max(low, Math.min(low + span, measured)) - low) / span : 1;
+    this.model.setQuestionCardHeight(Math.max(0, Math.min(1, choice + (up ? .25 : -.25)))).catch((): void => {});
   }
   private canMoveDecision(next:boolean):boolean {
     return next ? this.decisionPager!.position(this.decisionIds)<this.decisionIds.length-1 : this.decisionPager!.position(this.decisionIds)>0;
   }
-  @Builder decisionArrow(next:boolean) {
+  @Builder decisionArrowButton(next:boolean) {
     Button({type:ButtonType.Normal}) {
-      Stack() {
-        PhoneOutlineIcon({name:'decisionChevron',color:this.canMoveDecision(next) ? Colors.ink :
-          (Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.decision_pager_disabled') : Colors.secondary)})
-          .rotate({angle:next ? -90 : 90}).scale({x:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13)),
-            y:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13))})
-      }.width(this.metric(28)).height(this.metric(28))
-        .backgroundColor(Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.decision_header_chip') : Colors.control)
-        .borderRadius(this.metric(28)/2)
+      decisionArrow(next, (forward: boolean): boolean => this.canMoveDecision(forward),
+        (points: number): number => this.metric(points), this.environment)
     }.width(this.metric(44)).height(this.metric(44)-16).padding(0).backgroundColor(Color.Transparent)
       .responseRegion({x:0,y:-8,width:this.metric(44),height:this.metric(44)}).accessibilityText(tr(next ? 'decision_next' : 'decision_previous'))
       .enabled(this.canMoveDecision(next))
       .onClick(() => this.moveDecision(next ? 1 : -1)).id(next ? 'chat.decisions.next' : 'chat.decisions.previous')
   }
-  @Builder decisionNavigation() {
-    Row({space:8}) {
-      Text(String(this.decisionPager!.position(this.decisionIds)+1)+' / '+String(this.decisionIds.length))
-        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('caption'))
-        .maxFontScale(Tokens.typeMaxScale('caption'))
-        .fontFeature(Tokens.tabularNumerals)
-        .fontColor(Colors.secondary).id('chat.decisions.position')
-      Blank().layoutWeight(1)
-      this.decisionArrow(false)
-      this.decisionArrow(true)
-    }.width('100%').padding({left:4,right:4}).onAreaChange((_before:Area,area:Area):void => {
-      const h=Number(area.height);if (h>0 && Math.abs(h-this.pagerHeight)>0.5) this.pagerHeight=h;
-    })
-  }
-  @Builder questionCard(request:Decision, row:TaskQuestionRow | undefined, scope:string) {
-    Column() {
-      InteractionDecisionForm({model:this.model,request:request,taskAgent:row?.agent,taskCard:row?.card,taskQueue:row ? this.requests : undefined,
-        docked:true, dockSource:row?.title || '', draft:this.decisionPager?.draft(request), draftSession:this.trayScope(),
-        resizeDock:this.environment.keyboardHeightPx===0 && this.dockRoom>0 && !(deviceFeatures.boundTo(this.model) && deviceFeatures.voiceActive), onDockResize:(phase:string,delta:number):void => this.resizeCard(request,phase,delta),
-        heightLimit:this.dockCardLimit,admission:this.decisionAdmission(request),
-        onDockFold:() => this.decisionPager?.fold(this.decisionIds), onLater:() => this.decisionPager?.fold(this.decisionIds),
-        onViewTask:() => { if (row) this.openQuestionSource(row,scope); },
-        onLink:(address:string) => { if (this.decisionVisible(request,scope)) this.onLink(address); },
-        onScopedLink:(address:string, manager:string) => {
-          if (!this.decisionVisible(request,scope)) return;
-          if (this.onScopedLink) this.onScopedLink(address, manager || row?.card?.manager || this.feed.owner);
-          else this.onLink(address);
-        }})
-    }.width('100%').id('chat.tasks.question.'+request.id)
-      .onAreaChange((_before:Area,area:Area):void => {
-        const h=Number(area.height)+(this.decisionIds.length>1 ? this.pagerHeight+4 : 0);
-        if (h>0 && Math.abs(this.measuredDockHeight-h)>0.5) this.measuredDockHeight=h;
-      }).parallelGesture(PanGesture({fingers:1,direction:PanDirection.Horizontal,distance:24}).onActionEnd((event:GestureEvent) => {
-        if (Math.abs(event.offsetX)>66 && Math.abs(event.offsetX)>2*Math.abs(event.offsetY)) this.moveDecision(event.offsetX<0 ? 1 : -1);
-      }))
-  }
+
   private trayDotColor(bucket: string): ResourceColor {
     if (bucket === 'needs') return Colors.needsMark;
     if (bucket === 'verify') return Colors.link;
@@ -3506,13 +1867,8 @@ export struct AssistantCards {
   private trayTitleHasCount(bucket: string): boolean {
     return this.trayCountBadgeShown(bucket);
   }
-  private trayEmptyText(bucket: string): string {
-    if (bucket === 'verify') return tr('chat_tray_empty_verify');
-    if (bucket === 'parked') return tr('chat_tray_empty_parked');
-    if (bucket === 'review') return tr('chat_tray_empty_review');
-    return tr('empty');
-  }
-  private async runProgressStripAction(view: PinnedProgressView, spec: ProgressCardActionSpec): Promise<void> {
+
+  private async runProgressStripAction(view: PinnedProgressView, spec: ProgressCardActionSpec, current: () => boolean): Promise<void> {
     const item = summaryEnvelopeItem(view);
     const presentation = AssistantViewModel.acquire(this.model, this.feed, item, view.id, this.active && this.trayOpen);
     if (!presentation) return;
@@ -3527,8 +1883,9 @@ export struct AssistantCards {
         primaryButton: { value: tr('cancel'), action: () => {} },
         secondaryButton: {
           value: tr('confirm'),
-          action: () => {
-            presentation.performPageAction(found.key, spec.id, found.page, true).catch(() => {});
+          action: (): void => {
+            if (!current()) return;
+            presentation.performPageAction(found.key, spec.id, found.page, true).catch((): void => {});
           }
         }
       });
@@ -3549,33 +1906,10 @@ export struct AssistantCards {
     }
     return this.trayRows.filter((r: TaskTrayRow) => r.bucket === bucket).length;
   }
-  @Builder decisionEntry() {
+  @Builder decisionEntryButton() {
     Button({type:ButtonType.Capsule}) {
-      Row({space:6}) {
-        Circle().width(7.5).height(7.5).fill(this.shownDecisions.length ? Colors.onAction : Colors.needsMark).accessibilityLevel('no')
-        Text(tr('decision_to_decide'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.shownDecisions.length ? Colors.onAction : Colors.ink)
-        Text(String(this.decisionIds.length))
-          .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('badge'))
-          .maxFontScale(Tokens.typeMaxScale('badge'))
-          .fontFeature(Tokens.tabularNumerals)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.shownDecisions.length ? Colors.onAction : Colors.needs)
-          .padding({left:6,right:6,top:1,bottom:1}).borderRadius(Tokens.radiusCapsule)
-          .backgroundColor(this.shownDecisions.length ? Colors.onActionWash : Colors.accentWell)
-        SymbolGlyph(this.shownDecisions.length ? Symbols.down : Symbols.up).fontSize('11vp').fontColor([this.shownDecisions.length ? Colors.onAction : Colors.needs])
-        if (this.decisionPager!.arrived(this.decisionIds)>0) Text('+'+String(this.decisionPager!.arrived(this.decisionIds)))
-          .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('badge'))
-          .maxFontScale(Tokens.typeMaxScale('badge'))
-          .fontFeature(Tokens.tabularNumerals)
-          .fontWeight(FontWeight.Medium).fontColor(this.shownDecisions.length ? Colors.onAction : Colors.needs)
-      }
+      decisionEntry((): boolean => this.shownDecisions.length > 0, (): number => this.decisionIds.length,
+        (): number => this.decisionPager!.arrived(this.decisionIds), this.environment)
     }.constraintSize({minHeight:32}).padding({left:11,right:11,top:5,bottom:5})
       .fontColor(this.shownDecisions.length ? Colors.onAction : Colors.ink)
       .backgroundColor(this.shownDecisions.length ? Colors.action : (Colors.styleCard || Colors.sheetBackground))
@@ -3618,42 +1952,8 @@ export struct AssistantCards {
   }
   @Builder summaryEntry() {
     Button({ type: ButtonType.Capsule }) {
-      Row({ space: 6 }) {
-        Circle()
-          .width(7.5)
-          .height(7.5)
-          .fill(this.summaryEntryIsSelected() ? Colors.onAction : (this.summaryEntryCountValue() !== null ? Colors.ai : Colors.secondary))
-          .opacity(this.summaryEntryIsSelected() || this.summaryEntryCountValue() !== null ? 1 : 0.45)
-          .accessibilityLevel('no')
-        Text(tr('summary_entry_title'))
-          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.summaryEntryIsSelected()
-            ? Colors.onAction
-            : (this.summaryEntryCountValue() !== null || this.summaryEntryNeedsLook() ? Colors.ink : Colors.secondary))
-        if (this.summaryEntryCountValue() !== null) {
-          Text(String(this.summaryEntryCountValue()!))
-            .fontSize(Tokens.typeSize('badge', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('badge'))
-            .maxFontScale(Tokens.typeMaxScale('badge'))
-            .fontFeature(Tokens.tabularNumerals)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.summaryEntryIsSelected() ? Colors.onAction : Colors.ai)
-            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-            .borderRadius(Tokens.radiusCapsule)
-            .backgroundColor(this.summaryEntryIsSelected() ? Colors.onActionWash : Colors.pressOverlay)
-        }
-        if (this.summaryEntryNeedsLook()) {
-          Circle()
-            .width(6)
-            .height(6)
-            .fill(this.summaryEntryIsSelected() ? Colors.onAction : Colors.link)
-            .accessibilityLevel('no')
-            .id('chat.tasks.summary.new')
-        }
-      }
+      summaryEntryContent(this.environment, (): boolean => this.summaryEntryIsSelected(),
+        (): number | null => this.summaryEntryCountValue(), (): boolean => this.summaryEntryNeedsLook())
     }
       .constraintSize({ minHeight: 32 })
       .padding({ left: 11, right: 9, top: 5, bottom: 5 })
@@ -3683,18 +1983,34 @@ export struct AssistantCards {
   }
   @Builder taskDock() {
     Column({space:Tokens.fine}) {
-      if (this.trayOpen) this.trayList()
-      if (this.shownDecisions.length && this.decisionIds.length > 1) this.decisionNavigation()
-      ForEach(this.shownDecisions,(request:Decision) => {
-        this.questionCard(request,this.supervised(request),this.trayScope())
-      },(request:Decision) => this.trayScope() + ':' + request.id + ':' + request.revision + ':' + (request.status === 'resolved' ? 'resolved' : 'active') + ':' + fastTextHash(request.raw))
+      if (this.trayOpen) this.renderTrayPanel()
+      if (this.decisionPager && this.shownDecisions.length) {
+        AssistantApprovalCard({
+          model: this.model, requests: this.requests, decisionPager: this.decisionPager,
+          decisionIds: this.decisionIds, shownDecisions: this.shownDecisions, scope: this.trayScope(),
+          supervised: this.supervised(this.shownDecisions[0]), actionBarHeight: this.actionBarHeight,
+          dockRoom: this.dockRoom, composerHeight: this.composerHeight, mainDockSpace: this.mainDockSpace,
+          arrowButton: (next: boolean): void => this.decisionArrowButton(next),
+          adjustHeight: (up: boolean, low: number, span: number, measured: number): void =>
+            this.adjustDockHeight(up, low, span, measured),
+          moveDecision: (offset: number): void => this.moveDecision(offset),
+          decisionVisible: (request: Decision, scope: string): boolean => this.decisionVisible(request, scope),
+          openQuestionSource: (row: TaskQuestionRow, scope: string): void => this.openQuestionSource(row, scope),
+          onLink: (address: string): void => this.onLink(address),
+          onScopedLink: (address: string, manager: string): void => {
+            if (this.onScopedLink) this.onScopedLink(address, manager || this.feed.owner);
+            else this.onLink(address);
+          }
+        })
+      }
       Stack({ alignContent: Alignment.End }) {
         Scroll() {
-          Row({space:8}) {
-            if (this.decisionPager && this.decisionIds.length) this.decisionEntry()
+          // Keep the leading inset and reserve a full gap beyond the trailing fade; compact pill spacing so en-US buckets fit without clipping.
+          Row({space:6}) {
+            if (this.decisionPager && this.decisionIds.length) this.decisionEntryButton()
             ForEach(['needs','progress','verify','parked','review','done'],(bucket:string) => {
               if (bucket==='needs' || bucket==='progress' || this.trayBucket===bucket && this.trayOpen || this.trayRows.some((r:TaskTrayRow) => r.bucket===bucket)) Button({type:ButtonType.Capsule}) {
-                Row({space:6}) {
+                Row({space:4}) {
                   Circle()
                     .width(7.5)
                     .height(7.5)
@@ -3713,15 +2029,15 @@ export struct AssistantCards {
                     .maxFontScale(Tokens.typeMaxScale('badge'))
                     .fontFeature(Tokens.tabularNumerals)
                     .fontWeight(FontWeight.Bold)
-                    .fontColor(this.trayOpen && this.trayBucket===bucket ? Colors.onAction : this.trayCount(bucket) > 0 ? this.trayColor(bucket) : Colors.secondary)
-                    .padding({left:6,right:6,top:1,bottom:1}).borderRadius(Tokens.radiusCapsule)
+                    .fontColor(this.trayOpen && this.trayBucket===bucket ? Colors.onAction : this.trayCount(bucket) > 0 ? trayColor(bucket) : Colors.secondary)
+                    .padding({left:5,right:5,top:1,bottom:1}).borderRadius(Tokens.radiusCapsule)
                     .backgroundColor(this.trayOpen && this.trayBucket===bucket
                       ? Colors.onActionWash
                       : this.trayCount(bucket) > 0 && bucket === 'needs'
                         ? Colors.accentWell
                         : Colors.pressOverlay)
                 }
-              }.constraintSize({minHeight:32}).padding({left:11,right:9,top:5,bottom:5})
+              }.constraintSize({minHeight:32}).flexShrink(0).padding({left:9,right:7,top:5,bottom:5})
                 .backgroundColor(this.trayOpen && this.trayBucket===bucket ? Colors.action : (Colors.styleCard || Colors.sheetBackground))
                 .border({
                   width: PhoneStyle.surfaceEdgeWidth(0.5),
@@ -3745,14 +2061,13 @@ export struct AssistantCards {
                 .onClick(() => { Haptics.tap(); this.openTray(bucket); }).id('chat.tasks.'+bucket)
             },(bucket:string) => bucket)
             if (this.hasSummaryEntry()) this.summaryEntry()
-          }.padding({ top: 2, bottom: 3, right: 20 })
+          }.padding({ left: Tokens.fine, right: Tokens.spaceXl + Tokens.gap, top: 2, bottom: 3 })
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-          .padding({left:4,right:4})
           .onAreaChange((_before:Area,area:Area):void => {
             const h=Number(area.height);if (h>0 && Math.abs(h-this.actionBarHeight)>0.5) this.actionBarHeight=h;
           })
         Row()
-          .width(24)
+          .width(Tokens.spaceXl)
           .height(this.actionBarHeight)
           .linearGradient({
             direction: GradientDirection.Right,
@@ -3768,50 +2083,9 @@ export struct AssistantCards {
     }.width('100%').alignItems(HorizontalAlign.Start).padding({top:3,bottom:Tokens.fine})
   }
 
-  private receiptTodo(item: Record<string, Object>): Record<string, Object> { return this.feed.todo(Wire.text(item, 'ref')); }
-
-  private receiptProjection(item: Record<string, Object>): AssistantReceiptProjection {
-    const todoId = Wire.text(item, 'ref'), todo = this.receiptTodo(item);
-    return projectAssistantReceipt(item, todo, this.feed.todosReady, this.feed.receiptLeadAgent(todoId),
-      this.feed.canRetryReceipt(Wire.text(item, 'id'), todoId), this.feed.canContinueReceipt(Wire.text(item, 'id'), todoId), this.model.canApprove());
-  }
-
-  @Builder receiptSummary(item: Record<string, Object>) {
-    ForEach([this.receiptViewStamp], (_stamp: string) => { this.receiptSummaryContent(item, this.receiptView) }, (stamp: string) => stamp)
-  }
-
-  private receiptTone(projection: AssistantReceiptProjection): ResourceColor {
-    if (projection.outcome === 'done') return Colors.positive;
-    if (projection.outcome === 'failed') return Colors.danger;
-    return Colors.secondary;
-  }
-
-  @Builder receiptSummaryContent(item: Record<string, Object>, projection: AssistantReceiptProjection) {
+  @Builder receiptButton(item: Record<string, Object>, projection: AssistantReceiptProjection) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: Tokens.inset }) {
-        SymbolGlyph(projection.outcome === 'done' ? Symbols.check : Symbols.document).fontSize(Tokens.symbolFont)
-          .fontColor([this.receiptTone(projection)])
-        Column({ space: Tokens.fine }) {
-          Row({ space: Tokens.gap }) {
-            Text(projection.title || tr('assistant_feed_receipt'))
-              .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('cardTitle'))
-              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-              .fontWeight(FontWeight.Medium).fontColor(Colors.ink).layoutWeight(1)
-            Text(tr('assistant_detail_receipt_' + projection.outcome))
-              .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('secondary'))
-              .maxFontScale(Tokens.typeMaxScale('secondary'))
-              .fontColor(this.receiptTone(projection))
-          }.width('100%')
-          if (projection.summary) Text(projection.summary)
-            .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyUi'))
-            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-            .fontColor(Colors.secondary).width('100%').maxLines(3)
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        SymbolGlyph(Symbols.expand).fontSize(Tokens.cappedFontVp('secondary', this.environment.fontScale, this.environment.isCompactSlab)).fontColor([Colors.secondary])
-      }.width('100%')
+      receiptSummaryContent(projection, this.environment)
     }.buttonStyle(ButtonStyleMode.NORMAL).backgroundColor(Colors.styleCard || Colors.sheetBackground).borderRadius(Tokens.card)
       .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.card })
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
@@ -3819,203 +2093,43 @@ export struct AssistantCards {
       .id('assistant.detail.receipt.' + Wire.text(item, 'id')).accessibilityText(tr('assistant_detail_view_receipt') + ' ' + projection.title + ' ' + tr('assistant_detail_receipt_' + projection.outcome) + ' ' + projection.summary)
   }
 
-  @Builder receiptCriteriaRow(criterion: AssistantReceiptCriterion) {
-    Column({ space: Tokens.fine }) {
-      Row({ space: Tokens.gap }) {
-        Text(criterion.criterion)
-          .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-          .layoutWeight(1)
-        Text(tr('assistant_detail_criterion_' + criterion.state))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(criterion.state === 'met' ? Colors.positive : Colors.secondary)
-      }.width('100%')
-      if (criterion.evidence) Text(criterion.evidence)
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary).width('100%')
-      if (criterion.change) Text(criterion.change)
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary).width('100%')
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: Tokens.gap, bottom: Tokens.gap })
-  }
-
-  @Builder receipt(item: Record<string, Object>) {
-    ForEach([this.receiptViewStamp], (_stamp: string) => { this.receiptContent(item, this.receiptView, Wire.text(item, 'ref'), this.receiptTodo(item)) }, (stamp: string) => stamp)
-  }
-
-  @Builder receiptContent(item: Record<string, Object>, projection: AssistantReceiptProjection, todoId: string,
+  @Builder receiptActions(item: Record<string, Object>, projection: AssistantReceiptProjection, todoId: string,
     todo: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(projection.title || tr('assistant_feed_receipt'))
-        .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('cardTitle'))
-        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-        .fontWeight(FontWeight.Medium).width('100%')
-      Text(tr('assistant_detail_receipt_' + projection.outcome))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(projection.outcome === 'done' ? Colors.positive : Colors.secondary)
-      if (projection.continued) Text(tr('assistant_detail_continued'))
+    if (this.feed.todoError) {
+      Text(tr(this.feed.todoError))
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))
         .maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor(Colors.secondary).width('100%')
-      if (projection.modelServiceInterruption) Text(tr('assistant_detail_model_service_interruption'))
+      Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick((): void => { void this.feed.refresh(); })
+    }
+    if (this.feed.error) Row({ space: Tokens.gap }) {
+      Text(tr(this.feed.error))
         .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary'))
         .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary).width('100%')
-      if (projection.summary) MarkdownText({ text: projection.summary, onLink: (address: string) => this.onLink(address) })
-      if (projection.error && projection.error !== projection.summary) Text(projection.error)
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary).width('100%')
-      if (projection.pullRequest) MarkdownText({ text: projection.pullRequest, onLink: (address: string) => this.onLink(address) })
-      if (projection.criteria.length > 0) {
-        Text(tr('assistant_detail_criteria'))
-          .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('cardTitle'))
-          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-          .fontWeight(FontWeight.Medium).width('100%')
-        Text(tr('assistant_detail_criteria_met') + ' ' + String(projection.metCount) + ' / ' + String(projection.criteria.length))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontFeature(Tokens.tabularNumerals)
-          .fontColor(Colors.secondary).width('100%')
-        ForEach(projection.criteria, (criterion: AssistantReceiptCriterion) => this.receiptCriteriaRow(criterion),
-          (criterion: AssistantReceiptCriterion) => criterion.criterion + ':' + criterion.state + ':' + criterion.evidence + ':' + criterion.change)
-      }
-      if (projection.criteriaMore > 0) Text(tr('assistant_detail_criteria_more') + ' ' + String(projection.criteriaMore))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontFeature(Tokens.tabularNumerals)
-        .fontColor(Colors.secondary).width('100%')
-      if (this.feed.todoError) {
-        Text(tr(this.feed.todoError))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.secondary).width('100%')
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => this.feed.refresh())
-      }
-      if (this.feed.error) Row({ space: Tokens.gap }) {
-        Text(tr(this.feed.error))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.needs).layoutWeight(1)
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() =>
-          this.feed.locateItem(Wire.text(item, 'id'), 'receipt'))
-      }.width('100%')
-      if (projection.recovery) {
-        Button({ type: ButtonType.Circle }) { if (IconActions.busy('assistant_detail_' + projection.recovery)) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol('assistant_detail_' + projection.recovery)).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_detail_' + projection.recovery, true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_detail_' + projection.recovery)).bindTips(tr('assistant_detail_' + projection.recovery))
-          .enabled(projection.recovery === 'retry' ? this.feed.canRetryReceipt(Wire.text(item, 'id'), todoId) :
-            this.feed.canContinueReceipt(Wire.text(item, 'id'), todoId))
-          .onClick(() => this.feed.retryReceipt(Wire.text(item, 'id'), todoId, projection.recovery))
-          .id('assistant.detail.recovery.' + Wire.text(item, 'id'))
-      }
-      if (todoId && Object.keys(todo).length > 0) {
-        ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('assistant_detail_open_task') }) })
-          .onClick(() => this.openTodo(todoId)).accessibilityText(tr('assistant_detail_open_task'))
-        ForEach(this.todoAgents(todoId), (agent: Record<string, Object>) => this.agentRow(todoId, agent),
-          (agent: Record<string, Object>) => Wire.text(agent, 'machine_id') + '/' + Wire.text(agent, 'session_id'))
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor(Colors.grouped)
+        .fontColor(Colors.needs).layoutWeight(1)
+      Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick((): void => {
+          void this.feed.locateItem(Wire.text(item, 'id'), 'receipt');
+        })
+    }.width('100%')
+    if (projection.recovery) {
+      Button({ type: ButtonType.Circle }) { if (IconActions.busy('assistant_detail_' + projection.recovery)) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol('assistant_detail_' + projection.recovery)).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_detail_' + projection.recovery, true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_detail_' + projection.recovery)).bindTips(tr('assistant_detail_' + projection.recovery))
+        .enabled(projection.recovery === 'retry' ? this.feed.canRetryReceipt(Wire.text(item, 'id'), todoId) :
+          this.feed.canContinueReceipt(Wire.text(item, 'id'), todoId))
+        .onClick((): void => { void this.feed.retryReceipt(Wire.text(item, 'id'), todoId, projection.recovery); })
+        .id('assistant.detail.recovery.' + Wire.text(item, 'id'))
+    }
+    if (todoId && Object.keys(todo).length > 0) {
+      ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('assistant_detail_open_task') }) })
+        .onClick(() => this.openTodo(todoId)).accessibilityText(tr('assistant_detail_open_task'))
+      ForEach(receiptAgents(this.feed.todo(todoId)), (agent: Record<string, Object>): void => this.agentRow(todoId, agent),
+        (agent: Record<string, Object>): string => Wire.text(agent, 'machine_id') + '/' + Wire.text(agent, 'session_id'))
+    }
   }
 
-  @Builder answered(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(tr('assistant_feed_answered'))
-        .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('cardTitle'))
-        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-        .fontWeight(FontWeight.Medium)
-      if (Wire.text(this.itemBody(item), 'summary')) Text(Wire.text(this.itemBody(item), 'summary'))
-        .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('bodyReading'))
-        .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-      if (Wire.rows(this.itemBody(item), 'items').length === 0) {
-        if (Wire.text(this.itemBody(item), 'question')) Text(Wire.text(this.itemBody(item), 'question'))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor($r('sys.color.font_secondary'))
-        if (Wire.text(this.itemBody(item), 'answer')) Text(Wire.text(this.itemBody(item), 'answer'))
-          .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-      }
-      ForEach(Wire.rows(this.itemBody(item), 'items'), (entry: Record<string, Object>, index: number) => {
-        Column({ space: Tokens.fine }) {
-          if (Wire.text(entry, 'question')) Text(Wire.text(entry, 'question'))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor($r('sys.color.font_secondary'))
-          if (Wire.text(entry, 'answer')) Text(Wire.text(entry, 'answer'))
-            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyReading'))
-            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }, (_entry: Record<string, Object>, index: number) => String(index))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
-  }
-
-  private messageIsWriteBack(item: Record<string, Object>): boolean {
-    const body = this.itemBody(item);
-    return Wire.text(item, 'kind') === 'write_back' || Wire.text(body, 'kind') === 'write_back' || Wire.has(body, 'offers');
-  }
-
-  private messageReplyActions(item: Record<string, Object>): ReplyDraftCardActions {
-    const body = this.itemBody(item);
-    return resolveReplyDraftCardActions({ card: body['card'] });
-  }
-
-  private messageWriteBackActions(item: Record<string, Object>): WriteBackCardActions {
-    const body = this.itemBody(item);
-    const offerKind = Wire.text(body, 'offer_kind') || Wire.text(Wire.object(body, 'offers'), 'kind');
-    return resolveWriteBackCardActions({
-      card: body['card'],
-      offers: body['offers'],
-      kind: offerKind,
-      handback: Wire.bool(body, 'handback')
-    });
-  }
-
-  private messageAsideLater(item: Record<string, Object>): boolean {
-    if (this.messageIsWriteBack(item)) return !!this.messageWriteBackActions(item).later;
-    return !!this.messageReplyActions(item).later;
-  }
-
-  private messageAsideDismiss(item: Record<string, Object>): CardActionState | undefined {
-    if (this.messageIsWriteBack(item)) return this.messageWriteBackActions(item).dismiss;
-    return this.messageReplyActions(item).dismiss;
-  }
-
-  private messageCanEdit(item: Record<string, Object>): boolean {
-    if (!this.messageIsWriteBack(item)) return true;
-    return this.messageWriteBackActions(item).canEdit;
-  }
-
-  private formatFeedMarkdown(text: string, outward: boolean): string {
-    if (!text || !outward) return text;
-    return outwardSafeMarkdown(text, (host: string): string =>
-      tr('card_action_outward_picture').replace('{host}', host)
-    );
-  }
+  private messageAsideLater(item: Record<string, Object>): boolean { return messageAsideLater(item); }
+  private messageAsideDismiss(item: Record<string, Object>): CardActionState | undefined { return messageAsideDismiss(item); }
 
   @Builder messageAsideMenu(item: Record<string, Object>) {
     Menu() {
@@ -4074,151 +2188,10 @@ export struct AssistantCards {
     }
   }
 
-  @Builder review(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(Wire.text(this.itemBody(item), 'title', tr('assistant_feed_review')))
-        .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('cardTitle'))
-        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-        .fontWeight(FontWeight.Medium)
-      Text(tr('assistant_feed_review_' + Wire.text(this.itemBody(item), 'verdict', 'unknown')))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-      if (Wire.text(this.itemBody(item), 'note')) {
-        MarkdownText({
-          text: foldCardText(this.formatFeedMarkdown(Wire.text(this.itemBody(item), 'note'), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 6 }).text,
-          onLink: (address: string) => this.onLink(address)
-        })
-        if (foldCardText(Wire.text(this.itemBody(item), 'note'), { maxLines: 6 }).truncated || Wire.text(this.itemBody(item), 'note').length > 320) {
-          Disclosure({
-            open: false,
-            kind: 'details',
-            label: tr('disclosure_details'),
-            viewId: 'assistant.review.details.' + Wire.text(item, 'id'),
-            onToggle: () => {
-              this.openFeedCardDetails(
-                Wire.text(this.itemBody(item), 'title', tr('assistant_feed_review')),
-                Wire.text(this.itemBody(item), 'note'),
-                'markdown',
-                Wire.bool(this.itemBody(item), 'outward_write'),
-                this.itemBody(item)
-              );
-            }
-          })
-        }
-      }
-      ForEach(Wire.rows(this.itemBody(item), 'checks'), (check: Record<string, Object>, index: number) => {
-        Row({ space: Tokens.gap }) {
-          Text(Wire.text(check, 'criterion'))
-            .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyUi'))
-            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-            .layoutWeight(1)
-          Text(tr('assistant_feed_check_' + (Wire.bool(check, 'met') ? 'met' : 'not_met')))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor($r('sys.color.font_secondary'))
-        }.width('100%')
-      }, (_check: Record<string, Object>, index: number) => String(index))
-      if (Wire.text(this.itemBody(item), 'verdict') === 'needs_user' &&
-        supportsSecondOpinion(this.model.features) &&
-        this.reviewDecisionTodoId(item)) {
-        SecondOpinionPanel({
-          model: this.model,
-          kind: 'decision',
-          todoId: this.reviewDecisionTodoId(item),
-          decisionTitle: this.reviewDecisionTitle(item),
-          decisionAsk: this.reviewDecisionAsk(item),
-          askedAt: this.reviewHasTodoAsk(item) ? Wire.text(this.reviewDecisionAsk(item), 'asked_at') : '',
-          currentHash: this.reviewHasTodoAsk(item)
-            ? this.decisionHashFor(
-                this.reviewDecisionTodoId(item),
-                this.reviewDecisionTitle(item),
-                this.reviewDecisionAsk(item),
-                Wire.text(this.reviewDecisionAsk(item), 'asked_at')
-              )
-            : '',
-          manager: this.reviewDecisionManager(item),
-          readOnly: !this.active || !this.model.canApprove(),
-          idPrefix: 'assistant.review.second_opinion.' + this.reviewDecisionTodoId(item)
-        })
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
-  }
-
-  @Builder routed(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(Wire.text(this.itemBody(item), 'from') === 'assistant' ? tr('assistant_feed_persona_message') : tr('assistant_feed_task_message'))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-      if (Wire.text(this.itemBody(item), 'text')) MarkdownText({ text: Wire.text(this.itemBody(item), 'text'), onLink: (address: string) => this.onLink(address) })
-      if (Wire.bool(this.itemBody(item), 'interrupted')) Text(tr('assistant_feed_interrupted'))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
-  }
-
-  @Builder report(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(tr('assistant_feed_report'))
-        .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('cardTitle'))
-        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-        .fontWeight(FontWeight.Medium)
-      if (this.reportText(item)) {
-        MarkdownText({
-          text: foldCardText(this.formatFeedMarkdown(this.reportText(item), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 6 }).text,
-          onLink: (address: string) => this.onLink(address)
-        })
-        if (foldCardText(this.reportText(item), { maxLines: 6 }).truncated || this.reportText(item).length > 320) {
-          Disclosure({
-            open: false,
-            kind: 'details',
-            label: tr('disclosure_details'),
-            viewId: 'assistant.report.details.' + Wire.text(item, 'id'),
-            onToggle: () => {
-              this.openFeedCardDetails(
-                tr('assistant_feed_report'),
-                this.reportText(item),
-                'markdown',
-                Wire.bool(this.itemBody(item), 'outward_write'),
-                this.itemBody(item)
-              );
-            }
-          })
-        }
-      }
-      else Text(tr('assistant_feed_report_unavailable'))
-        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('sys.color.font_secondary'))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
-  }
-
-  @Builder message(item: Record<string, Object>) {
+  @Builder asideButton(item: Record<string, Object>) {
     if (this.feed.isWriteBackAside(this.messageId(item))) {
       Button({ type: ButtonType.Capsule }) {
-        Row({ space: Tokens.spaceXs }) {
-          SymbolGlyph(Symbols.inbox).fontSize('14vp').fontColor([Colors.secondary]).accessibilityLevel('no')
-          Text(tr('card_action_write_back_aside') + ' · ' + tr('card_action_undo'))
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(Colors.secondary)
-            .maxLines(1)
-        }
-        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+        asidePillContent(this.environment)
       }
       .constraintSize({ minHeight: Tokens.touch })
       .backgroundColor(Colors.control)
@@ -4227,113 +2200,45 @@ export struct AssistantCards {
         this.feed.restoreWriteBackAsideLater(this.messageId(item));
       })
       .id('assistant.message.aside_pill.' + this.messageId(item))
-    } else {
-      Column({ space: Tokens.gap }) {
-        Text([Wire.text(this.itemBody(item), 'sender'), Wire.text(this.itemBody(item), 'chat')].filter((value: string) => !!value).join(' · ') || tr('assistant_feed_message'))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor($r('sys.color.font_secondary')).width('100%')
-        if (Wire.text(this.itemBody(item), 'text')) {
-          MarkdownText({
-            text: foldCardText(this.formatFeedMarkdown(Wire.text(this.itemBody(item), 'text'), Wire.bool(this.itemBody(item), 'outward_write')), { maxLines: 5 }).text,
-            onLink: (address: string) => this.onLink(address)
-          })
-          if (foldCardText(Wire.text(this.itemBody(item), 'text'), { maxLines: 5 }).truncated || Wire.text(this.itemBody(item), 'text').length > 280) {
-            Disclosure({
-              open: false,
-              kind: 'details',
-              label: tr('disclosure_details'),
-              viewId: 'assistant.message.details.' + this.messageId(item),
-              onToggle: () => {
-                this.openFeedCardDetails(
-                  [Wire.text(this.itemBody(item), 'sender'), Wire.text(this.itemBody(item), 'chat')].filter((value: string) => !!value).join(' · ') || tr('assistant_feed_message'),
-                  Wire.text(this.itemBody(item), 'text'),
-                  'markdown',
-                  Wire.bool(this.itemBody(item), 'outward_write'),
-                  this.itemBody(item)
-                );
-              }
-            })
-          }
-        }
-        if (this.messageTodoId(item) && Object.keys(this.messageTodo(item)).length > 0) {
-          ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: Wire.text(this.messageTodo(item), 'title'),
-            secondaryText: this.stateLabel(this.todoState(this.messageTodoId(item))) }) }).onClick(() => this.openMessageTodo(item))
-        }
-        Text(tr('assistant_feed_message_' + this.messageState(item)))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor($r('sys.color.font_secondary'))
-        if (this.messageState(item) === 'sent') {
-          Text(Wire.text(this.itemBody(item), 'sent', Wire.text(this.itemBody(item), 'draft')))
-            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyReading'))
-            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-            .width('100%')
-        } else if (this.messageCanEdit(item)) {
-          TextArea({ text: this.feed.messageDraft(item), placeholder: tr('assistant_feed_draft') })
-            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyReading'))
-            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-            .height(Tokens.inputExpanded).enabled(this.messageState(item) === 'open' && !this.feed.busyKeys.includes('message:' + this.messageId(item)))
-            .onFocus(() => this.setWaveTrayInputFocus(true))
-            .onBlur(() => this.setWaveTrayInputFocus(false))
-            .onChange((value: string) => this.feed.setMessageDraft(this.messageId(item), value)).id('assistant-feed.draft.' + this.messageId(item))
-        } else if (this.feed.messageDraft(item)) {
-          Text(this.feed.messageDraft(item))
-            .fontSize(Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyReading'))
-            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-            .fontColor(Colors.ink)
-            .width('100%')
-        }
-        if (this.messageState(item) === 'open') {
-          if (this.feed.messageSenderState(item).hasOptions || this.feed.messageSenderState(item).loading || this.feed.messageSenderState(item).loadFailed) {
-            OutboundSenderPicker({
-              state: this.feed.messageSenderState(item),
-              forApproval: false,
-              disabled: this.feed.busyKeys.includes('message:' + this.messageId(item)),
-              compact: this.environment.isCompactSlab,
-              canRetry: true,
-              identityPrefix: 'assistant.message.sender.' + this.messageId(item),
-              onSelect: (key: string) => this.feed.selectMessageSender(this.messageId(item), key),
-              onRetry: () => { void this.feed.loadMessageSenders(item, true); }
-            })
-          }
-          Row({ space: Tokens.gap }) {
-            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_feed_send')).bindTips(tr('assistant_feed_send')).enabled(this.feed.messageCanSend(item)).onClick(() => this.confirmSend(item))
-            if (this.messageAsideLater(item) || this.messageAsideDismiss(item)) {
-              Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
-                .attributeModifier(ButtonStyles.chrome)
-                .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
-                .accessibilityText(tr('more'))
-                .bindMenu(this.messageAsideMenu(item))
-                .id('assistant-feed.more.' + this.messageId(item))
-            }
-          }.width('100%')
-        } else if (this.messageState(item) === 'pending') {
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick(() => this.feed.refresh())
-        } else if (this.messageState(item) === 'dismissed' && this.feed.messageCanUndo(item)) {
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_undo_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_undo_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_undo_dismiss')).bindTips(tr('assistant_feed_undo_dismiss')).onClick(() => this.feed.undoDismissMessage(this.messageId(item)))
-        }
-        if (Wire.text(this.itemBody(item), 'filed_at')) Text(tr('assistant_feed_filed_elsewhere'))
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor($r('sys.color.font_secondary'))
-        if (Wire.text(item, 'ref')) Button({ type: ButtonType.Normal }) { Row({ space: Tokens.inset }) {
-          Text(tr('assistant_feed_open_inbox'))
-            .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyUi'))
-            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-            .fontColor(Colors.ink).layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
-        }.width('100%').constraintSize({ minHeight: Tokens.touch }) }.buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent).width('100%').padding({ left: Tokens.page, right: Tokens.page }).onClick(() => this.openInbox(item))
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-        .backgroundColor($r('sys.color.comp_background_tertiary'))
     }
+  }
+
+  @Builder messageTask(item: Record<string, Object>) {
+    if (this.messageTodoId(item) && Object.keys(this.messageTodo(item)).length > 0) {
+      ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: Wire.text(this.messageTodo(item), 'title'),
+        secondaryText: feedStateLabel(this.todoState(this.messageTodoId(item))) }) }).onClick(() => this.openMessageTodo(item))
+    }
+  }
+
+  @Builder messageActions(item: Record<string, Object>) {
+    if (this.messageState(item) === 'open') {
+      Row({ space: Tokens.gap }) {
+        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_feed_send')).bindTips(tr('assistant_feed_send')).enabled(this.feed.messageCanSend(item)).onClick(() => this.confirmSend(item))
+        if (this.messageAsideLater(item) || this.messageAsideDismiss(item)) {
+          Button({ type: ButtonType.Circle }) { moreDotsGlyph(Colors.secondary) }
+            .attributeModifier(ButtonStyles.chrome)
+            .responseRegion(ButtonStyles.touchRegion(Tokens.chrome))
+            .accessibilityText(tr('more'))
+            .bindMenu(this.messageAsideMenu(item))
+            .id('assistant-feed.more.' + this.messageId(item))
+        }
+      }.width('100%')
+    } else if (this.messageState(item) === 'pending') {
+      Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('refresh')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('refresh', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('refresh')).bindTips(tr('refresh')).onClick((): void => { void this.feed.refresh(); })
+    } else if (this.messageState(item) === 'dismissed' && this.feed.messageCanUndo(item)) {
+      Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_undo_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_undo_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_undo_dismiss')).bindTips(tr('assistant_feed_undo_dismiss')).onClick((): void => { void this.feed.undoDismissMessage(this.messageId(item)); })
+    }
+  }
+
+  @Builder inboxButton(item: Record<string, Object>) {
+    if (Wire.text(item, 'ref')) Button({ type: ButtonType.Normal }) { Row({ space: Tokens.inset }) {
+      Text(tr('assistant_feed_open_inbox'))
+        .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi'))
+        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .fontColor(Colors.ink).layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
+    }.width('100%').constraintSize({ minHeight: Tokens.touch }) }.buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent).width('100%').padding({ left: Tokens.page, right: Tokens.page }).onClick(() => this.openInbox(item))
   }
 
   private todoState(todoId: string): string {
@@ -4370,175 +2275,31 @@ export struct AssistantCards {
   }
   private cardKey(item: Record<string, Object>): string { return Wire.text(item, 'ref', Wire.text(Wire.object(this.itemBody(item), 'view'), 'id')); }
 
-  @Builder unsupported(item: Record<string, Object>) {
-    Column({ space: Tokens.gap }) {
-      Text(tr('assistant_feed_unsupported_activity'))
-        .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('bodyUi'))
-        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
-      .backgroundColor($r('sys.color.comp_background_tertiary'))
-  }
-
-  @Computed get directStartReceipt(): DirectStartPresentation | undefined {
-    return this.directStartPresentation(this.item);
-  }
-
-  private directStartPresentation(item: Record<string, Object> | undefined): DirectStartPresentation | undefined {
-    if (!item) return undefined;
-    const receipt = decodeDirectStartReceipt(item);
-    if (!receipt) return undefined;
-    const todoId = receipt.todoId;
-    const todo = dispatchTodo(this.feed, todoId);
-    const link = receiptDispatchLink(todo, Wire.text(item, 'at'));
-    const session = dispatchSession(this.model, this.feed, link);
-    const binding = dispatchBindingLabel(receipt.binding, this.model.collaborationRolesEnabled, link, session?.readData(),
-      this.model.collaborationRoleCatalog);
-    const card = this.feed.taskCards.find((row: Record<string, Object>): boolean => Wire.text(row, 'todo_id') === todoId);
-    const state = card ? Wire.text(card, 'state') : '';
-    const status = state && state !== 'not_started' && state !== 'unknown' ? this.stateLabel(state)
-      : link ? '' : tr('activity_starting');
-    return {
-      title: Wire.text(todo, 'title') || tr('assistant_feed_task'),
-      binding, state, status,
-      destination: session || this.feed.openTodo(todoId)
-    };
-  }
-
   private openDirectStart(): void {
     if (!this.active) return;
-    const destination = this.directStartPresentation(this.item)?.destination;
+    const destination = directStartPresentation(this.model, this.feed, this.item)?.destination;
     if (!destination) return;
     if (destination.kind === 'session') this.onOpenSession(destination);
     else this.onOpenTodo(destination);
   }
 
-  @Builder directStartCard(item: Record<string, Object>) {
+  @Builder directButton(item: Record<string, Object>, receipt: () => DirectStartPresentation | undefined) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: Tokens.spaceS }) {
-        SymbolGlyph(Symbols.agent)
-          .fontSize(Tokens.symbolFont).fontColor([Colors.secondary]).accessibilityLevel('no')
-        Column({ space: Tokens.fine }) {
-          Text(this.directStartReceipt?.title || '')
-            .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('cardTitle'))
-            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-            .fontWeight(FontWeight.Medium).fontColor(Colors.ink).width('100%')
-          if (this.directStartReceipt?.binding) {
-            DispatchBindingLine({ binding: this.directStartReceipt!.binding, compact: this.environment.isCompactSlab })
-          }
-          if (this.directStartReceipt?.status) Text(this.directStartReceipt!.status)
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(this.directStartReceipt?.state === 'failed' ? Colors.danger : Colors.secondary).width('100%')
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.directStartReceipt?.destination) SymbolGlyph(Symbols.expand)
-          .fontSize(Tokens.cappedFontVp('secondary', this.environment.fontScale, this.environment.isCompactSlab))
-          .fontColor([Colors.secondary]).accessibilityLevel('no')
-      }.width('100%').padding(Tokens.inset).alignItems(VerticalAlign.Center)
+      directStartCard(receipt, this.environment)
     }
       .width('100%').padding(0).constraintSize({ minHeight: Tokens.touch })
       .backgroundColor(Colors.surface).borderRadius(Tokens.radiusCard)
       .border({ width: PhoneStyle.surfaceEdgeWidth(Tokens.hairline), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.radiusCard })
-      .enabled(this.active && !!this.directStartReceipt?.destination)
-      .accessibilityText([this.directStartReceipt?.title, this.directStartReceipt?.binding, this.directStartReceipt?.status]
+      .enabled(this.active && !!receipt()?.destination)
+      .accessibilityText([receipt()?.title, receipt()?.binding, receipt()?.status]
         .filter((line: string | undefined): boolean => !!line).join(' · '))
-      .onClick(() => this.openDirectStart()).id('assistant.dispatch.task.' + Wire.text(item, 'id'))
+      .onClick((): void => this.openDirectStart()).id('assistant.dispatch.task.' + Wire.text(item, 'id'))
   }
 
-  private carryoverTodos(): readonly Record<string, Object>[] {
-    return this.feed.directoryTodos.length > 0 ? this.feed.directoryTodos : this.feed.todos;
-  }
-
-  private carryoverSupersededInfo(item: Record<string, Object>): SupersededInfo | undefined {
-    const summary = projectCarryoverTask(item, this.carryoverTodos());
-    if (!summary.todoId) return undefined;
-    return this.supersededInfoForTodo({}, summary.todoId);
-  }
-
-  private carryoverStatusLabel(item: Record<string, Object>): string {
-    const sup = this.carryoverSupersededInfo(item);
-    if (sup) return sup.text;
-    const status = projectCarryoverTask(item, this.carryoverTodos()).status;
-    return tr(
-      status === 'done'
-        ? 'carryover_handover_status_done'
-        : status === 'failed'
-          ? 'carryover_handover_status_failed'
-          : status === 'needs_you'
-            ? 'carryover_handover_status_waiting'
-            : status === 'working'
-              ? 'carryover_handover_status_running'
-              : 'carryover_handover_status_starting'
-    );
-  }
-
-  private carryoverStatusColor(item: Record<string, Object>): ResourceColor {
-    if (this.carryoverSupersededInfo(item)) return Colors.secondary;
-    const status = projectCarryoverTask(item, this.carryoverTodos()).status;
-    return status === 'failed'
-      ? Colors.danger
-      : status === 'needs_you'
-        ? Colors.needs
-        : Colors.secondary;
-  }
-
-  @Builder taskCarryover(item: Record<string, Object>) {
+  @Builder carryoverButton(item: Record<string, Object>, current: () => CarryoverTaskSummary,
+    superseded: () => SupersededInfo | undefined, label: () => string, color: () => ResourceColor) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: Tokens.spaceS }) {
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.arrowshape_turn_up_right'))
-            .fontSize('14vp')
-            .fontColor([Colors.secondary])
-            .accessibilityLevel('no')
-        }
-        .width(28)
-        .height(28)
-        .backgroundColor(Colors.control)
-        .borderRadius(Tokens.radiusControl)
-
-        Column({ space: 2 }) {
-          Text(projectCarryoverTask(item, this.carryoverTodos()).title || tr('carryover_handover_title'))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.ink)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Row({ space: Tokens.spaceXs }) {
-            Text(tr('carryover_handover_title'))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.tertiary)
-              .maxLines(1)
-            Text('·')
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.tertiary)
-            Text(this.carryoverStatusLabel(item))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(this.carryoverStatusColor(item))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-
-        SymbolGlyph($r('sys.symbol.arrow_up_right'))
-          .fontSize('13vp')
-          .fontColor([Colors.secondary])
-          .accessibilityLevel('no')
-      }
-      .width('100%')
-      .padding(Tokens.inset)
-      .alignItems(VerticalAlign.Center)
+      taskCarryover(current, label, color, this.environment)
     }
     .width('100%')
     .padding(0)
@@ -4550,19 +2311,19 @@ export struct AssistantCards {
       radius: Tokens.radiusCard
     })
     .constraintSize({ minHeight: Tokens.touch })
-    .enabled(!!projectCarryoverTask(item, this.carryoverTodos()).todoId || Boolean(this.carryoverSupersededInfo(item)?.todoId))
+    .enabled(!!current().todoId || Boolean(superseded()?.todoId))
     .accessibilityText(
-      (projectCarryoverTask(item, this.carryoverTodos()).title || tr('carryover_handover_title')) + ' · ' + tr('carryover_handover_title')
+      (current().title || tr('carryover_handover_title')) + ' · ' + tr('carryover_handover_title')
     )
     .onClick(() => {
-      const sup = this.carryoverSupersededInfo(item);
+      const sup = superseded();
       if (sup?.todoId) {
         this.openCoveringTodoTarget(sup.todoId, sup.todoTitle || '');
         return;
       }
-      const summary = projectCarryoverTask(item, this.carryoverTodos());
+      const summary = current();
       if (summary.machineId && summary.sessionId) {
-        const listed = this.model.sessions.find((row: ResourceRow) =>
+        const listed = this.model.sessions.find((row: ResourceRow): boolean =>
           row.machine === summary.machineId && (row.session || row.id) === summary.sessionId
         );
         if (listed) {
@@ -4583,33 +2344,44 @@ export struct AssistantCards {
     return resolveTranscriptSummaryView(item, this.feed.views, this.feed.conversationId, this.feed.viewBlocks);
   }
 
-  @Builder activity(item: Record<string, Object>) {
-    if (Wire.text(item, 'kind') === 'view') {
-      if (this.transcriptSummaryView(item) !== null) {
+  @Builder renderActivity(current: () => Record<string, Object>, trayMessage: boolean) {
+    AssistantActivityCards({
+      model: this.model, feed: this.feed, item: current(), active: this.active, detailOnly: this.detailOnly, trayMessage: trayMessage,
+      receiptButton: (item: Record<string, Object>, projection: AssistantReceiptProjection): void => this.receiptButton(item, projection),
+      receiptActions: (item: Record<string, Object>, projection: AssistantReceiptProjection, id: string, todo: Record<string, Object>): void =>
+        this.receiptActions(item, projection, id, todo),
+      asideButton: (item: Record<string, Object>): void => this.asideButton(item),
+      messageTask: (item: Record<string, Object>): void => this.messageTask(item),
+      messageActions: (item: Record<string, Object>): void => this.messageActions(item),
+      inboxButton: (item: Record<string, Object>): void => this.inboxButton(item),
+      directButton: (item: Record<string, Object>, receipt: () => DirectStartPresentation | undefined): void => this.directButton(item, receipt),
+      carryoverButton: (item: Record<string, Object>, summary: () => CarryoverTaskSummary, superseded: () => SupersededInfo | undefined,
+        label: () => string, color: () => ResourceColor): void => this.carryoverButton(item, summary, superseded, label, color),
+      onLink: (address: string): void => this.onLink(address),
+      setWaveTrayInputFocus: (focused: boolean): void => this.setWaveTrayInputFocus(focused),
+      openFeedCardDetails: (title: string, body: string, format: CardDetailsFormat, outward: boolean, raw: Object): void =>
+        this.openFeedCardDetails(title, body, format, outward, raw),
+      supersededInfoForTodo: (todo: Record<string, Object>, id: string): SupersededInfo | undefined => this.supersededInfoForTodo(todo, id)
+    })
+  }
+
+  @Builder activity() {
+    if (Wire.text(this.item!, 'kind') === 'view') {
+      if (this.transcriptSummaryView(this.item!) !== null) {
         SummaryLine({
-          view: this.transcriptSummaryView(item)!,
+          view: this.transcriptSummaryView(this.item!)!,
           onOpenSummary: (): void => { this.feed.requestSummaryTray(this.feed.conversationId); }
         })
       } else {
-        AssistantViewCard({ model: this.model, feed: this.feed, item: item, cardKey: this.cardKey(item), active: this.active, onLink: (address: string) => this.onLink(address), onOpenResource: (address: string) => this.openCardResource(address) })
+        AssistantViewCard({ model: this.model, feed: this.feed, item: this.item!, cardKey: this.cardKey(this.item!), active: this.active, onLink: (address: string): void => this.onLink(address), onOpenResource: (address: string): void => this.openCardResource(address) })
       }
     }
-    else if (Wire.text(item, 'kind') === 'task') {
-      if (this.directStartReceipt) this.directStartCard(item)
-      else this.taskCarryover(item)
+    else if (Wire.text(this.item!, 'kind') === 'plan') {
+      if (this.detailOnly) this.renderPlan((): Record<string, Object> => this.item!, false, false)
+      else this.renderPlan((): Record<string, Object> => this.item!, true, false)
     }
-    else if (Wire.text(item, 'kind') === 'plan') {
-      if (this.detailOnly) this.renderPlan(item, false, false)
-      else this.renderPlan(item, true, false)
-    }
-    else if (Wire.text(item, 'kind') === 'receipt') { if (this.detailOnly) this.receipt(item); else this.receiptSummary(item) }
-    else if (Wire.text(item,'kind')==='brief' || Wire.text(item,'kind')==='today') AssistantBriefCard({model:this.model,feed:this.feed,item:item,active:this.active,onOpenTriage:() => this.onOpenTriage(),onOpen:(row:ResourceRow) => this.onOpenResource(row),onOpenRunningTray:() => this.openTodayRunningTray(),onPreparePrompt:(promptText:string) => this.prepareTodayPrompt(promptText),onLink:(address:string) => { if (address.startsWith('persona://') && assistantCardResource(address, this.model.profile.id, this.feed.owner, this.model.sessions.concat(this.model.conversations))) this.openCardResource(address); else if (this.onScopedLink) this.onScopedLink(address, this.feed.owner); else this.onLink(address); }})
-    else if (Wire.text(item, 'kind') === 'answered') this.answered(item)
-    else if (Wire.text(item, 'kind') === 'review') this.review(item)
-    else if (Wire.text(item, 'kind') === 'routed') this.routed(item)
-    else if (Wire.text(item, 'kind') === 'report') this.report(item)
-    else if (Wire.text(item, 'kind') === 'message' || Wire.text(item, 'kind') === 'write_back') this.message(item)
-    else this.unsupported(item)
+    else if (Wire.text(this.item!,'kind')==='brief' || Wire.text(this.item!,'kind')==='today') AssistantBriefCard({model:this.model,feed:this.feed,item:this.item!,active:this.active,onOpenTriage:():void => this.onOpenTriage(),onOpen:(row:ResourceRow):void => this.onOpenResource(row),onOpenRunningTray:():void => this.openTodayRunningTray(),onPreparePrompt:(promptText:string):void => this.prepareTodayPrompt(promptText),onLink:(address:string):void => { if (address.startsWith('persona://') && assistantCardResource(address, this.model.profile.id, this.feed.owner, this.model.sessions.concat(this.model.conversations))) this.openCardResource(address); else if (this.onScopedLink) this.onScopedLink(address, this.feed.owner); else this.onLink(address); }})
+    else this.renderActivity((): Record<string, Object> => this.item!, false)
   }
 
   private openTodayRunningTray(): void {
@@ -4673,15 +2445,15 @@ export struct AssistantCards {
           })
       } else if (this.item) {
         if (this.detailOnly) {
-          Column() { this.activity(this.item) }.width('100%')
+          Column() { this.activity() }.width('100%')
             .bindSheet($$this.feed.editing, this.planEditor(), {
               title: { title: tr('assistant_feed_edit_plan') }, height: SheetSize.LARGE, showClose: true,
               onAppear: () => { this.editorReady = true; }, onDisappear: () => this.editorReady = false,
             onWillDismiss: () => this.feed.cancelPlanEdit()
             })
-        } else this.activity(this.item)
+        } else this.activity()
       }
-      Column().width(0).height(0).bindSheet($$this.boardOpen,this.taskBoard(),{height:'97.4%',preferType:SheetType.BOTTOM,
+      Column().width(0).height(0).bindSheet($$this.boardOpen,this.renderTaskBoard(),{height:'97.4%',preferType:SheetType.BOTTOM,
         dragBar:false,showClose:false,onDisappear:()=>this.boardClosed()})
       Column().width(0).height(0).bindSheet($$this.failureOpen,this.failureDetail(),{height:'97.4%',detents:['60%','97.4%'],detentSelection:'97.4%',
         preferType:SheetType.BOTTOM,dragBar:false,showClose:false,onDisappear:()=>this.hideFailure()})
@@ -4692,15 +2464,15 @@ export struct AssistantCards {
         backgroundColor: Colors.sheetBackground,
         onDisappear: () => { this.cardDetailsOpen = false; }
       })
-      Column().width(0).height(0).bindSheet($$this.enlargedImageOpen, this.enlargedImageSheetBuilder(), {
+      Column().width(0).height(0).bindSheet($$this.images.enlargedImageOpen, this.renderTrayImage(), {
         height: SheetSize.LARGE,
         showClose: false,
         dragBar: true,
         backgroundColor: Colors.sheetBackground,
         onDisappear: () => {
-          this.enlargedImageOpen = false;
-          this.enlargedImageKey = '';
-          this.enlargedImageUrl = '';
+          this.images.enlargedImageOpen = false;
+          this.images.enlargedImageKey = '';
+          this.images.enlargedImageUrl = '';
         }
       })
     }.width('100%')

@@ -3341,15 +3341,6 @@ func (b *runtimeRegistry) unlistedDesktopByPrefixLocked(id string) (runtimeID st
 	return "", false, false
 }
 
-func (b *runtimeRegistry) listedDesktopPeersByPrefix(id string) []runtimePeerGen {
-	if b == nil || id == "" {
-		return nil
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.listedDesktopPeersByPrefixLocked(id)
-}
-
 func (b *runtimeRegistry) listedDesktopPeersByPrefixLocked(id string) []runtimePeerGen {
 	var out []runtimePeerGen
 	for _, h := range b.conns {
@@ -3392,15 +3383,6 @@ func (b *runtimeRegistry) desktopPeerSummary(id string) (hasPreHello, unlistedSi
 		}
 	}
 	return hasPreHello, total == 1 && unlistedSingle, total > 1, unlistedLabel
-}
-
-func (b *runtimeRegistry) desktopMemRev() uint64 {
-	if b == nil {
-		return 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.desktopMembershipRev
 }
 
 func (b *runtimeRegistry) desktopProbeSnapshot(id string) (peers []runtimePeerGen, memRev uint64, awayLabel string, ok bool) {

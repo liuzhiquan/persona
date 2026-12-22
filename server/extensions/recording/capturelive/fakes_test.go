@@ -304,7 +304,14 @@ func (d *fakeDocs) UpdateCaptureCard(_ context.Context, id, messageID, chatID st
 	if d.cards == nil {
 		d.cards = map[string][2]string{}
 	}
-	d.cards[id] = [2]string{messageID, chatID}
+	cur := d.cards[id]
+	if messageID != "" {
+		cur[0] = messageID
+	}
+	if chatID != "" {
+		cur[1] = chatID
+	}
+	d.cards[id] = cur
 	return nil
 }
 

@@ -269,7 +269,8 @@ test('Wave43D Area 1: Live ConversationTray wiring in AssistantFeed, AssistantCa
   assert.deepEqual(archiveMarks, [['m1', 'chat-a', true], ['m1', 'chat-a', false]]);
 
   // Static verification of AssistantCards & ClientModel wiring
-  const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantPlanCard.ets');
+  const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantPlanCard.ets') +
+    '\n' + readEts('components/AssistantTrayPanel.ets') + '\n' + readEts('components/AssistantTaskBoard.ets');
   assert.match(cardsSrc, /parseConversationTray\(/);
   assert.match(cardsSrc, /acceptConversationTray\(/);
   assert.match(cardsSrc, /keptServerTray/);
@@ -287,9 +288,10 @@ test('Wave43D Area 1: Live ConversationTray wiring in AssistantFeed, AssistantCa
   assert.match(cardsSrc, /tr\('chat_tray_empty_parked'\)/);
   assert.match(cardsSrc, /tr\('chat_tray_empty_review'\)/);
   assert.match(cardsSrc, /\.accessibilityText\(this\.trayCountBadgeShown\(bucket\)/);
-  // Duplicate plan IDs resolved
-  assert.equal((cardsSrc.match(/\.id\('assistant\.plan\.start'\)/g) || []).length, 1);
-  assert.equal((cardsSrc.match(/\.id\('assistant\.plan\.edit'\)/g) || []).length, 1);
+  // Duplicate plan IDs resolved across all card owners.
+  const allCards = cardsSrc + '\n' + readEts('components/AssistantApprovalCard.ets');
+  assert.equal((allCards.match(/\.id\('assistant\.plan\.start'\)/g) || []).length, 1);
+  assert.equal((allCards.match(/\.id\('assistant\.plan\.edit'\)/g) || []).length, 1);
   assert.match(cardsSrc, /\.id\('tray\.plan\.start'\)/);
   assert.match(cardsSrc, /\.id\('tray\.plan\.edit'\)/);
 
@@ -489,7 +491,7 @@ test('Wave43D Area 3: Blocked claude_bg archive/delete (#26069), optimistic arch
   assert.match(pinnedSrc, /\.accessibilityText\(tr\('progress_sort_button'\)\)/);
   assert.match(pinnedSrc, /\.accessibilityText\(action\.title \|\| tr\('progress_undo_action'\)\)/);
 
-  const cardsSrc = readEts('components/AssistantCards.ets');
+  const cardsSrc = readEts('components/AssistantTrayPanel.ets');
   assert.match(cardsSrc, /PinnedProgressActionStrip\(/);
 
   const todoWsSrc = readEts('models/TodoWorkspace.ets');
@@ -553,7 +555,10 @@ test('Wave43D Area 4: BotMux timestamp wiring + remaining 5.8 TimeRule call site
   const ownedUiFiles = [
     'models/AssistantFeed.ets',
     'components/AssistantCards.ets',
+    'components/AssistantApprovalCard.ets',
     'components/AssistantPlanCard.ets',
+    'components/AssistantTrayPanel.ets',
+    'components/AssistantTaskBoard.ets',
     'models/ClientModel.ets',
     'models/SessionArchive.ets',
     'components/Conversation.ets',

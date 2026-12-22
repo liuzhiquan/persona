@@ -246,8 +246,8 @@ func TestCodexCatalogNotProbed(t *testing.T) {
 		{"no codex", "", nil},
 		{"no key", "0.167.0", func(l *proto.ManagedLauncher) { l.APIKey = "" }},
 		{"key emptied by the provider's env", "0.167.0", func(l *proto.ManagedLauncher) { l.Env = "OPENAI_API_KEY=" }},
-		{"its own provider", "0.167.0", func(l *proto.ManagedLauncher) { l.Args = []string{"-c", "model_provider=mine"} }},
-		{"a profile", "0.167.0", func(l *proto.ManagedLauncher) { l.Args = []string{"--profile", "work"} }},
+		{"its own provider", "0.167.0", func(l *proto.ManagedLauncher) { l.Args = []string{"-c=model_provider=mine"} }},
+		{"a profile", "0.167.0", func(l *proto.ManagedLauncher) { l.Args = []string{"--config", "profile=work"} }},
 		{"a Claude provider", "0.167.0", func(l *proto.ManagedLauncher) { l.Agent = "" }},
 		{"a base with a query", "0.167.0", func(l *proto.ManagedLauncher) { l.BaseURL += "?team=a" }},
 	} {

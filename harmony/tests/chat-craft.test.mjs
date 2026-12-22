@@ -79,6 +79,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   const markdown = read('components/MarkdownText.ets');
   const conversation = read('components/Conversation.ets');
   const cards = read('components/AssistantCards.ets');
+  const tray = read('components/AssistantTrayPanel.ets');
   const welcome = read('components/AssistantWelcome.ets');
   const decisions = read('components/InteractionDecisionForm.ets');
   const tools = read('components/SessionTools.ets');
@@ -87,6 +88,9 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   for (const [name, src] of [
     ['Conversation.ets', conversation],
     ['AssistantCards.ets', cards],
+    ['AssistantApprovalCard.ets', read('components/AssistantApprovalCard.ets')],
+    ['AssistantTrayPanel.ets', tray],
+    ['AssistantTaskBoard.ets', read('components/AssistantTaskBoard.ets')],
     ['AssistantPlanCard.ets', read('components/AssistantPlanCard.ets')],
     ['InteractionDecisionForm.ets', decisions]
   ]) {
@@ -107,7 +111,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.doesNotMatch(markdown, /#2EFFFFFF/);
 
   // Conversation MessageSurface aligns with iOS ChatBox.persona (#F0F0F3 / #2A2A2E via Colors.messageSurfaceOwn) and borderless/shadowless Glass bubbles.
-  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct ChatSendStatus'));
+  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct RunningTurnLabel'));
   assert.doesNotMatch(surface, /Colors\.control/);
   assert.ok(surface.includes('Colors.messageSurfaceOwn'));
   assert.ok(surface.includes('PhoneStyle.cardBorder'));
@@ -126,13 +130,14 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.match(composerBlock, /if \(this\.model\.demo\) Haptics\.tap\(\); this\.openAttachmentChooser\(event\)/);
 
   // AssistantCards tray chips are borderless/shadowless in Glass with colored status dots, press scale, and haptics; trayList floats with Liquid Glass.
-  const dock = cards.slice(cards.indexOf('@Builder decisionEntry()'), cards.indexOf('private receiptTodo('));
+  const dock = cards.match(/^  @Builder taskDock\(\) \{[^]*?^  }/m)?.[0];
+  assert.ok(dock, 'missing task dock builder');
   assert.ok(dock.includes('trayDotColor'));
   assert.ok(dock.includes('PhoneStyle.cardBorder'));
   assert.ok(dock.includes('PhoneStyle.cardElevation'));
   assert.ok(dock.includes('MotionTokens.pressScale'));
   assert.ok(dock.includes('Haptics.tap()'));
-  const trayList = cards.slice(cards.indexOf('@Builder trayList()'), cards.indexOf('private metric('));
+  const trayList = tray.slice(tray.indexOf('@Builder trayList()'), tray.indexOf('private trayEmptyText('));
   assert.ok(trayList.includes('BlurStyle.COMPONENT_THICK'));
   assert.ok(trayList.includes('PhoneStyle.floatingElevation'));
   assert.ok(trayList.includes('PhoneStyle.floatingBorder'));

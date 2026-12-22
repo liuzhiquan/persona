@@ -590,9 +590,15 @@ func timelineBriefFacts(it assistantwire.FeedItem, facts *timelinewire.SafetyFac
 	if len(body.Failed) > 0 || body.FailedTotal > 0 {
 		facts.FailureOrAlert = true
 	}
-	if len(body.Waiting) > 0 || len(body.Accept) > 0 || len(body.Progress) > 0 || body.ProgressTotal > 0 ||
+	if len(body.Waiting) > 0 || len(body.Progress) > 0 || body.ProgressTotal > 0 ||
 		len(body.Later) > 0 || body.LaterTotal > 0 || len(body.DeferredSupervision) > 0 || len(body.PRFollowups) > 0 {
 		facts.Pending = true
+	}
+	for _, row := range body.Accept {
+		if !row.Handled {
+			facts.Pending = true
+			break
+		}
 	}
 	for _, d := range body.Directions {
 		if d.Open > 0 || d.Active > 0 || d.Undispatched > 0 || len(d.Waits) > 0 {

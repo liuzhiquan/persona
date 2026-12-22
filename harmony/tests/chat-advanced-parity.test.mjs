@@ -799,10 +799,11 @@ test('UI files contain zero hardcoded hex literals and preserve all required Wav
   assert.match(conv, /ContextUsagePill\(/);
   assert.match(conv, /InPlaceEditBubble\(/);
   assert.match(conv, /HistoryBranchBanner\(/);
-  assert.doesNotMatch(conv, /this\.tailDisclosure!\.count/, 'RewoundTailRow must not force-unwrap nullable tailDisclosure during @ComponentV2 VSync teardown');
-  assert.match(conv, /count:\s*this\.tailDisclosure\?\.count\s*\?\?\s*0/);
-  assert.doesNotMatch(conv, /this\.sessionIssue!\.label/, 'AgentEventLine identity must not force-unwrap nullable sessionIssue');
-  assert.doesNotMatch(conv, /event:\s*this\.sessionIssue!/, 'AgentEventLine event param must provide fallback instead of force-unwrapping nullable sessionIssue');
+  const transcript = readFileSync(new URL('components/ConversationTranscriptList.ets', etsRoot), 'utf8');
+  assert.doesNotMatch(conv + transcript, /this\.tailDisclosure!\.count/, 'RewoundTailRow must not force-unwrap nullable tailDisclosure during @ComponentV2 VSync teardown');
+  assert.match(transcript, /count:\s*this\.tailDisclosure\?\.count\s*\?\?\s*0/);
+  assert.doesNotMatch(conv + transcript, /this\.sessionIssue!\.label/, 'AgentEventLine identity must not force-unwrap nullable sessionIssue');
+  assert.doesNotMatch(conv + transcript, /event:\s*this\.sessionIssue!/, 'AgentEventLine event param must provide fallback instead of force-unwrapping nullable sessionIssue');
   assert.doesNotMatch(conv, /this\.sessionDiagnostics!\.(?:compactLabel|tier)/, 'Diagnostics pill must safely optional-chain nullable sessionDiagnostics');
   const convControllers = readFileSync(new URL('components/ConversationControllers.ets', etsRoot), 'utf8');
   assert.match(conv, /runConversationConfirmRewind\(/);

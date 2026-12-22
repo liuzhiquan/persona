@@ -796,6 +796,19 @@ test('a cached transcript preview publishes only into the selection that request
   assert.deepEqual(seen, [['Local preview']]);
 });
 
+test('only a locally staged message notifies its composer, before transport starts', async () => {
+  const {model} = fixture();
+  const events = [];
+  const staged = () => { events.push('staged'); throw new Error('view detached'); };
+  model.repository.send = async () => { events.push('transport'); return {ok:true}; };
+  model.prepareMessageText = () => 'x'.repeat(100001);
+  assert.equal(await model.send(undefined, undefined, staged), false);
+  assert.deepEqual(events, []);
+  model.prepareMessageText = text => text;
+  assert.equal(await model.send(undefined, undefined, staged), true);
+  assert.deepEqual(events, ['staged', 'transport']);
+});
+
 test('send feedback belongs to the current input and distinguishes acceptance, transcript echo and actual reply', async () => {
   const {model} = fixture(), received = deferred(), response = deferred();
   model.sourceContext = ''; model.draft = 'same request text';

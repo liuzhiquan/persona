@@ -373,7 +373,8 @@ test('Wave 29A UI components wire dual shadows, smoothstep EdgeFade, skeletons, 
   const conv = readEts('components/Conversation.ets');
   assert.match(conv, /PhoneStyle\.usesBlurMaterial\(/);
   assert.doesNotMatch(conv, /this\.model\.style !== 'beautiful' \? BlurStyle\.COMPONENT_THICK/);
-  assert.match(conv, /BeautifulSendStatusAccessory\(/);
+  const transcript = readEts('components/ConversationTranscriptList.ets');
+  assert.match(transcript, /BeautifulSendStatusAccessory\(/);
   assert.match(conv, /PixelLoader\(/);
   assert.match(conv, /beautifulStyle:\s*this\.model\.style === 'beautiful'/);
 
@@ -621,9 +622,10 @@ test('PR #22380 review regressions (#1–#8) and polish invariants stay enforced
 
   // Polish checks: no duplicate timer/loader in Conversation, PhoneStyle padding rim, AssistantWelcome notification_settings & focus fallback
   const conv = readEts('components/Conversation.ets');
-  assert.match(conv, /onFocusComposer:\s*\(\)\s*=>\s*this\.requestFocusSafely\('chat\.input'\)/);
-  assert.match(conv, /startedAt:\s*this\.model\.sendFeedbackStartedAt\(\)/);
-  assert.doesNotMatch(conv, /PixelLoader\([\s\S]{0,160}RunningTurnLabel/);
+  assert.match(conv, /onFocusComposer:\s*\(\): void\s*=>\s*this\.requestFocusSafely\('chat\.input'\)/);
+  const transcript = readEts('components/ConversationTranscriptList.ets');
+  assert.match(transcript, /startedAt:\s*this\.model\.sendFeedbackStartedAt\(\)/);
+  for (const source of [conv, transcript]) assert.doesNotMatch(source, /PixelLoader\([\s\S]{0,160}RunningTurnLabel/);
 
   const phoneStyle = readEts('design/PhoneStyle.ets');
   assert.match(phoneStyle, /\.padding\(\{\s*left:\s*Math\.min\(this\.radius \* 0\.4,\s*10\),\s*right:\s*Math\.min\(this\.radius \* 0\.4,\s*10\)\s*\}\)/);

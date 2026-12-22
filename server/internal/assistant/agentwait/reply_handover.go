@@ -43,7 +43,8 @@ type replyWakeHandoverBatchWire struct {
 	WakeKey           string
 	ReplyWake         ReplyWakeMode `json:",omitzero"`
 	ReplyWakeInterval time.Duration
-	ReplyWakeDue      time.Time `json:",omitzero"`
+	ReplyWakeDue      time.Time                `json:",omitzero"`
+	PolicyBatches     []ReplyWakeHandoverBatch `json:",omitempty"`
 }
 
 // ReplyWakeHandoverBatch carries a policy and its fixed deadline between manager writers.
@@ -61,7 +62,30 @@ func (b ReplyWakeHandoverBatch) WakeKey() string                             { r
 func (b ReplyWakeHandoverBatch) ReplyWake() ReplyWakeMode                    { return b.wire.ReplyWake }
 func (b ReplyWakeHandoverBatch) ReplyWakeInterval() time.Duration            { return b.wire.ReplyWakeInterval }
 func (b ReplyWakeHandoverBatch) ReplyWakeDue() time.Time                     { return b.wire.ReplyWakeDue }
-func (b ReplyWakeHandoverBatch) MarshalJSON() ([]byte, error)                { return json.Marshal(b.wire) }
+func (b ReplyWakeHandoverBatch) PolicyBatches() []ReplyWakeHandoverBatch     { return b.wire.PolicyBatches }
+
+// WithPolicyBatches preserves additional policies while replacing the legacy immediate payload.
+func (b ReplyWakeHandoverBatch) WithPolicyBatches(other []ReplyWakeHandoverBatch) ReplyWakeHandoverBatch {
+	b.wire.PolicyBatches = append([]ReplyWakeHandoverBatch{}, other...)
+	return b
+}
+
+// WithPolicyBatch adds one non-immediate policy without changing the legacy payload.
+func (b ReplyWakeHandoverBatch) WithPolicyBatch(other ReplyWakeHandoverBatch) ReplyWakeHandoverBatch {
+	b.wire.PolicyBatches = append(append([]ReplyWakeHandoverBatch{}, b.wire.PolicyBatches...), other)
+	return b
+}
+
+// AllBatches returns the non-empty legacy payload and every additional policy for a new reader.
+func (b ReplyWakeHandoverBatch) AllBatches() []ReplyWakeHandoverBatch {
+	out := make([]ReplyWakeHandoverBatch, 0, 1+len(b.wire.PolicyBatches))
+	if len(b.wire.Targets) > 0 || b.wire.WakeKey != "" {
+		out = append(out, b)
+	}
+	return append(out, b.wire.PolicyBatches...)
+}
+
+func (b ReplyWakeHandoverBatch) MarshalJSON() ([]byte, error) { return json.Marshal(b.wire) }
 func (b *ReplyWakeHandoverBatch) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, &b.wire)
 }

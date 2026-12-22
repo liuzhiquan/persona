@@ -23,12 +23,27 @@ type meetingFollowup struct {
 type MeetingFollowup = meetingFollowup
 
 // TerminalState is the authoritative completion state of one recording's
-// meta document.
+// meta document. The minutes and title fields are the persisted orchestration
+// markers, read-only so callers can distinguish a first hub end from a
+// repeated stop after a process restart.
 type terminalState struct {
 	Revision int64
 	Complete bool
 	EndedAt  time.Time
 	Stopped  bool
+
+	MinutesState   MinutesState
+	MinutesAsked   bool
+	MinutesRev     int64
+	MinutesVersion int
+	MinutesAsks    int
+
+	Title       string
+	Renamed     string
+	AITitle     string
+	AITitleFrom string
+	LiveTitles  int
+	LiveTitleAt time.Time
 }
 
 // TerminalState is the exported alias.
@@ -67,6 +82,19 @@ func (s *Service) RecordingTerminal(ctx context.Context, id string) (*TerminalSt
 		Complete: m.Complete,
 		EndedAt:  m.EndedAt,
 		Stopped:  m.Stopped(),
+
+		MinutesState:   m.MinutesState,
+		MinutesAsked:   m.MinutesAsked,
+		MinutesRev:     m.MinutesRev,
+		MinutesVersion: m.MinutesVersion,
+		MinutesAsks:    m.MinutesAsks,
+
+		Title:       m.Title,
+		Renamed:     m.Renamed,
+		AITitle:     m.AITitle,
+		AITitleFrom: m.AITitleFrom,
+		LiveTitles:  m.LiveTitles,
+		LiveTitleAt: m.LiveTitleAt,
 	}, nil
 }
 

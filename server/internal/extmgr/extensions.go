@@ -1555,7 +1555,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			}
 			s.Args = rt.Args
 		}
-		s.Dir = p.Dir
+		s.Dir, s.Resources = p.Dir, rt.Resources
 		s.CleanEnv = id == imessageExtensionID || p.Record.UsesPublicRuntime() || p.Record.Source == extension.SourceDev // not the hub's own credentials
 		dataDir := ps.reg.DataDir(id)
 		if err := os.MkdirAll(dataDir, 0o700); err != nil {

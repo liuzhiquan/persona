@@ -478,7 +478,10 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
     'components/InteractionDecisionForm.ets',
     'components/AgentPendingCards.ets',
     'components/AssistantCards.ets',
+    'components/AssistantApprovalCard.ets',
     'components/AssistantPlanCard.ets',
+    'components/AssistantTrayPanel.ets',
+    'components/AssistantTaskBoard.ets',
     'components/AssistantBriefCard.ets',
     'models/AssistantFeed.ets',
     'components/ShellNeedsYou.ets',
@@ -600,7 +603,7 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
   assert.doesNotMatch(pendingCardsSrc, /@Param\s+inTray/);
   assert.doesNotMatch(pendingCardsSrc, /putDecisionAsideLater|dismissTodoDecision/);
 
-  const cardsSrc = readEts('components/AssistantCards.ets');
+  const cardsSrc = readEts('components/AssistantCards.ets') + '\n' + readEts('components/AssistantTrayPanel.ets');
   assert.match(cardsSrc, /card_action_all_tasks/);
   assert.match(cardsSrc, /card_action_put_it_aside/);
   assert.match(cardsSrc, /card_action_answer_another_way/);
@@ -615,9 +618,13 @@ test('UI source guards: zero hex literals, zero JSON.stringify ForEach keys, D4 
   assert.match(cardsSrc, /this\.model\.updateDraft\(/);
   assert.match(cardsSrc, /trayVerifyDrawerOpen = false/);
   assert.match(cardsSrc, /setWaveTrayInputFocus/);
-  assert.match(cardsSrc, /Wire\.text\(item,'kind'\)==='today'/);
+  assert.match(cardsSrc, /Wire\.text\(this\.item!,'kind'\)==='today'/);
   assert.doesNotMatch(cardsSrc, /persona:\/\/compose\?text=/);
-  assert.doesNotMatch(cardsSrc.slice(cardsSrc.indexOf('@Builder decisionNavigation()'), cardsSrc.indexOf('@Builder questionCard(')), /Circle\(/);
+  const approval = readEts('components/AssistantApprovalCard.ets');
+  assert.doesNotMatch(approval, /persona:\/\/compose\?text=/);
+  const navigation = approval.match(/^  @Builder decisionNavigation\(\) \{[^]*?^  }/m)?.[0];
+  assert.ok(navigation, 'missing decision navigation builder');
+  assert.doesNotMatch(navigation, /Circle\(/);
 
   const briefSrc = readEts('components/AssistantBriefCard.ets');
   assert.match(briefSrc, /card_action_today_title/);

@@ -47,6 +47,9 @@ func TestRefreshEdgeFailedExecReopensRouteAndControl(t *testing.T) {
 	requireNoError(t, err)
 	before, err := Status(control)
 	requireNoError(t, err)
+	if got := getBody(t, te.url+"/refresh?hold=1"); got != ErrBusy.Error() {
+		t.Fatalf("preflight veto reached the unconfirmed Edge: %q", got)
+	}
 	if !before.EdgeReplaced || !before.EdgeRefresh || !strings.Contains(getBody(t, te.url+"/refresh"), "confirmed local slot") {
 		t.Fatalf("unconfirmed refresh was not refused: %+v", before)
 	}

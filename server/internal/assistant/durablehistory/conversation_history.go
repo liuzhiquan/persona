@@ -570,12 +570,19 @@ func (s *Component) Answer(ctx context.Context, machine, method string, raw json
 // metadata is computed before folding so its anchors still describe the source round. Unnegotiated pages never gain
 // a field or change their item behavior.
 func FinalizePage(page Page, p Params) Page {
+	tailTruncated := pageTailTruncated(page, p)
 	if timelineRequested(p) {
-		opts := backgroundFoldOptions(page.Items, p)
+		opts := backgroundFoldOptions(page.Items, p).WithPageTailTruncated(tailTruncated)
 		page.TimelineEntries = transcript.TimelineEntries(page.Items, opts)
 	}
-	page.Items = FinalizeItems(page.Items, p)
+	page.Items = finalizeItems(page.Items, p, tailTruncated)
 	return page
+}
+
+// pageTailTruncated reports that newer items beyond the loaded page were not part of this read, so its final round
+// cannot claim a stable complete range. A forward cursor is likewise not an ordinary latest-tail read.
+func pageTailTruncated(page Page, p Params) bool {
+	return page.MoreAfter || page.More || p.Before != nil && *p.Before > 0 || p.Through != nil || p.After != nil
 }
 
 func timelineRequested(p Params) bool {
@@ -605,9 +612,13 @@ func selectedFoldClasses(raw string) map[timelinewire.TimelineEntryClass]bool {
 // across whole rounds, so a background placeholder never leaves nested in-turn folds behind; ordinary real-user
 // turns then go through the existing FoldWork rules unchanged.
 func FinalizeItems(items []proto.Item, p Params) []proto.Item {
+	return finalizeItems(items, p, pageTailTruncated(Page{}, p))
+}
+
+func finalizeItems(items []proto.Item, p Params, tailTruncated bool) []proto.Item {
 	latest := p.Before == nil || *p.Before <= 0
 	if (p.FoldBackground || p.FoldClasses != "") && p.After == nil && p.Through == nil && !p.Strict {
-		opts := backgroundFoldOptions(items, p)
+		opts := backgroundFoldOptions(items, p).WithPageTailTruncated(tailTruncated)
 		if p.FoldClasses != "" {
 			items = transcript.FoldBackgroundSelected(items, opts, selectedFoldClasses(p.FoldClasses))
 		} else {

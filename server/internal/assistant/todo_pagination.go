@@ -46,9 +46,7 @@ type todoPage struct {
 }
 
 var (
-	errTodoPageLimit   = todolist.ErrPageLimit
-	errTodoPageCursor  = todolist.ErrPageCursor
-	errTodoClosedLimit = todolist.ErrClosedLimit
+	errTodoPageCursor = todolist.ErrPageCursor
 )
 
 func decodeTodoPageCursor(raw string) (todoPageCursor, error) {

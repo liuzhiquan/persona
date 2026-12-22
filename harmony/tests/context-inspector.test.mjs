@@ -161,10 +161,10 @@ function host() {
   c.lines=messages.map(m=>({id:'row-'+m.id,message:m}));
   c.lineIndexCache={get:(lines,v,mode,id)=>lines.findIndex(l=>l.id===id)};
   c.hiddenProcessAnchors=new Map();
-  c.scroller={scrollToIndex:(...args)=>scrolls.push(args)};
+  c.reading={scroller:{scrollToIndex:(...args)=>scrolls.push(args)},readingPrefix:()=>2};
   c.mounted=true;c.active=true;c.model.manager='owner';c.model.generation=1;
   c.model.scope=()=>c.model.manager;c.model.connectionGeneration=()=>c.model.generation;
-  c.environment={reduceMotion:true};c.readingPrefix=()=>2;
+  c.environment={reduceMotion:true};
   return {c,scrolls,reads:()=>reads};
 }
 test('open is explicit, scoped and single-shot; jumps use the current message index and reading prefix',()=>{
@@ -285,7 +285,7 @@ for(const kind of ['collaboration','next_step']){
     assert.doesNotMatch(payloads(c.contextView),/private-receipt|Shown in the next-step box/);
     assert.equal(c.contextView.top[0],entries[0]);
     c.jumpToContextSource(entries[0]);
-    assert.deepEqual(scrolls,[[c.readingPrefix()+c.lines.indexOf(card),false,'center']]);
+    assert.deepEqual(scrolls,[[c.reading.readingPrefix()+c.lines.indexOf(card),false,'center']]);
   });
 
   test('a removed, historical or foreign '+kind+' card cannot supply a jump',()=>{

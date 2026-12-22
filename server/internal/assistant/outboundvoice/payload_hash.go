@@ -820,7 +820,7 @@ func IsBotGroupRuleDefault(prepHasCapOutbound bool, prepOptions []assistantwire.
 	for _, opt := range prepOptions {
 		if opt.Key == defaultSender && !opt.Disabled &&
 			!IsBotInviteOption(opt) &&
-			opt.OptionKey == "bot" &&
+			(opt.OptionKey == "bot" || IsGroupBotKey(opt.Key) && opt.ResolvedTarget == target && opt.DispatchTarget == target) &&
 			opt.Connector == "larkcli" &&
 			opt.Identity == connectorwire.OutboundIdentityBot &&
 			opt.ChatScope == connectorwire.OutboundChatScopeGroup &&

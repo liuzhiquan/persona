@@ -16,6 +16,9 @@ func ShouldTrackReplyWake(exit bool, attachments int, obs *Result) bool {
 	return obs == nil || obs.State == "" || obs.State == "timeout" || obs.State == "unavailable"
 }
 
+// ReplySendIsOlder reports whether a late send must not replace a newer tracked send.
+func ReplySendIsOlder(sentAt, trackedSentAt time.Time) bool { return sentAt.Before(trackedSentAt) }
+
 // ReplyWakeMode is the closed set of ordinary agent_send reply wake policies.
 // Its zero value is immediate so existing callers and persisted signals keep their behavior.
 type ReplyWakeMode struct{ name string }
@@ -60,14 +63,6 @@ func (m *ReplyWakeMode) UnmarshalJSON(raw []byte) error {
 	parsed, _ := ParseReplyWakeMode(text)
 	*m = parsed
 	return nil
-}
-
-// IDSuffix keeps immediate signal IDs unchanged and isolates other policies in the same queue.
-func (m ReplyWakeMode) IDSuffix() string {
-	if m == ReplyWakeImmediate {
-		return ""
-	}
-	return ":" + m.String()
 }
 
 // ReplyWakePolicy is the validated per-send reply policy. Interval applies only to deferred mode.
@@ -167,6 +162,20 @@ func (d ReplyWakeDecision) Trace(supervisor, todo string) string {
 	return fmt.Sprintf("supervisor=%s todo=%s %s: %s", supervisor, todo, d.action.String(), d.reason)
 }
 
+// LogReplyWakeDecision emits one non-sensitive decision trace when it exists.
+func LogReplyWakeDecision(logf func(string, ...any), supervisor, todo string, decision ReplyWakeDecision) {
+	if trace := decision.Trace(supervisor, todo); trace != "" {
+		logf("agent_send reply wake: %s", trace)
+	}
+}
+
+// LogReplyWakeTraces emits every collected decision without reply text or other sensitive content.
+func LogReplyWakeTraces(logf func(string, ...any), traces []string) {
+	for _, trace := range traces {
+		logf("agent_send reply wake: %s", trace)
+	}
+}
+
 // ReplyWakeWindow owns one supervisor/to-do/policy batch's fixed deferred deadline.
 // Reset starts a new window after the old batch is delivered or retired.
 type ReplyWakeWindow struct {
@@ -182,6 +191,9 @@ func NewReplyWakeWindow(policy ReplyWakePolicy) ReplyWakeWindow {
 // Policy returns the validated settings that started this window.
 func (w *ReplyWakeWindow) Policy() ReplyWakePolicy { return w.policy }
 
+// SetPolicy applies the next send's policy without moving an existing deadline.
+func (w *ReplyWakeWindow) SetPolicy(policy ReplyWakePolicy) { w.policy = policy }
+
 // RestoreReplyWakeWindow restores a live handover without changing its anchored deadline.
 func RestoreReplyWakeWindow(policy ReplyWakePolicy, due time.Time) ReplyWakeWindow {
 	w := NewReplyWakeWindow(policy)
@@ -196,6 +208,18 @@ func (w *ReplyWakeWindow) Deadline() time.Time { return w.due }
 
 // Reset clears only the deadline; the per-send policy remains unchanged.
 func (w *ReplyWakeWindow) Reset() { w.due = time.Time{} }
+
+// MergeReplyWakeTiming keeps the earliest delivery time and the interval that produced it.
+// A zero deadline means immediate delivery and always wins over a deferred deadline.
+func MergeReplyWakeTiming(curNotBefore time.Time, curInterval time.Duration, nextNotBefore time.Time, nextInterval time.Duration) (time.Time, time.Duration) {
+	if curNotBefore.IsZero() || nextNotBefore.IsZero() {
+		return time.Time{}, nextInterval
+	}
+	if curNotBefore.Before(nextNotBefore) {
+		return curNotBefore, curInterval
+	}
+	return nextNotBefore, nextInterval
+}
 
 // Admit applies one policy to the settled and pending targets of a batch.
 func (w *ReplyWakeWindow) Admit(pendingWakeKey string, total, settled int, newSettled, urgent bool) bool {
@@ -221,6 +245,9 @@ func (w *ReplyWakeWindow) Admit(pendingWakeKey string, total, settled int, newSe
 func (w *ReplyWakeWindow) Decide(at time.Time, urgent ...bool) ReplyWakeDecision {
 	if len(urgent) > 0 && urgent[0] {
 		return ReplyWakeDecision{action: ReplyWakeDelivered, reason: "urgent outcome bypasses the ordinary reply wake policy"}
+	}
+	if at.IsZero() && w.policy.Mode() == ReplyWakeDeferred {
+		return ReplyWakeDecision{action: ReplyWakeSuppressed, reason: "no settled reply can anchor a deferred deadline"}
 	}
 	switch w.policy.Mode() {
 	case ReplyWakeNone:

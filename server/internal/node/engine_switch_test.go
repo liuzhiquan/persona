@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -556,6 +557,38 @@ func TestSwitchShareKeepsTheRecordOfTheSessionAnEngineSwitchStarts(t *testing.T)
 	}
 }
 
+// A switch under way is listed as one until it ends, however long before its message it was picked: its row and the
+// session's own still show it past switchMaxAge while the other engine starts, or while the thread of a Codex it started
+// is looked for late (watchLateCodex; a row of its own when nothing else lists the session), and neither a launcher of
+// the same engine picked since nor a later look that ended hides it. The thread's record and the stretch's own (an
+// Antigravity pane's conversation, as carryOutEngine names it) are kept for the next connection's Node (#33523).
+func TestASwitchUnderWayIsListedPastItsAge(t *testing.T) {
+	ps := proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now().Add(-switchMaxAge - time.Second)}
+	for _, late := range []bool{false, true} {
+		n, _ := testNode(t)
+		row, leg := proto.Session{SessionID: sidA, Starting: !late, SessionPending: &proto.SessionPending{PendingSwitch: &ps}}, "agy-c1"
+		if late {
+			defer n.switches().looking(row, leg)()
+			n.switches().looking(row, sidA)()
+			n.state.put(sidA, sessionState{Launcher: "claude", PendingSwitch: &proto.PendingSwitch{Launcher: "claude-b", At: time.Now()}})
+		} else if n.putPendingSwitch(sidA, &ps); n.switches().begin(sidA, row) {
+			defer n.switches().end(sidA)
+			n.switches().carrying(sidA, leg)
+		}
+		listed := slices.DeleteFunc(n.sessionList(t.Context(), false), func(s proto.Session) bool { return s.SessionID != sidA })
+		for _, s := range append(listed, proto.Session{SessionID: sidA}) {
+			if n.decorate(&s); len(listed) != 1 || s.PendingSwitchValue() == nil || s.PendingSwitchValue().Agent != "codex" {
+				t.Errorf("a switch under way (late %v) past switchMaxAge is not listed (%d rows): %+v", late, len(listed), s.SessionPending)
+			}
+		}
+		for id, v := range map[string]sessionState{switchedThread: {EngineHistory: []proto.EngineLeg{{SessionID: leg, Agent: "agy"}}}, leg: {}} {
+			if !n.switches().keep(n, id, v) {
+				t.Errorf("the record of %s, of a switch (late %v), is not kept", id, late)
+			}
+		}
+	}
+}
+
 // The model a launcher names for itself goes into the handoff block for the apps to show: the list's placeholder for a
 // launcher that names none is not a model, so the block names none then.
 func TestLauncherDefaultModelSkipsThePlaceholder(t *testing.T) {
@@ -649,6 +682,10 @@ func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
 	if st, _ := n.state.get(sidA); bound == sidA || st.Pane == "w1:p1" || !guarded {
 		t.Fatalf("the pane is still the old session's (bound %q, record %q) or open to a guess (%v)", bound, st.Pane, guarded)
 	}
+	row := proto.Session{SessionID: sidA} // listed as switching while the thread is looked for: it may yet make a session (#33523)
+	if n.decorate(&row); row.PendingSwitchValue() == nil {
+		t.Error("the switch whose thread is looked for late is not listed")
+	}
 	// The thread comes up after all.
 	got := files()
 	if len(got) != 1 {
@@ -663,6 +700,7 @@ func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
 	if st, _ := n.state.get(sidA); st.EngineHistory != nil {
 		t.Errorf("the old session still carries the history: %+v", st)
 	}
+	waitWithin(t, 15*time.Second, "the late look to end", func() bool { return n.switches().lateOf(sidA) == nil })
 }
 
 // The same for a claude the switch's first prompt was typed to without herdr saying it went (another error than one of

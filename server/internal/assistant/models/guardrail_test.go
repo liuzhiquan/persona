@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/quotaroute"
+	"github.com/nwverse/persona/server/internal/devices"
 )
 
 func TestGuardrailWorkloadMatrix(t *testing.T) {
@@ -97,6 +99,59 @@ func TestGuardrailIncompleteKnownLevelAndFailOpen(t *testing.T) {
 	}
 	if _, ok := missing.PoolGuardrail(missing.Pools()[0]); ok {
 		t.Fatal("a document without guardrails must not invent one")
+	}
+}
+
+func TestCandidateQuotaAndPreviewUseModelGuardrails(t *testing.T) {
+	now := time.Unix(1000, 0)
+	doc := devices.NewUsageQuotaDocument("example", "sample", []byte(`{"schema":"quota/1",
+		"pools":[{"id":"shared","provider":"example","pool_kind":"unlimited","launchers":["sample"]}],
+		"model_guardrails":[{"id":"limit","provider":"example","mode":"hard_pool","level":"blocked","models":["large-*"]}],
+		"guardrails":[{"id":"default","provider":"example","mode":"soft_tiered","level":"normal","warning":true}]
+	}`), now, false)
+	c, _, _ := quotaRoutingService(t, doc)
+	snaps := c.quotaSnapshots(now)
+	cfg := quotaroute.DefaultConfig()
+	for _, model := range []string{"large-one", "other", ""} {
+		cand := TierCandidate{Launcher: "sample", Model: model}
+		score, source := c.candidateQuota(t.Context(), TierRankInput{}, cand, TierCandidateCheck{}, snaps, nil, cfg, now)
+		r := c.readGuardrail(t.Context(), snaps, "", "sample", model, quotaroute.WorkloadInteractiveMain, now, false)
+		wantBlock, wantWarning := model == "large-one", model != "large-one"
+		d, ok := score.Guardrail()
+		if source != quotaSourceDocument || !ok || (score.State() == quotaroute.StateBlocked) != wantBlock ||
+			r.blocked() != wantBlock || r.warning() != wantWarning || d.Warning() != r.warning() {
+			t.Errorf("model %q: source %q, score %s, decision %+v, preview %+v", model, source, score.State(), d, r)
+		}
+	}
+	auto := c.autoQuotaCandidates(t.Context(), cfg, quotaroute.ClassExecution, "", "machine", "", nil, now)
+	if len(auto) != 1 || auto[0].launcher != "sample" {
+		t.Fatalf("unnamed candidate inherited a model limit: %+v", auto)
+	}
+}
+
+func TestGuardrailTransitionsStayQuietAcrossModelsInOnePool(t *testing.T) {
+	now := time.Unix(1000, 0)
+	snap, ok := quotaroute.Parse([]byte(`{"schema":"quota/1",
+		"pools":[{"id":"shared","provider":"example","pool_kind":"unlimited","launchers":["sample"]}],
+		"model_guardrails":[{"id":"limit","provider":"example","mode":"hard_pool","level":"blocked","models":["large-*"]}],
+		"guardrails":[{"id":"limit","provider":"example","mode":"soft_tiered","level":"normal"}]
+	}`), now)
+	if !ok {
+		t.Fatal("quota document did not parse")
+	}
+	snaps := []quotaSnapshot{{source: "example", launcher: "sample", snap: snap}}
+	host := &serviceHost{FakeBase: platformtest.NewBase(t)}
+	c := New(host)
+	for range 3 {
+		for _, model := range []string{"large-one", "other", "large-two", "other"} {
+			r := c.guardrailFor(t.Context(), snaps, "", "sample", model, quotaroute.WorkloadInteractiveMain, now)
+			if !r.found || r.blocked() != (model != "other") {
+				t.Fatalf("model %q: unexpected guardrail reading %+v", model, r)
+			}
+		}
+	}
+	if logs := host.Logs(); len(logs) != 1 || logs[0] != "quota guardrail source=example pool=shared level=blocked previous=none" {
+		t.Fatalf("expected only the initial hard limit, got %v", logs)
 	}
 }
 

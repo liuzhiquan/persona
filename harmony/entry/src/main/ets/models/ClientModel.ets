@@ -8003,7 +8003,11 @@ export class ClientModel {
     try { await this.persistDraft();await new ChatDraftStore(this.local).discardForwardMedia(key,before,this.sourceContext); }
     catch (_) { if(this.target()===key && this.draftRevision===current){this.sourceContext=before;this.draftRevision=old;this.error='cache_unavailable';} }
   }
-  async send(admit?: () => boolean, choiceText?: string): Promise<boolean> {
+  private notifyMessageStaged(onStaged?: () => void): void {
+    // A detached view must not interrupt delivery of an already staged message.
+    try { onStaged?.(); } catch (_) {}
+  }
+  async send(admit?: () => boolean, choiceText?: string, onStaged?: () => void): Promise<boolean> {
     if (admit && !admit()) return false;
     const fromDraft = choiceText === undefined, text = choiceText ?? this.draft;
     if (utf8Bytes(text) > 100000) { this.error = 'chat_attachment_text_too_large'; return false; }
@@ -8016,23 +8020,24 @@ export class ClientModel {
         const isAsst = this.selected.kind === 'conversation' || Wire.bool(cur.data(), 'assistant');
         const applySwitch = !isAsst && (!!Wire.text(Wire.object(cur.data(), 'pending_switch'), 'launcher') || !!Wire.text(Wire.object(this.selected.data(), 'pending_switch'), 'launcher'));
         this.demoRepository.sendLocal(this.selected, prepared, applySwitch);
+        this.notifyMessageStaged(onStaged);
         if (fromDraft) { this.sourceContext = ''; this.updateDraft(''); }
         await this.refresh();
         await this.loadChat(this.selected); return true;
       } catch (error) { this.failure(error as Error); return false; }
     }
     return this.dispatchMessage(this.repo(), this.selected, prepared, [], this.generation, this.scope(), this.target(),
-      fromDraft ? text : undefined, fromDraft ? this.sourceContext : '', '', admit);
+      fromDraft ? text : undefined, fromDraft ? this.sourceContext : '', '', admit, '', onStaged);
   }
-  async sendPrepared(prepared: PreparedAttachmentSend, draft: string, context: string, admit?: () => boolean): Promise<boolean> {
+  async sendPrepared(prepared: PreparedAttachmentSend, draft: string, context: string, admit?: () => boolean, onStaged?: () => void): Promise<boolean> {
     if (admit && !admit() || !prepared.repository || this.draftLoading || !this.canSend() || ['pending', 'unknown'].includes(this.operationState) ||
       !this.owns(prepared.generation, prepared.scope) || this.target() !== prepared.modelTarget || this.repository !== prepared.repository ||
       this.target(prepared.row) !== prepared.modelTarget || (!prepared.text.trim() && !prepared.images.length)) return false;
     if (this.draft !== draft || this.sourceContext !== context) { this.error = 'chat_attachment_selection_changed'; return false; }
-    return this.dispatchMessage(prepared.repository, prepared.row, prepared.text, prepared.images, prepared.generation, prepared.scope, prepared.modelTarget, draft, context, JSON.stringify(prepared.snapshot), admit);
+    return this.dispatchMessage(prepared.repository, prepared.row, prepared.text, prepared.images, prepared.generation, prepared.scope, prepared.modelTarget, draft, context, JSON.stringify(prepared.snapshot), admit, '', onStaged);
   }
   private lastDispatchUnknown: boolean = false;
-  private async dispatchMessage(repo: HubRepository, row: ResourceRow, text: string, images: Object[], generation: number, scope: string, target: string, draft: string | undefined, context: string, attachmentSnapshot: string = '', admit?: () => boolean, presetId: string = ''): Promise<boolean> {
+  private async dispatchMessage(repo: HubRepository, row: ResourceRow, text: string, images: Object[], generation: number, scope: string, target: string, draft: string | undefined, context: string, attachmentSnapshot: string = '', admit?: () => boolean, presetId: string = '', onStaged?: () => void): Promise<boolean> {
     this.lastDispatchUnknown = false;
     if ((row.session || row.id).includes('@') || Wire.bool(this.sessionRow(row).data(), 'is_subagent')) {
       this.error = 'relation_transcript_notice';
@@ -8068,6 +8073,8 @@ export class ClientModel {
       await store.stage(scope, entry); staged = true;
       if (admit && !admit() || !this.owns(generation, scope) || this.target() !== target || this.repository !== repo || !draftCurrent() || this.decisionBlocksMessage() || !this.canSend()) { feedback.finish(); this.feedbackChanged(); await store.settle(scope, entry.id, 'failed'); this.activeMessages.delete(entry.id); entry.state = 'failed'; if (this.owns(generation, scope) && this.target() === target) { this.operationState = 'failed'; this.error = 'request_updated'; this.publishMessages(); } return false; }
       this.localMessages = this.localMessages.filter((old: ChatOutboxEntry) => old.id !== entry.id).concat([entry]); this.publishMessages();
+      // Notify the originating view once the local row exists, before waiting for transport.
+      this.notifyMessageStaged(onStaged);
       const ownImageData = images.map((img: Object) => {
         const rec = img as Record<string, Object>;
         const data = typeof rec['data'] === 'string' ? rec['data'] as string : '';

@@ -255,7 +255,8 @@ the node's confirmation path for suspected outbound writes.
 | B-L06 | feishubot/api.go | New, NewWithTokens, Client.WithHTTP, Client.AppID, Client.Domain | Create the app client and preserve its cloud and token source. |
 | B-L06 | feishubot/api.go | NewHTTPStatusError, HTTPStatusError.Error, HTTPStatusError.Unwrap, HTTPStatusError.HTTPStatus, NewMissingRealtimeEndpointError, MissingRealtimeEndpointError.Error, MissingRealtimeEndpointError.ResponseKeys | Keep HTTP failures distinct from missing meeting endpoints. |
 | B-L06 | feishubot/api.go | Client.BotInfo, Client.Send, Client.SendUser, Client.Reply, Client.React, Client.Unreact | Use the active client for bot identity, sends, replies and reactions. |
-| B-L06 | feishubot/api.go | Client.Pin, Client.Unpin, Client.Pins, Client.ChatKind, Client.Recall, Client.UpdateCard, Client.Message, Client.UserName, Client.Resource | Maintain pins, read resources and update or recall the identified message. |
+| B-L06 | feishubot/api.go | Client.ChatKind, Client.InChat | Check the destination type and the bot's membership with the active app. |
+| B-L06 | feishubot/api.go | Client.Pin, Client.Unpin, Client.Pins, Client.Recall, Client.UpdateCard, Client.Message, Client.UserName, Client.Resource | Maintain pins, read resources and update or recall the identified message. |
 | B-L08 | feishubot/api.go | Client.BotJoin, Client.BotLeave, Client.BotEvents, Client.MeetingGet, Client.RealtimeEndpoint, Client.RealtimeEndpointAsUser | Use the reserved meeting session and its chosen audio identity. |
 | B-L06 | feishubot/api.go | flexInt64.UnmarshalJSON, flexString.UnmarshalJSON, flexID.UnmarshalJSON | Decode compatible event fields. |
 | B-L06 | feishubot/document_comment.go | Client.ReadDocumentComment, Client.ReplyDocumentComment | Read and reply to the targeted document comment through the bot client. |

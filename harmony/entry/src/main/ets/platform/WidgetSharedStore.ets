@@ -60,14 +60,16 @@ class WidgetSharedStoreController {
         return store;
       } catch (_) {
         return undefined;
-      } finally {
-        if (this.opening.get(dbName) === openPromise) {
-          this.opening.delete(dbName);
-        }
       }
     })();
     this.opening.set(dbName, openPromise);
-    return openPromise;
+    try {
+      return await openPromise;
+    } finally {
+      if (this.opening.get(dbName) === openPromise) {
+        this.opening.delete(dbName);
+      }
+    }
   }
 
   private invalidatePrefsCacheSync(context: common.Context, prefsName: string): void {

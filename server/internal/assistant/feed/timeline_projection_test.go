@@ -245,6 +245,22 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonUnknown,
 		},
 		{
+			name: "all brief acceptance rows handled", item: card("brief-handled", modapi.FeedKindBrief, "", at,
+				map[string]any{"title": "Brief", "accept": []map[string]any{
+					{"id": "todo-1", "asked_at": "2026-12-22T08:00:00Z", "handled": true},
+					{"id": "todo-2", "asked_at": "2026-12-22T08:05:00Z", "handled": true},
+				}}),
+			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityMovable,
+		},
+		{
+			name: "any unhandled brief acceptance row stays pending", item: card("brief-unhandled", modapi.FeedKindBrief, "", at,
+				map[string]any{"title": "Brief", "accept": []map[string]any{
+					{"id": "todo-1", "asked_at": "2026-12-22T08:00:00Z", "handled": true},
+					{"id": "todo-2", "asked_at": "2026-12-22T08:05:00Z"},
+				}}),
+			wantClass: timelinewire.TimelineEntryClassTodayBriefing, wantElig: timelinewire.TimelineEligibilityLockedOutside, wantLock: timelinewire.TimelineLockReasonPending,
+		},
+		{
 			name: "informational view", item: card("view", assistantwire.FeedView, "view-1", at,
 				map[string]any{"view": map[string]any{"title": "Usage", "rows": []map[string]any{{"text": "10"}}}}),
 			wantClass: timelinewire.TimelineEntryClassDynamicViewReport, wantElig: timelinewire.TimelineEligibilityMovable,
@@ -271,6 +287,29 @@ func TestTimelineEvidenceKinds(t *testing.T) {
 			if got.ClassID != tc.wantClass || got.Eligibility != tc.wantElig || got.LockReason != tc.wantLock {
 				t.Fatalf("got class/eligibility/reason %q/%q/%q, want %q/%q/%q",
 					got.ClassID, got.Eligibility, got.LockReason, tc.wantClass, tc.wantElig, tc.wantLock)
+			}
+		})
+	}
+}
+
+func TestTimelineBriefMalformedAcceptanceFailsClosed(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		body     string
+		wantLock timelinewire.TimelineLockReason
+	}{
+		{name: "invalid JSON", body: `{"title":"Brief","accept":[`, wantLock: timelinewire.TimelineLockReasonUnknown},
+		{name: "wrong handled type", body: `{"title":"Brief","accept":[{"id":"todo-1","handled":"yes"}]}`, wantLock: timelinewire.TimelineLockReasonUnknown},
+		{name: "null row is not handled", body: `{"title":"Brief","accept":[null]}`, wantLock: timelinewire.TimelineLockReasonPending},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item := card("brief-malformed", modapi.FeedKindBrief, "", at, nil)
+			item.Body = []byte(tc.body)
+			got := timelineProject(t, item, map[string]timelineTestPlan{}, nil)
+			if got.Eligibility != timelinewire.TimelineEligibilityLockedOutside || got.LockReason != tc.wantLock {
+				t.Fatalf("malformed acceptance = %q/%q, want locked %q", got.Eligibility, got.LockReason, tc.wantLock)
 			}
 		})
 	}

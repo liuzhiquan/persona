@@ -39,6 +39,11 @@ func TimelineEntries(items []proto.Item, opts BackgroundFoldOptions) []timelinew
 			out = append(out, timelineMarkerMetas(markers, facts)...)
 			continue
 		}
+		if backgroundOpeningInput(roundItems) == nil || opts.pageTailTruncated && r.tail {
+			// A page can start in the middle of a round or cut its final round off at the tail. Neither fragment can
+			// prove the round's stable identity and full range; leave its raw items without round-level metadata.
+			continue
+		}
 		first, last := roundItems[0], roundItems[len(roundItems)-1]
 		id := timelineRoundID(first)
 		if id == "" {
@@ -71,7 +76,8 @@ func FoldBackgroundSelected(items []proto.Item, opts BackgroundFoldOptions, sele
 			facts.Pending = true
 		}
 		_, reason := timelinewire.Decide(class, facts)
-		eligible := reason == "" && r.foldable && r.kind != "" && backgroundRoundAnchorsValid(roundItems) &&
+		stableRange := backgroundOpeningInput(roundItems) != nil && !(opts.pageTailTruncated && r.tail)
+		eligible := stableRange && reason == "" && r.foldable && r.kind != "" && backgroundRoundAnchorsValid(roundItems) &&
 			len(timelineStandaloneMarkers(roundItems)) == 0
 		if !eligible || !selected[class] {
 			out = append(out, roundItems...)

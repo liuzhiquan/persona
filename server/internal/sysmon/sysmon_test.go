@@ -349,7 +349,11 @@ func TestCgroupMemory(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			limit, used, ok := cgroupMemory(write(t, c.files))
+			root := write(t, c.files)
+			if got := cgroupMemoryLimit(root); got != c.limit {
+				t.Fatalf("hard limit = %d, want %d", got, c.limit)
+			}
+			limit, used, ok := cgroupMemory(root)
 			if limit != c.limit || used != c.used || ok != c.ok {
 				t.Fatalf("got %d / %d %v, want %d / %d %v", used, limit, ok, c.used, c.limit, c.ok)
 			}

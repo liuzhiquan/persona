@@ -207,7 +207,7 @@ func (c *Component) candidateQuota(ctx context.Context, in TierRankInput, cand T
 	snaps []quotaSnapshot, accounts []proto.UsageAccount, cfg quotaroute.Config, now time.Time) (quotaroute.PoolScore, string) {
 	query := quotaroute.NewQuery(now, cand.Model, in.QuotaClass, cfg.Params()).ForWorkload(in.workloadClass())
 	if pool, snap, ok := c.quotaPoolFor(ctx, snaps, in.Machine, cand.Launcher, cand.Model); ok {
-		query = query.WithGuardrails(snap.snap.Guardrails())
+		query = query.WithGuardrails(snap.snap.Guardrails()).WithModelGuardrails(snap.snap.ModelGuardrails())
 		return quotaroute.ScorePool(pool, query.Aged(snap.stale)), quotaSourceDocument
 	}
 	// The launcher with the identity the computer reported for it, as the earlier headroom reads it: a computer's
@@ -244,12 +244,13 @@ func (c *Component) autoQuotaCandidates(ctx context.Context, cfg quotaroute.Conf
 		if s.stale {
 			continue
 		}
+		query := quotaroute.NewQuery(now, "", class, cfg.Params()).ForWorkload(workload).
+			WithGuardrails(s.snap.Guardrails()).WithModelGuardrails(s.snap.ModelGuardrails())
 		for _, pool := range s.snap.Pools() {
 			if !pool.Unlimited() || !pool.Healthy() {
 				continue
 			}
 			// A pool none of whose accounts can take work now (all cooling down or not scheduled) adds nothing.
-			query := quotaroute.NewQuery(now, "", class, cfg.Params()).ForWorkload(workload).WithGuardrails(s.snap.Guardrails())
 			if quotaroute.ScorePool(pool, query).State() == quotaroute.StateBlocked {
 				continue
 			}

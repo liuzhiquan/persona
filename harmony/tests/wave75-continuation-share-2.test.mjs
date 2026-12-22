@@ -247,7 +247,8 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
             export const parseDebugMockHubLaunch=()=>undefined;
             export const client=globalThis.__w75Client;
             export const ClientModel={registerForgetHook(){},registerStatusHook(){},registerMemoryTrimHook(){},registerModelSyncHook(){}};
-            export const TranscriptModel={}; export const DeviceFeatures={}; export const deviceFeatures={};
+            export const TranscriptModel={}; export const DeviceFeatures={}; export const deviceFeatures={isRequestingVoicePermission:()=>false};
+            export const shouldSuspendBackgroundTransportAfterVoicePermission=(visible,pending,voice,urgent)=>!visible&&!pending&&!voice&&!urgent;
             export const UrgentCallCenter={}; export const urgentCallCenter={}; export const nativeVoipCall={};
             export const XiaoYiRuntimeContext={}; export const IntentSuggestionsService={}; export const ShareReceiver={};
             export const nativeNotifications={}; export const NOTIFICATION_ACTION='persona.notification.OPEN';

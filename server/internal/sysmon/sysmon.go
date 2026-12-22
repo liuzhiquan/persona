@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -476,6 +477,23 @@ func diskDevice(source, fstype string) bool {
 		return false
 	}
 	return true
+}
+
+// cgroupRoot is where the cgroup hierarchy is mounted (cgroupMemory).
+const cgroupRoot = "/sys/fs/cgroup"
+
+// CgroupMemoryLimit returns the finite Linux cgroup hard limit in bytes, or zero
+// when unavailable. Host RAM is never a substitute for a missing limit.
+func CgroupMemoryLimit() int64 {
+	if runtime.GOOS != "linux" {
+		return 0
+	}
+	return cgroupMemoryLimit(cgroupRoot)
+}
+
+func cgroupMemoryLimit(root string) int64 {
+	limit, _, _ := cgroupMemory(root)
+	return limit
 }
 
 // cgroupMemory reads the memory limit and use of the cgroup mounted at root (/sys/fs/cgroup), v2 or v1. In a

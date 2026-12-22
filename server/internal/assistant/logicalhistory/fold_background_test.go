@@ -117,6 +117,37 @@ func TestLogicalBackgroundFoldStartsAfterClearFloor(t *testing.T) {
 	}
 }
 
+func TestLogicalTimelineBeforePageWithholdsTruncatedTail(t *testing.T) {
+	conv := &db.LogicalConversation{
+		MachineID: "server", SessionID: "logical-before", History: "logical:h3",
+		Segments: []logwire.Segment{
+			{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "live", SourceHistory: "h-live", Offset: 0, State: "active"},
+		},
+	}
+	host := narrowPageHost{fakeHost: fakeHost{platformtest.NewBase(t)}, pages: map[string]string{
+		"live": logicalPageJSON("h-live", 0, 3, logicalBackgroundRound()),
+	}}
+	stored := *conv
+	st := &narrowLogicalStore{conv: &stored}
+	component := New(host, nil)
+	before := 4
+	page, err := component.Page(t.Context(), st, conv, durablehistory.Params{Before: &before, FoldClasses: "patrol_followup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.TimelineEntries) != 0 || len(logicalFoldAnchors(page.Items)) != 0 {
+		t.Fatalf("before page published a truncated final round: entries=%+v items=%+v", page.TimelineEntries, page.Items)
+	}
+
+	page, err = component.Page(t.Context(), st, conv, durablehistory.Params{FoldClasses: "patrol_followup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.TimelineEntries) != 1 || len(logicalFoldAnchors(page.Items)) != 1 {
+		t.Fatalf("latest logical page lost its complete round: entries=%+v items=%+v", page.TimelineEntries, page.Items)
+	}
+}
+
 // TestWithPendingInteractionsResolvesLiveCardIDs proves the root-injected fleet callback reaches the background
 // fold's O(1) active set without a database or a host interface method.
 func TestWithPendingInteractionsResolvesLiveCardIDs(t *testing.T) {

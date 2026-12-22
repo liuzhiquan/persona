@@ -105,6 +105,25 @@ func NarrowReplyWakeTargets(targets []ReplyWakeTarget, machine, session string, 
 	return detail, incomplete, latestAt, sorted, true, false
 }
 
+// MergeReplyWakeTargets keeps every unread target and lets the newest send win per session.
+func MergeReplyWakeTargets(first, second []ReplyWakeTarget) []ReplyWakeTarget {
+	byRef := make(map[[2]string]ReplyWakeTarget, len(first)+len(second))
+	for _, targets := range [][]ReplyWakeTarget{first, second} {
+		for _, t := range targets {
+			key := [2]string{t.machineID, t.sessionID}
+			if current, ok := byRef[key]; !ok || t.sentAt.After(current.sentAt) {
+				byRef[key] = t
+			}
+		}
+	}
+	merged := make([]ReplyWakeTarget, 0, len(byRef))
+	for _, target := range byRef {
+		merged = append(merged, target)
+	}
+	_, _, _, sorted := FormatReplyWakeTargets(merged)
+	return sorted
+}
+
 // FormatReplyWakeTargets sorts and renders a stable reply batch for delivery and revalidation.
 func FormatReplyWakeTargets(targets []ReplyWakeTarget) (detail string, incomplete bool, at time.Time, sorted []ReplyWakeTarget) {
 	sorted = slices.Clone(targets)

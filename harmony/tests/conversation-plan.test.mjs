@@ -199,8 +199,9 @@ test('the pinned plan says where it is from and keeps its progress mark running'
   assert.ok(page.includes("card.planPinned = planPinned(lines, plan, this.model.turnWorking());"));
   assert.ok(page.includes("planPosition(lines, plan.sourceId, card.planPinned)"));
   assert.ok(page.includes("(line.plan && !line.planPinned ? planOwner?.id || '' : '')"), 'it does not fold with the earlier turn');
-  assert.ok(page.includes("running: this.planRunning(entry.item.plan!, entry.item.planPinned)"));
-  assert.ok(page.includes("note: entry.item.planPinned ? tr('plan_before_last_message') : ''"));
+  const list = read('../entry/src/main/ets/components/ConversationTranscriptList.ets');
+  assert.ok(list.includes("running: this.planRunning(entry.item.plan!, entry.item.planPinned)"));
+  assert.ok(list.includes("note: entry.item.planPinned ? tr('plan_before_last_message') : ''"));
   const card = read('../entry/src/main/ets/components/ConversationPlanCard.ets');
   assert.ok(card.includes(".id('chat.plan.note')"));
   for (const [locale, text] of [['base', 'Plan from before your last message'], ['zh_CN', '你最新消息之前的计划'], ['ja_JP', '最新のメッセージより前の計画']]) {

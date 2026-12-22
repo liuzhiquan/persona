@@ -48,7 +48,7 @@ const { composerModelName, validComposerModelID, SessionComposerModes }=await im
 
 test('an expanded pending plan scrolls once and pins only its own current authorized actions', async () => {
   const read=name=>readFileSync(new URL(`../entry/src/main/ets/components/${name}.ets`,import.meta.url),'utf8');
-  const cards=read('AssistantCards'), planCard=read('AssistantPlanCard');
+  const panel=read('AssistantTrayPanel'), planCard=read('AssistantPlanCard');
   const {Wire}=await import('../entry/src/main/ets/models/Wire.ets');
   const {tray,footer,render}=planTray(Wire);
   const reads=[],writes=[],scrolls=[];
@@ -107,7 +107,7 @@ test('an expanded pending plan scrolls once and pins only its own current author
   tapAll(current);assert.equal(writes.length,3,'a previous plan cannot act on the next one');
   nextButtons['tray.plan.edit'].tap();assert.deepEqual(writes.slice(3),[['edit','q']]);
   tray.activateTray(next);assert.equal(tray.pinnedTrayPlan,undefined);assert.equal(tray.planScrollKey,'');
-  assert.match(cards,/Scroll\(this\.trayScroller\)[^]*?\.id\('action-tray\.rows'\)\s*if \(this\.pinnedTrayPlan\) this\.pinnedPlanActions/);
+  assert.match(panel,/Scroll\(this\.trayScroller\)[^]*?\.id\('action-tray\.rows'\)\s*if \(this\.pinnedTrayPlan\) this\.pinnedPlanActions/);
   assert.match(planCard,/if \(!actionsPinned\) Row/);
 });
 
@@ -125,7 +125,7 @@ test('reused plan slots target the displayed item and inline Start rechecks its 
     startPlan:(...args)=>writes.push(args)};
   tray.planDetailButton=item=>{detail=item;};
   tray.planStartButton=(item,label,enabled,dispatch)=>{start={item,enabled,tap:()=>dispatch(item.id)};};
-  tray.renderPlan(first,true,false);
+  tray.renderPlan(()=>first,true,false);
   card.inlineActions(first);
   const old=start;
   card.item=next;

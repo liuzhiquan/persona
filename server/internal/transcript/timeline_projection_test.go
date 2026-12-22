@@ -89,3 +89,74 @@ func TestTimelineEntriesLongBackgroundScanProjectsEveryRound(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineEntriesSuppressPageBoundaryFragments(t *testing.T) {
+	first := patrolRound(10, 0)
+	second := patrolRound(14, 1)
+	items := append(append([]proto.Item{}, first[2:]...), second...)
+	selected := map[timelinewire.TimelineEntryClass]bool{timelinewire.TimelineEntryClassPatrolFollowup: true}
+
+	entries := TimelineEntries(items, BackgroundFoldOptions{})
+	if len(entries) != 1 || entries[0].Anchor.Seq != 14 || entries[0].Anchor.ThroughSeq != 17 {
+		t.Fatalf("leading fragment must have no round entry; entries = %+v", entries)
+	}
+	folded := FoldBackgroundSelected(items, BackgroundFoldOptions{}, selected)
+	if len(folded) != 3 || folded[0].Seq != 12 || folded[1].Seq != 13 || folded[2].Kind != proto.KindFold ||
+		folded[2].Seq != 14 {
+		t.Fatalf("leading fragment or following complete round folded incorrectly: %+v", folded)
+	}
+
+	items = append(append([]proto.Item{}, first...), second...)
+	opts := BackgroundFoldOptions{}.WithPageTailTruncated(true)
+	entries = TimelineEntries(items, opts)
+	if len(entries) != 1 || entries[0].Anchor.Seq != 10 || entries[0].Anchor.ThroughSeq != 13 {
+		t.Fatalf("truncated tail must publish only the complete middle round; entries = %+v", entries)
+	}
+	folded = FoldBackgroundSelected(items, opts, selected)
+	if len(folded) != 5 || folded[0].Kind != proto.KindFold || folded[0].Seq != 10 ||
+		folded[1].Seq != 14 || folded[len(folded)-1].Seq != 17 {
+		t.Fatalf("truncated tail was compressed or complete round changed: %+v", folded)
+	}
+}
+
+func TestTimelineEntriesLeadingFragmentKeepsOnlyStableMarker(t *testing.T) {
+	fragment := patrolRound(20, 0)[2:]
+	fragment[0].Compact = &proto.Compact{}
+	entries := TimelineEntries(fragment, BackgroundFoldOptions{})
+	if len(entries) != 1 || entries[0].ClassID != timelinewire.TimelineEntryClassCompactionRecap ||
+		entries[0].Anchor.Seq != 22 {
+		t.Fatalf("stable marker in a leading fragment = %+v", entries)
+	}
+}
+
+func TestTimelineEntriesCompleteMiddleRoundIdentityStableAcrossPages(t *testing.T) {
+	rounds := [][]proto.Item{patrolRound(30, 0), patrolRound(34, 1), patrolRound(38, 2), patrolRound(42, 3)}
+	var all []proto.Item
+	for _, round := range rounds {
+		all = append(all, round...)
+	}
+	want := timelineRoundEntryAt(t, TimelineEntries(all, BackgroundFoldOptions{}), 34)
+
+	pages := [][]proto.Item{
+		all[2:12], // round 30 is itself a loaded tail fragment; round 34 remains bounded by 38.
+		all[:12],  // a different page size with both neighboring openings loaded.
+		all[:16],
+	}
+	for i, page := range pages {
+		got := timelineRoundEntryAt(t, TimelineEntries(page, BackgroundFoldOptions{}), 34)
+		if got.ID != want.ID || got.Anchor.Seq != want.Anchor.Seq || got.Anchor.ThroughSeq != want.Anchor.ThroughSeq {
+			t.Fatalf("page %d changed round identity/range: got %+v want %+v", i, got, want)
+		}
+	}
+}
+
+func timelineRoundEntryAt(t *testing.T, entries []timelinewire.TimelineEntryMeta, seq int64) timelinewire.TimelineEntryMeta {
+	t.Helper()
+	for _, entry := range entries {
+		if entry.Anchor.Seq == seq && entry.ClassID == timelinewire.TimelineEntryClassPatrolFollowup {
+			return entry
+		}
+	}
+	t.Fatalf("no patrol round at seq %d in %+v", seq, entries)
+	return timelinewire.TimelineEntryMeta{}
+}

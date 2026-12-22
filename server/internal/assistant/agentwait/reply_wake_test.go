@@ -117,9 +117,6 @@ func TestReplyWakeHandoverKeepsDeadline(t *testing.T) {
 	if restored.Policy().Mode() != ReplyWakeDeferred || restored.Policy().Interval() != 10*time.Minute {
 		t.Fatalf("handover lost the policy: %+v", restored.Policy())
 	}
-	if ReplyWakeImmediate.IDSuffix() != "" || ReplyWakeDeferred.IDSuffix() != ":deferred" {
-		t.Fatal("queue IDs do not preserve immediate compatibility and deferred isolation")
-	}
 }
 
 func TestReplyWakeWindowsAreIndependent(t *testing.T) {

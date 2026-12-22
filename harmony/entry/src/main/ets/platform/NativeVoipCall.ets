@@ -340,7 +340,7 @@ export class NativeVoipCallBridge {
   ): Promise<avSession.AVSession | undefined> {
     if (this.session) return this.session;
     if (!this.pendingSessionCreate) {
-      const createPromise = (async (): Promise<avSession.AVSession | undefined> => {
+      this.pendingSessionCreate = (async (): Promise<avSession.AVSession | undefined> => {
         try {
           const created = await avSession.createAVSession(context, 'PersonaVoiceCall', 'voice_call');
           if (this.sessionEpoch !== expectedEpoch) {
@@ -356,19 +356,21 @@ export class NativeVoipCallBridge {
           return created;
         } catch (_) {
           return undefined;
-        } finally {
-          if (this.pendingSessionCreate === createPromise) {
-            this.pendingSessionCreate = undefined;
-          }
         }
       })();
-      this.pendingSessionCreate = createPromise;
     }
-    const resolved = await this.pendingSessionCreate;
-    if (this.sessionEpoch !== expectedEpoch || !resolved || this.session !== resolved) {
-      return undefined;
+    const createPromise = this.pendingSessionCreate;
+    try {
+      const resolved = await createPromise;
+      if (this.sessionEpoch !== expectedEpoch || !resolved || this.session !== resolved) {
+        return undefined;
+      }
+      return resolved;
+    } finally {
+      if (this.pendingSessionCreate === createPromise) {
+        this.pendingSessionCreate = undefined;
+      }
     }
-    return resolved;
   }
 
   async activateVoiceCallSession(

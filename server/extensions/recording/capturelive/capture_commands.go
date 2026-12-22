@@ -3,6 +3,7 @@ package capturelive
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
@@ -230,13 +231,15 @@ func (s *Service) handleCard(w http.ResponseWriter, r *http.Request, id string) 
 
 	unlock := s.lockRecording(id)
 	defer unlock()
+	messageID := strings.TrimSpace(req.MessageID)
+	chatID := strings.TrimSpace(req.ChatID)
 	if s.docs != nil {
 		dw, ok := s.docs.(cardDocWriter)
 		if !ok {
 			commandNotConfigured(w, "card")
 			return
 		}
-		if err := dw.UpdateCaptureCard(r.Context(), id, req.MessageID, req.ChatID); err != nil {
+		if err := dw.UpdateCaptureCard(r.Context(), id, messageID, chatID); err != nil {
 			writeWireError(w, mapDocError(err))
 			return
 		}
@@ -245,10 +248,16 @@ func (s *Service) handleCard(w http.ResponseWriter, r *http.Request, id string) 
 	now := time.Now().UTC()
 	s.recMu.Lock()
 	st := s.getLocked(id, true, now)
-	st.cardMessageID = req.MessageID
-	st.cardChatID = req.ChatID
-	st.capture.CardMessageID = req.MessageID
-	st.capture.CardChatID = req.ChatID
+	// Empty coordinates are left untouched by UpdateCaptureCard; publish the
+	// same effective values so snapshot/active cannot diverge from disk.
+	if messageID != "" {
+		st.cardMessageID = messageID
+		st.capture.CardMessageID = messageID
+	}
+	if chatID != "" {
+		st.cardChatID = chatID
+		st.capture.CardChatID = chatID
+	}
 	st.updatedAt = now
 	s.recMu.Unlock()
 	writeJSON(w, http.StatusOK, okResponse{OK: true})

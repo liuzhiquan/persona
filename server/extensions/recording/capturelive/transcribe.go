@@ -3,6 +3,8 @@ package capturelive
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -110,6 +112,7 @@ func (s *Service) writeLiveAudio(ctx context.Context, id string, pcm []byte) {
 
 // CloseLiveTranscription closes and removes one recording's shared run and
 // waits for its read pump to exit or ctx to end. It is safe when no run exists.
+// A run whose read pump has not exited is retained for a later close attempt.
 func (s *Service) CloseLiveTranscription(ctx context.Context, id string) error {
 	s.liveMu.Lock()
 	lt := s.liveRuns[id]
@@ -118,31 +121,81 @@ func (s *Service) CloseLiveTranscription(ctx context.Context, id string) error {
 	if lt == nil {
 		return nil
 	}
-	if err := lt.Close(); err != nil {
-		return err
-	}
-	return lt.waitDone(ctx)
+	return s.closeLiveRun(ctx, id, lt)
+}
+
+type liveRunRef struct {
+	id string
+	lt *LiveTranscriber
 }
 
 // closeAllLiveTranscriptions drains every shared run after the audio admits
-// have reached zero.
+// have reached zero. Every run is closed and waited on; failures are joined
+// instead of abandoning the remaining runs.
 func (s *Service) closeAllLiveTranscriptions(ctx context.Context) error {
 	s.liveMu.Lock()
-	runs := make([]*LiveTranscriber, 0, len(s.liveRuns))
+	runs := make([]liveRunRef, 0, len(s.liveRuns))
 	for id, lt := range s.liveRuns {
 		delete(s.liveRuns, id)
-		runs = append(runs, lt)
+		runs = append(runs, liveRunRef{id: id, lt: lt})
 	}
 	s.liveMu.Unlock()
-	for _, lt := range runs {
-		if err := lt.Close(); err != nil {
-			return err
-		}
-		if err := lt.waitDone(ctx); err != nil {
-			return err
+
+	var errs []error
+	// Trigger every upstream close before waiting on any read pump, so one
+	// blocked session cannot prevent the others from being closed.
+	for _, run := range runs {
+		if err := run.lt.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close transcription %s: %w", run.id, err))
 		}
 	}
-	return nil
+	for _, run := range runs {
+		if err := run.lt.waitDone(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("wait for transcription %s: %w", run.id, err))
+		}
+		s.restoreLiveRunIfRunning(run.id, run.lt)
+	}
+	return errors.Join(errs...)
+}
+
+// closeLiveRun closes one run, waits for its read pump even when Close fails,
+// and keeps the run reachable when the pump is still alive.
+func (s *Service) closeLiveRun(ctx context.Context, id string, lt *LiveTranscriber) error {
+	var errs []error
+	if err := lt.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close transcription %s: %w", id, err))
+	}
+	if err := lt.waitDone(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("wait for transcription %s: %w", id, err))
+	}
+	s.restoreLiveRunIfRunning(id, lt)
+	return errors.Join(errs...)
+}
+
+// restoreLiveRunIfRunning makes an unfinished run visible to a later Drain,
+// Resume or CloseLiveTranscription. A newer run for the same recording wins;
+// the old one is never overwritten.
+func (s *Service) restoreLiveRunIfRunning(id string, lt *LiveTranscriber) {
+	if lt.doneClosed() {
+		return
+	}
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if _, exists := s.liveRuns[id]; !exists {
+		s.liveRuns[id] = lt
+	}
+}
+
+func (lt *LiveTranscriber) doneClosed() bool {
+	if lt.done == nil {
+		return true
+	}
+	select {
+	case <-lt.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func (lt *LiveTranscriber) waitDone(ctx context.Context) error {

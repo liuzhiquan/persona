@@ -302,21 +302,28 @@ func needsFreshRecord(rec *record, machine string, idleHours int, turn assistant
 
 // HasFullSession reports whether session is an active opt-in full Persona conversation for a private-DM visitor.
 func (s *Service) HasFullSession(ctx context.Context, session string) bool {
-	if session == "" || s.host == nil {
-		return false
+	full, _ := s.FullSession(ctx, session)
+	return full
+}
+
+// FullSession is HasFullSession, and the error when the book cannot be read: a caller keeping the owner's data from a
+// visitor takes the session for one then. Without a store there is no book, and no full session.
+func (s *Service) FullSession(ctx context.Context, session string) (bool, error) {
+	if session == "" || s.host == nil || s.host.Store() == nil {
+		return false, nil
 	}
 	b := s.larkxDMBook()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.load(ctx, s.host); err != nil {
-		return false
+		return false, err
 	}
 	for _, rec := range b.records {
 		if rec != nil && rec.FullSession && rec.SessionID == session {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (s *Service) supersedeDecision(ctx context.Context, decisionID, oldRequest string, turn assistantwire.LarkxDMGuestTurn, session string) {

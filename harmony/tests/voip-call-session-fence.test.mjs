@@ -227,3 +227,42 @@ test('cleanup during in-flight createPixelMap releases late-created PixelMap', a
     'PixelMap created across cleanup() must be released immediately'
   );
 });
+
+test('a synchronous AVSession creation failure allows a subsequent activation', async () => {
+  const hooks = globalThis.__voipTestHooks;
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  let calls = 0;
+  hooks.setCreateAvSession(() => {
+    if (++calls === 1) throw new Error('creation rejected before returning a promise');
+    return Promise.resolve(hooks.makeMockSession(calls));
+  });
+
+  assert.equal(await bridge.activateVoiceCallSession({}, 'Persona'), false);
+  assert.equal(await bridge.activateVoiceCallSession({}, 'Persona'), true);
+  assert.equal(calls, 2);
+  await bridge.cleanup();
+});
+
+test('a late AVSession creation cannot clear a pending replacement', async () => {
+  const hooks = globalThis.__voipTestHooks;
+  hooks.reset();
+  const bridge = new NativeVoipCallBridge();
+  const first = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  let calls = 0;
+  hooks.setCreateAvSession(() => (++calls === 1 ? first : replacement).promise);
+  const old = bridge.activateVoiceCallSession({}, 'Persona');
+  await bridge.deactivateVoiceCallSession();
+  const current = bridge.activateVoiceCallSession({}, 'Persona');
+  const stale = hooks.makeMockSession(1);
+  first.resolve(stale);
+  assert.equal(await old, false);
+  assert.equal(stale.destroyed, true);
+  const concurrent = bridge.activateVoiceCallSession({}, 'Persona');
+  replacement.resolve(hooks.makeMockSession(2));
+
+  assert.deepEqual(await Promise.all([current, concurrent]), [true, true]);
+  assert.equal(calls, 2);
+  await bridge.cleanup();
+});
