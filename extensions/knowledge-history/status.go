@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"path/filepath"
 	"sync"
 	"time"
@@ -117,6 +118,16 @@ type sourceStatus struct {
 	// a newer value before its next pace snapshot, so it cannot overwrite the reset with its in-memory multiplier.
 	// Older readers ignore this optional field; the reset itself is already visible in mult and not_before.
 	BackoffResetVersion uint64 `json:"backoff_reset_version,omitempty"`
+	// BackoffResetID uniquely identifies each explicit normal resume so an N-1 write that strips the numeric
+	// version cannot mask a subsequent resume. Optional and ignored by older readers.
+	BackoffResetID string `json:"backoff_reset_id,omitempty"`
+	// CursorBatchAnchor is the hashed chat ref (same 12-hex HMAC ref as Chats/Turn) after which the next bounded
+	// cursor batch begins rotating. Optional and ignored by older readers.
+	CursorBatchAnchor string `json:"cursor_batch_anchor,omitempty"`
+	// PressureLevel and PressureReason report the active infrastructure backpressure tier ("L1", "L2"; omitted at L0)
+	// and triggering metric family. Optional and ignored by older readers.
+	PressureLevel  string `json:"pressure_level,omitempty"`
+	PressureReason string `json:"pressure_reason,omitempty"`
 	// Read, Written and Deferred are the totals over Chats. Deferred counts deferred pages; DeferredChats is the
 	// number currently waiting in the deferred state.
 	Read          int `json:"read,omitempty"`
@@ -219,6 +230,7 @@ func (st *sourceStatus) resetAdaptiveBackoff() {
 		}
 	}
 	st.BackoffResetVersion++
+	st.BackoffResetID = rand.Text()
 }
 
 func (st *sourceStatus) hasPausedPace() bool {
@@ -255,18 +267,36 @@ func (st *sourceStatus) remainingPacedWait() (string, time.Time) {
 	return bestState, bestUntil
 }
 
+func (d *historyDriver) hasNewerBackoffReset(st sourceStatus) bool {
+	if st.BackoffResetID != "" {
+		return st.BackoffResetID != d.backoffResetID
+	}
+	return st.BackoffResetVersion > d.backoffResetVersion
+}
+
 // observeBackoffReset lets the single active writer adopt a strictly newer resume request before its next status
-// snapshot. If an older writer stripped the optional version field back to a smaller number, preserve the driver's
-// watermark on st without triggering a spurious reset. savePaceStates runs on the writer goroutine, so the pacers
-// need no extra synchronization here.
+// snapshot. If an older writer stripped the optional version/id fields back to smaller/empty values, preserve the
+// driver's watermark on st without triggering a spurious reset; if a newer resume then arrived with a fresh unique
+// BackoffResetID, still detect and adopt it even if its numeric version restarted from 1. savePaceStates runs on the
+// writer goroutine, so the pacers need no extra synchronization here.
 func (d *historyDriver) observeBackoffReset(st *sourceStatus) bool {
-	if st.BackoffResetVersion <= d.backoffResetVersion {
+	if !d.hasNewerBackoffReset(*st) {
 		if st.BackoffResetVersion < d.backoffResetVersion {
 			st.BackoffResetVersion = d.backoffResetVersion
 		}
+		if st.BackoffResetID == "" && d.backoffResetID != "" {
+			st.BackoffResetID = d.backoffResetID
+		}
 		return false
 	}
-	d.backoffResetVersion = st.BackoffResetVersion
+	if st.BackoffResetVersion > d.backoffResetVersion {
+		d.backoffResetVersion = st.BackoffResetVersion
+	} else {
+		st.BackoffResetVersion = d.backoffResetVersion
+	}
+	if st.BackoffResetID != "" {
+		d.backoffResetID = st.BackoffResetID
+	}
 	clearResting := st.State != "paused" || st.hasPausedPace()
 	for _, pc := range []*historyPacer{d.remotePacer, d.localPacer} {
 		if pc == nil {
@@ -287,8 +317,8 @@ func (d *historyDriver) observeBackoffReset(st *sourceStatus) bool {
 }
 
 // backoffResetPending reports a strictly newer resume request written by a concurrent tool call. It returns false
-// on read failures so transient disk/JSON errors never interrupt an active wait, and is checked only for local
-// resting waits: paused and quiet waits must run to their deadlines.
+// on read failures so transient disk/JSON errors never interrupt an active wait, and is checked for local resting
+// waits as well as dual-track quiet/retry_wait periods where the other track is resting.
 func (d *historyDriver) backoffResetPending() bool {
 	if d.source == "" {
 		return false
@@ -297,7 +327,7 @@ func (d *historyDriver) backoffResetPending() bool {
 	if err != nil {
 		return false
 	}
-	return all[d.source].BackoffResetVersion > d.backoffResetVersion
+	return d.hasNewerBackoffReset(all[d.source])
 }
 
 // paceStateOf snapshots one pacer with the driver's source-wide pause counter, for status.json.

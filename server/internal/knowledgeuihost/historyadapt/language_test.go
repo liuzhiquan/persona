@@ -52,7 +52,7 @@ func TestHistoryStoppedTranslations(t *testing.T) {
 		bodies := map[string]bool{}
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			h := &noticeHost{statusHost: statusHost{lang: lang}}
-			source{h}.Stopped(t.Context(), "sample", driver.NewReason(code, "count", "2", "class", "permission"))
+			source{Host: h}.Stopped(t.Context(), "sample", driver.NewReason(code, "count", "2", "class", "permission"))
 			if h.title == "" || !strings.Contains(h.body, "sample") || strings.ContainsAny(h.title+h.body, "{}") || strings.Contains(h.body, "assistant-kb_history") || bodies[h.body] {
 				t.Fatalf("%s in %s: %q %q", code, lang, h.title, h.body)
 			}

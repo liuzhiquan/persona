@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 )
 
@@ -95,5 +97,40 @@ func TestSupervisedJobsHistoryDisabled(t *testing.T) {
 		}
 	default:
 		t.Fatal("stop hint was lost")
+	}
+}
+
+type pressureTestStore struct {
+	platform.Store
+	report db.PoolStatsReport
+}
+
+func (s *pressureTestStore) PoolStats() db.PoolStatsReport { return s.report }
+
+func TestUIHostPressureReportsForegroundPoolAndActivity(t *testing.T) {
+	st := &pressureTestStore{
+		Store: newKBStore(),
+		report: db.PoolStatsReport{
+			SaturatedTotal:        3,
+			LockNotAvailableTotal: 2,
+			Pools: []db.PoolStat{
+				{Role: db.PoolBackground.String(), MaxConns: 10, Acquired: 10, Waiting: 9},
+				{Role: db.PoolForeground.String(), MaxConns: 10, Acquired: 8, Waiting: 4},
+			},
+		},
+	}
+	c := kbServiceOn(t, newFakeHub(), st, t.TempDir(), nil)
+	done := c.trackForeground()
+
+	fgWaiting, fgUtil, sat, locks, active := (knowledgeUIHost{c}).HostPressure(t.Context())
+	if fgWaiting != 4 || fgUtil != 80 || sat != 3 || locks != 2 || active != 1 {
+		done()
+		t.Fatalf("HostPressure = (wait=%d util=%d sat=%d locks=%d active=%d), want (4, 80, 3, 2, 1)",
+			fgWaiting, fgUtil, sat, locks, active)
+	}
+	done()
+	_, _, _, _, active = (knowledgeUIHost{c}).HostPressure(t.Context())
+	if active != 0 {
+		t.Fatalf("after foreground release active = %d, want 0", active)
 	}
 }

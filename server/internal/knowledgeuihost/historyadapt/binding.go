@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"sync"
 
 	"github.com/nwverse/persona/server/extensions/knowledge-history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -18,7 +19,11 @@ type binding struct{ *kbhistory.Driver }
 // New binds one shared driver to the manager's existing archive, connector
 // calls and catalogs. No host handle crosses the extension socket.
 func New(h knowledgeuihost.Host) knowledgeuihost.Layer {
-	return binding{kbhistory.NewDriver(source{h}, rand.Text())}
+	return binding{kbhistory.NewDriver(source{
+		Host:     h,
+		pressure: &pressureTracker{},
+		sysProbe: kbhistory.ProbeSystemPressure,
+	}, rand.Text())}
 }
 
 // ChatsProblem says why Chats failed.
@@ -33,8 +38,70 @@ func (binding) ChatsProblem(err error, lang i18n.Lang) (string, string) {
 	return "failed", kbhistory.ErrCode(err)
 }
 
+// hostPressureSource is an optional capability on knowledgeuihost.Host reporting
+// live foreground DB pool and foreground request counters.
+type hostPressureSource interface {
+	HostPressure(ctx context.Context) (fgWaiting int64, fgUtil int, saturatedTotal int64, lockNotAvailTotal int64, fgActive int64)
+}
+
+type pressureTracker struct {
+	mu               sync.Mutex
+	seen             bool
+	lastSaturated    int64
+	lastLockNotAvail int64
+}
+
+func (p *pressureTracker) deltas(saturatedTotal, lockNotAvailTotal int64) (satDelta, lockDelta int64) {
+	if p == nil {
+		return 0, 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.seen {
+		p.seen = true
+		p.lastSaturated = saturatedTotal
+		p.lastLockNotAvail = lockNotAvailTotal
+		return 0, 0
+	}
+	if saturatedTotal > p.lastSaturated {
+		satDelta = saturatedTotal - p.lastSaturated
+	}
+	if lockNotAvailTotal > p.lastLockNotAvail {
+		lockDelta = lockNotAvailTotal - p.lastLockNotAvail
+	}
+	p.lastSaturated = saturatedTotal
+	p.lastLockNotAvail = lockNotAvailTotal
+	return satDelta, lockDelta
+}
+
 // source adapts host services without carrying driver state.
-type source struct{ knowledgeuihost.Host }
+type source struct {
+	knowledgeuihost.Host
+	pressure *pressureTracker
+	sysProbe func(context.Context) kbhistory.PressureSnapshot
+}
+
+func (s source) PressureSnapshot(ctx context.Context) kbhistory.PressureSnapshot {
+	if pp, ok := s.Host.(kbhistory.PressureProvider); ok {
+		return pp.PressureSnapshot(ctx)
+	}
+	hp, ok := s.Host.(hostPressureSource)
+	if !ok {
+		return kbhistory.PressureSnapshot{}
+	}
+	var snap kbhistory.PressureSnapshot
+	if s.sysProbe != nil {
+		snap = s.sysProbe(ctx)
+	}
+	fgWaiting, fgUtil, satTotal, lockTotal, fgActive := hp.HostPressure(ctx)
+	satDelta, lockDelta := s.pressure.deltas(satTotal, lockTotal)
+	snap.DBForegroundWaiting = fgWaiting
+	snap.DBForegroundUtilization = fgUtil
+	snap.DBPoolSaturatedDelta = satDelta
+	snap.DBLockContentionDelta = lockDelta
+	snap.ForegroundActive = fgActive
+	return snap
+}
 
 func (s source) Assets(ctx context.Context) (kbhistory.Assets, error) {
 	return open(s.HistoryAssets(ctx))

@@ -190,6 +190,7 @@ func (c *Component) kbBarePutDoc(context.Context, json.RawMessage) (*kbwire.DocW
 }
 
 func (c *Component) kbListRPC(ctx context.Context, list assistantwire.KBListParams) (*assistantwire.KBListResult, error) {
+	defer c.trackForeground()()
 	const method = assistantwire.MethodKBList
 	if !kbwire.ValidBodyFilter(list.BodyState) {
 		return nil, kbInvalidParams(method, "invalid body_state filter")
@@ -371,6 +372,7 @@ func (s *Component) kbRecentRPC(ctx context.Context, recent assistantwire.KBRece
 }
 
 func (c *Component) kbGetRPC(ctx context.Context, get assistantwire.KBGetParams) (*assistantwire.KBGetResult, error) {
+	defer c.trackForeground()()
 	const method = assistantwire.MethodKBGet
 	if problem := get.Validate(); problem != "" {
 		return nil, kbInvalidParams(method, problem)
@@ -394,6 +396,7 @@ func (c *Component) kbGetRPC(ctx context.Context, get assistantwire.KBGetParams)
 }
 
 func (c *Component) kbDayRPC(ctx context.Context, day assistantwire.KBDayParams, sentOrigin bool) (*assistantwire.KBDayResult, error) {
+	defer c.trackForeground()()
 	const method = assistantwire.MethodKBDay
 	if strings.TrimSpace(day.ID.String()) == "" {
 		return nil, kbInvalidParams(method, "id is required")
@@ -420,6 +423,7 @@ func (c *Component) kbDayRPC(ctx context.Context, day assistantwire.KBDayParams,
 }
 
 func (c *Component) kbSearchRPC(ctx context.Context, search assistantwire.KBSearchParams) (*assistantwire.KBSearchResult, error) {
+	defer c.trackForeground()()
 	const method = assistantwire.MethodKBSearch
 	if strings.TrimSpace(search.Query) == "" || search.Limit < 0 || search.Limit > 200 {
 		return nil, kbInvalidParams(method, "query is required; limit must be between 0 and 200")

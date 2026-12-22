@@ -224,8 +224,9 @@ type historyTest struct {
 	clock   *historyClock
 	cfg     *history.KBHistory
 	data    string
-	notices []string
-	sel     atomic.Pointer[testSelection] // the engine's selection (the defaults to begin with)
+	notices    []string
+	sel        atomic.Pointer[testSelection] // the engine's selection (the defaults to begin with)
+	pressureFn func(context.Context) PressureSnapshot
 }
 
 // selection changes the engine's selection (a new copy, as the manager does).

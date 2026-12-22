@@ -78,6 +78,15 @@ type historyDriver struct {
 	localPacer  *historyPacer // governs local sources and certified local pages
 	// backoffResetVersion is the last explicit normal-resume request observed from status.json for this source.
 	backoffResetVersion uint64
+	// backoffResetID is the last unique explicit normal-resume token observed from status.json (survives N/N-1 version stripping).
+	backoffResetID string
+	// pressureProbe reads live host/OS infrastructure pressure signals; pressure holds the debounced L0/L1/L2 state.
+	pressureProbe func(context.Context) PressureSnapshot
+	pressure      *pressureController
+	// cursorBatchLimit caps active conversation cursors per scheduling batch (1..maxCursorBatchLimit).
+	cursorBatchLimit int
+	// cursorBatchAnchor is the persisted hashed chat ref rotated past by the last completed cursor batch.
+	cursorBatchAnchor string
 	// localPaceUsed tracks whether localPacer was restored or used, so non-local runs omit local_pace from status.json.
 	localPaceUsed bool
 	lastStepLocal bool
@@ -211,12 +220,19 @@ func NewDriver(h Host, instance string) *Driver { return &Driver{host: h, instan
 // checkpoints and the lease cross process boundaries.
 func (s *Driver) newRun(data string) *historyDriver {
 	h := s.host
+	probe := ProbeSystemPressure
+	if pp, ok := h.(PressureProvider); ok {
+		probe = pp.PressureSnapshot
+	}
 	return &historyDriver{
 		data: data, src: h, assets: h.Assets, cfg: h.History, connected: h.Connected,
 		now: time.Now, sleep: sleepCtx,
 		rng:  mrand.New(mrand.NewPCG(mrand.Uint64(), mrand.Uint64())),
 		logf: h.Logf, notify: h.Stopped, alerts: &s.alerts, calls: &s.calls, instance: s.instance, running: &s.running,
-		timeout: CallTimeout,
+		timeout:          CallTimeout,
+		pressureProbe:    probe,
+		pressure:         newPressureController(defaultPressurePolicy()),
+		cursorBatchLimit: defaultCursorBatchLimit,
 	}
 }
 

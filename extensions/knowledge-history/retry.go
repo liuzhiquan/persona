@@ -93,11 +93,34 @@ func clearRetryKeepZeroYield(st *history.HistoryState) {
 // Ranking has no aging within a run: a low-yield chat can be postponed while better-ranked work keeps arriving. It
 // still runs when that work finishes or waits, and each new run starts again from the checkpoint seed.
 func nextHistoryWork(work []historyWork, start int, now time.Time, last func(historyWork) bool, rank func(historyWork) historyRank, avoid string) (int, time.Duration) {
+	if len(work) == 0 {
+		return 0, 0
+	}
+	indices := make([]int, len(work))
+	for i := range work {
+		indices[i] = i
+	}
+	return nextHistoryWorkSubset(work, indices, start, now, last, rank, avoid)
+}
+
+// nextHistoryWorkSubset applies the same ranking, run_last, avoid, and earliest-retry
+// selection over a bounded subset of indices into work (used by cursorBatch).
+func nextHistoryWorkSubset(work []historyWork, indices []int, start int, now time.Time, last func(historyWork) bool, rank func(historyWork) historyRank, avoid string) (int, time.Duration) {
+	if len(indices) == 0 {
+		return 0, 0
+	}
+	startPos := 0
+	for pos, idx := range indices {
+		if idx >= start {
+			startPos = pos
+			break
+		}
+	}
 	var earliest time.Time
 	best, again, lateReady := -1, -1, -1
 	var bestRank historyRank
-	for offset := range work {
-		i := (start + offset) % len(work)
+	for offset := range indices {
+		i := indices[(startPos+offset)%len(indices)]
 		at := work[i].retryAt
 		if at.After(now) {
 			if earliest.IsZero() || at.Before(earliest) {
@@ -132,7 +155,7 @@ func nextHistoryWork(work []historyWork, start int, now time.Time, last func(his
 	case lateReady >= 0:
 		return lateReady, 0
 	}
-	return start, earliest.Sub(now)
+	return indices[startPos], earliest.Sub(now)
 }
 
 // historyRank orders ready chats: first (a direct message, or a chat the previous run stopped in the middle of its

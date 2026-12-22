@@ -651,3 +651,205 @@ func TestWaitAndPreparePacerObserveBackoffReset(t *testing.T) {
 		}
 	})
 }
+
+func TestDualTrackResetEdgeCases(t *testing.T) {
+	t.Run("second preparePacer consumes reset and remote does not re-hang stale rest", func(t *testing.T) {
+		src := &fakeHistory{
+			info: history.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
+			chats: []history.HistoryChat{
+				{ID: "a", Kind: "dm", Estimate: 25},
+				{ID: "b", Kind: "group", Estimate: 20},
+			},
+			convs: map[string][]history.SourceMessage{
+				"a": historyConv("a", 25, recentStart(25, time.Hour), time.Hour),
+				"b": historyConv("b", 20, recentStart(20, time.Hour), time.Hour),
+			},
+			pageCap: 10,
+		}
+		ht := newHistoryTest(t, src)
+		ht.cfg.Sources[0].Profile = historyProfileStandard
+		noQuiet := history.KBRange{0, 0}
+		ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
+		ht.plan(true, map[string]string{"a": "full", "b": "anchor"})
+
+		now := ht.clock.Now()
+		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			Source: testSource, Since: ht.e.CutoffFor(7),
+			Years: []historyAnchorYear{{Year: now.Year(), Since: ht.e.CutoffFor(7), Until: now,
+				Periods: []historyAnchorPeriod{{Since: ht.e.CutoffFor(7), Until: now}}}},
+		})
+		if err := updateStatus(ht.data, testSource, func(st *sourceStatus) {
+			st.State = "resting"
+			st.Until = now.Add(30 * time.Minute)
+			st.Pace = resumeBackoffPace(10, "resting", now.Add(30*time.Minute))
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// First local page runs while remotePacer is already in a 30m resting deadline,
+		// exhausts localPacer's batch (so the second preparePacer in the dual-track loop
+		// enters a local rest and calls persistPaceStates()), and fires a concurrent
+		// kb_history_resume(slow=false). On the next loop iteration:
+		//   1. preparePacer(remotePacer) sees the pre-existing 30m rest without persisting.
+		//   2. preparePacer(localPacer) enters local rest, persists, consumes the reset, and
+		//      clears both pacers' resting deadlines.
+		//   3. source.go re-checks remotePacer.notBefore and recomputes instead of waiting 30m.
+		var injectedAt time.Time
+		var anchorRanAt time.Time
+		injected := false
+		src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+			if !injected && q.Chat == "a" {
+				injected = true
+				injectedAt = ht.clock.Now()
+				ht.d.localPacer.batchLeft = 1 // this page brings batchLeft to 0
+				mustCallResume(t, ht, `{"source":"chat","slow":false}`)
+			}
+			return history.HistoryPage{}, nil, false
+		}
+		src.anchorHook = func(history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
+			if anchorRanAt.IsZero() {
+				anchorRanAt = ht.clock.Now()
+			}
+			return history.HistoryAnchors{}, nil, true
+		}
+		ht.run()
+		if !injected {
+			t.Fatal("local page did not run to inject concurrent reset")
+		}
+		if anchorRanAt.IsZero() {
+			t.Fatal("anchor search never ran")
+		}
+		if anchorRanAt.Sub(injectedAt) >= 5*time.Minute {
+			t.Fatalf("stale remote rest was re-armed after second preparePacer reset: anchor ran after %v", anchorRanAt.Sub(injectedAt))
+		}
+	})
+
+	t.Run("dual-track quiet wait observes reset for resting track without shortening quiet", func(t *testing.T) {
+		ht := newResumeBackoffHistory(t)
+		initResumeBackoffDriver(t, ht)
+		ht.d.dualTrack = true
+		now := ht.clock.Now()
+		quietUntil := now.Add(3 * historyWaitStep)
+		remoteRestUntil := now.Add(5 * historyWaitStep)
+		ht.d.localPacer.notBefore, ht.d.localPacer.waiting = quietUntil, "quiet"
+		ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting, ht.d.remotePacer.mult = remoteRestUntil, "resting", 10
+
+		var sleeps int
+		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
+			sleeps++
+			if sleeps == 1 {
+				mustCallResume(t, ht, `{"source":"chat","slow":false}`)
+			}
+			return ht.clock.Sleep(ctx, d)
+		}
+
+		if err := ht.d.wait(context.Background(), ht.d.localPacer, quietUntil.Sub(now), "quiet", historyReason{}); err != nil {
+			t.Fatalf("wait quiet: %v", err)
+		}
+		if sleeps != 1 {
+			t.Fatalf("dual-track quiet wait did not yield for unblocked resting track: sleeps=%d, want 1", sleeps)
+		}
+		if !ht.d.remotePacer.notBefore.IsZero() || ht.d.remotePacer.waiting != "" || ht.d.remotePacer.mult != 1 {
+			t.Fatalf("resting remote track was not cleared: notBefore=%v waiting=%q mult=%v",
+				ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting, ht.d.remotePacer.mult)
+		}
+		if !ht.d.localPacer.notBefore.Equal(quietUntil) || ht.d.localPacer.waiting != "quiet" {
+			t.Fatalf("quiet deadline was shortened or cleared: got (%v, %q), want (%v, quiet)",
+				ht.d.localPacer.notBefore, ht.d.localPacer.waiting, quietUntil)
+		}
+	})
+
+	t.Run("dual-track retry_wait observes reset for resting track without shortening retry_wait", func(t *testing.T) {
+		ht := newResumeBackoffHistory(t)
+		initResumeBackoffDriver(t, ht)
+		ht.d.dualTrack = true
+		now := ht.clock.Now()
+		retryDur := 3 * historyWaitStep
+		remoteRestUntil := now.Add(5 * historyWaitStep)
+		ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting, ht.d.remotePacer.mult = remoteRestUntil, "resting", 10
+
+		var sleeps int
+		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
+			sleeps++
+			if sleeps == 1 {
+				mustCallResume(t, ht, `{"source":"chat","slow":false}`)
+			}
+			return ht.clock.Sleep(ctx, d)
+		}
+
+		if err := ht.d.wait(context.Background(), nil, retryDur, "retry_wait", historyReason{}); err != nil {
+			t.Fatalf("wait retry_wait: %v", err)
+		}
+		if sleeps != 1 {
+			t.Fatalf("dual-track retry_wait did not recompute after reset: sleeps=%d, want 1", sleeps)
+		}
+		if !ht.d.remotePacer.notBefore.IsZero() || ht.d.remotePacer.mult != 1 {
+			t.Fatalf("resting remote track was not cleared during retry_wait: notBefore=%v mult=%v",
+				ht.d.remotePacer.notBefore, ht.d.remotePacer.mult)
+		}
+	})
+
+	t.Run("paused entry consuming reset clears saved resting entries but preserves quiet", func(t *testing.T) {
+		ht := newResumeBackoffHistory(t)
+		initResumeBackoffDriver(t, ht)
+		now := ht.clock.Now()
+		restUntil := now.Add(30 * time.Minute)
+		quietUntil := now.Add(45 * time.Minute)
+		ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting, ht.d.remotePacer.mult = restUntil, "resting", 10
+		ht.d.localPacer.notBefore, ht.d.localPacer.waiting, ht.d.localPacer.mult = quietUntil, "quiet", 4
+
+		// Explicit normal resume arrives just before entering a 5-minute source pause.
+		mustCallResume(t, ht, `{"source":"chat","slow":false}`)
+
+		if err := ht.d.wait(context.Background(), nil, 5*time.Minute, "paused", pauseFor("retry_after=300000")); err != nil {
+			t.Fatalf("wait paused: %v", err)
+		}
+		// Pause must have run for the full 5 minutes.
+		if elapsed := ht.clock.Now().Sub(now); elapsed < 5*time.Minute {
+			t.Fatalf("paused wait shortened: %v", elapsed)
+		}
+		// After the pause ends, the old remote rest must NOT be restored, while local quiet MUST survive.
+		if !ht.d.remotePacer.notBefore.IsZero() || ht.d.remotePacer.waiting != "" {
+			t.Fatalf("stale resting wait was restored after paused exit: notBefore=%v waiting=%q",
+				ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting)
+		}
+		if !ht.d.localPacer.notBefore.Equal(quietUntil) || ht.d.localPacer.waiting != "quiet" {
+			t.Fatalf("surviving quiet wait was lost across paused exit: notBefore=%v waiting=%q, want (%v, quiet)",
+				ht.d.localPacer.notBefore, ht.d.localPacer.waiting, quietUntil)
+		}
+	})
+
+	t.Run("N/N-1 concurrent write stripping version cannot hide subsequent reset", func(t *testing.T) {
+		ht := newResumeBackoffHistory(t)
+		initResumeBackoffDriver(t, ht)
+		now := ht.clock.Now()
+		restUntil := now.Add(time.Hour)
+		ht.d.backoffResetVersion = 2
+		ht.d.backoffResetID = "old-token-2"
+		ht.d.remotePacer.mult = 10
+		ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting = restUntil, "resting"
+
+		// An N-1 writer strips both backoff_reset_version (to 0) and backoff_reset_id (to "").
+		if err := updateStatus(ht.data, testSource, func(st *sourceStatus) {
+			st.State, st.Until = "resting", restUntil
+			st.BackoffResetVersion = 0
+			st.BackoffResetID = ""
+			st.Pace = resumeBackoffPace(10, "resting", restUntil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Before the driver persists again, a newer explicit resume runs and writes version=1 (< 2!) with a new unique ID.
+		mustCallResume(t, ht, `{"source":"chat","slow":false}`)
+		if got := readStatus(ht.data)[testSource]; got.BackoffResetVersion != 1 || got.BackoffResetID == "" {
+			t.Fatalf("resume after N-1 strip wrote %+v", got)
+		}
+		if !ht.d.backoffResetPending() {
+			t.Fatal("unique backoff_reset_id must detect resume even when stripped version restarted at 1 <= 2")
+		}
+		ht.d.persistPaceStates()
+		if ht.d.remotePacer.mult != 1 || !ht.d.remotePacer.notBefore.IsZero() {
+			t.Fatalf("reset after N-1 version strip did not apply: mult=%v notBefore=%v",
+				ht.d.remotePacer.mult, ht.d.remotePacer.notBefore)
+		}
+	})
+}

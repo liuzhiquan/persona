@@ -95,8 +95,9 @@ type kbState struct {
 	postsDirty       atomic.Bool                 // posts came in since the post archive's index was written (kb_posts.go)
 	retries          kb.Retries                  // the steps' backoffs, kept across the engines built one after another
 
-	history    kbHistoryShared   // the history import's loop (kbhistory_service.go; the import is the knowledge-history module's)
-	selection  kbSelectionState  // what is brought in and kept (kb_selection.go)
+	history          kbHistoryShared   // the history import's loop (kbhistory_service.go; the import is the knowledge-history module's)
+	foregroundActive atomic.Int64      // active foreground KB HTTP/RPC requests for cooperative background yielding
+	selection        kbSelectionState  // what is brought in and kept (kb_selection.go)
 	organizing kbOrganizingState // the organizing switch and its limits (kb_organizing_settings.go)
 	pacing     kbPacingState     // the rewrite pacing (kb_pacing.go)
 }

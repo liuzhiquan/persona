@@ -89,3 +89,50 @@ func TestHistoryStateZeroYieldRetriesJSON(t *testing.T) {
 		t.Fatalf("decoded %+v", decoded)
 	}
 }
+
+func TestKBHistorySourceCursorBatchLimitJSON(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		want  int
+		valid bool
+	}{
+		{`{}`, 0, true},
+		{`{"cursor_batch_limit":0}`, 0, true},
+		{`{"cursor_batch_limit":1}`, 1, true},
+		{`{"cursor_batch_limit":6}`, 6, true},
+		{`{"cursor_batch_limit":10}`, 10, true},
+		{`{"cursor_batch_limit":-1}`, 0, false},
+		{`{"cursor_batch_limit":11}`, 0, false},
+	} {
+		var cfg KBHistory
+		err := json.Unmarshal([]byte(`{"enabled":true,"sources":{"alpha":`+tc.raw+`}}`), &cfg)
+		if (err == nil) != tc.valid {
+			t.Fatalf("%s: err=%v, want valid=%v", tc.raw, err, tc.valid)
+		}
+		if tc.valid && (len(cfg.Sources) != 1 || cfg.Sources[0].CursorBatchLimit != tc.want) {
+			t.Fatalf("%s: got %+v, want %d", tc.raw, cfg.Sources, tc.want)
+		}
+	}
+
+	// Zero cursor_batch_limit is omitted for N-1 compatibility.
+	b, err := json.Marshal(KBHistory{Enabled: true, Sources: []KBHistorySource{{Name: "alpha"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "cursor_batch_limit") {
+		t.Fatalf("zero cursor_batch_limit was serialized: %s", b)
+	}
+
+	// Non-zero cursor_batch_limit round-trips cleanly.
+	b, err = json.Marshal(KBHistory{Enabled: true, Sources: []KBHistorySource{{Name: "alpha", CursorBatchLimit: 8}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back KBHistory
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Sources) != 1 || back.Sources[0].CursorBatchLimit != 8 {
+		t.Fatalf("round-trip %+v", back.Sources)
+	}
+}

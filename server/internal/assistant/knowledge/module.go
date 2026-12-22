@@ -153,7 +153,16 @@ func (c *Component) kern(op string) seam.Kernel {
 
 // route serves one of the routes the hub relays, as this module's, under the kernel's catch site.
 func (c *Component) route(pattern string, fn http.HandlerFunc) {
-	c.kern("knowledge.Component.route").Route(seam.NewRoute(pattern, fn))
+	c.kern("knowledge.Component.route").Route(seam.NewRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
+		done := c.trackForeground()
+		defer done()
+		fn(w, r)
+	}))
+}
+
+func (c *Component) trackForeground() func() {
+	c.kb.foregroundActive.Add(1)
+	return func() { c.kb.foregroundActive.Add(-1) }
 }
 
 // full says whether r came from a device that may do everything (assistantwire.RoleHeader).
