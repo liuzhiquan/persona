@@ -20,7 +20,7 @@ func NewWithSync(h Host, backend any) *Component {
 
 func (c *Component) warnings(ctx context.Context) []map[string]any {
 	out := []map[string]any{}
-	if c.syncSource == nil || c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
+	if _, scoped := ScopeOf(ctx); scoped || c.syncSource == nil || c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx) {
 		return out
 	}
 	incidents, err := c.syncSource.KBSyncIncidents(ctx)

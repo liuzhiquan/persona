@@ -644,14 +644,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 					})
 			}
 			if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID()); err == nil && group {
-				lark := s.larkModule()
-				if res, own := lark.GuestToolCall(ctx, key, session, p.Name(), p.Args()); own {
-					return res
-				}
-				done := lark.GuestToolStep(ctx, key, p.Name())
-				res := s.mcpCallWithOrigin(ctx, machine, session, p.Name(), p.Args(), false, p.Origin())
-				done(res.IsError)
-				return res
+				return s.groupGuestToolCall(ctx, machine, session, key, p.Name(), p.Args(), p.Origin())
 			}
 			if rec, room, err := s.roomOf(ctx, machine, p.SessionID()); err == nil && room {
 				if meetingtools.IsAllowedWorkTool(p.Name()) {

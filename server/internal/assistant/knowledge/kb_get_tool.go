@@ -15,6 +15,56 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
+// RenderScopedKBGetTool is RenderKBGetTool for a guest/scoped reader: enforces scopeAllow on the
+// target entity, excludes memory.jsonl, omits existence hints on not_found, scrubs excluded fields
+// and out-of-scope links/tree nodes, omits recordings/people relations, and hides local paths.
+func RenderScopedKBGetTool(
+	e *kb.Engine,
+	kind, id, section string,
+	limit, maxBytes, offset int,
+	scopeAllow func(kind, id string) bool,
+	loc *time.Location,
+	lang i18n.Lang,
+) (string, error) {
+	section, _, err := KBGetRecentChars(section, nil)
+	if err != nil {
+		return "", fmt.Errorf("%s/%s: %w", kind, id, kb.ErrNotFound)
+	}
+	if section == "memory" || section == "messages" {
+		return "", fmt.Errorf("%s/%s: %w", kind, id, kb.ErrNotFound)
+	}
+	allowEntity := func(entityID string) bool {
+		return scopeAllow != nil && scopeAllow(kind, entityID)
+	}
+	resolved, _ := e.ResolveEntityID(kind, id, allowEntity)
+	if !allowEntity(resolved) {
+		return "", fmt.Errorf("%s/%s: %w", kind, id, kb.ErrNotFound)
+	}
+	d, err := e.Get(kind, resolved, 0)
+	if err != nil {
+		return "", fmt.Errorf("%s/%s: %w", kind, id, kb.ErrNotFound)
+	}
+	kb.FilterDetail(d, hideForGrant(e, nil))
+	kb.ScrubDetailForScope(d, scopeAllow)
+	scopeHidden := func(k, eid string) bool {
+		return hideForGrant(e, nil)(k, eid) || !scopeAllow(k, eid)
+	}
+	render := kbGetRender{
+		e:             e,
+		kind:          kind,
+		detail:        d,
+		section:       section,
+		limit:         limit,
+		offset:        offset,
+		loc:           loc,
+		lang:          lang,
+		hideLocalPath: true,
+		scopeHidden:   scopeHidden,
+	}
+	out, _ := render.run(maxBytes)
+	return out, nil
+}
+
 // RenderKBGetTool is the kb_get tool's read path: parameter validation, entity resolution, the access
 // policy, recording windows and the optional truncated-transcript hour index. The assistant root supplies the
 // access predicate, locale and recording action-line callbacks.
@@ -242,6 +292,7 @@ type kbGetRender struct {
 	lang           i18n.Lang
 	review         string
 	hideLocalPath  bool
+	scopeHidden    func(kind, id string) bool
 	minutesActions func(id string, m *kb.Minutes) string
 	recapActions   func(id string, rc *kb.DayRecap) string
 	recordingsAt   func(kind, id string) string
@@ -271,7 +322,7 @@ func (r kbGetRender) run(maxBytes int) (string, kbGetRenderInfo) {
 		displayPath = ""
 	}
 	if r.kind == kb.KindRecording && (r.section == "" || r.section == "all") && r.limit == 0 && r.offset == 0 {
-		raw := renderKBGetFullRaw(r.e, r.kind, d, 0, 0, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.priority...)
+		raw := renderKBGetFullRaw(r.e, r.kind, d, 0, 0, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.scopeHidden, r.priority...)
 		if r.hideLocalPath {
 			raw = stripKBGetPathHeader(raw, d.Path)
 		}
@@ -300,7 +351,7 @@ func (r kbGetRender) run(maxBytes int) (string, kbGetRenderInfo) {
 		}
 		return out, kbGetRenderInfo{raw: raw, transcriptStart: start, fit: fit}
 	}
-	out := renderKBGetBoundedWithPath(r.e, r.kind, d, r.section, r.limit, maxBytes, r.offset, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.priority...)
+	out := renderKBGetBoundedWithPath(r.e, r.kind, d, r.section, r.limit, maxBytes, r.offset, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.scopeHidden, r.priority...)
 	return out, kbGetRenderInfo{}
 }
 

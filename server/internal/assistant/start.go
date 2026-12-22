@@ -536,7 +536,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	}
 	if p.GuestTools != nil {
 		// The node starts it with no built-in tools and only these of Persona's (node/assistant_guest.go).
-		params["guest"] = larkxdm.StartGuestParam(p.GuestLarkxDM, p.GuestTools)
+		params["guest"] = larkxdm.StartGuestParamFor(p.GuestLarkxDM, p.GuestGroup, p.GuestTools)
 	}
 	if p.NewSessionID != "" {
 		params["new_session_id"] = p.NewSessionID // node/assistant_guest.go: under this id, once

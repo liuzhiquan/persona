@@ -18,9 +18,21 @@ const UniversalToolCap = 8
 // sent only for a private-DM guest whose list exceeds the universal cap, so reply-only guests still start on nodes
 // that do not know the kind yet.
 func StartGuestParam(larkxKey string, tools []string) map[string]any {
+	return StartGuestParamFor(larkxKey, "", tools)
+}
+
+// StartGuestParamFor builds the node guest-start parameter map for either a private-DM guest
+// (larkx_dm) or a group guest (bot_group). The kind raising the node tool cap to 24 is sent
+// only when the tool list exceeds UniversalToolCap, preserving compatibility with older nodes.
+func StartGuestParamFor(larkxKey, groupKey string, tools []string) map[string]any {
 	guest := map[string]any{"tools": tools}
-	if larkxKey != "" && len(tools) > UniversalToolCap {
-		guest["kind"] = GuestKind
+	if len(tools) > UniversalToolCap {
+		switch {
+		case larkxKey != "":
+			guest["kind"] = GuestKind
+		case groupKey != "":
+			guest["kind"] = "bot_group"
+		}
 	}
 	return guest
 }

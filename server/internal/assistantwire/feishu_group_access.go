@@ -39,10 +39,25 @@ type FeishuGroupUser struct {
 	Name   string       `json:"name,omitempty"`
 }
 
+// FeishuGroupKBScope is one allowed group's read-only knowledge-base allowlist.
+// Enabled false, or all three lists empty, means no knowledge-base access (fail-closed).
+type FeishuGroupKBScope struct {
+	Enabled  bool     `json:"enabled"`
+	Projects []string `json:"projects,omitempty"`
+	Topics   []string `json:"topics,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+}
+
+// Active reports whether s grants read-only access to at least one project, topic or tag.
+func (s *FeishuGroupKBScope) Active() bool {
+	return s != nil && s.Enabled && (len(s.Projects) > 0 || len(s.Topics) > 0 || len(s.Tags) > 0)
+}
+
 // FeishuGroupChat is a group on one of the policy's lists.
 type FeishuGroupChat struct {
-	ChatID FeishuChatID `json:"chat_id"`
-	Name   string       `json:"name,omitempty"`
+	ChatID  FeishuChatID        `json:"chat_id"`
+	Name    string              `json:"name,omitempty"`
+	KBScope *FeishuGroupKBScope `json:"kb_scope,omitempty"`
 }
 
 // FeishuGroupAccessPolicy is who else may @ the bot in a group, and what a guest may use.
@@ -73,11 +88,12 @@ type FeishuGroupRequest struct {
 
 // FeishuGroupAccessLimits are the bounds the hub enforces, so every client shows the same ones.
 type FeishuGroupAccessLimits struct {
-	ListMax              int `json:"list_max"`                // 200
-	GuestToolsMax        int `json:"guest_tools_max"`         // 8
-	PerChatHourlyMin     int `json:"per_chat_hourly_min"`     // 1
-	PerChatHourlyMax     int `json:"per_chat_hourly_max"`     // 120
-	PerChatHourlyDefault int `json:"per_chat_hourly_default"` // 20
+	ListMax              int `json:"list_max"`                    // 200
+	GuestToolsMax        int `json:"guest_tools_max"`             // 8
+	PerChatHourlyMin     int `json:"per_chat_hourly_min"`         // 1
+	PerChatHourlyMax     int `json:"per_chat_hourly_max"`         // 120
+	PerChatHourlyDefault int `json:"per_chat_hourly_default"`     // 20
+	KBScopeListMax       int `json:"kb_scope_list_max,omitempty"` // 30
 }
 
 // FeishuGroupAccessResponse is the body of GET and PUT /api/v1/bots/feishu/group-access.
@@ -106,6 +122,7 @@ type FeishuGuestTurn struct {
 	SenderName   string        `json:"sender_name,omitempty"`
 	Question     string        `json:"question"`
 	Tools        []string      `json:"tools"` // owner-listed read-only connector tools
+	KBScopeHash  string        `json:"kb_scope_hash,omitempty"`
 	Launcher     string        `json:"launcher,omitempty"`
 	ExpiresAt    time.Time     `json:"expires_at"` // At + botGuestReplyFor
 }

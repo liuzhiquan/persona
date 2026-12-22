@@ -61,3 +61,15 @@ func TestStartGuestParamKindOnlyAboveUniversalCap(t *testing.T) {
 		t.Fatal("empty larkx key must not set the kind")
 	}
 }
+
+func TestStartGuestParamForBotGroupAboveUniversalCap(t *testing.T) {
+	small := StartGuestParamFor("", "oc_a/om_1", []string{"bot_group_reply", "kb_search", "kb_list", "kb_get"})
+	if _, ok := small["kind"]; ok {
+		t.Fatalf("group tool list within 8 must omit kind for older-node compat, got %+v", small)
+	}
+	tools := []string{"bot_group_reply", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}
+	big := StartGuestParamFor("", "oc_a/om_1", tools)
+	if big["kind"] != "bot_group" {
+		t.Fatalf("group tool list over 8 must carry kind=\"bot_group\", got %+v", big)
+	}
+}

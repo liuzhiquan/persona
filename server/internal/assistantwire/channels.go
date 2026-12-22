@@ -91,6 +91,8 @@ const (
 	AppFeishu = "feishu"
 	// FeishuStatusGet: {} → FeishuStatus.
 	FeishuStatusGet = "feishu.status"
+	// FeishuGroupKBScopeGet: {chat_id} → FeishuGroupKBScope: the chat's current read-only KB allowlist (fail-closed when off or empty).
+	FeishuGroupKBScopeGet = "feishu.group_kb_scope"
 	// FeishuPost: {reply_to?, card, fallback?, uuid?, no_detour?} → {message_id}: a card (JSON 2.0) as a reply, else
 	// into the owner's chat; one Feishu refuses goes again as rich text (fallback, Markdown). uuid is the caller's key
 	// for a send that may be made again (a retried morning brief): the same key lands once, and a reply under it is

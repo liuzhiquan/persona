@@ -195,10 +195,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 	if key, dm, err := larkxDMGuestOf(s, ctx, machine, session); guest && err == nil && dm {
 		return exttools.GuestTools((&s.guests.dm).WorkspaceTools(ctx, key, session), allowed), nil
 	}
-	// A group guest lists the reply tool and the owner-listed connector tools (bot_guest.go).
-	if _, group, err := s.groupGuestOf(ctx, machine, session); guest && err == nil && group {
-		tools := exttools.GuestTools(append(s.larkModule().HandoffTools(), exttools.GuestConnectors(ctx, s.ext)...), allowed)
-		return slices.DeleteFunc(tools, func(t proto.Tool) bool { return isPrivateKnowledgeTool(t.Name) }), nil
+	// A group guest lists the reply tool, owner-listed connector tools, and (when scoped) read-only KB tools.
+	if key, group, err := s.groupGuestOf(ctx, machine, session); guest && err == nil && group {
+		return s.groupGuestListed(ctx, key, allowed), nil
 	}
 	if _, room, err := s.roomOf(ctx, machine, session); guest && err == nil && room {
 		return meetingtools.FilterListed(s.meetingRoomTools(), s.mcpTools(ctx, true), allowed), nil

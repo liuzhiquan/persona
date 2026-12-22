@@ -498,6 +498,7 @@ kb.read              GET /api/v1/kb/moments/{id}
 -                    GET /api/v1/kb/selection/candidates
 -                    GET /api/v1/kb/selection/sources
 -                    GET /api/v1/kb/stats
+-                    GET /api/v1/kb/tags
 kb.read              GET /api/v1/kb/{kind}
 kb.read              GET /api/v1/kb/{kind}/{id}
 -                    GET /api/v1/lark/raw/documents/read

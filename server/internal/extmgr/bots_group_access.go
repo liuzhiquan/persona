@@ -2,6 +2,8 @@ package extmgr
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -25,12 +27,15 @@ const (
 	botGuestPerChatHourDefault = 20
 	botGuestPerChatHourMin     = 1
 	botGuestPerChatHourMax     = 120
+	botGroupKBScopeListMax     = 30
+	botGroupKBScopeItemMax     = 128
 )
 
 // botGroupMember is a user or a chat on one of the four lists.
 type botGroupMember struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"` // the owner's label, clipped with handoffLabel
+	ID      string                            `json:"id"`
+	Name    string                            `json:"name,omitempty"` // the owner's label, clipped with handoffLabel
+	KBScope *assistantwire.FeishuGroupKBScope `json:"kb_scope,omitempty"`
 }
 
 type botGroupAccess struct {
@@ -99,12 +104,88 @@ func (g *botGroupAccess) copy() *botGroupAccess {
 		return nil
 	}
 	c := *g
-	c.AllowedUsers = slices.Clone(g.AllowedUsers)
-	c.AllowedChats = slices.Clone(g.AllowedChats)
-	c.BlockedUsers = slices.Clone(g.BlockedUsers)
-	c.BlockedChats = slices.Clone(g.BlockedChats)
+	c.AllowedUsers = cloneGroupMembers(g.AllowedUsers)
+	c.AllowedChats = cloneGroupMembers(g.AllowedChats)
+	c.BlockedUsers = cloneGroupMembers(g.BlockedUsers)
+	c.BlockedChats = cloneGroupMembers(g.BlockedChats)
 	c.GuestTools = slices.Clone(g.GuestTools)
 	return &c
+}
+
+func cloneGroupKBScope(s *assistantwire.FeishuGroupKBScope) *assistantwire.FeishuGroupKBScope {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Projects = slices.Clone(s.Projects)
+	cp.Topics = slices.Clone(s.Topics)
+	cp.Tags = slices.Clone(s.Tags)
+	return &cp
+}
+
+func cloneGroupMembers(list []botGroupMember) []botGroupMember {
+	if list == nil {
+		return nil
+	}
+	out := make([]botGroupMember, len(list))
+	for i, m := range list {
+		out[i] = botGroupMember{ID: m.ID, Name: m.Name, KBScope: cloneGroupKBScope(m.KBScope)}
+	}
+	return out
+}
+
+func kbScopeEqual(a, b *assistantwire.FeishuGroupKBScope) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Enabled == b.Enabled &&
+		slices.Equal(a.Projects, b.Projects) &&
+		slices.Equal(a.Topics, b.Topics) &&
+		slices.Equal(a.Tags, b.Tags)
+}
+
+func groupMemberEqual(a, b botGroupMember) bool {
+	return a.ID == b.ID && a.Name == b.Name && kbScopeEqual(a.KBScope, b.KBScope)
+}
+
+// groupKBScope returns chatID's effective read-only KB allowlist; fail-closed (inactive zero value)
+// whenever the policy is owner-only, chatID is blocked or unlisted, or its scope is off or empty.
+func (s FeishuBotSettings) groupKBScope(chatID string) assistantwire.FeishuGroupKBScope {
+	g := s.GroupAccess
+	if chatID == "" || s.Owner == nil || g == nil || g.Mode.Effective() == assistantwire.FeishuGroupOwnerOnly || s.groupChatBlocked(chatID) {
+		return assistantwire.FeishuGroupKBScope{}
+	}
+	for _, m := range g.AllowedChats {
+		if m.ID == chatID && m.KBScope.Active() {
+			return assistantwire.FeishuGroupKBScope{
+				Enabled:  true,
+				Projects: slices.Clone(m.KBScope.Projects),
+				Topics:   slices.Clone(m.KBScope.Topics),
+				Tags:     slices.Clone(m.KBScope.Tags),
+			}
+		}
+	}
+	return assistantwire.FeishuGroupKBScope{}
+}
+
+// kbScopeHash is a short order-independent digest of an active scope so guest sessions rotate when
+// the allowed projects, topics or tags change.
+func kbScopeHash(s assistantwire.FeishuGroupKBScope) string {
+	if !s.Active() {
+		return ""
+	}
+	norm := assistantwire.FeishuGroupKBScope{
+		Enabled:  true,
+		Projects: slices.Clone(s.Projects),
+		Topics:   slices.Clone(s.Topics),
+		Tags:     slices.Clone(s.Tags),
+	}
+	slices.Sort(norm.Projects)
+	slices.Sort(norm.Topics)
+	slices.Sort(norm.Tags)
+	raw, _ := json.Marshal(norm)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 // groupAccessEqual says whether two policies are the same, revision aside: an identical document changes nothing.
@@ -113,12 +194,64 @@ func groupAccessEqual(a, b *botGroupAccess) bool {
 		return a == nil && b == nil
 	}
 	return a.Mode == b.Mode && a.PerChatHourly == b.PerChatHourly && slices.Equal(a.GuestTools, b.GuestTools) &&
-		slices.Equal(a.AllowedUsers, b.AllowedUsers) && slices.Equal(a.AllowedChats, b.AllowedChats) &&
-		slices.Equal(a.BlockedUsers, b.BlockedUsers) && slices.Equal(a.BlockedChats, b.BlockedChats)
+		slices.EqualFunc(a.AllowedUsers, b.AllowedUsers, groupMemberEqual) &&
+		slices.EqualFunc(a.AllowedChats, b.AllowedChats, groupMemberEqual) &&
+		slices.EqualFunc(a.BlockedUsers, b.BlockedUsers, groupMemberEqual) &&
+		slices.EqualFunc(a.BlockedChats, b.BlockedChats, groupMemberEqual)
+}
+
+func checkGroupKBScopeList(list []string, field string, noSpaces bool) ([]string, error) {
+	if len(list) > botGroupKBScopeListMax {
+		return nil, groupAccessInvalid(field)
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, raw := range list {
+		s := strings.TrimSpace(raw)
+		if s == "" || len(s) > botGroupKBScopeItemMax ||
+			strings.Contains(s, "..") || strings.ContainsAny(s, "/\\\x00") ||
+			strings.ContainsFunc(s, unicode.IsControl) ||
+			(noSpaces && strings.ContainsFunc(s, unicode.IsSpace)) {
+			return nil, groupAccessInvalid(field)
+		}
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func checkGroupKBScope(in *assistantwire.FeishuGroupKBScope, field string) (*assistantwire.FeishuGroupKBScope, error) {
+	if in == nil {
+		return nil, nil
+	}
+	projects, err := checkGroupKBScopeList(in.Projects, field+".kb_scope.projects", true)
+	if err != nil {
+		return nil, err
+	}
+	topics, err := checkGroupKBScopeList(in.Topics, field+".kb_scope.topics", true)
+	if err != nil {
+		return nil, err
+	}
+	tags, err := checkGroupKBScopeList(in.Tags, field+".kb_scope.tags", false)
+	if err != nil {
+		return nil, err
+	}
+	return &assistantwire.FeishuGroupKBScope{
+		Enabled:  in.Enabled,
+		Projects: projects,
+		Topics:   topics,
+		Tags:     tags,
+	}, nil
 }
 
 // checkGroupMembers is checkHandoffChats' rule for one of the four lists: trimmed ids, no whitespace, no repeats, bounded.
-func checkGroupMembers(list []botGroupMember, field string) ([]botGroupMember, error) {
+func checkGroupMembers(list []botGroupMember, field string, allowKBScope bool) ([]botGroupMember, error) {
 	if len(list) > botGroupListMax {
 		return nil, groupAccessInvalid(field)
 	}
@@ -129,8 +262,19 @@ func checkGroupMembers(list []botGroupMember, field string) ([]botGroupMember, e
 		if id == "" || len(id) > 100 || strings.ContainsFunc(id, unicode.IsSpace) || seen[id] {
 			return nil, groupAccessInvalid(field)
 		}
+		if !allowKBScope && m.KBScope != nil {
+			return nil, groupAccessInvalid(field)
+		}
+		var scope *assistantwire.FeishuGroupKBScope
+		if allowKBScope && m.KBScope != nil {
+			var err error
+			scope, err = checkGroupKBScope(m.KBScope, field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		seen[id] = true
-		out = append(out, botGroupMember{ID: id, Name: handoffLabel(m.Name)})
+		out = append(out, botGroupMember{ID: id, Name: handoffLabel(m.Name), KBScope: scope})
 	}
 	return out, nil
 }
@@ -147,19 +291,19 @@ func (h *Manager) setGroupAccess(ctx context.Context, in assistantwire.FeishuGro
 	if !in.Policy.Mode.Valid() {
 		return botGroupAccess{}, groupAccessInvalid("mode")
 	}
-	users, err := checkGroupMembers(membersOf(in.Policy.AllowedUsers), "allowed_users")
+	users, err := checkGroupMembers(membersOf(in.Policy.AllowedUsers), "allowed_users", false)
 	if err != nil {
 		return botGroupAccess{}, err
 	}
-	chats, err := checkGroupMembers(chatsOf(in.Policy.AllowedChats), "allowed_chats")
+	chats, err := checkGroupMembers(chatsOf(in.Policy.AllowedChats), "allowed_chats", true)
 	if err != nil {
 		return botGroupAccess{}, err
 	}
-	blockedUsers, err := checkGroupMembers(membersOf(in.Policy.BlockedUsers), "blocked_users")
+	blockedUsers, err := checkGroupMembers(membersOf(in.Policy.BlockedUsers), "blocked_users", false)
 	if err != nil {
 		return botGroupAccess{}, err
 	}
-	blockedChats, err := checkGroupMembers(chatsOf(in.Policy.BlockedChats), "blocked_chats")
+	blockedChats, err := checkGroupMembers(chatsOf(in.Policy.BlockedChats), "blocked_chats", false)
 	if err != nil {
 		return botGroupAccess{}, err
 	}
@@ -258,7 +402,7 @@ func membersOf(list []assistantwire.FeishuGroupUser) []botGroupMember {
 func chatsOf(list []assistantwire.FeishuGroupChat) []botGroupMember {
 	out := make([]botGroupMember, 0, len(list))
 	for _, c := range list {
-		out = append(out, botGroupMember{ID: string(c.ChatID), Name: c.Name})
+		out = append(out, botGroupMember{ID: string(c.ChatID), Name: c.Name, KBScope: cloneGroupKBScope(c.KBScope)})
 	}
 	return out
 }
@@ -289,7 +433,7 @@ func (h *Manager) groupAccessView(ctx context.Context) assistantwire.FeishuGroup
 		RecentRequests: []assistantwire.FeishuGroupRequest{},
 		Limits: assistantwire.FeishuGroupAccessLimits{ListMax: botGroupListMax, GuestToolsMax: botGuestToolsMax,
 			PerChatHourlyMin: botGuestPerChatHourMin, PerChatHourlyMax: botGuestPerChatHourMax,
-			PerChatHourlyDefault: botGuestPerChatHourDefault},
+			PerChatHourlyDefault: botGuestPerChatHourDefault, KBScopeListMax: botGroupKBScopeListMax},
 	}
 	if g != nil {
 		v.Revision = g.Revision
@@ -341,7 +485,7 @@ func usersView(list []botGroupMember) []assistantwire.FeishuGroupUser {
 func chatsView(list []botGroupMember) []assistantwire.FeishuGroupChat {
 	out := make([]assistantwire.FeishuGroupChat, 0, len(list))
 	for _, m := range list {
-		out = append(out, assistantwire.FeishuGroupChat{ChatID: assistantwire.FeishuChatID(m.ID), Name: m.Name})
+		out = append(out, assistantwire.FeishuGroupChat{ChatID: assistantwire.FeishuChatID(m.ID), Name: m.Name, KBScope: cloneGroupKBScope(m.KBScope)})
 	}
 	return out
 }

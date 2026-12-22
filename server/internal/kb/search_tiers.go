@@ -198,6 +198,7 @@ type tieredScan struct {
 	filter           *searchFilter
 	kindFilter       string
 	skipPath         func(string) bool
+	scrubText        func(rel, raw string) string
 	skips            []func(string) bool
 	folded           func(string) bool
 	recording        map[string]map[string][]byte
@@ -223,16 +224,16 @@ func (s *tieredScan) calendarRank(date string) time.Time {
 // Index pruning is independent of both the page size and the coverage counter.
 func (e *Engine) collectTiered(ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
-	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage,
+	skipPath func(rel string) bool, scrubText func(rel, raw string) string, skips []func(line string) bool, coverage *searchCoverage,
 ) []tieredHit {
-	return e.collectTieredWithAlias(ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, skips, coverage, nil)
+	return e.collectTieredWithAlias(ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, scrubText, skips, coverage, nil)
 }
 
 func (e *Engine) collectTieredWithAlias(ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
-	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage, alias *aliasQuery,
+	skipPath func(rel string) bool, scrubText func(rel, raw string) string, skips []func(line string) bool, coverage *searchCoverage, alias *aliasQuery,
 ) []tieredHit {
-	s := tieredScan{engine: e, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, skips: skips,
+	s := tieredScan{engine: e, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, scrubText: scrubText, skips: skips,
 		folded: e.foldedMeetingFiles(), coverage: coverage, alias: alias, now: e.now(), zone: e.Store.Zone(), gen: e.find.begin(), limit: limit,
 		entityCap: max(3, limit/8), mode: mode, buckets: make(map[bucketKey]*searchBucket)}
 	if kindFilter == "" || kindFilter == KindRecording {
@@ -314,6 +315,12 @@ func (s *tieredScan) eligible(rel string) bool {
 }
 
 func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
+	if ok && s.scrubText != nil {
+		if scrubbed := s.scrubText(rel, t.raw); scrubbed != t.raw {
+			lower := fold(scrubbed)
+			t = &findText{stat: t.stat, raw: scrubbed, lower: lower, same: lower == scrubbed, gen: t.gen}
+		}
+	}
 	if s.alias != nil && s.mode == fallbackNone {
 		s.scanTextAlias(rel, t, ok)
 		return
@@ -605,15 +612,22 @@ func (e *Engine) searchTieredScoped(query, kindFilter string, messages bool, lim
 func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) searchReport {
+	return e.searchTieredCoveredWithScrub(coverage, query, kindFilter, messages, limit, skipPath, nil, skip...)
+}
+
+func (e *Engine) searchTieredCoveredWithScrub(coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
+	scrubText func(rel, raw string) string, skip ...func(line string) bool,
+) searchReport {
 	ws := words(query)
 	report := searchReport{Query: query, Words: ws}
 	if len(ws) == 0 || limit <= 0 {
 		return report
 	}
 
-	// Both match modes use the same directory probes for this search.
+	// Both match modes use the same directory probes for this search. Skip probing extraDirs
+	// completely when skipPath already excludes absolute paths outside the archive (e.g. scoped guests).
 	var extraDirs []string
-	if kindFilter == "" {
+	if kindFilter == "" && (skipPath == nil || !skipPath("/__extra_dir_probe__")) {
 		for _, dir := range e.ExtraDirs {
 			readable, unanswered := e.extraDirAnswers(dir)
 			if readable {
@@ -633,7 +647,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	if aliases != nil {
 		andFilter = e.searchFilterAny(aliases.terms)
 	}
-	andHits := e.collectTieredWithAlias(ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage, aliases)
+	andHits := e.collectTieredWithAlias(ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage, aliases)
 	if len(andHits) > 0 {
 		report.AliasExpanded = aliases != nil
 		report.Hits = andHits
@@ -646,7 +660,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	var sFilter *searchFilter
 	if len(sTokens) >= 2 && !slices.Equal(sTokens, ws) {
 		sFilter = e.searchFilter(sTokens)
-		segHits := e.collectTiered(sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+		segHits := e.collectTiered(sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage)
 		if len(segHits) > 0 {
 			report.Words = sTokens
 			report.Hits = segHits
@@ -671,7 +685,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 		}
 		// If CJK anchors differ from ws, first try same-line AND on the anchors (e.g. "知识库的检索优化").
 		if !slices.Equal(proxTerms, sTokens) {
-			anchorHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+			anchorHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, scrubText, skip, coverage)
 			if len(anchorHits) > 0 {
 				report.Words = proxTerms
 				report.Fallback = true
@@ -680,7 +694,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 				return report
 			}
 		}
-		proxHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, skip, coverage)
+		proxHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, scrubText, skip, coverage)
 		if len(proxHits) > 0 {
 			report.Words = proxTerms
 			report.Fallback = true
@@ -698,7 +712,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 
 	// The union filter keeps files that can match even a single term.
 	orFilter := e.searchFilterAny(relaxedTerms)
-	orHits := e.collectTiered(relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, skip, coverage)
+	orHits := e.collectTiered(relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, scrubText, skip, coverage)
 	if len(orHits) == 0 {
 		return report
 	}

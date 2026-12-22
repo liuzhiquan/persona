@@ -188,6 +188,12 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 		}
 		st.PublicURL = h.publicURL() // the hub's own when it says, so every link built from the status agrees (#36081)
 		return st, nil
+	case assistantwire.FeishuGroupKBScopeGet:
+		if err := h.loadBotSettings(ctx); err != nil {
+			return nil, err
+		}
+		_, set := h.botAPI()
+		return set.groupKBScope(strings.TrimSpace(a.ChatID)), nil
 	case assistantwire.FeishuConfigure:
 		return map[string]any{}, h.configureFeishu(ctx, a.Enabled, a.Features)
 	case assistantwire.FeishuTest:

@@ -19,9 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Group guests (docs/extensions/bots.md "Group access for teammates"). A non-owner's @bot the policy let through runs
-// as a guest conversation, one per chat and thread: its own directory, no memory, no skills, no snapshot, and only the
-// reply tool plus the read-only connector tools the owner listed. It never enters the owner's conversations.
+// Group guests (docs/extensions/bots.md "Group access for teammates"): one isolated conversation per chat and thread.
 
 const (
 	guestConvsKey = "bots.feishu.guest_convs"
@@ -44,6 +42,7 @@ type guestConvRecord struct {
 	Machine   string           `json:"machine,omitempty"`
 	Session   string           `json:"session,omitempty"`
 	Tools     []string         `json:"tools,omitempty"` // owner-listed tools the session started with, sorted
+	ScopeHash string           `json:"scope_hash,omitempty"`
 	StartedAt time.Time        `json:"started_at"`
 	LastAt    time.Time        `json:"last_at"`
 	Turn      *guestTurnRecord `json:"turn,omitempty"`
@@ -174,7 +173,7 @@ func (s core) guestBegin(ctx context.Context, key, chat, id string) (bool, error
 		// The prior turn timed out before GuestTick swept it: detach and retire its session so a late reply
 		// cannot post under the new turn and runGuest starts a fresh session.
 		b.retireLocked(r.Session, now)
-		r.Machine, r.Session, r.Tools = "", "", nil
+		r.Machine, r.Session, r.Tools, r.ScopeHash = "", "", nil, ""
 	}
 	if r == nil {
 		r = &guestConvRecord{Key: key, ChatID: chat, StartedAt: now}
@@ -205,7 +204,7 @@ func (s core) runGuest(p assistantwire.FeishuGuestTurn) {
 			Max: guestReplyMax, First: first, Tools: len(p.Tools) > 0,
 		})
 	}
-	if r.Session != "" && s.guestClock().Sub(r.StartedAt) < guestConvKeepFor && slices.Equal(r.Tools, tools) {
+	if r.Session != "" && s.guestClock().Sub(r.StartedAt) < guestConvKeepFor && slices.Equal(r.Tools, tools) && r.ScopeHash == p.KBScopeHash {
 		if err := s.h.SendGroupGuest(ctx, r.Machine, r.Session, id, render(false)); err == nil {
 			return
 		} else if err.Error() != guestGone {
@@ -223,7 +222,7 @@ func (s core) runGuest(p assistantwire.FeishuGuestTurn) {
 		s.guestFailTurn(key, id, "failed", false)
 		return
 	}
-	s.guestBindTurn(key, id, machine, session, tools)
+	s.guestBindTurn(key, id, machine, session, tools, p.KBScopeHash)
 }
 
 func sortedTools(tools []string) []string {
@@ -447,7 +446,7 @@ func (s core) guestCloseTurn(key, turnID, outcome string, fromPost bool) (guestC
 		// The session may still be busy with this question: detach and retire it atomically with closing
 		// the turn so the next question gets a fresh session and a late answer cannot land under it.
 		b.retireLocked(r.Session, b.clock())
-		r.Machine, r.Session, r.Tools = "", "", nil
+		r.Machine, r.Session, r.Tools, r.ScopeHash = "", "", nil, ""
 	}
 	_ = s.guestSave(context.Background())
 	return cot, true
@@ -464,14 +463,14 @@ func guestCopy(r *guestConvRecord) *guestConvRecord {
 }
 
 func (s core) guestBind(key, machine, session string, tools []string) {
-	s.guestBindTurn(key, "", machine, session, tools)
+	s.guestBindTurn(key, "", machine, session, tools, "")
 }
 
 func (s core) guestDetachTurn(key, turnID string) {
-	s.guestBindTurn(key, turnID, "", "", nil)
+	s.guestBindTurn(key, turnID, "", "", nil, "")
 }
 
-func (s core) guestBindTurn(key, turnID, machine, session string, tools []string) {
+func (s core) guestBindTurn(key, turnID, machine, session string, tools []string, scopeHash string) {
 	b := s.t.guests()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -486,7 +485,7 @@ func (s core) guestBindTurn(key, turnID, machine, session string, tools []string
 	if r.Session != "" && r.Session != session {
 		b.retireLocked(r.Session, now)
 	}
-	r.Machine, r.Session, r.Tools = machine, session, tools
+	r.Machine, r.Session, r.Tools, r.ScopeHash = machine, session, tools, scopeHash
 	if session != "" {
 		delete(b.retired, session)
 		r.StartedAt = now

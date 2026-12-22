@@ -47,9 +47,9 @@ func TestRapidSmallerCapacityKeepsConservativeBound(t *testing.T) {
 // grammar invariants across every guest kind.
 func TestRapidCheckGuestToolsAdmissionBounds(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		kind := rapid.SampledFrom([]string{GuestMeeting, "larkx_dm", GuestDefault, "extension", ""}).Draw(t, "kind")
+		kind := rapid.SampledFrom([]string{GuestMeeting, "larkx_dm", GuestBotGroup, GuestDefault, "extension", ""}).Draw(t, "kind")
 		limit := GuestMaxTools
-		if kind == GuestMeeting || kind == "larkx_dm" {
+		if kind == GuestMeeting || kind == "larkx_dm" || kind == GuestBotGroup {
 			limit = GuestMaxMeetingTools
 		}
 		// Empty and over-limit lists are always rejected.
