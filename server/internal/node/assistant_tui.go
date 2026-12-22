@@ -55,9 +55,6 @@ type tuiSpec struct {
 	SubmitConfirm *bool `json:"submit_confirm,omitempty"`
 }
 
-// printOnlyFlags aliases the node-free TUI argument rule (W10-1d3).
-var printOnlyFlags = assistant.PrintOnlyFlags
-
 // withStartModes are a start's flags with the permission mode and effort it starts in, for a process that takes no
 // control request to set them: an interactive one, and the print-mode one its bridge may run instead.
 func withStartModes(args []string, mode, effort string) []string {

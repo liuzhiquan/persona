@@ -817,9 +817,6 @@ func ccPluginSeen(path string, offset int64, needle string) bool {
 	return peer.PluginSeen(path, offset, needle)
 }
 
-// ccPluginName stays available to root call sites/tests.
-const ccPluginName = peer.PluginName
-
 // setPermIdleTTLForTest shortens the ledger idle window for a test.
 func setPermIdleTTLForTest(d time.Duration) func() {
 	old := resident.PermIdleTTL

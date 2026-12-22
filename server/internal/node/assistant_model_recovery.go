@@ -435,9 +435,6 @@ func (n *Node) resolvedLauncherModel(ctx context.Context, launcher, model string
 	return model
 }
 
-// rootURL validates and trims a gateway base URL; the pure rule is assistantrecovery.RootURL.
-var rootURL = assistantrecovery.RootURL
-
 // decorateModelRecovery projects the node-owned marker onto Session.model_fallback, the shape every shipped client
 // already renders as "switched to X" with "back to the configured model" (#2528, #5202). The runtime's own
 // ModelFallback always wins: it is first-hand evidence. An exhausted chain is projected too (RecoveryExhausted, no
