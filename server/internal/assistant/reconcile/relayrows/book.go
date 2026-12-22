@@ -54,6 +54,15 @@ type row struct {
 	val []byte // canonical JSON as last read or written
 }
 
+type stagedSnapshot struct {
+	version       int64
+	epoch         int64
+	invalidateGen int64
+	migrated      bool
+	rows          map[string]row
+	knownBefore   map[string]int64
+}
+
 // Book is the row-level view of one relay document. The zero Book is not engaged:
 // its owner reads and writes the single settings row itself.
 type Book struct {
@@ -65,7 +74,8 @@ type Book struct {
 	version       int64
 	epoch         int64
 	invalidateGen int64
-	rows          map[string]row // by settings key, head included
+	rows          map[string]row  // by settings key, head included
+	staged        *stagedSnapshot // pending reread from SettingWithRevision; installed only if its CAS commits
 	locks         [lockStripes]sync.Mutex
 	pruned        bool
 	flying        map[string]*inFlight // conversations Unlocked is writing; guarded by its caller's lock
@@ -112,7 +122,7 @@ func (b *Book) Open(ctx context.Context, st any, head string, out any) (rev int6
 	b.mu.Lock()
 	b.store, b.head, b.split = s, head, split
 	b.mu.Unlock()
-	rev, _, err = b.SettingWithRevision(ctx, head, out)
+	rev, _, err = b.readAndInstall(ctx, head, out, true)
 	if err != nil {
 		b.disengage()
 		return 0, false, err
@@ -145,7 +155,7 @@ func (b *Book) Load(ctx context.Context, st any, head string, out any) (rev int6
 func (b *Book) disengage() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.store, b.rows, b.migrated = nil, nil, false
+	b.store, b.rows, b.staged, b.migrated = nil, nil, nil, false
 	b.epoch++
 }
 
@@ -170,6 +180,7 @@ func (b *Book) Invalidate() {
 	defer b.mu.Unlock()
 	b.version++
 	b.invalidateGen++
+	b.staged = nil
 	for key, r := range b.rows {
 		b.rows[key] = row{rev: r.rev}
 	}
@@ -181,9 +192,16 @@ func (b *Book) current() (epoch, version int64) {
 	return b.epoch, b.version
 }
 
-// SettingWithRevision reads head and every row in one statement snapshot. The
-// revision is the Book's own version of that snapshot.
+// SettingWithRevision reads head and every row in one statement snapshot without
+// mutating b.rows directly; the reread rows are staged and only installed into
+// b.rows when the matching compare-and-set commits (via Changes/CompareSettingRevision).
+// If the subsequent CAS fails or is abandoned, the staged snapshot is discarded so
+// b.rows is never polluted ahead of commit.
 func (b *Book) SettingWithRevision(ctx context.Context, head string, out any) (int64, bool, error) {
+	return b.readAndInstall(ctx, head, out, false)
+}
+
+func (b *Book) readAndInstall(ctx context.Context, head string, out any, install bool) (int64, bool, error) {
 	b.mu.Lock()
 	s := b.store
 	ioEpoch, ioInvGen := b.epoch, b.invalidateGen
@@ -227,28 +245,24 @@ func (b *Book) SettingWithRevision(ctx context.Context, head string, out any) (i
 		return 0, false, err
 	}
 	b.mu.Lock()
-	if b.epoch == ioEpoch {
-		if b.rows == nil {
-			b.rows = make(map[string]row, len(rows))
-		}
-		for key, r := range rows {
-			if b.invalidateGen == ioInvGen {
-				b.keep(key, r)
-			} else if existing, ok := b.rows[key]; !ok || r.rev > existing.rev {
-				b.rows[key] = row{rev: r.rev}
-			}
-		}
-		for key, prevRev := range knownBefore {
-			if _, inDB := rows[key]; !inDB {
-				if cur, still := b.rows[key]; still && cur.rev == prevRev {
-					delete(b.rows, key)
-				}
-			}
-		}
-		b.migrated = !legacy
-	}
 	b.version++
 	version := b.version
+	snap := &stagedSnapshot{
+		version:       version,
+		epoch:         ioEpoch,
+		invalidateGen: ioInvGen,
+		migrated:      !legacy,
+		rows:          rows,
+		knownBefore:   knownBefore,
+	}
+	if install {
+		b.installSnapshotLocked(snap)
+		b.staged = nil
+	} else if b.epoch == ioEpoch {
+		b.staged = snap
+	} else {
+		b.staged = nil
+	}
 	b.mu.Unlock()
 	if len(rows) == 0 {
 		return version, false, nil
@@ -256,8 +270,35 @@ func (b *Book) SettingWithRevision(ctx context.Context, head string, out any) (i
 	return version, true, json.Unmarshal(doc, out)
 }
 
+// installSnapshotLocked merges a snapshot into b.rows without regressing rows
+// advanced by concurrent single-row flushes or wiping concurrent new rows.
+// Callers hold b.mu.
+func (b *Book) installSnapshotLocked(snap *stagedSnapshot) {
+	if snap == nil || b.epoch != snap.epoch {
+		return
+	}
+	if b.rows == nil {
+		b.rows = make(map[string]row, len(snap.rows))
+	}
+	for key, r := range snap.rows {
+		if b.invalidateGen == snap.invalidateGen {
+			b.keepFresh(key, r)
+		} else if existing, ok := b.rows[key]; !ok || r.rev > existing.rev {
+			b.rows[key] = row{rev: r.rev}
+		}
+	}
+	for key, prevRev := range snap.knownBefore {
+		if _, inDB := snap.rows[key]; !inDB {
+			if cur, still := b.rows[key]; still && cur.rev == prevRev {
+				delete(b.rows, key)
+			}
+		}
+	}
+	b.migrated = snap.migrated
+}
+
 // plan lists the rows value changes, with the revisions they must still have. Callers hold b.mu.
-func (b *Book) plan(value any) (map[string]int64, map[string]any, error) {
+func (b *Book) plan(value any, base map[string]row) (map[string]int64, map[string]any, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, nil, err
@@ -272,47 +313,70 @@ func (b *Book) plan(value any) (map[string]int64, map[string]any, error) {
 	for conv, v := range convs {
 		want[b.head+rowInfix+conv] = v
 	}
-	for key := range b.rows {
+	for key := range base {
 		if _, ok := want[key]; !ok {
 			want[key] = []byte(empty) // a tombstone, so a late insert cannot revive the row
 		}
 	}
 	expected, values := map[string]int64{}, map[string]any{}
 	for key, v := range want {
-		if old, ok := b.rows[key]; ok && bytes.Equal(old.val, v) {
+		if old, ok := base[key]; ok && old.val != nil && bytes.Equal(old.val, v) {
 			continue
 		}
-		expected[key], values[key] = b.rows[key].rev, json.RawMessage(v)
+		expected[key], values[key] = base[key].rev, json.RawMessage(v)
 	}
 	if len(values) == 0 { // still write head: the store's writer fence must see every save
-		expected[b.head], values[b.head] = b.rows[b.head].rev, json.RawMessage(head)
+		expected[b.head], values[b.head] = base[b.head].rev, json.RawMessage(head)
 	}
 	return expected, values, nil
 }
 
-// applied records a committed plan and returns the revision the caller holds now.
-func (b *Book) applied(revs map[string]int64, values map[string]any) int64 {
+// applied records a committed plan (and any staged snapshot it was planned from)
+// and returns the revision the caller holds now.
+func (b *Book) applied(snap *stagedSnapshot, revs map[string]int64, values map[string]any) int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if snap != nil {
+		b.installSnapshotLocked(snap)
+		if b.staged == snap {
+			b.staged = nil
+		}
+	}
 	for key, v := range values {
-		b.keep(key, row{rev: revs[key], val: v.(json.RawMessage)})
+		b.keepFresh(key, row{rev: revs[key], val: v.(json.RawMessage)})
 	}
 	b.version++
 	if !b.split { // folded: head alone is the document again
 		rev := b.rows[b.head].rev
-		b.store, b.rows = nil, nil
+		b.store, b.rows, b.staged = nil, nil, nil
 		return rev
 	}
 	b.migrated = true
 	return b.version
 }
 
+// keep updates b.rows[key] from a write/flush result. When an invalidated entry
+// has val == nil at the same revision, keep refuses to overwrite it so a stale
+// pre-invalidate write cannot mask an out-of-band DB change.
 func (b *Book) keep(key string, r row) {
 	if b.rows == nil {
 		b.rows = map[string]row{}
 	}
 	existing, ok := b.rows[key]
 	if !ok || r.rev > existing.rev || (r.rev == existing.rev && existing.val != nil) {
+		b.rows[key] = r
+	}
+}
+
+// keepFresh updates b.rows[key] from a verified post-invalidate DB read or a freshly
+// committed write, allowing a same-revision read to refill an invalidated nil val
+// so unchanged rows are not unnecessarily rewritten after Invalidate.
+func (b *Book) keepFresh(key string, r row) {
+	if b.rows == nil {
+		b.rows = map[string]row{}
+	}
+	existing, ok := b.rows[key]
+	if !ok || r.rev > existing.rev || (r.rev == existing.rev && (existing.val != nil || r.val != nil)) {
 		b.rows[key] = r
 	}
 }
@@ -330,10 +394,16 @@ func (b *Book) Changes(head string, rev int64, value any) (expected map[string]i
 	if rev != b.version {
 		return nil, nil, nil, false, nil
 	}
-	if expected, values, err = b.plan(value); err != nil {
+	var snap *stagedSnapshot
+	base := b.rows
+	if b.staged != nil && b.staged.version == rev && b.staged.epoch == b.epoch {
+		snap = b.staged
+		base = snap.rows
+	}
+	if expected, values, err = b.plan(value, base); err != nil {
 		return nil, nil, nil, false, err
 	}
-	return expected, values, func(revs map[string]int64) int64 { return b.applied(revs, values) }, true, nil
+	return expected, values, func(revs map[string]int64) int64 { return b.applied(snap, revs, values) }, true, nil
 }
 
 // Values is Changes for an unconditional write by the single writer; Invalidate follows it.
@@ -344,7 +414,7 @@ func (b *Book) Values(head string, value any) (map[string]any, error) {
 	if b.store == nil {
 		return map[string]any{head: value}, nil
 	}
-	_, values, err := b.plan(value)
+	_, values, err := b.plan(value, b.rows)
 	for key := range values {
 		if _, ok := b.rows[key]; !ok {
 			b.keep(key, row{})
@@ -377,6 +447,11 @@ func (b *Book) CompareSettingRevision(ctx context.Context, head string, rev int6
 		revs, saved, err = s.CompareSettingsRevisions(ctx, expected, values)
 	}
 	if err != nil || !saved {
+		b.mu.Lock()
+		if b.staged != nil && b.staged.version == rev {
+			b.staged = nil
+		}
+		b.mu.Unlock()
 		return 0, false, err
 	}
 	return done(revs), true, nil
@@ -431,6 +506,8 @@ func (b *Book) flushLocked(ctx context.Context, key string, snapshot func() (jso
 				if b.rows[key].rev == old.rev {
 					delete(b.rows, key)
 				}
+			} else if !saved {
+				b.keepFresh(key, row{rev: next, val: val})
 			} else {
 				b.keep(key, row{rev: next, val: val})
 			}

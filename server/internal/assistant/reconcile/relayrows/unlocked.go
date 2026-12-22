@@ -34,13 +34,16 @@ func IsUncertainWriteError(err error) bool {
 }
 
 // Unlocked writes the rows of convs with mu released over the I/O. The caller
-// holds mu, which guards live and persisted, and holds it again on return.
+// holds mu, which guards live, persisted, and loaded, and holds it again on return.
 // persisted follows what is being written, and KeepInFlight merges the
 // (before -> live) delta onto a conflicting reread; a row that was not written
 // gets its old persisted entries back.
-func (b *Book) Unlocked(ctx context.Context, mu sync.Locker, live, persisted any, convs ...string) (err error) {
+func (b *Book) Unlocked(ctx context.Context, mu sync.Locker, live, persisted any, loaded *bool, convs ...string) (err error) {
 	if !b.Ready() {
 		return ErrNotReady
+	}
+	if loaded != nil && !*loaded {
+		return ErrReloaded
 	}
 	convs = slices.Compact(slices.Sorted(slices.Values(convs)))
 	convs = slices.DeleteFunc(convs, func(c string) bool { return c == "" })
@@ -84,7 +87,7 @@ func (b *Book) Unlocked(ctx context.Context, mu sync.Locker, live, persisted any
 		nowEpoch, nowVersion := b.current()
 		switch {
 		case err == nil:
-		case nowEpoch != epoch:
+		case nowEpoch != epoch || (loaded != nil && !*loaded):
 			err = ErrReloaded
 		case nowVersion == version: // no whole-state save has replaced persisted since
 			for _, conv := range convs[done:] {
@@ -97,7 +100,7 @@ func (b *Book) Unlocked(ctx context.Context, mu sync.Locker, live, persisted any
 		err = b.Flush(ctx, conv, func() (json.RawMessage, bool) {
 			mu.Lock()
 			defer mu.Unlock()
-			if b.epochNow() != epoch {
+			if b.epochNow() != epoch || (loaded != nil && !*loaded) {
 				return nil, false
 			}
 			raw, serr := section(live, conv)
@@ -158,7 +161,11 @@ func KeepInFlight[S any](b *Book, fresh, live S, merge func(base, target, cur S)
 // failures leave live unchanged. On an uncertain write error (when durable is true),
 // *loaded is cleared under mu before releasing the stripe lock so the caller forces
 // a reload from the store. If rows are not ready and fallback is non-nil, fallback
-// runs under mu and applies the same uncertain-write rule.
+// runs under mu and applies the same uncertain-write rule. If an out-of-band
+// Invalidate occurred while the primary commit was in flight, AdmitUnlocked performs
+// a best-effort follow-up flush after publishing the committed mutation; a failure
+// of that follow-up flush is passed to onPostCommitErr (if non-nil) rather than
+// misreporting the already-durable admission as failed.
 func AdmitUnlocked[S any](
 	ctx context.Context,
 	b *Book,
@@ -171,6 +178,7 @@ func AdmitUnlocked[S any](
 	apply func(*S),
 	merge func(base, target, cur S) S,
 	fallback func(context.Context) error,
+	onPostCommitErr func(error),
 ) error {
 	runFallback := func() error {
 		if fallback == nil {
@@ -263,7 +271,7 @@ func AdmitUnlocked[S any](
 						delete(b.rows, key)
 					}
 				case nowInvGen == ioInvGen:
-					b.keep(key, row{rev: freshRev, val: curVal})
+					b.keepFresh(key, row{rev: freshRev, val: curVal})
 				case freshRev > prevRev:
 					b.rows[key] = row{rev: freshRev}
 				}
@@ -292,10 +300,10 @@ func AdmitUnlocked[S any](
 		nowEpoch, nowInvGen := b.epoch, b.invalidateGen
 		existing := b.rows[key]
 		if nowEpoch == ioEpoch && nowInvGen == ioInvGen {
-			b.keep(key, row{rev: nextRev, val: candVal})
+			b.keepFresh(key, row{rev: nextRev, val: candVal})
 		}
 		b.mu.Unlock()
-		if nowEpoch != epoch {
+		if nowEpoch != epoch || !*loaded {
 			if existing.rev < nextRev {
 				*loaded = false
 			}
@@ -307,6 +315,8 @@ func AdmitUnlocked[S any](
 		*live = merge(stageBase, cand, *live)
 		_ = copyConversation(persisted, &cand, conv)
 		if nowInvGen != ioInvGen {
+			beforeFollowUp := clone(*persisted)
+			_, verBefore := b.current()
 			mu.Unlock()
 			muHeld = false
 			ferr := b.flushLocked(ctx, key, func() (json.RawMessage, bool) {
@@ -321,12 +331,17 @@ func AdmitUnlocked[S any](
 				}
 				return raw, rerr == nil
 			})
-			if ferr != nil && durable && IsUncertainWriteError(ferr) {
-				mu.Lock()
-				muHeld = true
-				*loaded = false
+			mu.Lock()
+			muHeld = true
+			if ferr != nil {
+				curEpoch, curVer := b.current()
+				if curEpoch == epoch && curVer == verBefore {
+					_ = copyConversation(persisted, &beforeFollowUp, conv)
+				}
+				if onPostCommitErr != nil {
+					onPostCommitErr(ferr)
+				}
 			}
-			return ferr
 		}
 		return nil
 	}

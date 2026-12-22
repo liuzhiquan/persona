@@ -186,7 +186,7 @@ func (s *Service) flushRelayLocked(ids ...string) error {
 	b := &s.relays
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.runCtx()), relayWriteTimeout)
 	defer cancel()
-	err := b.rows.Unlocked(ctx, &b.mu, &b.st, &b.persisted, ids...)
+	err := b.rows.Unlocked(ctx, &b.mu, &b.st, &b.persisted, &b.loaded, ids...)
 	if err != nil && !errors.Is(err, relayrows.ErrNotReady) {
 		s.observeStoreWriteErr(err)
 		s.logf("save conversation relay rows: %v", err)
@@ -223,7 +223,8 @@ func (s *Service) admitRelayRowsLocked(to, from string, durable bool, apply func
 				b.retry.Clear()
 			}
 			return err
-		})
+		},
+		func(ferr error) { s.observeStoreWriteErr(ferr); s.scheduleRelayRetryLocked(bound, ferr) })
 	if err == nil {
 		if from != "" && from != to {
 			s.saveRelayRowsLocked(from) // the message is stored: the sender's wake time can follow

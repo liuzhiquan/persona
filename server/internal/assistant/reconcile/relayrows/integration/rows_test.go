@@ -420,13 +420,14 @@ func TestAReloadDuringAWriteIsReported(t *testing.T) {
 		t.Fatalf("saved=%v err=%v", saved, err)
 	}
 	var mu sync.Mutex
+	loaded := true
 	live.Queue = map[string][]message{"conv-a": {{Text: "new"}}}
 	store.armed.Store(true)
 	result := make(chan error)
 	go func() {
 		mu.Lock()
 		defer mu.Unlock()
-		result <- book.Unlocked(ctx, &mu, &live, &persisted, "conv-a")
+		result <- book.Unlocked(ctx, &mu, &live, &persisted, &loaded, "conv-a")
 	}()
 	<-store.entered
 	mu.Lock()
