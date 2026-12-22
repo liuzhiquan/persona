@@ -240,5 +240,5 @@ func (s core) workbenchBringCard(ctx context.Context, id string) {
 			s.botCardDone(ctx, mid, oldCard.Ix, i18n.T(s.botLang(ctx), "assistant-feishu_cards.handled"))
 		}
 	}
-	s.postInteractionCard(ctx, ix)
+	_ = s.postInteractionCard(ctx, ix)
 }

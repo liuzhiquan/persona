@@ -289,7 +289,7 @@ func NewBusHub(o BusOptions) *BusHub {
 	capabilities = append(capabilities, assistantwire.CapabilityIntegrationsProjection, assistantwire.CapabilityCatalogV1, assistantwire.CapabilityFeedTail,
 		assistantwire.CapabilityNavigationTabs, assistantwire.CapabilityTodoListNotes,
 		assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityModelOverrideWrites,
-		assistantwire.CapabilityModelSwitchAll, devicewire.CapabilityTerminalOutput, assistantwire.CapabilityFeatureChannels)
+		assistantwire.CapabilityModelSwitchAll, devicewire.CapabilityTerminalOutput, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAgentForks)
 	b.status = bus.NewManagerStatusReporter(b.client, func() ([]string, []string) {
 		svc := b.service()
 		caps := withHealth(withRecording(withPools(slices.Clone(capabilities), svc), svc), svc)
@@ -1061,7 +1061,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return s.Rename(ctx, p)
-	case assistantwire.MethodAgentStartParams, assistantwire.MethodAgentResumeParams, assistantwire.MethodAgentTabName, assistantwire.MethodAgentManualTitle, assistantwire.MethodAgentExternalOrigin:
+	case assistantwire.MethodAgentStartParams, assistantwire.MethodAgentResumeParams, assistantwire.MethodAgentTabName, assistantwire.MethodAgentManualTitle, assistantwire.MethodAgentExternalOrigin, assistantwire.MethodAgentForks:
 		return b.agentRequest(ctx, s, method, decode) // agents_bus.go
 	case assistantwire.MethodExecutionPoolResolve, assistantwire.MethodExecutionPoolReserve, assistantwire.MethodExecutionPoolRelease:
 		return s.handleExecPoolBus(ctx, method, decode)
@@ -1114,7 +1114,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return map[string]any{}, startLarkxDMGuest(s, ctx, p)
+		return map[string]any{}, larkxComponent(s).Start(ctx, p) // a manager-admitted private-DM request
 	case assistantwire.MethodLarkxWorkspaceRevoked:
 		var p assistantwire.LarkxWorkspaceRevoke
 		if err := decode(&p); err != nil {
@@ -1440,6 +1440,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 			return err
 		}
 		go s.models().StartEnded(context.WithoutCancel(ctx), p)
+		larkxComponent(s).OwnerStartEnded(p) // an app's start answered: under the id it names (larkxdm/visitor_starts.go)
 	case assistantwire.EventAgentTabNameStarted:
 		var p assistantwire.AgentTabNameStart
 		if err := decode(&p); err != nil {

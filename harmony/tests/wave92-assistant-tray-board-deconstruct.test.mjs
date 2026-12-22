@@ -50,10 +50,11 @@ test('Wave 92: board, tray, decision, verification and dock hooks retain their o
     'tray.decision.blocker.', 'tray.decision.blocked_banner.', 'tray.decision.reply_input.', 'tray.decision.reply_unsure.',
     'tray.verify.recheck.', 'tray.verify.summary.', 'tray.verify.return_input.'
   ].sort());
+  assert.deepEqual(hooks(read('components/AssistantApprovalCard')), ['chat.tasks.question.', 'chat.tasks.summary.new']);
   assert.deepEqual(hooks(cards), [
     'tasks-board-close', 'tasks-board.', 'action-tray.board', 'action-tray.close', 'action-tray.step.',
     'action-tray.open-task.', 'action-tray.open-task.', 'tray-accept-all', 'tray.plan.start', 'tray.plan.edit',
-    'chat.tasks.', 'chat.tasks.', 'chat.tasks.question.', 'chat.tasks.summary', 'chat.tasks.summary.new', 'chat.tasks.edge_fade',
+    'chat.tasks.', 'chat.tasks.', 'chat.tasks.summary', 'chat.tasks.edge_fade',
     'tray.decision.visual.', 'tray.decision.inline_img.', 'tray.decision.image_viewer.close', 'tray.decision.restore.',
     'tray.decision.blocked_resend.', 'tray.decision.blocked_dismiss.', 'tray.decision.blocked_terminal.',
     'tray.decision.more.', 'tray.decision.option.', 'tray.decision.other.', 'tray.decision.more.',
@@ -117,8 +118,11 @@ test('Wave 92: retained tray getters follow state, row expansion and summary rep
   const calls = [];
   tray.trayTodoExpanded = row => calls.push(row.bucket);
   tray.trayProgressStepsBody = (row, steps) => calls.push([row.id, steps.opens]);
-  host.message = data => calls.push(data.id);
-  host.renderPlan = (data, summary, pinned) => calls.push([data.id, summary, pinned]);
+  host.renderActivity = (current, trayMessage) => {
+    assert.equal(trayMessage, true);
+    calls.push(current().id);
+  };
+  host.renderPlan = (current, summary, pinned) => calls.push([current().id, summary, pinned]);
   host.pinnedPlanActions = (row, owner) => calls.push([row.id, owner]);
   const plan = task('needs', 'p', 'plan'), needs = task('needs', 'n');
   host.trayRows = [needs, task('verify', 'v'), task('progress', 'w'), task('needs', 'm', 'message'), plan];

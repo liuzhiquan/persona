@@ -675,9 +675,10 @@ test('7. Review regressions: authority-@ / double-encoded traversal / host-file 
   // Atomic application inside select() right after ChatDraftStore.read()
   assert.match(clientSrc, /if \(this\.pendingShareDraft\)\s*\{[\s\S]*this\.pendingShareDraft = undefined;[\s\S]*continuationApplied = true;/);
   // forgetProfile clears share handoff state
-  const forgetStart = clientSrc.indexOf('async forgetProfile(');
-  const forgetEnd = clientSrc.indexOf('this.publishDirectory()', forgetStart);
-  const forgetBlock = clientSrc.slice(forgetStart, forgetEnd);
+  const connectionSrc = readEts('models/ClientConnectionController.ets');
+  const forgetProfile = connectionSrc.match(/  async forgetProfile\([\s\S]*?\n  \}/)[0];
+  assert.match(forgetProfile, /this\.host\.forgetShareTargets\(id\)[\s\S]*this\.host\.publishDirectory\(\)/);
+  const forgetBlock = clientSrc.match(/  private forgetShareTargets\([\s\S]*?\n  \}/)[0];
   assert.match(forgetBlock, /this\.pendingShareHandoff = undefined/);
   assert.match(forgetBlock, /this\.pendingShareDraft = undefined/);
   assert.match(forgetBlock, /this\.pendingShareTodo = undefined/);

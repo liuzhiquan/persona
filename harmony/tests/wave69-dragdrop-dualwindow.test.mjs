@@ -1037,7 +1037,7 @@ test('Wave 69 governance, strictly read-only swarm pulse, live wiring & line rat
   assert.match(detachedSrc, /@Monitor\('floatWindow\.syncRevision'\)/);
   assert.match(detachedSrc, /this\.floatWindow\.syncHub\.reconcileDetachedTarget\(/);
   assert.match(detachedSrc, /this\.floatWindow\.closeSubWindowIfIdentityMatches\(/);
-  assert.match(indexSrc, /@Monitor\('detailModel', 'detailModel\.selected', 'detailModel\.draftLoading', 'detailModel\.connected', 'foldWorkbenchTab'\)/);
+  assert.match(indexSrc, /@Monitor\('detailModel', 'detailModel\.selected', 'detailModel\.draftLoading', 'detailModel\.connected', 'workstation\.foldWorkbenchTab'\)/);
   assert.match(indexSrc, /sel && canPublishMainSelection\(/);
   assert.match(indexSrc, /this\.floatWindow\.publishMainSelection\(/);
   assert.match(indexSrc, /private tryDrainPendingDrops\(notifyOnFull: boolean = true\): void/);

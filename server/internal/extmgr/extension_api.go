@@ -122,6 +122,7 @@ func (h *Manager) proxyExtensionAPI(w http.ResponseWriter, r *http.Request, hp *
 	p := principalOf(r.Context())
 	r.Header.Set("X-Persona-Device", p.ID)
 	r.Header.Set("X-Persona-Role", p.Role)
+	r = withTrustedRecordingProxy(r)
 	if item.Prefix == "lark" && p.Role == roleFull && p.Extension == "" {
 		r = withLarkAvatars(r, hp)
 	}

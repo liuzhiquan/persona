@@ -753,11 +753,11 @@ test('outbound voice gate: lenient report parsing, interactionResolution full ma
   assert.equal(outboundSenderErrorKey(0, '', '', 'voice_lint_ack_required'), 'voice_lint_ack_required');
   assert.equal(outboundSenderErrorKey(0, '', '', 'invalid_edit_reason'), 'invalid_edit_reason');
   assert.equal(outboundSenderErrorKey(0, '', '', 'approved_text_mismatch'), 'approved_text_mismatch');
-  const clientModelSrc = readFileSync(
-    new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url),
+  const connectionSrc = readFileSync(
+    new URL('../entry/src/main/ets/models/ClientConnectionController.ets', import.meta.url),
     'utf8'
   );
-  assert.match(clientModelSrc, /outboundSenderErrorKey\(0,\s*'',\s*'',\s*error\.message\)/);
+  assert.match(connectionSrc, /outboundSenderErrorKey\(0,\s*'',\s*'',\s*error\.message\)/);
 
   // AgentDecisionCard.quickOptions returns [] on hard-block-only cards.
   assert.equal(interactionRequiresCardInput(futureReq), true);

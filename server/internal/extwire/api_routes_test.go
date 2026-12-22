@@ -101,6 +101,31 @@ func TestRouteMatchingKeepsEscapedSlashesInOneSegment(t *testing.T) {
 	}
 }
 
+func TestRouteMatchingDecodesLiteralSegments(t *testing.T) {
+	api := APIPrefix{Prefix: "files", Routes: []string{"GET /café", "PUT /day-audio-upload"}}
+	for _, tc := range []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodGet, "/api/v1/files/caf%C3%A9", true},
+		{http.MethodGet, "/api/v1/files/café", true},
+		{http.MethodGet, "/api/v1/files/caf%c3%a9", true},
+		{http.MethodGet, "/api/v1/files/caf%C3%A9/extra", false},
+		{http.MethodPut, "/api/v1/files/%64ay-audio-upload", true},
+		{http.MethodPut, "/api/v1/files/day%2Daudio%2Dupload", true},
+	} {
+		if got := api.MatchesRoute(tc.method, tc.path); got != tc.want {
+			t.Errorf("%s %s = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// Decoding is per raw segment: %2F never turns one segment into a literal two-segment route.
+	patterns := []string{"GET /api/v1/files/a/b"}
+	if MatchRoutePatterns(patterns, http.MethodGet, "/api/v1/files/a%2Fb") {
+		t.Fatal("an encoded slash must not match a two-segment literal pattern")
+	}
+}
+
 func TestRouteMatchingRejectsUnsafeOrEmptySegments(t *testing.T) {
 	pattern := []string{"PUT /api/v1/recordings/{id}"}
 	for _, path := range []string{

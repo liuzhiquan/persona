@@ -26,7 +26,14 @@ type launchCustodyMeta struct {
 	confirmed                                                           *PlanTask
 }
 
+// startFromKey is what a start came from, for when its caller does not say whose tree it is in (call): its to-do's
+// origin, else the session that started it (machine/session).
+type startFromKey struct{}
+
 func (s *Service) startResolved(ctx context.Context, r assistantwire.ResolvedLaunchWire, params map[string]any, custody launchCustodyMeta) (proto.Session, error) {
+	if t, _ := s.todoNow(custody.TodoID); t.Origin != "" || custody.ParentSession != "" {
+		ctx = context.WithValue(ctx, startFromKey{}, cmp.Or(t.Origin, leaderRef(custody.ParentMachine, custody.ParentSession)))
+	}
 	s.models().ApplyResolvedToParams(ctx, r, params)
 	if err := custody.confirmed.checkReplacementParams(params); err != nil {
 		return proto.Session{}, err

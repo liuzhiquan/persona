@@ -597,7 +597,10 @@ test('Wave 73: form_config.json 2*2 AgentsPulse, 4-locale i18n parity & UI gover
   // ClientModel.updateWidgetMeetings enforces required sourceScope & monotonic epoch (A->B and A->B->A)
   const clientSrc = readText('ets/models/ClientModel.ets');
   assert.match(clientSrc, /if \(sourceScope !== currentScope \|\| sourceEpoch !== this\.widgetMeetingsEpoch\) return;/);
-  assert.equal((clientSrc.match(/this\.resetWidgetMeetings\(\)/g) || []).length, 4);
+  const connectionSrc = readText('ets/models/ClientConnectionController.ets');
+  const demo = clientSrc.match(/  useDemo\(\): void \{[\s\S]*?\n  \}/)[0];
+  assert.equal((demo.match(/this\.resetWidgetMeetings\(\)/g) || []).length, 1);
+  assert.equal((connectionSrc.match(/this\.host\.resetWidgetMeetings\(\)/g) || []).length, 3);
   const overviewSrc = readText('ets/models/OverviewModel.ets');
   assert.match(overviewSrc, /client\.updateWidgetMeetings\(projectedMeetings, requestWidgetScope, requestWidgetEpoch\)/);
 });

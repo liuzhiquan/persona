@@ -1743,13 +1743,16 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				pick.Cancel && (p.Model != "" || p.Effort != "") || !p.Orchestrator.Empty() {
 				return nil, i18n.Err("model-queue.separate_request")
 			}
-			if hasRoute && route.Kind != proto.SessionRouteTerminal {
-				return nil, routeUnavailable(route)
+			// A runtime queues its own (Antigravity, #38181): the request goes on to it below.
+			if _, _, runtime := n.runtimes.belongs(p.SessionID); !runtime {
+				if hasRoute && route.Kind != proto.SessionRouteTerminal {
+					return nil, routeUnavailable(route)
+				}
+				if hasRoute {
+					ctx = withSessionRoute(ctx, route)
+				}
+				return n.queuedModelModes(ctx, p.SessionID, p.Model, p.Effort, pick.Cancel)
 			}
-			if hasRoute {
-				ctx = withSessionRoute(ctx, route)
-			}
-			return n.queuedModelModes(ctx, p.SessionID, p.Model, p.Effort, pick.Cancel)
 		}
 	}
 	// Runtime sessions accept their current launcher and keep their normal mode dispatch. For a terminal session,

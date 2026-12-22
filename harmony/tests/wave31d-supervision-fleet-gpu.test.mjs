@@ -720,7 +720,8 @@ test('7. Review regression: Blocking #1-#4 and Polish #1-#7 invariants', async (
   const stopBtnSlice = kwSrc.slice(Math.max(0, stopBtnIdx - 700), stopBtnIdx + 30);
   assert.match(stopBtnSlice, /\.responseRegion\(ButtonStyles\.barTouchRegion\(Tokens\.controlCompact\)\)/);
   assert.match(kwSrc, /confirmStopActiveRecording[\s\S]*owner\.owns\(generation, scope\)/);
-  assert.match(indexSrc, /confirmStopWorkspaceRecording[\s\S]*owner\.owns\(generation, scope\)/);
+  assert.match(indexSrc, /confirmStopWorkspaceRecording\(this\.getUIContext\(\), this\.model, this\.activeRecordings, rec\)/);
+  assert.match(readEts('components/ShellBannerOverlayHost.ets'), /confirmStopWorkspaceRecording[\s\S]*owner\.owns\(generation, scope\)/);
 
   // Polish #2: extractCardProvenance uses fallbackResolution for already: true responses
   const fallbackProv = fleet.extractCardProvenance({ interaction: { id: 'ix1' } }, { answered_by: 'assistant' });

@@ -41,31 +41,25 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	}
 	lang := c.lang(ctx)
 	target := strings.TrimSpace(req.Target)
+	defaultIsUser := connectorwire.PreferredOutboundIdentity(ctx) == connectorwire.OutboundIdentityUser
+	unavailable := func(reason string, includeUser bool) (connectorwire.OutboundPrepareResult, error) {
+		disabled := func(identity connectorwire.OutboundIdentity, label string) connectorwire.OutboundOption {
+			return connectorwire.OutboundOption{
+				OptionKey: string(identity), Identity: identity, Label: label,
+				ChatScope: connectorwire.OutboundChatScopeUnknown, Disabled: true, UnavailableReason: reason,
+			}
+		}
+		opts := []connectorwire.OutboundOption{disabled(connectorwire.OutboundIdentityBot, i18n.T(lang, "assistant-outbound.sender_bot_label"))}
+		if includeUser {
+			opts = append(opts, disabled(connectorwire.OutboundIdentityUser, i18n.T(lang, "assistant-outbound.sender_user_label")))
+		}
+		return connectorwire.OutboundPrepareResult{Supported: true, Options: opts}, nil
+	}
 	if !validChatID(target) {
-		return connectorwire.OutboundPrepareResult{
-			Supported: true,
-			Options: []connectorwire.OutboundOption{{
-				OptionKey:         "bot",
-				Label:             i18n.T(lang, "assistant-outbound.sender_bot_label"),
-				Identity:          connectorwire.OutboundIdentityBot,
-				ChatScope:         connectorwire.OutboundChatScopeUnknown,
-				Disabled:          true,
-				UnavailableReason: i18n.T(lang, "assistant-outbound.larkcli_unsupported_target"),
-			}},
-		}, nil
+		return unavailable(i18n.T(lang, "assistant-outbound.larkcli_unsupported_target"), false)
 	}
 	if c == nil || c.runner == nil {
-		return connectorwire.OutboundPrepareResult{
-			Supported: true,
-			Options: []connectorwire.OutboundOption{{
-				OptionKey:         "bot",
-				Label:             i18n.T(lang, "assistant-outbound.sender_bot_label"),
-				Identity:          connectorwire.OutboundIdentityBot,
-				ChatScope:         connectorwire.OutboundChatScopeUnknown,
-				Disabled:          true,
-				UnavailableReason: i18n.T(lang, "assistant-outbound.larkcli_not_installed"),
-			}},
-		}, nil
+		return unavailable(i18n.T(lang, "assistant-outbound.larkcli_not_installed"), false)
 	}
 
 	c.inboxMu.Lock()
@@ -74,31 +68,8 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	_, visManagedExcluded := c.managedInboxExcludeChats[target]
 	visDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats
 	c.inboxMu.Unlock()
-	explicitlyExcluded := visInvalid || visExcluded || visManagedExcluded
-	if explicitlyExcluded {
-		reason := i18n.T(lang, "assistant-outbound.larkcli_chat_excluded")
-		opts := []connectorwire.OutboundOption{{
-			OptionKey:         "bot",
-			Label:             i18n.T(lang, "assistant-outbound.sender_bot_label"),
-			Identity:          connectorwire.OutboundIdentityBot,
-			ChatScope:         connectorwire.OutboundChatScopeUnknown,
-			Disabled:          true,
-			UnavailableReason: reason,
-		}}
-		if connectorwire.PreferredOutboundIdentity(ctx) == connectorwire.OutboundIdentityUser {
-			opts = append(opts, connectorwire.OutboundOption{
-				OptionKey:         "user",
-				Label:             i18n.T(lang, "assistant-outbound.sender_user_label"),
-				Identity:          connectorwire.OutboundIdentityUser,
-				ChatScope:         connectorwire.OutboundChatScopeUnknown,
-				Disabled:          true,
-				UnavailableReason: reason,
-			})
-		}
-		return connectorwire.OutboundPrepareResult{
-			Supported: true,
-			Options:   opts,
-		}, nil
+	if visInvalid || visExcluded || visManagedExcluded {
+		return unavailable(i18n.T(lang, "assistant-outbound.larkcli_chat_excluded"), defaultIsUser)
 	}
 
 	replyTo := strings.TrimSpace(req.ReplyTo)
@@ -234,35 +205,26 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 	}
 
-	botOpt := connectorwire.OutboundOption{
-		OptionKey:      "bot",
-		Label:          i18n.T(lang, "assistant-outbound.sender_bot_label"),
-		Detail:         outboundScopeDetail(lang, botScope, chatName),
-		Identity:       connectorwire.OutboundIdentityBot,
-		ChatScope:      botScope,
-		ResolvedTarget: target,
-		ResolvedName:   chatName,
+	option := func(identity connectorwire.OutboundIdentity, scope connectorwire.OutboundChatScope, label string) connectorwire.OutboundOption {
+		return connectorwire.OutboundOption{
+			OptionKey: string(identity), Label: label, Identity: identity, ChatScope: scope,
+			Detail: outboundScopeDetail(lang, scope, chatName), ResolvedTarget: target, ResolvedName: chatName,
+		}
 	}
+	botOpt := option(connectorwire.OutboundIdentityBot, botScope, i18n.T(lang, "assistant-outbound.sender_bot_label"))
 	if botErr != nil {
 		botOpt.Disabled = true
 		botOpt.UnavailableReason = outboundBotUnavailableReason(lang, botErr, botScope)
 	}
 	options := []connectorwire.OutboundOption{botOpt}
 	if offerBotInvite {
-		options = append(options, connectorwire.OutboundOption{
-			OptionKey:      "bot_invite",
-			Label:          i18n.T(lang, "assistant-outbound.sender_bot_invite_label"),
-			Detail:         outboundScopeDetail(lang, connectorwire.OutboundChatScopeGroup, chatName),
-			Identity:       connectorwire.OutboundIdentityBot,
-			ChatScope:      connectorwire.OutboundChatScopeGroup,
-			Hint:           i18n.T(lang, "assistant-outbound.sender_bot_invite_hint"),
-			ResolvedTarget: target,
-			ResolvedName:   chatName,
-		})
+		invite := option(connectorwire.OutboundIdentityBot, connectorwire.OutboundChatScopeGroup, i18n.T(lang, "assistant-outbound.sender_bot_invite_label"))
+		invite.OptionKey = "bot_invite"
+		invite.Hint = i18n.T(lang, "assistant-outbound.sender_bot_invite_hint")
+		options = append(options, invite)
 	}
 
 	hasSendAsUser := authErr == nil && auth.LoggedIn && !auth.Expired && slices.Contains(auth.GrantedScopes, sendAsUserScope)
-	defaultIsUser := connectorwire.PreferredOutboundIdentity(ctx) == connectorwire.OutboundIdentityUser
 	if hasSendAsUser || defaultIsUser {
 		userLabel := i18n.T(lang, "assistant-outbound.sender_user_label")
 		if authErr == nil {
@@ -270,15 +232,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 				userLabel = i18n.T(lang, "assistant-outbound.sender_user_label_named", i18n.Args{"name": name})
 			}
 		}
-		userOpt := connectorwire.OutboundOption{
-			OptionKey:      "user",
-			Label:          userLabel,
-			Detail:         outboundScopeDetail(lang, userScope, chatName),
-			Identity:       connectorwire.OutboundIdentityUser,
-			ChatScope:      userScope,
-			ResolvedTarget: target,
-			ResolvedName:   chatName,
-		}
+		userOpt := option(connectorwire.OutboundIdentityUser, userScope, userLabel)
 		switch {
 		case authErr != nil:
 			userOpt.Disabled = true

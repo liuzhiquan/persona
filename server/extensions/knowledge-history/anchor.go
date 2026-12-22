@@ -1296,6 +1296,7 @@ func (cache *historyAnchorsCache) syncPositions(e Assets, w historyWork, st *his
 		}
 		if len(ps.Anchors) == 0 && len(ps.Fallback) == 0 && ps.Year == 0 {
 			if st.State != history.HistoryDone {
+				clearRetry(st)
 				st.State = history.HistoryDone
 				changed = true
 			}
@@ -1317,7 +1318,7 @@ func hasUnreadWindow(have [][2]int64, windows []historyWindow) bool {
 // personalStateReadyDuringSearch reports whether a personal chat checkpoint has at least one unread numeric
 // anchor window available right now while anchor search is still in progress.
 func (d *historyDriver) personalStateReadyDuringSearch(e Assets, w historyWork, st history.HistoryState, anchors *historyAnchorsCache) (bool, error) {
-	if anchors == nil || st.Finished() || st.State == history.HistoryDeferred || d.unreadableDuringSearch[w.chat.ID] {
+	if anchors == nil || st.Finished() || st.State == history.HistoryDeferred || d.isDeferredByConfig(w.chat.ID) || d.unreadableDuringSearch[w.chat.ID] {
 		return false, nil
 	}
 	if st.Positions == nil && st.Filter != nil {
@@ -1460,12 +1461,25 @@ func nextWindowGap(ps *history.PositionState, w historyWindow, mentionSpan int) 
 	return a, b, found
 }
 
+// isAroundProofPage reports whether page carries a connector-certified empty interval covering q.Around,
+// which stepPositionalMode covers directly via provedAround instead of entering deferred/retry cooldown.
+func isAroundProofPage(q history.HistoryQuery, page history.HistoryPage) bool {
+	if q.Around == "" || !page.Deferred || page.DeferredReason != "history_around_incomplete" ||
+		page.Pace != nil || page.Unreadable || page.Retry || len(page.Messages) != 0 {
+		return false
+	}
+	if page.ProvenLo == nil || page.ProvenHi == nil || *page.ProvenLo < 0 {
+		return false
+	}
+	center, err := strconv.ParseInt(q.Around, 10, 64)
+	return err == nil && *page.ProvenLo <= center && center <= *page.ProvenHi
+}
+
 // provedAround accepts only the connector's explicit certification of one continuous
 // deleted interval. Directional cursors do not prove the interior of an around page.
 // The planner supplies one uncovered gap. Require the anchor itself to be newly covered.
 func provedAround(page history.HistoryPage, q history.HistoryQuery, have [][2]int64, a, b int64) (int64, int64, bool) {
-	if q.Around == "" || !page.Deferred || page.DeferredReason != "history_around_incomplete" ||
-		page.Pace != nil || page.Unreadable || page.Retry || len(page.Messages) != 0 {
+	if !isAroundProofPage(q, page) {
 		return 0, 0, false
 	}
 	return aroundProofRange(page, q, have, a, b)
@@ -1635,6 +1649,7 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 		ps.WindowsDone = true
 		done := ps.Year == 0 && len(ps.Fallback) == 0
 		if done {
+			clearRetry(st)
 			st.State = history.HistoryDone
 		}
 		return done, d.saveState(ctx, e, w, st)
@@ -2230,6 +2245,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e Assets, w historyWor
 			})
 		}
 		if len(ps.Fallback) == 0 {
+			clearRetry(st)
 			st.State = history.HistoryDone
 			return true, d.saveState(ctx, e, w, st)
 		}
@@ -2286,6 +2302,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e Assets, w historyWor
 	st.State, st.LastError = history.HistoryRunning, ""
 	done := ps.Year == 0 && len(ps.Fallback) == 0
 	if done {
+		clearRetry(st)
 		st.State = history.HistoryDone
 	}
 	if err := d.saveState(ctx, e, w, st); err != nil {

@@ -125,7 +125,7 @@ test('reused plan slots target the displayed item and inline Start rechecks its 
     startPlan:(...args)=>writes.push(args)};
   tray.planDetailButton=item=>{detail=item;};
   tray.planStartButton=(item,label,enabled,dispatch)=>{start={item,enabled,tap:()=>dispatch(item.id)};};
-  tray.renderPlan(first,true,false);
+  tray.renderPlan(()=>first,true,false);
   card.inlineActions(first);
   const old=start;
   card.item=next;

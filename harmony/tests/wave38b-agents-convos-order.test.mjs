@@ -470,9 +470,12 @@ test('2. BotMux visibility (show_botmux) and transcript format live in Agents se
   const listPageSrc = readFileSync(new URL('../entry/src/main/ets/components/AgentListPage.ets', import.meta.url), 'utf8');
   assert.doesNotMatch(listPageSrc, /botmux_mode/);
   const convSrc = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets', import.meta.url), 'utf8');
-  assert.match(convSrc, /this\.model\.botmuxDisplayMode\s*===\s*'decode'/);
+  const messages = readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets', import.meta.url), 'utf8');
+  assert.match(messages, /this\.model\.botmuxDisplayMode\s*===\s*'decode'/);
   assert.match(convSrc, /hidesBotmuxSentinel\([^)]*this\.model\.botmuxDisplayMode/);
-  assert.doesNotMatch(convSrc, /BotmuxModeBar|private botmuxMode|this\.botmuxMode\b/);
+  assert.match(messages, /hidesBotmuxSentinel\([^)]*this\.model\.botmuxDisplayMode/);
+  const row = readFileSync(new URL('../entry/src/main/ets/components/ConversationMessageRow.ets', import.meta.url), 'utf8');
+  assert.doesNotMatch(convSrc + messages + row, /BotmuxModeBar|private botmuxMode|this\.botmuxMode\b/);
 });
 
 test('3. Personal Agent chats parse extension/model, prefs pin, web URL, account UI state, and external forward', async () => {
@@ -734,6 +737,7 @@ test('5. Cold-launch sessions_list hydrates Assistant history immediately from /
       sessionCallCount++;
       return new Promise((resolve) => { resolveSessions = resolve; });
     }
+    if (basePath === '/api/v1/machines') return [];
     if (basePath === '/api/v1/assistant') {
       assistantCallCount++;
       return {
@@ -769,6 +773,7 @@ test('5. Cold-launch sessions_list hydrates Assistant history immediately from /
 
   resolveSessions([]);
   await Promise.all([h1, h2]);
+  assert.equal(model.sessionsReady, true, 'the paged list was reconciled before marking hydration complete');
   assert.equal(sessionCallCount, 1, 'duplicate .hello frames coalesce onto one initial sessions_list hydration');
 
   // Repeated .hello on the same (generation, scope) skips redundant full hydration

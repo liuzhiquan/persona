@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string) assembled {
-	if s.memoryEntrySrc() == nil && s.memoryExtension == nil {
+	if s.memoryEntrySrc() == nil && s.memoryExtension == nil || s.visitorTodo(ctx, t.TodoID) != "" { // a visitor's Agent gets none
 		return assembled{}
 	}
 	personal := machine != "" && machine == s.settings(ctx).MachineID

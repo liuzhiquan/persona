@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -493,7 +494,7 @@ func (s *Service) knownMain(ctx context.Context) (string, bool) {
 func taskStartParams(t schedule.Task, text string, ex schedule.TaskExecution) startParams {
 	return startParams{modelSource: modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}, Text: text, Source: schedule.TaskMessageSource(t), PermissionMode: t.PermissionMode,
 		Purpose: "task." + t.ID, Space: t.Space, Origin: OriginTask, OriginRef: t.ID, MachineID: ex.MachineID, Cwd: ex.Cwd,
-		TaskExecution: true, LegacyTaskExecution: ex.LegacyCompatible, PromptSelections: t.PromptSelections, Visitor: t.Visitor,
+		TaskExecution: true, LegacyTaskExecution: ex.LegacyCompatible, PromptSelections: t.PromptSelections, Visitor: t.Visitor, DMVisitor: t.DMVisitor,
 		TaskModel: &ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort, PermissionMode: ex.PermissionMode}}
 }
 
@@ -585,10 +586,12 @@ func (s *Service) callDevice(ctx context.Context, call DeviceCall) (json.RawMess
 			if err = s.checkRoutedWake(ctx, call.Method); err != nil {
 				return nil, err
 			}
-			res, ok, err = s.localFleetDeviceCall(ctx, call)
-		}
-		if !ok {
-			res, err = s.hub.DeviceCall(ctx, call)
+			res, err = roundbind.DoSend(ctx, func(fctx context.Context) (json.RawMessage, error) {
+				if out, handled, derr := s.localFleetDeviceCall(fctx, call); handled {
+					return out, derr
+				}
+				return s.hub.DeviceCall(fctx, call)
+			})
 		}
 		return res, err
 	}

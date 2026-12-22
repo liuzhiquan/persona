@@ -30,6 +30,7 @@ func effectiveProjectInput(p *Project, in projectInput, summary string) string {
 	v := projectPromptView(in.KBProjectInput)
 	v.Summary = summary
 	v.Kind = p.Kind
+	v.Goal = p.Goal
 	v.Tags = nil
 	return evidencePosition([]any{
 		"project-v1", in.systemPrompt, prompts.RenderKBProjectInput(v), v,

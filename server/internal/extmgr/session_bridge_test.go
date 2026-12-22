@@ -3,6 +3,7 @@ package extmgr
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -301,7 +302,12 @@ type controlledJustMeBackend struct {
 	settled []int
 }
 
-func (b *controlledJustMeBackend) SessionJustMeMark(_, _ string) func() {
+func (b *controlledJustMeBackend) SessionJustMeMark(machine, session string) func() {
+	rollback, _ := b.SessionJustMeMarkE(machine, session)
+	return rollback
+}
+
+func (b *controlledJustMeBackend) SessionJustMeMarkE(_, _ string) (func(), error) {
 	n := int(b.calls.Add(1))
 	if n == 1 {
 		close(b.firstStarted)
@@ -321,7 +327,7 @@ func (b *controlledJustMeBackend) SessionJustMeMark(_, _ string) func() {
 			b.settled = append(b.settled, n)
 			b.mu.Unlock()
 		})
-	}
+	}, nil
 }
 
 func (b *controlledJustMeBackend) releaseFirstMark() {
@@ -441,6 +447,36 @@ func TestSessionBridgeJustMeMarkLimitIsPerGrant(t *testing.T) {
 	}
 	if own != sessionBridgeMaxMarksPerGrant || otherGrants != 1 {
 		t.Fatalf("marks by grant = recording %d, other %d", own, otherGrants)
+	}
+}
+
+type failingJustMeBackend struct {
+	sessionBridgeBackend
+	err error
+}
+
+func (b failingJustMeBackend) SessionJustMeMarkE(string, string) (func(), error) {
+	return nil, b.err
+}
+
+func TestSessionBridgeJustMeMarkFailureIsNotAcked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.sock")
+	backend := failingJustMeBackend{err: errors.New("settings unavailable")}
+	b, err := startSessionBridge(path, backend, nil, "recording")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+	_, token := b.issue("recording")
+	body := []byte(`{"machine":"m","session":"s"}`)
+	if status := sessionBridgeRawCall(t, path, token, "/session/justme/mark", body); status != http.StatusInternalServerError {
+		t.Fatalf("mark status = %d, want 500; the extension must refuse the send", status)
+	}
+	b.mu.Lock()
+	marks := len(b.marks)
+	b.mu.Unlock()
+	if marks != 0 {
+		t.Fatal("a failed backend mark installed a bridge rollback handle")
 	}
 }
 

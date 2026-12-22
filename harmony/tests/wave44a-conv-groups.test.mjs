@@ -502,12 +502,12 @@ test('grouped headers alone own activation, menus and visibility; branch tasks a
   const binding = view.sections[0].rows[0], main = client.conversations.find(r => r.id === 'main');
   const task = new ResourceRow('group-task', 'Garden plan', 'todo'), opened = [], session = new ResourceRow('worker', 'Worker', 'session');
   session.machine = 'computer'; session.session = 'worker'; client.todos = [task]; client.sessions = [session]; client.directorySessions = [];
-  Object.assign(page, { drawerAcceptsTap: () => true, spacesShown: true, directionsSheetShown: true,
+  Object.assign(page, { drawerAcceptsTap: () => true, spacesShown: true, sheets: { directionsSheetShown: true },
     openLinkedResource: row => opened.push(row), openPickedChat: row => opened.push(row) });
   const entry = Object.assign(new SidebarDirectionEntry(), { model: client, tree, home: 'conversation', row: binding.value,
     onTarget: row => page.openSidebarTreeTarget(row) });
   const child = entry.node.tasks[0]; entry.openTask(child.id, child.title);
-  assert.equal(opened[0], task); assert.equal(page.spacesShown, false); assert.equal(page.directionsSheetShown, false);
+  assert.equal(opened[0], task); assert.equal(page.spacesShown, false); assert.equal(page.sheets.directionsSheetShown, false);
   const agent = child.agents[0]; entry.openAgent(agent.machine_id, agent.session_id, agent.title, false);
   assert.equal(opened[1], session); page.drawerAcceptsTap = () => false; entry.openTask(child.id, child.title); assert.equal(opened.length, 2);
 

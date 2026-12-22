@@ -100,7 +100,7 @@ test('side chat and device speech use the same More, pin and click eligibility a
   host.model.selected = { title: 'Example' };
   host.model.canAskOnTheSide = () => true;
   host.model.sideParentRow = () => ({});
-  host.copyTextForMessage = message => message.text;
+  host.messages = { copyTextForMessage: message => message.text };
   host.openSelectionSideQuestion = text => events.push(text);
   host.quoteSideReply = () => events.push(send);
   host.readMessageAloud = () => events.push(read);

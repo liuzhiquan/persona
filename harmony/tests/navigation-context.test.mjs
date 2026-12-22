@@ -444,7 +444,9 @@ test('reading an Agent retains its queue across native background visibility, an
 });
 
 test('peer icons retain native selection and independent accessible names without a text fallback',()=>{
- const title=source.slice(source.indexOf('  @Builder peerTitle('),source.indexOf('  private selectPeer('));
+ assert.match(source,/@Builder peerTitle\([^]*?ShellPeerTitle\(\{ peer: this\.peer\(\),[^]*?selectPeer: \(index: number\): void => this\.selectPeer\(index\)/);
+ const navigation=readFileSync(new URL('../entry/src/main/ets/components/ShellNavigationHost.ets', import.meta.url), 'utf8');
+ const title=navigation.slice(navigation.indexOf('export struct ShellPeerTitle'),navigation.indexOf('export struct ShellPhonePlaces'));
  assert.match(title,/CapsuleSegmentButtonV2/);
  for(const peer of ['persona','agents'])assert.ok(title.includes('symbol: Symbols.'+peer+", accessibilityText: tr('"+peer+"')"));
  assert.match(title,/\$selectedIndex: \(index: number\) => this\.selectPeer\(index\)/);
@@ -583,7 +585,7 @@ test('the compact system-area backgrounds follow the visible page and drawer', (
   assert.equal(shell.compactInsetSurface(),'clear');
   shell.model.profile.id='phone';shell.fullHeightPhone=()=>false;
   assert.equal(shell.compactInsetSurface(),'clear');
-  assert.match(source,/padding\(\{top:this\.compactNavigationInset\(\)\}\)\.clip\(true\)\s*\.backgroundColor\(this\.compactInsetSurface\(\)\)/);
+  assert.match(source,/padding\(\{top:this\.phone\.compactNavigationInset\(\)\}\)\.clip\(true\)\s*\.backgroundColor\(this\.compactInsetSurface\(\)\)/);
   assert.match(source,/\.background\(this\.compactInsetSurface\(\),\s*\{ ignoresLayoutSafeAreaEdges: this\.compactInsetEdges\(\) \}\)/);
   assert.doesNotMatch(source,/\.overlay\(this\.knowledge|@Builder knowledgeNavigationInset/);
 });

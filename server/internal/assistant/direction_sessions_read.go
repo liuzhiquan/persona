@@ -17,7 +17,6 @@ import (
 
 const (
 	standingComputerOffline = sidebar.ComputerOffline
-	standingNotListed       = sidebar.NotListed
 	standingComputerRemoved = sidebar.ComputerRemoved
 	standingListUnknown     = sidebar.ListUnknown
 )

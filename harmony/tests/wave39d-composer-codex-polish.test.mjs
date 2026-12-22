@@ -138,12 +138,16 @@ test('2. Row preview, ProjectAgent, AgentDirectoryRowContent, and Conversation r
 
   const convSrc = readEts('components/Conversation.ets');
   assert.ok(convSrc.split('\n').length < 7050, `Conversation.ets line count ${convSrc.split('\n').length} >= 7050`);
-  assert.match(convSrc, /isCodexWaitingSession\(row\.data\(\), row\.state\)/);
+  assert.match(readEts('models/ConversationMessages.ets'), /isCodexWaitingSession\(row\.data\(\), row\.state\)/);
   assert.match(convSrc, /codex_first_message_placeholder/);
-  assert.match(convSrc, /this\.model\.selected\.kind === 'conversation'[\s\S]*tr\('chat_ask_persona'\)[\s\S]*if \(this\.isCodexWaiting\(\)\)/);
-  assert.match(convSrc, /supportsImagePaste:\s*!this\.model\.agentInputNotice\(\)\s*&&\s*!this\.isCodexWaiting\(\)\s*&&\s*this\.composerAvailable\(\)/);
-  const transcriptStart = convSrc.indexOf('@Builder transcriptList()');
-  const transcriptSlice = convSrc.slice(transcriptStart, convSrc.indexOf('Repeat(this.lines)', transcriptStart));
+  assert.match(convSrc, /composerPlaceholder\(\):string\s*\{[^}]*this\.model\.selected\.kind\s*===\s*'conversation'\) return tr\('chat_ask_persona'\)[\s\S]*if \(this\.messages\.isCodexWaiting\(\)\)/);
+  assert.match(convSrc, /supportsImagePaste:\s*!this\.model\.agentInputNotice\(\)\s*&&\s*!this\.messages\.isCodexWaiting\(\)\s*&&\s*this\.composerAvailable\(\)/);
+  assert.match(convSrc, /isCodexWaiting:\s*\(\): boolean => this\.messages\.isCodexWaiting\(\)/);
+  const transcriptSrc = readEts('components/ConversationTranscriptList.ets');
+  const transcriptStart = transcriptSrc.indexOf('@Builder transcriptList()');
+  const repeatStart = transcriptSrc.indexOf('Repeat(this.lines)', transcriptStart);
+  assert.ok(transcriptStart >= 0 && repeatStart > transcriptStart);
+  const transcriptSlice = transcriptSrc.slice(transcriptStart, repeatStart);
   assert.match(transcriptSlice, /this\.isCodexWaiting\(\)[\s\S]*identity:\s*'chat\.codex_waiting'/);
 });
 

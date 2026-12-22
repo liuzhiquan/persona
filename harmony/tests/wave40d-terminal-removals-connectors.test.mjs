@@ -584,7 +584,8 @@ test('Wave 40D UI integration guards, Index.ets < 7450 line budget, zero hex/JSO
 
   // Demo Banner Layout (#25367 / #25421): sits in Column above activeRecordingWorkspaceBanner
   assert.match(indexSrc, /DemoModeStrip\(/);
-  assert.ok(indexSrc.indexOf('DemoModeStrip(') < indexSrc.indexOf('this.activeRecordingWorkspaceBanner()'));
+  assert.match(indexSrc, /ShellBannerOverlayHost\(\{[^]*?demo: \(\): void => this\.demoBanner\(\), activeRecording: \(\): void => this\.activeRecordingWorkspaceBanner\(\)/);
+  assert.match(readEts('components/ShellBannerOverlayHost.ets'), /this\.demo\(\)\s+this\.activeRecording\(\)/);
 
   // Exact persona://settings/connectors/phone deep-link in ExtensionUI + Index
   const extUISrc = readEts('models/ExtensionUI.ets');

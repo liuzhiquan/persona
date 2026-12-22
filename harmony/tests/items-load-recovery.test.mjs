@@ -498,7 +498,7 @@ test('P1-4 & P2-6: ClientModel forwards 401/403/cloudflare_access errors to fail
   assert.match(convHostSrc, /\.id\('chat\.items\.error\.retry'\)/);
   assert.match(convHostSrc, /\.labelStyle\(\{\s*maxLines:\s*1,\s*overflow:\s*TextOverflow\.Ellipsis\s*\}\)/);
   assert.match(convSrc, /if\s*\(this\.model\.error\s*&&\s*this\.model\.error\s*!==\s*this\.model\.itemsPageError\)/);
-  assert.match(convSrc, /this\.model\.itemsAnchored\s*&&\s*!this\.model\.itemsPageError/);
+  assert.match(readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets', import.meta.url), 'utf8'), /this\.model\.itemsAnchored\s*&&\s*!this\.model\.itemsPageError/);
   assert.match(convSrc, /this\.model\.pauseTranscriptAutoRetry\(\)/);
 
   // All 4 locales ship every new outbound_senders_items.json key with identical key sets.

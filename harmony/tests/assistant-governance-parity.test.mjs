@@ -509,9 +509,10 @@ test('QuickCommandPalette, UI components, and trilingual resources wire all Wave
   assert.match(rowContent, /if \(this\.renaming\) return tr\('agent_renaming'\);/);
 
   const indexSrc = readEts('pages/Index.ets');
-  assert.match(indexSrc, /action:open_standing_auth/);
-  assert.match(indexSrc, /action:open_full_search/);
-  assert.match(indexSrc, /action:open_all_chats/);
+  const commands = readEts('models/ShellNavigationCommands.ets');
+  assert.match(commands, /'action:open_standing_auth': host\.openStandingAuth\(\)/);
+  assert.match(commands, /'action:open_full_search': host\.openFullSearch\(\)/);
+  assert.match(commands, /'action:open_all_chats': host\.openAllChats\(\)/);
   assert.match(indexSrc, /chat\.actions\.autoname/);
 
   const requiredKeys = [

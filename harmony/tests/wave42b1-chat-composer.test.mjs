@@ -92,7 +92,7 @@ test('#25672 Markdown extracts reply picture paths and ReplyFileRows + Conversat
   assert.deepEqual(extracted, ['/tmp/pic1.png', '/Users/a/pic2.jpg', '~/docs/summary.pdf', '/w/data.csv']);
 
   const rowsSrc = readEts('components/ReplyFileRows.ets');
-  const convSrc = readEts('components/Conversation.ets');
+  const rowSrc = readEts('components/ConversationMessageRow.ets');
   assert.match(rowsSrc, /Tokens\.avatarChoice/);
   assert.match(rowsSrc, /Tokens\.radiusControl/);
   assert.match(rowsSrc, /Colors\.control/);
@@ -100,8 +100,8 @@ test('#25672 Markdown extracts reply picture paths and ReplyFileRows + Conversat
   assert.match(rowsSrc, /DisclosureChevron/);
   assert.match(rowsSrc, /project_copy_path/);
   assert.doesNotMatch(rowsSrc, /\/file\/download/);
-  assert.match(convSrc, /ReplyFileRows\(/);
-  assert.match(convSrc, /chat_reply_files_count/);
+  assert.match(rowSrc, /ReplyFileRows\(/);
+  assert.match(rowSrc, /chat_reply_files_count/);
 });
 
 // ============================================================================
@@ -397,7 +397,10 @@ test('Wave 42B1 honors Conversation.ets line budget, zero hex literals, no JSON.
     'components/AssistantMessage.ets',
     'components/AttachmentStrip.ets',
     'components/ComposerTalkCapsule.ets',
-    'components/Conversation.ets'
+    'components/Conversation.ets',
+    'components/ConversationMessageRow.ets',
+    'components/ConversationStreamOverlay.ets',
+    'models/ConversationMessages.ets'
   ];
   for (const rel of checkedUiFiles) {
     const src = readEts(rel);
@@ -512,7 +515,7 @@ test('Fix 3-7: Attachment batch/paste queue, collapsed field hold, supervision p
   assert.ok(conv.includes("this.inlineExpandButton()"));
   assert.ok(conv.includes(".onClick(() => this.expandDraftEditor()).id('chat.expand')"));
   assert.ok(conv.includes('SourceTool.Pen'));
-  assert.ok(conv.includes('if (entry.item.message!.role === \'assistant\') AssistantMessage('));
+  assert.ok(readEts('components/ConversationMessageRow.ets').includes('if (this.line.message!.role === \'assistant\') AssistantMessage('));
   assert.ok(conv.includes('handleChatLink('));
   assert.ok(conv.includes('this.shouldAutoRestoreFocus()'));
 

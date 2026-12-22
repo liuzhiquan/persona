@@ -24,7 +24,6 @@ const (
 	relayFailedBusy    = supervisequeue.FailureBusy
 	relayFailedSetup   = supervisequeue.FailureSetup
 	relayFailedGone    = supervisequeue.FailureGone
-	relayFailedLocal   = supervisequeue.FailureLocal
 	relayFailedRefused = supervisequeue.FailureRefused
 )
 

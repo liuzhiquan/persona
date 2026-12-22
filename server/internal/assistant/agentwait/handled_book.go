@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,6 +22,33 @@ type HandledBook struct {
 func (b *HandledBook) NextEpoch() uint64 {
 	b.epoch++
 	return b.epoch
+}
+
+// ObserveEpoch raises the sequence to include an epoch recovered from another manager or snapshot.
+func (b *HandledBook) ObserveEpoch(epoch uint64) {
+	if epoch > b.epoch {
+		b.epoch = epoch
+	}
+}
+
+// ObserveWakeKey includes every numeric epoch in a wake key, including a narrowed suffix.
+func (b *HandledBook) ObserveWakeKey(key string) {
+	parts := strings.FieldsFunc(key, func(r rune) bool { return r == '@' || r == '~' })
+	if len(parts) < 2 {
+		return
+	}
+	for _, part := range parts[1:] {
+		if epoch, err := strconv.ParseUint(part, 10, 64); err == nil {
+			b.ObserveEpoch(epoch)
+		}
+	}
+}
+
+// ObserveWakeKeys includes every epoch in a restored signal-ID to wake-key map.
+func (b *HandledBook) ObserveWakeKeys(keys map[string]string) {
+	for _, key := range keys {
+		b.ObserveWakeKey(key)
+	}
 }
 
 func (b *HandledBook) MarkRetracted(id, key string, at time.Time) {

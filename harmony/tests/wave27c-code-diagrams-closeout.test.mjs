@@ -326,7 +326,7 @@ test('3. Closeout parsing, Hub verification contradictions, report stripping, an
   const transportSrc = readEts('platform/HubTransport.ets');
   assert.ok(transportSrc.includes('CLOSEOUT_MARKDOWN_FEATURE'));
   const clientSrc = readEts('models/ClientModel.ets');
-  assert.ok(clientSrc.includes('closeout.markdown.v1'));
+  assert.ok(readEts('models/ClientConnectionController.ets').includes('closeout.markdown.v1'));
   assert.ok(clientSrc.includes('refreshSessionDetail'));
 });
 
@@ -609,15 +609,18 @@ test('8. Wave 27C review regressions: Closeout found=false, transient abandonAct
   assert.match(botmuxSrc, /const reqItemId = this\.itemId/);
   assert.match(botmuxSrc, /this\.itemId \+ ':tag:' \+ String\(idx\)/);
   const convSrc = readEts('components/Conversation.ets');
-  assert.match(convSrc, /Repeat<WorkflowRun>\(this\.workflowsForWork/);
-  assert.match(convSrc, /Repeat<SubagentItem>\(this\.subagentsForWork/);
-  assert.match(convSrc, /candidate\.role === 'user' \|\| candidate\.event\?\.supervision_user === true\) break/);
-  assert.match(convSrc, /text:\s*entry\.item\.message!\.role === 'assistant' \? this\.renderedMessageText\(entry\.item\.message!\) : entry\.item\.message!\.text/);
+  const rowSrc = readEts('components/ConversationMessageRow.ets');
+  assert.match(convSrc, /workflowsForWork: [^\n]*=> this\.workflowsForWork\(work\)/);
+  assert.match(convSrc, /subagentsForWork: [^\n]*=> this\.subagentsForWork\(work\)/);
+  assert.match(rowSrc, /Repeat<WorkflowRun>\(this\.messages\.workflowsForWork/);
+  assert.match(rowSrc, /Repeat<SubagentItem>\(this\.messages\.subagentsForWork/);
+  assert.match(readEts('models/ConversationMessages.ets'), /candidate\.role === 'user' \|\| candidate\.event\?\.supervision_user === true\) break/);
+  assert.match(rowSrc, /text:\s*this\.line\.message!\.role === 'assistant' \? this\.messages\.renderedMessageText\(this\.line\.message!\) : this\.line\.message!\.text/);
   assert.match(convSrc, /!hidesBotmuxSentinel\(entry\.item\.message!\.text/);
   const idxSrc = readEts('pages/Index.ets');
   assert.match(idxSrc, /isSubagentChat/);
-  const cmSrc = readEts('models/ClientModel.ets');
-  assert.match(cmSrc, /canAutoRenameAgent[\s\S]*?subagent_transcript/);
+  const storeSrc = readEts('models/ClientSessionStore.ets');
+  assert.match(storeSrc, /canAutoRenameAgent[\s\S]*?subagent_transcript/);
 });
 
 test('MathMarkdown encodes parentheses in persona-math URIs, handles lone surrogates, and skips escaped backslashes in \\( ... \\)', () => {

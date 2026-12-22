@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -360,13 +361,16 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 		if !modes || (claudeModes && s.Agent != agyAgent && agent != agyAgent && s.Agent != cursorAgent && agent != cursorAgent) {
 			permissionModes = 0
 		}
+		model := caps.Modes && caps.Model && keeps(own.Model) && !strings.Contains(s.SessionID, subagentSep)
 		rowCaps := proto.SessionCapabilities{Read: true, Send: canSend, Interrupt: caps.Interrupt, Approve: true,
 			A2AWakeOnSend:     canSend && own.A2AWakeOnSend && !sub && !s.Archived,
 			SupervisionPolicy: caps.Assistant && caps.SupervisionPolicy && !sub,
 			Close:             capBool(caps.Close), ReversibleClose: caps.Close && caps.ReversibleClose, Rename: capBool(caps.Rename && !sub), Modes: capBool(claudeModes),
 			Rewind: capBool(rewind), RewindCode: capBool(rewindCode), EditInPlace: rewind, Fork: caps.Fork && !sub && forkTarget(s) && !forkDenied[s.SessionID],
 			QueueEdit: capBool(caps.QueueEdit && !sub), QueueSendNow: capBool(caps.QueueSendNow && !sub),
-			Model:           capBool(caps.Modes && caps.Model && keeps(own.Model) && !strings.Contains(s.SessionID, subagentSep)),
+			Model: capBool(model),
+			// A runtime that queues a model change during a turn says so on the row (Antigravity, #38181).
+			ModelQueue:      model && own.ModelQueue,
 			PermissionModes: permissionModes,
 			StopCause:       own.StopCause}
 		if own.StopCause != "" {
@@ -1071,7 +1075,7 @@ func (n *Node) scopedRuntimeAlwaysKeys(toolName string, toolInput json.RawMessag
 		// Unmapped raw file/shell tool names must never fall through to unscoped tool:<name>.
 		return nil
 	}
-	if !isKnownUnscopedAlwaysTool(toolName) && hasPathOrCommandInput(toolInput) {
+	if !isKnownUnscopedAlwaysTool(toolName) && runtimeextras.HasPathOrCommandInput(toolInput) {
 		return nil
 	}
 	return []string{"tool:" + toolName}
@@ -1079,48 +1083,6 @@ func (n *Node) scopedRuntimeAlwaysKeys(toolName string, toolInput json.RawMessag
 
 func isKnownUnscopedAlwaysTool(toolName string) bool {
 	return runtimereg.IsKnownUnscopedAlwaysTool(toolName)
-}
-
-// hasPathOrCommandInput reports whether raw tool input is malformed or carries
-// any path-like or command-like field, checked case-insensitively across nested
-// JSON objects, causing unrecognized tools to fail closed.
-func hasPathOrCommandInput(raw json.RawMessage) bool {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return false
-	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return true
-	}
-	return valueHasPathOrCommandKey(v, 0)
-}
-
-func valueHasPathOrCommandKey(v any, depth int) bool {
-	if depth > 8 {
-		return true
-	}
-	switch x := v.(type) {
-	case map[string]any:
-		for k, val := range x {
-			switch strings.ReplaceAll(strings.ToLower(k), "_", "") {
-			case "filepath", "path", "targetfile", "absolutepath", "directorypath", "searchpath",
-				"notebookpath", "source", "destination", "target",
-				"command", "commandline", "cmd", "script":
-				return true
-			}
-			if valueHasPathOrCommandKey(val, depth+1) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range x {
-			if valueHasPathOrCommandKey(item, depth+1) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // runtimeFileRuleScope extracts the directory rule for a runtime file tool call.

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -66,44 +65,8 @@ var (
 	errUpdateAgain = i18n.Err("hub-selfupdate.err_auto_off")
 )
 
-// updateRecord is one update in the history (Settings › hub › Update history).
-type updateRecord struct {
-	FromVersion string                    `json:"from_version"`
-	ToVersion   string                    `json:"to_version"`
-	ToBuild     int64                     `json:"to_build"`
-	Started     time.Time                 `json:"started"`
-	Ended       time.Time                 `json:"ended"`
-	Result      string                    `json:"result"` // updated | rolled_back | failed | cancelled | held (newer, not installed by itself: Reason)
-	Reason      string                    `json:"reason,omitempty"`
-	Auto        bool                      `json:"auto"`
-	Source      string                    `json:"source,omitempty"`
-	Commit      string                    `json:"commit,omitempty"`
-	Backup      *update.DevelopmentBackup `json:"backup,omitempty"`
-	// Layers is the status layers' result at the end of this update (one entry per hub, manager and computer).
-	Layers []assistantwire.UpdateLayerSummary `json:"layers,omitempty"`
-}
-
-// updateSettings are kept in Postgres (settings hub_update).
-type updateSettings struct {
-	ConfirmedDevelopment *devicewire.DevelopmentTarget `json:"confirmed_development,omitempty"`
-	Source               string                        `json:"source,omitempty"`           // empty/release or web-dev
-	DevelopmentAuto      bool                          `json:"development_auto,omitempty"` // opt-in; never inherited from release
-	DevelopmentBad       []string                      `json:"development_bad,omitempty"`
-	DevelopmentBackup    *update.DevelopmentBackup     `json:"development_backup,omitempty"`
-	// The snapshot settings chosen in Settings › Hub › Update source › Web
-	// development. Directory is a tri-state: nil keeps hub.json's directory
-	// (else the recommended one), and a persisted path — including the
-	// recommended one, which "Use recommended" stores — is the Web choice and
-	// wins over hub.json. Retain 0 is unset (hub.json's, else three).
-	DevelopmentBackupDirectory *string        `json:"development_backup_directory,omitempty"`
-	DevelopmentBackupRetain    int            `json:"development_backup_retain,omitempty"`
-	AutoUpdateNodes            *bool          `json:"auto_update_nodes,omitempty"` // nil: use the startup configuration
-	Auto                       *bool          `json:"auto,omitempty"`              // nil: on (the default)
-	AutoNoticeSeen             bool           `json:"auto_notice_seen"`
-	HideUpdateNotice           bool           `json:"hide_update_notice,omitempty"`
-	Bad                        []int64        `json:"bad,omitempty"` // builds that went back: not installed automatically again
-	History                    []updateRecord `json:"history,omitempty"`
-}
+type updateRecord = updateprogram.HistoryRecord
+type updateSettings updateprogram.Settings
 
 func (s updateSettings) auto() bool { return s.Auto == nil || *s.Auto }
 
@@ -238,7 +201,12 @@ func newUpdater(h *Hub) *updater {
 				}, h.logf)
 		}
 		u.edgeConfirmed = h.slot.Confirmed
-		u.edgeRefresh = h.slot.RefreshEdge
+		u.edgeRefresh = func(ctx context.Context, control string) error {
+			return h.slot.RefreshEdge(ctx, control, func(ctx context.Context) bool {
+				ok, err := UpgradeCheck(ctx, io.Discard, false)
+				return err == nil && ok
+			})
+		}
 	}
 	return u
 }
@@ -505,7 +473,7 @@ func (u *updater) recoverInterruptedInstall(p update.Pending) (bool, error) {
 // start loads the settings, records an update that went back, confirms one under way, removes the downloads nothing
 // reads any more, and checks for releases.
 func (u *updater) start(ctx context.Context) {
-	u.load(ctx)
+	loadErr := u.load(ctx)
 	u.recordRolledBack(ctx)
 	p, ok := loadAdoption(u.dir)
 	finish := u.finishConfirmation
@@ -525,6 +493,9 @@ func (u *updater) start(ctx context.Context) {
 		go finish(ctx, p)
 	} else {
 		u.pruneDownloads(0)
+		if !ok && u.edgeRefresh != nil && u.h.slot != nil && u.h.slot.Serving() && (loadErr != nil || u.hasRefreshProof()) {
+			go u.refreshEdgeWhenIdle(ctx, true)
+		}
 	}
 	go u.loop(ctx)
 }
@@ -574,41 +545,26 @@ func (u *updater) record(ctx context.Context, r updateRecord) error {
 	if r.Layers == nil {
 		r.Layers = u.layerSummary(time.Now())
 	}
+	var proof string
+	if r.Result == "updated" && r.Reason == "" && u.h.slot != nil && u.edgeRefresh != nil && u.self != nil {
+		if binary, err := u.self(); err == nil {
+			proof = updateprogram.EdgeRefreshProof(u.h.build, r.Started, binary)
+		}
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.recordLocked(ctx, r)
+	return u.recordWithProofLocked(ctx, r, proof)
 }
 
 func (u *updater) recordLocked(ctx context.Context, r updateRecord) error {
+	return u.recordWithProofLocked(ctx, r, "")
+}
+
+func (u *updater) recordWithProofLocked(ctx context.Context, r updateRecord, proof string) error {
 	if err := u.loadLocked(ctx); err != nil {
 		return err
 	}
-	index := -1
-	if r.Result == "updated" && r.Source == "web-dev" {
-		index = slices.IndexFunc(u.settings.History, func(prior updateRecord) bool {
-			return prior.Result == r.Result && prior.Source == r.Source && prior.ToBuild == r.ToBuild &&
-				prior.Commit == r.Commit && prior.Started.Equal(r.Started)
-		})
-	}
-	if index >= 0 {
-		r.Ended = u.settings.History[index].Ended
-		u.settings.History[index] = r
-	} else {
-		u.settings.History = append(u.settings.History, r)
-	}
-	if r.Result == "updated" {
-		u.settings.ConfirmedDevelopment = nil
-		target := devicewire.DevelopmentBuild(r.Commit, r.ToVersion, r.ToBuild)
-		if r.Source == "web-dev" && r.Reason == "" && target.Valid() {
-			u.settings.ConfirmedDevelopment = &target
-		}
-	}
-	if r.Result == "rolled_back" && !slices.Contains(u.settings.Bad, r.ToBuild) {
-		u.settings.Bad = append(u.settings.Bad, r.ToBuild)
-	}
-	if r.Result == "rolled_back" && r.Source == "web-dev" && !slices.Contains(u.settings.DevelopmentBad, r.Commit) {
-		u.settings.DevelopmentBad = append(u.settings.DevelopmentBad, r.Commit)
-	}
+	(*updateprogram.Settings)(&u.settings).Record(r, proof)
 	return u.saveLocked(ctx)
 }
 
@@ -802,35 +758,46 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 		u.removeDownloads(u.stagedDir(p.ToBuild))
 	} // retain failed package preparation for recovery
 	if u.edgeRefresh != nil {
-		go u.refreshEdgeWhenIdle(ctx)
+		go u.refreshEdgeWhenIdle(ctx, false)
 	}
 }
 
-func (u *updater) refreshEdgeWhenIdle(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(u.idleEvery):
-		}
-		u.mu.Lock()
-		if u.updateActiveLocked() || u.checking {
-			u.mu.Unlock()
-			continue
-		}
-		u.checking = true
-		u.opGen++
-		u.mu.Unlock()
-		err := u.edgeRefresh(ctx, ControlPath())
+func (u *updater) hasRefreshProof() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.loaded && u.settings.EdgeRefreshProof != ""
+}
+
+// reserveEdgeRefresh takes the same exclusion as a release check. No disk,
+// socket or native work runs under the updater lock.
+func (u *updater) reserveEdgeRefresh() (updateprogram.Confirmation, func(), bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.updateActiveLocked() || u.checking {
+		return updateprogram.Confirmation{}, nil, false
+	}
+	u.checking = true
+	u.opGen++
+	release := func() {
 		u.mu.Lock()
 		u.checking = false
 		u.mu.Unlock()
-		if !errors.Is(err, hubedge.ErrBusy) {
-			if err != nil && ctx.Err() == nil {
-				u.h.logf("update: edge refresh: %v", err)
-			}
-			return
-		}
+	}
+	var c updateprogram.Confirmation
+	if u.loaded {
+		c = (*updateprogram.Settings)(&u.settings).Confirmation(u.h.build)
+	}
+	return c, release, true
+}
+
+func (u *updater) refreshEdgeWhenIdle(ctx context.Context, resume bool) {
+	var slot string
+	if u.h.slot != nil {
+		slot = u.h.slot.Name
+	}
+	attempt := updateprogram.RefreshAttempt(ctx, resume, u.dir, ControlPath(), slot, u.h.build, u.self, u.canHandoverIdle, u.edgeConfirmed, u.edgeRefresh)
+	if err := updateprogram.WaitForRefresh(ctx, u.idleEvery, resume, u.load, u.reserveEdgeRefresh, attempt); err != nil && ctx.Err() == nil {
+		u.h.logf("update: edge refresh: %v", err)
 	}
 }
 

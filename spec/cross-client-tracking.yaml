@@ -3002,3 +3002,36 @@ items:
         - harmony/entry/src/ohosTest/ets/test/PlanOwnerConfirmE2E.test.ets
         - harmony/tests/wave82-plan-owner-confirm-e2e.test.mjs
         - harmony/tests/wave91-assistant-plan-card-extract.test.mjs
+  - id: queued-model-change
+    title: A model picked while an Agent works waits for its turn
+    priority: P2
+    kind: feature
+    client_changes:
+      - "On a session with `capabilities.model_queue`, keep the model picker open while the Agent works or asks, and send a pick as `{model, effort?, queue: true}`; picking the model it runs sends `{cancel_queued_model: true}`."
+      - "Show `pending_model` (the pick that waits, or its error) until the session's row drops it."
+    impact: A model picked during a reply is no longer refused; it applies once the turn is over.
+    rollout: Gated on `capabilities.model_queue` from the node (Claude Code terminals; Antigravity conversations from #38181 and #38354). Without it a client keeps the picker closed while the Agent works.
+    clients:
+      server:
+        status: shipped
+        note: "The node forwards `model_queue`, `queue` and `cancel_queued_model` for runtime sessions (#38354); the Antigravity runtime keeps the pick for the next turn (#38181, #38360)."
+      web:
+        status: shipped
+        note: "`session-panel.ts` `pickPlan` queues a pick while the Agent works; the pill and the model panel draw `pending_model` (#38280)."
+      ios:
+        status: gap
+        note: "In progress (#38346): the mode menus still close the model rows while the Agent works."
+      android:
+        status: gap
+        note: Does not read `capabilities.model_queue` or `pending_model`.
+      harmony:
+        status: gap
+        note: Does not read `capabilities.model_queue` or `pending_model`.
+    exit_bar: Every client sends a model picked while the Agent works as a queued change and shows the pick that waits.
+    evidence:
+      issues: [38181, 38215, 38280, 38346, 38360]
+      paths:
+        - integrations/antigravity/src/pending-model.ts
+        - server/internal/node/runtimes_events.go
+        - web/src/lib/session-panel.ts
+        - web/src/lib/session-models.ts

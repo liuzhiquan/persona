@@ -385,7 +385,7 @@ test('7. Switch-off invariant, 4-Morph & design-system compliance, and 4-locale 
   // Assistant Labs wiring & optimistic locking
   assert.match(clientModelSrc, /@Trace timelineHighlights:\s*boolean\s*=\s*false/);
   assert.match(clientModelSrc, /buildTimelineHighlightsTogglePayload\(value,\s*expected\)/);
-  assert.match(clientModelSrc, /else if \(type === 'timeline_highlights'\)/);
+  assert.match(readText('harmony/entry/src/main/ets/models/ClientConnectionController.ets'), /else if \(type === 'timeline_highlights'\)/);
   assert.match(labsPageSrc, /\.id\('settings\.labs\.timeline_highlights'\)/);
   assert.match(labsPageSrc, /\.id\('settings\.labs\.timeline_highlights\.unsupported'\)/);
 

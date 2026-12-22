@@ -5,6 +5,7 @@ import test from 'node:test';
 const read = path => readFileSync(new URL(`../entry/src/main/ets/${path}.ets`, import.meta.url), 'utf8');
 const cards = read('components/AssistantCards');
 const tray = read('components/AssistantTrayPanel');
+const approval = read('components/AssistantApprovalCard');
 const plan = read('components/AssistantPlanCard');
 
 function section(source, start, end) {
@@ -24,11 +25,11 @@ test('Wave 91: the feed and tray delegate Plan rendering without growing the she
     assert.ok(lines < limit, `${name}: ${lines} lines, expected fewer than ${limit}`);
   }
   assert.match(plan, /@ComponentV2\s+export struct AssistantPlanCard\s*\{/);
-  assert.match(cards, /@Builder renderPlan\([^)]*\)\s*\{\s*AssistantPlanCard\(\{/);
-  assert.match(cards, /'kind'\) === 'plan'\) \{\s*if \(this\.detailOnly\) this\.renderPlan\(item, false, false\)\s*else this\.renderPlan\(item, true, false\)/);
+  assert.match(cards, /@Builder renderPlan\(item: \(\) => Record<string, Object>, summary: boolean, actionsPinned: boolean\)\s*\{\s*AssistantPlanCard\(\{/);
+  assert.match(cards, /'kind'\) === 'plan'\) \{\s*if \(this\.detailOnly\) this\.renderPlan\(\(\): Record<string, Object> => this\.item!, false, false\)\s*else this\.renderPlan\(\(\): Record<string, Object> => this\.item!, true, false\)/);
   assert.match(cards, /summary: summary, actionsPinned: actionsPinned/);
   assert.match(tray, /entry\.kind === 'plan'\) this\.renderPlan\(entry\.data, false, this\.pinnedTrayPlan\?\.id === entry\.id\)/);
-  assert.doesNotMatch(cards, /@Builder (?:planCard|planSummary|plannedTask|editTask)\(|this\.feed\.startPlan\(/);
+  for (const source of [cards, approval]) assert.doesNotMatch(source, /@Builder (?:planCard|planSummary|plannedTask|editTask)\(|this\.feed\.startPlan\(/);
 });
 
 test('Wave 91: each Plan hook has one owner, including Wave 82 confirmation, undo and pinned Start', () => {
@@ -46,6 +47,7 @@ test('Wave 91: each Plan hook has one owner, including Wave 82 confirmation, und
   ];
   for (const hook of [...cardHooks, ...hostHooks, 'action-tray.open-task.']) {
     const count = source => source.split(`.id('${hook}'`).length - 1;
+    assert.equal(count(approval), 0, `${hook} must not be duplicated by the approval or activity cards`);
     assert.equal(count(tray), 0, `${hook} must not be duplicated by the panel`);
     assert.equal(count(plan), cardHooks.includes(hook) ? 1 : 0, `${hook} in AssistantPlanCard`);
     assert.equal(count(cards), hook === 'action-tray.open-task.' ? 2 : Number(hostHooks.includes(hook)), `${hook} in AssistantCards`);
@@ -63,12 +65,13 @@ test('Wave 91: each Plan hook has one owner, including Wave 82 confirmation, und
   assert.match(cards, /\.onClick\(\(\) => this\.feed\.editPlan\(this\.planId\(item\)\)\)/);
   assert.match(cards, /\.onClick\(\(\) => trayPlanAction\('edit'\)\)/);
   assert.equal(cards.match(/this\.feed\.setPlanPermissionOverride\(/g)?.length, 2);
+  assert.doesNotMatch(approval, /this\.feed\.setPlanPermissionOverride\(/);
   assert.doesNotMatch(plan, /this\.feed\.setPlanPermissionOverride\(|private (?:handleExpand|handleConfirm|expand|restore)\(/);
   assert.match(plan, /\.id\('action-tray\.plan-step\.' \+ entry\.id \+ '\.' \+ String\(idx\)\)/);
   for (const hook of ['.id(this.editorNodeId)', "idPrefix: 'assistant.plan.second_opinion.'",
     "idPrefix: 'assistant.plan_editor.second_opinion.'"]) {
     assert.equal(plan.split(hook).length - 1, 1, hook);
-    assert.ok(!cards.includes(hook), `${hook} must stay in the plan component`);
+    assert.ok(!cards.includes(hook) && !approval.includes(hook), `${hook} must stay in the plan component`);
   }
 });
 

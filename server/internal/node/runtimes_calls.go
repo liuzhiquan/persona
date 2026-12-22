@@ -1095,6 +1095,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			sendModel, sendEffort = n.agyRuntimeModelEffort(st.Launcher, sendModel, sendEffort)
 		}
 		modeParams := map[string]any{"session_id": p.SessionID, "permission_mode": sendMode, "effort": sendEffort, "model": sendModel}
+		if runtimeextras.CancelsQueuedModel(params) {
+			modeParams["cancel_queued_model"] = true
+		}
 		if orch := p.Orchestrator.Normalized(); orch != nil {
 			modeParams["orchestrator"] = orch
 		}

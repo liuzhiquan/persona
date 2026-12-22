@@ -764,6 +764,9 @@ test('UI files contain zero hardcoded hex literals and preserve all required Wav
     'components/BranchHistoryViews.ets',
     'components/PhoneSessionHeading.ets',
     'components/Conversation.ets',
+    'components/ConversationMessageRow.ets',
+    'components/ConversationStreamOverlay.ets',
+    'models/ConversationMessages.ets',
   ];
   for (const rel of files) {
     const src = readFileSync(new URL(rel, etsRoot), 'utf8');
@@ -799,16 +802,19 @@ test('UI files contain zero hardcoded hex literals and preserve all required Wav
   assert.match(conv, /ContextUsagePill\(/);
   assert.match(conv, /InPlaceEditBubble\(/);
   assert.match(conv, /HistoryBranchBanner\(/);
-  assert.doesNotMatch(conv, /this\.tailDisclosure!\.count/, 'RewoundTailRow must not force-unwrap nullable tailDisclosure during @ComponentV2 VSync teardown');
-  assert.match(conv, /count:\s*this\.tailDisclosure\?\.count\s*\?\?\s*0/);
-  assert.doesNotMatch(conv, /this\.sessionIssue!\.label/, 'AgentEventLine identity must not force-unwrap nullable sessionIssue');
-  assert.doesNotMatch(conv, /event:\s*this\.sessionIssue!/, 'AgentEventLine event param must provide fallback instead of force-unwrapping nullable sessionIssue');
-  assert.doesNotMatch(conv, /this\.sessionDiagnostics!\.(?:compactLabel|tier)/, 'Diagnostics pill must safely optional-chain nullable sessionDiagnostics');
+  const transcript = readFileSync(new URL('components/ConversationTranscriptList.ets', etsRoot), 'utf8');
+  assert.doesNotMatch(conv + transcript, /this\.tailDisclosure!\.count/, 'RewoundTailRow must not force-unwrap nullable tailDisclosure during @ComponentV2 VSync teardown');
+  assert.match(transcript, /count:\s*this\.tailDisclosure\?\.count\s*\?\?\s*0/);
+  assert.doesNotMatch(conv + transcript, /this\.sessionIssue!\.label/, 'AgentEventLine identity must not force-unwrap nullable sessionIssue');
+  assert.doesNotMatch(conv + transcript, /event:\s*this\.sessionIssue!/, 'AgentEventLine event param must provide fallback instead of force-unwrapping nullable sessionIssue');
+  const overlay = readFileSync(new URL('components/ConversationStreamOverlay.ets', etsRoot), 'utf8');
+  const messages = readFileSync(new URL('models/ConversationMessages.ets', etsRoot), 'utf8');
+  assert.doesNotMatch(conv + overlay + messages, /this\.(?:messages\.)?sessionDiagnostics!\.(?:compactLabel|tier)/, 'Diagnostics pill must safely optional-chain nullable sessionDiagnostics');
   const convControllers = readFileSync(new URL('components/ConversationControllers.ets', etsRoot), 'utf8');
   assert.match(conv, /runConversationConfirmRewind\(/);
   assert.match(convControllers, /fontColor:\s*restore\s*===\s*'code_and_conversation'\s*\?\s*Colors\.danger\s*:\s*undefined/);
-  assert.match(conv, /id\('chat\.diagnostics\.context'\)/);
-  assert.doesNotMatch(conv, /tr\('untitled'\)/);
+  assert.match(overlay, /id\('chat\.diagnostics\.context'\)/);
+  assert.doesNotMatch(conv + overlay + messages, /tr\('untitled'\)/);
 
   const mentionModelSrc = readFileSync(new URL('models/MentionMenuModel.ets', etsRoot), 'utf8');
   assert.doesNotMatch(mentionModelSrc, /tr\('untitled'\)/);

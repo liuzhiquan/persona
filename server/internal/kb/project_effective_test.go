@@ -2,6 +2,8 @@ package kb
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,5 +197,44 @@ func TestEffectiveProjectRepeatedWindow(t *testing.T) {
 	}
 	if e.RefreshProjects(ctx, 1) != 1 {
 		t.Fatal("missed the new start and stop events")
+	}
+}
+
+func TestEffectiveProjectSummaryLimit(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		limit int
+	}{{"short", 1800}, {"long", 3000}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			calls := 0
+			reply := fmt.Sprintf(`{"kind":%q,"summary":"# Duplicate\n\n%s","one_line":"Ready","goal":"Ship"}`, tc.kind, strings.Repeat("界", 10000))
+			e := testEngine(t, knowledgeReplyModel{reply: reply, call: func(string, string) { calls++ }})
+			var logs strings.Builder
+			e.Logf = func(format string, args ...any) { fmt.Fprintf(&logs, format, args...) }
+			dirtyProject(t, e, "example")
+			if err := e.Store.PutSummary(KindProject, "example", strings.Repeat("旧", 9000)); err != nil {
+				t.Fatal(err)
+			}
+			if e.RefreshProjects(context.Background(), 1) != 1 {
+				t.Fatal("refresh failed")
+			}
+			p := mustProject(t, e, "example")
+			summary := e.Store.Summary(KindProject, p.Slug)
+			want := "# " + p.Name + "\n\n" + strings.Repeat("界", tc.limit-1) + "…\n"
+			if summary != want || !strings.Contains(logs.String(), fmt.Sprintf("runes=10000 limit=%d", tc.limit)) {
+				t.Fatalf("got %d bytes, logs %s", len(summary), logs.String())
+			}
+			hash := evidenceHash([]byte(summary))
+			if p.FieldCoverage["summary"].ValueHash != hash || p.FieldCoverage["one_line"].SummaryHash != hash {
+				t.Fatal("coverage must hash the saved summary")
+			}
+			p.markDirty()
+			if err := e.Store.PutProject(p); err != nil {
+				t.Fatal(err)
+			}
+			if e.RefreshProjects(context.Background(), 1) != 0 || calls != 1 || mustProject(t, e, p.Slug).Dirty {
+				t.Fatal("identical evidence should reuse the capped summary")
+			}
+		})
 	}
 }

@@ -166,6 +166,7 @@ func TestConversationSendTurningIdleDuringEnqueueDrainsImmediately(t *testing.T)
 	f.mu.Lock()
 	f.known["conv2"] = true
 	f.mu.Unlock()
+	f.listSession("server", "conv2") // selfSpace needs the caller in the hub session cache, not only the node list (#37646)
 
 	var listCalls atomic.Int32
 	f.answerNode(DeviceSessionsList, func(_ string, _ json.RawMessage) (any, error) {

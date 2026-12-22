@@ -103,6 +103,7 @@ test('normalized surfaces and PhoneStyle contain zero hardcoded hex color litera
     'components/AssistantSearchSheet.ets',
     'components/AutoConversationsSheet.ets',
     'components/AssistantCards.ets',
+    'components/AssistantApprovalCard.ets',
     'components/AssistantPlanCard.ets',
     'components/AssistantTrayPanel.ets',
     'components/AssistantTaskBoard.ets',
@@ -498,7 +499,8 @@ test('Wave 14: slab-phone contrast, sheetCard over sheetBackground, groupedTrans
   assert.match(menu, /MenuItemGroup\(\{/);
   assert.match(menu, /symbolStartIcon:/);
   assert.match(index, /showShortcuts:\s*this\.wide\(\)/);
-  assert.match(index, /shell\.header\.top_scrim/);
+  assert.match(index, /ShellTopScrim\(\{/);
+  assert.match(readEts('components/ShellNavigationHost.ets'), /shell\.header\.top_scrim/);
 
   const md = readEts('components/MarkdownText.ets');
   assert.match(md, /tableCellWidth\([^)]*\):\s*number\s*\{\s*if\s*\(this\.fitContent\)\s*return\s+Tokens\.markdownTableCell;/);
@@ -574,8 +576,8 @@ test('Wave 15 architecture guards: zero JSON.stringify in ForEach keys, cachedCo
     }
   }
 
-  assert.match(readEts('components/Conversation.ets'), /\.cachedCount\((?:6|this\.model\.listCachedCount\('transcript',\s*this\.environment\.activePaneCount\))\)/);
-  assert.match(readEts('components/Conversation.ets'), /reusable:\s*true/);
+  assert.match(readEts('components/ConversationTranscriptList.ets'), /\.cachedCount\((?:6|this\.model\.listCachedCount\('transcript',\s*this\.environment\.activePaneCount\))\)/);
+  assert.match(readEts('components/ConversationTranscriptList.ets'), /reusable:\s*true/);
   for (const rel of [
     'components/AgentListPage.ets',
     'components/TodoWorkspacePage.ets',
@@ -587,12 +589,15 @@ test('Wave 15 architecture guards: zero JSON.stringify in ForEach keys, cachedCo
 
   const index = readEts('pages/Index.ets');
   assert.match(index, /private anyOverlayOpen\(\):\s*boolean/);
-  assert.match(index, /if\s*\([^\n]*this\.anyOverlayOpen\(\)\)\s*return;/);
+  assert.match(index, /overlayOpen:\s*\(\): boolean => this\.anyOverlayOpen\(\)/);
+  assert.match(readEts('models/ShellPhoneNavigation.ets'), /if\s*\([^\n]*this\.host\.overlayOpen\(\)\)\s*return;/);
   assert.match(index, /private dismissTopOverlay\(\):\s*boolean/);
   assert.match(index, /onBackPress\(\):\s*boolean\s*\{\s*return this\.dismissTopOverlay\(\);\s*\}/);
   assert.match(index, /\.onBackPressed\(\(\):\s*boolean\s*=>\s*\{\s*if\s*\(this\.dismissTopOverlay\(\)\)\s*return true;/);
-  assert.match(index, /this\.spacesSheetCanStepBack/);
-  assert.match(index, /this\.directionsSheetCanStepBack/);
+  assert.match(index, /if \(this\.sheets\.dismissWorkspaceSheet\(\)\) return true;/);
+  const sheets = readEts('components/ShellTransientSheets.ets');
+  assert.match(sheets, /this\.spacesSheetCanStepBack/);
+  assert.match(sheets, /this\.directionsSheetCanStepBack/);
 
   for (const rel of [
     'components/TodoWorkspacePage.ets',

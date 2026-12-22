@@ -341,6 +341,7 @@ const SUPPLEMENTAL_HARMONY_EVIDENCE = new Map([
     'harmony/entry/src/main/ets/core/ExecutionPermission.ts',
     'harmony/entry/src/main/ets/models/AssistantFeed.ets',
     'harmony/entry/src/main/ets/components/AssistantCards.ets',
+    'harmony/entry/src/main/ets/components/AssistantApprovalCard.ets',
     'harmony/entry/src/main/ets/components/AssistantPlanCard.ets',
     'harmony/entry/src/main/ets/components/AssistantTrayPanel.ets',
     'harmony/entry/src/main/ets/components/AssistantTaskBoard.ets',

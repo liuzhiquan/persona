@@ -78,6 +78,7 @@ test('git diff summary and status badge helpers accurately count hunks/lines and
 test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyOS NEXT craft across Markdown, Welcome, Tray, Decisions, and SessionTools', () => {
   const markdown = read('components/MarkdownText.ets');
   const conversation = read('components/Conversation.ets');
+  const messageRow = read('components/ConversationMessageRow.ets');
   const cards = read('components/AssistantCards.ets');
   const tray = read('components/AssistantTrayPanel.ets');
   const welcome = read('components/AssistantWelcome.ets');
@@ -87,7 +88,10 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   // Raw 4-dot Image(Symbols.more) is completely removed from owned chat components.
   for (const [name, src] of [
     ['Conversation.ets', conversation],
+    ['ConversationMessageRow.ets', messageRow],
+    ['ConversationStreamOverlay.ets', read('components/ConversationStreamOverlay.ets')],
     ['AssistantCards.ets', cards],
+    ['AssistantApprovalCard.ets', read('components/AssistantApprovalCard.ets')],
     ['AssistantTrayPanel.ets', tray],
     ['AssistantTaskBoard.ets', read('components/AssistantTaskBoard.ets')],
     ['AssistantPlanCard.ets', read('components/AssistantPlanCard.ets')],
@@ -110,7 +114,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.doesNotMatch(markdown, /#2EFFFFFF/);
 
   // Conversation MessageSurface aligns with iOS ChatBox.persona (#F0F0F3 / #2A2A2E via Colors.messageSurfaceOwn) and borderless/shadowless Glass bubbles.
-  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct ChatSendStatus'));
+  const surface = messageRow.slice(messageRow.indexOf('struct MessageSurface'), messageRow.indexOf('struct RunningTurnLabel'));
   assert.doesNotMatch(surface, /Colors\.control/);
   assert.ok(surface.includes('Colors.messageSurfaceOwn'));
   assert.ok(surface.includes('PhoneStyle.cardBorder'));
@@ -129,7 +133,8 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.match(composerBlock, /if \(this\.model\.demo\) Haptics\.tap\(\); this\.openAttachmentChooser\(event\)/);
 
   // AssistantCards tray chips are borderless/shadowless in Glass with colored status dots, press scale, and haptics; trayList floats with Liquid Glass.
-  const dock = cards.slice(cards.indexOf('@Builder decisionEntry()'), cards.indexOf('private receiptTodo('));
+  const dock = cards.match(/^  @Builder taskDock\(\) \{[^]*?^  }/m)?.[0];
+  assert.ok(dock, 'missing task dock builder');
   assert.ok(dock.includes('trayDotColor'));
   assert.ok(dock.includes('PhoneStyle.cardBorder'));
   assert.ok(dock.includes('PhoneStyle.cardElevation'));

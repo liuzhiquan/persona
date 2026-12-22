@@ -181,6 +181,15 @@ export interface PendingSwitch {
   at?: string;
 }
 
+/** Session.pending_model (docs/protocol/protocol.md "Queuing a model change"): a model, and maybe its effort, picked while
+ *  the session worked, which it switches to once the turn is over; `error` says the switch did not happen. */
+export interface QueuedModel {
+  model: string;
+  effort?: string;
+  at?: string;
+  error?: string;
+}
+
 /** One earlier stretch of a conversation that moved between Claude Code and Codex (Session.engine_history, #5054): the
  *  session that ran it, its engine ("claude" / "codex"), and when the conversation was switched away from it. */
 export interface EngineLeg {
@@ -197,6 +206,8 @@ export interface SessionCapabilities {
   read?: boolean;
   send?: boolean;
   interrupt?: boolean;
+  /** A model picked while it works waits for the turn to end (pending_model) instead of being refused (#38181). */
+  model_queue?: boolean;
   queue_edit?: boolean;
   queue_send_now?: boolean;
   approve?: boolean;
@@ -382,6 +393,8 @@ export interface Session {
    *  with now). `launcher` above stays the one it runs on until then (docs/protocol/protocol.md "Switching a running Agent
    *  to another provider"). */
   pending_switch?: PendingSwitch;
+  /** A model picked while it works, for after this turn (`capabilities.model_queue`, #38181). */
+  pending_model?: QueuedModel;
   /** The model its transcript says answered, which a gateway may name otherwise than the one asked for. */
   model?: string;
   /** A Persona-managed session: the last model ID its process was started with, "" its launcher's default; absent from

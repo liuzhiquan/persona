@@ -1,6 +1,7 @@
 package outboundvoice
 
 import (
+	"encoding/hex"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -10,6 +11,55 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// GroupBotPrefix keeps the existing grant channel, but binds the prepared sender
+// separately from the CLI's "bot". Never route a stale choice to the other bot.
+const GroupBotPrefix = "bot:builtin:"
+
+func IsGroupBotKey(key proto.SenderKey) bool {
+	binding, ok := strings.CutPrefix(string(key), "larkcli:"+GroupBotPrefix)
+	if !ok || len(binding) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(binding)
+	return err == nil
+}
+
+// GroupBotRequest is limited to a native group address without an account override.
+func GroupBotRequest(channel, target, account, reply string, thread bool) bool {
+	return (channel == "larkcli" || channel == "lark") && ValidMessageChat(target) && account == "" &&
+		(reply == "" && !thread || ValidLarkReplyMessageID(reply))
+}
+
+// StandingBotOption admits only the trusted, filtered prepare result. The paired
+// bot requires an exact grant and confirms the reply's chat on prepare and send.
+// The CLI still uses its own separate message lookup.
+func StandingBotOption(opts []assistantwire.InboxOutboundOption, target, grantTarget string) *assistantwire.InboxOutboundOption {
+	if len(opts) == 1 && IsGroupBotKey(opts[0].Key) {
+		o := &opts[0]
+		if !o.Disabled && o.Connector == "larkcli" && string(o.Key) == o.Connector+":"+o.OptionKey &&
+			o.Identity == connectorwire.OutboundIdentityBot && o.ChatScope == connectorwire.OutboundChatScopeGroup &&
+			ValidMessageChat(target) && grantTarget == target && o.DispatchTarget == target && o.ResolvedTarget == target {
+			return o
+		}
+		return nil
+	}
+	o, scopeOK := CompositeBotOption(opts, target)
+	if !scopeOK {
+		return nil
+	}
+	return o
+}
+
+// PreparedSendParams copies only the selected, frozen route into the dispatch request.
+func PreparedSendParams(chosen assistantwire.InboxOutboundOption, key, channel, target, text string, mentions []connectorwire.OutboundMention, reply string, thread bool, account string) assistantwire.InboxOutboundSendParams {
+	return assistantwire.InboxOutboundSendParams{
+		Connector: chosen.Connector, OptionKey: chosen.OptionKey, RequestKey: key,
+		Channel: channel, Target: target, ResolvedTarget: chosen.ResolvedTarget,
+		Text: text, Mentions: mentions, ReplyTo: reply, ReplyInThread: thread,
+		AccountScope: account, ChatScope: chosen.ChatScope,
+	}
+}
 
 // ValidMessageChat reports whether target is a valid Feishu/Lark oc_ chat identifier.
 func ValidMessageChat(target string) bool {

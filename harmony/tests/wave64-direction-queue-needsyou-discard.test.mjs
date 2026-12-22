@@ -469,12 +469,12 @@ test('Pillar 3 (#32591/#34621): swap destination lock, unmatched follow-up count
   assert.equal(queueMod.canMoveQueueItem(q, 2, -1), true, 'confirmed-to-confirmed move up allowed');
 
   // Verify ClientModel withdrawal settlement never restores draft and uses scoped drop keys
-  const clientModelSrc = readText('entry/src/main/ets/models/ClientModel.ets');
-  const settleMatch = clientModelSrc.match(/private settleWithdrawnQueuedForSessions[\s\S]*?\n  \}/);
+  const storeSrc = readText('entry/src/main/ets/models/ClientSessionStore.ets');
+  const settleMatch = storeSrc.match(/  settleWithdrawnQueuedForSessions\(rows: readonly ResourceRow\[\]\): void \{[\s\S]*?\n  \}/);
   assert.ok(settleMatch);
   assert.doesNotMatch(settleMatch[0], /scheduleWithdrawnRestore/);
   assert.match(settleMatch[0], /JSON\.stringify\(\[scope, rowTarget, lower\]\)/);
-  assert.match(clientModelSrc, /preserveWithdrawnQueuedSummaries/);
+  assert.match(storeSrc, /preserveWithdrawnQueuedSummaries/);
 });
 
 test('Pillar 4 (#34685): pre-echo adoption, non-prefix rollover guard, turn reset, and fold image preservation', () => {

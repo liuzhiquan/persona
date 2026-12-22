@@ -117,9 +117,6 @@ func TestReplyWakeHandoverKeepsDeadline(t *testing.T) {
 	if restored.Policy().Mode() != ReplyWakeDeferred || restored.Policy().Interval() != 10*time.Minute {
 		t.Fatalf("handover lost the policy: %+v", restored.Policy())
 	}
-	if ReplyWakeImmediate.IDSuffix() != "" || ReplyWakeDeferred.IDSuffix() != ":deferred" {
-		t.Fatal("queue IDs do not preserve immediate compatibility and deferred isolation")
-	}
 }
 
 func TestReplyWakeWindowsAreIndependent(t *testing.T) {
@@ -205,6 +202,22 @@ func TestReplyWakeArgumentValidation(t *testing.T) {
 	} {
 		if _, err := ParseReplyWake(json.RawMessage(raw)); err == nil {
 			t.Errorf("ParseReplyWake(%s) accepted invalid input", raw)
+		}
+	}
+}
+
+func TestMigrateLegacyReplyWakeIDsDeterministicAcrossIterations(t *testing.T) {
+	type record struct{ id, key, policy string }
+	for i := 0; i < 50; i++ {
+		pending := map[string]record{
+			"todo|agent_send_replies@conv:deferred": {id: "todo|agent_send_replies@conv", key: "deferred", policy: "deferred"},
+			"todo|agent_send_replies@conv:none":     {id: "todo|agent_send_replies@conv", key: "none", policy: "none"},
+		}
+		MigrateLegacyReplyWakeIDs(pending, func(g record) (string, string, string) { return g.id, g.key, g.policy }, func(legacy, canonical record) record {
+			return record{id: canonical.id, key: canonical.key + "+" + legacy.key, policy: legacy.policy}
+		})
+		if got := pending["todo|agent_send_replies@conv"].key; got != "deferred+none" {
+			t.Fatalf("iteration %d produced a nondeterministic result %q", i, got)
 		}
 	}
 }

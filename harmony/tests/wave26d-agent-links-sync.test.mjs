@@ -1063,11 +1063,11 @@ test('Review fixes: SettingsDirectory avoids chained .bindSheet(), ExtensionView
 });
 
 test('Review fixes: multi-step Conversation question read scanning marks turn only once final reply enters viewport', () => {
-  const convSrc = readEts('components/Conversation.ets');
-  const start = convSrc.indexOf('  private markVisibleQuestionsInViewport(');
-  const end = convSrc.indexOf('  @Builder taskInstructions(', start);
+  const readingSrc = readEts('models/ConversationTranscriptReading.ets');
+  const start = readingSrc.indexOf('  private markVisibleQuestionsInViewport(');
+  const end = readingSrc.indexOf('\n  }', start);
   assert.ok(start >= 0 && end > start);
-  const method = convSrc.slice(start, end);
+  const method = readingSrc.slice(start, end + 4);
   const Harness = new Function(
     'questionEntryKey', 'isQuestionAnswerUnread',
     'return ' + stripTypeScriptTypes('class Harness {\n' + method + '\n}')

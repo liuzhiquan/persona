@@ -89,8 +89,8 @@ func TestAudioRangeAppendSyncReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Spans()) != 1 || state.Spans()[0] != [2]int64{0, 100} || state.ConfirmedTo() != 100 {
-		t.Fatalf("state before sync = %+v", state)
+	if len(state.Spans()) != 1 || state.Spans()[0] != [2]int64{0, 100} || state.ConfirmedTo() != 0 {
+		t.Fatalf("state before sync = %+v, want held bytes but no confirmation", state)
 	}
 	if state.Final() || len(state.Gaps()) != 0 {
 		t.Fatalf("state before sync = %+v, want no gaps and not final", state)
@@ -400,12 +400,23 @@ func TestAudioRangeSyncFaultInjection(t *testing.T) {
 	if _, err := st.AudioAppend(id, 100, audioPCM(100, 20)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AudioSync(id); !errors.Is(err, dirFault) {
-		t.Fatalf("Sync with dir fault: %v, want %v", err, dirFault)
+	beforeDirFailure, err := st.AudioState(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beforeDirFailure.ConfirmedTo() != 50 {
+		t.Fatalf("unsynced append advanced confirmation: %+v", beforeDirFailure)
+	}
+	if failed, err := st.AudioSync(id); !errors.Is(err, dirFault) || failed.ConfirmedTo() != 50 {
+		t.Fatalf("Sync with dir fault: state=%+v err=%v, want confirmed_to=50 and %v", failed, err, dirFault)
 	}
 	st.audioRangeSyncDir = nil
-	if _, err := st.AudioSync(id); err != nil {
+	synced, err := st.AudioSync(id)
+	if err != nil {
 		t.Fatalf("retry Sync after dir fault: %v", err)
+	}
+	if synced.ConfirmedTo() != 120 {
+		t.Fatalf("retry Sync confirmed_to = %d, want 120", synced.ConfirmedTo())
 	}
 	checkAudioPCM(t, mustReadRange(t, st, id, 0, 100), 0, 50)
 	checkAudioPCM(t, mustReadRange(t, st, id, 100, 40), 100, 20)

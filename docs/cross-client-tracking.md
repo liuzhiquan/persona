@@ -88,6 +88,7 @@
 | [long-picture-slices](#long-picture-slices) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
 | [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [plan-owner-confirm-unverified](#plan-owner-confirm-unverified) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
+| [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1509,3 +1510,23 @@
 6. **Evidence**:
    - Issues: [#36342](https://github.com/nwverse/persona/issues/36342), [#36417](https://github.com/nwverse/persona/issues/36417), [#36437](https://github.com/nwverse/persona/issues/36437), [#36719](https://github.com/nwverse/persona/issues/36719), [#37893](https://github.com/nwverse/persona/issues/37893)
    - Paths: `server/internal/assistant/task/permconfirm/owner_confirm.go`, `schema/wire/plan-permissions.schema.json`, `web/src/views/assistant/PlanPermissionPreview.tsx`, `web/src/views/assistant/AssistantPlanCard.tsx`, `apple/Persona/Views/Assistant/Tasks/TaskViews.swift`, `harmony/entry/src/main/ets/components/AssistantPlanCard.ets`, `harmony/entry/src/main/ets/components/AssistantCards.ets`, `harmony/entry/src/main/ets/components/TaskTrayStartActions.ets`, `harmony/entry/src/ohosTest/ets/test/PlanOwnerConfirmE2E.test.ets`, `harmony/tests/wave82-plan-owner-confirm-e2e.test.mjs`, `harmony/tests/wave91-assistant-plan-card-extract.test.mjs`
+
+### queued-model-change
+
+**Title:** A model picked while an Agent works waits for its turn · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - On a session with `capabilities.model_queue`, keep the model picker open while the Agent works or asks, and send a pick as `{model, effort?, queue: true}`; picking the model it runs sends `{cancel_queued_model: true}`.
+   - Show `pending_model` (the pick that waits, or its error) until the session's row drops it.
+2. **Impact**: A model picked during a reply is no longer refused; it applies once the turn is over.
+3. **Rollout**: Gated on `capabilities.model_queue` from the node (Claude Code terminals; Antigravity conversations from
+4. **Client status**:
+   - **Server** (`shipped`): The node forwards `model_queue`, `queue` and `cancel_queued_model` for runtime sessions (#38354); the Antigravity runtime keeps the pick for the next turn (#38181, #38360).
+   - **Web** (`shipped`): `session-panel.ts` `pickPlan` queues a pick while the Agent works; the pill and the model panel draw `pending_model` (#38280).
+   - **iOS** (`gap`): In progress (#38346): the mode menus still close the model rows while the Agent works.
+   - **Android** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
+   - **Harmony** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
+5. **Exit bar**: Every client sends a model picked while the Agent works as a queued change and shows the pick that waits.
+6. **Evidence**:
+   - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360)
+   - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`

@@ -207,7 +207,7 @@ func (h recordingHost) MissingAssistantMachine(ctx context.Context) error {
 	return h.s.missingAssistantMachine(ctx)
 }
 func (h recordingHost) BeginAssistantStart(machine string) func() {
-	return h.s.beginAssistantStart(machine)
+	return h.s.beginAssistantStartSpace(machine, "", "")
 }
 func (h recordingHost) TitleFixed(machine, id string, started time.Time, kind, topic string) {
 	h.s.titleFixed(machine, id, started, kind, topic)

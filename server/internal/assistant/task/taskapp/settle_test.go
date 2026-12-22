@@ -618,6 +618,35 @@ func TestDistinctActiveAgentCount(t *testing.T) {
 	}
 }
 
+func TestStoppableTimerDisarmsAndDrainsWithoutRace(t *testing.T) {
+	var tm StoppableTimer
+	entered, release := make(chan struct{}), make(chan struct{})
+	firedAfterStop := make(chan struct{}, 1)
+	if !tm.Arm(time.Millisecond, func() {
+		close(entered)
+		<-release
+		if tm.Replace(time.Millisecond, func() { firedAfterStop <- struct{}{} }) {
+			t.Error("Replace armed after Stop")
+		}
+	}) {
+		t.Fatal("Arm failed before Stop")
+	}
+	<-entered
+	tm.Stop()
+	waited := make(chan struct{})
+	go func() { tm.Wait(); close(waited) }()
+	if tm.Arm(time.Millisecond, func() { firedAfterStop <- struct{}{} }) {
+		t.Fatal("Arm succeeded after Stop")
+	}
+	close(release)
+	<-waited
+	select {
+	case <-firedAfterStop:
+		t.Fatal("callback fired after Stop")
+	default:
+	}
+}
+
 // What settles a task's Agent with background commands left (#16418): stalled ones alone always; after a done
 // report in the round under way, ones that only wait, were moved from the foreground or stalled. Never a command
 // still at work, a subagent, a workflow, a Monitor, a question, or the Agent's own turn going on.

@@ -687,16 +687,18 @@ test('wave42b2_cards_approvals.json has 4-locale parity, zero collisions, and UI
   assert.match(cardsSrc, /w42b2_ask_blocked_kept/);
   assert.match(cardsSrc, /w42b2_ask_blocked_resend/);
   assert.match(cardsSrc, /w42b2_plan_view_task/);
-  assert.doesNotMatch(cardsSrc, /(?:this\.)?todoDecisionOptions\(todo\)\.slice\(0,\s*2\)/);
-  assert.doesNotMatch(cardsSrc, /ImageFit\.Cover/);
-  assert.doesNotMatch(cardsSrc, /enlargedImagePixelMap/);
+  const approvalSrc = readEts('components/AssistantApprovalCard.ets');
+  const allCards = cardsSrc + '\n' + approvalSrc;
+  assert.doesNotMatch(allCards, /(?:this\.)?todoDecisionOptions\(todo\)\.slice\(0,\s*2\)/);
+  assert.doesNotMatch(allCards, /ImageFit\.Cover/);
+  assert.doesNotMatch(allCards, /enlargedImagePixelMap/);
   assert.match(cardsSrc, /enlargedImageKey/);
   assert.match(cardsSrc, /decisionImagesUnmounted/);
   assert.match(cardsSrc, /nextOrder\.length\s*>\s*24/);
   assert.match(cardsSrc, /blockedTerminalTarget\(/);
   assert.match(cardsSrc, /activity_closed/);
   assert.match(cardsSrc, /activity_task_gone/);
-  assert.match(cardsSrc, /status === 'failed'[\s\S]{0,80}'carryover_handover_status_failed'/);
+  assert.match(approvalSrc, /status === 'failed'[\s\S]{0,80}'carryover_handover_status_failed'/);
 
   const formSrc = readEts('components/InteractionDecisionForm.ets');
   assert.match(formSrc, /approvalCommandPreview\(/);
@@ -725,6 +727,7 @@ test('wave42b2_cards_approvals.json has 4-locale parity, zero collisions, and UI
 
   for (const rel of [
     'components/AssistantCards.ets',
+    'components/AssistantApprovalCard.ets',
     'components/AssistantPlanCard.ets',
     'components/AssistantTrayPanel.ets',
     'components/AssistantTaskBoard.ets',
