@@ -32,7 +32,7 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 		revision           int64
 	}{{"stale revision", "receiver", []int64{id}, rev + 1}, {"wrong receiver", "other", []int64{id}, rev}, {"consumed row", "receiver", []int64{id, id + 1}, rev}} {
 		t.Run(attempt.name, func(t *testing.T) {
-			_, saved, err := d.PromoteRelayLater(ctx, attempt.conversation, attempt.ids, attempt.revision, state)
+			_, saved, err := d.PromoteRelayLater(ctx, attempt.conversation, attempt.ids, relayAt(attempt.revision), relayDoc(state))
 			if err != nil || saved {
 				t.Fatalf("saved=%v err=%v", saved, err)
 			}
@@ -54,7 +54,8 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 	if !strings.Contains(string(beforeWaits), "target-wait") {
 		t.Fatal("failed transaction cancelled deadline")
 	}
-	next, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, rev, state)
+	revs, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, relayAt(rev), relayDoc(state))
+	next := revs["assistant.relay"]
 	if err != nil || !saved || next <= rev {
 		t.Fatalf("saved=%v rev=%d err=%v", saved, next, err)
 	}
@@ -69,7 +70,13 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("remaining: %v %v", rows, err)
 	}
-	if _, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, next, state); err != nil || saved {
+	if _, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, relayAt(next), relayDoc(state)); err != nil || saved {
 		t.Fatalf("replayed promotion: %v %v", saved, err)
 	}
+}
+
+func relayAt(rev int64) map[string]int64 { return map[string]int64{"assistant.relay": rev} }
+
+func relayDoc(state json.RawMessage) map[string]any {
+	return map[string]any{"assistant.relay": state}
 }

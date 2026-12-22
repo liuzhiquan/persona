@@ -196,7 +196,7 @@ func (s *Service) deliverKeptRelays(ctx context.Context, id string) (int, error)
 		persisted := next
 		persisted.Later, persisted.LaterSends = nil, nil
 		var rev int64
-		rev, err = keptwatch.PromoteRelayLater(ctx, s.store(), id, ids, b.rev, persisted)
+		rev, err = keptwatch.PromoteRelayLater(ctx, s.store(), &b.rows, relayKey, id, ids, b.rev, persisted)
 		if err == nil {
 			b.st, b.persisted, b.rev = next, cloneRelayState(persisted), rev
 		}

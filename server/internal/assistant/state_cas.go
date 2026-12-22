@@ -145,6 +145,9 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 		return cur
 	}
 	cas, ok := st.(reconcile.SettingCASStore)
+	if b.rows.Engaged() {
+		cas, ok = &b.rows, true
+	}
 	if !ok {
 		if err := st.PutSetting(ctx, relayKey, initial); err != nil {
 			s.observeStoreWriteErr(err)

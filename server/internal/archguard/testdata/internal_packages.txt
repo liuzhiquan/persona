@@ -274,6 +274,7 @@ internal/assistant/remoteimagehttp legacy
 internal/assistant/repomirrors legacy
 internal/assistant/reportline refactor-split from the assistant root package: the report-line paraphrase moved out of root report_line.go; the package also holds that path's pacing
 internal/assistant/repository legacy
+internal/assistant/relayrows refactor-split relay state persistence (rows, CAS, fold-back) split from the assistant root state_cas.go (issue-38853)
 internal/assistant/repositorystore legacy
 internal/assistant/reqbody legacy
 internal/assistant/requestrole legacy

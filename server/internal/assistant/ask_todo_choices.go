@@ -267,8 +267,12 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		relay.Queue = maps.Clone(relay.Queue)
 		msg.Depth = len(relay.Queue[to]) + 1
 		relay.Queue[to] = append(slices.Clone(relay.Queue[to]), msg)
-		row, added, err := st.CommitTodoAnswer(ctx, string(a.TodoID), decisions,
-			map[string]any{askTodosKey: records, relayKey: relay}, now)
+		values, err := s.relays.rows.Values(relayKey, relay)
+		if err != nil {
+			return errors.Join(errAcceptStore, err)
+		}
+		values[askTodosKey] = records
+		row, added, err := st.CommitTodoAnswer(ctx, string(a.TodoID), decisions, values, now)
 		if err != nil {
 			s.observeStoreWriteErr(err)
 			// A commit whose reply was lost may already be durable. Force subsequent readers to reload;
@@ -282,6 +286,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		s.askTodos.SetList(records)
 		s.relays.st = relay
 		s.relays.persisted = cloneRelayState(relay)
+		s.relays.rows.Invalidate()
 		s.relays.rev++
 		inserted = added
 		if row != nil {

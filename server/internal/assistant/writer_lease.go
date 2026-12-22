@@ -28,12 +28,6 @@ const (
 
 type managerWriterLeaseStore = dbpools.WriterLeaseStore
 
-// settingRevisionCAS is the row-revision compare-and-set interface exposed by *db.DB and repositorystore.Store.
-type settingRevisionCAS interface {
-	SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error)
-	CompareSettingRevision(ctx context.Context, key string, expectedRev int64, value any) (int64, bool, error)
-}
-
 func writerLeaseHolderID(managerID string) string {
 	return fmt.Sprintf("%s-%s", cmp.Or(managerID, "assistant"), randomHex(8))
 }
@@ -56,9 +50,6 @@ func (s *Service) boundWriterLease() *db.ManagerWriterLease {
 		return store.WriterLease()
 	}
 	return nil
-}
-func sameWriterLease(a, b *db.ManagerWriterLease) bool {
-	return a != nil && b != nil && a.Holder == b.Holder && a.Token == b.Token && a.Epoch == b.Epoch
 }
 func (s *Service) observeStoreWriteErr(err error) {
 	if !errors.Is(err, db.ErrWriterLeaseLost) || s.writerLease.InPlannedHandover() {

@@ -2,37 +2,19 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// PromoteRelayLater atomically moves exactly the claimed quiet rows into assistant.relay.
-// A stale queue revision or consumed row leaves both stores unchanged.
-func (d *DB) PromoteRelayLater(ctx context.Context, conversation string, ids []int64, expected int64, state json.RawMessage) (int64, bool, error) {
+// PromoteRelayLater atomically moves exactly the claimed quiet rows into the relay
+// state rows in values. A stale revision or consumed row leaves both stores unchanged.
+func (d *DB) PromoteRelayLater(ctx context.Context, conversation string, ids []int64, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
 	if conversation == "" || len(ids) == 0 {
-		return 0, false, errors.New("relay promotion requires a conversation and rows")
+		return nil, false, errors.New("relay promotion requires a conversation and rows")
 	}
-	raw, err := marshalSettingJSONB("assistant.relay", state)
-	if err != nil {
-		return 0, false, err
-	}
-	var revision int64
-	var saved bool
 	conflict := errors.New("relay promotion changed")
-	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := d.checkRelayLaterLeaseTx(ctx, tx); err != nil {
-			return err
-		}
-		var err error
-		revision, saved, err = compareSettingRevisionRow(ctx, tx, d.settingsTable(), "assistant.relay", expected, raw)
-		if err != nil {
-			return err
-		}
-		if !saved {
-			return conflict
-		}
+	revisions, saved, err := d.settingsRevisionTransaction(ctx, expected, values, nil, func(tx pgx.Tx) error {
 		removed, err := tx.Exec(ctx, "DELETE FROM assistant_relay_later WHERE conversation_id = $1 AND id = ANY($2)", conversation, ids)
 		if err != nil {
 			return err
@@ -52,7 +34,7 @@ func (d *DB) PromoteRelayLater(ctx context.Context, conversation string, ids []i
 		return err
 	})
 	if errors.Is(err, conflict) {
-		return 0, false, nil
+		return nil, false, nil
 	}
-	return revision, err == nil && saved, err
+	return revisions, saved, err
 }

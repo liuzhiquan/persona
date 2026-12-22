@@ -17,18 +17,23 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (s *instrumentedLaterStore) PromoteRelayLater(_ context.Context, conversation string, ids []int64, expected int64, raw json.RawMessage) (int64, bool, error) {
+func (s *instrumentedLaterStore) PromoteRelayLater(_ context.Context, conversation string, ids []int64, revisions map[string]int64, values map[string]any) (map[string]int64, bool, error) {
+	expected := revisions[testRelaySettingKey]
+	raw, err := json.Marshal(values[testRelaySettingKey])
+	if err != nil {
+		return nil, false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failSettle != nil {
-		return 0, false, s.failSettle
+		return nil, false, s.failSettle
 	}
 	if s.revs[testRelaySettingKey] != expected {
-		return 0, false, nil
+		return nil, false, nil
 	}
 	for _, id := range ids {
 		if row, ok := s.items[id]; !ok || row.ConversationID != conversation {
-			return 0, false, nil
+			return nil, false, nil
 		}
 	}
 	for _, id := range ids {
@@ -36,7 +41,7 @@ func (s *instrumentedLaterStore) PromoteRelayLater(_ context.Context, conversati
 	}
 	s.revs[testRelaySettingKey]++
 	s.settings[testRelaySettingKey] = append([]byte(nil), raw...)
-	return s.revs[testRelaySettingKey], true, nil
+	return map[string]int64{testRelaySettingKey: s.revs[testRelaySettingKey]}, true, nil
 }
 
 func deliverRequest(s *assistant.Service, id, role string) *httptest.ResponseRecorder {

@@ -104,3 +104,22 @@ SELECT key FROM settings
 WHERE key IN ('sessions.archived', 'assistant.acceptance', 'assistant.todo_stages')
   AND value = '"setting_map_entries"'::jsonb;
 ```
+
+### Relay row cutover
+
+Conversation relay state can be stored one settings row per conversation (`assistant.relay.conv:<conversation id>`),
+with only the cross-conversation sections left in `assistant.relay`, so a message or owner reply writes its own
+conversation's row instead of the whole document (`server/internal/assistant/relayrows`).
+
+1. Deploy the reader to both slots with `PERSONA_RELAY_ROW_WRITES` unset. Every such build reads both shapes; an older
+   manager's writes to `assistant.relay` are merged with the rows, and its queue entries follow theirs.
+2. Only after all serving, draining and rollback processes understand rows, set `PERSONA_RELAY_ROW_WRITES=1` on the
+   manager. The first whole-state save moves every conversation section into its row in one transaction.
+
+Before returning to an older reader, restart the manager with the flag unset: it folds the rows back into
+`assistant.relay` in one transaction when it loads the relay state. After a crash, do the same before starting the older
+reader. The older reader may start once the following query on the manager database returns no rows.
+
+```sql
+SELECT key FROM settings WHERE starts_with(key, 'assistant.relay.conv:') AND value <> '{}'::jsonb;
+```
