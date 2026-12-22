@@ -126,3 +126,21 @@ export function makeMenuItems(
     onSelect: () => onSelectItem(regionId, entry.item.id, triggerAnchor),
   }));
 }
+
+/** Exact production Button class builder matching ui/atoms.tsx Button tokens (primary / secondary / quiet / danger, sm). */
+export function realButtonClass(
+  tone: "primary" | "secondary" | "quiet" | "danger" = "secondary",
+  className?: string,
+): string {
+  const tones = {
+    primary: "bg-ink text-surface enabled:hover:opacity-90",
+    secondary: "bg-surface text-ink shadow-btn enabled:hover:bg-hover",
+    quiet: "text-ink-2 enabled:hover:bg-hover enabled:hover:text-ink",
+    danger: "bg-danger-fill text-white enabled:hover:brightness-105",
+  };
+  return cx(
+    "button-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-2.5 py-1 min-h-7 text-tree-row font-medium enabled:active:scale-[0.96] disabled:opacity-45",
+    tones[tone],
+    className,
+  );
+}

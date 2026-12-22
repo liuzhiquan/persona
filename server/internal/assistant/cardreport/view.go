@@ -17,6 +17,35 @@ const LabelMax = 60
 // ViewLink is the sanitized client-facing card link.
 type ViewLink = proto.TodoCardLink
 
+// NormalizeWithLegacy applies the visual evidence URL, label, deduplication and size policy to explicit labeled
+// links plus a distinct legacy URL. Explicit links come first; an empty result is nil, as the root's former helper
+// returned when visual evidence had nothing to show.
+func NormalizeWithLegacy(legacy string, links []ViewLink) []ViewLink {
+	all := append([]ViewLink(nil), links...)
+	if legacy != "" {
+		all = append(all, ViewLink{URL: legacy})
+	}
+	view := (&visualEvidenceLinks{Links: all}).toView()
+	if view == nil {
+		return nil
+	}
+	return view
+}
+
+// visualEvidenceLinks is the link-bearing part of the former root visual evidence projection. The root's full
+// projection decides whether screenshots and metrics exist; links alone always produce a view when accepted.
+type visualEvidenceLinks struct {
+	Links []ViewLink
+}
+
+func (v *visualEvidenceLinks) toView() []ViewLink {
+	links := ToViewLinks(v.Links)
+	if len(links) == 0 {
+		return nil
+	}
+	return links
+}
+
 // ToViewLinks runs the render-time link policy previously inline in
 // visualEvidence.ToTodoView: strict http(s) normalization, dedup and label clipping. Links are
 // already materialized to hub http(s) URLs by task_review, so local references never reach here.

@@ -5,8 +5,8 @@ package integration_test
 import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/healthhost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 func init() {

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake/daemonalert"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
@@ -1132,7 +1133,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	steerIssuedAt := time.Now().UTC()
 	if err := s.call(ctx, machine, DeviceAssistantSend, params, &res); err != nil {
 		if supervisequeue.IsSteerTimeout(err) {
-			go s.missingReply().WatchSteerTimeout(s.runCtx(), machine, to, steerIssuedAt)
+			go missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).WatchSteerTimeout(s.runCtx(), machine, to, steerIssuedAt)
 		}
 		if !relayInDoubt(err) {
 			rollbackFollowup()

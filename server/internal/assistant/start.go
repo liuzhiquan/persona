@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"io"
 	"net/http"
 	"path"
@@ -54,6 +55,11 @@ var errNoAssistantMachine error = &rpc.Error{Code: proto.CodeNoMachine, Message:
 	Data: json.RawMessage(`{"delivered":"none"}`)}
 
 // missingAssistantMachine distinguishes a computer awaiting confirmation from having no computer to use.
+
+// firstReplySendID is the internal ledger key for the first input, which the hub's start request can vouch for
+// even though the node intentionally assigns it no client message ID.
+const firstReplySendID = assistantwire.FirstMessageIDPrefix + "answer-again"
+
 func (s *Service) missingAssistantMachine(ctx context.Context) error {
 	if d, ok := s.pendingAssistantMachine(ctx); ok {
 		return apierr.OnMachine(&rpc.Error{Code: proto.CodeMachinePending, Message: errMachinePending.Error(),
@@ -1837,12 +1843,12 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 			s.humanSent.noteShareTurn(p.SessionID, id, sharedelegation.NewTurnToken(p.ShareTurnToken, p.Caller.Issuer, p.Caller.OwnerSubject))
 		}
 		if said {
-			s.missingReply().RememberInput(ctx, p.MachineID, p.SessionID, id, received)
+			missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).RememberInput(ctx, p.MachineID, p.SessionID, id, received)
 		}
 	case err == nil:
 		s.humanSent.noteForReply(p.SessionID, id, sent)
 		if said {
-			s.missingReply().RememberInput(ctx, p.MachineID, p.SessionID, id, received)
+			missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).RememberInput(ctx, p.MachineID, p.SessionID, id, received)
 		}
 	}
 	if err == nil && approvalTarget != "" && owner && p.Human && !p.ReplyInput && own && !marked {

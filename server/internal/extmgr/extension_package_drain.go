@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -73,6 +74,7 @@ type packageDrainAttempt struct {
 	generation      uint64
 	drainGeneration uint64 // the run that accepted drain/status; may differ after a restart
 	revision        *extension.Extension
+	explicitDrain   bool // the installed manifest promised drain/prepare; unsupported is then fatal
 	touched         bool // the program accepted a drain RPC and may have paused admission
 	inactive        bool // an uninitialized/on-demand run was cancelled before any drain call
 	stopped         bool
@@ -120,7 +122,12 @@ func (g *packageSwapDrain) Complete() {
 	ids := slices.Clone(g.barriers)
 	g.releaseBarriers()
 	for _, id := range ids {
-		g.ps.clearPackageSwapBlocked(id)
+		if g.ps.takePackageSwapBlocked(id) && g.ps.reg != nil {
+			// The registry change callback ran while the barrier was held. Package commit is complete now, so replay
+			// that apply instead of leaving a stopped writer until an unrelated settings event. This also covers a
+			// same-version built-in manifest/grant adoption, which changes no package-identity field.
+			g.ps.apply(g.ps.storageRuntimeContext(), id)
+		}
 	}
 	g.done = true
 }
@@ -254,6 +261,13 @@ func (ps *extensions) preparePackageSwap(ctx context.Context, targets []packageS
 		}
 		state, _ := proc.Status()
 		generation := proc.Generation()
+		if generation == 0 && state == host.StateRunning {
+			// A running HTTP-only program has no RPC session and therefore no drain receipt or generation-bound stop.
+			// Refuse the replacement instead of killing it in the middle of a request; the owner can stop it first.
+			unlock()
+			g.Abort()
+			return nil, ps.packageDrainError(ctx, id, errPackageDrainUnsupported)
+		}
 		if generation == 0 || state != "" && state != host.StateRunning {
 			// An on-demand or crashed run has no initialized writer. Cancelling its Proc prevents a later call from
 			// lazily starting it while the package is being replaced; Abort starts the registry runtime again.
@@ -269,7 +283,7 @@ func (ps *extensions) preparePackageSwap(ctx context.Context, targets []packageS
 			continue
 		}
 		g.attempts = append(g.attempts, &packageDrainAttempt{
-			id: id, hp: hp, proc: proc, generation: generation, revision: byID[id],
+			id: id, hp: hp, proc: proc, generation: generation, revision: byID[id], explicitDrain: packageDrainExplicit(byID[id]),
 		})
 		unlock()
 	}
@@ -285,6 +299,16 @@ func (ps *extensions) preparePackageSwap(ctx context.Context, targets []packageS
 	}
 	wg.Wait()
 	for _, a := range g.attempts { // sorted ids make the reported first failure deterministic
+		if errors.Is(a.err, errPackageDrainUnsupported) && !a.explicitDrain {
+			// Older installed packages predate the drain method. Their manifests did not promise it, so refusing here
+			// would strand GitHub, Mail and other inferred writers on the old version forever. Keep the pre-gate stop
+			// path for this one upgrade; a program that does answer drain is still held to a complete receipt below.
+			if ps.logf != nil {
+				ps.logf("plugin %s: installed manifest does not declare writer drain; using the legacy package-replacement stop", a.id)
+			}
+			a.err = nil
+			continue
+		}
 		if a.err != nil {
 			g.Abort()
 			return nil, ps.packageDrainError(ctx, a.id, a.err)
@@ -374,7 +398,7 @@ func (ps *extensions) packageSwapBlocksOldRuntime(id string) bool {
 	}
 	if ps.packageRevisionBound() {
 		current := ps.packageRevisionSnapshot(id)
-		if current == nil || !sameExtensionRevision(current, revision) {
+		if current == nil || !sameExtensionPackage(current, revision) {
 			return false
 		}
 	}
@@ -392,10 +416,23 @@ func (ps *extensions) packageSwapBlocksOldRuntime(id string) bool {
 	return true
 }
 
-func (ps *extensions) clearPackageSwapBlocked(id string) {
-	ps.mu.Lock()
-	delete(ps.packageSwapBlocked, id)
-	ps.mu.Unlock()
+// sameExtensionPackage compares the installed package itself. Settings, secrets and contribution switches advance
+// UpdatedAt or change Config/Enabled without replacing the directory, so they must not lift the old-runtime barrier.
+// An upgrade, provenance rebind, built-in handoff or package fingerprint change does.
+func sameExtensionPackage(a, b *extension.Extension) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	ar, br := a.Record, b.Record
+	return ar.ID == br.ID && ar.StorageID == br.StorageID && ar.Version == br.Version &&
+		ar.PreviousVersion == br.PreviousVersion && ar.Source == br.Source && ar.Origin == br.Origin &&
+		ar.PackageDigest == br.PackageDigest && ar.InstalledAt.Equal(br.InstalledAt) && a.Dir == b.Dir
+}
+
+// packageDrainExplicit reports whether the installed manifest promised lifecycle draining. Only that promise makes an
+// unsupported method a defect; inferred requirements also cover old packages from before the method existed.
+func packageDrainExplicit(p *extension.Extension) bool {
+	return p != nil && p.Manifest != nil && (p.Manifest.WriterDrainRequired() || p.Manifest.UpgradePrepare())
 }
 
 func (ps *extensions) takePackageSwapBlocked(id string) bool {
@@ -531,6 +568,13 @@ func writerDrainRequired(p *extension.Extension) bool {
 	}
 	for _, c := range m.Connectors() {
 		if connectorNeedsWriterDrain(c) {
+			return true
+		}
+	}
+	for _, tool := range m.MCPTools() {
+		// The schema closes access to read/write/mixed. Treat any missing or unknown value as a possible writer too;
+		// only an explicit read tool is safe on the lightweight stop path.
+		if tool.Access != wire.MCPToolAccessRead {
 			return true
 		}
 	}

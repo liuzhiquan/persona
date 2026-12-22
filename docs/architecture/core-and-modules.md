@@ -852,9 +852,10 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
   aliases); the `health_intake` table and its SQL stay in `internal/db`; the tool's description stays in
   `server/internal/prompts/mcp/health`. The Health *space* (its conversations' directory, policies and outbound
   confirmation, `server/internal/assistant/health.go`) is core: every core tool's space check reads it.
-  Tell Health (#14714, `server/internal/assistant/healthtell`) also belongs to the core, alongside workout uploads:
-  it stores receipts and controls Health conversations, their delivery and their training-chat pointer. Its route
-  and `health_tell` capability remain available when the Health data module is absent or switched off.
+  Tell Health (#14714, `server/internal/assistant/healthtell`) and workout uploads also keep their implementation in
+  the core, but `service.go` mounts their routes and announces `health_tell` only while the Health layer is present
+  and enabled. With the module absent or switched off, those routes answer 404 and no new Tell Health delivery or
+  workout upload is accepted; their stored receipts and conversations remain readable.
 - **Tests**: the module's tests run on a fake core (`fakecore_test.go`). The composition root in
   `server/internal/modules/all` tests the registered Health layer against PostgreSQL for archive uploads, strength
   training, item settings and water imports. Both suites run the same water import and unknown item checks from
@@ -862,9 +863,10 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
   the manager (the tool's space guard, the intake page fitted for older apps, the push outbox, the module's absence)
   stay in `server/internal/assistant/health_module_test.go` and skip without the module (`needsHealthModule`).
 - **With the module absent** (`persona_without_health`, `persona_core_only`, or switched off in the `modules` row) the
-  nine routes (including health items GET/PUT) answer 404, the hello names neither `health_items` nor `health_intake`
-  (so the hub announces neither feature), the `health_intake` tool is not listed and refuses, and no
-  water reminder runs (`TestHealthFollowsItsModule`). The entries already stored stay in the database. The Web keeps
+  module-owned intake, items, archive and strength routes answer 404, the hello names neither `health_items` nor
+  `health_intake` (so the hub announces neither feature), the `health_intake` tool is not listed and refuses, and no
+  water reminder runs (`TestHealthFollowsItsModule`). The entries already stored stay in the database and the
+  host-owned history entry below remains available. The Web keeps
   the core Health space's stored conversations, reports and memory on its existing `/health…` and
   `/tracks/health…` addresses through a read-only default-panel archive; it does not call the absent intake routes.
   Health chat retains phone-data guidance but omits intake-item instructions. The `Items` seam reads the ordered
@@ -875,11 +877,21 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
   The core dispatches reserved card actions before its generic outbox, persists strength workout windows through
   `WorkoutReceived` before upload acknowledgment, and asks `WorkoutReport` for current inputs inside `runTask`.
   `WorkoutReport` returns `assistantwire.StrengthReportPrompt` (the prompt and workout start time) so a successful
-  strength report can continue the training chat for the workout's local start day. Without the module, Tell Health
-  still opens Health conversations, but reports do not select training chats and instructions omit strength guidance.
-  No module, no added strength item, an unknown window or assembly errors keep the stored task prompt; other workouts
-  remain byte-identical. Module absence also removes `health_strength` from hello and refuses its card buttons, while
-  retaining all stored strength data. No additional page route or hub business logic is introduced.
+  strength report can continue the training chat for the workout's local start day. Without the module the workout
+  upload route is not mounted, so no new report reaches `WorkoutReceived` or `WorkoutReport`; stored reports do not
+  select training chats and instructions omit strength guidance. No module, no added strength item, an unknown
+  window or assembly errors keep the stored task prompt; other workouts remain byte-identical. Module absence also
+  removes `health_strength` from hello and refuses its card buttons, while retaining all stored strength data. No
+  additional page route or hub business logic is introduced.
+- **History stays host-owned** (#38977). The assistant mounts `/api/v1/assistant/health/history/{intake,strength,samples}`
+  and each dataset's `/export` independently of the layer. The pages use the existing change-sequence cursor and
+  include undo tombstones; export streams the same records as NDJSON. Intake and strength require a full credential.
+  Only the two sample routes are in `health.archive.read`'s scope map, so that scope cannot read intake or strength.
+  `server/internal/db/health_history.go` is the narrow read-only adapter for the unclaimed legacy tables: it does not
+  consult plugin ownership, start a process, change the schema or write a row. Disabling, omitting, uninstalling or
+  retaining an installation therefore does not hide those rows. A later migration that transfers ownership can
+  replace the source behind this same manager entry; it must not make the host read both the old table and the new
+  target as two authorities.
 
 ### Knowledge history import
 

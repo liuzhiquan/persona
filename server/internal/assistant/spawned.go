@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"slices"
 	"strings"
 	"time"
@@ -121,7 +122,7 @@ func (s *Service) assistantTurnSettled(ctx context.Context, machine, sid string)
 	// queued input owns the turn. Then release that queue now instead of waiting for
 	// the 30s held-relay sweep; a resumed continuation can end on the
 	// "No response requested." placeholder while cross-conversation messages waited.
-	s.missingReply().Recover(ctx, machine, sess)
+	missingreply.NewWired(s, s, missingreply.WithAfterSettle(s.afterSettle), missingreply.WithAppendFeedOnce(s.appendFeedOnce), missingreply.WithHeldBy(s.heldBy), missingreply.WithHistorySource(s.historySource), missingreply.WithQueuedFor(s.queuedFor), missingreply.WithSendParams(s.sendParams), missingreply.WithClaimReply(s.humanSent.claimReply)).Recover(ctx, machine, sess)
 	s.drainIfIdle(ctx, machine, sess.SessionID)
 	if !failed {
 		s.inboxPostEvery(ctx, machine, sid) // a task set to put every run in the Inbox (inbox_post.go)

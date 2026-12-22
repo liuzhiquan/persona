@@ -98,7 +98,10 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		return
 	}
 	sess, ok := s.decoratedSession(machine, id)
-	if ok && s.completionChildrenRunning(machine, sess) {
+	if ok && donealert.ChildrenRunning(sess, func(keep func(*proto.Session) bool) []proto.Session {
+		running, _ := s.nodeSessionsWhere(machine, keep)
+		return running
+	}, backgroundRunning) {
 		// Only the completion decision uses this copy; session state and reports stay intact.
 		sess.Background = append([]proto.BackgroundTask{{ID: "completion-children", Kind: proto.BackgroundTaskKindAgent}}, sess.Background...)
 	}
@@ -211,7 +214,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if s.quietBackgroundReply(machine, sess) {
 		return
 	}
-	if s.finishedDuplicate(machine, sess) {
+	if s.fleet.stopSigs.FinishedDuplicate(machine, sess) {
 		return
 	}
 	// An Agent's turn on a supervised task (#8270): its supervisor follows the stop up (the done judge, supervision

@@ -561,6 +561,8 @@
   "item_msg_rewind_conversation_desc": "仅将对话状态回退到此消息，不修改工作区文件。",
   "item_msg_rewind_fork": "从检查点分叉",
   "item_msg_rewind_fork_desc": "从此消息的检查点创建独立工作树，并启动新的候选会话。",
+  "item_msg_add_to_outline": "加入大纲",
+  "item_msg_add_to_outline_desc": "把自动摘要漏掉的消息加入所属方向的大纲；已在大纲中的消息可直接打开大纲。",
   "item_msg_save_prompt": "保存为提示词",
   "item_msg_save_prompt_desc": "将内容存为可复用的常用提示词。",
   "item_msg_scroll_to_top": "回到顶部",

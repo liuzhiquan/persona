@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -1703,8 +1704,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AgentCardsToOwner:              agentCardsToOwnerOf(v),
 		AgentCardSupervision:           agentCardSupervisionOf(v),
 		AgentAutoNaming:                quietOn(v.AgentAutoNaming),
-		AgentAutoNamingMax:             agentNamingLimit(v),
-		AgentAutoNamingIntervalHours:   agentNamingInterval(v),
+		AgentAutoNamingMax:             agentnaming.Limit(v.AgentAutoNamingMax),
+		AgentAutoNamingIntervalHours:   agentnaming.Interval(v.AgentAutoNamingIntervalHours),
 		InboxTriageEnabled:             inboxTriageEnabledOf(v),
 		InboxTranslateEnabled:          inboxTranslateEnabledOf(v),
 		SchedulesPaused:                schedulesPausedOf(v),

@@ -50,7 +50,7 @@ func TestDirectLeaderProfile(t *testing.T) {
 				t.Fatalf("direct=%v %s: the logged prompt profile is %v", direct, id, logged)
 			}
 			if direct {
-				for _, kept := range []string{s.leaderRulebooksSection(ctx, "server", id), s.leaderDecisionsSection(ctx, "server", id)} {
+				for _, kept := range []string{s.rulebooks().LeaderSection(ctx, "server", id, nil, s.ownersPersonal, normalizeMemoryLine), s.leaderDecisionsSection(ctx, "server", id)} {
 					if !strings.Contains(text, kept) {
 						t.Fatalf("direct %s context lost the owner's rules or decisions %q", id, kept)
 					}

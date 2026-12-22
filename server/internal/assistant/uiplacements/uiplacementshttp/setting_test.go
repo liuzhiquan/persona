@@ -127,7 +127,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 	}
 	apply(prepare("reset", json.RawMessage(`{"scope":"web:compact","region_id":"core/composer.actions"}`)))
 	model = composerEntry(composerBucket(read().Effective, "web:compact", "core/composer.actions"), "core/composer.model")
-	if model.Slot != "in-composer" || model.Variant != "full" {
+	if model.Slot != "in-composer-right" || model.Variant != "full" {
 		t.Fatalf("reset defaults: %+v", model)
 	}
 	apply(prepare("set", patch))

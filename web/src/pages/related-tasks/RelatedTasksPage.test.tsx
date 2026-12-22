@@ -12,7 +12,7 @@ import type { TaskSummary } from "../../lib/task-core-wire";
 import { taskSummaryToTodo } from "../../lib/todo-domain-wire";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
-import { RelatedTasksPage, REREAD_AFTER_MS, REREAD_WITHIN_MS, withLive } from "./RelatedTasksPage";
+import { RelatedTasksPage, REREAD_AFTER_MS, REREAD_RETRY_MS, REREAD_WITHIN_MS } from "./RelatedTasksPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 beforeAll(() => loadPages(), 60_000);
@@ -33,8 +33,8 @@ async function draw(rows: Todo[]) {
   await act(async () => root.render(<RelatedTasksPage route={route} manager={manager} rows={rows} />));
 }
 /** The page with its re-read; `rows` must stay the same array across draws, as TodoLinkList's read result does. */
-async function drawWith(rows: Todo[], reread: (signal: AbortSignal) => Promise<Todo[]>) {
-  await act(async () => root.render(<RelatedTasksPage route={route} manager={manager} rows={rows} reread={reread} />));
+async function drawWith(rows: Todo[], reread: (signal: AbortSignal) => Promise<Todo[]>, readFrom?: readonly Todo[]) {
+  await act(async () => root.render(<RelatedTasksPage route={route} manager={manager} rows={rows} reread={reread} readFrom={readFrom} />));
 }
 const waitOut = () => act(async () => { await vi.advanceTimersByTimeAsync(REREAD_AFTER_MS); });
 const titles = () => [...host.querySelectorAll("[data-conversation-task]")].map((row) => row.getAttribute("data-conversation-task"));
@@ -164,6 +164,13 @@ describe("a conversation's All tasks page (#32798)", () => {
     const row = host.querySelector('[data-conversation-task="first"]')!;
     expect(row.textContent).toContain("Fix the crash, retitled");
     expect(row.textContent).toContain("Run the checks");
+  });
+
+  it("joins no Core summary on its own: its origin is its direction, and the page's re-read brings in new tasks", async () => {
+    getState().todos = [summary("filed", "File the receipts", "working", { effective_direction_id: conversation as never }), todo("later", "Write the notes")];
+    expect(getState().todos[0].origin).toBe(conversation);
+    await draw([going]);
+    expect(titles()).toEqual(["going", "later"]);
   });
 
   it("files Needs you as the Tasks page does: a task waiting for the owner's check and a quiet decision both count", async () => {
@@ -348,38 +355,122 @@ describe("a conversation's All tasks page (#32798)", () => {
     expect(titles()).toEqual(["shipped"]);
   });
 
-  it("settles a failed start retried elsewhere and an answered ask from the summary before the re-read lands", async () => {
-    const retried = todo("retried", "Deploy the dashboard", { start_error: "rpc: connection closed", done_at: "2026-12-01T02:00:00Z" });
-    const asked = todo("asked", "Pick a font", {
-      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
-      ask: { verdict: "blocked", outcome: "decide", asked_at: at, summary: "Serif or sans?" },
-    } as Partial<Todo>);
-    const read = [retried, asked];
-    getState().todos = [summary("retried", "Deploy the dashboard", "idle", { idle: { reason: "start_failed" } } as Partial<TaskSummary>),
-      summary("asked", "Pick a font", "needs_you", { ask_pending: true })];
-    await draw(read);
-    expect(status("retried")).toBe("failed");
-    const state = (id: string) => host.querySelector(`[data-conversation-task="${id}"] [data-task-status]`)?.textContent?.trim();
-    expect(state("asked")).toBe(stateName("needs_you"));
+  // GET /api/v1/todos rows and GET /api/v1/tasks summaries as the hub sends them for one task each
+  // (server/internal/assistant/todo/projection/view.go failedStart, task/projection/summary.go)
+  const failedAt = "2026-12-01T05:00:00Z";
+  const unsupervisedFail = todo("lone", "Deploy the dashboard", { done_at: failedAt, start_error: "rpc: connection closed", agents: [],
+    view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 0 } } as Partial<Todo>);
+  const supervisedFail = todo("held", "Sync the calendar", { done_at: failedAt, start_error: "rpc: connection closed", agents: [],
+    supervision: { supervisor: conversation }, view: { phase: "working", section: "working", reason: "persona_working", rank: 0 } } as Partial<Todo>);
+  const failedSummaries = () => [
+    summary("lone", "Deploy the dashboard", "needs_you", { done_at: failedAt, failed_start_superseded: false, needs: { kind: "retry" } } as Partial<TaskSummary>),
+    summary("held", "Sync the calendar", "working", { done_at: failedAt, failed_start_superseded: false } as Partial<TaskSummary>),
+  ];
 
-    // retried from another client, and the ask answered: the summaries say working, no ask pending
-    getState().todos = [summary("retried", "Deploy the dashboard", "working"), summary("asked", "Pick a font", "working")];
-    await draw(read);
-    expect(status("retried")).not.toBe("failed");
-    expect(host.querySelector('[data-conversation-task="retried"]')!.textContent).not.toContain("rpc: connection closed");
-    expect(state("asked")).not.toBe(stateName("needs_you"));
-    expect(filter("needs_you").textContent).toBe(`${t("tasks-core.filter_needs_you")}0`);
+  it("files the hub's failed starts as failed, never Done, whether a supervisor holds them or not", async () => {
+    getState().todos = failedSummaries();
+    await draw([unsupervisedFail, supervisedFail]);
+    expect(status("lone")).toBe("failed");
+    expect(status("held")).toBe("failed");
+    expect(filter("done").textContent).toBe(`${t("tasks-core.filter_done")}0`);
+    expect(filter("needs_you").textContent).toBe(`${t("tasks-core.filter_needs_you")}1`);
+    expect(titles()).toEqual(["lone", "held"]);
+    // without any Core copy (a Manager without Core Tasks, a row outside the store's window) the shared closed rule
+    // files them the same way: a failed start keeps its done_at and is still open
+    getState().todos = [];
+    await draw([{ ...unsupervisedFail, view: undefined }, supervisedFail]);
+    expect(filter("done").textContent).toBe(`${t("tasks-core.filter_done")}0`);
   });
 
-  it("keeps an ask while the summary files the task under Needs you, the owner's check included, and drops it once it does not", () => {
-    // the label of a task waiting for the owner's check does not come from its ask, so this is the merge itself
-    const ask = { verdict: "blocked", outcome: "decide", asked_at: at, summary: "Ship with the known issue?" } as Todo["ask"];
-    const read = todo("check", "Check the release notes", { supervision: { supervisor: conversation, state: "user_check" }, ask } as Partial<Todo>);
-    expect(withLive(read, summary("check", "Check the release notes", "pending_review")).ask).toEqual(ask);
-    expect(withLive(read, summary("check", "Check the release notes", "needs_you")).ask).toEqual(ask);
-    expect(withLive(read, summary("check", "Check the release notes", "working", { ask_pending: true })).ask).toEqual(ask);
-    expect(withLive(read, summary("check", "Check the release notes", "working")).ask).toBeUndefined();
-    // a To-dos copy (a Manager without Core Tasks) stands in whole
-    expect(withLive(read, { ...read, ask: undefined })).toEqual({ ...read, ask: undefined });
+  it("brings each row right with the re-read: failed starts stay failed, a retried one runs, an answered ask is gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const retriedBefore = todo("again", "Tidy the templates", { done_at: failedAt, start_error: "rpc: connection closed", agents: [],
+      view: { phase: "needs_you", section: "needs_you", reason: "failed_start", rank: 1 } } as Partial<Todo>);
+    const askedBefore = todo("asked", "Pick a font", { view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 2 },
+      ask: { verdict: "blocked", outcome: "decide", asked_at: at, summary: "Serif or sans?" } } as Partial<Todo>);
+    const read = [unsupervisedFail, supervisedFail, retriedBefore, askedBefore];
+    // retried from another client and the ask answered: the hub's rows now
+    const retried = todo("again", "Tidy the templates", { view: working(0) });
+    const asked = todo("asked", "Pick a font", { view: working(1) });
+    const reread = vi.fn(async () => [unsupervisedFail, supervisedFail, retried, asked]);
+    getState().todos = [...failedSummaries(),
+      summary("again", "Tidy the templates", "needs_you", { done_at: failedAt, failed_start_superseded: false, needs: { kind: "retry" } } as Partial<TaskSummary>),
+      summary("asked", "Pick a font", "needs_you", { ask_pending: true, needs: { kind: "decision" } } as Partial<TaskSummary>)];
+    await drawWith(read, reread);
+    expect(status("again")).toBe("failed");
+
+    getState().todos = [...failedSummaries(), summary("again", "Tidy the templates", "working"), summary("asked", "Pick a font", "working")];
+    await drawWith(read, reread);
+    await waitOut();
+    expect(reread).toHaveBeenCalledTimes(1);
+    expect(status("lone")).toBe("failed");
+    expect(status("held")).toBe("failed");
+    expect(status("again")).toBe("working");
+    expect(host.querySelector('[data-conversation-task="again"]')!.textContent).not.toContain("rpc: connection closed");
+    const state = host.querySelector('[data-conversation-task="asked"] [data-task-status]')?.textContent?.trim();
+    expect(state).not.toBe(stateName("needs_you"));
+    expect(filter("needs_you").textContent).toBe(`${t("tasks-core.filter_needs_you")}1`);
+    expect(filter("done").textContent).toBe(`${t("tasks-core.filter_done")}0`);
+  });
+
+  it("tries a failed re-read once more, then waits for the store's next change or the page showing again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const shipped = todo("shipped", "Ship the build", { view: working(0) });
+    const started = todo("started", "Write the notes", { view: working(1) });
+    const read = [shipped];
+    let fail = true;
+    const reread = vi.fn(async () => {
+      if (fail) throw new Error("offline");
+      return [shipped, started];
+    });
+    getState().todos = [summary("shipped", "Ship the build", "working")];
+    await drawWith(read, reread);
+    getState().todos = [summary("shipped", "Ship the build", "working"), summary("started", "Write the notes", "working")];
+    await drawWith(read, reread);
+    await waitOut();
+    expect(reread).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(REREAD_RETRY_MS); });
+    expect(reread).toHaveBeenCalledTimes(2);
+    // two failures in a row: nothing more until something happens
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * REREAD_RETRY_MS); });
+    expect(reread).toHaveBeenCalledTimes(2);
+    expect(titles()).toEqual(["shipped"]);
+
+    // the page shows again (it was in the background), and the read now works
+    fail = false;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(reread).toHaveBeenCalledTimes(3);
+    expect(titles()).toEqual(["shipped", "started"]);
+
+    // a later failure gets its own retry once the store changes again
+    fail = true;
+    getState().todos = [summary("shipped", "Ship the build", "working")];
+    await drawWith(read, reread);
+    await waitOut();
+    expect(reread).toHaveBeenCalledTimes(4);
+    fail = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(REREAD_RETRY_MS); });
+    expect(reread).toHaveBeenCalledTimes(5);
+  });
+
+  it("re-reads as soon as it opens when the store changed while the read that opened it was out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const shipped = todo("shipped", "Ship the build", { view: working(0) });
+    const started = todo("started", "Write the notes", { view: working(1) });
+    const before = [summary("shipped", "Ship the build", "working")];
+    getState().todos = [...before, summary("started", "Write the notes", "working")];
+    const reread = vi.fn(async () => [shipped, started]);
+    await drawWith([shipped], reread, before);
+    await waitOut();
+    expect(reread).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual(["shipped", "started"]);
+
+    // and not when nothing changed meanwhile
+    act(() => root.unmount());
+    root = createRoot(host);
+    const quiet = vi.fn(async () => [shipped]);
+    await drawWith([shipped], quiet, getState().todos);
+    await waitOut();
+    expect(quiet).not.toHaveBeenCalled();
   });
 });

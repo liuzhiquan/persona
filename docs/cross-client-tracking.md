@@ -19,7 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [selective-background-unread](#selective-background-unread) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [selective-background-unread](#selective-background-unread) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [extension-page-uploads](#extension-page-uploads) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
@@ -52,7 +52,7 @@
 | [extension-compose-handoff](#extension-compose-handoff) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [new-agent-pin-default-model](#new-agent-pin-default-model) | `P2` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [reply-language-translate-button](#reply-language-translate-button) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
-| [voice-playout-reports](#voice-playout-reports) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
+| [voice-playout-reports](#voice-playout-reports) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [main-accept-all-verifications](#main-accept-all-verifications) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [assistant-watches](#assistant-watches) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -64,10 +64,10 @@
 | [assistant-conversation-delete](#assistant-conversation-delete) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [extension-hosted-connectors](#extension-hosted-connectors) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [model-names-and-reply-model](#model-names-and-reply-model) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [model-inheritance-catalog](#model-inheritance-catalog) | `P2` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
-| [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `gap` |
-| [model-switch-all](#model-switch-all) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
-| [model-pick-pin](#model-pick-pin) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
+| [model-inheritance-catalog](#model-inheritance-catalog) | `P2` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
+| [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `shipped` |
+| [model-switch-all](#model-switch-all) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
+| [model-pick-pin](#model-pick-pin) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [share-first-use-and-one-dialog](#share-first-use-and-one-dialog) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [share-default-hub-address](#share-default-hub-address) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [question-option-previews](#question-option-previews) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
@@ -79,16 +79,16 @@
 | [collaboration-role-contract](#collaboration-role-contract) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
 | [assistant-direction-mentions](#assistant-direction-mentions) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [assistant-conversation-pins](#assistant-conversation-pins) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
-| [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `experiment` |
+| [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `shipped` |
 | [lark-bot-token-source](#lark-bot-token-source) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [meetings-booking](#meetings-booking) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [meetings-auto-join-rules](#meetings-auto-join-rules) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `experiment` |
-| [live-swarm-board](#live-swarm-board) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
-| [long-picture-slices](#long-picture-slices) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
-| [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [live-swarm-board](#live-swarm-board) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
+| [long-picture-slices](#long-picture-slices) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `shipped` |
+| [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
 | [plan-owner-confirm-unverified](#plan-owner-confirm-unverified) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
+| [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 
 ## Item profiles
 
@@ -106,11 +106,11 @@
    - **Web** (`experiment`): Shared preference under Agents display settings and the existing reveal control.
    - **iOS** (`gap`): Existing quiet mode can consume the projected display group. No separate native switch.
    - **Android** (`gap`): The preference is set on Web. Independent native selection remains open.
-   - **Harmony** (`gap`): The preference is set on Web. Independent native selection remains open.
+   - **Harmony** (`experiment`): PhoneAgentSettingsPage.ets offers an opt-in switch. UnreadQuietRules.ts defaults it to off and checks the manager’s acknowledgment (#34961, #35539, #38660).
 5. **Exit bar**: Confirm opt-in use, owner takeovers and rollback on each client before wider rollout.
 6. **Evidence**:
    - Issues: [#34961](https://github.com/nwverse/persona/issues/34961)
-   - Paths: `server/internal/assistant/fleetinventory/background_unread.go`, `server/internal/hub/assistant_subagent_test.go`, `web/src/views/settings/AgentsDisplayRow.tsx`
+   - Paths: `server/internal/assistant/fleetinventory/background_unread.go`, `server/internal/hub/assistant_subagent_test.go`, `web/src/views/settings/AgentsDisplayRow.tsx`, `harmony/entry/src/main/ets/core/UnreadQuietRules.ts`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/tests/wave63-unread-quiet-idle-close-inbox-automation.test.mjs`, `harmony/tests/wave108-compact-focus-parity-closeout.test.mjs`
 
 ### extension-page-uploads
 
@@ -413,7 +413,7 @@
 5. **Exit bar**: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
 6. **Evidence**:
    - Issues: [#22595](https://github.com/nwverse/persona/issues/22595), [#24259](https://github.com/nwverse/persona/issues/24259)
-   - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/card_links.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`, `harmony/entry/src/main/ets/core/CardLinks.ts`, `harmony/entry/src/main/ets/components/CardLinksView.ets`
+   - Paths: `schema/wire/card-links.schema.json`, `server/internal/assistant/cardreport/view.go`, `web/src/views/assistant/EvidenceLink.tsx`, `apple/Persona/Views/Interactions/DelegateViews.swift`, `harmony/entry/src/main/ets/core/CardLinks.ts`, `harmony/entry/src/main/ets/components/CardLinksView.ets`
 
 ### settings-v2
 
@@ -775,11 +775,11 @@
    - **Web** (`shipped`): `PlayoutTracker` in `modules/voice/playout.ts`, `BrowserVoiceAudio.pending`, reported from `conversation.ts` (#38071).
    - **iOS** (`shipped`): `VoicePlayoutReport` and `PhoneVoiceAudio.pending`, reported from `VoiceConversation` (#38071).
    - **Android** (`shipped`): `VoicePlayoutReport` and `AndroidVoiceAudio.pending`, reported from `VoiceSession` (#38071).
-   - **Harmony** (`gap`): Sends no reports yet; the extension keeps its byte estimate for it.
+   - **Harmony** (`shipped`): DeviceFeatures.ets negotiates playout by default and reports every 500 ms. VoiceRendererClock and VoicePlayoutTracker use renderer frame positions, flush on reply rollover and report before interrupt or clear (#38817). Host tests verify report timing and ordering; on-device verification against the voice extension log remains follow-up.
 5. **Exit bar**: Every client that plays the voice reports playout, verified on a device against the extension's log.
 6. **Evidence**:
    - Issues: [#33179](https://github.com/nwverse/persona/issues/33179), [#38071](https://github.com/nwverse/persona/issues/38071)
-   - Paths: `server/internal/modules/voice/gate.go`, `server/internal/modules/voice/playout_test.go`, `web/src/modules/voice/playout.ts`, `apple/Persona/Voice/VoicePlayout.swift`, `android/module/voice/src/main/kotlin/persona/module/voice/VoiceProtocol.kt`
+   - Paths: `server/internal/modules/voice/gate.go`, `server/internal/modules/voice/playout_test.go`, `web/src/modules/voice/playout.ts`, `apple/Persona/Voice/VoicePlayout.swift`, `android/module/voice/src/main/kotlin/persona/module/voice/VoiceProtocol.kt`, `harmony/entry/src/main/ets/core/VoicePlayoutReport.ts`, `harmony/entry/src/main/ets/platform/device/VoiceAudioBridge.ets`, `harmony/entry/src/main/ets/models/DeviceFeatures.ets`, `harmony/tests/wave116-voice-playout-banners-polish.test.mjs`
 
 ### main-accept-all-verifications
 
@@ -1024,11 +1024,11 @@
    - **Web** (`shipped`): Optional types and legacy-selector fixtures for the read contract.
    - **iOS** (`shipped`): PersonaWire types and compatibility fixtures for the existing decoder and Settings grouping.
    - **Android** (`shipped`): Generated contract and compatibility fixtures for the existing decoder and Settings grouping.
-   - **Harmony** (`gap`): ModelSwitchAll.ts and PhoneAgentSettingsPage.ets read top-level ModelInheritanceCatalog metadata (layout_version, overrides_revision, switch_all, counts) with live Mate 90 Pro verification (#37339, ModelCatalogSwitchAllE2E.test.ets); per-purpose ModelPurposeInheritance reset previews and catalogs.json fixture coverage remain open.
+   - **Harmony** (`shipped`): Settings shows each purpose’s inheritance, reset target and compatibility from the versioned catalog. Shared fixtures cover reset previews; ModelCatalogSwitchAllE2E checks the live catalog (#38660).
 5. **Exit bar**: The shared fixture reads through the legacy selectors and the generated types preserve verified, incompatible and unknown reset targets.
 6. **Evidence**:
    - Issues: [#29747](https://github.com/nwverse/persona/issues/29747), [#29753](https://github.com/nwverse/persona/issues/29753), [#35412](https://github.com/nwverse/persona/issues/35412), [#37339](https://github.com/nwverse/persona/issues/37339)
-   - Paths: `schema/wire/model-inheritance.schema.json`, `spec/fixtures/model-inheritance/catalogs.json`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/components/SettingsPage.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `harmony/tests/wave61-models-switch-all-quota.test.mjs`, `docs/assistant/model-config.md`
+   - Paths: `schema/wire/model-inheritance.schema.json`, `spec/fixtures/model-inheritance/catalogs.json`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/components/SettingsPage.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `harmony/tests/wave61-models-switch-all-quota.test.mjs`, `docs/assistant/model-config.md`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/tests/wave108-settings.mjs`
 
 ### model-override-reset-restore
 
@@ -1045,11 +1045,11 @@
    - **Web** (`gap`): The generated contract is available. Settings interaction follows in #29755.
    - **iOS** (`shipped`): Generated PersonaWire contract for the new commands.
    - **Android** (`shipped`): Generated Kotlin contract for the new commands.
-   - **Harmony** (`gap`): PhoneAgentSettingsPage.ets clears single purpose overrides via PATCH and uses POST /api/v1/model-config/overrides/restore for Switch-All Undo with live Mate 90 Pro verification (#37339, ModelCatalogSwitchAllE2E.test.ets); atomic POST /api/v1/model-config/overrides/reset with expected_revision and ModelOverrideReset* result views remain open.
+   - **Harmony** (`shipped`): Settings previews and commits an atomic reset at the reviewed revision and keeps Undo bound to the same manager. ModelCatalogSwitchAllE2E covers live override edits and Switch All undo (#38660).
 5. **Exit bar**: A real Postgres run covers an interrupted transaction, concurrent revisions, compatibility skips and a Manager-bound undo.
 6. **Evidence**:
    - Issues: [#29747](https://github.com/nwverse/persona/issues/29747), [#29754](https://github.com/nwverse/persona/issues/29754), [#29755](https://github.com/nwverse/persona/issues/29755), [#35412](https://github.com/nwverse/persona/issues/35412), [#37339](https://github.com/nwverse/persona/issues/37339)
-   - Paths: `schema/wire/model-inheritance.schema.json`, `spec/fixtures/model-inheritance/commands.json`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `docs/assistant/model-config.md`
+   - Paths: `schema/wire/model-inheritance.schema.json`, `spec/fixtures/model-inheritance/commands.json`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `docs/assistant/model-config.md`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/tests/wave108-settings.mjs`
 
 ### model-switch-all
 
@@ -1073,11 +1073,11 @@
    - **Web** (`shipped`): The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, supports balanced-pool mode (2-3 sources) when advertised, exposes tiers_mode (Also replace balanced pools) under Agent presets in single-source mode, folds out the conversations that will follow with pick source and time, and has the cross-agent switch.
    - **iOS** (`shipped`): Settings › Model configuration › Switch all models (single-source or 2–3 source balanced-pool mode when advertised, source health/quota, off-by-default options including tiers_mode under Agent presets, cross-agent switch with segments check, preview with folded conversations and separated pinned skips, apply with 409 reload, and single-step Undo handling expired/outdated receipts).
    - **Android** (`shipped`): Settings › Model configuration has a Switch all models page (single-source or balanced-pool mode with 2-3 sources when advertised, model, thinking level, options off by default including tiers_mode under Agent presets in single-source mode, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow with pick source and time, and the cross-agent switch sits under the options.
-   - **Harmony** (`gap`): ModelSwitchAll.ts and PhoneAgentSettingsPage.ets run Switch-All preview, bulk apply, pinned-skip count reporting, and Undo/restore with live Mate 90 Pro verification (#37339, ModelCatalogSwitchAllE2E.test.ets); replaceBalancedTiers UI toggle, follow_defaults_across_agents, and folded per-conversation preview rows remain open.
+   - **Harmony** (`shipped`): Settings previews affected conversations, offers balanced tier replacement and saves handoff defaults separately. ModelCatalogSwitchAllE2E verifies live preview, apply and undo (#38660).
 5. **Exit bar**: A real Postgres run covers a preview, an apply with overrides, scheduled tasks and presets, an Undo, a stale revision and follow_defaults staying off by default.
 6. **Evidence**:
    - Issues: [#30020](https://github.com/nwverse/persona/issues/30020), [#29747](https://github.com/nwverse/persona/issues/29747), [#29754](https://github.com/nwverse/persona/issues/29754), [#35412](https://github.com/nwverse/persona/issues/35412), [#37339](https://github.com/nwverse/persona/issues/37339)
-   - Paths: `schema/wire/model-switch-all.schema.json`, `spec/fixtures/model-switch-all/commands.json`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `docs/assistant/model-config.md`
+   - Paths: `schema/wire/model-switch-all.schema.json`, `spec/fixtures/model-switch-all/commands.json`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `docs/assistant/model-config.md`, `harmony/tests/wave108-settings.mjs`, `harmony/tests/wave85-model-catalog-override-switchall-e2e.test.mjs`
 
 ### model-pick-pin
 
@@ -1095,11 +1095,11 @@
    - **Web** (`shipped`): `web/src/views/chat/AssistantModelPanel.tsx` (pin switch) and `web/src/views/settings/ModelSwitchAllCard.tsx` (direction pins, pinned counts, will-skip line, pinned skips in the preview).
    - **iOS** (`shipped`): `apple/Persona/Views/Chat/AssistantModelSheet.swift` (pin switch gated on `assistant_model_pick_pin`, sending `{"pinned"}` alone and keeping pin across model picks) and `apple/Persona/Views/Settings/ModelSwitchAllView.swift` (direction lead pins, pinned counts, pre-preview will-skip line, separated pinned skips in preview).
    - **Android** (`shipped`): `android/feature/chat/.../ChatModelPill.kt` (pin switch) and `android/feature/settings/.../ModelSwitchAllPage.kt` (direction pins, pinned counts, will-skip line, pinned skips in the preview).
-   - **Harmony** (`gap`): AssistantModelSwitch.ets holds setPickPinned/canPinCurrentPick and AssistantModelSheet.ets renders a read-only pinned badge with live Mate 90 Pro Switch-All pinned-skip verification (#37339, ModelCatalogSwitchAllE2E.test.ets); interactive conversation pin switch (core/composer.pin-conversation-model), pre-preview will-skip line, and separated pinned_* applied skips remain open.
+   - **Harmony** (`shipped`): AssistantModelSheet.ets lets people pin a conversation’s model. Switch All separates skipped pins by target in preview and results. ModelCatalogSwitchAllE2E verifies live pin skips (#38660).
 5. **Exit bar**: A real Postgres run pins a conversation and a lead, previews and applies follow_defaults with both skipped, keeps their picks, undoes, and unpins.
 6. **Evidence**:
    - Issues: [#30020](https://github.com/nwverse/persona/issues/30020), [#35412](https://github.com/nwverse/persona/issues/35412), [#37339](https://github.com/nwverse/persona/issues/37339)
-   - Paths: `schema/wire/model-switch-all.schema.json`, `server/internal/assistant/models/model_pick_pins.go`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/models/AssistantModelSwitch.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `harmony/tests/wave61-models-switch-all-quota.test.mjs`, `docs/assistant/model-config.md`
+   - Paths: `schema/wire/model-switch-all.schema.json`, `server/internal/assistant/models/model_pick_pins.go`, `harmony/entry/src/main/ets/models/ManagementModel.ets`, `harmony/entry/src/main/ets/models/AssistantModelSwitch.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/core/ModelSwitchAll.ts`, `harmony/entry/src/ohosTest/ets/test/ModelCatalogSwitchAllE2E.test.ets`, `harmony/tests/wave61-models-switch-all-quota.test.mjs`, `docs/assistant/model-config.md`, `harmony/tests/wave108-queue.mjs`, `harmony/tests/wave108-settings.mjs`
 
 ### share-first-use-and-one-dialog
 
@@ -1342,11 +1342,11 @@
    - **Web** (`experiment`): The Starter's starter.trailingAction slot and the voice module's dialing hand-off (#31271).
    - **iOS** (`shipped`): The composer's phone icon opens the conversation with an empty prompt and calls it: a system call on the iPhone, the voice chat in the app on the iPad. Refused at the tap while another voice chat in the app is on; Opening and Still opening, and a 2-minute limit; the iPad's dial given up when the starter leaves the screen; Siri's Ask Persona takes the same one-start hold before it opens the main conversation.
    - **Android** (`gap`): NewChatPage has no call button and voice speaks protocol 1 (#31272, #31058).
-   - **Harmony** (`experiment`): Call-first starter dialer starts voice calls from the new-conversation screen, preserves slow handoffs over 20s, hardens first-time mic permission reconnect in DeviceFeatures.ets/EntryAbility.ets, and passes Node WS + live Mate 90 Pro start-routing E2E (#37862, ShareHubAddressStarterCallE2E.test.ets); live on-device connected voice audio verification remains open.
+   - **Harmony** (`shipped`): The starter dialer is enabled by default and handles slow conversation starts (#37862). ShareHubAddressStarterCallE2E checked protocol 2 routing to a newly opened conversation on API 26 (#37862, #38817, #38736, #38961); >20s start and continuous audio verification remain follow-up.
 5. **Exit bar**: Every client calls from the new-conversation screen and the call connects in a listed conversation, also when its start takes over 20 seconds.
 6. **Evidence**:
    - Issues: [#31254](https://github.com/nwverse/persona/issues/31254), [#31271](https://github.com/nwverse/persona/issues/31271), [#31272](https://github.com/nwverse/persona/issues/31272), [#31273](https://github.com/nwverse/persona/issues/31273), [#34101](https://github.com/nwverse/persona/issues/34101), [#37862](https://github.com/nwverse/persona/issues/37862)
-   - Paths: `server/internal/assistant/start_voice_test.go`, `server/internal/modules/voice/empty_target_test.go`, `apple/PersonaTests/StarterCallTests.swift`, `apple/PersonaUITests/StarterCallUITests.swift`, `web/src/modules/voice/dialing.ts`, `web/src/views/shell/overlays/PersonaAssistant.tsx`, `docs/assistant/voice.md`, `harmony/entry/src/main/ets/core/StarterCallCoordinator.ts`, `harmony/entry/src/main/ets/components/ConversationVoiceHost.ets`, `harmony/entry/src/main/ets/models/DeviceFeatures.ets`, `harmony/entry/src/main/ets/entryability/EntryAbility.ets`, `harmony/entry/src/ohosTest/ets/test/ShareHubAddressStarterCallE2E.test.ets`, `harmony/tests/wave88-share-default-hub-direct-call-e2e.test.mjs`
+   - Paths: `server/internal/assistant/start_voice_test.go`, `server/internal/modules/voice/empty_target_test.go`, `apple/PersonaTests/StarterCallTests.swift`, `apple/PersonaUITests/StarterCallUITests.swift`, `web/src/modules/voice/dialing.ts`, `web/src/views/shell/overlays/PersonaAssistant.tsx`, `docs/assistant/voice.md`, `harmony/entry/src/main/ets/core/StarterCallCoordinator.ts`, `harmony/entry/src/main/ets/components/ConversationVoiceHost.ets`, `harmony/entry/src/main/ets/models/DeviceFeatures.ets`, `harmony/entry/src/main/ets/entryability/EntryAbility.ets`, `harmony/entry/src/ohosTest/ets/test/ShareHubAddressStarterCallE2E.test.ets`, `harmony/tests/wave88-share-default-hub-direct-call-e2e.test.mjs`, `harmony/entry/src/main/ets/models/HubRepository.ets`, `harmony/entry/src/main/ets/components/ShellOverlayHost.ets`
 
 ### lark-bot-token-source
 
@@ -1443,11 +1443,11 @@
    - **Web** (`shipped`): Lazy-loaded Live Swarm Board dialog and native header entry across ChatView, SplitStage, TaskPanel, SubagentPanel, and Messages; en, zh-Hans, and ja catalogs (#34448).
    - **iOS** (`gap`): Not yet implemented on Apple clients; planned as a follow-up using the same read-only Swarm Board routes.
    - **Android** (`shipped`): Native Compose Live Swarm Board sheet, multi-hub GroupTranslation routing, and top-bar entry across :feature:chat and :feature:assistant; en, zh, and ja resources (#34448).
-   - **Harmony** (`gap`): SwarmBoard.ts, SwarmBoardModel.ets, SwarmBoardPanel.ets, and FoldInspectorPanel.ets render and incrementally poll the Live Swarm Board in the wide foldable Pulse inspector with live Mate X7 and Mate 90 Pro fallback E2E (#35713, #37980, FoldableSwarmMatrixE2E.test.ets); compact phone top-bar Swarm entry and jump-to-worker session navigation remain open.
+   - **Harmony** (`shipped`): The compact entry opens a read-only sheet with guarded worker navigation (#38660). FoldableSwarmMatrixE2E verifies the wide inspector and phone fallback on two device profiles.
 5. **Exit bar**: Every client supporting Coding Agent sessions and Assistant conversations exposes the read-only Live Swarm Board with consistent member states and incremental message sync.
 6. **Evidence**:
    - Issues: [#34448](https://github.com/nwverse/persona/issues/34448), [#35367](https://github.com/nwverse/persona/issues/35367), [#35713](https://github.com/nwverse/persona/issues/35713), [#37980](https://github.com/nwverse/persona/issues/37980)
-   - Paths: `server/internal/proto/swarm.go`, `server/internal/node/agyswarm/swarm.go`, `server/internal/hub/swarmhttp/swarmhttp.go`, `server/internal/assistant/swarmboard/routes.go`, `web/src/lib/swarm-board.ts`, `web/src/views/chat/SwarmBoardDialog.tsx`, `android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt`, `harmony/entry/src/main/ets/core/SwarmBoard.ts`, `harmony/entry/src/main/ets/models/SwarmBoardModel.ets`, `harmony/entry/src/main/ets/components/SwarmBoardPanel.ets`, `harmony/entry/src/main/ets/core/SwarmFoldInspector.ts`, `harmony/entry/src/main/ets/components/FoldInspectorPanel.ets`, `harmony/entry/src/ohosTest/ets/test/FoldableSwarmMatrixE2E.test.ets`, `harmony/tests/wave66-swarm-fold-inspector.test.mjs`, `android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt`
+   - Paths: `server/internal/proto/swarm.go`, `server/internal/node/agyswarm/swarm.go`, `server/internal/hub/swarmhttp/swarmhttp.go`, `server/internal/assistant/swarmboard/routes.go`, `web/src/lib/swarm-board.ts`, `web/src/views/chat/SwarmBoardDialog.tsx`, `android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt`, `harmony/entry/src/main/ets/core/SwarmBoard.ts`, `harmony/entry/src/main/ets/models/SwarmBoardModel.ets`, `harmony/entry/src/main/ets/components/SwarmBoardPanel.ets`, `harmony/entry/src/main/ets/core/SwarmFoldInspector.ts`, `harmony/entry/src/main/ets/components/FoldInspectorPanel.ets`, `harmony/entry/src/ohosTest/ets/test/FoldableSwarmMatrixE2E.test.ets`, `harmony/tests/wave66-swarm-fold-inspector.test.mjs`, `android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt`, `harmony/entry/src/main/ets/models/SwarmCompact.ets`, `harmony/tests/wave108-swarm.mjs`
 
 ### long-picture-slices
 
@@ -1464,11 +1464,11 @@
    - **Web** (`shipped`): `lib/image-slices.ts` with `fitPicture`, the tray's slice-count label and the slice note (#35106).
    - **iOS** (`gap`): `MessagePhotos` still scales long pictures as a whole; follow-up with the same constants.
    - **Android** (`shipped`): `LongImageSlices.kt` in the chat composer, the thumbnail badge and the slice note (#35106).
-   - **Harmony** (`gap`): Not yet implemented on HarmonyOS.
+   - **Harmony** (`shipped`): LongImageSlices.ts applies three integer readability checks. ChatAttachments.ets sends JPEG slices in order, falls back to the original on failure and releases native pixel maps and packers (#38808).
 5. **Exit bar**: Every client that sends pictures in a message cuts long ones with the constants in docs/protocol/protocol.md "Pictures in a message".
 6. **Evidence**:
    - Issues: [#35106](https://github.com/nwverse/persona/issues/35106), [#35218](https://github.com/nwverse/persona/issues/35218), [#35244](https://github.com/nwverse/persona/issues/35244)
-   - Paths: `android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt`, `web/src/lib/image-slices.ts`, `docs/protocol/protocol.md`
+   - Paths: `android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt`, `web/src/lib/image-slices.ts`, `docs/protocol/protocol.md`, `harmony/entry/src/main/ets/core/LongImageSlices.ts`, `harmony/entry/src/main/ets/models/ChatAttachments.ets`, `harmony/tests/wave115-rich-media-long-picture-slices.test.mjs`
 
 ### main-background-to-notifications
 
@@ -1485,11 +1485,11 @@
    - **Web** (`shipped`): Strict Main Chat projection detachment, per-conversation Background Activity unseen badges and explicit Mark seen, attention-first Scheduled tasks tiers and quiet-run toggle, and Settings › Automation preview toggle (#24004).
    - **iOS** (`gap`): Follow-up needed to read `main_background_to_notifications`, `background_seen`, `owner_alert`, and `unrecovered_error`, detach eligible Main Chat rounds, and expose per-conversation Mark seen (#24004).
    - **Android** (`gap`): Follow-up needed to read `main_background_to_notifications`, `background_seen`, `owner_alert`, and `unrecovered_error`, detach eligible Main Chat rounds, and expose per-conversation Mark seen (#24004).
-   - **Harmony** (`gap`): Not yet implemented on HarmonyOS (#24004).
+   - **Harmony** (`experiment`): MainChatBackgroundDetach.ts matches every shared fixture. ClientModel.ets and BackgroundActivity.ts route eligible Main Chat rounds to PhoneBackgroundActivity.ets with per-conversation Mark seen, and SettingsPage.ets partitions Scheduled Tasks runs via projectRoutineRunOutcomes/partitionScheduledRunOutcomes with unseen badges and monotonic routines_seen_at acknowledgement on opening settled runs.
 5. **Exit bar**: Server, Web, iOS, and Android honor `assistant.main_background_to_notifications`, the shared `spec/fixtures/main-chat-background/cases.json` fail-open rules, and server-backed per-conversation seen watermarks.
 6. **Evidence**:
    - Issues: [#24004](https://github.com/nwverse/persona/issues/24004)
-   - Paths: `spec/fixtures/main-chat-background/cases.json`, `server/internal/assistantwire/background_seen.go`, `server/internal/assistant/scheduledrun/detach_policy.go`, `server/internal/transcript/background_reply.go`, `server/internal/assistant/schedule/schedule_conclusion_relay.go`, `server/internal/assistant/notifylog/notifications_log.go`, `web/src/lib/main-chat-fold.ts`, `web/src/lib/background-seen.ts`, `web/src/views/chat/BackgroundActivity.tsx`, `web/src/views/assistant/RoutinesAttentionSection.tsx`
+   - Paths: `spec/fixtures/main-chat-background/cases.json`, `server/internal/assistantwire/background_seen.go`, `server/internal/assistant/scheduledrun/detach_policy.go`, `server/internal/transcript/background_reply.go`, `server/internal/assistant/schedule/schedule_conclusion_relay.go`, `server/internal/assistant/notifylog/notifications_log.go`, `web/src/lib/main-chat-fold.ts`, `web/src/lib/background-seen.ts`, `web/src/views/chat/BackgroundActivity.tsx`, `web/src/views/assistant/RoutinesAttentionSection.tsx`, `harmony/entry/src/main/ets/core/MainChatBackgroundDetach.ts`, `harmony/entry/src/main/ets/core/BackgroundActivity.ts`, `harmony/entry/src/main/ets/components/PhoneBackgroundActivity.ets`, `harmony/entry/src/main/ets/components/SettingsPage.ets`, `harmony/entry/src/main/ets/models/ClientModel.ets`, `harmony/tests/wave77-cross-client-zero-gap.test.mjs`, `harmony/tests/wave120-zero-gap-certification.test.mjs`
 
 ### plan-owner-confirm-unverified
 
@@ -1525,8 +1525,8 @@
    - **Web** (`shipped`): `session-panel.ts` `pickPlan` queues a pick while the Agent works; the pill and the model panel draw `pending_model` (#38280).
    - **iOS** (`shipped`): `SessionModes.queuedPick` queues a model picked while the Agent works (an Antigravity effort as its variant); the mode menus show the pick that waits or failed, with Keep Current Model (#38346).
    - **Android** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
-   - **Harmony** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
+   - **Harmony** (`shipped`): When the node advertises model_queue, the composer and Assistant sheet queue model and effort changes, show the pending pick and send cancel_queued_model to keep the current pick (#38660).
 5. **Exit bar**: Every client sends a model picked while the Agent works as a queued change and shows the pick that waits.
 6. **Evidence**:
    - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360), [#38384](https://github.com/nwverse/persona/issues/38384)
-   - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/App/AppModel+QueuedModel.swift`
+   - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/App/AppModel+QueuedModel.swift`, `harmony/entry/src/main/ets/core/QueuedModelChange.ts`, `harmony/entry/src/main/ets/models/SessionComposerModes.ets`, `harmony/entry/src/main/ets/components/SessionComposerModeChip.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/tests/wave108-queue.mjs`

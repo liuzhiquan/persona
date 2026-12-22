@@ -18,12 +18,12 @@ import type { UIPlace } from "../../../lib/extension-ui-slots";
 import { toggleExtensionPanel } from "../../../lib/panel";
 import { NavPageIcon } from "../../extensions/NavPageIcon";
 import type { EvidenceSnippet } from "../../../lib/agent-chatlist-filter";
-import { storedValue } from "../../../lib/compatibility";
+import { useShownGrouping } from "../../../lib/agents-grouping";
 import { useScope } from "../../../lib/current-assistant";
 import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
 import { supportsPagedAgents } from "../../../lib/runtime-list";
 import { SESSIONS_TODO_FEATURE } from "../../../lib/session-groups";
-import { GROUPING_KEY, pagedAgentList } from "../../../lib/sidebar-api";
+import { pagedAgentList } from "../../../lib/sidebar-api";
 import { filterAgentList } from "../../../lib/agent-list-filters";
 import { noteArchived } from "../../../lib/agent-archives";
 import { conversationPage } from "../../../lib/conversation-page";
@@ -408,6 +408,7 @@ function DefaultPaletteSources(props: PaletteProps) {
   const defaultFeatures = useStore((s) => s.features);
   const defaultTodosSupported = useStore((s) => s.todosSupported);
   const several = useScope().several;
+  const { grouping: shownGrouping } = useShownGrouping();
   const defaultBindings = useBindings();
   const defaultInboxItems = useInbox((s) => s.fullPending ? [] : s.items, false);
   const { all: defaultPages, prefs: sidebarPrefs, sidePanels: defaultSidePanels } = useNavPages(false);
@@ -419,7 +420,7 @@ function DefaultPaletteSources(props: PaletteProps) {
     byTodo: features.includes(SESSIONS_TODO_FEATURE),
     todosSupported,
     pins,
-    stored: storedValue(GROUPING_KEY),
+    stored: shownGrouping,
     several,
   });
   const hasControlledQuery = props.query !== undefined;

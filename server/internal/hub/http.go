@@ -112,7 +112,15 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 			routes(api)
 		}
 	}
-	register(h.changelogRoutes, h.recoveryRoutes, h.machineRoutes, h.machineSSHRoutes, h.machineTrustRoutes, h.machineRenameRoutes, h.machineRemoveRoutes)
+	httpauth.RegisterRecoveryRoutes(api, httpauth.RecoveryDeps{
+		Service: h.recoveryForRequest,
+		Principal: func(r *http.Request) (string, bool) {
+			who := principalOf(r.Context())
+			return who.ID, who.Role == roleFull
+		},
+		Logf: h.logf,
+	})
+	register(h.changelogRoutes, h.machineRoutes, h.machineSSHRoutes, h.machineTrustRoutes, h.machineRenameRoutes, h.machineRemoveRoutes)
 	register(h.deviceRoutesRelayed, h.sharingRoutes, h.sharingSiteRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,

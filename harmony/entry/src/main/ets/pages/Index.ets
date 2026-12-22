@@ -1442,8 +1442,8 @@ struct Index {
   @Computed get rootTheme(): CustomTheme { return nativeLookTheme(this.look, this.model.style, this.environment.dark); }
   @Monitor('rootTheme') rootThemeChanged(): void { ThemeControl.setDefaultTheme(this.rootTheme); }
   aboutToAppear(): void {
-    this.resetDockViewport();
     ThemeControl.setDefaultTheme(this.rootTheme);
+    this.resetDockViewport();
     this.sidebarMounted = true;
     this.derivedSidebar = isSidebarDerivedNavEnabled();
     this.unsubscribeSidebar = subscribeSidebarDerivedNav((enabled: boolean) => { this.derivedSidebar = enabled; this.derivedFilter = 0; });

@@ -56,6 +56,26 @@ func TestPublicRecommendationProjections(t *testing.T) {
 		}
 	}
 	const path = "testdata/public_projections.golden"
+	presentation := presentationRecommendation(rec)
+	for _, scope := range []assistantwire.UIPlacementScope{"web:compact", "web:regular"} {
+		layout := assistantwire.UIPlacementLayout{Baseline: presentation.Baseline}
+		layout.Owner = assistantwire.UIPlacementOwnerRef{Kind: assistantwire.UIPlacementOwnerKindHubPublic, HubScope: "example-hub", ManagerID: "carrier"}
+		layout.Revision = "accepted"
+		view, err := uiplacementsadapt.Project(uiplacementsadapt.Record{Stored: encode(t, layout), EntryPresentation: true}, presentation, scope)
+		if err != nil {
+			t.Fatalf("presentation %s: %v", scope, err)
+		}
+		for _, bucket := range view {
+			if bucket.RegionID != actionsRegion && bucket.RegionID != "core/composer.trailing-actions" {
+				continue
+			}
+			for _, entry := range bucket.Entries {
+				if entry.Slot != "" && slices.Contains(entry.Binding.Hosts, "web") {
+					fmt.Fprintf(&snapshot, "presentation %s/%s/%s=%s\n", scope, bucket.RegionID, entry.ID, entry.Slot)
+				}
+			}
+		}
+	}
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
 		if err := os.WriteFile(path, []byte(snapshot.String()), 0644); err != nil {
 			t.Fatal(err)

@@ -489,6 +489,8 @@ type failingReconcileStore struct {
 	items    map[string][]byte
 	settings map[string][]byte
 	failPut  error
+	turnMu   sync.Mutex
+	turn     *db.AssistantTurn
 }
 
 func (s *failingReconcileStore) Setting(_ context.Context, key string, out any) (bool, error) {
@@ -593,6 +595,52 @@ func (s *failingReconcileStore) PurgeInboxItems(context.Context, time.Time) (int
 }
 func (s *failingReconcileStore) DeleteInboxSource(context.Context, string, []string) ([]string, error) {
 	return nil, nil
+}
+
+func (s *failingReconcileStore) EnqueueAssistantTurn(_ context.Context, in db.AssistantTurn) (*db.AssistantTurn, error) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.turn == nil {
+		in.State = "queued"
+		s.turn = &in
+	}
+	out := *s.turn
+	return &out, nil
+}
+
+func (s *failingReconcileStore) AssistantTurn(_ context.Context, id string) (*db.AssistantTurn, error) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.turn == nil || s.turn.ID != id {
+		return nil, nil
+	}
+	out := *s.turn
+	return &out, nil
+}
+
+func (s *failingReconcileStore) ClaimAssistantTurn(_ context.Context) (*db.AssistantTurn, error) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.turn == nil || (s.turn.State != "queued" && s.turn.State != "recording") || time.Now().Before(s.turn.UpdatedAt) {
+		return nil, nil
+	}
+	s.turn.State = "running"
+	out := *s.turn
+	return &out, nil
+}
+
+func (s *failingReconcileStore) SettleAssistantTurn(_ context.Context, in db.AssistantTurn, state string, result json.RawMessage, delay time.Duration) error {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.turn == nil || s.turn.ID != in.ID {
+		return nil
+	}
+	s.turn.State, s.turn.Result, s.turn.UpdatedAt = state, result, time.Now().Add(delay)
+	return nil
+}
+
+func (s *failingReconcileStore) RecoverAssistantTurns(context.Context, time.Time, time.Time) error {
+	return nil
 }
 
 func TestInboxReconcileFailedSaveRestoresFollow(t *testing.T) {

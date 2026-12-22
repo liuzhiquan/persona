@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
@@ -144,7 +145,7 @@ func (s *Service) custodyReleaseClose(ctx context.Context, req custodyReleaseReq
 	am, c := req.Target, req.Session
 	who := fmt.Sprintf("%s on %s (session %s)", agentLabel(c), am.Name, c.SessionID)
 	if archiveread.CloseBusy(c) {
-		return custodyReleaseResult{}, archiveToolError(who, archiveBusyRefusal(c, true))
+		return custodyReleaseResult{}, archiveToolError(who, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(c, true))))
 	}
 	if req.SystemAuto {
 		refused := req.Refused

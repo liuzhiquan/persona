@@ -105,6 +105,10 @@ vi.mock("../lib/agents-display", () => ({
   useHerdrTabName: () => mocks.useHerdrTabName(),
 }));
 
+vi.mock("../lib/agents-grouping", () => ({
+  useShownGrouping: () => ({ grouping: "machine", ordinary: "machine" }),
+}));
+
 vi.mock("../lib/palette", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/palette")>()),
   usePalette: () => mocks.usePalette(),

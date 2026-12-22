@@ -151,6 +151,10 @@ SDK synchronization intentionally replaces only the selected SDK subtree (#1471)
 
 ## Hosted CI path aggregation
 
+- Removing the last tracked script in a directory removes that directory from fresh checkouts. Update the exact
+  directory set in the script layout test and the directory table in `scripts/README.md` together. A leftover
+  local directory can hide the mismatch (#39053).
+
 - Repository-wide caller guards should shortlist tracked files with a literal Git search, then inspect non-comment command
   lines (#12258). An optional greedy prefix in the XcodeGen expression backtracked on long unrelated source lines and
   exceeded 60 seconds; keep the same path exclusions, inspect working-tree edits, and fail on Git errors rather than

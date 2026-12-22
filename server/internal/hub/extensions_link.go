@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -1111,21 +1112,23 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 	var out any
 	var err error
 	var a struct {
-		Interaction   proto.Interaction         `json:"interaction"`
-		InteractionID string                    `json:"interaction_id"`
-		Resolution    proto.Resolution          `json:"resolution"`
-		Payload       map[string]any            `json:"payload"`
-		Payloads      map[string]map[string]any `json:"payloads"`
-		CollapseID    string                    `json:"collapse_id"`
-		Devices       []string                  `json:"devices"`
-		Purpose       string                    `json:"purpose"`
-		Name          string                    `json:"name"`
-		Machine       string                    `json:"machine"`
-		Sender        string                    `json:"sender"`
-		Extension     string                    `json:"extension"`
-		Request       json.RawMessage           `json:"request"`
-		Hash          string                    `json:"hash"`
-		Level         string                    `json:"level"`
+		Interaction   proto.Interaction              `json:"interaction"`
+		InteractionID string                         `json:"interaction_id"`
+		Resolution    proto.Resolution               `json:"resolution"`
+		Payload       map[string]any                 `json:"payload"`
+		Payloads      map[string]map[string]any      `json:"payloads"`
+		CollapseID    string                         `json:"collapse_id"`
+		Devices       []string                       `json:"devices"`
+		Purpose       string                         `json:"purpose"`
+		Name          string                         `json:"name"`
+		Machine       string                         `json:"machine"`
+		Sender        string                         `json:"sender"`
+		Extension     string                         `json:"extension"`
+		Request       json.RawMessage                `json:"request"`
+		Origin        *wire.DeviceRelayOriginBinding `json:"origin"`
+		OriginProof   string                         `json:"origin_proof"`
+		Hash          string                         `json:"hash"`
+		Level         string                         `json:"level"`
 	}
 	if len(p.Params) > 0 {
 		if err := json.Unmarshal(p.Params, &a); err != nil {
@@ -1133,6 +1136,18 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 		}
 	}
 	switch p.Method {
+	case extwire.HubDeviceRelayCall, extwire.HubDeviceRelayCancel:
+		relayOrigin, originErr := h.verifyDeviceRelayOrigin(from, a.Extension, a.Origin, a.OriginProof)
+		if originErr != nil {
+			return nil, true, originErr
+		}
+		if p.Method == extwire.HubDeviceRelayCall {
+			out, err = h.hubDeviceRelayCallOrigin(ctx, from, a.Extension, a.Request, relayOrigin)
+		} else {
+			out, err = h.hubDeviceRelayCancelOrigin(from, a.Extension, a.Request, relayOrigin)
+		}
+	case extwire.HubDeviceRelayDevices:
+		out, err = h.hubDeviceRelayDevices(a.Request)
 	case extwire.HubPushLocalized:
 		if localizedPayload(a.Payloads, i18n.Default) == nil {
 			return nil, true, errors.New("hub: push.localized without a payload in any language")
@@ -1169,12 +1184,6 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 		out, err = h.hubMachinesPairLink(ctx, from, a.Extension, a.Request)
 	case extwire.HubMachinesStatus:
 		out, err = h.hubMachinesStatus(from, a.Request)
-	case extwire.HubDeviceRelayDevices:
-		out, err = h.hubDeviceRelayDevices(a.Request)
-	case extwire.HubDeviceRelayCall:
-		out, err = h.hubDeviceRelayCall(ctx, from, a.Extension, a.Request)
-	case extwire.HubDeviceRelayCancel:
-		out, err = h.hubDeviceRelayCancel(from, a.Extension, a.Request)
 	case extwire.HubViewLinkMint:
 		out, err = h.hubViewLinkMint(ctx, p.Params)
 	case extwire.HubMachinesExec:

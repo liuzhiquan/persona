@@ -2,7 +2,7 @@
 // The manager owns every rule (which tab a row is in, read at the current revision, day buckets, counts); the web
 // only reads the answer and asks for changes. Parsing is tolerant: the optional timestamps (acked_at, cleared_at,
 // updated_at) may be absent, null or "" (the wire is moving to omitzero), and every one of those means "not set".
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { chosenManager, stampedHeaders } from "./manager-choice";
 
 export const OUTLINE_PATH = "/assistant/overview-outline";
@@ -87,9 +87,17 @@ export interface OutlineNodeAdd {
   sourceTodoId?: string;
 }
 
+/** One PATCH /nodes/:id. Every edit locks the node (user_locked), so automatic summaries never undo it. parentId moves
+ *  it under another group or subgroup of its direction; moveToRoot puts it at its direction's top level; sortOrder
+ *  places it among its new siblings (lower first; ties fall back to creation order); kind turns a group into a
+ *  subgroup or back (an item and a group never change into each other). */
 export interface OutlineNodeEdit {
   title?: string;
   summary?: string;
+  parentId?: string;
+  moveToRoot?: boolean;
+  sortOrder?: number;
+  kind?: OutlineKind;
 }
 
 /** The prompt scope of the global default; any other scope is a direction id. */
@@ -240,6 +248,10 @@ export const outlineClient = {
     const json: Json = {};
     if (edit.title !== undefined) json.title = edit.title;
     if (edit.summary !== undefined) json.summary = edit.summary;
+    if (edit.parentId) json.parent_id = edit.parentId;
+    if (edit.moveToRoot) json.move_to_root = true;
+    if (edit.sortOrder !== undefined) json.sort_order = Math.trunc(edit.sortOrder);
+    if (edit.kind) json.kind = edit.kind;
     return parseOutlineNode(await api<unknown>(nodePath(id), { method: "PATCH", headers: headers(manager), json }));
   },
   async ack(id: string, on: boolean, manager?: string): Promise<OutlineNode> {
@@ -269,6 +281,12 @@ export const outlineClient = {
 };
 
 export type OutlineClient = typeof outlineClient;
+
+/** A write the hub refused before saving anything: its own answer with a 4xx status. A lost answer, a timeout (408),
+ *  a proxy's page or a 5xx may come after the write was saved. */
+export function outlineRefusedBeforeCommit(e: unknown): boolean {
+  return e instanceof ApiError && e.isJson && e.status >= 400 && e.status < 500 && e.status !== 408;
+}
 
 export function isOutlineLeaf(n: Pick<OutlineNode, "kind">): boolean {
   return n.kind === "question" || n.kind === "task_ref";

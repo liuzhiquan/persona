@@ -168,15 +168,23 @@ func ConversationBinding(id string, links []db.TodoAgentRow) (assistantwire.Sess
 }
 
 // ConversationOf recognizes all physical segments of the task's logical conversation, without consulting global history.
+// The session's root is resolved only once a task's conversation link could match: most links are no conversation's,
+// and resolving a root can read the machine list (#38902).
 func ConversationOf(ctx context.Context, h ConversationHost, machine, session string) (string, bool, error) {
 	if err := h.Load(ctx); err != nil {
 		return "", false, err
 	}
-	root := h.Root(ctx, session)
+	root, rooted := "", false
 	matched := ""
 	for _, task := range h.Tasks() {
 		for _, link := range task.links {
-			if !conversationLink(task.row.ID, link) || machine != "" && link.MachineID != machine || h.Root(ctx, link.SessionID) != root {
+			if !conversationLink(task.row.ID, link) || machine != "" && link.MachineID != machine {
+				continue
+			}
+			if !rooted {
+				root, rooted = h.Root(ctx, session), true
+			}
+			if h.Root(ctx, link.SessionID) != root {
 				continue
 			}
 			if matched != "" && matched != task.row.ID {

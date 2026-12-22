@@ -34,7 +34,7 @@ func (s *Service) forceArchivePrecheck(ctx context.Context, mid, sid string) (pr
 		// The decorated target is blocked even if the raw row no longer is.
 		// Do not suggest plain archive from that less restrictive snapshot.
 		if archiveread.ArchiveBusy(raw) {
-			return proto.Session{}, nil, archiveBusyRefusal(raw, false)
+			return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(raw, false)))
 		}
 		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_unverified"))
 	}
@@ -126,5 +126,5 @@ func forceArchiveRefusal(row proto.Session) error {
 	if !archiveread.CloseBusy(row) {
 		return archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_not_blocked"))
 	}
-	return archiveBusyRefusal(row, true)
+	return archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(row, true)))
 }

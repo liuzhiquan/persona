@@ -137,7 +137,7 @@ type fleetBook struct {
 	// of its window (#9751), under shownMu. Nothing else tells a list again when only time passes (republishFinished).
 	finishedDue map[string]time.Time
 	// asks: what each session's last words ask, while they stay the same (fleet_asks.go).
-	asks asksMemo
+	asks fleetstate.AsksMemo
 	// folds: what each machine's last complete list folded its children under (fleet_fold.go), for the rows and
 	// cards sent without the rest of the list. foldMeta / crossParents / crossChildren track only machines
 	// participating in cross-machine subagent hierarchies so unrelated machines stay on the local fast path.

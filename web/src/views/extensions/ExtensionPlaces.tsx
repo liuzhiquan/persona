@@ -16,6 +16,7 @@ import { Icon } from "../../ui/icons";
 import { lazyPage } from "../../lib/lazy-page";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 import { ExtensionUI, nameBesideTitle, pageRoute } from "./ExtensionSlots";
+import { OVERVIEW_ARRANGE_CLASS, OverviewArrangeLabel } from "../overview-atoms";
 
 // Arranging Overview (#9745, #10905) is its own chunk too: the first screen draws the cards and the sections, never
 // their editor (its heading, each card's controls and each section's bar, and the drag).
@@ -31,12 +32,9 @@ const OwnerScope = ({ extension, children }: { extension: string; children: Reac
 /** Keep the Arrange label visible even without extension cards: Overview's own sections can be arranged. */
 export function OverviewArrangeButton({ on, onClick }: { on: boolean; onClick: () => void }) {
   return (
-    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-control bg-field pr-2.5 text-label font-medium text-ink hover:bg-hover">
+    <label className={OVERVIEW_ARRANGE_CLASS}>
       <IconButton icon="grid" label={t("home.arrange")} title={null} pressed={on} onClick={onClick} />
-      <span className="flex flex-col">
-        {t("home.arrange_label")}
-        <span className="text-submeta font-normal text-ink-2">{t("home.arrange_guide")}</span>
-      </span>
+      <OverviewArrangeLabel title={t("home.arrange_label")} subtitle={t("home.arrange_guide")} />
     </label>
   );
 }

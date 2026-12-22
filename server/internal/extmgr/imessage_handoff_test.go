@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,6 +344,7 @@ func TestIMessageHandoffShape(t *testing.T) {
 		{"node machines field named computers", func(m *extension.Manifest) { m.Node.Machines = "computers" }, false},
 		{"a linux node build", func(m *extension.Manifest) { m.Node.Command.ByPlatform["linux-amd64"] = "bin/imessage" }, false},
 		{"node http", func(m *extension.Manifest) { m.Node.HTTP = true }, false},
+		{"node agent runtimes", func(m *extension.Manifest) { m.Node.Permissions.AgentRuntimes = true }, false},
 		{"an extra configuration property", func(m *extension.Manifest) {
 			m.Configuration = json.RawMessage(`{"type":"object","properties":{` +
 				`"machines":{"type":"array","items":{"type":"string"}},"extra":{"type":"string"}}}`)
@@ -1365,5 +1367,429 @@ func checkIMessageLease(t *testing.T, h *Manager, calls func() []browserCallSeen
 		if call.Method == "plugin.node.renew" || call.Method == "plugin.node.start" && call.Params["id"] == id {
 			t.Fatalf("disabled reader: %+v", call)
 		}
+	}
+}
+
+// imessageMigrationFaultStore adds a read failure for the migration marker to the in-memory hub store.
+type imessageMigrationFaultStore struct {
+	*marketTestStore
+	failMigrationRead atomic.Bool
+}
+
+func (s *imessageMigrationFaultStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == imessageMigratedKey && s.failMigrationRead.Load() {
+		return false, errors.New("settings cannot be read")
+	}
+	return s.marketTestStore.Setting(ctx, key, out)
+}
+
+func imessageMigrationHub(t *testing.T) (*Manager, *imessageMigrationFaultStore) {
+	t.Helper()
+	h := newTestManager(t)
+	store := &imessageMigrationFaultStore{marketTestStore: &marketTestStore{extensionStore: newExtensionStore()}}
+	h.store = store
+	_, _ = imessageNode(t, h, imessageConnectorAnswer)
+	startTestExtensions(t, h)
+	return h, store
+}
+
+func imessageMigrationMarker(t *testing.T, h *Manager) bool {
+	t.Helper()
+	var done bool
+	ok, err := h.store.Setting(context.Background(), imessageMigratedKey, &done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok && done
+}
+
+func addIMessageMigrationMachine(h *Manager, id, name, sshHost, hostname, system string) {
+	m := newMachine(h, MachineConfig{ID: id, Name: name, Kind: "ssh", SSHHost: sshHost})
+	m.info = proto.NodeInfo{OS: system, Hostname: hostname}
+	h.fleetMu.Lock()
+	if h.byID == nil {
+		h.byID = map[string]*Machine{}
+	}
+	h.byID[id] = m
+	h.machines = append(h.machines, m)
+	h.fleetMu.Unlock()
+}
+
+func TestIMessageMigrationCommitsChoiceAndEnableTogether(t *testing.T) {
+	h, store := imessageMigrationHub(t)
+	ctx := context.Background()
+	if err := store.PutSetting(ctx, imessageAIKey, false); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	before := h.imessageRow()
+	if before == nil || before.Record.Enabled || !before.Record.UpdatedAt.IsZero() {
+		t.Fatalf("precondition: an untouched disabled built-in row, got %+v", before)
+	}
+
+	h.migrateIMessage(ctx)
+	row := h.imessageRow()
+	if !row.Record.Enabled || imessageRowPickedMac(row) != "mac" {
+		t.Fatalf("migrated row: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+	if !imessageMigrationMarker(t, h) {
+		t.Fatal("the migration marker was not written")
+	}
+	if on, err := h.savedIMessageAI(ctx); err != nil || on {
+		t.Fatalf("imessage.ai was changed by the machine migration: on=%v err=%v", on, err)
+	}
+	revision := row.Record.UpdatedAt
+	h.migrateIMessage(ctx) // already migrated: no second write or enable transition
+	if after := h.imessageRow(); !after.Record.UpdatedAt.Equal(revision) || !after.Record.Enabled {
+		t.Fatalf("a repeated migration rewrote the row: %s -> %s", revision, after.Record.UpdatedAt)
+	}
+}
+
+func TestIMessageMigrationWriteFailuresStayReentrant(t *testing.T) {
+	h, store := imessageMigrationHub(t)
+	ctx := context.Background()
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+
+	setPutFailure := func(fail bool) {
+		store.mu.Lock()
+		store.failPutID = ""
+		if fail {
+			store.failPutID = imessagewire.ID
+		}
+		store.mu.Unlock()
+	}
+	setPutFailure(true)
+	h.migrateIMessage(ctx)
+	row := h.imessageRow()
+	if row.Record.Enabled || imessageRowPickedMac(row) != "" || imessageMigrationMarker(t, h) {
+		t.Fatalf("a failed atomic write left a half migration: enabled=%v mac=%q marker=%v",
+			row.Record.Enabled, imessageRowPickedMac(row), imessageMigrationMarker(t, h))
+	}
+
+	// The extension record commits, but the marker write fails. A restart/retry must recognize the committed row,
+	// only repair the marker, and never run a second enable or overwrite the choice.
+	setPutFailure(false)
+	store.mu.Lock()
+	store.failSetting = imessageMigratedKey
+	store.mu.Unlock()
+	h.migrateIMessage(ctx)
+	row = h.imessageRow()
+	if !row.Record.Enabled || imessageRowPickedMac(row) != "mac" {
+		t.Fatalf("the committed migration is incomplete: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+	if imessageMigrationMarker(t, h) {
+		t.Fatal("the failing marker write reported success")
+	}
+	revision := row.Record.UpdatedAt
+	store.mu.Lock()
+	store.failSetting = ""
+	store.mu.Unlock()
+	h.migrateIMessage(ctx)
+	if !imessageMigrationMarker(t, h) {
+		t.Fatal("the retry did not repair the marker")
+	}
+	if after := h.imessageRow(); !after.Record.UpdatedAt.Equal(revision) || !after.Record.Enabled {
+		t.Fatalf("marker repair rewrote the extension row: %s -> %s", revision, after.Record.UpdatedAt)
+	}
+}
+
+func TestIMessageMigrationMarkerReadFailureChangesNothing(t *testing.T) {
+	h, store := imessageMigrationHub(t)
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	store.failMigrationRead.Store(true)
+	h.migrateIMessage(context.Background())
+	store.failMigrationRead.Store(false)
+	row := h.imessageRow()
+	if row.Record.Enabled || imessageRowPickedMac(row) != "" {
+		t.Fatalf("an unreadable marker allowed a write: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+	if _, legacy := h.imessageSelection(row); !legacy {
+		t.Fatal("an unreadable marker must keep the legacy choice explicitly available")
+	}
+}
+
+func TestIMessageMigrationManualChoiceAndOffAreNeverReopened(t *testing.T) {
+	t.Run("manual reselection", func(t *testing.T) {
+		h, _ := imessageMigrationHub(t)
+		addIMessageMigrationMachine(h, "other", "Other Mac", "", "", "darwin")
+		setUpBuiltinIMessageRow(t, h, []string{"other"}, true)
+		before := h.imessageRow()
+		revision := before.Record.UpdatedAt
+		h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+		h.migrateIMessage(context.Background())
+		after := h.imessageRow()
+		if !after.Record.Enabled || imessageRowPickedMac(after) != "other" || !after.Record.UpdatedAt.Equal(revision) {
+			t.Fatalf("the owner's Mac was overwritten: enabled=%v mac=%q revision=%s (before %s)",
+				after.Record.Enabled, imessageRowPickedMac(after), after.Record.UpdatedAt, revision)
+		}
+		if !imessageMigrationMarker(t, h) {
+			t.Fatal("an existing owner choice was not marked settled")
+		}
+	})
+
+	t.Run("owner switched off", func(t *testing.T) {
+		h, _ := imessageMigrationHub(t)
+		setUpBuiltinIMessageRow(t, h, []string{}, false) // an explicit switch/write on the disabled row
+		h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+		h.migrateIMessage(context.Background())
+		row := h.imessageRow()
+		if row.Record.Enabled || imessageRowPickedMac(row) != "" {
+			t.Fatalf("migration reopened an owner-off row: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+		}
+		if !imessageMigrationMarker(t, h) {
+			t.Fatal("the owner's off switch was not marked settled")
+		}
+		if machine, _ := h.imessageSelection(row); machine != "" {
+			t.Fatalf("the settled off row fell back to manager.json's %q", machine)
+		}
+	})
+
+	t.Run("already migrated stays off", func(t *testing.T) {
+		h, store := imessageMigrationHub(t)
+		if err := store.PutSetting(context.Background(), imessageMigratedKey, true); err != nil {
+			t.Fatal(err)
+		}
+		h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+		h.migrateIMessage(context.Background())
+		row := h.imessageRow()
+		if row.Record.Enabled || imessageRowPickedMac(row) != "" {
+			t.Fatalf("an already-migrated marker reopened the row: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+		}
+	})
+}
+
+func TestIMessageMigrationUnresolvedChoiceKeepsLegacy(t *testing.T) {
+	h, _ := imessageMigrationHub(t)
+	h.cfg.IMessage = &imessagewire.Config{Machine: "missing-mac"}
+	h.migrateIMessage(context.Background())
+	row := h.imessageRow()
+	if row.Record.Enabled || imessageRowPickedMac(row) != "" || imessageMigrationMarker(t, h) {
+		t.Fatal("an unknown legacy name was migrated")
+	}
+	if got := h.imessageMachine(row); got != "missing-mac" {
+		t.Fatalf("imessageMachine = %q, want the preserved legacy choice", got)
+	}
+
+	// A unique non-Darwin match is not a Mac either: never rewrite it into the machines array.
+	h.fleetMu.Lock()
+	h.machines = nil
+	h.fleetMu.Unlock()
+	addIMessageMigrationMachine(h, "linux-box", "Linux Box", "", "", "linux")
+	h.cfg.IMessage.Machine = "linux-box"
+	h.migrateIMessage(context.Background())
+	row = h.imessageRow()
+	if row.Record.Enabled || imessageRowPickedMac(row) != "" || imessageMigrationMarker(t, h) {
+		t.Fatal("a non-Darwin legacy match was migrated")
+	}
+	if got := h.imessageMachine(row); got != "linux-box" {
+		t.Fatalf("imessageMachine = %q, want the preserved legacy choice", got)
+	}
+}
+
+func TestIMessageMigrationMachineIDExactAndAmbiguousAliases(t *testing.T) {
+	cases := []struct {
+		name     string
+		typed    string
+		machines []MachineConfig
+		hosts    map[string]string
+		systems  map[string]string
+		want     string
+	}{
+		{
+			name:  "exact id wins over an alias shared with another Mac",
+			typed: "dup",
+			machines: []MachineConfig{
+				{ID: "alias", Name: "dup"},
+				{ID: "dup", Name: "third"},
+			},
+			systems: map[string]string{"alias": "darwin", "dup": "darwin"},
+			want:    "dup",
+		},
+		{
+			name:  "exact non-Mac id blocks a Darwin alias match",
+			typed: "dup",
+			machines: []MachineConfig{
+				{ID: "alias", Name: "dup"},
+				{ID: "dup", Name: "third"},
+			},
+			systems: map[string]string{"alias": "darwin", "dup": "linux"},
+		},
+		{
+			name:     "one normalized name",
+			typed:    "living-room-mac",
+			machines: []MachineConfig{{ID: "studio", Name: "Living Room Mac"}},
+			systems:  map[string]string{"studio": "darwin"},
+			want:     "studio",
+		},
+		{
+			name:  "ambiguous name",
+			typed: "studio",
+			machines: []MachineConfig{
+				{ID: "one", Name: "Studio"},
+				{ID: "two", Name: "Studio"},
+			},
+			systems: map[string]string{"one": "darwin", "two": "darwin"},
+		},
+		{
+			name:     "unique ssh host",
+			typed:    "mini.example.com",
+			machines: []MachineConfig{{ID: "mini", SSHHost: "mini.example.com"}},
+			systems:  map[string]string{"mini": "darwin"},
+			want:     "mini",
+		},
+		{
+			name:     "unique reported hostname",
+			typed:    "hostname",
+			machines: []MachineConfig{{ID: "mini"}},
+			hosts:    map[string]string{"mini": "hostname"},
+			systems:  map[string]string{"mini": "darwin"},
+			want:     "mini",
+		},
+		{
+			name:     "unique non-Mac",
+			typed:    "linux",
+			machines: []MachineConfig{{ID: "linux", Name: "Linux"}},
+			systems:  map[string]string{"linux": "linux"},
+		},
+		{
+			name:     "no match",
+			typed:    "absent",
+			machines: []MachineConfig{{ID: "mini", Name: "Mini"}},
+			systems:  map[string]string{"mini": "darwin"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Manager{}
+			for _, cfg := range tc.machines {
+				m := newMachine(h, cfg)
+				m.info = proto.NodeInfo{OS: tc.systems[cfg.ID], Hostname: tc.hosts[cfg.ID]}
+				h.machines = append(h.machines, m)
+			}
+			if got := h.imessageMigrationMachineID(tc.typed); got != tc.want {
+				t.Fatalf("imessageMigrationMachineID(%q) = %q, want %q", tc.typed, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIMessageMigrationConcurrentCallsCommitOnce(t *testing.T) {
+	h, _ := imessageMigrationHub(t)
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	const callers = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			h.migrateIMessage(context.Background())
+		}()
+	}
+	close(start)
+	wg.Wait()
+	row := h.imessageRow()
+	if !row.Record.Enabled || imessageRowPickedMac(row) != "mac" || !imessageMigrationMarker(t, h) {
+		t.Fatalf("concurrent migration: enabled=%v mac=%q marker=%v",
+			row.Record.Enabled, imessageRowPickedMac(row), imessageMigrationMarker(t, h))
+	}
+}
+
+func TestIMessageMigrationStaleRevisionCannotOverwriteOwnerEdit(t *testing.T) {
+	h, _ := imessageMigrationHub(t)
+	ctx := context.Background()
+	reg := h.extensions.reg
+	_, staleRevision := reg.ConfigSnapshot(h.imessageRow())
+
+	addIMessageMigrationMachine(h, "other", "Other Mac", "", "", "darwin")
+	setUpBuiltinIMessageRow(t, h, []string{"other"}, true)
+	macRaw := mustIMessageMachinesJSON(t, "mac")
+	if _, err := reg.SaveConfigAndEnable(ctx, imessagewire.ID, macRaw, "hub", staleRevision); !errors.Is(err, extension.ErrSettingsMoved) {
+		t.Fatalf("stale migration commit error = %v, want ErrSettingsMoved", err)
+	}
+	row := h.imessageRow()
+	if imessageRowPickedMac(row) != "other" || !row.Record.Enabled {
+		t.Fatalf("the stale commit overwrote the owner: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	h.migrateIMessage(ctx)
+	if row = h.imessageRow(); imessageRowPickedMac(row) != "other" || !row.Record.Enabled {
+		t.Fatalf("the later migration overwrote the owner: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+}
+
+func TestIMessageMigrationCommittedRowSurvivesRestart(t *testing.T) {
+	h, store := imessageMigrationHub(t)
+	ctx := context.Background()
+	store.mu.Lock()
+	store.failSetting = imessageMigratedKey
+	store.mu.Unlock()
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	h.migrateIMessage(ctx)
+	if imessageMigrationMarker(t, h) {
+		t.Fatal("precondition: the marker write must have failed")
+	}
+	store.mu.Lock()
+	store.failSetting = ""
+	store.mu.Unlock()
+
+	h2 := newTestManager(t)
+	h2.store = store
+	h2.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	_, _ = imessageNode(t, h2, imessageConnectorAnswer)
+	startTestExtensions(t, h2)
+
+	row := h2.imessageRow()
+	if !row.Record.Enabled || imessageRowPickedMac(row) != "mac" {
+		t.Fatalf("restart lost the committed migration: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+	if !imessageMigrationMarker(t, h2) {
+		t.Fatal("restart did not idempotently repair the marker")
+	}
+	h2.migrateIMessage(ctx) // a third start-like pass must not switch or rewrite anything
+	if row = h2.imessageRow(); !row.Record.Enabled || imessageRowPickedMac(row) != "mac" {
+		t.Fatalf("the repaired migration reopened or changed the row: enabled=%v mac=%q", row.Record.Enabled, imessageRowPickedMac(row))
+	}
+}
+
+func TestIMessageReaderRejectsAgentRuntimesAndAttachedProcess(t *testing.T) {
+	h := &Manager{}
+	base := imessageLike("1.0.0")
+	if !h.trustedIMessageReader(&extension.Extension{
+		Record:   extension.Record{ID: imessagewire.ID, Source: extension.SourceBuiltin, Enabled: true},
+		Manifest: base,
+		Full:     base,
+	}) {
+		t.Fatal("precondition: the compiled local reader shape is trusted")
+	}
+
+	agent := imessageLike("1.0.0")
+	agent.Node.Permissions.AgentRuntimes = true
+	if h.trustedIMessageReader(&extension.Extension{
+		Record:   extension.Record{ID: imessagewire.ID, Source: extension.SourceBuiltin, Enabled: true},
+		Manifest: agent,
+		Full:     agent,
+	}) {
+		t.Fatal("an agent_runtimes program may read Messages")
+	}
+
+	attached := &extension.Extension{
+		Record: extension.Record{
+			ID: imessagewire.ID, Source: extension.SourceBuiltin, Enabled: true,
+			Remote: &extension.Remote{RPCSocket: "/tmp/messages.sock", Package: true},
+		},
+		Manifest: base,
+		Full:     base,
+	}
+	if h.trustedIMessageReader(attached) {
+		t.Fatal("an attached process may read Messages")
+	}
+	if h.approvedIMessageReader(attached.Record, base) {
+		t.Fatal("approved reader admission accepted an attached process")
+	}
+	if h.approvedIMessageReader(extension.Record{ID: imessagewire.ID}, agent) {
+		t.Fatal("approved reader admission accepted agent_runtimes")
 	}
 }

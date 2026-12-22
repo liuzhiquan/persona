@@ -625,8 +625,8 @@ func TestLeaderRulebooksKeyTheTurnAsTheMemorySections(t *testing.T) {
 		s.directions.m["qa-lead"].Project, s.directions.m["qa-lead"].EndedAt = "proj-alpha", c.endedAt
 		s.directions.mu.Unlock()
 		dedup := memrecall.NewTurnDedup()
-		text := s.leaderRulebooksSectionWith(ctx, c.machine, "qa-lead", dedup)
-		if plain := s.leaderRulebooksSection(ctx, c.machine, "qa-lead"); plain != text {
+		text := s.rulebooks().LeaderSection(ctx, c.machine, "qa-lead", dedup, s.ownersPersonal, normalizeMemoryLine)
+		if plain := s.rulebooks().LeaderSection(ctx, c.machine, "qa-lead", nil, s.ownersPersonal, normalizeMemoryLine); plain != text {
 			t.Errorf("%s, direction ended %v: the section without a turn's dedup is\n%s\nwant\n%s", c.machine, c.endedAt != nil, plain, text)
 		}
 		for key, want := range map[[2]string]bool{

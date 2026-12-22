@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"reflect"
 	"slices"
 	"sort"
@@ -973,7 +974,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		defer s.publish(context.WithoutCancel(ctx))
 	}
 	approvaldurable.NotifyOnRegistered(ctx)
-	resume := pushMCPInteraction(ctx, ix)
+	resume := mcpwaitreport.PushInteraction(ctx, ix)
 	defer resume()
 	return s.await(ctx, p)
 }

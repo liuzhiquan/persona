@@ -27,7 +27,7 @@ const createFeed = testFixture(AssistantFeedModel, feed => feed.close());
 
 // Fingerprint declarations, not bodies. Include multiline parameters, defaults, static methods,
 // getters and non-traced properties. Keep the baseline independent of Git history on shallow CI.
-function declarations(text) {
+function declarations(text, additions = []) {
   const trace = text.match(/^  @Trace .+$/gm) ?? [];
   const api = [];
   for (const [, name, body] of text.matchAll(/^export class (\w+) \{\n([\s\S]*?)^\}/gm)) {
@@ -36,7 +36,10 @@ function declarations(text) {
     }
   }
   const exports = text.match(/^export (?:type \{[^}]+\}|\{[^}]+\}|interface \w+ \{[^}]+\}|function \w+\([\s\S]*?\): [^{]+\{|(?:class|const) .+)/gm);
-  return [trace, api, exports].map(rows => [rows.length, createHash('sha256').update(rows.join('\n')).digest('hex')]);
+  // Verify later additions verbatim, keeping the original façade fingerprints independent.
+  assert.deepEqual(api.filter(row => additions.includes(row)), additions);
+  const originalApi = api.filter(row => !additions.includes(row));
+  return [trace, originalApi, exports].map(rows => [rows.length, createHash('sha256').update(rows.join('\n')).digest('hex')]);
 }
 
 test('Wave 100: observable façades retain their trace, public API and export fingerprints', () => {
@@ -45,7 +48,13 @@ test('Wave 100: observable façades retain their trace, public API and export fi
   assert.ok(feed.trimEnd().split('\n').length < 2000);
   assert.match(client, /@ObservedV2\s+export class ClientModel/);
   assert.match(feed, /@ObservedV2\s+export class AssistantFeedModel/);
-  assert.deepEqual(declarations(client), [
+  assert.deepEqual(declarations(client, [
+    'ClientModel.isHealthModuleAllowed(): boolean {',
+    'ClientModel.async applyOverallRecommendation(formFactor: UIPlacementFormFactor, selectedKeys: string[], ' +
+      'regions?: UIPlacementRegion[], expected?: OverallAdoptionIdentity): Promise<UIPlacementOverallOutcome> {',
+    'ClientModel.async undoPublicProtectedPlacement(): Promise<UIPlacementUndoOutcome> {',
+    'ClientModel.routinesBackgroundSeenAt(managerId: string = \'\'): string {'
+  ]), [
     [213, '0b49cecb71fa7f7ebd01a292e1c012cd4f54b085effcda4b5aa385b18e00f3d7'],
     // Wave 108/110: modelQueue, scoped forward staging/quarantine/recovery/receipts, durable async useDemo.
     [450, '04742c64330f75b0237a852a8926dc28f0167b73232ad6be98f8ae8bf4781482'],

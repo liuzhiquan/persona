@@ -29,6 +29,11 @@ const (
 	GroupRename = "conversation_group_rename"
 )
 
+// TaskWriteWithReceipt reports whether a Task create or answer operation's receipt is bound to the resolved manager.
+func TaskWriteWithReceipt(pattern string) bool {
+	return pattern == assistantwire.RouteTaskCreate || pattern == assistantwire.RouteTaskAnswerAsk
+}
+
 func GroupKind(pattern string) string {
 	switch pattern {
 	case assistantwire.RouteConversationGroups:

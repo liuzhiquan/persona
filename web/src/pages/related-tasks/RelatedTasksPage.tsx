@@ -75,17 +75,12 @@ const FROM_SUMMARY: Record<Exclude<keyof TaskSummary, "id" | "manager">, boolean
   wait: false,
 };
 
-/** The phases of a task that has started: a summary filing it so settles an old start error. */
-const STARTED_PHASES: ReadonlySet<string> = new Set(["working", "waiting", "needs_you", "pending_review"]);
-
 /** The read row brought up to date by the store's copy. A To-dos copy (a Manager without Core Tasks) is the read's own
  *  projection, newer, so it stands in whole. A Core summary copy only updates the fields it carries: its title, phase,
  *  clocks and the rest of FROM_SUMMARY (the closed clocks always, so a finished or reopened task shows at once); the
- *  read's wait stays while the task still waits and goes once the summary neither waits nor carries a wait. Until the
- *  page's re-read lands (useFreshRead), two more things are settled from the summary alone (#38994): a task it files as
- *  started carries no old start error (a failed start retried elsewhere), and an ask it no longer reports (a phase
- *  the Tasks page does not file under Needs you, and no ask_pending) was answered. Everything else comes right with
- *  the re-read. */
+ *  read's wait stays while the task still waits and goes once the summary neither waits nor carries a wait. What a
+ *  summary does not carry (a start error, an ask, Agents, progress) stays as read until the page's re-read brings the
+ *  row again (useFreshRead, at most REREAD_WITHIN_MS after a change): the read row is the hub's own word for it. */
 export function withLive(read: Todo, live: Todo): Todo {
   const phase = corePhase(live);
   if (phase === undefined) return live;
@@ -94,8 +89,6 @@ export function withLive(read: Todo, live: Todo): Todo {
   for (const [key, take] of Object.entries(FROM_SUMMARY)) if (take && key in from) next[key] = from[key];
   if (live.wait != null) next.wait = read.wait ?? live.wait;
   else if (phase !== "waiting") next.wait = undefined;
-  if (STARTED_PHASES.has(phase)) next.start_error = undefined;
-  if (!isNeedsYouTaskPhase(phase) && from.ask_pending !== true) next.ask = undefined;
   return next as unknown as Todo;
 }
 
@@ -103,6 +96,9 @@ export function withLive(read: Todo, live: Todo): Todo {
 export const REREAD_AFTER_MS = 800;
 /** The longest the page waits after the first change it has not read: a store that keeps changing cannot hold it off. */
 export const REREAD_WITHIN_MS = 5_000;
+/** How long after a failed read the page tries once more; a second failure in a row waits for the store's next change
+ *  or for the page to show again. */
+export const REREAD_RETRY_MS = 5_000;
 
 /** The related read kept current (#38994). A narrow Core summary in the store carries no origin, conversation or
  *  supervision, so the store alone cannot tell the page that the conversation started a task, nor that one was
@@ -111,11 +107,15 @@ export const REREAD_WITHIN_MS = 5_000;
  *  read is out does not cancel it (its rows are used) but asks for one more read after it; only a new list (another
  *  conversation) or leaving the page cancels one. Changes are batched: a read starts once the store has been still for
  *  REREAD_AFTER_MS, and at most REREAD_WITHIN_MS after the first change it has not read. Never while the page is
- *  hidden (once when it shows again). The rows shown stay until the new ones arrive, and a failed read keeps them. */
-function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => Promise<Todo[]>) | undefined): readonly Todo[] {
+ *  hidden (once when it shows again). The rows shown stay until the new ones arrive, and a failed read keeps them; it
+ *  is tried once more REREAD_RETRY_MS later, and after a second failure in a row the page waits for the store's next
+ *  change or for showing again. `readFrom` is the store's list when the read that opened the page began: a change
+ *  while that read was out is read again as soon as the page mounts. */
+function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => Promise<Todo[]>) | undefined,
+  readFrom: readonly Todo[] | undefined): readonly Todo[] {
   const todos = useStore((s) => s.todos);
-  // the store's list as the page opened: the read that opened it already reflects it
-  const opened = useRef(todos);
+  // the store's list the read that opened the page already reflects
+  const opened = useRef(readFrom ?? todos);
   // how a store change reaches the reader of the current list; unset while there is no reader
   const changed = useRef<() => void>(undefined);
   const [fresh, setFresh] = useState<{ base: readonly Todo[]; rows: readonly Todo[] }>();
@@ -124,12 +124,15 @@ function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => P
     const controller = new AbortController();
     let still: ReturnType<typeof setTimeout> | undefined;
     let latest: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     let out = false;
     let again = false;
+    let failures = 0;
     const start = () => {
       clearTimeout(still);
       clearTimeout(latest);
-      still = latest = undefined;
+      clearTimeout(retry);
+      still = latest = retry = undefined;
       if (document.visibilityState === "hidden") {
         document.addEventListener("visibilitychange", onShow);
         return;
@@ -142,7 +145,16 @@ function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => P
       }
       out = true;
       reread(controller.signal)
-        .then((rows) => { if (!controller.signal.aborted) setFresh({ base: read, rows }); }, () => {}) // a failed read keeps the rows
+        .then((rows) => {
+          failures = 0;
+          if (!controller.signal.aborted) setFresh({ base: read, rows });
+        }, () => {
+          // the rows shown stay; once more a little later, then wait for a change or the page showing again
+          if (controller.signal.aborted) return;
+          failures += 1;
+          if (failures === 1) retry = setTimeout(start, REREAD_RETRY_MS);
+          else document.addEventListener("visibilitychange", onShow);
+        })
         .finally(() => {
           out = false;
           if (controller.signal.aborted || !again) return;
@@ -161,6 +173,7 @@ function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => P
       start();
     };
     changed.current = () => {
+      failures = 0; // a new change gets its own retry
       if (out) again = true;
       else schedule();
     };
@@ -168,6 +181,7 @@ function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => P
       changed.current = undefined;
       clearTimeout(still);
       clearTimeout(latest);
+      clearTimeout(retry);
       controller.abort();
       document.removeEventListener("visibilitychange", onShow);
     };
@@ -178,9 +192,9 @@ function useFreshRead(read: readonly Todo[], reread: ((signal: AbortSignal) => P
   return fresh && fresh.base === read ? fresh.rows : read;
 }
 
-/** The read rows, each brought up to date by the store's live copy when it has one (withLive), plus the tasks the store
- *  has seen this conversation start or supervise since the read (in the address's direction, when it names one): the
- *  page keeps up while it is open. A row leaves when the page's re-read leaves it out, or at once when the hub says it
+/** The read rows, each brought up to date by the store's live copy when it has one (withLive), plus the To-dos rows the
+ *  store has seen this conversation start or supervise since the read (in the address's direction, when it names one;
+ *  never a Core summary, whose origin only names its direction): the page keeps up while it is open. A row leaves when the page's re-read leaves it out, or at once when the hub says it
  *  is gone (404); a row the store stops listing stays, since the store may only have failed to read it. */
 function useLiveRows(read: readonly Todo[], conversation: string, direction: string | undefined, manager: string): Todo[] {
   const todos = useStore((s) => s.todos);
@@ -197,6 +211,9 @@ function useLiveRows(read: readonly Todo[], conversation: string, direction: str
     const seen = new Set(read.map((row) => row.id));
     for (const todo of live.values()) {
       if (seen.has(todo.id) || gone[todo.id]) continue;
+      // a Core summary's origin is its resolved direction (taskSummaryToTodo), no tie to this conversation: the page's
+      // own re-read brings in the tasks the conversation starts
+      if (corePhase(todo) !== undefined) continue;
       if (direction && (todo.effective_direction_id || todo.direction_id) !== direction) continue;
       // the same ties TodoLinkList keeps for a hub without the related read
       if (todo.origin === conversation || todo.conversation_id === conversation || todo.supervision?.supervisor === conversation) rows.push(todo);
@@ -207,20 +224,22 @@ function useLiveRows(read: readonly Todo[], conversation: string, direction: str
 
 interface Row { todo: Todo; status: TodoStatus; filter: Exclude<Filter, "active"> | "open" }
 
-export function RelatedTasksPage({ route, manager, rows: opened, reread, onToggleSidebar }: {
+export function RelatedTasksPage({ route, manager, rows: opened, reread, readFrom, onToggleSidebar }: {
   route: ScopedRoute;
   manager: string;
   /** The related read the page opened with. */
   rows: readonly Todo[];
   /** The same read again, for the page's silent re-reads (useFreshRead). */
   reread?: (signal: AbortSignal) => Promise<Todo[]>;
+  /** The store's task list when the read the page opened with began. */
+  readFrom?: readonly Todo[];
   onToggleSidebar?: () => void;
 }) {
   const { conversation, direction } = route;
   // A Manager without Core Tasks keeps the old To-dos address, its rows and its list read only.
   const legacy = route.name === "todos";
   const name = useConversationName(conversation, manager);
-  const read = useFreshRead(opened, reread);
+  const read = useFreshRead(opened, reread, readFrom);
   const todos = useLiveRows(read, conversation, direction, manager);
   const lookup = useTaskLookup();
   const plans = useFeed((s) => s.plans);
@@ -237,9 +256,9 @@ export function RelatedTasksPage({ route, manager, rows: opened, reread, onToggl
       return { todo, status, filter: isNeedsYouTaskPhase(phase) ? "needs_you" as const : "open" as const };
     }
     // Without one (a Manager without Core Tasks, or a closed row outside the store's window) the hub's To-dos view
-    // files it; a hub without the view leaves done_at and the task's own state.
+    // files it, and the shared closed rule (isClosedForHistory): a failed start keeps its done_at but is still open.
     const view = todo.view;
-    if (isClosedForHistory(todo) || (view ? view.phase === "done" : Boolean(todo.done_at))) return { todo, status, filter: "done" as const };
+    if (isClosedForHistory(todo) || view?.phase === "done") return { todo, status, filter: "done" as const };
     const needs = view ? view.section === "needs_you" && !todo.quiet : status === "needs_you" || status === "interrupted";
     return { todo, status, filter: needs ? "needs_you" as const : "open" as const };
   }), [todos, lookup, plans]);

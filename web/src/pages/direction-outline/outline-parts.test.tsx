@@ -112,6 +112,38 @@ describe("OutlineRules", () => {
     expect(host.querySelector("select")!.disabled).toBe(false);
   });
 
+  it("goes back to the global rules when the manager changes, never reading or saving the old manager's direction", async () => {
+    const c = client({ prompt: vi.fn(async (scope: string) => config({ scope, customInstructions: `rules of ${scope}` })) });
+    const dirs = [{ id: "dir-2", label: "Direction two" }];
+    await render(<OutlineRules client={c} manager="m1" directions={dirs} onDone={() => {}} />);
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "dir-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(c.prompt).toHaveBeenLastCalledWith("dir-2", "m1");
+    // the new manager's directions are not read yet, then they are and hold an id like the old one's
+    await render(<OutlineRules client={c} manager="m2" directions={[]} onDone={() => {}} />);
+    await render(<OutlineRules client={c} manager="m2" directions={dirs} onDone={() => {}} />);
+    expect(host.querySelector("select")!.value).toBe("global");
+    await press(button("Save"));
+    expect(c.putPrompt).toHaveBeenLastCalledWith("global", "rules of global", true, "m2");
+    expect((c.prompt as ReturnType<typeof vi.fn>).mock.calls.filter(([, m]) => m === "m2").map(([scope]) => scope)).toEqual(["global"]);
+  });
+
+  it("goes back to the global rules when the directions offered no longer hold the scope picked", async () => {
+    const c = client();
+    await render(<OutlineRules client={c} manager="m1" directions={[{ id: "dir-2", label: "Direction two" }]} onDone={() => {}} />);
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "dir-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render(<OutlineRules client={c} manager="m1" directions={[{ id: "dir-3", label: "Direction three" }]} onDone={() => {}} />);
+    expect(host.querySelector("select")!.value).toBe("global");
+    expect(c.prompt).toHaveBeenLastCalledWith("global", "m1");
+  });
+
   it("says when saving fails", async () => {
     const c = client({ putPrompt: vi.fn(async () => { throw new Error("no"); }) });
     await render(<OutlineRules client={c} onDone={() => {}} />);

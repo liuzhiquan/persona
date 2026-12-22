@@ -3,7 +3,8 @@ import XCTest
 @testable import PersonaMacKit
 
 final class HubTodoRouteTests: XCTestCase {
-    private let modern = ["tasks_contracts_v1", "tasks_write_routes_v1", "modules", "module.personal-todos"]
+    private let modern = ["tasks_contracts_v1", "tasks_write_routes_v1", "tasks_summary_v2", "tasks_write_ack_v2",
+                          "modules", "module.personal-todos"]
     private let modulesOnly = ["tasks_contracts_v1", "tasks_write_routes_v1", "modules"]
 
     private func client(_ features: [String], _ answers: [(Int, String)]) -> (HubClient, MockTransport) {
@@ -28,6 +29,9 @@ final class HubTodoRouteTests: XCTestCase {
     func testFeaturesClassifyModernLegacyAndExplicitlyDisabledModules() {
         let listed = HubTaskRouteFeatures(features: modern)
         XCTAssertTrue(listed.tasksContracts && listed.taskWriteRoutes)
+        XCTAssertTrue(listed.tasksSummaryV2 && listed.tasksWriteAckV2)
+        XCTAssertFalse(HubTaskRouteFeatures(features: ["tasks_contracts_v1"]).tasksSummaryV2)
+        XCTAssertFalse(HubTaskRouteFeatures(features: ["tasks_contracts_v1"]).tasksWriteAckV2)
         XCTAssertEqual(listed.personalTodosRoute, .module)
         XCTAssertEqual(HubTaskRouteFeatures(features: modulesOnly).personalTodosRoute, .disabled)
         XCTAssertEqual(HubTaskRouteFeatures(features: []).personalTodosRoute, .legacy)

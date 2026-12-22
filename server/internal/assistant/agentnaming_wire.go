@@ -33,7 +33,7 @@ func (s *Service) nameAgentRow(machine string, c *proto.Session) { s.agentNaming
 
 // namingPrefs is what v sets for the naming (agent_naming_settings.go).
 func namingPrefs(v Settings) agentnaming.Prefs {
-	return agentnaming.NewPrefs(quietOn(v.AgentAutoNaming), agentNamingLimit(v), agentNamingInterval(v))
+	return agentnaming.NewPrefs(quietOn(v.AgentAutoNaming), agentnaming.Limit(v.AgentAutoNamingMax), agentnaming.Interval(v.AgentAutoNamingIntervalHours))
 }
 
 // agentNamingHost is the naming component's Host: the Service it forwards to, held in a field (platform_host.go says

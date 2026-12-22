@@ -242,7 +242,7 @@ func TestSetupSuggestsOnlyWhatIsOffAndCounted(t *testing.T) {
 		under := setupNumber{}
 		switch id {
 		case setupSupervisorTier: // its own number: settled acceptances, with a lower tier known (setup_suggest_tier_test.go)
-			enough = setupNumber{n: setupTierMin, lower: "mid-model"}
+			enough = setupNumber{n: availability.SetupTierMin, lower: "mid-model"}
 			under.lower = enough.lower
 		}
 		if !off.suggests(id, enough) {

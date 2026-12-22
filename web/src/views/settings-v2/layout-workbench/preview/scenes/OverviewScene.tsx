@@ -1,7 +1,23 @@
 // Pure Overview preview scene (`core/overview.header` + live `core/overview.cards-and-sections`; lazy-loaded).
+// Composes real presentational Overview atoms shared with Home, MorningParts, and ExtensionPlaces.
 import { t } from "../../../../../i18n";
+import { Pill } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
-import { createPickItem, PreviewZone, type PreviewSceneCommonProps } from "../previewShared";
+import {
+  OVERVIEW_ARRANGE_CLASS,
+  OVERVIEW_HEADER_CLASS,
+  OVERVIEW_SECTION_CARD_CLASS,
+  OverviewArrangeLabel,
+  OverviewHeadlineAtom,
+  OverviewSectionCardBody,
+  OverviewSectionRule,
+} from "../../../../overview-atoms";
+import {
+  createPickItem,
+  PreviewZone,
+  realButtonClass,
+  type PreviewSceneCommonProps,
+} from "../previewShared";
 
 function overviewMetricKeyFor(id: string): string {
   switch (id) {
@@ -28,6 +44,18 @@ export function OverviewScene({
   const overviewCardsRegion = regionsById.get("core/overview.cards-and-sections")!;
   const pickItem = createPickItem(onSelectItem);
 
+  const allHeaderVisible = overviewHeaderRegion.items.filter(
+    (e) => e.visibility !== "hidden" || showHidden,
+  );
+  const headerLimit = overviewHeaderRegion.limit !== undefined && overviewHeaderRegion.limit > 0
+    ? overviewHeaderRegion.limit
+    : undefined;
+  const headerProtected = allHeaderVisible.filter((e) => e.item.hostProtected);
+  const headerOptional = allHeaderVisible.filter((e) => !e.item.hostProtected);
+  const headerItems = headerOptional.slice(0, headerLimit ?? headerOptional.length);
+  headerItems.push(...headerProtected);
+  const headerOverflowCount = headerLimit !== undefined ? Math.max(0, headerOptional.length - headerLimit) : 0;
+
   const visibleOverviewCards = overviewCardsRegion.items.filter(
     (entry) => entry.visibility !== "hidden" || showHidden,
   );
@@ -39,30 +67,42 @@ export function OverviewScene({
         activeRegionId={activeRegionId}
         focusedItemId={focusedItemId}
         onSelectZone={onSelectZone}
-        className="uil-real-overview-head flex flex-wrap items-center justify-between gap-2"
+        className="flex flex-col gap-3"
       >
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="m-0 text-base font-semibold text-ink">{t("settings-ui-layout.overview_preview_greeting")}</h3>
-          <p className="m-0 text-label text-ink-2">{t("settings-ui-layout.overview_preview_summary")}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {overviewHeaderRegion.items
-            .filter((e) => e.visibility !== "hidden" || showHidden)
-            .map((entry) => (
-              <button
-                key={entry.item.id}
-                type="button"
-                className="uil-preview-action-btn"
-                data-ui-placement={entry.item.id}
-                data-ui-protected={entry.item.hostProtected ? "true" : undefined}
-                data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
-                data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
-                onClick={pickItem("core/overview.header", entry.item.id)}
-              >
-                <Icon name={entry.item.icon} size={12} />
-                <span>{t(entry.item.titleKey)}</span>
-              </button>
-            ))}
+        <div className={`${OVERVIEW_HEADER_CLASS} h-auto flex-wrap justify-between px-0`}>
+          <OverviewHeadlineAtom
+            className="min-w-0 flex-1"
+            eyebrow={t("settings-ui-layout.overview_preview_greeting")}
+            headline={t("settings-ui-layout.overview_preview_summary")}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {headerItems.map((entry) => {
+              const isArrange = entry.item.id === "protected/overview.arrange";
+              return (
+                <button
+                  key={entry.item.id}
+                  type="button"
+                  className={isArrange ? `${OVERVIEW_ARRANGE_CLASS} gap-2 pl-2.5` : realButtonClass("secondary")}
+                  data-ui-placement={entry.item.id}
+                  data-ui-protected={entry.item.hostProtected ? "true" : undefined}
+                  data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                  data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
+                  onClick={pickItem("core/overview.header", entry.item.id)}
+                >
+                  <Icon name={entry.item.icon} size={isArrange ? 14 : 13} />
+                  {isArrange ? (
+                    <OverviewArrangeLabel
+                      title={t(entry.item.titleKey)}
+                      subtitle={t("home.arrange_guide")}
+                    />
+                  ) : (
+                    <span>{t(entry.item.titleKey)}</span>
+                  )}
+                </button>
+              );
+            })}
+            {headerOverflowCount > 0 && <Pill size="sm">+{headerOverflowCount}</Pill>}
+          </div>
         </div>
       </PreviewZone>
       <PreviewZone
@@ -70,34 +110,37 @@ export function OverviewScene({
         activeRegionId={activeRegionId}
         focusedItemId={focusedItemId}
         onSelectZone={onSelectZone}
-        className="uil-overview-cards-grid"
+        className="flex flex-col gap-2.5 p-1"
       >
-        {visibleOverviewCards.length === 0 ? (
-          <div className="uil-overview-preview-empty">{t("settings-ui-layout.overview_preview_empty")}</div>
-        ) : (
-          visibleOverviewCards.map((entry) => (
-            <button
-              key={entry.item.id}
-              type="button"
-              className="uil-overview-preview-card"
-              data-ui-placement={entry.item.id}
-              data-overview-preview-card={entry.item.id}
-              data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
-              data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
-              onClick={pickItem("core/overview.cards-and-sections", entry.item.id)}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Icon name={entry.item.icon} size={14} className="shrink-0 text-ink-2" />
-                  <span className="truncate text-meta font-semibold text-ink">{t(entry.item.titleKey)}</span>
-                </div>
-                <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
-              </div>
-              <div className="text-label font-medium text-ink-2">{t(overviewMetricKeyFor(entry.item.id))}</div>
-              <div className="text-submeta text-ink-3">{t(entry.item.descKey)}</div>
-            </button>
-          ))
-        )}
+        <OverviewSectionRule
+          title={t("settings-ui-layout.slot_overview_cards")}
+          count={visibleOverviewCards.length}
+        />
+        <div className="uil-overview-cards-grid p-0">
+          {visibleOverviewCards.length === 0 ? (
+            <div className="uil-overview-preview-empty">{t("settings-ui-layout.overview_preview_empty")}</div>
+          ) : (
+            visibleOverviewCards.map((entry) => (
+              <button
+                key={entry.item.id}
+                type="button"
+                className={OVERVIEW_SECTION_CARD_CLASS}
+                data-ui-placement={entry.item.id}
+                data-overview-preview-card={entry.item.id}
+                data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
+                onClick={pickItem("core/overview.cards-and-sections", entry.item.id)}
+              >
+                <OverviewSectionCardBody
+                  icon={entry.item.icon}
+                  title={t(entry.item.titleKey)}
+                  metric={t(overviewMetricKeyFor(entry.item.id))}
+                  description={t(entry.item.descKey)}
+                />
+              </button>
+            ))
+          )}
+        </div>
       </PreviewZone>
     </div>
   );

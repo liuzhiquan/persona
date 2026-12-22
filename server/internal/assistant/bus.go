@@ -269,8 +269,10 @@ func NewBusHub(o BusOptions) *BusHub {
 			}, func(raw json.RawMessage) error { return b.onHello(conn, raw) }
 		},
 		// A node's tool call that its caller stopped waiting for ends at the hub too (fleet_tools.go).
-		OnRequest: b.answerFromHub,
-		OnWake:    o.OnWake,
+		OnRequest: func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+			return managerhost.AnswerRestart(ctx, method, params, b.answer, b.opts.StopForRestart)
+		},
+		OnWake: o.OnWake,
 	}
 	capabilities := []string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilitySettingsCopy, assistantwire.CapabilityAgentSessionArchives,
 		assistantwire.CapabilityAgentSessionArchiveClose, assistantwire.CapabilityAgentSessionIdleArchive, assistantwire.CapabilityAgentNaming, assistantwire.CapabilityAgentAutoname, assistantwire.CapabilityMachinesOwn,
@@ -979,7 +981,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		})
 	case assistantwire.MethodHTTPStreamed: // http.request with its body on a relay of its own (bus_body.go)
 		return handleBusRequest(ctx, assistantwire.HTTPStreamedMethod, decode, func(ctx context.Context, p assistantwire.HTTPRequest) (assistantwire.HTTPResponse, error) {
-			body, err := b.streamedBody(ctx, p.BodyStream)
+			body, err := bus.StreamedBody(ctx, b.opts.Hub, b.opts.Token, b.opts.HTTPClient, p.BodyStream)
 			if err != nil {
 				return assistantwire.HTTPResponse{}, &rpc.Error{Code: assistantwire.CodeBodyIncomplete, Message: method + ": " + err.Error()}
 			}

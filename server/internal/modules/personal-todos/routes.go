@@ -100,7 +100,7 @@ func (s service) list(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	due := dueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
+	due := modapi.PersonalTodoDueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
 	result.Due = &due
 	writeJSON(w, http.StatusOK, result)
 }

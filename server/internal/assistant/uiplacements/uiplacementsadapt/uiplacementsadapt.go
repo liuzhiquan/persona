@@ -90,7 +90,7 @@ func Patch(current Record, recommendation assistantwire.UIPlacementRecommendatio
 	if op, ok := singletonUndo(request); ok {
 		return patchProtectedUndo(current, row, request, op, next)
 	}
-	d := decoder{timelineSeed: timelineFoldSeed(folded)}
+	d := decoder{timelineSeed: timelineFoldSeed(folded), presentation: current.EntryPresentation}
 	batch := d.batch(request)
 	if d.err != nil {
 		return Record{Rejection: &assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation}}, nil

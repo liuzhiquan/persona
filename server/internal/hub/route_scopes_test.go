@@ -3,7 +3,6 @@ package hub
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -25,17 +24,10 @@ import (
 func routePatterns(t *testing.T) []string {
 	seen := map[string]bool{}
 	// larksync's routes are mounted on extmgr's API mux (extmgr/bots.go larkSyncRoutes) since they moved to the module (#16357).
-	for _, dir := range []string{".", filepath.Join("..", "extmgr"), filepath.Join("..", "modules", "lark", "larksync")} {
-		fset := token.NewFileSet()
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		for _, name := range files {
-			if strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			f, err := parser.ParseFile(fset, name, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+	// mountedRouteSourceDirs covers the hub root and every hub child whose registrars the root mounts directly.
+	dirs := slices.Concat(mountedRouteSourceDirs, []string{filepath.Join("..", "extmgr"), filepath.Join("..", "modules", "lark", "larksync")})
+	for _, dir := range dirs {
+		for _, f := range parseGoSources(t, dir) {
 			ast.Inspect(f, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok || len(call.Args) != 2 {

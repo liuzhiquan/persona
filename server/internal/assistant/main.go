@@ -426,7 +426,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	assistantStore := repositorystore.New(database)
 	modulesOff := ReadModuleSwitch(ctx, assistantStore, logf)
 	var stopForRestart func()
-	if managerRestartSupervised(o.ID, deploy, os.Getpid()) {
+	if managerhost.RestartSupervised(o.ID, deploy, os.Getpid()) {
 		stopForRestart = stop
 	}
 	var restoredHandoverGen atomic.Int64

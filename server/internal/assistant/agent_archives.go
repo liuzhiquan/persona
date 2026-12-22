@@ -443,7 +443,7 @@ func (svc *Service) setAgentArchive(ctx context.Context, mid, sid string, archiv
 		return row, err
 	}
 	if archived && archiveread.ArchiveBusy(row) {
-		return row, archiveBusyRefusal(row, false)
+		return row, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(row, false)))
 	}
 	changedAt, err := svc.noteAgentArchiveAt(ctx, row, archived)
 	if err != nil {

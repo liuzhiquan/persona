@@ -26,6 +26,7 @@ import { lazyDialog } from "../LazyOverlay";
 import { NoComputers, useAddComputer } from "../machines/AddComputerEntry";
 import { HISTORY_ICON } from "../SidebarParts";
 import { unreadShown } from "../../lib/session-unread";
+import { AGENT_FILTER_GROUP_CLASS, agentFilterChipClass, AgentFilterChipFace } from "./AgentsAtoms";
 import {
   AGENTS_DIR_FILTERS,
   AGENTS_DIR_NEW_AGENT,
@@ -184,7 +185,7 @@ export function AgentsDirectory({
             {t("paged-agents.count", { count: totalCount })}
           </span>
           {dirPlacements.showFilters && sessions.length > 0 && (
-            <div role="group" aria-label={t("agentspage.title")} data-ui-placement={AGENTS_DIR_FILTERS} className="inline-flex flex-wrap items-center gap-1 rounded-full bg-inset p-0.5 shadow-hairline">
+            <div role="group" aria-label={t("agentspage.title")} data-ui-placement={AGENTS_DIR_FILTERS} className={AGENT_FILTER_GROUP_CLASS}>
               {filterChips.filter((c) => c.show).map((chip) => {
                 const selected = effectiveFilter === chip.id;
                 return (
@@ -195,19 +196,13 @@ export function AgentsDirectory({
                     data-dir-filter={chip.id}
                     aria-pressed={selected}
                     onClick={() => setFilter(chip.id)}
-                    className={cx(
-                      "inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 py-1 text-label font-medium whitespace-nowrap transition-colors",
-                      selected
-                        ? "bg-surface text-ink shadow-btn"
-                        : "text-ink-2 hover:bg-hover hover:text-ink",
-                    )}
+                    className={agentFilterChipClass(selected)}
                   >
-                    <span>{chip.label}</span>
-                    {chip.id !== "all" && chip.count > 0 && (
-                      <span className={cx("tabular-nums", chip.id === "needs" ? "font-semibold text-status-needs-ink" : "text-ink-3")}>
-                        {chip.count}
-                      </span>
-                    )}
+                    <AgentFilterChipFace
+                      label={chip.label}
+                      count={chip.id === "all" ? 0 : chip.count}
+                      urgent={chip.id === "needs"}
+                    />
                   </button>
                 );
               })}

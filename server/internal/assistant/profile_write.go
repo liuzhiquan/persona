@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"net/http"
 	"slices"
 	"strconv"
@@ -330,7 +331,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	conversationGroups, groupsErr := convtags.NormalizeGroups(in.ConversationGroups)
-	conversationOrder, orderErr := normalizeConversationOrder(in.ConversationOrder)
+	conversationOrder, orderErr := convpins.NormalizeConversationOrder(in.ConversationOrder, validSessionID)
 	if orderErr = cmp.Or(groupsErr, orderErr); orderErr != nil {
 		apierr.Write(w, http.StatusBadRequest, orderErr)
 		return
@@ -338,7 +339,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	var leaderOrder []string
 	if in.LeaderOrder != nil {
 		var leaderOrderErr error
-		leaderOrder, leaderOrderErr = normalizeLeaderOrder(*in.LeaderOrder)
+		leaderOrder, leaderOrderErr = convpins.NormalizeLeaderOrder(*in.LeaderOrder, validSessionID)
 		if leaderOrderErr != nil {
 			apierr.Write(w, http.StatusBadRequest, leaderOrderErr)
 			return
@@ -521,7 +522,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("archive_closed_days must be 0–3650"))
 		return
 	}
-	if err := validateAgentNamingSettings(in.Settings); err != nil {
+	if err := agentnaming.ValidateSettings(in.Settings.AgentAutoNamingMax, in.Settings.AgentAutoNamingIntervalHours); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}

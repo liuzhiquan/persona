@@ -21,11 +21,13 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/identity"
+	recoveryops "github.com/nwverse/persona/server/internal/operations/recovery"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -66,10 +68,10 @@ type Hub struct {
 	cfg        *Config
 	readOnlyMu sync.RWMutex // leaf lock guarding runtime toggles of cfg.Security.AllowReadOnlySessions
 	version    string
-	build      update.Build    // channel, build number, where updates come from (docs/operations/hub-update.md)
-	upd        *updater        // updating itself to the publisher's release (selfupdate.go)
-	recovery   recoveryService // read-only whole-install Recovery inventory (recovery_routes.go)
-	changelog  hubChangelog    // deployment history and derived highlights (changelog.go)
+	build      update.Build             // channel, build number, where updates come from (docs/operations/hub-update.md)
+	upd        *updater                 // updating itself to the publisher's release (selfupdate.go)
+	recovery   httpauth.RecoveryService // read-only whole-install Recovery inventory (httpauth/recovery_handlers.go)
+	changelog  hubChangelog             // deployment history and derived highlights (changelog.go)
 	// quiesce and assistantProc pause the hub's own writers for a Web
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
@@ -532,6 +534,14 @@ func (h *Hub) closeDatabaseAfterWorkers(cancel context.CancelFunc, closeDatabase
 }
 
 func (h *Hub) logf(format string, args ...any) { h.logger.Printf(format, args...) }
+
+// recoveryForRequest returns the test inventory when installed, otherwise the read-only service for this hub's data.
+func (h *Hub) recoveryForRequest() httpauth.RecoveryService {
+	if h.recovery != nil {
+		return h.recovery
+	}
+	return recoveryops.NewService(h.cfg.dir)
+}
 
 func (h *Hub) broadcastMachines() {
 	if h.pruneSessionListMachines() {

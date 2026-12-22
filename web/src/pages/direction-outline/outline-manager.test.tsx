@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { DOUBLE_PRESS_MS } from "../../lib/click-intent";
-import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { OUTLINE_PATH } from "../../lib/overview-outline";
 
 const apiMock = vi.hoisted(() => vi.fn());
@@ -67,9 +67,26 @@ const openRow = async (id: string) => {
 };
 
 describe("outline manager scoping", () => {
+  it("names no manager before the roster names the default, then reads again from the real default", async () => {
+    await render(<OverviewOutline />);
+    // the placeholder default (`assistant`) is never sent: the hub answers for its own default
+    expect(outlineReads()).toEqual([undefined]);
+    expect(rows()).toEqual(["n-default"]);
+    await openRow("n-default");
+    expect(pageMock).toHaveBeenLastCalledWith("c-default", undefined, undefined, "segment:1");
+    await act(async () => { setRosterDefault("m-default"); });
+    expect(outlineReads()).toEqual([undefined, "m-default"]);
+    expect(rows()).toEqual(["n-m-default"]);
+  });
+
+  it("names no placeholder on a direction's page before the roster is read", async () => {
+    await render(<DirectionDetailOutline direction="d1" />);
+    expect(outlineReads()).toEqual([undefined]);
+  });
+
   it("reads the Overview's outline from the picked manager again after a switch, and its rows open that manager's conversations", async () => {
     await render(<OverviewOutline />);
-    expect(rows()).toEqual(["n-assistant"]);
+    expect(rows()).toEqual(["n-default"]);
     await act(async () => { chooseManager("m2"); });
     expect(outlineReads().at(-1)).toBe("m2");
     expect(rows()).toEqual(["n-m2"]);

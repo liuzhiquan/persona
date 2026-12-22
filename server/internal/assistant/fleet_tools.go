@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"slices"
 	"strings"
 	"time"
@@ -620,7 +621,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		if autoPhoneOK {
 			params["autonomous"] = true
 		}
-		mcpWaitParams(ctx, params)
+		mcpwaitreport.Params(ctx, params)
 		if err := s.appCall(ctx, assistantwire.AppPhone, assistantwire.PhoneCall, params, &res); err != nil {
 			return proto.TextResult(err.Error(), true)
 		}

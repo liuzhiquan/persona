@@ -25,10 +25,10 @@ func TestNodeProgramHubCalls(t *testing.T) {
 		got = append(got, sent{method, params.(proto.PluginNodeHubCall)})
 		return json.Unmarshal([]byte(`{"id":"r1"}`), out)
 	}
-	r := &pluginRun{spec: proto.PluginNodeStart{ID: "example-helper", Revision: 42}}
+	r := &pluginRun{spec: proto.PluginNodeStart{ID: "example-helper", Revision: 42, Keep: extension.KeepLease},
+		leaseUntil: time.Now().Add(time.Hour)}
 	ph.running["example-helper"] = r
 	handle := ph.programCalls(r)
-
 	out, err := handle(context.Background(), "kb.put_recording", json.RawMessage(`{"id":"x"}`))
 	if err != nil || string(out.(json.RawMessage)) != `{"id":"r1"}` {
 		t.Fatalf("an allowlisted call: %v %v", out, err)

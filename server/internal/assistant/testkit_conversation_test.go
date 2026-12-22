@@ -620,12 +620,12 @@ func conversationSwitchTestSettle(t *testing.T, s *Service) {
 
 // logicalTestDevices wraps physical devices with the logical projection bound to the service's singleton component,
 // replacing the old root-package logicalDevices literal the moved wrapper no longer names.
-func logicalTestDevices(d Devices, s *Service) *logicalhistory.LogicalDevices {
+func logicalTestDevices(d Devices, s *Service) *logicalDevices {
 	return logicalhistory.NewLogicalDevices(d, s.logicalHistory())
 }
 
 // logicalTestDevicesBare wraps devices without a component for capability-only assertions that never read the index.
-func logicalTestDevicesBare(d Devices) *logicalhistory.LogicalDevices {
+func logicalTestDevicesBare(d Devices) *logicalDevices {
 	return logicalhistory.NewLogicalDevices(d, nil)
 }
 

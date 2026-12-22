@@ -51,16 +51,6 @@
   gap: 8px;
 }
 
-.uil-real-inbox-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-
 
 /* Overview real layout preview */
 .uil-real-overview-pane {
@@ -75,12 +65,6 @@
   background: var(--page);
 }
 
-.uil-real-overview-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .uil-overview-cards-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -90,23 +74,6 @@
 
 .uil-phone-frame .uil-overview-cards-grid {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.uil-overview-preview-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-  text-align: left;
-  cursor: pointer;
-}
-
-.uil-overview-preview-card:hover {
-  background: var(--hover);
 }
 
 .uil-overview-preview-empty {

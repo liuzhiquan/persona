@@ -12,12 +12,14 @@ vi.hoisted(() => {
 });
 import { initI18n, t } from "../../i18n";
 import { priorityOrder } from "../../lib/agent-sort";
+import { resetHighlightsCacheForTest } from "../../lib/agent-highlights";
+import { refreshAgentsDisplay, resetAgentsDisplay } from "../../lib/agents-display";
 import { resetDirectionNames } from "../../lib/direction-names";
 import type { ForwardBatch } from "../../lib/forward";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { setAgentsFolded } from "../../lib/sidebar-api";
 import { resetSidebarOrder } from "../../lib/sidebar-order";
-import { refresh, refreshTodos, reset } from "../../lib/store";
+import { patchAssistant, refresh, refreshTodos, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { Sidebar } from "../shell/navigation/Sidebar";
 import { ForwardDialog } from "./ForwardDialog";
@@ -184,6 +186,32 @@ describe("Forward to's order", () => {
     await openForward();
     expect(forwardKeys().filter((k) => shown.includes(k))).toEqual(shown);
     expect(forwardKeys()).not.toEqual(byMachine);
+  });
+
+  it("is the sidebar's on Highlights, with another grouping shared by the hub (#38983)", async () => {
+    const real = fetch;
+    const item = (s: Session) => ({ machine_id: s.machine_id, session_id: s.session_id, score: 1, reason_code: "working", reason_arg: "", pinned: false, summary: s });
+    const ranked = ["b-wait", "m-idle", "b-run", "m-run"].map((sid) => item(sessions.find((s) => s.session_id === sid)!));
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const path = new URL(url, "http://x").pathname;
+      if (path === "/api/v1/agents/display-settings") return json({ show_botmux: true, configured: true, grouping: "machine" });
+      if (path === "/api/v1/agents/highlights") return json({ mode: "rules", fallback_reason: "", generated_at: at(0), groups: [{ id: "focused", kind: "focused", title: "", default_folded: false, items: ranked }] });
+      return real(url, init);
+    }));
+    try {
+      await act(async () => { await refresh(); await refreshAgentsDisplay(); });
+      act(() => patchAssistant({ agents_highlights: true }));
+      await draw("highlights");
+      act(() => patchAssistant({ agents_highlights: true }));
+      await flush();
+      const shown = sidebarKeys().filter((k) => !notTargets.has(k) && !k.startsWith("hub/"));
+      expect(shown).toEqual(["box/b-wait", "mac/m-idle", "box/b-run", "mac/m-run"]);
+      await openForward();
+      expect(forwardKeys().filter((k) => shown.includes(k))).toEqual(shown);
+    } finally {
+      resetAgentsDisplay();
+      resetHighlightsCacheForTest();
+    }
   });
 
   it("keeps the order the sidebar had once its Agents are gone (a phone's drawer closed)", async () => {

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useMemo, type ReactNode } from "react";
+import { Suspense, useCallback, useMemo, useRef, type ReactNode } from "react";
 import { useExternalRead } from "../features/external-sources/useExternalRead";
 import { resolveTargetTasksCapability, type TargetTasksCapability } from "../features/tasks/target-capability";
 import { readLegacyTaskDetail } from "../features/tasks/todo-reads";
@@ -8,7 +8,7 @@ import { lazyPage } from "../lib/lazy-page";
 import { stampedHeaders, useChosenManager } from "../lib/manager-choice";
 import { useRoster } from "../lib/managers";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
-import { hubHas, useStore } from "../lib/store";
+import { getState, hubHas, useStore } from "../lib/store";
 import { calendarRange, parseDayKey, weekStartDay } from "../lib/todo-calendar";
 import { todoDueDay, type Todo } from "../lib/todos";
 import { todosLinkFailure, type TodosLinkStatus, type TodosRoute } from "../lib/todos-split";
@@ -115,7 +115,10 @@ function TodoLinkList({ route, manager, onToggleSidebar }: SidebarProps & { rout
   const roster = useRoster();
   const { conversation, direction } = route;
   const relatedRead = useStore((s) => hubHas(s.features, "todo_related_conversation"));
+  // the store's task list when the latest read began: the conversation's page re-reads a change made while it was out
+  const readFrom = useRef<readonly Todo[]>(undefined);
   const read = useCallback(async (signal: AbortSignal) => {
+    readFrom.current = getState().todos;
     const query = { fields: "list", ...(conversation && { related_conversation_id: conversation }) };
     const { todos } = await api<{ todos: Todo[] }>("/todos", { headers: stampedHeaders(manager), query, signal });
     return (todos ?? []).filter((row) => {
@@ -135,7 +138,7 @@ function TodoLinkList({ route, manager, onToggleSidebar }: SidebarProps & { rout
   if (conversation && !calendar) {
     return (
       <Suspense fallback={<PageLoading />}>
-        <RelatedTasksPage route={{ ...route, conversation }} manager={manager} rows={rows} reread={read} onToggleSidebar={onToggleSidebar} />
+        <RelatedTasksPage route={{ ...route, conversation }} manager={manager} rows={rows} reread={read} readFrom={readFrom.current} onToggleSidebar={onToggleSidebar} />
       </Suspense>
     );
   }

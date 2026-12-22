@@ -63,7 +63,7 @@ func (svc *Service) archiveAndCloseAgentSession(ctx context.Context, mid, sid st
 		return agentArchiveCloseResult{}, err
 	}
 	if archiveread.CloseBusy(row) {
-		return agentArchiveCloseResult{}, archiveBusyRefusal(row, true)
+		return agentArchiveCloseResult{}, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(row, true)))
 	}
 	if row, err = svc.setAgentArchive(ctx, row.MachineID, row.SessionID, true); err != nil {
 		return agentArchiveCloseResult{}, err

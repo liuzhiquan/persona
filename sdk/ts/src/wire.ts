@@ -12261,12 +12261,70 @@ export function deviceRelayCredentialID(raw: string): DeviceRelayCredentialID {
 }
 
 /**
+ * Hub-authenticated manager identity derived from the live bus session.
+ */
+export type DeviceRelayManagerID = string & { readonly __brand: "DeviceRelayManagerID" };
+/** A DeviceRelayManagerID from its raw string. */
+export function deviceRelayManagerID(raw: string): DeviceRelayManagerID {
+  return raw as DeviceRelayManagerID;
+}
+
+/**
+ * Anonymous per-installation pseudonym derived by the manager from its stable storage identity and install
+ * generation.
+ */
+export type DeviceRelayInstallationID = string & { readonly __brand: "DeviceRelayInstallationID" };
+/** A DeviceRelayInstallationID from its raw string. */
+export function deviceRelayInstallationID(raw: string): DeviceRelayInstallationID {
+  return raw as DeviceRelayInstallationID;
+}
+
+/**
  * Identifier of one targeted device relay call.
  */
 export type DeviceRelayCallID = string & { readonly __brand: "DeviceRelayCallID" };
 /** A DeviceRelayCallID from its raw string. */
 export function deviceRelayCallID(raw: string): DeviceRelayCallID {
   return raw as DeviceRelayCallID;
+}
+
+/**
+ * Request one host-verified installation origin binding for a call or cancel. Presence requires the target device to
+ * support the named binding version; the extension cannot supply or override any identity claim.
+ */
+export interface DeviceRelayOriginRequest {
+  version: number;
+}
+
+/**
+ * Origin-binding versions and policy advertised by a device channel. required=true means every call on this channel
+ * must carry a verified binding. Device registration uses the same object; it is reported through
+ * device.relay.devices.
+ */
+export interface DeviceRelayOriginSupport {
+  version: number;
+  required?: boolean;
+}
+
+/**
+ * Host-issued, non-self-reported origin of one targeted relay operation. The manager derives installation_id and
+ * installation_generation from the authenticated running installation and signs the claims for the hub; the hub
+ * verifies the manager, extension, expiry, channel, device, operation and exact grant before forwarding a fresh
+ * binding to the device. It never contains the extension's public name or business payload.
+ */
+export interface DeviceRelayOriginBinding {
+  version: number;
+  manager_id: DeviceRelayManagerID;
+  installation_id: DeviceRelayInstallationID;
+  /** Installation epoch in microseconds: unchanged by upgrades, new after uninstall and reinstall. */
+  installation_generation: number;
+  channel: string;
+  device_id: DeviceRelayDeviceID;
+  operation: string;
+  /** The exact named grant device.relay:<channel> checked by the manager. */
+  scope: string;
+  issued_at: string;
+  expires_at: string;
 }
 
 /**
@@ -12308,6 +12366,7 @@ export interface DeviceRelayDevice {
   primary: boolean;
   channel: string;
   protocol_version: number;
+  origin_binding?: DeviceRelayOriginSupport;
   meta?: DeviceRelayMeta;
   connected_since?: string;
   last_seen?: string;
@@ -12326,6 +12385,7 @@ export interface DeviceRelayCallParams {
   channel: string;
   call_id?: DeviceRelayCallID;
   timeout_ms?: number;
+  origin_binding?: DeviceRelayOriginRequest;
   payload?: DeviceRelayPayload;
 }
 
@@ -12353,6 +12413,7 @@ export interface DeviceRelayCancelParams {
   device_id: DeviceRelayDeviceID;
   channel: string;
   call_id: DeviceRelayCallID;
+  origin_binding?: DeviceRelayOriginRequest;
   reason?: string;
 }
 

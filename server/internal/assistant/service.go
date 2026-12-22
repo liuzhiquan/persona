@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/livecalls"
+	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"maps"
 	"net/http"
 	"slices"
@@ -411,7 +413,7 @@ type Service struct {
 	seq                 uint64
 	urgentcallComponent atomic.Pointer[urgentcall.Component]
 	// calls are the calls going on now on the owner's devices (live_calls.go).
-	calls liveCalls
+	calls livecalls.Calls
 
 	startingAssistants sessionauth.Starts // machine_privacy.go
 
@@ -739,9 +741,9 @@ func New(o Options) *Service {
 	s.ruleSuggestionRoutes()
 	s.northStar().Routes()
 	s.selfCheckRoutes()
-	s.urgentcall().Routes()  // urgentcall/urgent_call.go
-	s.liveCallsOf().Routes() // livecalls/live_calls.go
-	s.attentionRoutes()      // attention.go
+	s.urgentcall().Routes()                                                                                             // urgentcall/urgent_call.go
+	livecalls.NewWired(s, s, s.broadcastLiveCalls, &s.calls, func() bool { return !s.writerLease.D3Closed() }).Routes() // livecalls/live_calls.go
+	s.attentionRoutes()                                                                                                 // attention.go
 	s.reporterRoutes()
 	s.directionRoutes()
 	s.directionOutsideRoutes()
@@ -1268,7 +1270,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
-	cctx, cancel, bounded := s.toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
+	cctx, cancel, bounded := toolnodewait.Bound(ctx, method, s.toolNodeWait) // a model's tool waits for a silent node only so long
 	if channelStart && method == DeviceAssistantSend {
 		a.issued = true
 	}
@@ -1283,8 +1285,14 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			err = s.dialogRefusal(ctx, proto.Session{MachineID: device, SessionID: id}, err)
 		}
 	}
-	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), errNodeSilent) {
-		err = s.nodeSilent(device, method, err)
+	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), toolnodewait.ErrNodeSilent) {
+		lastReport := time.Duration(-1) // none known
+		if s.devs != nil {
+			if _, sample, _ := s.devs.MachineResources(device); sample != nil && !sample.ObservedAt().IsZero() {
+				lastReport = max(time.Since(sample.ObservedAt()), 0)
+			}
+		}
+		err = toolnodewait.NewSilentError(err, s.machineName(device), method, s.toolNodeWait, lastReport)
 	}
 	cancel()
 	taken = (err == nil && !logicalQueuedOrDup(res)) || (err != nil && !sendNotTaken(err))
@@ -1984,4 +1992,9 @@ func registerAiSearch(reg *seam.Registry, s *Service) {
 			return aisearch.SafeDirectChat(ctx, cfg, req)
 		}),
 	))
+}
+
+// broadcastLiveCalls sends the apps the changed live_calls message; Hub's broadcast reads the receiver's Service.
+func (s *Service) broadcastLiveCalls(ctx context.Context, end ...assistantwire.LiveCallID) {
+	s.broadcastEvent(ctx, assistantwire.LiveCallsChanged{Type: assistantwire.LiveCallsMessageTypeLiveCalls, End: end})
 }

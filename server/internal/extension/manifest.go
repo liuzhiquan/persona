@@ -131,7 +131,7 @@ func (m *Manifest) UpgradeHealthCheck() bool {
 }
 
 // WriterDrainRequired says whether m explicitly declares a persistent writer that must be drained before its package
-// is replaced. The Manager also infers that role from storage, connector, channel and node declarations.
+// is replaced. The Manager also infers that role from storage, connectors, channels, nodes, MCP tools and API routes.
 func (m *Manifest) WriterDrainRequired() bool {
 	return m != nil && m.Upgrade != nil && m.Upgrade.WriterDrain
 }

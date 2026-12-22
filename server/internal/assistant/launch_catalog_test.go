@@ -67,6 +67,11 @@ func launchCatalogFixture(t *testing.T) (*Service, *a2aTestHub, a2aCaller) {
 	return s, h, parent
 }
 
+type machinesLaunchCatalogResult struct {
+	Detail    string                               `json:"detail"`
+	Computers []assistantwire.LaunchCatalogMachine `json:"computers"`
+}
+
 func TestLaunchCatalogSingleProjectionAcrossFourOutlets(t *testing.T) {
 	s, h, parent := launchCatalogFixture(t)
 	ctx := t.Context()

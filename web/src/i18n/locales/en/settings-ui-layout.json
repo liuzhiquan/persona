@@ -567,6 +567,8 @@
   "item_msg_rewind_conversation_desc": "Roll the conversation back to this message without changing files.",
   "item_msg_rewind_fork": "Fork from checkpoint",
   "item_msg_rewind_fork_desc": "Create an isolated worktree from this message's checkpoint as a new candidate session.",
+  "item_msg_add_to_outline": "Add to outline",
+  "item_msg_add_to_outline_desc": "Add a message the automatic summary missed to its direction's outline, or open the outline when it is already there.",
   "item_msg_save_prompt": "Save as Prompt",
   "item_msg_save_prompt_desc": "Save this text as a reusable prompt template.",
   "item_msg_scroll_to_top": "Scroll to Top",

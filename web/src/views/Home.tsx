@@ -32,6 +32,7 @@ import { NARROW, useMedia } from "../lib/viewport";
 import { IconButton, Loading } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { OverviewArrangeButton } from "./extensions/ExtensionPlaces";
+import { OVERVIEW_HEADER_CLASS, OverviewHeadlineAtom } from "./overview-atoms";
 import { projectOverviewHeader } from "./overview-header-placements";
 import { OverviewBody, type OverviewSections } from "./OverviewBody";
 // Keep the existing routines chunk in its original position in the first-screen preload map.
@@ -136,7 +137,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 
   return (
     <div className="flex h-full flex-col" style={{ background: `radial-gradient(1000px 360px at 8% -10%, color-mix(in srgb, ${glow} 12%, transparent), transparent 72%)` }}>
-      <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
+      <header className={OVERVIEW_HEADER_CLASS}>
         {/* keeps the sidebar reachable on narrow Overview screens */}
         <IconButton icon="sidebar" label={t("home.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         <span className="flex-1" />
@@ -206,17 +207,23 @@ function Headline({ greeting, date, done, meetings, follow, failed, needs, loadi
     follow > 0 && tRich("overview-morning.head_follow", { count: follow, n: n(follow, "text-attention") }),
   ].filter((x) => x !== false);
   return (
-    <div className="mb-10">
-      <p className="text-meta text-ink-3">{greeting} · {formatDate(date, { month: "long", day: "numeric", weekday: "long" })}</p>
-      <h1 className="mt-1.5 text-2xl leading-snug font-semibold tracking-tight text-ink">
-        {parts.length ? parts.map((p, i) => <span key={i}>{i > 0 && t("overview-morning.head_separator")}{p}</span>) : loading ? t("lib-state-labels.needs_you") : t("overview-morning.head_quiet")}
-      </h1>
-      {failed > 0 && (
-        <span className="mt-3 inline-flex items-center gap-1.5 text-meta text-ink-2">
-          <Icon name="x" size={13} stroke={2.6} className="text-red" />{t("overview-morning.failed", { count: failed })}
-        </span>
-      )}
-    </div>
+    <OverviewHeadlineAtom
+      eyebrow={<>{greeting} · {formatDate(date, { month: "long", day: "numeric", weekday: "long" })}</>}
+      headline={
+        parts.length
+          ? parts.map((p, i) => <span key={i}>{i > 0 && t("overview-morning.head_separator")}{p}</span>)
+          : loading
+            ? t("lib-state-labels.needs_you")
+            : t("overview-morning.head_quiet")
+      }
+      footnote={
+        failed > 0 ? (
+          <span className="mt-3 inline-flex items-center gap-1.5 text-meta text-ink-2">
+            <Icon name="x" size={13} stroke={2.6} className="text-red" />{t("overview-morning.failed", { count: failed })}
+          </span>
+        ) : undefined
+      }
+    />
   );
 }
 

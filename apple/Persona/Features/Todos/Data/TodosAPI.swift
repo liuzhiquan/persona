@@ -115,21 +115,26 @@ nonisolated extension APIClient {
         }
         let path = Self.todoPath(id)
         let target = domain ?? (taskContractsReadable ? .task : .personal)
+        func viewed(_ todo: TodoItem, view: TodoSummary? = nil) -> ViewedTodo {
+            var todo = todo
+            todo.applyTaskRouteFeatures(taskRouteFeatures)
+            return ViewedTodo(todo: todo, view: view)
+        }
         if target == .task, taskContractsReadable {
             do {
                 var answer = try await getDecodedOffMain("/api/v1/tasks/\(path)", as: CoreAnswer.self)
                 answer.task.itemType = .task
                 answer.task = try checkedTodoIdentity(answer.task, expected: id)
-                return ViewedTodo(todo: answer.task, view: answer.view)
+                return viewed(answer.task, view: answer.view)
             } catch let error where TaskRouteFallback.isUnavailable(error) {
                 let legacy = try await getDecodedOffMain("/api/v1/todos/\(path)", as: LegacyAnswer.self)
-                return ViewedTodo(todo: try checkedTodoIdentity(legacy.todo, expected: id), view: legacy.view)
+                return viewed(try checkedTodoIdentity(legacy.todo, expected: id), view: legacy.view)
             } catch let error as APIError where domain == nil && error.status == 404 {
                 // A Personal To-do has no Core task row: try the Personal module when it is on.
                 if taskRouteFeatures.personalTodosRoute == .module {
                     let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)", as: PersonalTodoReplyWire.self)
                     let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
-                    return ViewedTodo(todo: item, view: nil)
+                    return viewed(item)
                 }
                 throw error
             }
@@ -152,7 +157,7 @@ nonisolated extension APIClient {
             }
         }
         let legacy = try await getDecodedOffMain("/api/v1/todos/\(path)", as: LegacyAnswer.self)
-        return ViewedTodo(todo: try checkedTodoIdentity(legacy.todo, expected: id), view: legacy.view)
+        return viewed(try checkedTodoIdentity(legacy.todo, expected: id), view: legacy.view)
     }
 
     /// All To-dos, Today, Upcoming and each project with open to-dos, and the list's counts. Asked only while the hub
@@ -169,12 +174,14 @@ nonisolated extension APIClient {
         }
     }
 
-    /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. Someday belongs to the Personal To-dos
-    /// module; a Core Task refuses locally (`TodoDomainUnsupportedError`) instead of sending a request the module rejects.
+    /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. Strict dual-domain Hubs keep new Someday
+    /// deferrals in the Personal To-dos module; the legacy route still accepts them on every row.
     /// `opID`: the list's held write's (`TodoOutbox`), the same on every send of it.
     func setSomeday(id: String, until: Date?, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
         struct Body: Encodable { var until: Date? }
-        guard domain == .personal else { throw TodoDomainUnsupportedError(operation: "someday") }
+        guard domain == .personal || taskRouteFeatures.personalTodosRoute == .legacy else {
+            throw TodoDomainUnsupportedError(operation: "someday")
+        }
         let path = Self.todoPath(id)
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("PUT", "/api/v1/modules/personal-todos/items/\(path)/someday",
@@ -187,10 +194,14 @@ nonisolated extension APIClient {
         }
     }
 
-    /// Back from Someday (`DELETE …/someday`).
+    /// Back from Someday (`DELETE …/someday`). A Core Task can have a deferral written through the old route; clearing
+    /// that existing state uses the same legacy route, while no new Core deferral is created.
     func clearSomeday(id: String, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
-        guard domain == .personal else { throw TodoDomainUnsupportedError(operation: "someday") }
         let path = Self.todoPath(id)
+        if domain == .task {
+            let data = try await request("DELETE", "/api/v1/todos/\(path)/someday", opID: opID)
+            return try checkedTodoIdentity(try JSON.decoder.decode(TodoAnswer.self, from: data).todo, expected: id)
+        }
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("DELETE", "/api/v1/modules/personal-todos/items/\(path)/someday", opID: opID)
             let item = try JSON.decoder.decode(PersonalTodoReplyWire.self, from: data).item

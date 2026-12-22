@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"slices"
 	"strings"
 	"time"
@@ -412,7 +413,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		_ = json.Unmarshal(params, &p)
 		var callID string
 		_ = json.Unmarshal(p.CallID, &callID)
-		ctx = s.mcpWaitElicitContext(ctx, callID)
+		ctx = s.mcpWaits.Join(ctx, callID)
 		out, err := s.ext.AnswerComputerElicit(ctx, machine, params)
 		return out, true, err
 	case "interaction.create":
@@ -631,8 +632,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if p.CompactScheduleOnce() && p.Name() == "schedule_followup" && scene.SupportsSOTASurface() && !p.Guest() {
 			ctx = schedule.WithSOTAOnce(ctx)
 		}
-		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())
-		defer s.endMCPWait(ctx)
+		var notify func(devicewire.NodeEvent)
+		if notifier, ok := s.logicalHistory().PhysicalDevices().(interface{ Notify(devicewire.NodeEvent) }); ok {
+			notify = notifier.Notify
+		}
+		ctx = s.mcpWaits.Open(ctx, notify, machine, p.CallIDString(), p.WaitUpdates())
+		defer s.mcpWaits.End(ctx)
 		if res, refused := s.guestRefuses(ctx, machine, p.SessionID(), p.Name(), p.Guest()); refused {
 			return res, true, nil
 		}
@@ -666,7 +671,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 					return meetingtools.DispatchWorkTool(ctx, s.lang(ctx), p.Name(), p.Args(), withOutwardReader, s.toolKB, func(cctx context.Context, name string, args json.RawMessage) proto.ToolResult {
 						var res proto.ToolResult
 						params := map[string]any{"name": name, "args": args}
-						mcpWaitParams(cctx, params)
+						mcpwaitreport.Params(cctx, params)
 						if err := s.appCall(cctx, assistantwire.AppPhone, assistantwire.PhoneCall, params, &res); err != nil {
 							return proto.TextResult(err.Error(), true)
 						}

@@ -2,12 +2,10 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
@@ -26,10 +24,14 @@ type personalTodoCreator interface {
 	CreatePersonalTodo(ctx context.Context, row db.TodoRow, edit db.PersonalTodoFieldsEdit) error
 }
 
+type personalTodoLinkReader interface {
+	PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error)
+}
+
 type personalTodoStore interface {
 	personalTodoCreator
+	personalTodoLinkReader
 	PersonalTodoDetails(ctx context.Context, ids []string) (map[string]db.PersonalTodoFields, error)
-	PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error)
 	PersonalTodoHandoffReceipt(ctx context.Context, id, op string) (*db.PersonalTodoHandoff, error)
 	ReservePersonalTodoHandoff(ctx context.Context, id, op string, to db.PersonalTodoHandoff) (*db.PersonalTodoHandoff, error)
 	RecordPersonalTodoHandoff(ctx context.Context, id, op string, at time.Time, limit int) (bool, error)
@@ -98,8 +100,26 @@ func (p personalTodoPort) Get(ctx context.Context, id modapi.PersonalTodoID) (mo
 		return modapi.PersonalTodo{}, err
 	}
 	items := []modapi.PersonalTodo{item}
-	err = p.addLinkedTasks(ctx, items)
-	return items[0], err
+	if err := p.addLinkedTasks(ctx, items); err != nil {
+		return modapi.PersonalTodo{}, err
+	}
+	return p.visiblePersonalTodo(ctx, items[0])
+}
+
+// visiblePersonalTodo applies the extension boundary after linked tasks and hand-offs were attached. Owner reads
+// pass through; a hidden parent is reported as absent so Get, Create and Edit share one response path.
+func (p personalTodoPort) visiblePersonalTodo(ctx context.Context, item modapi.PersonalTodo) (modapi.PersonalTodo, error) {
+	if !modapi.PersonalTodoExtensionScope(ctx) {
+		return item, nil
+	}
+	visible, err := p.visibleExtensionItems(ctx, []modapi.PersonalTodo{item})
+	if err != nil || len(visible) == 0 {
+		if err == nil {
+			err = modapi.ErrPersonalTodoNotFound
+		}
+		return modapi.PersonalTodo{}, err
+	}
+	return visible[0], nil
 }
 
 func (p personalTodoPort) getItem(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
@@ -160,7 +180,7 @@ func personalTodoMember(t Todo, task, captured bool) bool {
 
 // addLinkedTasks projects just the linked tasks in one pass through the Core Task read model.
 func (p personalTodoPort) addLinkedTasks(ctx context.Context, items []modapi.PersonalTodo) error {
-	store, ok := p.s.store().(personalTodoStore)
+	store, ok := p.s.store().(personalTodoLinkReader)
 	if !ok || len(items) == 0 {
 		return nil
 	}
@@ -218,38 +238,6 @@ func personalTodoPlan(plan modapi.PersonalTodoPlan, e *db.TodoEdit) error {
 	return nil
 }
 
-func personalTodoDetailsEdit(plan modapi.PersonalTodoPlan) (edit db.PersonalTodoFieldsEdit, err error) {
-	if plan.Section != nil {
-		section := strings.TrimSpace(*plan.Section)
-		if utf8.RuneCountInString(section) > 64 || strings.ContainsRune(section, 0) {
-			return edit, modapi.ErrPersonalTodoInvalid
-		}
-		edit.Section = &section
-	}
-	edit.MaterialReceipts, err = taskapp.PersonalTodoMaterialsEdit(plan.MaterialReceipts)
-	if err != nil {
-		return edit, err
-	}
-	if plan.Checklist == nil {
-		return edit, nil
-	}
-	if len(plan.Checklist) > 50 {
-		return edit, modapi.ErrPersonalTodoInvalid
-	}
-	steps := make([]modapi.PersonalTodoStep, 0, len(plan.Checklist))
-	ids := make(map[string]bool, len(plan.Checklist))
-	for _, step := range plan.Checklist {
-		id, title := strings.TrimSpace(string(step.ID)), strings.TrimSpace(step.Title)
-		if id == "" || title == "" || ids[id] || strings.ContainsRune(id, 0) || strings.ContainsRune(title, 0) {
-			return edit, modapi.ErrPersonalTodoInvalid
-		}
-		ids[id] = true
-		steps = append(steps, modapi.PersonalTodoStep{ID: modapi.PersonalTodoStepID(id), Title: title, Done: step.Done})
-	}
-	edit.Checklist, err = json.Marshal(steps)
-	return edit, err
-}
-
 func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan modapi.PersonalTodoPlan) (modapi.PersonalTodo, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -259,7 +247,7 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	if err := personalTodoPlan(plan, &edit); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	fields, err := personalTodoDetailsEdit(plan)
+	fields, err := taskapp.PersonalTodoDetailsEdit(plan)
 	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
@@ -337,7 +325,7 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 	if err := personalTodoPlan(in.PersonalTodoPlan, &edit); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	fields, err := personalTodoDetailsEdit(in.PersonalTodoPlan)
+	fields, err := taskapp.PersonalTodoDetailsEdit(in.PersonalTodoPlan)
 	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
@@ -350,14 +338,8 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 		if err != nil {
 			return err
 		}
-		if modapi.PersonalTodoExtensionScope(ctx) {
-			visible, err := p.visibleExtensionItems(ctx, []modapi.PersonalTodo{item})
-			if err != nil {
-				return err
-			}
-			if len(visible) == 0 {
-				return modapi.ErrPersonalTodoNotFound
-			}
+		if _, err := p.visiblePersonalTodo(ctx, item); err != nil {
+			return err
 		}
 		if item.ScheduleOnly && (edit.Title != nil || edit.Notes != nil || edit.Done != nil || hasDetails) {
 			return modapi.ErrPersonalTodoConflict

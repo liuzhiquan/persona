@@ -18,7 +18,20 @@ export interface OutlineRulesProps {
 }
 
 export function OutlineRules({ client, manager, direction, directions = [], onDone }: OutlineRulesProps) {
-  const [scope, setScope] = useState(direction !== undefined && direction !== "" ? direction : OUTLINE_GLOBAL_SCOPE);
+  const scopes = [{ id: OUTLINE_GLOBAL_SCOPE, label: t("direction-outline.rules_global") }];
+  if (direction) scopes.push({ id: direction, label: t("direction-outline.rules_this_direction") });
+  for (const d of directions) if (d.id && d.id !== direction) scopes.push({ id: d.id, label: d.label });
+
+  // The scope picked, with the manager it was picked under. Another manager's directions are not this one's: after a
+  // switch of manager, or when the directions offered no longer hold the scope picked, the rules shown (read and
+  // saved) are the global ones, decided in this render, so no read or write ever names the old manager's direction.
+  const [picked, setPicked] = useState({ manager, scope: direction !== undefined && direction !== "" ? direction : OUTLINE_GLOBAL_SCOPE });
+  const scope = picked.manager === manager && scopes.some((s) => s.id === picked.scope) ? picked.scope : OUTLINE_GLOBAL_SCOPE;
+  const setScope = (next: string) => setPicked({ manager, scope: next });
+  // and it stays reset: the old scope does not come back when a later list names a direction of that id again
+  useEffect(() => {
+    if (picked.manager !== manager || picked.scope !== scope) setPicked({ manager, scope });
+  }, [picked, manager, scope]);
   const [config, setConfig] = useState<OutlinePromptConfig | null>(null);
   const [draft, setDraft] = useState("");
   const [subject, setSubject] = useState(true);
@@ -53,10 +66,6 @@ export function OutlineRules({ client, manager, direction, directions = [], onDo
     }
   };
   const saving = state === "saving";
-
-  const scopes = [{ id: OUTLINE_GLOBAL_SCOPE, label: t("direction-outline.rules_global") }];
-  if (direction) scopes.push({ id: direction, label: t("direction-outline.rules_this_direction") });
-  for (const d of directions) if (d.id && d.id !== direction) scopes.push({ id: d.id, label: d.label });
 
   return (
     <div data-outline-rules="" className="flex flex-col gap-2 rounded-control bg-inset p-2.5">

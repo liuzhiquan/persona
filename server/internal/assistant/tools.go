@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
+	"github.com/nwverse/persona/server/internal/assistant/toolnodewait"
 	"slices"
 	"sort"
 	"strings"
@@ -236,7 +238,7 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 	var res proto.ToolResult
 	params := map[string]any{"name": compat.LegacyTool(call.Name), "arguments": args, "machine_id": call.MachineID,
 		"session_id": call.SessionID}
-	mcpWaitParams(ctx, params)
+	mcpwaitreport.Params(ctx, params)
 	if err := s.appCall(ctx, app, AppTool, params, &res); err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
@@ -582,7 +584,28 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		return "Cancelled.", nil
 	case "machines_list":
-		return s.toolMachinesListWithArgs(ctx, args)
+		var a struct {
+			Detail    string `json:"detail"`
+			MachineID string `json:"machine_id"`
+		}
+		if len(args) > 0 {
+			if err := json.Unmarshal(args, &a); err != nil {
+				return "", fmt.Errorf("invalid machines_list arguments: %w", err)
+			}
+		}
+		switch detail := strings.TrimSpace(a.Detail); detail {
+		case "":
+			return s.toolMachinesList(ctx)
+		case "launch":
+			catalog := s.models().LaunchCatalog(ctx, strings.TrimSpace(a.MachineID))
+			out, err := json.Marshal(struct {
+				Detail    string                               `json:"detail"`
+				Computers []assistantwire.LaunchCatalogMachine `json:"computers"`
+			}{Detail: "launch", Computers: catalog})
+			return string(out), err
+		default:
+			return "", fmt.Errorf("unsupported machines_list detail %q (supported: \"launch\")", detail)
+		}
 	case "machine_redeploy":
 		return s.toolMachineRedeploy(ctx, machine, args)
 	case "agents_list":
@@ -1934,7 +1957,7 @@ func sendUnknown(err error) bool {
 	if err == nil || errors.Is(err, rpc.ErrNotSent) {
 		return false
 	}
-	if _, ok := errors.AsType[*nodeSilentError](err); ok {
+	if _, ok := errors.AsType[*toolnodewait.SilentError](err); ok {
 		return true // the request went out and no answer came back in time (tool_node_wait.go)
 	}
 	switch nodeDelivered(err) {
@@ -2227,7 +2250,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 // may instead let go of the turn while a message waits for its conversation (errReleased, ask_release.go): its card
 // then stays up, and its end is told to the conversation as a message.
 func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
-	resume := pushMCPInteraction(ctx, ix)
+	resume := mcpwaitreport.PushInteraction(ctx, ix)
 	defer resume()
 	ix = s.ownCard(ctx, ix)
 	s.cardAsks.Store(ix.ID, cmp.Or(cardSourceOf(ctx), ownCardSource(ix))) // what its push is counted as (card_layers.go)

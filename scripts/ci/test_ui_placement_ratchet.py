@@ -13,7 +13,7 @@ import changed_ratchets
 import ui_placement_parity as parity
 import ui_placement_ratchet as ratchet
 from ui_governance import budgets, discovery, gates, pages, policy, registry, slots
-from ui_governance.parity import Default, Key
+from ui_governance.parity import Default, Key, PlacementError, check_behavior, server_scopes
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "web/src/views/ConversationActions.tsx"
@@ -171,6 +171,25 @@ class GuardTests(unittest.TestCase):
                 status, output = self.run_guard()
                 self.assertEqual(status, 1, output)
                 self.assertIn(diagnostic, output)
+
+    def test_composer_slot_views_accept_legacy_and_split_lists(self):
+        original = (ROOT / parity.BEHAVIOR).read_text(encoding="utf-8")
+        scopes = dict(server_scopes(catalog_sources(ROOT)))
+        legacy = ["in-composer", "bottom-bar"]
+        split = ["in-composer-left", "in-composer-right", "bottom-bar"]
+        for slots in (legacy, split):
+            with self.subTest(slots=slots):
+                data = json.loads(original)
+                data["web"]["slots"] = slots
+                if slots == legacy:
+                    for choice in data["web"]["choices"]:
+                        if choice["slot"] in ("in-composer-left", "in-composer-right"):
+                            choice["slot"] = "in-composer"
+                check_behavior(data, scopes)
+        invalid = json.loads(original)
+        invalid["web"]["slots"] = ["in-composer", "in-composer-right", "bottom-bar"]
+        with self.assertRaisesRegex(PlacementError, "missing Web composer docks"):
+            check_behavior(invalid, scopes)
 
     def test_effective_defaults_and_form_factor_drift(self):
         sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}

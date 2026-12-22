@@ -147,8 +147,11 @@ export function unmetPrerequisiteIds(todo: Todo, byId: ReadonlyMap<string, Todo>
 /** An untouched personal to-do can be folded once live work, projected waits and legacy dispatch signals are ruled out. */
 export function isNotStartedTask(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>): boolean {
   const todo = byId.get(item.todo.id) ?? item.todo;
-  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || (!todo.view && isAgentTask(todo))) return false;
+  // a Core summary row has no view: it is untouched when its manager says so (idle, not started; Someday says nothing)
+  const core = !todo.view && todo.phase !== undefined;
+  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || (!todo.view && !core && isAgentTask(todo))) return false;
   if (todo.kind === "concern" || todo.item_type === "concern" || (todo.view && todo.view.reason !== "rest")) return false;
+  if (core && todo.idle?.reason !== "not_started") return false;
   if (todo.wait || todo.primary_wait || todo.result_report || todo.check || todo.supervision?.parked || reviewState(todo)) return false;
   if (todo.repo_gate || todo.pr_status || todo.other_prs?.length) return false;
   return !todo.agents?.some((agent) => !agent.released_at && !agent.dismissed_at) &&
@@ -303,6 +306,19 @@ export function visibleWaitingParent(step: Todo, slotIds: ReadonlySet<string | u
   if (parent?.view?.steps && hubNeedsYou(parent, open)) return id;
 }
 
+/** The to-dos a conversation's own records name: its plans' tasks, the hub's task cards for it and its feed's task
+ *  items. A Core summary row, which carries no origin, counts as handed out here when one of them names it. */
+function handedOutHere(conversation: string, cards: readonly TaskCardMetadata[], feed: readonly FeedItem[], plans: Record<string, TaskPlan>): Set<string> {
+  const ids = new Set<string>();
+  for (const card of cards) if (card.todo_id) ids.add(card.todo_id);
+  for (const item of feed) if (item.ref && (item.kind === "task" || item.kind === "receipt" || item.kind === "review" || item.kind === "report")) ids.add(item.ref);
+  for (const plan of Object.values(plans)) {
+    if (plan.conversation !== conversation) continue;
+    for (const task of plan.tasks) if (task.todo_id) ids.add(task.todo_id);
+  }
+  return ids;
+}
+
 export function assistantEntries(input: AssistantEntriesInput): AssistantEntries {
   const { conversation, main, backgroundSupervisor, feed } = input;
   const owns = (owner: string | undefined) => !input.manager || sameManager(owner, input.manager);
@@ -331,6 +347,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const finished: FinishedItem[] = [];
   const folded = new Set<string>();
   const slots = taskCardSlots(conversation, input.cards ?? [], feed, plans, todos, isMain);
+  const handedOut = handedOutHere(conversation, input.cards ?? [], feed, plans);
   const openOf = openByView(todos);
   // The hub counts the parent once. Include its waiting steps even if a different conversation dispatched them.
   const carried = new Map<string, RankedTask[]>();
@@ -439,7 +456,9 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       const tr = triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, isSuperseded);
       const ended = finishedAt(todo, tr);
       const seenAt = Date.parse(todo.seen_at ?? "");
-      if ((tr.section === "just_done" || tr.section === "done") && status !== "failed" && todo.origin && ended > 0 && now - ended < JUST_DONE_MS &&
+      // a Core summary row carries no origin: one this conversation's own plan, card or feed names was handed out here
+      const handed = todo.origin || (todo.phase !== undefined && handedOut.has(todo.id));
+      if ((tr.section === "just_done" || tr.section === "done") && status !== "failed" && !isSuperseded && handed && ended > 0 && now - ended < JUST_DONE_MS &&
         !isFinishedCleared(input.clearedFinished, todo.id, ended)) {
         // Closed and accepted work is already Done on the To-dos page (#5732); Finished has its own unseen marker.
         finished.push({ kind: "task", key, card, todo, status, fresh: Number.isNaN(seenAt) || seenAt < ended, at: ended });

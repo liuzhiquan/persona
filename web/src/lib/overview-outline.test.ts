@@ -81,6 +81,18 @@ describe("client", () => {
     expect(outlineQuery({ tz: "" })).toEqual({});
   });
 
+  it("moves a node with parent_id, move_to_root, sort_order and kind, and sends only what is set", async () => {
+    apiMock.mockResolvedValue({ id: "x" });
+    await outlineClient.edit("x", { parentId: "g2", sortOrder: 1536.7, kind: "subgroup" });
+    await outlineClient.edit("x", { moveToRoot: true, sortOrder: -1024 });
+    await outlineClient.edit("x", { sortOrder: 0 });
+    expect(apiMock.mock.calls.map(([, init]) => init.json)).toEqual([
+      { parent_id: "g2", sort_order: 1536, kind: "subgroup" },
+      { move_to_root: true, sort_order: -1024 },
+      { sort_order: 0 },
+    ]);
+  });
+
   it("calls every write route with its method", async () => {
     apiMock.mockResolvedValue({ changed: 1, cleared: 2 });
     await outlineClient.ack("a/b", true);

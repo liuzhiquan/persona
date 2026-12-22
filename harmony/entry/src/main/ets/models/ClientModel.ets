@@ -460,9 +460,7 @@ export class ClientModel {
   helloFeaturesList(includeNotify: boolean = !this.detached && this.alerts): string[] {
     return this.connection.helloFeaturesList(includeNotify);
   }
-  private applyCountsRosterReconcile(hub: string): void {
-    this.sessionStore.applyCountsRosterReconcile(hub);
-  }
+  private applyCountsRosterReconcile(hub: string): void { this.sessionStore.applyCountsRosterReconcile(hub); }
   async pushDeviceId(): Promise<string> {
     if (this.cachedPushDeviceId) return this.cachedPushDeviceId;
     let stored = '';
@@ -666,9 +664,7 @@ export class ClientModel {
   isHealthModuleAllowed(): boolean {
     return this.connected && isHealthModuleAllowed(this.features);
   }
-  canPreviewDemoRecordings(): boolean {
-    return this.demo;
-  }
+  canPreviewDemoRecordings(): boolean { return this.demo; }
   mailModuleAllowed(): boolean {
     return this.demo || isHubModuleAllowed(MAIL_MODULE_FEATURE, this.features, this.rememberedHubModules);
   }
@@ -697,18 +693,10 @@ export class ClientModel {
     this.pushRegistered = registered;
     for (const view of this.views.values()) view.setPushRouteRegistered(registered);
   }
-  hasPushRoute(): boolean {
-    return this.demo || hasRegisteredPushRoute(this.pushRegistered);
-  }
-  pushKitDiagnosticsSnapshot(): PushKitDiagnosticsSnapshot {
-    return nativePushKit.diagnosticsSnapshot();
-  }
-  async inspectPushKitToken(): Promise<PushKitDiagnosticsSnapshot> {
-    return await nativePushKit.inspectToken();
-  }
-  getPushKitTokenForCopy(): string {
-    return nativePushKit.getTokenForCopy();
-  }
+  hasPushRoute(): boolean { return this.demo || hasRegisteredPushRoute(this.pushRegistered); }
+  pushKitDiagnosticsSnapshot(): PushKitDiagnosticsSnapshot { return nativePushKit.diagnosticsSnapshot(); }
+  async inspectPushKitToken(): Promise<PushKitDiagnosticsSnapshot> { return await nativePushKit.inspectToken(); }
+  getPushKitTokenForCopy(): string { return nativePushKit.getTokenForCopy(); }
   @Trace forgottenProfile: string = '';
   @Trace forgottenEpoch: number = 0;
   @Trace busy: boolean = false;
@@ -1189,9 +1177,7 @@ export class ClientModel {
   currentWidgetOwnerScope(): string {
     return `${this.profile?.id || ''}\0${this.profile?.manager || ''}\0${this.demo ? '1' : '0'}`;
   }
-  currentWidgetMeetingEpoch(): number {
-    return this.widgetMeetingsEpoch;
-  }
+  currentWidgetMeetingEpoch(): number { return this.widgetMeetingsEpoch; }
   private resetWidgetMeetings(): void {
     this.widgetMeetings = [];
     this.widgetMeetingsScope = '';
@@ -2208,6 +2194,11 @@ export class ClientModel {
     return this.backgroundSeenStore.mainSeenForSession(hubId, this.resolveAssistantManager(managerId), sessionId);
   }
 
+  routinesBackgroundSeenAt(managerId: string = ''): string {
+    const hubId = this.profile.hubId || this.profile.id;
+    return this.backgroundSeenStore.routinesSeenAt(hubId, this.resolveAssistantManager(managerId));
+  }
+
   unseenMainBackgroundCount(sessionId: string, managerId: string = '', timestamps: readonly string[] = []): number {
     const hubId = this.profile.hubId || this.profile.id;
     return this.backgroundSeenStore.countUnseenTimestamps(hubId, this.resolveAssistantManager(managerId), sessionId, timestamps);
@@ -2989,13 +2980,9 @@ export class ClientModel {
     return this.messaging.restoreOutbox(generation, scope);
   }
   private syncOutboxState(): void { this.messaging.syncOutboxState(); }
-  private sessionRow(row: ResourceRow = this.selected): ResourceRow {
-    return this.sessionStore.sessionRow(row);
-  }
+  private sessionRow(row: ResourceRow = this.selected): ResourceRow { return this.sessionStore.sessionRow(row); }
   private inputMachine(id: string): ResourceRow | undefined { return this.sessionStore.inputMachine(id); }
-  private inputMachineOnline(machine: ResourceRow): boolean {
-    return this.sessionStore.inputMachineOnline(machine);
-  }
+  private inputMachineOnline(machine: ResourceRow): boolean { return this.sessionStore.inputMachineOnline(machine); }
   imageLimits(row: ResourceRow = this.selected): ImageLimits {
     // A conversation carries its agent under `launcher`; with only `agent` read, an assistant conversation running
     // codex fell back to claude's limits (review P1).
@@ -5272,9 +5259,7 @@ export class ClientModel {
     this.indexDirectoryArchive();
     this.indexKnowledgeArchive(this.knowledge, this.resources.knowledgeCacheCommittedKind || this.knowledgeKind);
   }
-  private rowUpdatedTimestamp(row: ResourceRow): number {
-    return this.sessionStore.rowUpdatedTimestamp(row);
-  }
+  private rowUpdatedTimestamp(row: ResourceRow): number { return this.sessionStore.rowUpdatedTimestamp(row); }
   private indexDirectoryArchive(): void { this.sessionStore.indexDirectoryArchive(); }
 
   private indexTranscriptArchive(row: ResourceRow, items: readonly TranscriptItem[]): void {
@@ -5353,13 +5338,9 @@ export class ClientModel {
     return this.sessionStore.rowFromArchiveHit(hit);
   }
 
-  private effectiveArchiveHubId(): string {
-    return this.demo ? 'demo' : this.profile.id;
-  }
+  private effectiveArchiveHubId(): string { return this.demo ? 'demo' : this.profile.id; }
 
-  private effectiveArchiveManagerId(): string {
-    return this.demo ? 'demo' : this.profile.manager;
-  }
+  private effectiveArchiveManagerId(): string { return this.demo ? 'demo' : this.profile.manager; }
 
   async askLocalArchive(query: string, scopeKind: 'chats' | 'agents' | 'all' = 'all'): Promise<LocalRagAnswer> {
     const generation = this.connectionGeneration();

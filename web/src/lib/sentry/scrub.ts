@@ -194,16 +194,25 @@ export function scrubSpan(span: StreamedSpan, s: Scrubbers): StreamedSpan {
   return span;
 }
 
-/** text without the page's own host or any IPv4 address in it. */
-function hostless(text: string, s: Scrubbers): string {
-  let host = "";
-  let hostname = "";
+/** An origin's host with and without its port, worked out once for the last one asked: a recording asks for every
+ *  attribute in it (#39011). */
+let hostsFor: { origin: string; hosts: string[] } | null = null;
+function hostsOf(origin: string): string[] {
+  if (hostsFor?.origin === origin) return hostsFor.hosts;
+  let hosts: string[] = [];
   try {
-    ({ host, hostname } = new URL(s.origin));
+    const { host, hostname } = new URL(origin);
+    hosts = [host, hostname];
   } catch {
     // no origin: only addresses go
   }
-  for (const h of [host, hostname]) if (h) text = text.split(h).join("<host>");
+  hostsFor = { origin, hosts };
+  return hosts;
+}
+
+/** text without the page's own host or any IPv4 address in it. */
+function hostless(text: string, s: Scrubbers): string {
+  for (const h of hostsOf(s.origin)) if (h) text = text.split(h).join("<host>");
   return text.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<host>");
 }
 

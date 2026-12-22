@@ -21,6 +21,7 @@
   "done": "Done",
   "copy_all": "Copy all",
   "use_as_context": "Use as context",
+  "add_to_outline": "Add to outline",
   "context_title": "{title} · Message",
   "fork_chat": "Start a new chat",
   "cut_short": "This reply did not complete. Its content is for reference only.",

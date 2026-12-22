@@ -71,6 +71,7 @@ import { ActivityDot } from "./activity-dot";
 import { DropHint, dragHasFiles, RowCheck, rowClick, RowEnd, rowFrameProps, SelectionBar, useFileOps, type OpTarget, type RowOps } from "./files/FileOps";
 import { FilesTree } from "./files/FilesTree";
 import { Empty, FileGlyph, GitDot, GitBadge, useStoredFlag } from "./files/parts";
+import { filesBreadcrumbChipClass, FilesBreadcrumbSegmentFace, filesPathBarClass } from "./files/FilesAtoms";
 
 type Listed = { at: string; listing?: FsListing; error?: string };
 type OpenFile = { path: string; line?: number; to?: number; markdown?: MarkdownAnchor };
@@ -1184,7 +1185,7 @@ function PathBar({ shown, home, session, writable, stacked, history, onBack, onF
     </span>
   );
   return (
-    <div className={cx("flex shrink-0 border-b border-line px-2", stacked ? "flex-col pb-2" : "h-10 items-center gap-1.5")}>
+    <div className={filesPathBarClass(stacked)}>
       <div className={cx("flex shrink-0 items-center gap-0.5", stacked && "min-h-9 flex-wrap")}>
         {/* path history back navigation */}
         <IconButton icon="chevronLeft" label={t("files-nav.back")} onClick={onBack} disabled={!history.back.length} iconSize={16} />
@@ -1207,13 +1208,14 @@ function PathBar({ shown, home, session, writable, stacked, history, onBack, onF
                 aria-current={current ? "location" : undefined}
                 aria-label={s.home ? t("files-nav.home") : undefined}
                 title={s.path}
-                className={cx(
-                  "flex h-6 min-w-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap transition-colors",
-                  current ? "bg-field font-semibold text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-                )}
+                className={filesBreadcrumbChipClass(current)}
               >
-                {s.home ? <Icon name="home" size={13} /> : <span className="truncate">{s.title}</span>}
-                {session === s.path && <span className="shrink-0 rounded-full bg-accent/15 px-1.5 text-xs font-medium text-accent">{t("files-nav.session")}</span>}
+                <FilesBreadcrumbSegmentFace
+                  title={s.title}
+                  home={s.home}
+                  isSession={session === s.path}
+                  sessionBadgeLabel={t("files-nav.session")}
+                />
               </button>
             </span>
           );

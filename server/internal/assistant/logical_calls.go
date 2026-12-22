@@ -176,7 +176,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	}
 	if method == DeviceSessionGet || method == DeviceSessionFollow || method == DeviceSessionUnfollow {
 		// Session lookup and fleet follow/unfollow are manager-side fleet methods
-		// (logicalDevices.Session and logicalDevices.Follow translate the public root
+		// (logicalhistory.LogicalDevices.Session and logicalhistory.LogicalDevices.Follow translate the public root
 		// to its active segment and call session.watch/session.unwatch on the node):
 		// nodes implement neither session.get nor session.follow/session.unfollow.
 		return nil, false, nil

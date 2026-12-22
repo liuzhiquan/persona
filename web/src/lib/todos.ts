@@ -259,6 +259,13 @@ export interface Todo {
   supervision?: Supervision;
   /** Compact collaboration-role stage state while the Labs switch is on; absent off, for older hubs and when none runs. */
   role_pipeline?: import("./task-core-wire").RolePipelineSummary;
+  /** A row built from a Core summary (`GET /tasks`, lib/todo-domain-wire.ts): the manager's phase and why it works, idles
+   *  or needs the owner (task-core.schema.json TaskSummary). Absent on a To-dos row. */
+  phase?: import("./task-core-wire").CoreTaskPhase;
+  working?: import("./task-core-wire").CoreTaskWorking;
+  idle?: import("./task-core-wire").CoreTaskIdle;
+  needs?: import("./task-core-wire").CoreTaskNeeds;
+  ask_pending?: boolean;
   /** How far the work got (`plan` / `develop` / `review` / `merge` / `deploy` / `verify`, #2776); unset on hubs that
    * don't send it, and unknown values draw nothing (lib/todo-stage.ts). */
   stage?: string;
@@ -332,13 +339,28 @@ export function explicitTodoItemType(itemType: Todo["item_type"]): "personal" | 
   }
 }
 
-/** The hub's item type wins, followed by its audience and the task fields sent by older hubs. */
-export function isAgentTask(todo: Pick<Todo, "item_type" | "audience" | "agents" | "supervision" | "origin" | "plan_id" | "brief" | "start_error">): boolean {
+/** The hub's item type wins, followed by its audience and the task fields sent by older hubs. A Core summary row is a
+ *  task (personal to-dos come from their own module), except an expired ask the owner rows carry (`todo_ask_…`). */
+export function isAgentTask(todo: Pick<Todo, "id" | "item_type" | "audience" | "agents" | "supervision" | "origin" | "plan_id" | "brief" | "start_error" | "phase">): boolean {
   const explicit = explicitTodoItemType(todo.item_type);
   if (explicit) return explicit === "task";
   if (todo.audience === "autonomous") return true;
   if (todo.audience === "human") return false;
+  if (todo.phase !== undefined && !todo.id.startsWith("todo_ask_")) return true;
   return Boolean(todo.agents?.length || todo.supervision || todo.origin || todo.plan_id || todo.brief || todo.start_error);
+}
+
+/** Its start waits for a computer or a workspace: the hub's view says so, or a Core summary row's idle reason. */
+export function queuedStart(todo: Pick<Todo, "view" | "idle">): boolean {
+  return todo.view ? todo.view.reason === "queued" : todo.idle?.reason === "queued";
+}
+
+/** Its Agent did not start and no retry took over: the hub's error, or on a Core summary row, which carries no error
+ *  text, `failed_start_superseded` false (sent only beside an error; true is a retry that took over, isSupersededFailedStart),
+ *  or from a manager without that scalar the summary's own reason. */
+export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "idle" | "needs">): boolean {
+  if (todo.start_error || todo.failed_start_superseded === false) return true;
+  return todo.failed_start_superseded === undefined && (todo.idle?.reason === "start_failed" || todo.needs?.kind === "retry");
 }
 
 /** Whether this closed to-do was cancelled, including the legacy supervision-only representation. */
@@ -353,7 +375,7 @@ export function isSupersededFailedStart(todo: Pick<Todo, "view" | "failed_start_
 
 /** Match the hub's closed cursor window, where a failed start is still open for retry unless superseded. */
 export function isClosedForHistory(todo: Todo): boolean {
-  return (Boolean(todo.done_at) && (!todo.start_error || isCancelled(todo))) || isSupersededFailedStart(todo);
+  return (Boolean(todo.done_at) && (!failedToStart(todo) || isCancelled(todo))) || isSupersededFailedStart(todo);
 }
 
 /** "Nobody is working on this" and why ("closed after an error"), for an open to-do the hub found orphaned; undefined
@@ -772,6 +794,51 @@ export function todoSupervisorLabel(todo: Todo, status: TodoStatus, lookup?: Ses
   return held ? t("lib-todos.supervisor_processing") : undefined;
 }
 
+/** The Agent's own asks among a Core summary's `needs` kinds (a question, its plan, a tool, a secret, a form): the
+ *  To-dos page's agent_asks; the others are the task's asks of the owner, which its supervision or ask say. */
+const AGENT_ASK_KINDS: ReadonlySet<string> = new Set(["question", "plan", "tool", "secret", "form"]);
+
+/** The waits of a Core summary row, in the To-dos wait's words, that come from an Agent's run (coreWaitToTodoWait). */
+const AGENT_RUN_WAITS: ReadonlySet<string> = new Set(["external_event", "agent"]);
+
+/** Whether a Core summary row's `needs` is its Agent's own ask (agent_asks) rather than the task's ask of the owner. */
+export function coreAgentAsks(todo: Pick<Todo, "needs">): boolean {
+  return !!todo.needs && AGENT_ASK_KINDS.has(todo.needs.kind);
+}
+
+/** A Core summary row's status when none of its Agents is in the session lists and no view came (rule 6 below): the
+ *  manager's phase and why it works, idles or needs the owner (#38669), as a To-dos row of the same task reads. Idle
+ *  with no reason (put off to Someday, or an older manager) is left to the caller's Not started; a reason or phase this
+ *  build does not know reads as at rest, never Not started. Finished reads unseen only when `seen_at` says so. */
+function corePhaseStatus(todo: Todo): TodoStatus | undefined {
+  switch (todo.phase) {
+    case undefined:
+      return undefined;
+    case "working":
+      return todo.working?.reason === "background" ? "waiting" : todo.working?.reason === "reviewing" ? "follow_up" : "working";
+    case "waiting":
+      // a wait on an Agent's own run (its pull request or outside event, another Agent, a usage limit) brings it back;
+      // a hold of the task's own (parked, a prerequisite, a date, a reply) names no Agent, as a To-dos row without one
+      if (todo.wait?.kind === "usage_limit") return "usage_limit";
+      return todo.wait && AGENT_RUN_WAITS.has(todo.wait.kind) ? "waiting" : undefined;
+    case "needs_you":
+      return coreAgentAsks(todo) ? "needs_you" : "follow_up";
+    case "done":
+    case "cancelled":
+      return "done";
+    case "idle": {
+      const reason = todo.idle?.reason;
+      if (reason === undefined || reason === "not_started") return undefined;
+      if (reason === "queued") return "queued";
+      const seen = Date.parse(todo.seen_at ?? "");
+      return reason === "finished" && seen < Date.parse(todo.idle?.since ?? "") ? "unread" : "follow_up";
+    }
+    case "pending_review":
+    default:
+      return "follow_up";
+  }
+}
+
 /**
  * Todo status rules (the first that holds wins):
  * 0. Didn't start: a task agent opened from a conversation never started and the hub ended it (start_error, #1077)
@@ -785,10 +852,10 @@ export function todoSupervisorLabel(todo: Todo, status: TodoStatus, lookup?: Ses
  * 4. Working: an attached agent is working or starting
  * 4.5 Waiting: an attached agent ended its turn but something brings it back (agentWaits, #3274)
  * 5. Follow-up: every attached agent is stopped (seen, not running, failed to start)
- * 6. Not started: no attached agent
+ * 6. Not started: no attached agent; a Core summary row whose Agents are not at hand reads its phase (corePhaseStatus)
  */
 export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
-  if (todo.start_error) return "failed";
+  if (failedToStart(todo)) return "failed";
   if (todo.done_at) return "done";
   const linkedID = parkInteractionID(todo);
   const ownerAsk = linkedParkOwnerAsk(todo);
@@ -806,7 +873,7 @@ export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
     if (todo.view?.steps && todo.view.steps.total > 0) {
       if (todo.view.section === "waiting" || todo.view.phase === "waiting") return "waiting";
     }
-    return responsibleOf(todo) ? "follow_up" : "not_started";
+    return (!todo.view && corePhaseStatus(todo)) || (responsibleOf(todo) ? "follow_up" : "not_started");
   }
 
   let hasSupervisorWork = false;
@@ -1577,7 +1644,8 @@ export function dockAgents(sessions: Session[], todos: Todo[], conversation: str
   const taskAgents = new Set<string>();
   const manual = new Set<string>();
   for (const t of todos) {
-    if (!t.origin) manual.add(t.id);
+    // a Core summary row carries no origin: it is a task all the same, and its Agents fold under its row
+    if (!t.origin && t.phase === undefined) manual.add(t.id);
     else if (!t.done_at) for (const a of t.agents ?? []) if (!a.released_at) taskAgents.add(`${a.machine_id}/${a.session_id}`);
   }
   const out: DockAgent[] = [];

@@ -239,6 +239,53 @@ func TestRoundBasesStartedSession(t *testing.T) {
 	}
 }
 
+// TestRoundBasesLinkedAtLaunchTime: a started session's link carries its launch time (#38378), which precedes the write
+// by up to the launch slack, and Linked is told that time (#38902). A session started in the round starts it with no
+// read; a round opened between the launch and the write, or a link from an earlier round written again, is read anew,
+// so an earlier round's end never stands for this one.
+func TestRoundBasesLinkedAtLaunchTime(t *testing.T) {
+	opened := time.Now().UTC().Add(-time.Hour)
+	launch := time.Now().UTC().Add(-time.Minute)
+	reads := 0
+	st := &memoryRoundStore{}
+	var b RoundBases
+	b.Linked("todo", session("new"), launch, time.Time{}, true)
+	mark(&b, st, "todo", time.Time{}, opened, launch, ends(map[string]string{"new": "k0"}, &reads), "new")
+	if reads != 0 {
+		t.Fatalf("reads = %d, want none for a session started in the round", reads)
+	}
+	if _, r := roundOf(&b, st, "todo", opened, launch, "new")(session("new"), "k1"); !r.Counts() {
+		t.Error("the first end of a session started at its launch time does not count")
+	}
+
+	reopened := launch.Add(30 * time.Second) // the round opened again during the start
+	st = &memoryRoundStore{}
+	var c RoundBases
+	c.Linked("todo", session("new"), launch, time.Time{}, true)
+	mark(&c, st, "todo", time.Time{}, reopened, launch, ends(map[string]string{"new": "k1"}, &reads), "new")
+	if reads != 1 {
+		t.Fatalf("reads = %d, want the session read when the round opened after its launch", reads)
+	}
+	if _, r := roundOf(&c, st, "todo", reopened, launch, "new")(session("new"), "k1"); r.Counts() {
+		t.Error("an end from before the round's opening counts for a session launched before it")
+	}
+
+	st, reads = &memoryRoundStore{}, 0
+	var d RoundBases
+	mark(&d, st, "todo", time.Time{}, opened, opened.Add(time.Minute), ends(map[string]string{"s": "k1"}, &reads), "s") // round 1's start, read now
+	round2 := time.Now().UTC().Add(time.Second)                                                                         // opened after that read
+	relaunch := round2.Add(time.Second)                                                                                 // released, then written again at a launch time
+	d.Linked("todo", session("s"), relaunch, time.Time{}, false)
+	reads = 0
+	mark(&d, st, "todo", time.Time{}, round2, relaunch, ends(map[string]string{"s": "k2"}, &reads), "s")
+	if reads != 1 {
+		t.Fatalf("reads = %d, want the link written again read anew, not round 1's start", reads)
+	}
+	if _, r := roundOf(&d, st, "todo", round2, relaunch, "s")(session("s"), "k2"); r.Counts() {
+		t.Error("round 1's start stood for round 2: an end from before the link counts")
+	}
+}
+
 // TestRoundBasesOfflineComputer: a link on a computer that is not on its current connection is not read, and has no
 // start until a later Mark finds it there.
 func TestRoundBasesOfflineComputer(t *testing.T) {

@@ -57,8 +57,9 @@ func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, i
 	if !ok {
 		return false
 	}
-	// Replay compares only intent. Language and route version are admission metadata.
-	digest, err := startops.Digest(input)
+	digestInput := input
+	digestInput.Handoff = input.Handoff.WithoutReviewGeneration()
+	digest, err := startops.Digest(digestInput)
 	if err != nil {
 		apierr.Call(w, err)
 		return true

@@ -26,7 +26,7 @@
           "entry_choices": [
             {
               "scope": "web:regular", "region_id": "core/composer.actions", "id": "core/composer.meter",
-              "slots": ["in-composer", "bottom-bar"], "variants": ["bar", "ring"], "visibilities": ["pinned", "more", "hidden"]
+              "slots": ["in-composer-left", "in-composer-right", "bottom-bar"], "variants": ["bar", "ring"], "visibilities": ["pinned", "more", "hidden"]
             },
             {"scope": "web:regular", "region_id": "core/composer.actions", "id": "core/composer.tools", "variants": []}
           ]
@@ -38,7 +38,7 @@
             {
               "op": "set_slot",
               "target": {"scope": "web:regular", "region_id": "core/composer.actions", "id": "core/composer.meter"},
-              "slot": "in-composer"
+              "slot": "in-composer-right"
             },
             {
               "op": "set_entry_variant",

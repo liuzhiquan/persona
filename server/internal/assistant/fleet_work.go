@@ -153,6 +153,6 @@ var wakeGrace = 5 * time.Minute
 
 // decorateAwaits is the root reader adapter for the fleetstate projection of the
 // same name (#5096); the ask-text memo stays root-owned.
-func decorateAwaits(sess *proto.Session, asks askReader) {
-	fleetstate.DecorateAwaits(sess, fleetstate.AskTextFunc(asks.of))
+func decorateAwaits(sess *proto.Session, asks fleetstate.AsksReader) {
+	fleetstate.DecorateAwaits(sess, fleetstate.AskTextFunc(asks.Of))
 }
