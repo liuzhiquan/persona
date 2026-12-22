@@ -498,6 +498,44 @@ func switchedTo(t *testing.T, ctx context.Context, database *db.DB, hub *autonom
 	hub.mu.Unlock()
 }
 
+// The hub's report that the node queued the owner's app message comes over another connection than the session list, so
+// it may come once the turns behind a running one are listed: the owner's turn, whose start took the mark of the
+// third-party message sent after it, runs still, or ended, or the message's own turn runs. The mark comes back: the
+// message's own turn asks the owner. A turn after it asks once more only where the message's own had started.
+func TestAReportTheHubSendsLateGivesTheMarkBack(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		late []string // what the list shows before the report comes, after the turn ahead ended
+		want []bool   // the turns from the report on: the owner's (when it runs still), the message's own, the next ones
+	}{
+		{"the_owners_turn_runs_still", []string{proto.StatusWorking}, []bool{true, true, false}},
+		{"the_owners_turn_ended", []string{proto.StatusWorking, proto.StatusDone}, []bool{true, false}},
+		{"the_messages_own_turn_runs", []string{proto.StatusWorking, proto.StatusDone, proto.StatusWorking}, []bool{true, true, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			svc, hub, _, _ := relayService(t, relayAnswers{})
+			listedQueue(svc, hub, proto.StatusIdle)
+			sendOwnerText(t, ctx, svc, "app-1", "Please also run the tests")
+			sendQuote(t, ctx, svc, "quote-1")
+			listedQueue(svc, hub, proto.StatusWorking) // the turn ahead
+			listedQueue(svc, hub, proto.StatusDone)
+			for _, status := range tc.late {
+				listedQueue(svc, hub, status)
+			}
+			sent := map[string]any{"session_id": "main-sess", "client_msg_id": "app-1", "text": "Please also run the tests"}
+			report, _ := json.Marshal(assistantwire.QueuedInput("server", sent))
+			svc.InputQueued(report)
+			for i, want := range tc.want {
+				if got := turnAsks(t, ctx, svc, hub, fmt.Sprintf("ix_late_report_%d", i)); got != want {
+					t.Fatalf("turn %d since the late report asked the owner: %v, want %v (all: %v)", i, got, want, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // One app message sent twice under its id (a retry): first while no turn is seen running, then, after a third-party
 // message, once one is. The node answers it queued. It keeps the place of its first send, ahead of the third-party
 // message, which keeps its mark for its own turn; the turn after it asks nothing.

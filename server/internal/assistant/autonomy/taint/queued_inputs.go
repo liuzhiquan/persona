@@ -37,6 +37,10 @@ type queueSeen struct {
 // maxPendingSends bounds the sends of one input (one text sent again with no id) kept for the node's answer.
 const maxPendingSends = 8
 
+// unnamedSend is the input that stands, in Tracker.extDataPending, for the sends the manager heard of with neither an id
+// nor words (one of a client that is not a person's): the node's answer names an input no send is known of.
+const unnamedSend = "unnamed"
+
 // pendingSends are the sends of an input made while no turn was seen running, oldest first, by when each went
 // (Tracker.extDataSeq): one the node answers queued takes its place where it went (placeQueuedLocked).
 type pendingSends struct {
@@ -103,9 +107,11 @@ func (e *Tracker) InputQueued(machine, session, clientMsgID, text string, now ti
 
 // placeQueuedLocked gives the input key on machine that the node answered queued (tried), which has no place in line,
 // one: where its send went while no turn was seen running (ahead of the messages sent after it); with no such send
-// known (a picture with no words, a send the manager heard of late), ahead of the line's first mark, failing closed;
-// else at the end. At the head of the machine's line it waits out the start the entry behind it waited out: a turn not
-// seen yet runs ahead of both.
+// known (one the manager heard of with no id, or late), ahead of the line's first mark, failing closed; else at the
+// end. At the head of the machine's line it waits out the start the entry behind it waited out: a turn not seen yet
+// runs ahead of both. The answer may come late, after turn starts took the marks of messages sent after it (it comes
+// over another connection than the session list): the last mark they took comes back too, ahead of the line
+// (takenAfterLocked).
 func (e *Tracker) placeQueuedLocked(machine, session, key string, line []externalDataMark, tried bool, now time.Time) []externalDataMark {
 	_, running := e.extDataRunning[session]
 	e.extDataSeq++
@@ -123,7 +129,40 @@ func (e *Tracker) placeQueuedLocked(machine, session, key string, line []externa
 			m.wait, line[j].wait = line[j].wait, 0
 		}
 	}
-	return slices.Insert(line, at, m)
+	line = slices.Insert(line, at, m)
+	if !pending { // the send the manager heard of with no name is its best guess
+		sent, pending = e.pendingLocked(ranKey{session: session, id: unnamedSend}, now)
+	}
+	if back, ok := e.takenAfterLocked(machine, session, sent, pending, now); ok {
+		line = slices.Insert(line, 0, back)
+	}
+	return line
+}
+
+// takenAfterLocked takes back, for the head of the line, the last mark that a turn's start took in session on machine of
+// a message sent after sent, whether that turn runs still, ended, or the owner's words ended its marks. An input sent at
+// sent was queued ahead of the message, so each start that took such a mark ran the input before it: the message of the
+// last one has not run, or runs now. It waits out no start: the one that took it went by. With no send known, any
+// message may stand behind the input: the last mark comes back, once for each message (given).
+func (e *Tracker) takenAfterLocked(machine, session string, sent uint64, known bool, now time.Time) (externalDataMark, bool) {
+	var last externalDataMark
+	drop := func() {}
+	look := func(m externalDataMark, d func()) {
+		if m.on(machine) && m.taken > last.taken && !m.expired(now) && (known && m.sent > sent || !known && !m.given) {
+			last, drop = m, d
+		}
+	}
+	forTurnKeys(e.extDataTaken, machine, session, func(k externalDataKey, m externalDataMark) {
+		look(m, func() { delete(e.extDataTaken, k) })
+	})
+	for k, m := range e.extDataRan {
+		if k.session == session {
+			look(m, func() { delete(e.extDataRan, k) })
+		}
+	}
+	drop()
+	last.wait, last.given, last.at = 0, !known, now
+	return last, last.taken > 0
 }
 
 // pendingLocked takes the oldest send of input k still waiting for the node's answer, within ExternalDataTurnTTL.
@@ -215,9 +254,10 @@ func (e *Tracker) InputSent(machine, session, key string, now time.Time) {
 // An id sent again keeps the place of its first send (the manager hears of one send both as the owner's words and as
 // the app's message): the place it has, or, first heard of while no turn was seen running, where that send went, ahead
 // of the messages sent after it, now that a turn is seen running as it goes in. A text sent again with no id gets a
-// place of its own. None where the node reports the conversation's turns.
+// place of its own. A send with neither (key "") gets none, only its answer does: it is kept for that (unnamedSend).
+// None where the node reports the conversation's turns.
 func (e *Tracker) placeInputLocked(machine, session, key string, now time.Time) {
-	if key == "" || e.reportsLocked(externalDataKey{machine: machine, session: session}, now) {
+	if e.reportsLocked(externalDataKey{machine: machine, session: session}, now) {
 		return
 	}
 	line, k, id := e.extDataLines[session], ranKey{session: session, id: key}, strings.HasPrefix(key, "id:")
@@ -227,6 +267,8 @@ func (e *Tracker) placeInputLocked(machine, session, key string, now time.Time) 
 	e.extDataSeq++
 	_, running := e.extDataRunning[session]
 	switch {
+	case key == "":
+		e.pendLocked(ranKey{session: session, id: unnamedSend}, e.extDataSeq, now)
 	case !running:
 		e.pendLocked(k, e.extDataSeq, now)
 	case id && e.pendingBeforeLocked(k, e.extDataSeq, now):
