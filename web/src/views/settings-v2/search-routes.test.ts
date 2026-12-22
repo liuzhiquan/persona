@@ -22,7 +22,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["general", { category: "hub" }, ["hubs"]],
   ["general", { category: "safety" }, ["outward-confirmation"]],
   ["appearance", { category: "appearance" }, [
-    "appearance", "theme", "surface-style", "theme-color", "extension-theme", "typography", "text-size", "chat-width", "chat-composer-width", "tray-height", "font",
+    "appearance", "theme", "surface-style", "theme-color", "reply-highlight", "extension-theme", "typography", "text-size", "chat-width", "chat-composer-width", "tray-height", "font",
     "icons-nav", "agent-icon-backdrop", "agent-engine-badge", "sidebar-icons", "directions-max-visible", "directions-order", "sidebar-time-sort", "phone-nav", "turn-loading",
     "turn-loading-icon", "turn-loading-surface", "assistant-token-speed", "conversation-topics-bar", "nav-rail-side",
   ]],
@@ -149,7 +149,7 @@ describe("Settings v2 search destinations", () => {
       "ui-customization": "appearance", "safe-ui-escape": "appearance", "scroll-mode": "appearance", "sidebar-visibility": "appearance",
       "interface-layout": "interface-layout",
       // MemoryPage, RepositoriesPage, SkillsPage, AutomationPage (Admission subpage)
-      knows: "memory", repositories: "repositories", "main-tool-surface": "skills", "tools-mcp": "skills", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation",
+      knows: "memory", repositories: "repositories", "main-tool-surface": "skills", "tools-mcp": "skills", "cli-skills": "skills", "saved-prompts": "skills", admission: "automation", "admission-per-machine": "automation",
     };
     expect(new Set(V2_EXTRA_SEARCH.map(({ anchor }) => anchor))).toEqual(new Set(Object.keys(extraOwners)));
     for (const { anchor, labelKey } of V2_EXTRA_SEARCH) {

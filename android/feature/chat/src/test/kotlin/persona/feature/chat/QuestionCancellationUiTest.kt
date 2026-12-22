@@ -8,9 +8,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
@@ -91,6 +97,8 @@ class QuestionCancellationUiTest {
             }
         }
         rule.onAllNodesWithText("手机准备好验收了吗？").onFirst().assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
         rule.onNodeWithContentDescription(close).assertIsEnabled().performClick()
         assertEquals(listOf(triageQuestion.id to Resolution(cancel = true)), sent)
         rule.onNodeWithContentDescription(close).assertDoesNotExist()
@@ -175,6 +183,8 @@ class QuestionCancellationUiTest {
                 }, null, {}, folds = RequestFolds(setOf(question.id)))
             }
         }
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
         rule.onNodeWithContentDescription(close).performClick()
         rule.onNodeWithContentDescription(close).assertIsNotEnabled().performClick()
         assertEquals(listOf(Resolution(cancel = true)), sent)
@@ -232,6 +242,105 @@ class QuestionCancellationUiTest {
         rule.onNode(hasContentDescription(close) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(listOf(Resolution(cancel = true)), sent)
         rule.onNodeWithContentDescription(close).assertDoesNotExist()
+    }
+
+    @Test fun closeMountAndRecreationIgnoreEarlyPointerThenAllowDeliberateTap() {
+        val sent = mutableListOf<Resolution>()
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            PersonaTheme(reduceMotion = true) {
+                InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
+            }
+        }
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithContentDescription(close).assertIsEnabled().performTouchInput { click() }
+        assertTrue(sent.isEmpty())
+
+        restoration.emulateSavedInstanceStateRestore()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithContentDescription(close).performTouchInput { click() }
+        assertTrue(sent.isEmpty())
+
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(close).performTouchInput { click() }
+        assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    @Test fun toDecideSkipIgnoresEarlyPointerThenAllowsOneDeliberateTapAfterRefresh() {
+        var request by mutableStateOf(question)
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                ToDecidePanel(ToDecideCard(request, false), listOf(request.id), 0, ToDecideState(request.id), 600.dp,
+                    null, busy = false, uncertain = false, linkVisible = false, blocked = null,
+                    onViewSource = null, onAnswer = { sent += it })
+            }
+        }
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithText("Skip").assertIsEnabled().performTouchInput { click() }
+        assertTrue(sent.isEmpty())
+
+        rule.mainClock.advanceTimeBy(500)
+        rule.runOnIdle { request = question.copy(summary = "Refreshed request state") }
+        rule.waitForIdle()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithText("Skip").performTouchInput { click() }
+        assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    @Test fun closeStateRefreshDoesNotCancelOrRestartTheTapGuard() {
+        var request by mutableStateOf(question)
+        var dark by mutableStateOf(false)
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                InteractionPanel(listOf(request), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
+            }
+        }
+        rule.mainClock.advanceTimeBy(500)
+        rule.runOnIdle { dark = true; request = question.copy(summary = "Refreshed request state") }
+        rule.waitForIdle()
+        assertTrue(sent.isEmpty())
+        rule.onNodeWithContentDescription(close).performTouchInput { click() }
+        assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    @Test fun appResumeRearmsCloseAgainstAnEarlyPointer() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = registry
+        }
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                PersonaTheme(reduceMotion = true) {
+                    InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(500)
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(close).performTouchInput { click() }
+        assertTrue(sent.isEmpty())
+
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(close).performTouchInput { click() }
+        assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    @Test fun accessibilityCloseDoesNotWaitForThePointerGuard() {
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
+            }
+        }
+        rule.onNodeWithContentDescription(close).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf(Resolution(cancel = true)), sent)
     }
 
     @Test fun screenshotsAcrossStylesAndReceiptNeverClaimsAnAnswer() {

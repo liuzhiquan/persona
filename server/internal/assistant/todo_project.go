@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -59,15 +60,11 @@ func ownProject(e *kb.Engine, t Todo) *kb.Project {
 
 // setCreatedDirection resolves creation context once and stores even an unassigned direction.
 func (s *Service) setCreatedDirection(ctx context.Context, row *db.TodoRow) {
-	row.DirectionID = strings.TrimSpace(row.DirectionID)
-	if row.DirectionID == "" && !row.DirectionStored {
-		if s.isLeader(ctx, row.Origin) {
-			row.DirectionID = row.Origin
-		} else if parent, ok := s.todoNow(row.PartOf); ok {
-			row.DirectionID = parent.DirectionID
-		}
-	}
-	row.DirectionStored = true
+	tododir.SetCreatedDirection(row, s.todoNow,
+		func(t Todo) (string, bool) { return t.DirectionID, t.directionStored },
+		func(t Todo) string { id, _, _ := s.directionForTodo(ctx, t); return id },
+		Todo{Supervision: &Supervision{Supervisor: row.Origin}},
+		func(id string) bool { return s.isLeader(ctx, id) })
 }
 
 // directionForTodo resolves the one current direction above a todo. A worker supervised by a task-leader Agent first
@@ -88,25 +85,13 @@ func (s *Service) directionForTodo(ctx context.Context, t Todo) (string, *direct
 			return "", nil, false
 		}
 	}
-	cfg := s.settings(ctx)
-	if lead == "" || lead == cfg.Main {
+	if !s.isLeader(ctx, lead) {
 		return "", nil, false
 	}
-	found := false
-	for _, id := range cfg.Leaders {
-		if id == lead {
-			found = true
-			break
-		}
+	if d := s.directionOf(lead); d != nil && d.EndedAt == nil {
+		return lead, d, true
 	}
-	if !found {
-		return "", nil, false
-	}
-	d := s.directionOf(lead)
-	if d == nil || d.EndedAt != nil {
-		return "", nil, false
-	}
-	return lead, d, true
+	return "", nil, false
 }
 
 // uniqueLeaderSupervisorAbove validates leaderAbove instead of accepting its first map-order match. Historical and

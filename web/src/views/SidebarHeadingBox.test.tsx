@@ -7,6 +7,7 @@
 // jsdom lays nothing out: this checks the box every heading's row takes and the token behind it;
 // web/e2e/sidebar-heading-spacing.mjs measures the gaps in Chrome. iOS did the same in #10561 (SidebarHeadingBox).
 import { readFileSync } from "node:fs";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -91,6 +92,7 @@ const foldAll = async (titles: string[], folded: boolean) => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -1137,6 +1138,9 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 	}
 	// The new Agent's work is a new round of its supervision: an earlier round's acceptance is history now (#11553).
 	s.startSupervisionRound(ctx, id)
+	if t, ok := s.todoNow(id); ok {
+		s.syncRolePipelineTaskReview(ctx, t, rolepipeline.TaskReviewTakenOver, "", time.Now().UTC())
+	}
 	t, _ := s.todoNow(id)
 	return formatTodo(t), nil
 }
@@ -1658,6 +1662,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		defer s.leaderStarts.Add(-1)
 	}
 	t.Permission = strings.TrimSpace(t.Permission)
+	ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 	mid, sid, err := s.startTaskAgent(ctx, &t, retry)
 	waitForReconnect := func(err error) bool {
 		if errors.Is(err, startfailure.ErrStillPending) && t.reconnectReplay {
@@ -1697,6 +1702,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		defer rcancel()
 		ctx = rctx
+		ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 		mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 	} else if !t.reconnectReplay && t.startAttempt == nil && !t.startWithoutReplay() && err != nil && ctx.Err() == nil && !models.StartStalled(err) &&
 		!errors.As(err, &quota) && !errors.As(err, &wsWait) && !errors.As(err, &blocked) && !workflowbudget.IsPaused(err) && !stoploss.IsBlocked(err) {
@@ -1723,12 +1729,14 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 				s.waitMachineBack(ctx, t.Machine)
 			}
 			if ctx.Err() == nil {
+				ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 				mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 			}
 		} else if shouldRetry {
 			s.logf("task %s: start: %v; retrying", t.TodoID, err)
 			select {
 			case <-time.After(s.taskStartRetry()):
+				ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 				mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 			case <-ctx.Done():
 			}

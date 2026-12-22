@@ -4,10 +4,10 @@
   "clusters_title": "主题簇",
   "axis": "分组轴",
   "axis_category": "分类",
-  "axis_direction": "方向",
+  "axis_direction": "所属方向对话",
   "axis_project": "项目",
   "cluster_ungrouped": "未分组",
-  "cluster_total": "{count} 项",
+  "cluster_total": "共 {count} 项（含已结束）",
   "cluster_open": "{count} 活跃",
   "cluster_needs_you": "{count} 待你",
   "show_history": "显示历史（{count}）",
@@ -62,5 +62,8 @@
   "duration_days": "{count} 天",
   "duration_hours": "{count} 小时",
   "duration_minutes": "{count} 分钟",
-  "duration_seconds": "{count} 秒"
+  "duration_seconds": "{count} 秒",
+  "recheck_badge": "可能已过时 · 请确认是否仍需处理",
+  "status_label": "当前：{status}",
+  "owner_label": "归属：{name}"
 }

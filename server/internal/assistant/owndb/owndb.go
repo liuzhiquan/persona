@@ -176,7 +176,7 @@ var errAlreadyMoved = errors.New("filled by another start")
 // hasItsData: the database at url is filled with the manager's data (its copy went through, db.MovedIn); errNotItsData
 // when not yet.
 func hasItsData(ctx context.Context, url string) error {
-	d, err := db.Open(ctx, url, db.ManagerSet)
+	d, err := db.Open(ctx, url, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func hasItsData(ctx context.Context, url string) error {
 
 // markFresh records in its own database that it is its data's from the start (a fresh install).
 func markFresh(ctx context.Context, url string) error {
-	d, err := db.Open(ctx, url, db.ManagerSet)
+	d, err := db.Open(ctx, url, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return err
 	}
@@ -208,12 +208,12 @@ func MovedOut(ctx context.Context, shared string) bool {
 // moveData copies the manager's tables from the shared database into its own, while nothing else uses them there,
 // once it made sure there is room for them; then the shared database records that they left.
 func moveData(ctx context.Context, shared string, own managerconf.OwnDatabase, logf func(string, ...any)) (db.CopyReport, error) {
-	from, err := db.Open(ctx, shared, db.ManagerSet)
+	from, err := db.Open(ctx, shared, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return db.CopyReport{}, fmt.Errorf("the hub's database: %w", err)
 	}
 	defer from.Close()
-	to, err := db.Open(ctx, own.URL, db.ManagerSet)
+	to, err := db.Open(ctx, own.URL, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return db.CopyReport{}, fmt.Errorf("its own database: %w", err)
 	}

@@ -60,12 +60,13 @@ export type AssistantModelNotice = (text: string, tone?: AssistantModelNoticeTon
 /** PUT …/model {launcher, model?, effort?, machine_id}: kept for the conversation. Drawn at once; put back, with the hub's
  *  words (out of the computer's scope, gone, another engine than the chat runs, can't run assistant chats…), if it says
  *  no. */
-async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotice, canSwitch: boolean): Promise<boolean | "handoff"> {
+async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotice, canSwitch: boolean,
+  onSavingPick?: (saving: boolean) => void): Promise<boolean | "handoff"> {
   const before = s.model_pick;
-  // a pinned pick stays pinned when another model is picked (the hub keeps the pin; docs/assistant/model-config.md
-  // "Pinning a conversation's model")
-  upsertSession({ ...s, model_pick: before?.pinned ? { ...pick, pinned: true } : pick });
+  onSavingPick?.(true);
   try {
+    // A pinned pick stays pinned when another model is picked (docs/assistant/model-config.md).
+    upsertSession({ ...s, model_pick: before?.pinned ? { ...pick, pinned: true } : pick });
     await api(conversationModelPath(s), { method: "PUT", json: conversationModelBody(s, pick) });
     return true;
   } catch (e) {
@@ -73,6 +74,8 @@ async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotic
     if (canSwitch && e instanceof ApiError && e.body.reason === "explicit_switch_required" && e.body.delivered === "none") return "handoff";
     notify(t("chat-sessiondialogs.change_failed", { error: errorText(e) }), "error");
     return false;
+  } finally {
+    onSavingPick?.(false);
   }
 }
 
@@ -187,6 +190,8 @@ export interface AssistantModelPanelProps {
   onKeepPin?: (session: Session, pinned: boolean) => boolean | Promise<boolean>;
   /** Controlled persisted-pick writer replacing `PUT .../model` + `upsertSession`. */
   onKeepPick?: (session: Session, pick: ModelPick) => boolean | Promise<boolean>;
+  /** The host may need to stay mounted while the optimistic pick hides its trigger. */
+  onSavingPick?: (saving: boolean) => void;
   /** Controlled pick reset replacing `dropConversationPick` and page-local pick reset. */
   onDropPick?: (session?: Session) => boolean | void | Promise<boolean | void>;
   /** Controlled page-local/draft pick writer replacing `pickLauncher` / `pickModel` / `pickEffort`. */
@@ -429,6 +434,7 @@ function AssistantModelPanelView({
   quotas: controlledQuotas,
   getLatestSession,
   onKeepPick,
+  onSavingPick,
   onKeepPin,
   canPin,
   onDropPick,
@@ -621,7 +627,7 @@ function AssistantModelPanelView({
     }
     if (s && chat.kept) {
       if (!canSwitch || !assistantSpecSwitchNeeded(s, pick, target, targetEngine)) {
-        const result = onKeepPick ? await onKeepPick(s, pick) : await keepPick(s, pick, notify, canSwitch);
+        const result = onKeepPick ? await onKeepPick(s, pick) : await keepPick(s, pick, notify, canSwitch, onSavingPick);
         if (result !== "handoff") return result;
       }
       const switchTarget: ModelPick = !pick.launcher && target ? { ...pick, launcher: target.name } : pick;

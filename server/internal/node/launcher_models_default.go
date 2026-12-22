@@ -3,11 +3,13 @@ package node
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -266,7 +268,8 @@ func (n *Node) localCLIDefault(agent, name string, models []proto.AgentModel) *p
 		var orch *proto.OrchestratorConfig
 		if proto.IsOrchestratorModelID(modelID) {
 			effort = ""
-			orch = parseAgyOrchestratorSettings(raw, models)
+			b, _ := json.Marshal(raw)
+			orch = panebind.ParseAgyOrchestratorJSON(b, models)
 		}
 		return &proto.LocalCLIDefault{
 			Model:          modelID,
@@ -307,27 +310,4 @@ func (n *Node) localCLIDefault(agent, name string, models []proto.AgentModel) *p
 	default:
 		return nil
 	}
-}
-
-func parseAgyOrchestratorSettings(raw map[string]any, models []proto.AgentModel) *proto.OrchestratorConfig {
-	m, ok := raw["orchestrator"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	resolve := func(rawVal any) string {
-		s, _ := rawVal.(string)
-		s = strings.TrimSpace(s)
-		if s == "" || agyCatalogIsOrchestrator(s, models) {
-			return ""
-		}
-		id := agyResolveRoleID(s, models)
-		if agyCatalogIsOrchestrator(id, models) {
-			return ""
-		}
-		return id
-	}
-	return (&proto.OrchestratorConfig{
-		Planner:  resolve(m["planner"]),
-		Executor: resolve(m["executor"]),
-	}).Normalized()
 }

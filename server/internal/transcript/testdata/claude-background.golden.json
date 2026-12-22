@@ -1,6 +1,7 @@
 {
   "items": [
     {
+      "assistant_round": "a5f43bb257aca00c3f1695e2f0b43baafc8ecd2cf8cb8224315a118577c9c3b0",
       "id": "a34b1f98-f9f2-74d0-5d33-d0739be62e75#0",
       "seq": 1,
       "ts": "2026-01-01T00:00:00.344Z",
@@ -55,6 +56,7 @@
       }
     },
     {
+      "assistant_round": "476af39ac76dc2095024fbffed876c6f80b8281be9d69d6b5d05c7aabbcd5467",
       "id": "da4ab3ab-2498-2228-f530-2550cb98e9bf#0",
       "seq": 4,
       "ts": "2026-01-07T12:24:10.213Z",
@@ -124,6 +126,7 @@
       }
     },
     {
+      "assistant_round": "b99ad49993d15081bff71556b550c627a6c2bb24c9549ad96daad645628a4a41",
       "id": "bf609f85-f948-14a4-820a-dd90d9f2e299#0",
       "seq": 8,
       "ts": "2026-01-07T12:25:04.441Z",

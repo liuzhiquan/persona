@@ -257,6 +257,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies to tasks opened from now on",
 			Value: "true or false",
 		},
+		"assistant.daemon_alert_targets": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_daemon_alert_targets"),
+			About: "Explicit conversation ids allowed to receive personad daemon-alert wake requests. Empty denies every alert. " +
+				"Only active, non-Space, non-outside direction supervisors are eligible; main, ordinary, guest, background, archived and side conversations are refused",
+			Value: "JSON array of conversation ids, or a comma-separated string",
+		},
 		"assistant.promise_check": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_promise_check"),
 			About: "on (the default): after a main or direction-lead reply with a narrow explicit follow-up promise and no recorded to-do, task dispatch, follow-up schedule or question card in the same turn, queue one advisory to record the work or explicitly decline it; never blocks or rewrites the reply",
@@ -1307,6 +1313,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.conversation_topics_context":         "title_conversation_topics_context",
 	"assistant.conversation_topics_auto":            "title_conversation_topics_auto",
 	"assistant.main_tasks_quiet":                    "title_main_tasks_quiet",
+	"assistant.daemon_alert_targets":                "title_daemon_alert_targets",
 	"assistant.promise_check":                       "title_promise_check",
 	"assistant.supervised_tasks_quiet_unread":       "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact":                   "title_idle_auto_compact",

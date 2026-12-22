@@ -27,7 +27,7 @@ import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
-import { getState, reset as resetStore, subscribe } from "../../lib/store";
+import { getState, refreshAssistant, reset as resetStore, subscribe } from "../../lib/store";
 import { BYTES_PER_GIB, type AdmissionView } from "./admission-api";
 import { AdmissionSettingsPage } from "./AdmissionSettingsPage";
 import { SettingsV2Shell } from "./SettingsV2Shell";
@@ -120,6 +120,76 @@ function makeView(overrides?: Partial<AdmissionView>): AdmissionView {
     ],
     ...overrides,
   };
+}
+
+function makeViewWithoutOverrides(overrides?: Partial<AdmissionView>): AdmissionView {
+  const view = makeView(overrides);
+  return { ...view, settings: { ...view.settings, machines: {} } };
+}
+
+function machineOverrideGroup(): HTMLElement {
+  const group = host.querySelector<HTMLElement>('[data-settings-group="admission-per-machine"]');
+  expect(group).not.toBeNull();
+  return group!;
+}
+
+function machineOverrideToggle(): HTMLButtonElement {
+  const toggle = machineOverrideGroup().querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]');
+  expect(toggle).not.toBeNull();
+  return toggle!;
+}
+
+function expectMachineOverrideOpen(open: boolean) {
+  expect(machineOverrideToggle().getAttribute("aria-expanded")).toBe(String(open));
+  const body = machineOverrideGroup().querySelector(".rounded-card");
+  expect(body).not.toBeNull();
+  expect(body!.closest("[inert]") !== null).toBe(!open);
+}
+
+async function settleMachineOverrideFold() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await flush();
+}
+
+function installAdmissionFetch(view: AdmissionView, assistant: Record<string, unknown> = {}) {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input).split("?")[0];
+    if (path.endsWith("/assistant/admission")) return json(view);
+    if (path.endsWith("/assistant")) return json({ manager: "assistant", start_requested_tasks: true, ...assistant });
+    if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
+    if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
+    if (path.endsWith("/agents/triage")) return json({ enabled: false });
+    if (path.endsWith("/managers")) {
+      return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true }] });
+    }
+    return json({});
+  });
+}
+
+async function renderAdmissionDirect(view: AdmissionView) {
+  vi.stubGlobal("fetch", installAdmissionFetch(view));
+  await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+  await flush();
+}
+
+async function renderAdmissionShell(
+  view: AdmissionView,
+  path = "/settings?tab=automation&sub=admission",
+  assistant: Record<string, unknown> = {},
+) {
+  vi.stubGlobal("fetch", installAdmissionFetch(view, assistant));
+  history.replaceState(null, "", path);
+  await act(async () => {
+    root.render(
+      <Suspense fallback={null}>
+        <SettingsV2Shell onToggleSidebar={() => {}} />
+      </Suspense>,
+    );
+  });
+  await act(async () => vi.dynamicImportSettled());
+  await flush(12);
 }
 
 function installObservers() {
@@ -464,6 +534,144 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     });
     await flush();
     expect(host.querySelector('[data-settings-v2-page="automation-admission"]')?.getAttribute("data-admission-revision")).toBe("9");
+  });
+
+  it("folds only per-computer overrides by default and supports a manual round trip", async () => {
+    await renderAdmissionDirect(makeViewWithoutOverrides());
+
+    expectMachineOverrideOpen(false);
+    expect(host.querySelector('[data-settings-group="admission-machines"] [data-group-title] button')).toBeNull();
+    expect(host.querySelector('[data-settings-group="admission-global"] [data-group-title] button')).toBeNull();
+    expect(machineOverrideGroup().querySelector("[data-settings-group]")).toBeNull();
+    expect(machineOverrideGroup().querySelectorAll('[data-group-title] button[aria-expanded]')).toHaveLength(1);
+
+    await act(async () => machineOverrideToggle().click());
+    await flush();
+    expectMachineOverrideOpen(true);
+    const input = host.querySelector<HTMLInputElement>('[data-admission-input="machine-laptop-min-memory"]')!;
+    expect(input.closest("[inert]")).toBeNull();
+    await act(async () => setInputValue(input, "9"));
+    expect(input.value).toBe("9");
+
+    await act(async () => machineOverrideToggle().click());
+    await settleMachineOverrideFold();
+    expectMachineOverrideOpen(false);
+  });
+
+  it("reveals saved machine overrides and a newly introduced machine validation error", async () => {
+    await renderAdmissionDirect(makeView());
+    expectMachineOverrideOpen(true);
+
+    await act(async () => machineOverrideToggle().click());
+    await settleMachineOverrideFold();
+    expectMachineOverrideOpen(false);
+
+    const machineMemory = host.querySelector<HTMLInputElement>('[data-admission-input="machine-laptop-min-memory"]')!;
+    await act(async () => setInputValue(machineMemory, "0"));
+    await flush();
+    expectMachineOverrideOpen(true);
+    const alert = machineOverrideGroup().querySelector('[data-admission-thresholds="machine-laptop"] [role="alert"]')!;
+    expect(alert.textContent).toContain("must be greater than 0");
+    expect(alert.closest("[inert]")).toBeNull();
+  });
+
+  it("reveals an unsaved machine draft but respects a later manual fold across global edits and refreshes", async () => {
+    await renderAdmissionDirect(makeViewWithoutOverrides());
+    expectMachineOverrideOpen(false);
+
+    const machineMemory = host.querySelector<HTMLInputElement>('[data-admission-input="machine-laptop-min-memory"]')!;
+    await act(async () => setInputValue(machineMemory, "9"));
+    await flush();
+    expectMachineOverrideOpen(true);
+
+    await act(async () => machineOverrideToggle().click());
+    await settleMachineOverrideFold();
+    expectMachineOverrideOpen(false);
+
+    const globalProcs = host.querySelector<HTMLInputElement>('[data-admission-input="global-max-procs"]')!;
+    await act(async () => setInputValue(globalProcs, "6"));
+    await flush();
+    expectMachineOverrideOpen(false);
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!.click());
+    await flush();
+    expectMachineOverrideOpen(false);
+  });
+
+  it("reveals the selected machine and moves focus when a machine overview action jumps to overrides", async () => {
+    await renderAdmissionDirect(makeView());
+    await act(async () => machineOverrideToggle().click());
+    await settleMachineOverrideFold();
+    expectMachineOverrideOpen(false);
+
+    const scrollTarget = machineOverrideGroup().parentElement!;
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(scrollTarget, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="admission-customize-hub-example"]')!.click();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    await flush();
+
+    expectMachineOverrideOpen(true);
+    const selectedTab = host.querySelector<HTMLButtonElement>('[data-testid="admission-machine-tab-hub-example"]')!;
+    expect(selectedTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(selectedTab);
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  it("reveals per-computer overrides for a direct anchor link", async () => {
+    await renderAdmissionShell(
+      makeViewWithoutOverrides(),
+      "/settings?tab=automation&sub=admission#admission-per-machine",
+    );
+    expectMachineOverrideOpen(true);
+    expect(host.querySelector('[data-admission-input="machine-laptop-min-memory"]')!.closest("[inert]")).toBeNull();
+  });
+
+  it("reveals per-computer overrides from a Settings search result", async () => {
+    await renderAdmissionShell(makeViewWithoutOverrides(), "/settings");
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      setInputValue(search, t("settings-admission.section_machines_override"));
+    });
+    await flush();
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((button) => button.textContent?.includes(t("settings-admission.section_machines_override")));
+    expect(result).not.toBeUndefined();
+
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(location.search + location.hash).toBe("?tab=automation&sub=admission#admission-per-machine");
+    expectMachineOverrideOpen(true);
+  });
+
+  it("reveals per-computer overrides for Modified only without undoing a later manual fold", async () => {
+    await renderAdmissionShell(
+      makeViewWithoutOverrides(),
+      "/settings?tab=automation&sub=admission",
+      { auto_supervision_mode: "off" },
+    );
+    expectMachineOverrideOpen(false);
+
+    await act(async () => {
+      await refreshAssistant();
+    });
+    await flush();
+    expect((getState().assistant as unknown as { auto_supervision_mode?: string } | null)?.auto_supervision_mode).toBe("off");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
+    await flush();
+    expect(host.querySelector("[data-settings-modified-filter]")?.getAttribute("aria-pressed")).toBe("true");
+    expectMachineOverrideOpen(true);
+
+    await act(async () => machineOverrideToggle().click());
+    await settleMachineOverrideFold();
+    expectMachineOverrideOpen(false);
+    const globalProcs = host.querySelector<HTMLInputElement>('[data-admission-input="global-max-procs"]')!;
+    await act(async () => setInputValue(globalProcs, "6"));
+    await flush();
+    expectMachineOverrideOpen(false);
   });
 
   it.each(["en", "zh-Hans", "ja"])("never uses disable/turn-off-protection wording in %s", async (lang) => {

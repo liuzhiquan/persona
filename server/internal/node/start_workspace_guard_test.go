@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // Regression for #21106: two concurrent exclusive task starts targeting the same

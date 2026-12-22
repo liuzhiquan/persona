@@ -29,6 +29,7 @@ import { buildContextInspector, type ContextDetail, type InspectorBucketKey, typ
 import { ContextInspector, formatShare, inspectorColor, inspectorLabel } from "./ContextInspector";
 import { modelLabel } from "../../lib/session-models";
 import { ContextUsageBar } from "../../ui/ContextUsageBar";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { placeMenu, useEscapeClose, useModalFocus } from "../../ui/overlay";
 
@@ -37,6 +38,7 @@ const POPOVER_WIDTH = 440;
 const NARROW_WIDTH = 400;
 const POPOVER_MAX_HEIGHT = "min(76vh, 580px)";
 const EMPTY_ITEMS: readonly Item[] = [];
+const FOLD_HEADER = "flex w-full min-w-0 items-center gap-1.5 rounded-control font-medium text-ink-2 hover:text-ink [@media(pointer:coarse)]:min-h-11";
 const TIER_TEXT: Record<ContextTier, string> = { ok: "text-ink", warn: "text-orange", danger: "text-orange" };
 
 type OverviewKey = InspectorBucketKey | ContextBreakdownKey;
@@ -709,14 +711,14 @@ export function SessionInsightsPopover({
             <span className="font-medium text-ink">{hitText}</span>
           </div>}
           {tokens && (
-            <details className={cx("space-y-2", hasContextSection && "border-t border-line pt-3")} data-insights-tokens>
-              <summary className="cursor-pointer font-medium text-ink-2">
+            <DisclosureSection className={cx(hasContextSection && "border-t border-line pt-3")} data-insights-tokens headerClassName={FOLD_HEADER} bodyClassName="space-y-2 pt-2"
+              header={<span className="min-w-0">
                 {t("chat-sessioninsights.tokens_section")}{" "}
                 <span className="tabular-nums text-ink-3">
                   {t("chat-sessioninsights.total_tokens", { tokens: formatTokens(tokens.total) })}
                 </span>
-              </summary>
-              <dl className={cx("my-2 grid tabular-nums", tokenFourCol ? "grid-cols-4 gap-1.5" : "grid-cols-2 gap-2")}>
+              </span>}>
+              <dl className={cx("grid tabular-nums", tokenFourCol ? "grid-cols-4 gap-1.5" : "grid-cols-2 gap-2")}>
                 <div className={cx("min-w-0 rounded-lg bg-inset py-1.5", tokenFourCol ? "px-1.5" : "px-2.5")}>
                   <dt className={cx("truncate text-ink-3", tokenFourCol && "text-submeta")}>{t("chat-sessioninsights.input")}</dt>
                   <dd className="font-medium text-ink" data-insights-input>{formatTokens(tokens.input)}</dd>
@@ -768,12 +770,12 @@ export function SessionInsightsPopover({
                   </span>
                 </div>
               ) : null}
-            </details>
+            </DisclosureSection>
           )}
 
           {performance && perfCount > 0 && (
-            <details className={cx("space-y-2", (hasContextSection || tokens) && "border-t border-line pt-3")} data-insights-performance>
-              <summary className="cursor-pointer font-medium text-ink-2">{t("chat-sessioninsights.performance_section")}</summary>
+            <DisclosureSection className={cx((hasContextSection || tokens) && "border-t border-line pt-3")} data-insights-performance headerClassName={FOLD_HEADER} bodyClassName="space-y-2 pt-2"
+              header={t("chat-sessioninsights.performance_section")}>
               <dl
                 className={perfGridClass}
                 style={perfFiveSplit ? { gridTemplateColumns: "repeat(6, minmax(0, 1fr))" } : undefined}
@@ -801,7 +803,7 @@ export function SessionInsightsPopover({
                 })}
               </dl>
               {turnRates && <p className="text-ink-3">{t("chat-sessioninsights.turn_rate_hint")}</p>}
-            </details>
+            </DisclosureSection>
           )}
         </div>
       )}

@@ -88,7 +88,7 @@
 | [long-picture-slices](#long-picture-slices) | `P2` | `feature` | `n/a` | `shipped` | `gap` | `shipped` | `gap` |
 | [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [plan-owner-confirm-unverified](#plan-owner-confirm-unverified) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
+| [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1163,7 +1163,7 @@
 5. **Exit bar**: Every client shows an option's preview under it, lines kept and folded when long, without making the preview an answer control.
 6. **Evidence**:
    - Issues: [#27102](https://github.com/nwverse/persona/issues/27102), [#30859](https://github.com/nwverse/persona/issues/30859)
-   - Paths: `server/internal/proto/interaction.go`, `server/internal/agentexec/t3code/t3codebridge_questions.go`, `web/src/views/chat/Interactions.tsx`, `docs/protocol/protocol.md`, `harmony/entry/src/main/ets/models/InteractionDecision.ets`, `harmony/entry/src/main/ets/components/QuestionOptionPreview.ets`, `harmony/entry/src/main/ets/components/InteractionDecisionForm.ets`, `harmony/entry/src/main/ets/components/BeautifulUI.ets`, `harmony/entry/src/main/ets/components/DelegateViews.ets`, `harmony/entry/src/main/ets/core/XiaoYiInteractiveCardState.ts`, `harmony/entry/src/main/ets/core/DelegateDecisions.ts`, `harmony/tests/wave27b-secrets-diff-delegate.test.mjs`, `harmony/entry/src/main/ets/components/Conversation.ets`, `harmony/entry/src/main/ets/components/InteractionHistoryPage.ets`, `harmony/entry/src/main/ets/models/InteractionHistory.ets`, `harmony/tests/interaction-history.test.mjs`, `harmony/tests/interaction-decision.test.mjs`, `harmony/tests/agent-decision-queue.test.mjs`, `harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs`
+   - Paths: `server/internal/proto/interaction.go`, `server/internal/node/agentexec/t3code/t3codebridge_questions.go`, `web/src/views/chat/Interactions.tsx`, `docs/protocol/protocol.md`, `harmony/entry/src/main/ets/models/InteractionDecision.ets`, `harmony/entry/src/main/ets/components/QuestionOptionPreview.ets`, `harmony/entry/src/main/ets/components/InteractionDecisionForm.ets`, `harmony/entry/src/main/ets/components/BeautifulUI.ets`, `harmony/entry/src/main/ets/components/DelegateViews.ets`, `harmony/entry/src/main/ets/core/XiaoYiInteractiveCardState.ts`, `harmony/entry/src/main/ets/core/DelegateDecisions.ts`, `harmony/tests/wave27b-secrets-diff-delegate.test.mjs`, `harmony/entry/src/main/ets/components/Conversation.ets`, `harmony/entry/src/main/ets/components/InteractionHistoryPage.ets`, `harmony/entry/src/main/ets/models/InteractionHistory.ets`, `harmony/tests/interaction-history.test.mjs`, `harmony/tests/interaction-decision.test.mjs`, `harmony/tests/agent-decision-queue.test.mjs`, `harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs`
 
 ### published-pages-in-place-versions
 
@@ -1243,7 +1243,7 @@
 5. **Exit bar**: Land on main and pass upstream CI on every platform; device-level Android/iOS acceptance and usage/quota metering remain follow-up work.
 6. **Evidence**:
    - Issues: [#199](https://github.com/nwverse/persona/issues/199), [#20082](https://github.com/nwverse/persona/issues/20082)
-   - Paths: `server/internal/agentexec/cursor/cursoracp_bridge.go`, `server/internal/agentexec/cursor/cursoracp_protocol.go`, `server/internal/agentexec/cursor/cursoracp_route.go`, `android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt`, `apple/Shared/Models.swift`, `harmony/entry/src/main/ets/core/LauncherFleetHealth.ts`, `harmony/tests/wave48-cursor-acp-model-health.test.mjs`
+   - Paths: `server/internal/node/agentexec/cursor/cursoracp_bridge.go`, `server/internal/node/agentexec/cursor/cursoracp_protocol.go`, `server/internal/node/agentexec/cursor/cursoracp_route.go`, `android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt`, `apple/Shared/Models.swift`, `harmony/entry/src/main/ets/core/LauncherFleetHealth.ts`, `harmony/tests/wave48-cursor-acp-model-health.test.mjs`
 
 ### accept-landing-guards
 
@@ -1523,10 +1523,10 @@
 4. **Client status**:
    - **Server** (`shipped`): The node forwards `model_queue`, `queue` and `cancel_queued_model` for runtime sessions (#38354); the Antigravity runtime keeps the pick for the next turn (#38181, #38360).
    - **Web** (`shipped`): `session-panel.ts` `pickPlan` queues a pick while the Agent works; the pill and the model panel draw `pending_model` (#38280).
-   - **iOS** (`gap`): In progress (#38346): the mode menus still close the model rows while the Agent works.
+   - **iOS** (`shipped`): `SessionModes.queuedPick` queues a model picked while the Agent works (an Antigravity effort as its variant); the mode menus show the pick that waits or failed, with Keep Current Model (#38346).
    - **Android** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
    - **Harmony** (`gap`): Does not read `capabilities.model_queue` or `pending_model`.
 5. **Exit bar**: Every client sends a model picked while the Agent works as a queued change and shows the pick that waits.
 6. **Evidence**:
-   - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360)
-   - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`
+   - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360), [#38384](https://github.com/nwverse/persona/issues/38384)
+   - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/App/AppModel+QueuedModel.swift`

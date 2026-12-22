@@ -2,6 +2,7 @@
 // Exercise the real store and sidebar: a telemetry push must skip tree construction, while the fields the sidebar
 // draws and each memoized component's own subscriptions still reach the screen.
 import { openAgentMore } from "../test/agent-menu";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,6 +126,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(at));
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   usage = [account(85)];
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");

@@ -1,8 +1,9 @@
 import { decodePlacementLayout, decodePlacementProtectedUndo, decodePlacementRead, placementOwner, publicPlacementAccess,
   samePlacementOwner } from './UIPlacementsLegacyCompat';
 import type { UIPlacementAccess, UIPlacementRead } from './UIPlacementsLegacyCompat';
-import { COMPACT_FOCUS_PRESET_ID, planPresetApply, protectedUndoPatch } from './UIPlacementProjection';
-import type { UIPlacementFormFactor } from './UIPlacementProjection';
+import { buildOverallAdoptionPatch, COMPACT_FOCUS_PRESET_ID, planOverallLayoutAdoption, planPresetApply,
+  presetApplyPatch, protectedUndoPatch } from './UIPlacementProjection';
+import type { OverallAdoptionIdentity, UIPlacementFormFactor, UIPlacementRegion } from './UIPlacementProjection';
 import type { UIPlacementConfirmation, UIPlacementLayout, UIPlacementOp, UIPlacementPatch, UIPlacementPresetID, UIPlacementRecommendation } from '../models/UIPlacementsWire';
 
 type FetchPlacement = (view: string) => Promise<Record<string, Object> | undefined>;
@@ -13,6 +14,7 @@ type PlacementWriteOutcome = 'ready' | 'conflict' | 'failed';
 type PlacementSubmitOutcome = PlacementWriteOutcome | 'blocked' | 'unavailable';
 export type UIPlacementEditorStatus = PlacementWriteOutcome | 'legacy' | 'offline' | 'loading' | 'unavailable' | 'saving';
 export type UIPlacementPresetOutcome = 'applied' | 'noop' | 'conflict' | 'unavailable' | 'failed';
+export type UIPlacementOverallOutcome = 'applied' | 'noop' | 'invalid' | 'conflict' | 'unavailable' | 'failed';
 export type UIPlacementUndoOutcome = 'undone' | 'noop' | 'conflict' | 'unavailable' | 'failed';
 
 interface PlacementFailure {
@@ -133,13 +135,32 @@ export class UIPlacementReads {
     }
     const plan = planPresetApply(read, formFactor, presetId);
     if (!plan.available) return 'unavailable';
-    if (plan.operations.length === 0) return 'noop';
-    const request: UIPlacementPatch = {
-      owner: read.layout.owner,
-      revision: read.layout.revision,
-      operations: plan.operations,
-      preset_id: plan.presetId,
-    };
+    const request = presetApplyPatch(read, plan);
+    if (!request) return 'noop';
+    return this.mapSubmitOutcome(await this.submit(request), 'applied');
+  }
+
+  // Apply selected overall recommendation leaves across regions in one atomic, non-preset batch. The plan is
+  // re-derived from the current canonical read under the same submit lock; conflicts reread once and never replay.
+  async applyRecommendationAdoption(formFactor: UIPlacementFormFactor, selectedKeys: string[],
+    managedRegions?: readonly UIPlacementRegion[], expected?: OverallAdoptionIdentity): Promise<UIPlacementOverallOutcome> {
+    const connection = this.active;
+    const read = connection?.current;
+    if (!connection?.available || !connection.write || !read || connection.reading || connection.writing) {
+      return 'unavailable';
+    }
+    if (selectedKeys.length === 0) return 'noop';
+    const plan = planOverallLayoutAdoption(read, formFactor, managedRegions);
+    if (!plan.available) return 'unavailable';
+    if (expected && (expected.revision !== plan.revision ||
+      expected.recommendationDigest !== plan.recommendationDigest)) {
+      // The preview is stale even if the latest GET already arrived. Reread once and require a new explicit choice.
+      await this.refresh(connection, 'conflict');
+      return 'conflict';
+    }
+    if (plan.noop) return 'noop';
+    const request = buildOverallAdoptionPatch(plan, new Set<string>(selectedKeys));
+    if (!request) return 'invalid';
     return this.mapSubmitOutcome(await this.submit(request), 'applied');
   }
 

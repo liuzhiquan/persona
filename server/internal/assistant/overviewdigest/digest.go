@@ -172,6 +172,10 @@ func Build(in assistantwire.OverviewDigestInput) assistantwire.OverviewDigest {
 		}
 		pri.ClusterKey = key
 		pri.ClusterLabel = clusterLabel(key, axis, in.CategoryNames, in.DirectionNames)
+		if dir := strings.TrimSpace(string(it.DirectionID)); dir != "" {
+			pri.DirectionID = it.DirectionID
+			pri.DirectionLabel = strings.TrimSpace(in.DirectionNames[dir])
+		}
 		pri.DeepLink = &assistantwire.OverviewDeepLink{
 			TodoID:         it.ID,
 			ConversationID: it.ConversationID,
@@ -273,14 +277,43 @@ func supersededObservationSources(items []assistantwire.OverviewDigestItem) map[
 	return out
 }
 
-// comparePriority is the deterministic Top-N order: score desc, waiting age desc, item age desc, id asc.
+// comparePriority is the deterministic Top-N order: current items before Recheck items, then score desc, waiting
+// age desc, item age desc, id asc. The Recheck tier keeps possibly stale cards from crowding out current ones, the
+// same split the Overview's Needs you section makes; their reasons and scores stay intact.
 func comparePriority(a, b assistantwire.OverviewPriorityItem) int {
 	return cmp.Or(
+		compareRecheck(a.Recheck, b.Recheck),
 		cmp.Compare(b.Score, a.Score),
 		cmp.Compare(b.WaitingSeconds, a.WaitingSeconds),
 		cmp.Compare(b.AgeSeconds, a.AgeSeconds),
 		strings.Compare(string(a.ID), string(b.ID)),
 	)
+}
+
+func compareRecheck(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
+	}
+}
+
+// itemNeedsRecheck is the digest's side of the Overview's decision freshness rule: an explicit terminal lifecycle
+// verdict (expired, recipient_invalid), a passed expires_at, or an owner wait of OverviewRecheckAfter or longer.
+// needs_recheck is deliberately not included: the lifecycle sweep sets it on every unanswered ask after its first
+// review, so it marks a live ask, not a stale one.
+func itemNeedsRecheck(it assistantwire.OverviewDigestItem, now time.Time, waiting bool, waitingSec int64) bool {
+	switch it.LifecycleState {
+	case assistantwire.OverviewLifecycleExpired, assistantwire.OverviewLifecycleRecipientInvalid:
+		return true
+	}
+	if !it.ExpiresAt.IsZero() && !it.ExpiresAt.After(now) {
+		return true
+	}
+	return waiting && waitingSec >= int64(assistantwire.OverviewRecheckAfter/time.Second)
 }
 
 // scoreItem scores one open to-do/ask/decision and returns the ranked item (without cluster/deep-link fields)
@@ -418,13 +451,19 @@ func scoreItem(it assistantwire.OverviewDigestItem, now time.Time, blockedChildr
 		Priority:        it.Priority,
 		BlockedChildren: blockedChildren,
 		DueAt:           it.DueAt,
+		Recheck:         itemNeedsRecheck(it, now, waitKind != assistantwire.OverviewDigestWaitNone && !observedAt.IsZero(), waitingSec),
 	}
 	return pri, score
 }
 
 // scoreTask scores a scheduled routine carrying deterministic backoff state (PR #22859). A healthy task with no
-// consecutive deterministic failure and no armed deadline scores zero and is omitted from the Top-N.
+// consecutive deterministic failure and no armed deadline scores zero and is omitted from the Top-N. So does a
+// routine the owner switched off: it will not run again, so its old failures are history (kept on the routine and
+// its runs), not something to handle now.
 func scoreTask(t assistantwire.OverviewDigestTask, now time.Time) (assistantwire.OverviewPriorityItem, int) {
+	if !t.Enabled {
+		return assistantwire.OverviewPriorityItem{}, 0
+	}
 	fails := max(t.DeterministicFails, 0)
 	active := !t.FailureBackoffUntil.IsZero() && t.FailureBackoffUntil.After(now)
 	if fails == 0 && t.FailureBackoffUntil.IsZero() {

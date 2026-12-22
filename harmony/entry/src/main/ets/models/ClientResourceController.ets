@@ -15,6 +15,13 @@ export interface ClientResourceHost {
   indexKnowledgeArchive: (rows: readonly ResourceRow[], kind: string) => void;
 }
 
+function managerHeaderFor(manager: string): Record<string, string> | undefined {
+  if (!manager) return undefined;
+  const headers: Record<string, string> = {};
+  headers['X-Persona-Manager'] = manager;
+  return headers;
+}
+
 export class ClientResourceController {
   private readonly model: ClientModel;
   private readonly host: ClientResourceHost;
@@ -69,6 +76,24 @@ export class ClientResourceController {
   private get todoRead(): PhoneListRead { return this.host.todoRead(); }
   private get inboxRead(): PhoneListRead { return this.host.inboxRead(); }
   private get repository(): HubRepository | undefined { return this.host.repository(); }
+
+  /**
+   * Whether the target manager advertises the personal-todos module (#34745). The roster
+   * module_features list is authoritative when present; otherwise fall back to hub features for
+   * the default manager. Kept local so host test harnesses do not need another resolved module.
+   */
+  private personalTodosModuleEnabled(): boolean {
+    const manager = this.model.profile.manager || this.model.rosterDefaultId || '';
+    const roster = this.model.managers || [];
+    if (roster.length > 0) {
+      const entry = roster.find((row: ResourceRow): boolean => row.id === manager);
+      const features = entry ? Wire.strings(entry.data(), 'module_features') : [];
+      if (features.includes('module.personal-todos')) return true;
+      if (features.includes('modules')) return false;
+    }
+    const isDefault = !manager || manager === this.model.rosterDefaultId || roster.length === 0;
+    return isDefault && (this.model.features || []).includes('module.personal-todos');
+  }
 
   // A replacement repository may own the same profile and generation during a reconnect.
   private owns(generation: number, scope: string, owner: HubRepository | undefined): boolean {
@@ -171,7 +196,17 @@ export class ClientResourceController {
     if (dueAt.trim()) body['due_at'] = dueAt.trim();
     else if (dueDate.trim()) body['due_date'] = dueDate.trim();
     try {
-      await repo.call('/api/v1/todos', 'POST', body, '', (): boolean => this.owns(generation, scope, owner));
+      // H1 (#34745): free-text/share captures are owner personal reminders. When the manager
+      // advertises the personal-todos module, POST the item there; the repository's strict
+      // pre-handler fallback retries the legacy /todos collection once with the same op.
+      const personalModuleOn = this.personalTodosModuleEnabled();
+      if (personalModuleOn) {
+        const managerHeader = managerHeaderFor(this.model.profile.manager);
+        await repo.call('/api/v1/modules/personal-todos/items', 'POST', body, '',
+          (): boolean => this.owns(generation, scope, owner), false, undefined, false, undefined, managerHeader);
+      } else {
+        await repo.call('/api/v1/todos', 'POST', body, '', (): boolean => this.owns(generation, scope, owner));
+      }
       if (this.owns(generation, scope, owner)) {
         this.todoRead.change++;
         this.refreshPhoneList('todo', repo, generation, scope, false).catch((): void => {});
@@ -883,7 +918,19 @@ export class ClientResourceController {
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), target = this.model.target();
     if (row.manager !== this.model.profile.manager) return false;
     try {
-      const repo = this.model.repo(); await repo.save(row, title, content, done);
+      const repo = this.model.repo();
+      if (row.kind === 'todo' && !row.id && this.personalTodosModuleEnabled()) {
+        // A new owner todo edited from the generic resource page is a personal reminder: create
+        // through the module collection. The repository's strict route-absence fallback retries
+        // the wide /todos create once on an N-1 Hub.
+        const body = Wire.payload(['title', 'notes'], [title, content]);
+        if (done !== undefined) body['done'] = done;
+        const managerHeader = managerHeaderFor(this.model.profile.manager);
+        await repo.call('/api/v1/modules/personal-todos/items', 'POST', body, '',
+          (): boolean => this.owns(generation, scope, owner), false, undefined, false, undefined, managerHeader);
+      } else {
+        await repo.save(row, title, content, done);
+      }
       if (!this.owns(generation, scope, owner)) return false;
       await this.reconcileAfterSave(row, generation, scope, target);
       return this.owns(generation, scope, owner) && this.model.target() === target;

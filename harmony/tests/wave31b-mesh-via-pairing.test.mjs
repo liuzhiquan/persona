@@ -267,12 +267,20 @@ registerHooks({
         source: `
           export class CredentialVault {
             constructor() { this.store = globalThis.__w31bVault || new Map(); }
-            async put(id, token, access) { this.store.set(id, { token, access }); }
+            async put(id, token, access) { this.store.set(id, { token, access, generation: crypto.randomUUID() }); }
             async get(id, onAccess) {
               const entry = this.store.get(id);
               if (!entry) { onAccess?.(undefined); return null; }
+              if (this.pendingSession?.hubId === id) this.pendingSession.generation = entry.generation || 'legacy';
               onAccess?.(entry.access);
               return entry.token;
+            }
+            async removeIfMatches(id, token, generation, onRevoked) {
+              const entry = this.store.get(id);
+              if (entry && (entry.token !== token || (entry.generation || 'legacy') !== generation)) return 'replaced';
+              this.store.delete(id);
+              if (onRevoked) await onRevoked();
+              return entry ? 'removed' : 'absent';
             }
             async remove(id) { this.store.delete(id); }
           }
@@ -288,7 +296,7 @@ registerHooks({
         '../platform/NativePreview': `export function clearImagePreviews() {}`,
         '../platform/LocalAiBridge': `export class LocalAiBridge { allowHub(){} async initialize(){} async release(){} async purgeHub(){} async indexImage(){return false;} async searchImages(){return [];} async answerFromArchive(){return {query:'',answer:'',engine:'extractive_fallback',citations:[],promptBytes:0,redactionCount:0,rejectedCrossScopeCount:0,truncated:false};} getDiagnostics(){return {localChatModelSupported:false,ragSupported:false,retrievalSupported:false,visionSearchSupported:false,activeRagEngine:'extractive_fallback',indexedImageCount:0,lastError:''};} }`,
         '../platform/ConfidentialVault': `export class ConfidentialVault { probeCapability(){return {capability:'SystemCapability.Security.ConfidentialSpace',capabilitySupported:false,enclaveAppConfigured:false,assetStoreReady:false,mode:'asset_store_fallback',lastProbeError:''};} async remove(){} async redactForLocalInference(_h,t){return {redactedText:t,redactionCount:0,categories:[],mode:'asset_store_fallback',enclaveUsed:false,fallbackReason:''};} }`,
-        '../platform/NativePushKit': `export const nativePushKit = { diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };`,
+        '../platform/NativePushKit': `export const nativePushKit = { forgetHub() {}, diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };`,
         '../platform/NativeFormSync': `export async function clearWidgetSnapshot() {} export function scheduleWidgetSnapshotSync() {}`,
         './ToastCenter': `export const toastCenter = { success() {}, error() {} };`,
         './SshTunnel': `export class SshTunnel { initialize() {} stop() {} async bind() {} async acquire() { return undefined; } async forget() {} }`,
@@ -1051,7 +1059,20 @@ test('edited address priority survives restart and skips proactive route recheck
   assert.equal(restarted.centerRecheckTimer, -1);
 });
 
-test('a health winner rejected by the authenticated roster yields to the next pinned route', { timeout: 5000 }, async t => {
+test('an authenticated roster 401 revokes the pairing rather than trying another pinned route', async () => {
+  const model = await createRouteModel([ALT_HTTPS]);
+  mockNet.healthResponses.set(PRIMARY_HTTPS, { ok: true, hub_id: HUB_ID });
+  mockNet.healthResponses.set(ALT_HTTPS, { ok: true, hub_id: HUB_ID });
+  mockNet.managersHandler = () => { throw new HttpFailure(401, 'unauthorized'); };
+  await model.selectProfile(model.profile, true);
+  assert.equal(model.pairingRequired, true);
+  assert.equal(model.reconnectTimer, -1);
+  assert.equal(await model.vault.get(HUB_ID), null);
+  assert.deepEqual(healthProbeUrls(), [PRIMARY_HTTPS]);
+  assert.equal(mockNet.wsConnects.length, 0);
+});
+
+test('a transient roster failure yields to the next pinned route', { timeout: 5000 }, async t => {
   const model = await createRouteModel([ALT_HTTPS]);
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   mockNet.healthResponses.set(PRIMARY_HTTPS, { ok: true, hub_id: HUB_ID });
@@ -1061,7 +1082,7 @@ test('a health winner rejected by the authenticated roster yields to the next pi
     assert.equal(config.pin, PRIMARY_PIN);
     if (config.baseUrl === PRIMARY_HTTPS) {
       rejected.resolve();
-      throw new HttpFailure(401, 'unauthorized');
+      throw new HttpFailure(503, 'unavailable');
     }
     return { default: 'personal', managers: [{ id: 'personal', name: 'Personal' }] };
   };

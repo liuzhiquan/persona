@@ -1,10 +1,10 @@
 #!/bin/bash
 # Portable checks only. Publication is a separate gated workflow (docs/releases.md).
 #
-# Usage: scripts/ci.sh                 every module and extension
-#        scripts/ci.sh pkg <ext_id>    repository-wide checks plus only this extension's fan-out
+# Usage: scripts/extensions/ci.sh                 every module and extension
+#        scripts/extensions/ci.sh pkg <ext_id>    repository-wide checks plus only this extension's fan-out
 #
-# scripts/ci-pkg.sh chooses pkg mode or, when shared/ambiguous changes are present, execs this file without arguments.
+# scripts/extensions/ci-pkg.sh chooses pkg mode or, when shared/ambiguous changes are present, execs this file without arguments.
 # PERSONA_CI_PKG_SUPPORT=1 is the explicit fallback contract recognized by the CI runner.
 set -euo pipefail
 PERSONA_CI_PKG_SUPPORT=1
@@ -16,7 +16,7 @@ if [ "$#" -eq 0 ]; then
   :
 elif [ "$1" = pkg ]; then
   if [ "$#" -ne 2 ]; then
-    printf '%s\n' "ci: usage: scripts/ci.sh pkg <ext_id>" >&2
+    printf '%s\n' "ci: usage: scripts/extensions/ci.sh pkg <ext_id>" >&2
     exit 64
   fi
   PKG_ID=$2
@@ -44,12 +44,12 @@ case "${node_version%%.*}" in
 esac
 
 step workflow
-python3 -I scripts/test-ci-policy.py
-go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/ci.yml
+python3 -I scripts/extensions/test-ci-policy.py
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/extensions-ci.yml .github/workflows/extensions-publish.yml
 
 step docs
-python3 -I scripts/check-docs.py
-python3 -I scripts/test-docs.py
+python3 -I scripts/extensions/check-docs.py
+python3 -I scripts/extensions/test-docs.py
 
 step layout
 python3 -I scripts/extensions/check-layout.py

@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/host"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func (n *Node) worktreeAdd(ctx context.Context, kind, cwd, branch, nameHint string) (proto.WorktreeAdded, error) {

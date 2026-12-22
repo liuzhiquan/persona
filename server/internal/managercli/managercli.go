@@ -43,13 +43,13 @@ func init() {
 // owner's own words (docs/assistant/owner-utterances.md).
 func Assistant(ctx context.Context, build update.Build, args []string, stdin io.Reader) error {
 	if len(args) > 0 && args[0] == "drop-shared-tables" {
-		return assistant.DropSharedCommand(ctx, args[1:], os.Stdout, os.Stderr)
+		return dropSharedCommand(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "north-star" {
 		return assistant.NorthStarCommand(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "search-reindex" {
-		return assistant.SearchReindexCommand(ctx, args[1:], os.Stdout, os.Stderr)
+		return searchReindexCommand(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "owner-utterances" {
 		return ownerUtterances(ctx, args[1:], os.Stdout, os.Stderr)

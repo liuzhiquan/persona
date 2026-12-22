@@ -4,6 +4,7 @@
 // its title; an Agent's row is one line, so its draft is in its hover card, in place of what it last said, and the main
 // chat (the home icon beside the assistant's head) has it in its hover card too.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -55,6 +56,7 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   setQuotes("hub/s1", []);
   setQuotes("hub/s2", []);
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));

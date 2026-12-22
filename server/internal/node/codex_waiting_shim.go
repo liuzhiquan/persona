@@ -12,9 +12,10 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // Starting a Codex with no first message (docs/integrations/codex.md "Starting without a first message", #4961).
@@ -182,7 +183,7 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 	previous := n.codexWaiting[pane]
 	n.panes[pane] = w.id // given back by the hub after a restart, which is how the row is known again (codexWaitOf)
 	n.addCodexWaitLocked(w)
-	n.bindReadonlyReportsLocked(reportToken, pane, w.id)
+	n.readonlyRegistryLocked().Bind(reportToken, pane, w.id, true)
 	n.mu.Unlock()
 	if previous != nil && previous.manual {
 		n.state.setPane(previous.id, "") // an explicit start took a pane discovered while its tab was opening
@@ -246,18 +247,16 @@ func (n *Node) addCodexWaitLocked(w *codexWait) {
 // pane's binding to a waiting row's id and that id's record.
 func (n *Node) codexWaitOf(pane string) *codexWait {
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	w := n.codexWaiting[pane]
 	id := n.panes[pane]
-	n.mu.Unlock()
-	if w != nil || !isCodexWaitID(id) {
+	if w != nil || !isCodexWaitID(id) || n.state == nil {
 		return w
 	}
 	st, ok := n.state.get(id)
 	if !ok || st.Pane != pane {
 		return nil
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	if w = n.codexWaiting[pane]; w == nil && n.panes[pane] == id {
 		w = &codexWait{id: id, pane: pane, cwd: st.Cwd, began: st.StartedAt, manual: st.Launcher == ""}
 		n.addCodexWaitLocked(w)
@@ -575,7 +574,7 @@ func (n *Node) codexWaitGone(ctx context.Context, w *codexWait) bool {
 	}
 	if n.panes[w.pane] == w.id {
 		delete(n.panes, w.pane)
-		n.revokePaneReportsLocked(w.pane)
+		n.readonlyRegistryLocked().RevokePane(w.pane)
 	}
 	n.mu.Unlock()
 	n.state.setPane(w.id, "")
@@ -654,48 +653,51 @@ func (n *Node) codexWaitNote(w *codexWait, note string) {
 	}
 }
 
-// attachCodexWait binds w's pane to the thread and forwards requests that still name the waiting row. An app
-// start's record follows its thread. A manually opened tab stays the user's.
+// attachCodexWait binds w's pane to the thread and forwards requests that still name the waiting row.
 func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how string) bool {
-	if thread == w.excluded {
+	thread = readonlyreport.NormalizeCodexThread(w.pane, thread, n.codexPublicForPane)
+	if thread == "" || thread == w.excluded || thread == w.id {
 		return false
 	}
-	n.mu.Lock()
-	waits := n.codexWaiting[w.pane] == w
-	n.mu.Unlock()
-	if !waits {
-		return false
-	}
-	// The thread's record first, then the pane moves to it in the same step that ends the wait: a list built in between
-	// would find the pane still bound to the row's id and make the row again (codexWaitOf).
-	if !w.manual {
-		st, _ := n.state.get(w.id)
-		n.state.put(thread, sessionState{Pane: w.pane, Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelEffort: st.ModelEffort, CodexStartTier: st.CodexStartTier,
-			StartedAt: st.StartedAt, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, CreationID: st.CreationID, Incarnation: st.Incarnation, TodoCreationID: st.TodoCreationID,
-			OrcaBackendWorkspace: st.OrcaBackendWorkspace, PersonaTab: st.PersonaTab, PlanThen: st.PlanThen,
-			InheritedTitle: st.InheritedTitle, TaskID: st.TaskID, WorkspaceID: st.WorkspaceID, WorkspaceHost: st.WorkspaceHost,
-			WorkspaceLabel: st.WorkspaceLabel, SideOf: st.SideOf, IsSubagent: st.IsSubagent, ParentSessionID: st.ParentSessionID,
-			ParentMachineID: st.ParentMachineID, SubagentOrigin: st.SubagentOrigin})
+	state := n.state
+	if state != nil {
+		state.persistMu.Lock()
 	}
 	n.mu.Lock()
+	var bindings map[string]string
+	if w.manual {
+		bindings = n.codexManual
+	}
 	occupied := n.agents[thread].PaneID
-	// Only live owners block an identified manual resume. n.panes also remembers closed Persona starts for restore.
-	belongsElsewhere := w.manual && (occupied != "" && occupied != w.pane || !n.codexThreadAvailableLocked(w.pane, thread, n.codexManual))
-	if n.codexWaiting[w.pane] != w || belongsElsewhere {
+	belongsElsewhere := occupied != "" && occupied != w.pane || !n.codexThreadAvailableLocked(w.pane, thread, bindings)
+	if n.codexWaiting[w.pane] != w || n.panes[w.pane] != w.id || belongsElsewhere {
 		n.mu.Unlock()
+		if state != nil {
+			state.persistMu.Unlock()
+		}
 		return false
+	}
+	var persists []func()
+	if state != nil {
+		persists = state.stageCodexWaitPromotion(w.id, thread, w.pane, w.manual)
 	}
 	delete(n.codexWaiting, w.pane)
 	n.panes[w.pane] = thread
-	for token, grant := range n.readonlyReports {
-		if grant.pane == w.pane && grant.session == w.id {
-			n.bindReadonlyReportsLocked(token, w.pane, thread)
+	if row, ok := n.agents[w.id]; ok && row.PaneID == w.pane {
+		delete(n.agents, w.id)
+		if _, exists := n.agents[thread]; !exists {
+			n.agents[thread] = row
+		}
+		if n.onAgentsList[w.id] {
+			delete(n.onAgentsList, w.id)
+			n.onAgentsList[thread] = true
 		}
 	}
+	n.readonlyRegistryLocked().RebindPane(w.pane, w.id, thread)
 	if n.codexAttached == nil {
 		n.codexAttached = map[string]codexAttach{}
 	}
-	for id, a := range n.codexAttached { // a client that still names a row asks within minutes, not hours
+	for id, a := range n.codexAttached {
 		if time.Since(a.at) > codexAttachedFor {
 			delete(n.codexAttached, id)
 		}
@@ -708,14 +710,18 @@ func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how st
 		n.codexManual[w.pane] = thread
 	}
 	n.mu.Unlock()
-	n.state.setPane(w.id, "")
+	if state != nil {
+		for _, persist := range persists {
+			persist()
+		}
+		state.persistMu.Unlock()
+	}
 	n.logf("codex %s: thread %s attached to row %s (%s)", w.pane, thread, w.id, how)
 	if !w.manual {
 		n.namePersonaTab(ctx, w.pane, thread)
 		if w.excluded != "" {
 			n.mu.Lock()
-			a := n.agents[w.id]
-			mark := n.personaTabLocked(a)
+			mark := n.personaTabLocked(n.agents[thread])
 			n.mu.Unlock()
 			if mark == w.id {
 				if h, ref, err := n.paneHost(w.pane); err == nil {
@@ -729,6 +735,34 @@ func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how st
 	_ = n.refreshHosts(ctx)
 	n.notifySessions()
 	return true
+}
+
+// stageCodexWaitPromotion moves a waiting row's state to its real thread under one state lock, preserving an existing target record like state.put.
+func (s *stateFile) stageCodexWaitPromotion(waitID, thread, pane string, manual bool) []func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	persist := s.persist
+	var out []func()
+	old, had := s.Sessions[waitID]
+	if !manual {
+		next := old
+		next.Pane, next.OrcaTerminal = pane, nil
+		if next, ok := s.preserveLocked(thread, next); ok {
+			s.indexStartAlias(thread, next.LaunchTranscript)
+			s.storeLocked(thread, next)
+			if persist != nil {
+				out = append(out, func() { persist(thread, next) })
+			}
+		}
+	}
+	if had && old.Pane != "" {
+		old.Pane, old.OrcaTerminal = "", nil
+		s.storeLocked(waitID, old)
+		if persist != nil {
+			out = append(out, func() { persist(waitID, old) })
+		}
+	}
+	return out
 }
 
 // sendFirstCodex types the first message into a waiting row's Codex and answers with the session of the thread it
@@ -929,15 +963,4 @@ func (n *Node) sendFirstCodexCall(ctx context.Context, w *codexWait, params json
 		}
 	}
 	return out, nil
-}
-
-// withSessionID is params with session_id replaced: calls that read their own fields from params see the same id.
-func withSessionID(params json.RawMessage, id string) json.RawMessage {
-	return codexask.WithSessionID(params, id)
-}
-
-// withParam is params with key set to value, for the calls that read their own fields from params (an @-quote's note
-// in a message's text, session_mention.go); params as they are when they are no JSON object.
-func withParam(params json.RawMessage, key string, value any) json.RawMessage {
-	return codexask.WithParam(params, key, value)
 }

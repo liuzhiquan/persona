@@ -1476,7 +1476,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       : undefined;
     // what every start of this sheet goes with (each run of a comparison too)
     const launcherDefaultEffort = agent === "agy" && !startIsOrchestrator && !!launcher && !picks.effort;
-    const serviceTier = explicitSpeed || launcher || picks.model ? startSpeedTier(speedModel, speed) : undefined;
+    const serviceTier = fasterServiceTier;
     const target = {
       ...(explicitRoute ? executionRoute : {}),
       launcher: explicitRoute ? "" : projectDocument || desktopStart || fasterServiceTier || explicitSpeed ? listLauncher : launcher,

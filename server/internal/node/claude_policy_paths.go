@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // claudePolicyPaths are native policy layers whose presence changes what a bounded local integration can establish.

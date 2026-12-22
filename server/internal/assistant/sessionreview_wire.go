@@ -33,7 +33,7 @@ func (s *Service) sessionReviewComp() *sessionreview.Component {
 	if c := s.sessionReviews.component.Load(); c != nil {
 		return c
 	}
-	s.sessionReviews.component.CompareAndSwap(nil, sessionreview.New(sessionReviewHost{s, s, s}))
+	s.sessionReviews.component.CompareAndSwap(nil, sessionreview.New(sessionReviewHost{s, s, s, s}))
 	return s.sessionReviews.component.Load()
 }
 
@@ -123,6 +123,7 @@ func (s *Service) startListedReviewWaiter(ctx context.Context, id string) (*aske
 type sessionReviewHost struct {
 	platform.Base
 	platform.Routes
+	platform.ModelSource
 	s *Service
 }
 

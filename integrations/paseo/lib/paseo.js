@@ -98,16 +98,18 @@ export class PaseoClient extends EventEmitter {
     if (this.stopped) return
     const gen = ++this.epoch
     this.lastError = ''
-    const { target, listen, running } = daemonTarget(this.home)
-    if (!target) {
+    const { target, owner, listen, running } = daemonTarget(this.home)
+    // The private endpoint first, as Paseo's own CLI: a daemon with a password lets this user in there without it.
+    const to = owner ?? target
+    if (!to) {
       return this.again(running ? `Paseo in ${this.home} is starting (no address in its paseo.pid yet)` : `Paseo is not running (no paseo.pid in ${this.home})`, running)
     }
     let ws
     try {
-      ws = await this.dial({ ...target, path: '/ws', timeoutMs: 10_000 })
+      ws = await this.dial({ ...to, path: '/ws', timeoutMs: 10_000 })
     } catch (err) {
       if (this.stopped || gen !== this.epoch) return
-      return this.again(`Paseo at ${listen}: ${err.message}`, running)
+      return this.again(`Paseo at ${owner?.socketPath ?? listen}: ${err.message}`, running)
     }
     if (this.stopped || gen !== this.epoch) {
       ws.close(1000, 'bye')
@@ -198,8 +200,9 @@ export class PaseoClient extends EventEmitter {
     // No appVersion: Paseo reads one as a version of its own app (session.ts isAppVersionAtLeast) and decides what the
     // client gets by it. The bridge is no Paseo app; the capabilities say what it takes.
     const hello = { type: 'hello', clientId: this.clientId, clientType: 'cli', protocolVersion: 1, capabilities: CAPABILITIES }
-    // Checked only when the daemon has a password; then the local credential is what Paseo's own CLI shows.
-    const token = localCredential(this.home)
+    // Checked only when the daemon has a password, and never on its private endpoint; then the local credential is what
+    // Paseo's own CLI shows. Paseo 0.22 leaves an older version's file behind but no longer takes it.
+    const token = owner ? undefined : localCredential(this.home)
     if (token) hello.auth = { kind: 'localCredential', token }
     if (ws.send(JSON.stringify(hello)) === false && this.ws === ws) {
       ws.close(1006, 'hello send failed')

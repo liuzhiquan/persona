@@ -50,12 +50,14 @@ Consequences worth remembering:
 - **Files are defaults, not the current value.** `ai`, `inbox.triage_ai`, `inbox.judge_ai`, `kb.ai`, `assistant.launcher` and `machines[].launchers` are the compatibility baseline the model configuration inherits from, not a second place to change the model (`docs/assistant/model-config.md`).
 - **Scope is explicit, not inferred**: per-computer (a machine's own settings), per-manager (Model Settings, Assistant, Knowledge pick one), per-device (notification and translation preferences). A setting that looks the same in two places — the assistant time zone, a device's quiet-hours time zone, the browser's zone — is not one setting.
 
-### Assistant manager database connections
+### Hub and Assistant manager database connections
 
-When Assistant managers share PostgreSQL with other services, set their connection ceilings using
-`PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12), `PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), and
-`PERSONA_MANAGER_DB_CONTROL_CONNS` (2) in the manager's deployment environment. The built-in child manager inherits
-these from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
+When Persona shares PostgreSQL with other services, set the hub's connection limits with
+`PERSONA_HUB_DB_MAX_CONNS` (default 8, ceiling 64) and `PERSONA_HUB_DB_CONTROL_CONNS` (default 2, ceiling 16), and set
+Assistant manager connection ceilings using `PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12),
+`PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), `PERSONA_MANAGER_DB_CONTROL_CONNS` (2), and
+`PERSONA_MANAGER_DB_LEASE_CONNS` (1) in the deployment environment. The built-in child manager inherits manager pool
+variables from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
 Reserve the sum for every manager that can run at once, including rolling restart overlap, in addition to the hub
 and other database clients.
 

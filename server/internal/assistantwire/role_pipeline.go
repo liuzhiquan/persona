@@ -60,6 +60,16 @@ const (
 	RolePipelineCancelled     = "cancelled"
 )
 
+// Closure reasons recorded when a task accepts, cancels, closes or takes over an active pipeline. The document keeps
+// every attempt and accepted receipt as they were; closing never invents a stage receipt. Temporary waits (parking)
+// are task facts and never close the pipeline.
+const (
+	RolePipelineClosedTaskAccepted  = "task_accepted"
+	RolePipelineClosedTaskCancelled = "task_cancelled"
+	RolePipelineClosedTaskClosed    = "task_closed"
+	RolePipelineClosedTaskTakenOver = "task_taken_over"
+)
+
 // RoleReceiptKind is the closed set of a stage receipt's outcome (distinct from RolePipelineStageKind).
 type RoleReceiptKind string
 
@@ -197,14 +207,18 @@ type RolePipelineAttempt struct {
 // RolePipelineRework is one bounded round back to a prior stage, carrying the review's findings and the evidence
 // they were about.
 type RolePipelineRework struct {
-	FromStage   int       `json:"from_stage"`
-	ToStage     int       `json:"to_stage"`
-	Round       int       `json:"round"`
-	Findings    []string  `json:"findings"`
-	Head        string    `json:"head,omitempty"`
-	ArtifactRef string    `json:"artifact_ref,omitempty"`
-	Summary     string    `json:"summary,omitempty"`
-	At          time.Time `json:"at"`
+	FromStage   int           `json:"from_stage"`
+	ToStage     int           `json:"to_stage"`
+	Round       int           `json:"round"`
+	Findings    []string      `json:"findings"`
+	Checks      []ReviewCheck `json:"checks,omitempty"`
+	Head        string        `json:"head,omitempty"`
+	ArtifactRef string        `json:"artifact_ref,omitempty"`
+	Summary     string        `json:"summary,omitempty"`
+	// RequestKey is a server-internal idempotency key for the owner acceptance round or review request, persisted
+	// with the rework so a retry does not append a second round. Clients may receive it as optional metadata.
+	RequestKey string    `json:"request_key,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // RolePipelineHotSwap is one in-task role switch: the current stage's role changes without a new session, so the
@@ -241,6 +255,8 @@ type RolePipeline struct {
 	Stages          []RolePipelineStage   `json:"stages"`
 	MaxReworkRounds int                   `json:"max_rework_rounds"`
 	State           RolePipelineState     `json:"state"`
+	ClosedReason    string                `json:"closed_reason,omitempty"`
+	ClosedAt        time.Time             `json:"closed_at,omitzero"`
 	Current         int                   `json:"current"`
 	ReworkRounds    int                   `json:"rework_rounds"`
 	Attempts        []RolePipelineAttempt `json:"attempts,omitempty"`

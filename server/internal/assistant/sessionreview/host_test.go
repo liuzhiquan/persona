@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -21,8 +22,11 @@ import (
 // all, and the cards the card queue lists. The rest answers as an assistant with nothing to say would.
 type fakeHost struct {
 	*platformtest.FakeBase
-	noStore bool
-	pending map[string]proto.Interaction
+	noStore    bool
+	stopped    bool
+	convSource modelhttp.Source
+	onCall     func(ctx context.Context, machine, method string, params any) (any, error)
+	pending    map[string]proto.Interaction
 }
 
 var _ Host = (*fakeHost)(nil)
@@ -32,16 +36,33 @@ func newFake(t *testing.T) (*Component, *fakeHost) {
 	return New(h), h
 }
 
-func (h *fakeHost) AnswerRefusal(proto.Resolution) error                       { return nil }
-func (h *fakeHost) AwaitListed(context.Context, string) error                  { return nil }
-func (h *fakeHost) CodeReviewCoord() *codereview.Coordinator                   { return nil }
-func (h *fakeHost) CodeReviewHost() codereview.RunnerHost                      { return nil }
+func (h *fakeHost) AnswerRefusal(proto.Resolution) error      { return nil }
+func (h *fakeHost) AwaitListed(context.Context, string) error { return nil }
+func (h *fakeHost) CodeReviewCoord() *codereview.Coordinator  { return nil }
+func (h *fakeHost) CodeReviewHost() codereview.RunnerHost     { return nil }
+func (h *fakeHost) ConversationModelSource(context.Context, string, string) modelhttp.Source {
+	return h.convSource
+}
+func (h *fakeHost) Call(ctx context.Context, machine, method string, params, out any) error {
+	if h.onCall != nil {
+		res, err := h.onCall(ctx, machine, method, params)
+		if err != nil {
+			return err
+		}
+		if out != nil && res != nil {
+			raw, _ := json.Marshal(res)
+			_ = json.Unmarshal(raw, out)
+		}
+		return nil
+	}
+	return h.FakeBase.Call(ctx, machine, method, params, out)
+}
 func (h *fakeHost) FleetMachine(id string) (string, bool)                      { return id, true }
 func (h *fakeHost) HasPendingSessionInteraction(string, string) bool           { return false }
 func (h *fakeHost) IsHiddenReviewerBlocked(string, string, proto.Session) bool { return false }
 func (h *fakeHost) Models() *models.Component                                  { return nil }
 func (h *fakeHost) PublishSoon()                                               {}
-func (h *fakeHost) StoppedAgent(proto.Session) bool                            { return false }
+func (h *fakeHost) StoppedAgent(proto.Session) bool                            { return h.stopped }
 func (h *fakeHost) StoreInstalled() bool                                       { return !h.noStore }
 
 func (h *fakeHost) PendingIx(id string) (proto.Interaction, bool) {
@@ -253,5 +274,47 @@ func TestTakeHoldsARunForOneTurnEnd(t *testing.T) {
 	b.release("review_a")
 	if !b.take("review_a") {
 		t.Fatal("the run could not be taken again after it was let go")
+	}
+}
+
+func TestResumeDeliveryPassesConversationModelSource(t *testing.T) {
+	c, h := newFake(t)
+	h.stopped = true
+	h.convSource = modelhttp.Source{Role: "task_agent", Todo: "todo_review_9", Session: "s1"}
+	ctx := t.Context()
+	ended := time.Now()
+	e := Review{
+		ID: "review_resume_src", MachineID: "m1", SessionID: "s1", State: Pending,
+		AnswerMode: sessionReviewAnswerResume, Findings: "fix defect",
+		StartedAt: ended.Add(-time.Minute), EndedAt: &ended,
+	}
+	if err := c.AddForTest(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	var startBody json.RawMessage
+	h.onCall = func(_ context.Context, _ string, method string, params any) (any, error) {
+		calls = append(calls, method)
+		if method == assistantwire.DeviceSessionStart {
+			raw, _ := json.Marshal(params)
+			startBody = raw
+		}
+		return map[string]any{}, nil
+	}
+	if err := c.deliverSessionReview(ctx, &e); err != nil {
+		t.Fatalf("deliverSessionReview: %v", err)
+	}
+	if !slices.Equal(calls, []string{assistantwire.DeviceSessionStart, assistantwire.DeviceSessionSendOnce}) {
+		t.Fatalf("calls = %v, want [session.start session.send_once]", calls)
+	}
+	var got struct {
+		ResumeSessionID string           `json:"resume_session_id"`
+		ModelSource     modelhttp.Source `json:"model_source"`
+	}
+	if err := json.Unmarshal(startBody, &got); err != nil {
+		t.Fatalf("unmarshal session.start params: %v", err)
+	}
+	if got.ResumeSessionID != "s1" || got.ModelSource != h.convSource {
+		t.Fatalf("resume start params = %+v, want resume=s1 source=%+v", got, h.convSource)
 	}
 }

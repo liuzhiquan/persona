@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // A headless `claude -p` probe answers with first-run setup unfinished, but an interactive start stops on those

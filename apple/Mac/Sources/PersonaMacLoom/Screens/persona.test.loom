@@ -138,7 +138,7 @@ test "role pipeline dock collapses by default and expands to stage rail" {
     expect(!element("pipeline-dock-card").exists)
 }
 
-test "role pipeline hot-swap sends single @-prefixed request on /todos without replay" {
+test "role pipeline hot-swap sends single @-prefixed request on /tasks without replay" {
     handle("appear")
     advance(50)
     set(
@@ -163,7 +163,7 @@ test "role pipeline hot-swap sends single @-prefixed request on /todos without r
     expect(element("pipeline-swap-reviewer").exists)
     tap("pipeline-swap-reviewer")
     advance(50)
-    expectCall("hub.post", args: ["/api/v1/todos/p-swap/pipeline/hot-swap", ["role": "@reviewer"]], count: 1)
+    expectCall("hub.post", args: ["/api/v1/tasks/p-swap/pipeline/hot-swap", ["role": "@reviewer"]], count: 1)
 }
 
 test "role pipeline dock scopes non-main chats and sorts multi pipelines by urgency" {

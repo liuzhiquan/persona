@@ -478,13 +478,15 @@ func (c *Connector) HeadSHA(ctx context.Context, repo string, number int) (strin
 // PostComment comments on a PR or issue.
 func (c *Connector) PostComment(ctx context.Context, repo string, number int, body string) (string, error) {
 	args, _ := json.Marshal(map[string]any{"repo": repo, "number": number, "body": body})
-	return c.Do(ctx, "github_comment", args)
+	out, err := c.Do(ctx, "github_comment", args)
+	return out.Text, err
 }
 
 // PostReview submits a review: APPROVE, REQUEST_CHANGES or COMMENT.
 func (c *Connector) PostReview(ctx context.Context, repo string, number int, event, body string) (string, error) {
 	args, _ := json.Marshal(map[string]any{"repo": repo, "number": number, "event": event, "body": body})
-	return c.Do(ctx, "github_review", args)
+	out, err := c.Do(ctx, "github_review", args)
+	return out.Text, err
 }
 
 // PostLineComment comments on a line of the PR's diff at its head commit (side RIGHT: the new file, LEFT: the old).

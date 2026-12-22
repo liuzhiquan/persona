@@ -146,8 +146,8 @@ func TestSceneDoorCuts(t *testing.T) {
 	if len(leaves) != 1 || math.Abs(leaves[0].Center[0]-2.0) > 1e-3 || math.Abs(leaves[0].Size[0]-1.0) > 1e-3 {
 		t.Errorf("closed door leaf = %+v", leaves)
 	}
-	if len(jambs) != 2 || math.Abs(jambs[0].Center[0]-1.475) > 1e-3 || math.Abs(jambs[1].Center[0]-2.525) > 1e-3 {
-		t.Errorf("door frame = %+v, want jambs at 1.475 and 2.525", jambs)
+	if len(jambs) != 2 || math.Abs(jambs[0].Center[0]-1.48) > 1e-3 || math.Abs(jambs[1].Center[0]-2.52) > 1e-3 {
+		t.Errorf("door frame = %+v, want jambs at 1.48 and 2.52, a little proud of the wall's ends", jambs)
 	}
 
 	// An open door's leaf is swung 90 degrees out of the wall, hinged at one end of the gap; sliding_glass draws as a

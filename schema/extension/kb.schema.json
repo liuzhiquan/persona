@@ -170,12 +170,40 @@
         "source": {"type": "string", "description": "A chat's source (lark, mail, wechat, github…); a document's, meeting's or event's connector (#8872)."},
         "recording_kind": {"type": "string", "description": "A recording's kind: meeting, note or day (#8870); absent on other kinds and from an older hub."},
         "meeting_id": {"type": "string", "description": "A recording's imported meeting: the id of the meetings item it overlaps, as the meetings list has it (#8872); absent on other kinds, before a match and from an older hub."},
+        "start_at": {"type": "string", "format": "date-time", "description": "When an event or recording started, when known."},
+        "end_at": {"type": "string", "format": "date-time", "description": "When an event or recording ended, when known."},
+        "duration": {"type": "number", "description": "A recording's length in seconds, when known."},
+        "url": {"type": "string", "description": "A validated http(s) link for an event list entry; unsafe schemes are omitted."},
+        "where": {"type": "string", "description": "An event's location or calendar origin, when known."},
+        "meeting_ref": {"$ref": "#/$defs/KBEntryRef", "x-go-pointer": true, "description": "The calendar event or imported meeting a recording matched."},
+        "minutes_state": {"$ref": "#/$defs/KBMinutesState", "description": "A recording's minutes lifecycle; absent when not applicable."},
         "paused": {"type": "string", "description": "A recording whose stored state is in flight (an upload not complete, minutes or a day recap pending, a hub transcription not final) while nothing can settle it: module_off when the recording module is off. Derived when read, never stored; absent otherwise and from an older hub."},
         "project_mode": {"type": "string", "description": "Reference-only for a project that stores pointers. Omitted means full."},
         "freshness": {"$ref": "#/$defs/KBProjectFreshness", "x-go-pointer": true},
         "sources": {"type": "array", "items": {"$ref": "#/$defs/KBProjectSource"}}
       },
       "required": ["kind", "id", "name", "relevance", "updated"]
+    },
+    "KBEntryRefKind": {
+      "description": "A referenced knowledge-base entity's kind.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["events", "meetings", "recordings"]
+    },
+    "KBEntryRefID": {
+      "description": "A referenced knowledge-base entity's identifier.",
+      "type": "string",
+      "x-id": "KBEntryRefID"
+    },
+    "KBEntryRef": {
+      "description": "A reference from one list entry to another knowledge-base entity.",
+      "type": "object",
+      "properties": {
+        "kind": {"$ref": "#/$defs/KBEntryRefKind"},
+        "id": {"$ref": "#/$defs/KBEntryRefID"},
+        "name": {"type": "string"}
+      },
+      "required": ["kind", "id"]
     },
     "KBRecentParams": {
       "description": "kb.recent (kb.read): what came in from every source in [since, until), newest first, across kinds: one feed for a curation pass. Read a chat's text with kb.day, anything else with kb.get. With by_modified true, filtering and descending ordering use modified_at (falling back to updated) so redone historical minutes or updated periodic documents are discovered incrementally.",

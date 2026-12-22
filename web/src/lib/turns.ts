@@ -1185,8 +1185,21 @@ export function isUserInput(i: Item): boolean {
   return i.role === "user" && (i.kind === "text" || (i.kind === "image" && !i.tool_use_id));
 }
 
-function isAnswerText(i: Item): boolean {
+export function isAnswerText(i: Item): boolean {
   return i.role === "assistant" && i.kind === "text" && Boolean(i.text?.trim());
+}
+
+export function replyTailItem(rows: readonly Item[]): Item | undefined {
+  return rows.findLast((i) => isAnswerText(i) || i.kind === "tool_use" ||
+    (i.kind === "thinking" && Boolean(i.text?.trim())) || i.kind === "fold" || i.wake ||
+    (!i.withdrawn && !viewFeedbackOnly(i) && isUserInput(i)));
+}
+
+/** Narration before later work belongs in the tool summary. Late results and empty thinking can follow a reply. */
+export function savedReply(rows: readonly Item[], prior?: Item): Item | undefined {
+  const tail = replyTailItem(rows);
+  return tail && isAnswerText(tail) && !tail.narration && !tail.codex_heartbeat_quiet &&
+    (tail.id !== prior?.id || tail.text !== prior?.text) ? tail : undefined;
 }
 
 /** What woke the idle agent (docs/protocol/protocol.md `wake`): a background task's notice, or a subagent's report as

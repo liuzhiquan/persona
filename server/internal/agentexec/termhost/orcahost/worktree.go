@@ -10,8 +10,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/orcart"
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
 )
 
 // "New worktree…" on Orca (docs/integrations/terminal.md): Orca makes the checkout itself (worktree.create), so the new worktree is

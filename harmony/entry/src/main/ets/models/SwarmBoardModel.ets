@@ -10,11 +10,14 @@ import {
   SWARM_MAX_RETAINED_MESSAGES,
   swarmBoardPath,
   swarmBoardPresentationKey,
+  swarmWorkerTarget,
+  type SwarmMemberView,
   type SwarmBoardTarget,
   type SwarmBoardView,
   type SwarmMessageView
 } from '../core/SwarmBoard';
 import type { ClientModel } from './ClientModel';
+import { ResourceRow, Wire } from './Wire';
 
 @ObservedV2
 export class SwarmBoardModel {
@@ -31,6 +34,7 @@ export class SwarmBoardModel {
   private serial: number = 0;
   @Trace private inFlight: boolean = false;
   private activeTargetKey: string = '';
+  private activeOwner: ClientModel | undefined = undefined;
   private deliveredSeq: number = 0;
   private pendingDuplicateBoundarySeq: number = 0;
   private pendingDuplicateTailFallback: boolean = false;
@@ -77,6 +81,7 @@ export class SwarmBoardModel {
     this.forbidden = false;
     this.clearError();
     this.activeTargetKey = '';
+    this.activeOwner = undefined;
     this.deliveredSeq = 0;
     this.pendingDuplicateBoundarySeq = 0;
     this.pendingDuplicateTailFallback = false;
@@ -196,6 +201,32 @@ export class SwarmBoardModel {
     ]);
   }
 
+  // Revalidate the captured roster at activation. A retained row must not operate on a
+  // replacement client, even if the two clients have identical profile and session IDs.
+  workerRow(owner: ClientModel, member: SwarmMemberView, revision: number): ResourceRow | undefined {
+    const row = owner.selected;
+    if (!owner.connected || this.activeOwner !== owner || !this.board || this.unavailable || this.forbidden ||
+      revision !== this.revision || !owner.owns(owner.connectionGeneration(), owner.scope()) ||
+      (row.kind !== 'session' && row.kind !== 'conversation') || (row.group && row.group !== owner.profile.id) ||
+      (row.manager && row.manager !== owner.profile.manager)) return undefined;
+    const source: SwarmBoardTarget = {
+      mid: row.machine.trim(), sid: row.session.trim() || row.id.trim(), assistant: row.kind === 'conversation'
+    };
+    if (this.activeTargetKey !== this.targetKey(owner, source)) return undefined;
+    const current = this.board.members.find((item: SwarmMemberView): boolean => item.sessionId === member.sessionId &&
+      item.machineId === member.machineId && item.role === member.role && item.name === member.name);
+    const target = current ? swarmWorkerTarget(this.board, current, source) : null;
+    if (!target) return undefined;
+    const existing = owner.sessions.find((item: ResourceRow): boolean => item.kind === 'session' &&
+      item.machine === target.mid && (item.session || item.id) === target.sid &&
+      (!item.group || item.group === owner.profile.id) && (!item.manager || item.manager === owner.profile.manager));
+    const child = existing ? existing.copy() : ResourceRow.from(Wire.payload(
+      ['id', 'machine_id', 'session_id', 'title'], [target.sid, target.mid, target.sid, member.name]), 'session');
+    child.group = owner.profile.id;
+    child.manager = owner.profile.manager;
+    return child;
+  }
+
   // SwarmBoardPanel renders unavailable, forbidden, errorCode !== '' (localized swarm_load_failed), and board — never errorText.
   private presentationSnapshotKey(): string {
     return JSON.stringify([
@@ -217,14 +248,16 @@ export class SwarmBoardModel {
     target: SwarmBoardTarget,
     incremental: boolean = false,
     limit: number = 200,
-    allowDemo: boolean = false
+    allowDemo: boolean = false,
+    summaryOnly: boolean = false
   ): Promise<SwarmBoardView | null> {
     if (!model.connected || (model.demo && !allowDemo)) {
       this.reset();
       return null;
     }
     const nextKey = this.targetKey(model, target);
-    if (nextKey !== this.activeTargetKey) {
+    if (model !== this.activeOwner || nextKey !== this.activeTargetKey) {
+      this.activeOwner = model;
       this.serial += 1;
       this.inFlight = false;
       this.activeTargetKey = nextKey;
@@ -242,7 +275,7 @@ export class SwarmBoardModel {
     const safeLimit = Number.isFinite(limit) && limit >= 0
       ? Math.min(SWARM_MAX_LIMIT, Math.floor(limit))
       : 200;
-    const metadataOnly = safeLimit === 0;
+    const metadataOnly = summaryOnly || safeLimit === 0;
     // Treat a zero cursor as a fresh tail read so has_more doesn't trigger forward catch-up on tail snapshots.
     const useIncremental = incremental && this.board !== null && (this.deliveredSeq > 0 || metadataOnly);
     // pendingDuplicateBoundarySeq is cleared when !page.hasMore or pageMax > pendingDuplicateBoundarySeq,
@@ -260,7 +293,7 @@ export class SwarmBoardModel {
     const initialSinceSeq = canOverlapReplayPending
       ? this.pendingDuplicateBoundarySeq - 1
       : ((useIncremental && !recoverPendingTail) ? this.deliveredSeq : 0);
-    const path = swarmBoardPath(target, initialSinceSeq, safeLimit, false);
+    const path = swarmBoardPath(target, initialSinceSeq, summaryOnly ? undefined : safeLimit, summaryOnly);
     if (!path) {
       this.serial += 1;
       this.inFlight = false;
@@ -433,7 +466,7 @@ export class SwarmBoardModel {
         return this.board;
       }
 
-      // This model always requests non-summary boards (`summary=false`), so `ReadBoard()` always includes
+      // Incremental reads request non-summary boards, so `ReadBoard()` always includes
       // `swarm` when `mergedMeta != Zero`. Upstream `agyswarm/swarm.go:567-598,616-641` slices without prior
       // seq deduplication. For intermediate `has_more` catch-up pages with `safeLimit >= 2 && pageMax > 1 &&
       // requestSinceSeq < pageMax - 1`, advance with a bounded 1-seq overlap (`since_seq = pageMax - 1`; note

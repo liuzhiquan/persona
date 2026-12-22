@@ -11,6 +11,7 @@ type Item struct {
 	Title    string    `json:"title"`
 	URL      string    `json:"url,omitempty"`
 	At       time.Time `json:"at,omitempty"`
+	EndAt    time.Time `json:"end_at,omitzero"`
 	Where    string    `json:"where,omitempty"` // where it came from (a chat id, "calendar"…)
 	Projects []string  `json:"projects,omitempty"`
 	Note     string    `json:"note,omitempty"`

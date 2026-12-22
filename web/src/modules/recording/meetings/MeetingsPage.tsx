@@ -9,7 +9,7 @@
 // (OnlineMeetings.tsx); the assistant joins and this browser records nothing. Otherwise, on a hub that lists
 // lark_meeting_join, Sound offers a Feishu meeting as before (LarkJoin.tsx), whose card takes the quick start's place
 // meanwhile.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../../i18n";
 import { api } from "../../../lib/api";
 import { readSpeechSetup, setUpMeetingsSpeech, type SpeechSetup, type SpeechSetupOffer as Offer } from "../../../lib/speech-setup";
@@ -34,8 +34,10 @@ import { LiveAsk, useJustMeOn } from "./LiveAsk";
 import { LarkJoinCard, LarkPicker, larkPickReady, useLark, useLarkJoinOn } from "./LarkJoin";
 import { joinLark, leaveLark, meetingDigits } from "./lark-join";
 import { MeetingReminder } from "./MeetingReminder";
+import { MeetingsExtensionSections } from "./MeetingsExtensionSections";
 import { OnlineMeetings, useOnlineMeetingsShown } from "./OnlineMeetings";
 import { PhotoButton, PhotoStrip, usePhotosOn } from "./LivePhotos";
+import { RecordingCalendarBadge, TodayMeetingsSection } from "./TodayMeetingsSection";
 
 const SOURCE_KEY = "persona.meetings.source";
 const TRANSCRIBE_KEY = "persona.meetings.transcribe";
@@ -74,9 +76,11 @@ function storedTranscribeMode(deviceSupported: boolean): MeetingTranscriptionMod
 
 export function MeetingsPage() {
   const rec = useRecording();
+  const [prefillTitle, setPrefillTitle] = useState<{ text: string; seq: number } | null>(null);
   useEffect(() => void finishKeptMeetings(), []);
   const others = useRecordingsElsewhere(rec?.id);
   const live = rec && (rec.phase === "starting" || rec.phase === "recording" || rec.phase === "paused");
+  const refreshKey = rec?.phase === "ended" ? rec.id : "";
   // Online meetings is an optional card: hidden until the owner turns it on in Settings › Labs › Integrations
   const placements = usePublicUIPlacements();
   const phone = useMedia(PHONE);
@@ -90,7 +94,13 @@ export function MeetingsPage() {
         <div className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-5">
           <FinishingNotices />
           <ElsewhereRows list={others} />
-          {live ? <LiveMeeting rec={rec} /> : rec && rec.phase !== "failed" ? <EndedMeeting rec={rec} /> : <QuickStart failed={rec?.phase === "failed" ? rec.error : null} others={others} />}
+          <MeetingsExtensionSections />
+          {live ? <LiveMeeting rec={rec} /> : rec && rec.phase !== "failed" ? <EndedMeeting rec={rec} /> : <QuickStart failed={rec?.phase === "failed" ? rec.error : null} others={others} prefillTitle={prefillTitle} />}
+          <TodayMeetingsSection
+            onPrepareRecord={(text) => setPrefillTitle((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }))}
+            refreshKey={refreshKey}
+            disabled={Boolean(live)}
+          />
           {placed.shown && <OnlineMeetings data-ui-placement={ONLINE_MEETINGS} />}
           <MeetingList />
         </div>
@@ -129,11 +139,20 @@ function FinishingRow({ f }: { f: Finishing }) {
   );
 }
 
-function QuickStart({ failed, others }: { failed: string | null; others: RecordingNow[] }) {
+function QuickStart({
+  failed,
+  others,
+  prefillTitle,
+}: {
+  failed: string | null;
+  others: RecordingNow[];
+  prefillTitle: { text: string; seq: number } | null;
+}) {
   // sendSync bridge probe is synchronous IPC; memoize it per mount so typing in the title does not re-probe on every render.
   const [deviceSupported] = useState(() => desktopMeetingTranscriptionSupported());
   const [elsewhere, setElsewhere] = useState<RecordingNow | null>(null);
   const [title, setTitle] = useState("");
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<PageSource>(storedSource);
   const [mode, setMode] = useState<MeetingTranscriptionMode>(() => storedTranscribeMode(deviceSupported));
   const [asking, setAsking] = useState(false);
@@ -155,6 +174,19 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
   useEffect(() => {
     if (pickedTitle) setTitle(pickedTitle);
   }, [pickedTitle]);
+  useEffect(() => {
+    if (!prefillTitle) return;
+    setTitle(prefillTitle.text);
+    setSource((prev) => {
+      if (prev !== "lark") return prev;
+      localStorage.setItem(SOURCE_KEY, "mic");
+      return "mic";
+    });
+    requestAnimationFrame(() => {
+      titleInputRef.current?.scrollIntoView?.({ block: "center" });
+      titleInputRef.current?.focus();
+    });
+  }, [prefillTitle]);
   const takeSetup = (s: SpeechSetup) => {
     setReady(s.meetings.ready);
     setOffer(s.meetings.offer ?? null);
@@ -269,6 +301,7 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
           {/* the hub names the bot's recording itself (after the calendar event): nothing to type for a Feishu meeting */}
           {!lark && (
             <input
+              ref={titleInputRef}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t("recording.meet_meeting_name_placeholder")}
@@ -529,6 +562,7 @@ function MeetingList() {
             >
               <Icon name="users" size={15} className="shrink-0 text-ink-3" />
               <span className="min-w-0 flex-1 truncate text-meta text-ink">{m.name}</span>
+              <RecordingCalendarBadge entry={m} />
               {m.updated && <span className="shrink-0 text-label text-ink-3" title={m.updated}>{ago(now, m.updated)}</span>}
             </button>
           ))}

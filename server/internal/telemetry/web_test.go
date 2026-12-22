@@ -281,10 +281,11 @@ func TestWebNetAttributes(t *testing.T) {
 		}
 	}
 	drop := emitted(webSpan{Kind: "net", Name: "ws.drop", Status: "ok", Attrs: webAttrsOf(t, map[string]any{"attempts": 3,
-		"cause": "restart", "hidden_ms": 0, "offline_ms": 1200, "down_ms": 4_200, "retries": 2})})
+		"cause": "restart", "hidden_ms": 0, "offline_ms": 1200, "down_ms": 4_200, "retries": 2, "close_code": 1006,
+		"frozen_ms": 900, "slept_ms": 0})})
 	want := map[string]string{"persona.web.kind": "net", "persona.web.status": "ok", "persona.web.attempts": "3",
 		"persona.web.cause": "restart", "persona.web.hidden_ms": "0", "persona.web.offline_ms": "1200",
-		"persona.web.down_ms": "4200"}
+		"persona.web.down_ms": "4200", "persona.web.close_code": "1006", "persona.web.frozen_ms": "900", "persona.web.slept_ms": "0"}
 	if !maps.Equal(drop, want) {
 		t.Errorf("a dropped socket:\n got %v\nwant %v", drop, want)
 	}

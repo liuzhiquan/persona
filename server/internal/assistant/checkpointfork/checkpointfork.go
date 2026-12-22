@@ -27,6 +27,7 @@ import (
 type Host interface {
 	platform.Base
 	platform.Routes
+	platform.ModelSource
 
 	LabsOn(ctx context.Context) (rewind, roles bool)
 	ResolveRoleLaunch(ctx context.Context, machine, role string) (RoleLaunch, error)

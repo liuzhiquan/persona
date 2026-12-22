@@ -6,7 +6,7 @@ import { parseRolePipelineStageKind, type RolePipelineStageKind, type RolePipeli
 import type { Todo } from "../../lib/todos";
 import { cx, EASE } from "../../ui/atoms";
 import { MOVE_MS, reducedMotion } from "../../ui/motion";
-import { useStoppedStage, type StoppedStage } from "./role-pipeline-status";
+import { rolePipelineEffectiveState, rolePipelineStateWord, rolePipelineTone, useStoppedStage, type StoppedStage } from "./role-pipeline-status";
 
 type KindKey =
   | "role-pipeline.kind_investigate"
@@ -38,14 +38,17 @@ function segmentClass(
   sentBack: boolean,
   rework: boolean,
   needsUser: boolean,
-  completed: boolean,
+  blocked: boolean,
+  inactive: boolean,
   stopped?: StoppedStage,
 ): string {
-  if (completed) return "bg-green";
+  // Only the server's per-stage passing projection may paint a segment green; a closed or completed pipeline never
+  // colours stages that have no genuine receipt.
+  if (inactive) return done ? "bg-green" : "bg-line";
   if (current && stopped) return stopped.red ? "bg-red" : "bg-orange";
-  if (rework && sentBack) return "bg-orange";
+  if ((rework || blocked) && sentBack) return "bg-orange";
   if (current) {
-    if (needsUser || rework) return "bg-orange";
+    if (needsUser || rework || blocked) return "bg-orange";
     return "bg-accent";
   }
   if (done) return "bg-green";
@@ -66,18 +69,21 @@ export function MicroStageBar({
   className?: string;
 }) {
   const stages = summary.stages.slice(0, 6);
-  const completed = summary.state === "completed";
-  const rework = summary.state === "rework";
-  const needsUser = summary.state === "needs_user";
+  const state = rolePipelineEffectiveState(summary)!;
+  const rework = state === "rework";
+  const needsUser = state === "needs_user";
+  const blocked = state === "blocked";
+  const inactive = state === "task_waiting" || state === "closed" || state === "cancelled" || state === "completed";
+  const currentActive = state === "ready" || state === "running" || state === "rework" || blocked || stopped !== undefined;
   const shouldIgnite = ignite && !reducedMotion();
   return (
     <span
       aria-hidden
-      data-pipeline-micro-bar={summary.state}
+      data-pipeline-micro-bar={state}
       className={cx("inline-flex shrink-0 items-center gap-[2.5px]", className)}
     >
       {stages.map((stage, i) => {
-        const isCurrent = !!stage.current || i === summary.current;
+        const isCurrent = currentActive && (!!stage.current || i === summary.current);
         const isDone = !!stage.done && !isCurrent && !(rework && stage.sent_back);
         return (
           <span
@@ -91,8 +97,8 @@ export function MicroStageBar({
             }}
             className={cx(
               "h-[3.5px] rounded-full",
-              isCurrent && !completed ? "w-3.5" : "w-2.5",
-              segmentClass(isDone, isCurrent, !!stage.sent_back, rework, needsUser, completed, stopped),
+              isCurrent ? "w-3.5" : "w-2.5",
+              segmentClass(isDone, isCurrent, !!stage.sent_back, rework, needsUser, blocked, inactive, stopped),
             )}
           />
         );
@@ -104,62 +110,50 @@ export function MicroStageBar({
 /** Calm 1-line inline receipt showing a task's role-pipeline route and current outcome inside HandoffCard. */
 export default function PipelineLaunchReceipt({ todo }: { todo: Todo }) {
   const summary = todo.role_pipeline;
-  const stopped = useStoppedStage(todo.id, todo.manager, summary?.state);
+  const stopped = useStoppedStage(todo.id, todo.manager, summary);
   if (!summary || !summary.stages.length) return null;
 
-  const rework = summary.state === "rework";
-  const needsUser = summary.state === "needs_user";
-  const completed = summary.state === "completed";
-  const pendingReview = summary.state === "pending_review";
-  const cancelled = summary.state === "cancelled";
+  const state = rolePipelineEffectiveState(summary)!;
+  const rework = state === "rework";
+  const needsUser = state === "needs_user";
+  const blocked = state === "blocked";
+  const attention = rework || needsUser || blocked;
   const total = summary.total || summary.stages.length;
   const stepNum = Math.min(total, Math.max(1, summary.current + 1));
+  const currentActive = state === "ready" || state === "running" || state === "rework" || blocked || stopped !== undefined;
 
   const stateWord = stopped
     ? stopped.label
-    : completed
-      ? t("role-pipeline.state_completed")
-      : cancelled
-        ? t("role-pipeline.state_cancelled")
-        : pendingReview
-          ? t("role-pipeline.state_pending_review")
-          : needsUser
-            ? t("role-pipeline.state_needs_user")
-            : rework
-              ? t("role-pipeline.state_rework")
-              : summary.state === "ready"
-                ? t("role-pipeline.dock_queued", { current: stepNum, total })
-                : t("role-pipeline.receipt_stage_ratio", { current: stepNum, total });
+    : state === "ready"
+      ? t("role-pipeline.dock_queued", { current: stepNum, total })
+      : state === "running"
+        ? t("role-pipeline.receipt_stage_ratio", { current: stepNum, total })
+        : rolePipelineStateWord(state);
 
-  const badgeTone = stopped
-    ? stopped.red ? "text-red" : "text-orange"
-    : rework || needsUser
-      ? "text-orange"
-      : completed || pendingReview
-        ? "text-green"
-        : "text-ink-3";
+  const tone = rolePipelineTone(state, stopped);
+  const badgeTone = tone === "red" ? "text-red" : tone === "orange" ? "text-orange" : tone === "green" ? "text-green" : "text-ink-3";
 
-  const isFreshLaunch = summary.state === "ready" || (summary.state === "running" && summary.current === 0 && !summary.last_head && !summary.last_artifact);
+  const isFreshLaunch = state === "ready" || (state === "running" && summary.current === 0 && !summary.last_head && !summary.last_artifact);
 
   return (
     <span
-      data-pipeline-launch-receipt={summary.state}
+      data-pipeline-launch-receipt={state}
       data-pipeline-launch-stopped={stopped?.stop}
       className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-submeta text-ink-2"
     >
       <MicroStageBar summary={summary} stopped={stopped} ignite={isFreshLaunch} />
       <span className="flex min-w-0 items-center gap-1 truncate">
         {summary.stages.slice(0, 6).map((stage, i) => {
-          const isCurrent = !!stage.current || i === summary.current;
-          const isDone = completed || (!!stage.done && !isCurrent && !(rework && stage.sent_back));
-          const isAlert = (isCurrent && !!stopped) || ((rework || needsUser) && !!stage.sent_back);
+          const isCurrent = currentActive && (!!stage.current || i === summary.current);
+          const isDone = !!stage.done && !isCurrent && !(rework && stage.sent_back);
+          const isAlert = (isCurrent && (!!stopped || blocked)) || (attention && !!stage.sent_back);
           return (
             <span key={`${stage.id}-${i}`} className="inline-flex min-w-0 items-center gap-1">
               <span
                 className={cx(
                   "truncate",
                   isAlert ? (stopped?.red ? "font-medium text-red" : "font-medium text-orange")
-                    : isCurrent && !completed ? "font-medium text-ink"
+                    : isCurrent ? "font-medium text-ink"
                       : isDone ? "text-ink-2"
                         : "text-ink-3",
                 )}
@@ -176,6 +170,11 @@ export default function PipelineLaunchReceipt({ todo }: { todo: Todo }) {
       <span className={cx("shrink-0 font-medium tabular-nums", badgeTone)}>
         {stateWord}
       </span>
+      {blocked && summary.last_finding && (
+        <span data-pipeline-launch-blocked-finding className="min-w-0 flex-1 truncate text-orange">
+          {summary.last_finding}
+        </span>
+      )}
     </span>
   );
 }

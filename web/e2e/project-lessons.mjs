@@ -1,6 +1,6 @@
 // A project's lessons from finished tasks (#12295) against the mock hub's synthetic lessons (never a live hub): the
 // section under the project's timeline with its kinds and counts, an edit that the hub keeps, a delete that asks first,
-// and the switch in Settings › Persona, which the section's footer follows; screenshots at desktop and phone width,
+// and the switch in Settings › Memory, which the section's footer follows; screenshots at desktop and phone width,
 // light and dark.
 //   PORT=<mock port> python3 scripts/mock/mock_hub.py; PERSONA_HUB_URL=http://127.0.0.1:<mock port> npx vite
 //   BASE_URL=http://127.0.0.1:<vite port> MOCK_URL=http://127.0.0.1:<mock port> SHOTS_DIR=<dir> node web/e2e/project-lessons.mjs
@@ -110,14 +110,17 @@ async function lessonsPage(theme, narrow, act, on = false, large = false) {
 async function settingsPage(theme) {
   await reset();
   const { context, page, errors } = await open(theme, false);
-  await page.goto(new URL("/settings?tab=persona", base).href);
-  const group = page.locator('[data-settings-group="task-lessons"]');
+  await page.goto(new URL("/settings?tab=memory", base).href);
+  const group = page.locator('[data-settings-group="memory-dreaming"]');
   await group.waitFor();
-  const toggle = group.getByRole("switch", { name: settings.task_lessons });
+  const disclosure = group.locator('[data-group-title] button[aria-expanded]');
+  if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
+  const row = group.locator('[data-settings-row="task-lessons"]');
+  const toggle = row.getByRole("switch", { name: settings.task_lessons });
   assert.equal(await toggle.getAttribute("aria-checked"), "false", "off by default");
   if (theme === "light") {
     await toggle.click();
-    await page.waitForFunction(() => document.querySelector('[data-settings-group="task-lessons"] [role="switch"]')?.getAttribute("aria-checked") === "true");
+    await page.waitForFunction(() => document.querySelector('[data-settings-group="memory-dreaming"] [data-settings-row="task-lessons"] [role="switch"]')?.getAttribute("aria-checked") === "true");
     const kept = await (await fetch(new URL("/api/v1/assistant", mock), { headers: { Authorization: "Bearer fixture-token" } })).json();
     assert.equal(kept.task_lessons, true, "the hub kept the switch");
   }

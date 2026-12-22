@@ -10,15 +10,34 @@ import (
 
 type uiLang struct {
 	zh bool
+	ja bool
 }
 
 func langFor(locale string) uiLang {
-	return uiLang{zh: strings.HasPrefix(strings.ToLower(locale), "zh")}
+	lower := strings.ToLower(strings.TrimSpace(locale))
+	return uiLang{
+		zh: strings.HasPrefix(lower, "zh"),
+		ja: strings.HasPrefix(lower, "ja"),
+	}
 }
 
-func (l uiLang) t(zh, en string) string {
+func (l uiLang) localeCode() string {
+	switch {
+	case l.zh:
+		return "zh-Hans"
+	case l.ja:
+		return "ja"
+	default:
+		return "en"
+	}
+}
+
+func (l uiLang) t(zh, en string, ja ...string) string {
 	if l.zh {
 		return zh
+	}
+	if l.ja && len(ja) > 0 && ja[0] != "" {
+		return ja[0]
 	}
 	return en
 }
@@ -227,11 +246,11 @@ func (l uiLang) templateTitlePlaceholder(id string) string {
 func (l uiLang) fieldLabel(key, zhFallback string) string {
 	switch key {
 	case "issue_date":
-		return l.t("签发日期", "Issue Date")
+		return l.t("签发日期", "Issue Date", "発行日")
 	case "expiry_date":
-		return l.t("到期日期", "Expiry Date")
+		return l.t("到期日期", "Expiry Date", "有効期限")
 	case "birthday":
-		return l.t("生日", "Birthday")
+		return l.t("生日", "Birthday", "誕生日")
 	case "display_name":
 		return l.t("对外称呼", "Display Name")
 	case "gender":
@@ -250,7 +269,7 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "phone":
 		return l.t("手机号", "Phone")
 	case "purpose":
-		return l.t("用途", "Purpose")
+		return l.t("用途", "Purpose", "用途")
 	case "email":
 		return l.t("邮箱", "Email")
 	case "recipient":
@@ -266,7 +285,7 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "postal_code":
 		return l.t("邮编", "Postal Code")
 	case "address_type":
-		return l.t("地址类型", "Address Type")
+		return l.t("地址类型", "Address Type", "住所の種類")
 	case "title":
 		return l.t("抬头", "Invoice Title")
 	case "tax_id":
@@ -276,7 +295,7 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "company_phone":
 		return l.t("单位电话", "Company Phone")
 	case "bank":
-		return l.t("开户行", "Bank")
+		return l.t("开户行", "Bank", "銀行")
 	case "bank_account":
 		return l.t("银行账号", "Bank Account")
 	case "account_alias":
@@ -284,19 +303,21 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "branch":
 		return l.t("开户支行", "Branch")
 	case "card_type":
-		return l.t("卡种", "Card Type")
+		return l.t("卡种", "Card Type", "カード種別")
+	case "card_network":
+		return l.t("卡组织", "Card Network", "カードネットワーク")
 	case "holder_name":
 		return l.t("持卡人/持证人", "Holder Name")
 	case "card_number":
 		return l.t("卡号", "Card Number")
 	case "doc_type":
-		return l.t("证件类型", "Document Type")
+		return l.t("证件类型", "Document Type", "証明書の種類")
 	case "doc_number":
 		return l.t("证件号", "Document Number")
 	case "issuing_authority":
 		return l.t("签发机关/国家", "Issuing Authority")
 	case "service_type":
-		return l.t("项目类型", "Service Type")
+		return l.t("项目类型", "Service Type", "項目種別")
 	case "provider":
 		return l.t("机构/地区", "Provider / Region")
 	case "account_number":
@@ -304,7 +325,7 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "note":
 		return l.t("备注", "Notes")
 	case "blood_type":
-		return l.t("血型", "Blood Type")
+		return l.t("血型", "Blood Type", "血液型")
 	case "allergies":
 		return l.t("过敏史", "Allergies")
 	case "medical_notes":
@@ -314,9 +335,9 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "emergency_contact_phone":
 		return l.t("紧急联系电话", "Emergency Phone")
 	case "emergency_relation":
-		return l.t("关系", "Relationship")
+		return l.t("关系", "Relationship", "続柄")
 	case "relation":
-		return l.t("关系", "Relationship")
+		return l.t("关系", "Relationship", "続柄")
 	case "alt_phone":
 		return l.t("备用电话", "Alternate Phone")
 	case "address":
@@ -344,13 +365,13 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "engine_number":
 		return l.t("发动机号", "Engine Number")
 	case "insurer":
-		return l.t("保险公司", "Insurer")
+		return l.t("保险公司", "Insurer", "保険会社")
 	case "inspection_expiry":
 		return l.t("年检到期日", "Inspection Expiry")
 	case "insurance_expiry":
 		return l.t("保险到期日", "Insurance Expiry")
 	case "policy_type":
-		return l.t("险种", "Policy Type")
+		return l.t("险种", "Policy Type", "保険種別")
 	case "insured_person":
 		return l.t("被保人", "Insured Person")
 	case "policy_number":
@@ -360,11 +381,11 @@ func (l uiLang) fieldLabel(key, zhFallback string) string {
 	case "effective_date":
 		return l.t("生效日期", "Effective Date")
 	case "program":
-		return l.t("平台/航司/酒店", "Program")
+		return l.t("平台/航司/酒店", "Program", "プログラム")
 	case "member_number":
 		return l.t("会员号/卡号", "Member Number")
 	case "tier":
-		return l.t("等级", "Tier")
+		return l.t("等级", "Tier", "ランク")
 	case "bound_phone":
 		return l.t("绑定手机", "Linked Phone")
 	default:
@@ -388,46 +409,12 @@ func (l uiLang) fieldLabelFor(templateID, key, fallback string) string {
 	return l.fieldLabel(key, fallback)
 }
 
+func (l uiLang) customFieldLabel(label string) string {
+	return l.t("自定义"+label, "Custom "+label, "カスタム："+label)
+}
+
 func (l uiLang) fieldPlaceholder(key string) string {
-	switch key {
-	case "issue_date", "expiry_date", "birthday", "inspection_expiry", "insurance_expiry", "effective_date":
-		return "YYYY-MM-DD"
-	case "plate_number":
-		return l.t("例如：沪A·88888", "e.g. ABC-1234")
-	case "policy_type":
-		return l.t("例如：车险 / 重疾险 / 意外险", "e.g. Auto / Health / Life")
-	case "program":
-		return l.t("例如：国航 / 万豪 / 山姆", "e.g. Delta / Marriott / Costco")
-	case "tier":
-		return l.t("例如：金卡 / 白金卡", "e.g. Gold / Platinum")
-	case "postal_code":
-		return l.t("留空按城市自动补全", "Auto-filled from city if blank")
-	case "address_type":
-		return l.t("例如：公司 / 家里", "e.g. Work / Home")
-	case "doc_type":
-		return l.t("例如：护照 / 身份证 / 驾照", "e.g. Passport / ID Card / Driver License")
-	case "card_type":
-		return l.t("例如：借记卡 / 信用卡", "e.g. Debit / Credit")
-	case "account_alias":
-		return l.t("例如：工资卡 / 报销卡", "e.g. Payroll / Reimbursement")
-	case "service_type":
-		return l.t("例如：社保 / 公积金 / 电费 / 燃气", "e.g. Social Security / Electricity / Gas")
-	case "blood_type":
-		return l.t("例如：O 型 Rh+", "e.g. O+")
-	case "allergies":
-		return l.t("例如：青霉素过敏 / 无", "e.g. Penicillin / None")
-	case "relation", "emergency_relation":
-		return l.t("例如：配偶 / 父母 / 同事", "e.g. Spouse / Parent / Colleague")
-	case "category":
-		return l.t("例如：车辆 / 保险 / 会员", "e.g. Vehicle / Insurance / Membership")
-	case "entries":
-		return l.t(
-			"每行一条「字段名：内容」，不限行数\n例如：\n车牌号：粤B·88888\n车险单号：INS-2026-001",
-			"One \"Field: Value\" per line\ne.g.\nLicense Plate: ABC-1234\nPolicy ID: INS-2026-001",
-		)
-	default:
-		return ""
-	}
+	return vault.Placeholder(key, l.localeCode())
 }
 
 func (l uiLang) fieldDetail(spec vault.FieldSpec) string {

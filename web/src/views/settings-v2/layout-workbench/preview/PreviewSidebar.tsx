@@ -645,6 +645,7 @@ export function PreviewSidebar({
             onSelectZone={onSelectZone}
             className="mt-1 flex flex-col gap-1 border-t border-line pt-2"
           >
+            <div data-conv-variant={sidebarConvRegion.variant} className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-1 px-2">
               <span className="truncate text-meta font-semibold text-ink">{t("sidebar.persona_chats")}</span>
               <div className="flex shrink-0 items-center gap-0.5">
@@ -685,6 +686,17 @@ export function PreviewSidebar({
               <Icon name="home" size={14} className="shrink-0 text-ink" />
               <span className="min-w-0 flex-1 truncate font-medium text-ink">{t("settings-ui-layout.item_sidebar_main_chat")}</span>
             </button>
+
+            {sidebarConvRegion.variant === "three-column" && (
+              <div
+                data-preview-three-column-tabs="true"
+                className="mx-1 grid grid-cols-3 gap-0.5 rounded-chip border border-line bg-inset p-0.5 text-center text-submeta"
+              >
+                <span className="truncate rounded-chip bg-surface px-1 py-0.5 font-medium text-ink">{t("sidebar.camp_chats")}</span>
+                <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_dispatched")}</span>
+                <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_local")}</span>
+              </div>
+            )}
 
             {/* Ordered conversation subsections: Directions & Pinned, Tag Groups, Waiting, Recent */}
             <div
@@ -1073,6 +1085,7 @@ export function PreviewSidebar({
                 </button>
               </div>
             )}
+            </div>
             </div>
           </PreviewZone>
 

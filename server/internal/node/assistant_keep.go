@@ -64,7 +64,7 @@ var (
 func (k *assistantKeeper) stopAll() {
 	k.mu.Lock()
 	kept := k.sessions.Drain()
-	warm := k.cacheWarm
+	warm, gp := k.cacheWarm, k.gp
 	k.mu.Unlock()
 	procs := make([]*assistantProc, 0, len(kept))
 	for _, p := range kept {
@@ -76,6 +76,9 @@ func (k *assistantKeeper) stopAll() {
 	}
 	if left := stopAndWait(procs); left > 0 {
 		log.Printf("node: %d kept conversations still running after SIGKILL", left)
+	}
+	if armed, _, _ := runnerHandoverArmed(); !armed && gp != nil {
+		gp.sp.Close()
 	}
 }
 

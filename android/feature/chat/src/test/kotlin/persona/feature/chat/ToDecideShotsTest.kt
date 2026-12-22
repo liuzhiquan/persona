@@ -116,6 +116,9 @@ class ToDecideShotsTest {
         rule.onNodeWithTag("assistant-entry-to-decide").performClick()
         rule.onNodeWithText("3 / 3").assertIsDisplayed()
         repeat(2) { rule.onNodeWithContentDescription("Previous card").performClick() }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
         rule.onNodeWithText("Skip").performClick()
         rule.onNodeWithText("1 / 2").assertIsDisplayed()
         rule.onNodeWithText("Use Deny to stop the tool.").assertIsDisplayed()

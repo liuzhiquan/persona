@@ -360,7 +360,7 @@ func TestSessionBridgeConcurrentMarksSameSessionKeepBothHandles(t *testing.T) {
 		firstStarted:         make(chan struct{}),
 		releaseFirst:         make(chan struct{}),
 	}
-	path := filepath.Join(t.TempDir(), "session.sock")
+	path := filepath.Join(shortTempDir(t), "session.sock")
 	b, err := startSessionBridge(path, backend, nil, "recording")
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +468,7 @@ func (b failingJustMeBackend) SessionJustMeMarkE(string, string) (func(), error)
 }
 
 func TestSessionBridgeJustMeMarkFailureIsNotAcked(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.sock")
+	path := filepath.Join(shortTempDir(t), "session.sock")
 	backend := failingJustMeBackend{err: errors.New("settings unavailable")}
 	b, err := startSessionBridge(path, backend, nil, "recording")
 	if err != nil {
@@ -491,7 +491,7 @@ func TestSessionBridgeJustMeMarkFailureIsNotAcked(t *testing.T) {
 func TestSessionBridgeConsumersFailClosed(t *testing.T) {
 	svc := meetingsessionapp.NewService(nil)
 	adapter := meetingsessionapp.NewPortAdapter(svc, nil)
-	path := filepath.Join(t.TempDir(), "session.sock")
+	path := filepath.Join(shortTempDir(t), "session.sock")
 	b, err := startSessionBridge(path, adapter, nil)
 	if err != nil {
 		t.Fatal(err)

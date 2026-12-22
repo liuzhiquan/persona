@@ -3,6 +3,7 @@
 // hub's direction tree lists under it, each task to its agents and theirs; folded by default, kept per leader. The
 // secretary's group has no row of its own (the main chat's row is it). A hub without the tree keeps the plain rows.
 import { readFileSync } from "node:fs";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -70,6 +71,7 @@ const mainChatRow = () => host.querySelector<HTMLAnchorElement>("[data-main-chat
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   screen.narrow = false;
   leaders = ["lead-a", "lead-b"];
   tree = TREE;

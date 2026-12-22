@@ -3286,7 +3286,7 @@ queue time. The Git command gets its own budget after admission, capped by the
 remaining outer budget. A deadline while waiting for or running a workspace
 source lookup or fetch is recorded as `source_fetch_timeout` in its receipt.
 
-- **Node RPCs (`server/internal/taskworkspace/local/repo_mirror.go`, registered in `server/internal/node/workspace_local.go`)**:
+- **Node RPCs (`server/internal/node/taskworkspace/local/repo_mirror.go`, registered in `server/internal/node/workspace_local.go`)**:
   - `repo.mirror.ensure`: initializes `~/.persona/repos/<repo_id>.git` as a bare
     mirror if missing, or refreshes it with `git fetch --prune --tags` when
     older than the requested TTL (default 5 minutes, overridable with

@@ -145,14 +145,14 @@ trust_level = "trusted"
 	})
 
 	t.Run("unsupported effort", func(t *testing.T) {
-		thread, err := n.prepareCodexEffort(ctx, nil, cli, cwd, modelExecution{Model: "gpt-5.5", Effort: "max"})
+		thread, err := n.prepareCodexEffort(ctx, nil, cli, cwd, modelExecution{Model: "gpt-5.5", Effort: "max"}, "")
 		if thread != nil || err == nil || !strings.Contains(err.Error(), `does not support effort "max"`) {
 			t.Fatalf("want a model capability refusal, got %v", err)
 		}
 	})
 
 	t.Run("without explicit effort", func(t *testing.T) {
-		thread, err := n.prepareCodexEffort(ctx, nil, append(cli, "--yolo"), cwd, modelExecution{})
+		thread, err := n.prepareCodexEffort(ctx, nil, append(cli, "--yolo"), cwd, modelExecution{}, "")
 		if err != nil || thread == nil {
 			t.Fatalf("shared start preparation without effort failed: %v", err)
 		}
@@ -162,7 +162,7 @@ trust_level = "trusted"
 
 	for _, effort := range []string{"max", "high", "low"} {
 		t.Run(effort, func(t *testing.T) {
-			thread, err := n.prepareCodexEffort(ctx, nil, cli, cwd, modelExecution{Effort: effort})
+			thread, err := n.prepareCodexEffort(ctx, nil, cli, cwd, modelExecution{Effort: effort}, "")
 			if err != nil || thread == nil {
 				t.Fatalf("shared start preparation failed: %v", err)
 			}

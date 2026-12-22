@@ -167,7 +167,7 @@ def check_asar(bundle, info):
     return []
 
 
-def check_bundle(bundle, run):
+def check_bundle(bundle, run, expected_bundle_id=None):
     name = bundle.name
     info_path = bundle / "Contents" / "Info.plist"
     try:
@@ -179,6 +179,18 @@ def check_bundle(bundle, run):
         raise CheckError(f"{info_path}: Info.plist root is not a dictionary")
 
     failures = []
+    bundle_id = info.get("CFBundleIdentifier")
+    if expected_bundle_id is not None:
+        if not isinstance(bundle_id, str) or not bundle_id:
+            failures.append(f"{name}: CFBundleIdentifier is missing; expected {expected_bundle_id!r}")
+        elif bundle_id != expected_bundle_id:
+            failures.append(
+                f"{name}: CFBundleIdentifier is {bundle_id!r}; expected {expected_bundle_id!r} "
+                "(an unresolved appId macro is sanitized into env.PERSONADESKTOPAPPID)"
+            )
+    if isinstance(bundle_id, str) and (bundle_id.startswith("env.") or "PERSONADESKTOPAPPID" in bundle_id):
+        failures.append(f"{name}: CFBundleIdentifier {bundle_id!r} is an unresolved appId macro placeholder")
+
     minimum = info.get("LSMinimumSystemVersion")
     if minimum != EXPECTED_MINIMUM:
         found = minimum if minimum is not None else "missing"
@@ -207,10 +219,10 @@ def check_bundle(bundle, run):
     return failures
 
 
-def check_app(path, run=None):
+def check_app(path, run=None, expected_bundle_id=None):
     """Return deployment-contract failures for an app and any bundled extensions."""
     app = Path(path)
-    failures = check_bundle(app, run)
+    failures = check_bundle(app, run, expected_bundle_id=expected_bundle_id)
     plugins = app / "Contents" / "PlugIns"
     if plugins.is_dir():
         for extension in sorted(plugins.glob("*.appex")):
@@ -223,12 +235,21 @@ def check_dmg(path, run=None):
 
 
 def main(argv=None):
-    argv = argv or sys.argv
+    argv = list(argv or sys.argv)
+    expected_bundle_id = None
+    if "--expected-bundle-id" in argv:
+        index = argv.index("--expected-bundle-id")
+        if index + 1 >= len(argv):
+            print("usage: check_macos_artifact.py <Persona.app> [Persona.dmg] [--expected-bundle-id <id>]",
+                  file=sys.stderr)
+            return 2
+        expected_bundle_id = argv[index + 1]
+        del argv[index:index + 2]
     if len(argv) not in (2, 3):
-        print(f"usage: {argv[0]} <Persona.app> [Persona.dmg]", file=sys.stderr)
+        print(f"usage: {argv[0]} <Persona.app> [Persona.dmg] [--expected-bundle-id <id>]", file=sys.stderr)
         return 2
     try:
-        failures = check_app(argv[1])
+        failures = check_app(argv[1], expected_bundle_id=expected_bundle_id)
         if failures:
             for failure in failures:
                 print(f"FAIL {failure}", file=sys.stderr)

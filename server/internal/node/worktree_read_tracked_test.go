@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func TestWorktreeReadTrackedSecurityAndBounds(t *testing.T) {

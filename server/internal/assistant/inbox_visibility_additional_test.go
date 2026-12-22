@@ -316,31 +316,6 @@ func TestInboxVisibilityTriagePreviewFailsBeforeModel(t *testing.T) {
 	}
 }
 
-func TestInboxVisibilityMailTranslationReadsNoBody(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "current configuration", true: "persistent marker"}[persistent], func(t *testing.T) {
-			h, en, _, translated := translateHub(t)
-			en.VisibilityExcluded = persistent
-			if !persistent {
-				h.setConfig(func(c *assistantwire.InboxConfig) {
-					c.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"mail"}, Chats: []string{"synthetic-private"}}
-				})
-			}
-			h.Service.translateInbox(t.Context())
-			h.passOver()
-			h.in.mu.Lock()
-			reads := h.in.mail.reads
-			h.in.mu.Unlock()
-			if reads != 0 || translated() != 0 {
-				t.Fatalf("excluded mail translation read %d bodies and made %d model calls", reads, translated())
-			}
-			if en.Translations != nil {
-				t.Fatalf("excluded mail acquired a translation: %+v", en.Translations)
-			}
-		})
-	}
-}
-
 func TestInboxVisibilityFolderPathsAndCountsExcludeMergedMembers(t *testing.T) {
 	h := newInboxHub(t)
 	model, calls := captureModel(t, `{"folders":{}}`)

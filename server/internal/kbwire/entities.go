@@ -258,8 +258,68 @@ type Entry struct {
 	// MeetingID is a recording's imported meeting (#8872): the id of the meetings item it overlaps, as the meetings list
 	// has it, so a Meetings list shows the two as one row. Absent on other kinds, before a match, and from a hub before it.
 	MeetingID string `json:"meeting_id,omitempty"`
+	// StartAt and EndAt carry an event's or recording's clock span when known (omitted for undated entries).
+	StartAt time.Time `json:"start_at,omitzero"`
+	EndAt   time.Time `json:"end_at,omitzero"`
+	// Duration is a recording's length in seconds when known.
+	Duration float64 `json:"duration,omitempty"`
+	// URL is a validated http(s) link for an event list entry (unsafe schemes omitted).
+	URL string `json:"url,omitempty"`
+	// Where is an event's location or calendar origin when known.
+	Where string `json:"where,omitempty"`
+	// MeetingRef is the calendar event or imported meeting a recording matched (r.Meeting, else r.ImportedMeeting).
+	MeetingRef *EntryRef `json:"meeting_ref,omitempty"`
+	// MinutesState is a recording's minutes lifecycle ("pending", "ready", "failed"); absent when not applicable.
+	MinutesState MinutesState `json:"minutes_state,omitempty"`
 	// Paused: as Detail.Paused, on a recording's list entry.
 	Paused string `json:"paused,omitempty"`
+}
+
+// MinutesState is a recording's minutes lifecycle in list entries.
+type MinutesState string
+
+const (
+	MinutesStatePending MinutesState = "pending"
+	MinutesStateReady   MinutesState = "ready"
+	MinutesStateFailed  MinutesState = "failed"
+)
+
+// Valid reports whether s is a known minutes lifecycle state.
+func (s MinutesState) Valid() bool {
+	switch s {
+	case MinutesStatePending, MinutesStateReady, MinutesStateFailed:
+		return true
+	}
+	return false
+}
+
+// EntryRefKind is a referenced knowledge-base entity's kind ("events", "meetings", "recordings").
+type EntryRefKind string
+
+const (
+	EntryRefKindEvents     EntryRefKind = "events"
+	EntryRefKindMeetings   EntryRefKind = "meetings"
+	EntryRefKindRecordings EntryRefKind = "recordings"
+)
+
+// Valid reports whether k is a known referenced entity kind.
+func (k EntryRefKind) Valid() bool {
+	switch k {
+	case EntryRefKindEvents, EntryRefKindMeetings, EntryRefKindRecordings:
+		return true
+	}
+	return false
+}
+
+// EntryRefID is a referenced knowledge-base entity's identifier.
+type EntryRefID string
+
+// EntryRef links one list entry to another knowledge-base entity (for example, a recording to its matched
+// calendar event or imported meeting).
+type EntryRef struct {
+	Kind EntryRefKind `json:"kind"`
+	ID   EntryRefID   `json:"id"`
+	Name string       `json:"name,omitempty"`
 }
 
 // ErrNotFound: the knowledge base has no such entry. ErrReadOnly: it was opened read-only. The knowledge base returns

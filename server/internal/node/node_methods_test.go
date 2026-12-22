@@ -13,10 +13,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // Bind decodes a call's params into the method's own type once: a field the type does not have (a newer

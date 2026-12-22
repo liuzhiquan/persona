@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
@@ -44,6 +45,12 @@ type Conn struct {
 	guide  []string
 	via    string
 	poke   chan struct{}
+	// watchNow coalesces reconnect and status-transition wakeups for the Watch loop.
+	watchNow chan struct{}
+
+	// revocations changes whenever a content read observes the host's not_handed gate. Reads and cache writes
+	// capture it so a revocation crossing an in-flight call cannot repopulate the Inbox after the clear.
+	revocations atomic.Uint64
 
 	// inboxMu guards things, contexts and newest, the memory Collect returns and the Watch loop updates. It is
 	// the port of Remote's inboxMu; the status mutex mu is separate and is never held while inboxMu is taken.
@@ -89,6 +96,7 @@ func New(cfg Config) *Conn {
 		resolveName: cfg.ResolveName,
 		changed:     cfg.Changed,
 		poke:        make(chan struct{}, 1),
+		watchNow:    make(chan struct{}, 1),
 		// The built-in NewRemote seeded the context cache; the things slice starts empty non-nil so an
 		// inbox.collect before the first look answers {"things": []} rather than null.
 		things:   []wire.ConnectorInboxThing{},
@@ -100,9 +108,10 @@ func New(cfg Config) *Conn {
 		// the neutral "asking" error state first.
 		c.status = Status{State: StateNotConfigured, Error: noMacText}
 	} else {
-		// The built-in NewRemote starts in the same neutral "asking" state; the first Check (Run calls it at once)
-		// replaces it with the Mac's real status.
-		c.status = Status{State: StateError, Error: "正在问 " + c.name() + "…"}
+		// The built-in NewRemote starts in the same neutral "asking" state. Use the configured id here rather than
+		// invoking the display-name closure: in the standalone Manager that closure makes a host RPC which is only
+		// available after initialize completes. The first Check/Status resolves the display name.
+		c.status = Status{State: StateError, Error: "正在问 " + cfg.Machine + "…"}
 	}
 	return c
 }
@@ -122,11 +131,27 @@ func (c *Conn) Refresh() {
 	}
 }
 
+// WakeWatch asks the Inbox loop to look again soon. Repeated wakeups coalesce into one extra pass.
+func (c *Conn) WakeWatch() {
+	select {
+	case c.watchNow <- struct{}{}:
+	default:
+	}
+}
+
+// NotifyChanged emits one connector.changed scope when a sink is configured.
+func (c *Conn) NotifyChanged(scope string) {
+	if c.changed != nil {
+		_ = c.changed(scope)
+	}
+}
+
 // MachineOnline is the connector.machines.online call: the picked Mac just connected, so look again. It mirrors
 // Remote.MachineOnline, which compared the event's machine id with the configured id.
 func (c *Conn) MachineOnline(id string) {
 	if id == c.machine {
 		c.Refresh()
+		c.WakeWatch()
 	}
 }
 
@@ -152,6 +177,8 @@ func (c *Conn) Handle(ctx context.Context, method string, params json.RawMessage
 		}
 		c.MachineOnline(p.Machine)
 		return ext.Empty{}, nil
+	case "inbox.reply":
+		return nil, ext.Unsupported(noReply)
 	case "inbox.collect":
 		// From memory: the Watch loop's last look (or the not_handed clear) owns the contents.
 		return wire.ConnectorCollectResult{Things: c.Collect(ctx)}, nil
@@ -180,14 +207,28 @@ func (c *Conn) Handle(ctx context.Context, method string, params json.RawMessage
 	}
 }
 
-// read asks one content method of the Mac's reader through nodes.call with the connector's params, and nudges the
+// read asks one content method of the Mac's reader through nodes.call, forces the contact-only scope, and nudges the
 // status loop on the failures the built-in Remote.read nudged on (a permission, node-too-old or offline problem is
 // also visible in the connector status and the settings steps). ErrNotHanded is the host's Hand-to-Persona gate and
-// is deliberately not a status problem: status reads (connector.list) are never gated.
+// is deliberately not a status problem: status reads (connector.list) use nodes directly and are never gated. The
+// captured revocation generation also fails a call that was in flight when sharing was disabled.
 func (c *Conn) read(ctx context.Context, method string, params map[string]any, out any) error {
+	generation := c.revocations.Load()
+	params["id"] = imessagewire.ID
+	params["keep"] = imessagewire.KeepContacts
 	err := c.nodes(ctx, c.machine, method, params, out)
 	if errors.Is(err, imessagewire.ErrNoPermission) || errors.Is(err, ErrNodeTooOld) || errors.Is(err, ErrOffline) {
 		c.Refresh()
 	}
+	if errors.Is(err, ErrNotHanded) {
+		c.setHandedOff()
+	}
+	if !c.handedSince(generation) {
+		return ErrNotHanded
+	}
 	return err
+}
+
+func (c *Conn) handedSince(generation uint64) bool {
+	return c.revocations.Load() == generation
 }

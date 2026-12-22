@@ -108,7 +108,7 @@ func (c *Conn) catalogInboxThings(ctx context.Context) (string, error) {
 	if things == nil {
 		things = []wire.ConnectorInboxThing{}
 	}
-	out, err := json.Marshal(map[string]any{"things": things})
+	out, err := json.Marshal(map[string]any{"things": subscriptionRows(things)})
 	if err != nil {
 		return "", err
 	}

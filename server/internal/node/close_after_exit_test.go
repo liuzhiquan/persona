@@ -179,9 +179,13 @@ func TestExplicitCloseAfterExitRechecksTarget(t *testing.T) {
 func TestExplicitCloseAfterExitAlreadyGoneAndCloseFailure(t *testing.T) {
 	t.Run("fresh absence overrides stale display", func(t *testing.T) {
 		n, f, _ := closeAfterExitFixture(t)
+		tok := bindReadonlyReport(t, n, "w1:p1", sidA)
 		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err != nil {
 			t.Fatal(err)
+		}
+		if n.readonlyReports.Has(tok) {
+			t.Fatal("confirmed close kept its reporting grant")
 		}
 		closesNothing(t, f)
 		if got := f.trace("session.snapshot"); len(got) != 1 {
@@ -198,9 +202,13 @@ func TestExplicitCloseAfterExitAlreadyGoneAndCloseFailure(t *testing.T) {
 	})
 	t.Run("close failure propagates", func(t *testing.T) {
 		n, f, _ := closeAfterExitFixture(t)
+		tok := bindReadonlyReport(t, n, "w1:p1", sidA)
 		f.reply("pane.close", herdrFail{Code: "unavailable", Message: "fixture close failed"})
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err == nil || !strings.Contains(err.Error(), "fixture close failed") {
 			t.Fatalf("lost close error: %v", err)
+		}
+		if !n.readonlyReports.Has(tok) {
+			t.Fatal("a failed close revoked its reporting grant")
 		}
 		if calls := f.trace("pane.close", "tab.close"); len(calls) != 1 {
 			t.Fatalf("unexpected retry or tab close: %v", calls)

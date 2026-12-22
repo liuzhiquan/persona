@@ -11697,6 +11697,106 @@
       "value": "无法确认更改结果。请查看当前设置后再试。"
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "推荐布局更新"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "{count} 项布局变化"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "忽略此版本"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "请查看推荐更新。会替换你自定义选择的项目默认不勾选，只有手动选择后才会更新。"
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "将替换你的自定义选择。"
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "应用已选 {count} 项"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "请至少选择一项更新。"
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "一次选择的变化过多，请取消勾选几项后重试。"
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "布局项目"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "布局区域"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "未设置"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "新项目"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "当前：{value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "推荐：{value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "可用性"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "显示位置"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "顺序"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "固定项目数量"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "布局样式"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "位置"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "项目样式"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "缩进"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "固定显示"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "在“更多”中"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "撤销上次布局更改"
+    },
+    {
       "name": "topics_title",
       "value": "讨论主题"
     },
@@ -13810,11 +13910,11 @@
     },
     {
       "name": "hide_background_unread",
-      "value": "仅在未读中折叠后台运行"
+      "value": "在未读中归拢后台结果"
     },
     {
       "name": "hide_background_unread_hint",
-      "value": "将已完成的子 Agent 和定时任务归拢到“显示”下，交接与需要你处理的事项保持可见。"
+      "value": "轻点“显示”可查看已完成的后台任务，交接事项仍会显示。关闭后会恢复原有筛选，不改变已读状态。"
     },
     {
       "name": "hide_routine_task_unread",
@@ -14507,6 +14607,206 @@
     {
       "name": "perm_unverified_confirmed_status",
       "value": "已确认：开始时用{mode}启动"
+    },
+    {
+      "name": "perm_agent_unknown_named",
+      "value": "Persona 无法确定“{launcher}”启动的是哪个 Agent，因此无法核实此权限。"
+    },
+    {
+      "name": "perm_agent_unknown",
+      "value": "Persona 无法确定哪个 Agent 会执行这项任务，因此无法核实此权限。"
+    },
+    {
+      "name": "perm_agent_unknown_next",
+      "value": "请让 Persona 改用能识别的 Agent，或轻点“{edit}”选择另一台电脑。"
+    },
+    {
+      "name": "perm_computer_offline",
+      "value": "{machine} 目前未连接。"
+    },
+    {
+      "name": "perm_computer_offline_next",
+      "value": "等电脑重新连接后再开始任务，或轻点“{edit}”选择另一台电脑。"
+    },
+    {
+      "name": "perm_target_unresolved",
+      "value": "Persona 无法确定这项任务需要哪台电脑、哪个文件夹或哪个应用。"
+    },
+    {
+      "name": "perm_pick_computer_next",
+      "value": "轻点“{edit}”选择电脑，或告诉 Persona 要改什么。"
+    },
+    {
+      "name": "agents_background_unread_hidden",
+      "value": "已收起 {count} 条后台结果"
+    },
+    {
+      "name": "agents_background_unread_shown",
+      "value": "已显示 {count} 条后台结果"
+    },
+    {
+      "name": "wave108_model_counts",
+      "value": "单独设置的模型：{count} 项 · 语音：{plugins} 项"
+    },
+    {
+      "name": "wave108_model_follows",
+      "value": "跟随{name}"
+    },
+    {
+      "name": "wave108_model_custom",
+      "value": "单独选择模型"
+    },
+    {
+      "name": "wave108_model_reset_target",
+      "value": "重置后：{parent} · {target}"
+    },
+    {
+      "name": "wave108_model_keep",
+      "value": "默认模型可能不适用，将保留当前选择。"
+    },
+    {
+      "name": "wave108_model_review_one",
+      "value": "预览重置"
+    },
+    {
+      "name": "wave108_model_review_group",
+      "value": "预览重置此组"
+    },
+    {
+      "name": "wave108_model_will_reset",
+      "value": "将重置 {count} 项"
+    },
+    {
+      "name": "wave108_model_did_reset",
+      "value": "已重置 {count} 项"
+    },
+    {
+      "name": "wave108_model_skipped",
+      "value": "保留{name}"
+    },
+    {
+      "name": "wave108_model_apply_reset",
+      "value": "重置这些模型"
+    },
+    {
+      "name": "wave108_model_inheritance",
+      "value": "各用途的模型"
+    },
+    {
+      "name": "wave108_model_restored",
+      "value": "已恢复 {count} 项"
+    },
+    {
+      "name": "wave108_model_review_all",
+      "value": "预览恢复默认模型"
+    },
+    {
+      "name": "wave108_model_review_voice",
+      "value": "预览重置语音模型"
+    },
+    {
+      "name": "wave108_model_will_skip",
+      "value": "将跳过已固定的选择 · 方向：{dirs} 个 · 对话：{convs} 个"
+    },
+    {
+      "name": "wave108_model_did_skip",
+      "value": "已保留固定的选择 · 方向：{dirs} 个 · 对话：{convs} 个"
+    },
+    {
+      "name": "wave108_model_supervisor",
+      "value": "监督助手"
+    },
+    {
+      "name": "wave108_model_handoff",
+      "value": "下一条消息交给其他助手"
+    },
+    {
+      "name": "wave108_model_connection",
+      "value": "下次使用新连接"
+    },
+    {
+      "name": "wave108_model_replace_balanced",
+      "value": "同时替换由多个模型分担工作的预设"
+    },
+    {
+      "name": "wave108_model_across",
+      "value": "更换智能体时也跟随默认模型"
+    },
+    {
+      "name": "wave108_model_across_hint",
+      "value": "立即保存。跟随默认设置的主对话和监督助手可从下一条消息起交给新的智能体。"
+    },
+    {
+      "name": "wave108_model_segments",
+      "value": "对话分段已关闭，现有对话将继续使用当前智能体。"
+    },
+    {
+      "name": "wave108_model_conversations",
+      "value": "涉及 {count} 个对话"
+    },
+    {
+      "name": "wave108_model_source_app",
+      "value": "在对话中选择"
+    },
+    {
+      "name": "wave108_model_source_start",
+      "value": "开始时使用的模型"
+    },
+    {
+      "name": "wave108_model_source_tier",
+      "value": "开始时使用预设"
+    },
+    {
+      "name": "wave108_model_source_switch",
+      "value": "交接时更换"
+    },
+    {
+      "name": "wave108_model_source_chat",
+      "value": "通过聊天指令更换"
+    },
+    {
+      "name": "wave108_model_source_last_good",
+      "value": "上次可用的选择"
+    },
+    {
+      "name": "swarm_compact_status",
+      "value": "协作看板 · 成员数：{count} · {state}"
+    },
+    {
+      "name": "model_queue_after_reply",
+      "value": "本次回复结束后改用 {model}"
+    },
+    {
+      "name": "model_queue_failed",
+      "value": "未能切换到 {model}，仍在使用 {current}。"
+    },
+    {
+      "name": "model_queue_keep_current",
+      "value": "保留当前模型"
+    },
+    {
+      "name": "model_queue_waiting",
+      "value": "等待切换"
+    },
+    {
+      "name": "conversation_layout_compact_apply",
+      "value": "应用紧凑专注布局"
+    },
+    {
+      "name": "conversation_layout_compact_undo",
+      "value": "撤销紧凑专注布局"
+    },
+    {
+      "name": "conversation_layout_compact_preview",
+      "value": "精简对话和侧边栏。将更改 {count} 项，其中 {custom} 项是自定义设置。再次更改布局前可撤销。"
+    },
+    {
+      "name": "conversation_layout_compact_global",
+      "value": "所有设备都将收起后台活动，同时清除此布局的例外设置。"
+    },
+    {
+      "name": "conversation_layout_compact_restore",
+      "value": "一起恢复上次更改的所有设置，包括其他设备上受影响的后台活动偏好。"
     }
   ]
 }

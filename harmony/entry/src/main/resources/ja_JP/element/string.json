@@ -11697,6 +11697,106 @@
       "value": "変更を確認できませんでした。現在の設定を確認してから再試行してください。"
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "おすすめのレイアウト更新"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "レイアウトの変更 {count} 件"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "この版を非表示"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "おすすめの更新を確認してください。自分でカスタマイズした内容を置き換える変更は、明示的に選択しない限り適用されません。"
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "カスタム設定を置き換えます。"
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "選択した {count} 件を適用"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "適用する更新を1件以上選択してください。"
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "選択した変更が多すぎます。いくつか解除してからもう一度お試しください。"
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "レイアウト項目"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "レイアウト領域"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "未設定"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "新しい項目"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "現在：{value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "おすすめ：{value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "利用可否"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "表示位置"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "順序"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "固定表示の上限"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "レイアウトスタイル"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "位置"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "項目スタイル"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "インデント"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "固定表示"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "「その他」に表示"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "最後のレイアウト変更を元に戻す"
+    },
+    {
       "name": "topics_title",
       "value": "話題の整理"
     },
@@ -13810,11 +13910,11 @@
     },
     {
       "name": "hide_background_unread",
-      "value": "未読でバックグラウンド実行のみ折りたたむ"
+      "value": "未読でバックグラウンドの結果をまとめる"
     },
     {
       "name": "hide_background_unread_hint",
-      "value": "完了したサブエージェントや定期実行を「表示」にまとめ、引き継ぎや対応が必要な作業は表示したままにします。"
+      "value": "「表示」をタップすると完了したバックグラウンド作業を確認できます。引き継ぎは表示されたままです。オフにすると既読状態を変えずに元の絞り込みに戻ります。"
     },
     {
       "name": "hide_routine_task_unread",
@@ -14507,6 +14607,206 @@
     {
       "name": "perm_unverified_confirmed_status",
       "value": "確認済み：{mode}で開始します"
+    },
+    {
+      "name": "perm_agent_unknown_named",
+      "value": "「{launcher}」がどのエージェントを起動するか分からないため、Persona はこの権限を確認できません。"
+    },
+    {
+      "name": "perm_agent_unknown",
+      "value": "どのエージェントがこのタスクを実行するか分からないため、Persona はこの権限を確認できません。"
+    },
+    {
+      "name": "perm_agent_unknown_next",
+      "value": "Persona に認識できるエージェントへの変更を頼むか、「{edit}」をタップして別のコンピュータを選んでください。"
+    },
+    {
+      "name": "perm_computer_offline",
+      "value": "現在、{machine} は接続されていません。"
+    },
+    {
+      "name": "perm_computer_offline_next",
+      "value": "再接続してからタスクを開始するか、「{edit}」をタップして別のコンピュータを選んでください。"
+    },
+    {
+      "name": "perm_target_unresolved",
+      "value": "このタスクに必要なコンピュータ、フォルダ、またはアプリを Persona が特定できませんでした。"
+    },
+    {
+      "name": "perm_pick_computer_next",
+      "value": "「{edit}」をタップしてコンピュータを選ぶか、変更したい内容を Persona に伝えてください。"
+    },
+    {
+      "name": "agents_background_unread_hidden",
+      "value": "バックグラウンドの結果を {count} 件非表示にしています"
+    },
+    {
+      "name": "agents_background_unread_shown",
+      "value": "バックグラウンドの結果を {count} 件表示しています"
+    },
+    {
+      "name": "wave108_model_counts",
+      "value": "個別設定：{count} 件 · 音声：{plugins} 件"
+    },
+    {
+      "name": "wave108_model_follows",
+      "value": "{name} に合わせる"
+    },
+    {
+      "name": "wave108_model_custom",
+      "value": "個別のモデルを使用"
+    },
+    {
+      "name": "wave108_model_reset_target",
+      "value": "リセット後：{parent} · {target}"
+    },
+    {
+      "name": "wave108_model_keep",
+      "value": "既定のモデルを使えない可能性があるため、現在の設定を維持します。"
+    },
+    {
+      "name": "wave108_model_review_one",
+      "value": "リセット内容を確認"
+    },
+    {
+      "name": "wave108_model_review_group",
+      "value": "このグループのリセット内容を確認"
+    },
+    {
+      "name": "wave108_model_will_reset",
+      "value": "リセット予定：{count} 件"
+    },
+    {
+      "name": "wave108_model_did_reset",
+      "value": "リセット済み：{count} 件"
+    },
+    {
+      "name": "wave108_model_skipped",
+      "value": "{name} は変更なし"
+    },
+    {
+      "name": "wave108_model_apply_reset",
+      "value": "対象のモデルをリセット"
+    },
+    {
+      "name": "wave108_model_inheritance",
+      "value": "用途別のモデル"
+    },
+    {
+      "name": "wave108_model_restored",
+      "value": "復元済み：{count} 件"
+    },
+    {
+      "name": "wave108_model_review_all",
+      "value": "既定のモデルに戻す内容を確認"
+    },
+    {
+      "name": "wave108_model_review_voice",
+      "value": "音声モデルのリセット内容を確認"
+    },
+    {
+      "name": "wave108_model_will_skip",
+      "value": "固定済みのため変更しない対象 · 方針：{dirs} 件 · 会話：{convs} 件"
+    },
+    {
+      "name": "wave108_model_did_skip",
+      "value": "固定済みのため変更しなかった対象 · 方針：{dirs} 件 · 会話：{convs} 件"
+    },
+    {
+      "name": "wave108_model_supervisor",
+      "value": "監督役"
+    },
+    {
+      "name": "wave108_model_handoff",
+      "value": "次のメッセージで別のアシスタントに引き継ぎ"
+    },
+    {
+      "name": "wave108_model_connection",
+      "value": "次回から新しい接続を使用"
+    },
+    {
+      "name": "wave108_model_replace_balanced",
+      "value": "複数のモデルで分担するプリセットも置き換える"
+    },
+    {
+      "name": "wave108_model_across",
+      "value": "エージェントが変わっても既定のモデルに合わせる"
+    },
+    {
+      "name": "wave108_model_across_hint",
+      "value": "すぐに保存します。既定の設定を使うメインの会話と監督役は、次のメッセージから新しいエージェントに引き継げます。"
+    },
+    {
+      "name": "wave108_model_segments",
+      "value": "会話の分割がオフのため、現在のエージェントが会話を続けます。"
+    },
+    {
+      "name": "wave108_model_conversations",
+      "value": "対象の会話：{count} 件"
+    },
+    {
+      "name": "wave108_model_source_app",
+      "value": "会話で選択"
+    },
+    {
+      "name": "wave108_model_source_start",
+      "value": "会話開始時のモデル"
+    },
+    {
+      "name": "wave108_model_source_tier",
+      "value": "プリセットで開始"
+    },
+    {
+      "name": "wave108_model_source_switch",
+      "value": "引き継ぎ時に変更"
+    },
+    {
+      "name": "wave108_model_source_chat",
+      "value": "チャットのコマンドで変更"
+    },
+    {
+      "name": "wave108_model_source_last_good",
+      "value": "前回使えた設定"
+    },
+    {
+      "name": "swarm_compact_status",
+      "value": "共同作業ボード · メンバー数：{count} · {state}"
+    },
+    {
+      "name": "model_queue_after_reply",
+      "value": "この返信の後に {model} に切り替えます"
+    },
+    {
+      "name": "model_queue_failed",
+      "value": "{model} に切り替えられませんでした。引き続き {current} を使います。"
+    },
+    {
+      "name": "model_queue_keep_current",
+      "value": "現在のモデルを使い続ける"
+    },
+    {
+      "name": "model_queue_waiting",
+      "value": "切り替え待ち"
+    },
+    {
+      "name": "conversation_layout_compact_apply",
+      "value": "コンパクト集中モードを適用"
+    },
+    {
+      "name": "conversation_layout_compact_undo",
+      "value": "コンパクト集中モードを元に戻す"
+    },
+    {
+      "name": "conversation_layout_compact_preview",
+      "value": "会話とサイドバーをすっきりさせます。変更は {count} 件で、うち {custom} 件は個別設定です。次にレイアウトを変更するまでは元に戻せます。"
+    },
+    {
+      "name": "conversation_layout_compact_global",
+      "value": "すべてのデバイスでバックグラウンドの動作を折りたたみ、このレイアウトの例外設定を解除します。"
+    },
+    {
+      "name": "conversation_layout_compact_restore",
+      "value": "ほかのデバイスのバックグラウンド表示設定も含め、前回まとめて変更した設定をすべて元に戻します。"
     }
   ]
 }

@@ -177,7 +177,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		}
 	}
 	defer func() {
-		result = localizedMCPTools(visibility.Filter(result, compat.MCPToolIdentity), language)
+		result = localizedMCPTools(foldadapt.FilterVisible(result, toolSetOf(ctx), visibility), language)
 	}()
 	if assistant && !s.assistantDiscovery(ctx, machine, session) {
 		s.logf("mcp tools: assistant discovery denied for machine %s session %s (tool_set=%q); falling back to agent tools", machine, short(session), toolSetOf(ctx))
@@ -285,7 +285,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools)
 		}
-		tools = foldadapt.FilterBaselineIfFolding(s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
+		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
 		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, s.visitor(ctx, machine, session) != ""), resultErr // a visitor's has only its own (outward_reader.go)
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect

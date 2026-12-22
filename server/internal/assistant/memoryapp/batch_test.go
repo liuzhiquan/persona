@@ -127,6 +127,17 @@ func TestMemoryExtensionBatchOfFields(t *testing.T) {
 	}
 }
 
+// The largest stated page budget reaches the assembler; a page may state none.
+func TestMemoryExtensionBatchOfStandingBytes(t *testing.T) {
+	page := func(n int) wire.MemoryEntriesResult {
+		return wire.MemoryEntriesResult{Tagged: true, StandingBytes: n,
+			Entries: []wire.MemoryEntry{{ID: fmt.Sprintf("qa-%d", n), Text: "qa: entry", Status: "active", Standing: true}}}
+	}
+	if _, _, got, _ := BatchOf([]wire.MemoryEntriesResult{page(2048), page(0), page(6144)}); got != 6144 {
+		t.Errorf("pages' standing_bytes = %d, want 6144", got)
+	}
+}
+
 // Every page reaches the cache, including entries beyond the former 1,000-entry prefix.
 func TestMemoryExtensionBatchOfComplete(t *testing.T) {
 	const pageSize = 200

@@ -4,13 +4,13 @@ package hubconn
 // the pinned persona commit (../../testdata/parity/hub/archive.json): the canned connector.changes answer is the
 // reader's changes_first page, and the ported kbBatch mapping must produce the golden batches field for field
 // (trimmed chat ids, PersonKey sender ids, phone/email handle kinds, lineText markers and the SYSTEM event type),
-// with next "22" and more false. A not_handed answer returns the same cursor with no batches and no error and
-// clears the Inbox memory, matching the golden's ai_off block and the slice's gate contract. The parity run also
-// asserts empty stderr.
+// with next "22" and more false. A not_handed answer preserves the supplied cursor, returns no batches and an
+// ErrNotHanded refusal, and clears the Inbox memory; the parity run also asserts empty stderr.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,10 +125,10 @@ func TestArchiveParityGolden(t *testing.T) {
 	}
 }
 
-// TestArchiveNotHandedReturnsSameCursor is the slice's gate contract for archive: a not_handed answer is the
-// built-in's Hand-to-Persona-off result (empty batches, same cursor, more false, no error), and the refusal clears
-// Inbox memory that a successful look had populated.
-func TestArchiveNotHandedReturnsSameCursor(t *testing.T) {
+// TestArchiveNotHandedPreservesCursorAndClearsInbox pins the sharing-disabled refusal: not_handed is surfaced as
+// ErrNotHanded, the returned cursor stays "22", no batch can advance the host checkpoint, and the Inbox cache is
+// cleared after a successful look had populated it.
+func TestArchiveNotHandedPreservesCursorAndClearsInbox(t *testing.T) {
 	g := loadArchiveGolden(t)
 	inbox := loadInboxGolden(t)
 	node := &scriptedNode{answers: map[string]json.RawMessage{
@@ -150,13 +150,19 @@ func TestArchiveNotHandedReturnsSameCursor(t *testing.T) {
 	if things := c.Collect(ctx); len(things) != 4 {
 		t.Fatalf("precondition: %d things after look, want 4", len(things))
 	}
+	c.inboxMu.Lock()
+	cachedContexts := len(c.contexts)
+	c.inboxMu.Unlock()
+	if cachedContexts == 0 {
+		t.Fatal("precondition: no history contexts cached after look")
+	}
 
 	node.refuse(imessagewire.MethodChanges, ErrNotHanded)
 	const cursor = "22"
 	stderr := captureStderr(t, func() {
 		batches, next, more, err := c.ArchiveChanges(ctx, cursor, 0)
-		if err != nil {
-			t.Errorf("not_handed ArchiveChanges must answer empty, not error: %v", err)
+		if !errors.Is(err, ErrNotHanded) {
+			t.Errorf("not_handed ArchiveChanges error = %v, want ErrNotHanded", err)
 			return
 		}
 		if next != cursor {
@@ -168,27 +174,25 @@ func TestArchiveNotHandedReturnsSameCursor(t *testing.T) {
 		if len(batches) != 0 {
 			t.Errorf("batches = %d, want 0", len(batches))
 		}
-		raw, _ := json.Marshal(batches)
-		if string(raw) != "[]" {
-			t.Errorf("batches JSON = %s, want []", raw)
-		}
 
 		// The gate refusal clears the Inbox memory (Remote.SetAI(false) semantics).
 		if things := c.Collect(ctx); len(things) != 0 {
 			t.Errorf("Collect after not_handed archive = %d things, want 0", len(things))
 		}
+		c.inboxMu.Lock()
+		contextsLeft := len(c.contexts)
+		c.inboxMu.Unlock()
+		if contextsLeft != 0 {
+			t.Errorf("context cache after not_handed archive = %d entries, want 0", contextsLeft)
+		}
 		thingsJSON, _ := json.Marshal(c.Collect(ctx))
 		assertJSONEqual(t, thingsJSON, inbox.ThingsAIOff)
 
-		// The handler shape the hub decodes: empty batches, same cursor, more false.
-		res, err := c.Handle(ctx, "archive.changes", json.RawMessage(`{"contribution":"imessage","cursor":"22"}`))
-		if err != nil {
-			t.Errorf("archive.changes handler: %v", err)
+		// The handler surfaces the same refusal; it cannot return an empty successful page that advances state.
+		_, err = c.Handle(ctx, "archive.changes", json.RawMessage(`{"contribution":"imessage","cursor":"22"}`))
+		if !errors.Is(err, ErrNotHanded) {
+			t.Errorf("archive.changes handler error = %v, want ErrNotHanded", err)
 			return
-		}
-		cr := res.(wire.ConnectorChangesResult)
-		if cr.Next != cursor || cr.More || len(cr.Batches) != 0 {
-			t.Errorf("handler result = %+v, want empty batches next=%q more=false", cr, cursor)
 		}
 	})
 	if strings.TrimSpace(stderr) != "" {

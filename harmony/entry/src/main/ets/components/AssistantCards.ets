@@ -118,7 +118,6 @@ import {
   TrayDecisionImages,
   todoIsUserCheck,
   todoAcceptanceRecheckWaiting,
-  todoReturnCriteria,
   todoVerifyRow,
   todoDecisionOptions,
   todoIsHeldDelivery,
@@ -693,10 +692,6 @@ export struct AssistantCards {
     });
   }
 
-  private todoReturnCriteria(todo: Record<string, Object>): Record<string, string>[] {
-    return todoReturnCriteria(todo);
-  }
-
   private openAssistantMainChat(todo: Record<string, Object>): void {
     const targetId = this.model.mainId || this.feed.conversationId;
     if (!targetId) return;
@@ -1000,15 +995,15 @@ export struct AssistantCards {
   }
 
   // Navigation and plan writes belong to the feed host. The card supplies live presentation values.
-  @Builder planDetailButton(item: Record<string, Object>, summary: () => PlanSummaryView) {
+  @Builder planDetailButton(item: () => Record<string, Object>, summary: () => PlanSummaryView) {
     Button({ type: ButtonType.Normal }) {
       planSummaryContent(summary, this.environment)
     }.buttonStyle(ButtonStyleMode.NORMAL).backgroundColor(Colors.styleCard || Colors.sheetBackground).borderRadius(Tokens.card)
       .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.card })
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
       .padding(Tokens.page).width('100%').constraintSize({ minHeight: Tokens.touch }).enabled(this.active)
-      .onClick(() => { Haptics.tap(); this.openDetail(item); })
-      .id('assistant.detail.plan.' + Wire.text(item, 'id')).accessibilityText(summary().accessibilityText)
+      .onClick(() => { Haptics.tap(); this.openDetail(item()); })
+      .id('assistant.detail.plan.' + Wire.text(item(), 'id')).accessibilityText(summary().accessibilityText)
   }
 
   private planIsPending(item: Record<string, Object>): boolean {
@@ -1121,7 +1116,7 @@ export struct AssistantCards {
     AssistantPlanCard({
       model: this.model, feed: this.feed, item: item(), active: this.active, detailOnly: this.detailOnly,
       summary: summary, actionsPinned: actionsPinned,
-      detailButton: (current: Record<string, Object>, view: () => PlanSummaryView): void => this.planDetailButton(current, view),
+      detailButton: (current: () => Record<string, Object>, view: () => PlanSummaryView): void => this.planDetailButton(current, view),
       editButton: (current: Record<string, Object>): void => this.planEditButton(current),
       startButton: (current: Record<string, Object>, label: () => string, enabled: () => boolean, startPlan: (id: string) => void): void =>
         this.planStartButton(current, label, enabled, startPlan),
@@ -1523,43 +1518,9 @@ export struct AssistantCards {
     }
   }
 
-  @Builder criterionButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
-    if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
-      if (this.todoReturnCriteria(todo).length > 1) {
-        ForEach(this.todoReturnCriteria(todo), (opt: Record<string, string>) => {
-          Button(opt['criterion'], { type: ButtonType.Capsule })
-            .constraintSize({ minHeight: Tokens.touch })
-            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .backgroundColor(
-              this.feed.selectedVerifyReturnCriterion(
-                this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
-                this.todoReturnCriteria(todo)[0]['criterion']
-              ) === opt['criterion']
-                ? Colors.action
-                : Colors.control
-            )
-            .fontColor(
-              this.feed.selectedVerifyReturnCriterion(
-                this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')),
-                this.todoReturnCriteria(todo)[0]['criterion']
-              ) === opt['criterion']
-                ? Colors.onAction
-                : Colors.ink
-            )
-            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-            .accessibilityText(opt['criterion'])
-            .enabled(this.feed.verifyReturnState(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
-            .onClick(() => {
-              const key = this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
-              this.feed.selectVerifyReturnCriterion(key, opt['criterion']);
-            })
-            .id('tray.verify.criterion.' + entry.id + '.' + opt['criterion'])
-        }, (opt: Record<string, string>, idx: number) => String(idx) + ':' + (opt['criterion'] || ''))
-      }
-    }
-  }
+  // The per-criterion review trigger was retired with the server route (#34278): criterion rows
+  // remain visible as read-only acceptance evidence in the verify drawer. Whole-task return is
+  // the only write path and carries the round's asked_at.
 
   @Builder returnButtons(entry: TaskTrayRow, todo: Record<string, Object>) {
     if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
@@ -1585,14 +1546,10 @@ export struct AssistantCards {
         .onClick(() => {
           const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
           const key = this.feed.verifyReturnKey(entry.id, askAt);
-          const criteria = this.todoReturnCriteria(todo);
-          const selectedName = this.feed.selectedVerifyReturnCriterion(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
-          const picked = criteria.find((c: Record<string, string>) => c['criterion'] === selectedName) || (criteria.length > 0 ? criteria[0] : undefined);
+          // Per-criterion review is retired; submit the whole-task round return only.
           void this.feed.submitVerifyReturn(
             entry.id,
             askAt,
-            picked ? picked['criterion'] : '',
-            picked ? picked['revision'] : '',
             Wire.text(todo, 'origin') || this.feed.conversationId,
             this.feed.verifyReturnDraft(key),
             tr('card_action_verify_returned')
@@ -1622,8 +1579,7 @@ export struct AssistantCards {
       .onClick(() => {
         const askAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
         const key = this.feed.verifyReturnKey(entry.id, askAt);
-        const criteria = this.todoReturnCriteria(todo);
-        this.feed.openVerifyReturn(key, criteria.length > 0 ? criteria[0]['criterion'] : '');
+        this.feed.openVerifyReturn(key);
       })
       .id('tray.verify.return.' + entry.id)
     if (!askHasExecutionOffer(Wire.object(todo, 'ask'))) Button(tr('card_action_verify_pass'), { type: ButtonType.Capsule })
@@ -1796,7 +1752,6 @@ export struct AssistantCards {
       decisionButtons: (entry: TaskTrayRow, todo: Record<string, Object>, confirmationKey: string): void =>
         this.decisionButtons(entry, todo, confirmationKey),
       replyButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.replyButtons(entry, todo),
-      criterionButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.criterionButtons(entry, todo),
       returnButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.returnButtons(entry, todo),
       verifyButtons: (entry: TaskTrayRow, todo: Record<string, Object>): void => this.verifyButtons(entry, todo),
       expandedTaskButtons: (entry: TaskTrayRow): void => this.expandedTaskButtons(entry),

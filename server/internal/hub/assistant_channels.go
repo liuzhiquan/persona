@@ -1,12 +1,19 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -113,4 +120,135 @@ func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[str
 		}
 	}
 	return err
+}
+
+// assistantSocketRoutesRelayed relays the assistant's WebSocket routes (assistantwire.SocketRoutes: a meeting's audio
+// socket, docs/assistant/meeting-minutes.md "Audio from the phone") to its manager as the extensions' sockets are
+// (relayToManager): over a relay stream, never as http.request, which cannot upgrade. Who asked goes in the hub's
+// headers, the credential (Bearer or ?token=) stays here, revoking the device ends the socket (trackRelayed), and
+// while the manager is away the upgrade is refused 503 assistant_offline. Full credentials only: the auth already
+// refuses an answer-only device and an extension's token (no extwire.RouteScopes entry opens these), and so does this,
+// before anything goes to the manager.
+func (h *Hub) assistantSocketRoutesRelayed(api *http.ServeMux) {
+	for _, pattern := range assistantwire.SocketRoutes {
+		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			p := principalOf(r.Context())
+			a2a := pattern == assistantwire.A2ARPC || pattern == assistantwire.A2ACard
+			if p.Role != roleFull && !(a2a && p.Role == roleScoped && slices.Contains(p.Scopes, assistantwire.ScopeA2A)) {
+				writeErr(w, http.StatusForbidden, errors.New(http.StatusText(http.StatusForbidden)))
+				return
+			}
+			h.relayToManager(w, r, false)
+		})
+	}
+}
+
+// assistantSockets matches assistantwire.SocketRoutes, as the API mux does.
+var assistantSockets = sync.OnceValue(func() *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, pattern := range assistantwire.SocketRoutes {
+		mux.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
+	}
+	return mux
+})
+
+// isAssistantSocket says whether r is one of assistantwire.SocketRoutes: open for as long as a meeting records
+// (longLived).
+func isAssistantSocket(r *http.Request) bool {
+	_, pattern := assistantSockets().Handler(r)
+	return pattern != ""
+}
+
+// managerBotConflict identifies the managers sharing a bot, without exposing the bot's account ID to clients.
+type managerBotConflict struct {
+	Platform string   `json:"platform"`
+	Managers []string `json:"managers"`
+}
+
+// managerBotConflicts compares the last reports of installed managers, including offline ones. Reports from
+// removed managers and repeated identities within one manager cannot create a warning.
+func (h *Hub) managerBotConflicts(roster []managerInfo) []managerBotConflict {
+	groups := map[extwire.BotIdentity][]string{}
+	for _, m := range roster {
+		if m.Installing != nil {
+			continue
+		}
+		r := h.extReportOf(m.ID)
+		if r == nil {
+			continue
+		}
+		for _, bot := range r.BotIdentities {
+			bot.ID = strings.TrimSpace(bot.ID)
+			if bot.ID == "" || (bot.Kind != "feishu" && bot.Kind != "wechat") {
+				continue
+			}
+			if !slices.Contains(groups[bot], m.ID) {
+				groups[bot] = append(groups[bot], m.ID)
+			}
+		}
+	}
+	var out []managerBotConflict
+	for bot, ids := range groups {
+		if len(ids) > 1 {
+			slices.Sort(ids)
+			out = append(out, managerBotConflict{Platform: bot.Kind, Managers: ids})
+		}
+	}
+	slices.SortFunc(out, func(a, b managerBotConflict) int {
+		if c := cmp.Compare(a.Platform, b.Platform); c != 0 {
+			return c
+		}
+		return slices.Compare(a.Managers, b.Managers)
+	})
+	return slices.CompactFunc(out, func(a, b managerBotConflict) bool {
+		return a.Platform == b.Platform && slices.Equal(a.Managers, b.Managers)
+	})
+}
+
+type terminalAgentSendKey struct{}
+
+func terminalAgentSend(ctx context.Context) bool {
+	enabled, _ := ctx.Value(terminalAgentSendKey{}).(bool)
+	return enabled
+}
+
+// withTerminalAgentTarget limits the terminal entry point before the receipt
+// middleware can claim an operation. Use the manager's kept rows so an Agent
+// on a disconnected computer still has an exact identity.
+func (h *Hub) withTerminalAgentTarget(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !personSent(r.Context()) {
+			writeCode(w, http.StatusForbidden, "full_device_required",
+				i18n.T(h.requestLang(r), "agent-send.full_device_required"), map[string]any{"delivered": "none"})
+			return
+		}
+		if r.Method == http.MethodPost && !clientOpUUID.MatchString(r.Header.Get("X-Persona-Op-Id")) {
+			writeCode(w, http.StatusBadRequest, "operation_id_required",
+				i18n.T(h.requestLang(r), "agent-send.invalid_id"), map[string]any{"delivered": "none"})
+			return
+		}
+		m := h.localMachine(r.PathValue("mid"))
+		if _, ok := h.terminalAgentTarget(m, r.PathValue("sid")); !ok {
+			h.refuseTerminalAgent(w, r)
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), terminalAgentSendKey{}, true)))
+	}
+}
+
+func (h *Hub) terminalAgentTarget(m *Machine, id string) (proto.Session, bool) {
+	if m == nil || id == "" || m.conversationDeleted(id) || h.isMainOn(m.cfg.ID, id) {
+		return proto.Session{}, false
+	}
+	row, known := m.session(id)
+	return row, known && !row.Archived && !row.Assistant && !m.isAssistant(row)
+}
+
+func (h *Hub) refuseTerminalAgent(w http.ResponseWriter, r *http.Request) {
+	writeCode(w, http.StatusNotFound, "agent_target_required",
+		i18n.T(h.requestLang(r), "agent-send.target_required"), map[string]any{"delivered": "none"})
+}
+
+func (h *Hub) terminalAgentCheck(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]string{"machine_id": r.PathValue("mid"), "session_id": r.PathValue("sid")})
 }

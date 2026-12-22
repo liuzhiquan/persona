@@ -31,7 +31,8 @@ export function sessionModeAvailable(row: ResourceRow, field: string): boolean {
     Wire.bool(data, 'read_only') || Wire.text(data, 'read_only_reason') ||
     !Wire.bool(caps, 'send', Wire.bool(caps, 'model') || Wire.bool(caps, 'modes'))) return false;
   if (field === 'effort') return Wire.strings(data, 'efforts').length > 0;
-  if (field === 'model') return Wire.bool(caps, 'model') && !!sessionModelLauncher(data);
+  if (field === 'model') return Wire.bool(caps, 'model') && !!sessionModelLauncher(data) &&
+    (!row.modelQueue().busy || row.modelQueue().enabled) && !Wire.bool(data, 'starting');
   if (field !== 'permission_mode' || !Wire.bool(caps, 'modes')) return false;
   // A runtime may implement session.modes for effort alone.
   return Wire.text(data, 'source_kind') !== 'runtime' || !!Wire.text(data, 'permission_mode') ||

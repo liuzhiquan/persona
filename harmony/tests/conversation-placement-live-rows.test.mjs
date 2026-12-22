@@ -79,7 +79,7 @@ test('the compact picker shortens the label but still announces the current mode
   const methods = ['level', 'modelLabel', 'description'].map(name => member(chip, 'private ' + name + '('));
   const Picker = new Function('tr', stripTypeScriptTypes('class Picker {\n' + methods.join('\n') + '\n}') + '\nreturn Picker;')(
     key => key === 'model' ? 'Model' : key);
-  const picker = Object.assign(new Picker(), { modes: {
+  const picker = Object.assign(new Picker(), { queueNote: () => '', modes: {
     modelName: () => 'Sample model', currentEffort: () => 'high', pendingEffort: () => 'medium',
     pendingSwitch: () => undefined, usesAssistantPicker: () => false, usesLauncherDefault: () => false,
   } });
@@ -96,6 +96,8 @@ test('the compact picker shortens the label but still announces the current mode
   picker.compact = true;
   assert.deepEqual(display(), ['Model', '']);
   assert.equal(picker.description(), 'Model Sample model high pending medium');
+  picker.queueNote = () => 'After this reply: Next';
+  assert.equal(picker.description(), 'Model Sample model high pending medium After this reply: Next');
   picker.compact = false;
   picker.modes.modelName = () => '';
   assert.equal(display()[0], '');

@@ -776,6 +776,8 @@ func RelayMessageSource(
 		}
 	case extensionEventTool:
 		return &proto.MessageSource{Kind: proto.SourceExtension, Title: fromTitle}
+	case assistantwire.DaemonAlertTool:
+		return &proto.MessageSource{Kind: proto.SourceExtension, Title: cmp.Or(strings.TrimSpace(fromTitle), "local-daemon")}
 	case externalQuietTool:
 		if state == "extension" || strings.HasPrefix(from, "external:ext:") {
 			return &proto.MessageSource{Kind: proto.SourceExtension, Title: fromTitle}

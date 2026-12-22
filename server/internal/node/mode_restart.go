@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -603,7 +603,7 @@ func restartFailure(err error) string { return claude.RestartFailure(err) }
 // --- ModeReflowPort Node adapter (moved in from mode_reflow_w9b_port.go to keep the node root file count flat) ---
 // modePort is the Node side of the lean ModeReflowPort seam: every method is a thin delegation to the Node or to a
 // node-owned package variable the white-box tests reassign. It keeps the moved mode-restart bodies in
-// agentexec/claude/modereflow_w9b.go without exposing the switch-share books or Node state types across the seam.
+// node/agentexec/claude/modereflow_w9b.go without exposing the switch-share books or Node state types across the seam.
 type modePort struct{ n *Node }
 
 func (n *Node) modeReflowPort() claude.ModeReflowPort { return modePort{n: n} }

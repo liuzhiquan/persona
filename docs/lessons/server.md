@@ -1,5 +1,19 @@
 # Lessons: hub / node and networking
 
+## Metered totals and confirmed attribution need separate checkpoints (#38369)
+
+A provenance lookup failure is missing evidence, not proof of an unknown or manual owner. Advancing persisted
+session counters while leaving old owner allocations behind makes the next replay see zero growth and can lock
+an otherwise recoverable balance. Save the metered total but retain both confirmed allocation and session-counter
+checkpoints; resume from their matching token vectors after lookup recovery. Exercise repeated lookup failures,
+an unchanged successful replay and overlapping writers against Postgres. Scope provenance queries by the batch's
+machines and session IDs, use the background pool, and inspect both custom and generic query plans.
+
+A Go method value captures its receiver immediately. When wiring a callback before assigning a service pointer,
+pass the pointer slot and a method expression to a deferred binder, or close over the pointer variable. Return a
+recoverable error if invoked before initialization. Test callback construction before assignment, an early call,
+and a later call after assignment; tests that assemble only an already initialized service miss this defect.
+
 ## A lease renewed on the run's context lapses during the stop (#35996)
 
 The manager renewed its writer lease on its run context and released the lease at the end of its stop. A stop began

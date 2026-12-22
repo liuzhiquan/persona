@@ -124,6 +124,14 @@ it("shows pending review without asking for a human response until the task requ
   expect(status()).toBe(t("role-pipeline.awaiting_agent"));
 });
 
+it("shows the server effective_state over the raw document state", async () => {
+  const view = taskView(pipeline);
+  view.summary.effective_state = "receipt_missing";
+  await render(pipeline, view);
+  expect(host.querySelector("[data-role-pipeline]")?.getAttribute("data-role-pipeline")).toBe("receipt_missing");
+  expect(host.querySelector("[data-role-pipeline-state]")?.textContent).toContain(t("role-pipeline.state_receipt_missing"));
+});
+
 it("keeps the whole task workflow absent and makes no read with Labs off", async () => {
   Object.assign(getState(), { assistant: { collaboration_roles: false } });
   await render();

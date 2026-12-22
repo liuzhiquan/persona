@@ -417,7 +417,10 @@ export class OverviewModel {
 
     const todosTask = (async (): Promise<void> => {
       try {
-        const raw = await client.repo().call('/api/v1/todos', 'GET');
+        // H1 domain cutover: the Overview reads the canonical Core task list; the repository's
+        // strict pre-handler fallback answers the wide /todos ledger once on an N-1 Hub. The
+        // parser accepts {tasks}/{todos}/{items} and the Core phase vocabulary.
+        const raw = await client.repo().call('/api/v1/tasks', 'GET');
         if (stillCurrent()) {
           liveTodos = parseOverviewTodosList(raw);
           todosOk = true;

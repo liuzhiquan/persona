@@ -48,7 +48,6 @@ export const WEB_FEATURES: Readonly<Record<string, { title: string; field: strin
   health_main_chat: { title: "settings-labs.health_main_chat_title", field: "health-main-chat/health_main_chat" },
   sidebar_keep_place: { title: "settings-labs.sidebar_keep_place_title", field: "sidebar-keep-place/keep_place" },
   code_projects: { title: "settings-labs.code_projects_title", field: "code-projects/enabled" },
-  sidebar_derived_nav: { title: "settings-labs.sidebar_derived_nav_title", field: "sidebar-derived-nav/derived_nav" },
   verify_drawer: { title: "settings-labs.verify_drawer_title", field: "verify-drawer/enabled" },
   review_report: { title: "settings-labs.review_report_title", field: "review-report/review_report" },
   graph_narrow: { title: "settings-labs.graph_narrow_title", field: "graph-narrow/graph_narrow" },

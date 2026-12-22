@@ -26,15 +26,15 @@ type Host interface {
 
 	// MailBody is Service.inboxMailBody: one mail read in full by the hub (1 uses).
 	MailBody(ctx context.Context, ref assistantwire.InboxMailRef) (assistantwire.InboxMailMessage, error)
-	// MailGeneration is Service.mailGeneration: the mail folder's generation, which goes up each time the server
-	// renumbers its messages, so a translation kept by a message's UID is never another message's (1 uses).
+	// MailGeneration is the root host's folder generation, which goes up each time the server renumbers its
+	// messages, so a translation kept by a message's UID is never another message's (1 uses).
 	MailGeneration(folder string) uint32
 	// ModelJSON is Service.inboxModelJSON: purpose's model asked for a JSON object into out (2 uses).
 	ModelJSON(ctx context.Context, purpose string, system string, input string, maxTokens int, out any) error
 	// Models is Service.models (2 uses).
 	Models() *models.Component
-	// StoredMailTranslation is Service.storedMailTranslation: the translation an inbox item keeps of this mail, made
-	// by the model fingerprint names (1 uses).
+	// StoredMailTranslation is the root host's translation an inbox item keeps of this mail, made by the model
+	// fingerprint names (1 uses).
 	StoredMailTranslation(ctx context.Context, ref assistantwire.InboxMailRef, target string, fingerprint string) (MailTranslation, bool)
 }
 

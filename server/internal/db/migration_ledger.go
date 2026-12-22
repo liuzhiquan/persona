@@ -387,7 +387,7 @@ func (l MigrationLedger) Classify(p CompatibilityPolicy) (Compatibility, error) 
 
 // RequireMigrationCompatibility probes a standby's database without applying migrations.
 func RequireMigrationCompatibility(ctx context.Context, url string, policy CompatibilityPolicy) error {
-	d, err := Attach(ctx, url, HubSet)
+	d, err := Attach(ctx, url, HubSet, WithMaxConns(1))
 	if err != nil {
 		return err
 	}

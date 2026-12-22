@@ -250,6 +250,12 @@ the active tone made translucent with `color-mix`, never a fixed tint: a tinted 
 opacity its canvas keeps however far translucency goes, so a colorful backdrop cannot muddy it. Cards, fields and
 bubbles stay on opaque surfaces.
 
+Web's **Reply highlighting** is an independent Appearance preference, not a theme color. Auto follows the active
+light/dark palette and uses Codex-derived heading, bold, inline-code, link, list-marker and quote roles. The
+`--reply-highlight-*` tokens live in `web/src/styles.css` and meet the small-text contrast floor on built-in tones. Its
+before/after sample shows the same Markdown with Off and Auto. File links, code blocks, cards, user bubbles, metadata,
+work details and terminal output keep their own styles; extension content themes take precedence.
+
 Text selection keeps 4.5:1 selected-text contrast on every ground. The global `::selection` uses `--accent-tint` with the inherited ink, which is correct on the page's light surfaces; an always-dark inverted surface (`--tooltip-bg` toasts and tips, or a `.selection-inverted` media label/badge/error text) instead uses `--selection-inverted-bg/fg`, the `--accent-ink`/`--page` pair. Translucent black scrims such as `bg-black/20`/`bg-black/25`/`bg-black/55` wrap light `bg-surface` panels and are **not** inverted — there is no substring wildcard over every `bg-black` class — so a new persistent dark overlay carrying selectable light text must add `.selection-inverted` on its own text-bearing root. `web/src/ui/selection-contrast.test.ts` parses each file's JSX tree and flags a text node whose effective colour is light (`text-white`, `text-white/<alpha>` such as `text-white/70`, `text-tooltip-fg`, near-white arbitrary values, including one inherited from a dark container) on a dark ground, unless covered by `.selection-inverted`/`.bg-tooltip-bg` or inside a standalone `.dark` scope; classes split across `cx()` parameters/arrays are aggregated. It cannot read class names built from string constants/variables/concatenation, dynamic class maps, or cross-component inheritance (a child component rendered inside a dark parent in another file) — those still require the explicit class by convention, and `selection-scrim.test.ts` pins the real Dialog/Palette/Mermaid scrim sources.
 
 ### 2.2 Typography

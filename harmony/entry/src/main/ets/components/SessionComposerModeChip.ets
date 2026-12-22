@@ -1,4 +1,6 @@
-import { catalogModelName, explicitEffort } from '../core/ModelDisplay';
+import { pendingModelNote } from '../core/QueuedModelChange';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
+import { catalogModelName, explicitEffort, modelDisplayName } from '../core/ModelDisplay';
 import { ClientModel } from '../models/ClientModel';
 import { SessionComposerModes, validComposerModelID } from '../models/SessionComposerModes';
 import { SessionLauncher, Wire } from '../models/Wire';
@@ -17,6 +19,7 @@ export struct SessionComposerModeChip {
   @Param active: boolean = false;
   @Param showButton: boolean = true;
   @Param compact: boolean = false;
+  @Param placementFormFactor: UIPlacementFormFactor = 'compact';
   @Param openMenuRequest: number = 0;
   @Event onMenu: (open: boolean) => void = () => {};
   @Local modes: SessionComposerModes = new SessionComposerModes();
@@ -32,7 +35,7 @@ export struct SessionComposerModeChip {
   }
 
   private eligible(): boolean {
-    return this.active && !this.model.decision && this.modes.visible(this.model);
+    return this.active && (!this.model.decision || this.modes.queuesNow(this.model)) && this.modes.visible(this.model);
   }
 
   private update(): void {
@@ -54,7 +57,7 @@ export struct SessionComposerModeChip {
     this.modes.clear();
   }
 
-  @Monitor('model.selected','model.sessions','model.conversations','model.connected','model.profile','active')
+  @Monitor('model.selected','model.sessions','model.conversations','model.connected','model.profile','model.decision','active')
   changed(): void { this.update(); }
 
   @Monitor('openMenuRequest')
@@ -87,16 +90,25 @@ export struct SessionComposerModeChip {
       (this.modes.usesAssistantPicker(this.model) || this.modes.usesLauncherDefault(this.model) ? tr('rm_default_row') : '');
   }
 
+  private queueNote(): string {
+    const pending = this.modes.queueState(this.model).pending;
+    if (!pending) return '';
+    const running = this.modes.runningModel(this.model);
+    const name = running && running !== 'default' ? modelDisplayName(running) : this.modelLabel();
+    return pendingModelNote(pending, name, this.modes.catalog, tr);
+  }
+
   private description(): string {
     const pendingSw = this.modes.pendingSwitch(this.model);
-    if (pendingSw) {
+    if (pendingSw && !this.queueNote()) {
       return tr('engine_switch_agent_pending_note').replace('{target}', pendingSw.launcher);
     }
     return [
       this.compact ? tr('model') : '',
       this.modelLabel(),
       this.level(this.modes.currentEffort(this.model)),
-      this.modes.pendingEffort(this.model) ? tr('pending') + ' ' + this.level(this.modes.pendingEffort(this.model)) : ''
+      this.modes.pendingEffort(this.model) ? tr('pending') + ' ' + this.level(this.modes.pendingEffort(this.model)) : '',
+      this.queueNote()
     ].filter((v: string) => !!v).join(' ');
   }
 
@@ -138,6 +150,10 @@ export struct SessionComposerModeChip {
   private cancelLauncherSwitch(): void {
     const key = this.owner;
     if (!key || key !== this.stamp()) return;
+    if (this.modes.queueState(this.model).pending) {
+      this.change('cancel_queued_model', 'keep');
+      return;
+    }
     void this.modes.cancelPendingSwitch(this.model).then((ok: boolean) => {
       if (!ok && key === this.stamp() && this.modes.error) {
         this.getUIContext().getPromptAction().showToast({ message: tr(this.modes.error) });
@@ -148,7 +164,7 @@ export struct SessionComposerModeChip {
   private pickLauncherSwitch(target: SessionLauncher): void {
     const key = this.owner;
     if (!key || key !== this.stamp()) return;
-    if (target.name === this.modes.currentLauncher(this.model) && this.modes.hasPendingSwitch(this.model)) {
+    if (target.name === this.modes.currentLauncher(this.model) && this.modes.pendingSwitch(this.model)) {
       this.cancelLauncherSwitch();
       return;
     }
@@ -198,19 +214,22 @@ export struct SessionComposerModeChip {
       if (this.modes.catalog.length) MenuItemGroup({ header: tr('model') }) {
         ForEach(this.modes.catalog, (m: Record<string, Object>) => {
           MenuItem({ content: Wire.text(m, 'id') === 'default' ? tr('rm_default_row') :
-            catalogModelName(Wire.text(m, 'id'), Wire.text(m, 'name')), labelInfo: Wire.text(m, 'id') === 'default' ? '' : Wire.text(m, 'id') }).selectIcon(true).selected(this.modes.chosenModel(this.model) === Wire.text(m, 'id'))
+            catalogModelName(Wire.text(m, 'id'), Wire.text(m, 'name')), labelInfo: this.modes.queuedRow(this.model, Wire.text(m, 'id'))
+              ? '◷ ' + tr('model_queue_waiting') : Wire.text(m, 'id') === 'default' ? '' : Wire.text(m, 'id') }).selectIcon(true).selected(this.modes.chosenModel(this.model) === Wire.text(m, 'id'))
             .enabled(!this.modes.saving && this.modes.acceptsModel(this.model)).id('chat.mode.model.' + Wire.text(m, 'id')).onClick(() => this.change('model', Wire.text(m, 'id')))
         }, (m: Record<string, Object>) => Wire.text(m, 'id'))
       }
-      if (this.modes.loading) MenuItem({ content: tr('loading') }).enabled(false)
-      if (this.modes.error) MenuItem({ content: tr(this.modes.error) }).enabled(false)
-      if (this.modes.efforts(this.model).length) MenuItemGroup({ header: tr('effort') }) {
+      if (this.modes.loading || this.modes.error) MenuItem({
+        content: this.modes.loading ? tr('loading') : tr(this.modes.error)
+      }).enabled(false)
+      if (this.modes.efforts(this.model).length && (!this.model.decision || this.modes.queuesEffort(this.model))) MenuItemGroup({ header: tr('effort') }) {
         ForEach(this.modes.efforts(this.model), (e: string) => {
-          MenuItem({ content: explicitEffort(e) ? this.level(e) : tr('rm_effort_default') }).selectIcon(true).selected(this.modes.currentEffort(this.model) === explicitEffort(e))
+          MenuItem({ content: explicitEffort(e) ? this.level(e) : tr('rm_effort_default'),
+            labelInfo: this.modes.queuedEffort(this.model) === e ? '◷ ' + tr('model_queue_waiting') : '' }).selectIcon(true).selected(this.modes.currentEffort(this.model) === explicitEffort(e))
             .enabled(!this.modes.saving).id('chat.mode.effort.' + e).onClick(() => this.change('effort', e))
         }, (e: string) => e)
       }
-      if (this.modes.speedOptions(this.model).length) MenuItemGroup({ header: tr('session_speed') }) {
+      if (!this.model.decision && this.modes.speedOptions(this.model).length) MenuItemGroup({ header: tr('session_speed') }) {
         ForEach(this.modes.speedOptions(this.model), (opt: SpeedOption) => {
           MenuItem({
             content: opt.id === 'priority' ? `${tr(opt.titleKey)} · ${tr(opt.detailKey)}` : tr(opt.titleKey)
@@ -227,24 +246,34 @@ export struct SessionComposerModeChip {
             : tr('session_speed_applies_next_turn')
         }).enabled(false)
       }
-      if (this.modes.canSwitchLauncher(this.model) && (this.modes.switchableLaunchers(this.model).length > 1 || this.modes.hasPendingSwitch(this.model))) MenuItemGroup({ header: tr('assistant_model_switch_action') }) {
+      // A queued pick and a pending launcher share one cancellation action, never the launcher choices' heading.
+      if (this.modes.queueState(this.model).pending || this.modes.hasPendingSwitch(this.model)) MenuItemGroup({
+        header: this.queueNote() || this.description()
+      }) {
+        if (this.modes.hasPendingSwitch(this.model)) {
+          MenuItem({ content: this.modes.queueState(this.model).pending ? tr('model_queue_keep_current') : tr('engine_switch_cancel_pending') })
+            .enabled(!this.modes.saving)
+            .id('chat.mode.launcher.cancel_pending')
+            .onClick(() => this.cancelLauncherSwitch())
+        } else {
+          MenuItem({ content: this.modes.queueState(this.model).pending?.error ? tr('failed') : tr('model_queue_waiting') })
+            .enabled(false)
+        }
+      }
+      if (this.modes.canSwitchLauncher(this.model) && this.modes.switchableLaunchers(this.model).length > 1) MenuItemGroup({
+        header: tr('assistant_model_switch_action')
+      }) {
         ForEach(this.modes.switchableLaunchers(this.model), (l: SessionLauncher) => {
           MenuItem({ content: l.label || l.name })
             .selectIcon(true)
             .selected(this.modes.pendingSwitch(this.model)?.launcher === l.name || (!this.modes.pendingSwitch(this.model) && this.modes.currentLauncher(this.model) === l.name))
-            .enabled(!this.modes.saving && (l.name !== this.modes.currentLauncher(this.model) || this.modes.hasPendingSwitch(this.model)))
+            .enabled(!this.modes.saving && (l.name !== this.modes.currentLauncher(this.model) || !!this.modes.pendingSwitch(this.model)))
             .id('chat.mode.launcher.' + l.name)
             .onClick(() => this.pickLauncherSwitch(l))
         }, (l: SessionLauncher) => 'launcher:' + l.name + ':' + (this.modes.pendingSwitch(this.model)?.launcher || '') + ':' + this.modes.currentLauncher(this.model))
-        if (this.modes.hasPendingSwitch(this.model)) {
-          MenuItem({ content: tr('engine_switch_cancel_pending') })
-            .enabled(!this.modes.saving)
-            .id('chat.mode.launcher.cancel_pending')
-            .onClick(() => this.cancelLauncherSwitch())
-        }
       }
-      if (this.modes.modeValues(this.model).length) MenuItem({ content: tr('permission_mode'), builder: this.permissions }).id('chat.mode.permissions')
-      if (this.modes.ultracodeOffered(this.model)) MenuItemGroup({ header: 'ultracode' }) {
+      if (!this.model.decision && this.modes.modeValues(this.model).length) MenuItem({ content: tr('permission_mode'), builder: this.permissions }).id('chat.mode.permissions')
+      if (!this.model.decision && this.modes.ultracodeOffered(this.model)) MenuItemGroup({ header: 'ultracode' }) {
         MenuItem({ content: 'ultracode' }).selectIcon(true).selected(this.modes.ultracodeSwitch(this.model).on)
           .enabled(!this.modes.saving).id('chat.mode.ultracode')
           .onClick(() => this.change('ultracode', this.modes.ultracodeSwitch(this.model).on ? 'off' : 'on'))
@@ -277,6 +306,7 @@ export struct SessionComposerModeChip {
     AssistantModelSheet({
       model: this.model,
       conversationRow: this.model.selected,
+      placementFormFactor: this.placementFormFactor,
       onClose: () => {
         this.assistantSheet = false;
         this.onMenu(false);
@@ -288,7 +318,14 @@ export struct SessionComposerModeChip {
     Row() {
       if (this.eligible() && this.showButton) Button({ type: ButtonType.Normal }) {
         Row({ space: 4 }) {
-          if (this.modes.pendingSwitch(this.model)) {
+          if (this.modes.queueState(this.model).pending) {
+            SymbolGlyph(this.modes.queueState(this.model).pending?.error ? $r('sys.symbol.exclamationmark_triangle') : $r('sys.symbol.clock'))
+              .fontSize(Tokens.caption).fontColor([this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link])
+            Text(this.queueNote()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+          } else if (this.modes.pendingSwitch(this.model)) {
             SymbolGlyph($r('sys.symbol.clock')).fontSize('12vp').fontColor([Colors.link])
             Text(this.modes.pendingSwitch(this.model)!.launcher)
               .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))

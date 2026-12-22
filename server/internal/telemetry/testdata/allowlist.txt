@@ -8,6 +8,9 @@ deployment.environment.name token
 service.instance.id id
 
 [attributes]
+db.collection.name token
+db.operation.name enum delete|insert|other|select|update|with
+db.response.returned_rows int
 http.response.status_code int
 http.route route
 persona.bus.direction enum in|out
@@ -19,6 +22,9 @@ persona.extension.method route
 persona.extension.outcome enum error|ok
 persona.items.cache enum absent|assistant|hit|images|not_cacheable|range|rev|stale
 persona.items.read enum after|before|before_clear|fold_range|latest|navigation|strict|user_inputs
+persona.list enum inbox|sessions|tasks|todos
+persona.list.cache enum built|cancelled|hit
+persona.list.rows int
 persona.node.machine id
 persona.node.route enum assistant|codex_app|desktop_app|outside|runtime|terminal
 persona.node.t.agent_resolved int
@@ -59,6 +65,7 @@ persona.web.build hash
 persona.web.cause enum hidden|offline|other|restart
 persona.web.char_pos int
 persona.web.chunk chunk
+persona.web.close_code int
 persona.web.composer_us int
 persona.web.counts_us int
 persona.web.down_ms int
@@ -72,6 +79,7 @@ persona.web.frame_p50 int
 persona.web.frame_p95 int
 persona.web.frames int
 persona.web.from page
+persona.web.frozen_ms int
 persona.web.has_rules int
 persona.web.hidden_ms int
 persona.web.inbox int
@@ -105,6 +113,7 @@ persona.web.script_ms int
 persona.web.scripts int
 persona.web.sheets int
 persona.web.since_route_s int
+persona.web.slept_ms int
 persona.web.source source
 persona.web.status enum cancelled|failed|hidden|ok|timeout
 persona.web.status_code int
@@ -135,6 +144,14 @@ persona.web.timing histogram ms persona.web.measure
 
 [spans]
 <METHOD> <route>
+db.acquire
+db.query
+list.build
+list.collect
+list.lock
+list.lookup
+list.project
+list.settings
 message.admission
 message.deliver
 message.execute
@@ -142,6 +159,7 @@ message.node
 message.prepare
 message.processing
 message.send
+relayed.unmatched
 
 [web spans]
 http <METHOD> <route>

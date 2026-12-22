@@ -342,6 +342,38 @@ func (c *Client) SessionJustMeMark(machine, session string) func() {
 	return rollback
 }
 
+// SessionJustMeMarkChecked asks the Core for a provisional Just-me mark and
+// returns its handle. Unlike the Port compatibility method, it preserves the
+// host's authorization, not-found and availability classification.
+func (c *Client) SessionJustMeMarkChecked(ctx context.Context, machine, session string) (string, error) {
+	var out justMeMarkResponse
+	if err := c.call(ctx, pathJustMeMark, machineRequest{Machine: machine, Session: session}, &out); err != nil {
+		return "", err
+	}
+	if out.MarkID == "" {
+		return "", &Error{code: "invalid_response", message: "host returned an empty mark id"}
+	}
+	return out.MarkID, nil
+}
+
+// SessionJustMeRollbackChecked revokes an undelivered mark. The explicit error
+// lets the caller fail closed instead of leaving a provisional turn behind
+// silently.
+func (c *Client) SessionJustMeRollbackChecked(ctx context.Context, markID string) error {
+	if markID == "" {
+		return &Error{code: "invalid_params", message: "mark id is required"}
+	}
+	return c.call(ctx, pathJustMeRollback, justMeRollbackRequest{MarkID: markID}, nil)
+}
+
+// SessionJustMeReleaseChecked forgets a mark after its message was accepted.
+func (c *Client) SessionJustMeReleaseChecked(ctx context.Context, markID string) error {
+	if markID == "" {
+		return &Error{code: "invalid_params", message: "mark id is required"}
+	}
+	return c.call(ctx, pathJustMeRelease, justMeRollbackRequest{MarkID: markID}, nil)
+}
+
 // SessionJustMeMarkLease asks the Core for a provisional Just-me mark and
 // returns its rollback and release closures. Rollback undoes an undelivered
 // mark; release only forgets the Core's handle after a known successful send.
@@ -350,10 +382,9 @@ func (c *Client) SessionJustMeMark(machine, session string) func() {
 func (c *Client) SessionJustMeMarkLease(machine, session string) (rollback, release func()) {
 	noop := func() {}
 	ctx, cancel := context.WithTimeout(context.Background(), c.callWait)
-	var out justMeMarkResponse
-	err := c.call(ctx, pathJustMeMark, machineRequest{Machine: machine, Session: session}, &out)
+	markID, err := c.SessionJustMeMarkChecked(ctx, machine, session)
 	cancel()
-	if err != nil || out.MarkID == "" {
+	if err != nil {
 		return noop, noop
 	}
 	var once sync.Once
@@ -362,7 +393,12 @@ func (c *Client) SessionJustMeMarkLease(machine, session string) (rollback, rele
 			once.Do(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), justMeRollbackTimeout)
 				defer cancel()
-				_ = c.call(ctx, path, justMeRollbackRequest{MarkID: out.MarkID}, nil)
+				switch path {
+				case pathJustMeRollback:
+					_ = c.SessionJustMeRollbackChecked(ctx, markID)
+				case pathJustMeRelease:
+					_ = c.SessionJustMeReleaseChecked(ctx, markID)
+				}
 			})
 		}
 	}

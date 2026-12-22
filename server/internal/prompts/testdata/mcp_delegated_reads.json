@@ -1525,7 +1525,7 @@
   },
   "task_plan/en": {
     "Name": "task_plan",
-    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work task-plan.md.\n\nwait_seconds only observes one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit: normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional repo-work lookup only. See persona-work task-plan.md\n\nwait_seconds observes one immediate inline dispatch ≤50s: completed(input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review supervises. Old nodes time out, no wrong reply\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -1571,7 +1571,7 @@
                   "diagnose",
                   "unknown"
                 ],
-                "description": "Kind."
+                "description": "Kind"
               },
               "read_scopes": {
                 "type": "object",
@@ -1691,7 +1691,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "abs/~/; Space opt."
+                "description": "abs/~/; Space opt"
               },
               "workspace": {
                 "type": [
@@ -1896,7 +1896,7 @@
                   "research",
                   "coordinate"
                 ],
-                "description": "Research only."
+                "description": "Research only"
               },
               "completion_mode": {
                 "type": "string",
@@ -1910,7 +1910,7 @@
               },
               "user_requested": {
                 "type": "boolean",
-                "description": "user's last msg asked"
+                "description": "last user msg asked"
               },
               "owner_step": {
                 "type": "string",
@@ -1922,7 +1922,7 @@
               },
               "why": {
                 "type": "string",
-                "description": "English: dir/model"
+                "description": "English dir/model"
               },
               "done_when": {
                 "type": "array",
@@ -1930,7 +1930,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Checkable (English); only guided writes need"
+                "description": "Checkable English; guided writes only"
               },
               "goal": {
                 "type": "string",
@@ -1942,7 +1942,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Forbidden (English)"
+                "description": "Forbidden English"
               },
               "due": {
                 "type": "string",
@@ -2004,7 +2004,7 @@
                   "human",
                   "autonomous"
                 ],
-                "description": "Caller/owner."
+                "description": "Caller/owner"
               },
               "direction_id": {
                 "type": "string"
@@ -2038,7 +2038,8 @@
                   "standard",
                   "fast",
                   "ultrafast"
-                ]
+                ],
+                "description": "standard/fast/ultrafast speed"
               },
               "effort": {
                 "type": "string"
@@ -2051,7 +2052,7 @@
   },
   "task_plan/ja": {
     "Name": "task_plan",
-    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work task-plan.md.\n\nwait_seconds only observes one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit: normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional repo-work lookup only. See persona-work task-plan.md\n\nwait_seconds observes one immediate inline dispatch ≤50s: completed(input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review supervises. Old nodes time out, no wrong reply\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -2097,7 +2098,7 @@
                   "diagnose",
                   "unknown"
                 ],
-                "description": "Kind."
+                "description": "Kind"
               },
               "read_scopes": {
                 "type": "object",
@@ -2422,7 +2423,7 @@
                   "research",
                   "coordinate"
                 ],
-                "description": "Research only."
+                "description": "Research only"
               },
               "completion_mode": {
                 "type": "string",
@@ -2436,7 +2437,7 @@
               },
               "user_requested": {
                 "type": "boolean",
-                "description": "user's last msg asked"
+                "description": "last user msg asked"
               },
               "owner_step": {
                 "type": "string",
@@ -2456,7 +2457,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "検証可能な完了条件（日本語）。 only guided writes need"
+                "description": "検証可能な完了条件（日本語）。; guided writes only"
               },
               "goal": {
                 "type": "string",
@@ -2530,7 +2531,7 @@
                   "human",
                   "autonomous"
                 ],
-                "description": "Caller/owner."
+                "description": "Caller/owner"
               },
               "direction_id": {
                 "type": "string"
@@ -2564,7 +2565,8 @@
                   "standard",
                   "fast",
                   "ultrafast"
-                ]
+                ],
+                "description": "standard/fast/ultrafast speed"
               },
               "effort": {
                 "type": "string"
@@ -2577,7 +2579,7 @@
   },
   "task_plan/zh-Hans": {
     "Name": "task_plan",
-    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work task-plan.md.\n\nwait_seconds only observes one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit: normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review still supervises. Older nodes time out, no wrong reply.",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional repo-work lookup only. See persona-work task-plan.md\n\nwait_seconds observes one immediate inline dispatch ≤50s: completed(input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=normal receipt. Never answers questions, accepts tasks, resends/cancels. task_review supervises. Old nodes time out, no wrong reply",
     "InputSchema": {
       "type": "object",
       "required": [
@@ -2623,7 +2625,7 @@
                   "diagnose",
                   "unknown"
                 ],
-                "description": "Kind."
+                "description": "Kind"
               },
               "read_scopes": {
                 "type": "object",
@@ -2743,7 +2745,7 @@
               },
               "cwd": {
                 "type": "string",
-                "description": "abs/~/; Space opt."
+                "description": "abs/~/; Space opt"
               },
               "workspace": {
                 "type": [
@@ -2948,7 +2950,7 @@
                   "research",
                   "coordinate"
                 ],
-                "description": "Research only."
+                "description": "Research only"
               },
               "completion_mode": {
                 "type": "string",
@@ -2962,7 +2964,7 @@
               },
               "user_requested": {
                 "type": "boolean",
-                "description": "user's last msg asked"
+                "description": "last user msg asked"
               },
               "owner_step": {
                 "type": "string",
@@ -2974,7 +2976,7 @@
               },
               "why": {
                 "type": "string",
-                "description": "Chinese: dir/model"
+                "description": "Chinese dir/model"
               },
               "done_when": {
                 "type": "array",
@@ -2982,7 +2984,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Checkable (Chinese); only guided writes need"
+                "description": "Checkable Chinese; guided writes only"
               },
               "goal": {
                 "type": "string",
@@ -2994,7 +2996,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Forbidden (Chinese)"
+                "description": "Forbidden Chinese"
               },
               "due": {
                 "type": "string",
@@ -3056,7 +3058,7 @@
                   "human",
                   "autonomous"
                 ],
-                "description": "Caller/owner."
+                "description": "Caller/owner"
               },
               "direction_id": {
                 "type": "string"
@@ -3090,7 +3092,8 @@
                   "standard",
                   "fast",
                   "ultrafast"
-                ]
+                ],
+                "description": "standard/fast/ultrafast speed"
               },
               "effort": {
                 "type": "string"

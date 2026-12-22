@@ -15,6 +15,7 @@ import type { DigestAxis, DigestPriorityItem, DigestReason, OverviewDigest } fro
 import { DIGEST_AXES, clustersOf, topNOf } from "./digest-types";
 import {
   CLUSTER_UNGROUPED,
+  bucketKey,
   durationPart,
   digestRoute,
   kindKey,
@@ -305,6 +306,11 @@ function AxisSwitch({ axis, onChange }: { axis: DigestAxis; onChange: (a: Digest
 
 function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
   const route = digestRoute(item);
+  const recheck = Boolean(item.recheck);
+  // Where the item stands now (its board section: who acts next) and which direction chat owns it, shown apart
+  // from the reasons it ranks (overdue, waiting age, ...).
+  const status = item.board_bucket ? bucketKey(item.board_bucket) : null;
+  const owner = item.direction_label?.trim();
   const waiting = item.waiting_seconds ? durationPart(item.waiting_seconds) : null;
   const observedAt = item.observed_at && Number.isFinite(Date.parse(item.observed_at)) ? item.observed_at : undefined;
   const body = (
@@ -317,13 +323,32 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
           <span className="shrink-0 rounded bg-field px-1.5 py-0.5 text-submeta font-medium text-ink-3">
             {t(kindKey(item.kind))}
           </span>
-          <span className="min-w-0 truncate text-meta font-medium text-ink">{item.title || item.id}</span>
+          <span className={cx("min-w-0 truncate text-meta font-medium", recheck ? "text-ink-2" : "text-ink")}>{item.title || item.id}</span>
           {item.blocked_children ? (
             <span className="shrink-0 text-submeta text-ink-3">
               {t("overview-digest.blocked_badge", { count: item.blocked_children })}
             </span>
           ) : null}
         </div>
+        {(status || owner || recheck) && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-submeta text-ink-3">
+            {recheck ? (
+              <span data-digest-recheck className="shrink-0 rounded-full border border-line px-1.5 font-medium text-ink-2">
+                {t("overview-digest.recheck_badge")}
+              </span>
+            ) : null}
+            {status ? (
+              <span data-digest-status={item.board_bucket} className="shrink-0">
+                {t("overview-digest.status_label", { status: t(status) })}
+              </span>
+            ) : null}
+            {owner ? (
+              <span data-digest-owner className="min-w-0 truncate" title={owner}>
+                {t("overview-digest.owner_label", { name: owner })}
+              </span>
+            ) : null}
+          </div>
+        )}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           {(item.reasons ?? []).map((r) => (
             <ReasonChip key={r.code} reason={r} />
@@ -344,7 +369,7 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
   const rowClass = "flex items-start gap-3 rounded-card px-2 py-2 transition-colors";
   if (!route) {
     return (
-      <li className={rowClass} data-digest-item={item.id}>
+      <li className={rowClass} data-digest-item={item.id} data-digest-recheck-row={recheck || undefined}>
         {body}
       </li>
     );
@@ -356,6 +381,7 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank: number }) {
         onClick={(e) => onLinkClick(e, route)}
         className={cx(rowClass, "hover:bg-hover")}
         data-digest-item={item.id}
+        data-digest-recheck-row={recheck || undefined}
       >
         {body}
       </a>

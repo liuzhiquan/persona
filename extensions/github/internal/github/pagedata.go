@@ -532,6 +532,91 @@ func (c *Connector) login(ctx context.Context) (string, error) {
 	return u.Login, nil
 }
 
+// readOnlyGraphQL reports whether body is a GraphQL request with no mutation or subscription operation. GitHub
+// sends read queries by POST too; the scope guard must not confuse those with REST writes.
+func readOnlyGraphQL(body []byte) bool {
+	var req struct {
+		Query string `json:"query"`
+	}
+	if json.Unmarshal(body, &req) != nil || req.Query == "" {
+		return false
+	}
+	q := req.Query
+	var braces, parens int
+	for i := 0; i < len(q); {
+		switch {
+		case q[i] == '#':
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
+		case q[i] == '"':
+			i = skipGraphQLString(q, i)
+		case q[i] == '{':
+			braces++
+			i++
+		case q[i] == '}':
+			braces = max(braces-1, 0)
+			i++
+		case q[i] == '(':
+			parens++
+			i++
+		case q[i] == ')':
+			parens = max(parens-1, 0)
+			i++
+		case isGraphQLNameByte(q[i]):
+			start := i
+			for i < len(q) && isGraphQLNameByte(q[i]) {
+				i++
+			}
+			if braces == 0 && parens == 0 {
+				switch q[start:i] {
+				case "mutation", "subscription":
+					return false
+				}
+			}
+		default:
+			i++
+		}
+	}
+	return true
+}
+
+func isGraphQLNameByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// skipGraphQLString returns the position just after the string starting at i. Mutation words inside string values
+// or comments are data, not operations.
+func skipGraphQLString(q string, i int) int {
+	triple := strings.HasPrefix(q[i:], `"""`)
+	if triple {
+		i += 3
+		for i < len(q) {
+			if strings.HasPrefix(q[i:], `"""`) {
+				return i + 3
+			}
+			if q[i] == '\\' && i+1 < len(q) {
+				i += 2
+			} else {
+				i++
+			}
+		}
+		return i
+	}
+	i++
+	for i < len(q) {
+		if q[i] == '\\' && i+1 < len(q) {
+			i += 2
+			continue
+		}
+		if q[i] == '"' {
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
 // graphQL runs a query (GitHub's GraphQL API), its data into out.
 func (c *Connector) graphQL(ctx context.Context, query string, vars map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})

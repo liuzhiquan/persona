@@ -210,7 +210,7 @@ func TestHeartbeatCompletedWriteAndMinuteBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &Hub{logger: log.New(io.Discard, "", 0)}
 		c := &client{hub: h, device: "device", out: make(chan []byte, 2)}
-		c.startSocketTraffic()
+		c.startSocketTraffic(false)
 		old := time.Now().UTC().Truncate(time.Minute)
 		synctest.Sleep(time.Until(old.Add(59 * time.Second)))
 		c.meter.read.add(1)

@@ -6,6 +6,7 @@
 // (#4873; 5 by default, a setting, with Show more, #5146; the scheduled tasks' chats stay out of it, #6228); every chat is under 全部对话. The hub's `directions` message makes an open sidebar read the tree
 // again (a leader made or ended anywhere).
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -73,6 +74,7 @@ const recentHelp = () => host.querySelector<HTMLButtonElement>(`button[aria-labe
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   conversations = base;
   leaders = ["lead-a", "lead-b"];
   treeMissing = false;

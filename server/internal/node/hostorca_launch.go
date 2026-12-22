@@ -7,7 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/host"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 func (h orcaLocal) TaskWorkspace(ctx context.Context) string {

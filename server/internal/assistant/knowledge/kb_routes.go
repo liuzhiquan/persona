@@ -103,6 +103,15 @@ func (s *Component) routes() {
 			apierr.WriteJSON(w, map[string]any{"items": topicItems(e, list, hidden), "tags": kb.KindTags(all, 30)})
 			return
 		}
+		if kind == kb.KindEvent { // each event with its linked recordings for bidirectional calendar views
+			recs, recErr := e.ListContext(r.Context(), kb.KindRecording, "")
+			if recErr != nil && !kb.IsCanceled(recErr) {
+				recs = nil
+			}
+			recs = kb.FilterVisibleSensitive(recs, hideEntry)
+			apierr.WriteJSON(w, map[string]any{"items": eventItems(recs, list, hidden), "tags": kb.KindTags(all, 30)})
+			return
+		}
 		apierr.WriteJSON(w, map[string]any{"items": list, "tags": kb.KindTags(all, 30)})
 	})
 	// One archived Moments post (a project's related Moments): what the crawler kept, text and comments as Markdown.
@@ -579,6 +588,63 @@ func topicItems(e *kb.Engine, list []kb.Entry, hidden func(string, string) bool)
 	out := make([]kbTopicItem, 0, len(list))
 	for _, x := range list {
 		out = append(out, kbTopicItem{Entry: x, Parent: kb.VisibleParent(parents[x.ID], kb.KindTopic, hidden)})
+	}
+	return out
+}
+
+// kbEventRecording is a compact recording reference attached to an event row of GET /api/v1/kb/events.
+type kbEventRecording struct {
+	ID             kbwire.EntryRefID   `json:"id"`
+	Name           string              `json:"name"`
+	RecordingKind  string              `json:"recording_kind,omitempty"`
+	StartAt        time.Time           `json:"start_at,omitzero"`
+	EndAt          time.Time           `json:"end_at,omitzero"`
+	Duration       float64             `json:"duration,omitempty"`
+	MinutesVersion int                 `json:"minutes_version,omitempty"`
+	MinutesState   kbwire.MinutesState `json:"minutes_state,omitempty"`
+}
+
+// kbEventItem is an event row of GET /api/v1/kb/events with any linked recordings attached.
+type kbEventItem struct {
+	kb.Entry
+	Recordings []kbEventRecording `json:"recordings,omitempty"`
+}
+
+func eventItems(recs, list []kb.Entry, hidden func(string, string) bool) []kbEventItem {
+	byEvent := map[string][]kbEventRecording{}
+	for _, rec := range recs {
+		if hidden != nil && hidden(kb.KindRecording, rec.ID) {
+			continue
+		}
+		if rec.MeetingRef == nil || rec.MeetingRef.Kind != kbwire.EntryRefKind(kb.KindEvent) {
+			continue
+		}
+		key := kb.SafeID(string(rec.MeetingRef.ID))
+		if key == "" {
+			continue
+		}
+		byEvent[key] = append(byEvent[key], kbEventRecording{
+			ID:             kbwire.EntryRefID(rec.ID),
+			Name:           rec.Name,
+			RecordingKind:  rec.RecordingKind,
+			StartAt:        rec.StartAt,
+			EndAt:          rec.EndAt,
+			Duration:       rec.Duration,
+			MinutesVersion: rec.MinutesVersion,
+			MinutesState:   rec.MinutesState,
+		})
+	}
+	for key := range byEvent {
+		slices.SortFunc(byEvent[key], func(a, b kbEventRecording) int {
+			if c := a.StartAt.Compare(b.StartAt); c != 0 {
+				return c
+			}
+			return strings.Compare(string(a.ID), string(b.ID))
+		})
+	}
+	out := make([]kbEventItem, 0, len(list))
+	for _, x := range list {
+		out = append(out, kbEventItem{Entry: x, Recordings: byEvent[kb.SafeID(x.ID)]})
 	}
 	return out
 }

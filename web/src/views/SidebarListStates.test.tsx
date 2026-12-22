@@ -4,6 +4,7 @@
 // blank; By to-do whose to-dos cannot be read lists by status, saying why with Retry, instead of putting every Agent
 // under one name; a hub not reached since the page opened is said, not "Loading…" for good.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
@@ -106,6 +107,7 @@ const online = (features: string[] = []) => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   // Settings › Agents: the Filter is on for these tests (it is off until the hub says so)
   seedAgentsDisplay({ show_botmux: true, configured: true, show_filter: true });

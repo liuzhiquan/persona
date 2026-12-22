@@ -228,15 +228,6 @@ features:
     requires: {modules: [health]}
     beta_since: 2026-12-17
     refs: [31013]
-  - id: sidebar_derived_nav
-    summary: A three-tab Assistant sidebar and derived work navigation.
-    stage: beta
-    audience: assistant
-    scope: manager
-    clients: [web]
-    stored: {field: sidebar_derived_nav}
-    beta_since: 2026-12-17
-    refs: [25221, 29552]
   - id: intelligent_ui_v1
     summary: Visual answers in a borderless container that takes the chat's theme colors.
     stage: beta
@@ -415,3 +406,8 @@ features:
     summary: Unified Integrations and Channels.
     stage: removed
     removed: {graduated: true, ledger: [assistant.integrations-v2-boolean, assistant.expected-integrations-v2]}
+  - id: sidebar_derived_nav
+    summary: A three-tab Assistant sidebar and derived work navigation.
+    stage: removed
+    removed: {graduated: true}
+    refs: [25221, 29552]

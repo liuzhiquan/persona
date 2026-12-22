@@ -73,6 +73,10 @@ func irMarkAction(eid string) *wire.Action {
 
 // markRemoteOff marks a remote off without pressing anything: only a remote the page draws a switch for.
 func (a *app) markRemoteOff(ctx context.Context, eid string) (string, error) {
+	return a.markRemoteOffL(ctx, zhTexts, eid)
+}
+
+func (a *app) markRemoteOffL(ctx context.Context, t *uiTexts, eid string) (string, error) {
 	if !entityRE.MatchString(eid) {
 		return "", errUnknownOp
 	}
@@ -82,5 +86,5 @@ func (a *app) markRemoteOff(ctx context.Context, eid string) (string, error) {
 	if err := a.marks.mark(eid, time.Now()); err != nil {
 		return "", err
 	}
-	return "已标记为关，没有发送信号", nil
+	return t.remoteMarkedToast, nil
 }

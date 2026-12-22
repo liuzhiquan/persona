@@ -100,7 +100,6 @@ RenderTaskDone
 RenderTaskDoneInput
 RenderTaskDoneWhen
 RenderTaskEnded
-RenderTaskGoal
 RenderTaskNotice
 RenderTaskRun
 RenderTodoDirection

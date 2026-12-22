@@ -1,5 +1,6 @@
 import { useRpgRoleIcons } from "../../../ui/RpgRoleIcon";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isOpenPipelineState, rolePipelineEffectiveState } from "../../assistant/role-pipeline-status";
 import type { AssistantView } from "../../../lib/extension-wire";
 import { summaryStatus } from "../../../lib/summary-card";
 import { LiveCard } from "../../../ui/AssistantCard";
@@ -656,9 +657,9 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   };
   const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const pipelines = rolesOn ? todos.filter((todo) => {
-    if (todo.done_at || !todo.role_pipeline) return false;
-    const state = todo.role_pipeline.state;
-    if (state === "completed" || state === "cancelled") return false;
+    const state = rolePipelineEffectiveState(todo.role_pipeline);
+    if (!todo.role_pipeline || !isOpenPipelineState(state)) return false;
+    if (todo.done_at && state !== "failed") return false;
     if (manager && !sameManager(todo.manager, manager)) return false;
     if (directWaiting) return true;
     return (
@@ -668,7 +669,10 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       todo.origin === conversation
     );
   }) : [];
-  const pipelineReworks = pipelines.filter((t) => t.role_pipeline?.state === "rework" || t.role_pipeline?.state === "needs_user").length;
+  const pipelineReworks = pipelines.filter((todo) => {
+    const state = rolePipelineEffectiveState(todo.role_pipeline);
+    return state === "rework" || state === "needs_user";
+  }).length;
   const needsRow = (item: NeedsYouItem, group?: string) => {
     const key = openKey(item);
     return <NeedsYouRow key={item.key} item={item} conversation={conversation} group={group} open={openRows.has(key)} onToggle={() => toggleRow(key)} onOpenChat={close} />;

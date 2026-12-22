@@ -66,11 +66,32 @@ export interface RolePipelineAttempt {
   readonly at: string;
 }
 
+export interface RolePipelineReviewCheckArtifact {
+  readonly kind: string;
+  readonly url?: string;
+  readonly path?: string;
+  readonly machine_id?: string;
+  readonly label?: string;
+  readonly head_oid?: string;
+  readonly build?: string;
+}
+
+export interface RolePipelineReviewCheck {
+  readonly criterion: string;
+  readonly met: boolean;
+  readonly evidence?: string;
+  readonly index?: number;
+  readonly artifacts?: readonly RolePipelineReviewCheckArtifact[];
+}
+
 export interface RolePipelineRework {
   readonly from_stage: number;
   readonly to_stage: number;
   readonly round: number;
   readonly findings: readonly string[];
+  readonly checks?: readonly RolePipelineReviewCheck[];
+  /** Server-internal idempotency key persisted with the rework; clients treat it as optional metadata. */
+  readonly request_key?: string;
   readonly head: string;
   readonly artifact_ref: string;
   readonly summary: string;

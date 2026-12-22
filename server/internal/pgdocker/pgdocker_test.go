@@ -142,12 +142,23 @@ func TestProvisionManagerDBIsIdempotent(t *testing.T) {
 // checkpoints), and every docker run of that image in scripts/deploy/db.sh passes the same arguments. A continuation,
 // a redirect or the if/then around the run is shell, not a server argument.
 func TestCreateRunsPostgresWithServerArgs(t *testing.T) {
+	for _, key := range []string{
+		"PERSONA_POSTGRES_WAL_COMPRESSION",
+		"PERSONA_POSTGRES_CHECKPOINT_TIMEOUT",
+		"PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET",
+		"PERSONA_POSTGRES_MAX_WAL_SIZE",
+		"PERSONA_POSTGRES_MAX_CONNECTIONS",
+		"PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS",
+		"PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL",
+	} {
+		t.Setenv(key, "")
+	}
 	f := &fake{}
 	c := &Container{Name: "persona-postgres", Volume: "persona-pgdata", Port: 18661, Run: f.run}
 	if err := c.Create(context.Background(), "pw"); err != nil {
 		t.Fatal(err)
 	}
-	want := " " + Image + " postgres -c wal_compression=lz4 -c checkpoint_timeout=15min"
+	want := " " + Image + " " + strings.Join(ServerArgs, " ")
 	if f.count("docker run") != 1 || !strings.HasSuffix(f.calls[len(f.calls)-1], want) {
 		t.Fatalf("docker run does not end with %q:\n%s", want, strings.Join(f.calls, "\n"))
 	}
@@ -158,6 +169,96 @@ func TestCreateRunsPostgresWithServerArgs(t *testing.T) {
 	if err := dbShServerArgsMismatch(string(dbSh)); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestResolveServerArgsDefaultsOverridesAndVersionGating(t *testing.T) {
+	empty := func(string) string { return "" }
+
+	t.Run("pg18 defaults match ServerArgs and keep 1GB max_wal_size", func(t *testing.T) {
+		got := ResolveServerArgs(18, true, empty)
+		if !slices.Equal(got, ServerArgs) {
+			t.Fatalf("ResolveServerArgs(18, true) = %q, want %q", got, ServerArgs)
+		}
+		joined := strings.Join(got, " ")
+		for _, want := range []string{
+			"-c wal_compression=lz4",
+			"-c checkpoint_timeout=15min",
+			"-c checkpoint_completion_target=0.9",
+			"-c max_wal_size=1GB",
+			"-c max_connections=200",
+			"-c superuser_reserved_connections=5",
+			"-c client_connection_check_interval=1s",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing %q in %q", want, joined)
+			}
+		}
+		for _, forbidden := range []string{
+			"shared_buffers", "work_mem", "synchronous_commit", "wal_writer_delay", "nodatacow", "noatime", "max_wal_size=2GB",
+		} {
+			if strings.Contains(joined, forbidden) {
+				t.Fatalf("forbidden setting %q found in %q", forbidden, joined)
+			}
+		}
+	})
+
+	t.Run("pg14 auto resolves client check to 1s and wal_compression to off", func(t *testing.T) {
+		got := ResolveServerArgs(14, true, empty)
+		joined := strings.Join(got, " ")
+		if !strings.Contains(joined, "-c wal_compression=off") {
+			t.Fatalf("expected wal_compression=off on PG 14, got %q", joined)
+		}
+		if !strings.Contains(joined, "-c client_connection_check_interval=1s") {
+			t.Fatalf("expected client_connection_check_interval=1s on PG 14, got %q", joined)
+		}
+	})
+
+	t.Run("pg13 auto omits client_connection_check_interval without dangling -c", func(t *testing.T) {
+		got := ResolveServerArgs(13, true, empty)
+		joined := strings.Join(got, " ")
+		if strings.Contains(joined, "client_connection_check_interval") {
+			t.Fatalf("PG 13 must omit client_connection_check_interval, got %q", joined)
+		}
+		if got[len(got)-1] == "-c" {
+			t.Fatalf("dangling -c in %q", got)
+		}
+		if !strings.Contains(joined, "-c wal_compression=off") {
+			t.Fatalf("expected wal_compression=off on PG 13, got %q", joined)
+		}
+	})
+
+	t.Run("pg16 without lz4 falls back wal_compression to off", func(t *testing.T) {
+		got := ResolveServerArgs(16, false, empty)
+		if !strings.Contains(strings.Join(got, " "), "-c wal_compression=off") {
+			t.Fatalf("expected wal_compression=off without lz4, got %q", got)
+		}
+	})
+
+	t.Run("env overrides win over defaults", func(t *testing.T) {
+		env := map[string]string{
+			"PERSONA_POSTGRES_WAL_COMPRESSION":                  "pglz",
+			"PERSONA_POSTGRES_CHECKPOINT_TIMEOUT":               "10min",
+			"PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET":     "0.8",
+			"PERSONA_POSTGRES_MAX_WAL_SIZE":                     "1536MB",
+			"PERSONA_POSTGRES_MAX_CONNECTIONS":                  "250",
+			"PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS":   "8",
+			"PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL": "2s",
+		}
+		got := ResolveServerArgs(13, false, func(k string) string { return env[k] })
+		want := []string{
+			"postgres",
+			"-c", "wal_compression=pglz",
+			"-c", "checkpoint_timeout=10min",
+			"-c", "checkpoint_completion_target=0.8",
+			"-c", "max_wal_size=1536MB",
+			"-c", "max_connections=250",
+			"-c", "superuser_reserved_connections=8",
+			"-c", "client_connection_check_interval=2s",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("ResolveServerArgs overrides = %q, want %q", got, want)
+		}
+	})
 }
 
 // The guard matches ServerArgs exactly. Another line ending or conditional still passes; a missing, different, extra

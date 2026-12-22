@@ -135,7 +135,7 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, address, ke
 			req.Header.Set(hd[0], hd[1])
 		}
 		modelhttp.SetDefaultUserAgent(req.Header)
-		modelhttp.Source{Role: "background"}.ApplyForURL(req.Header, u.String())
+		modelhttp.Source{Role: "background", Purpose: "models.discover"}.ApplyForURL(req.Header, u.String())
 		if req.Header.Get("anthropic-version") == "" {
 			req.Header.Set("anthropic-version", "2023-06-01")
 		}

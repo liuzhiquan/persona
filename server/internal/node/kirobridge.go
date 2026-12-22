@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
@@ -120,7 +120,7 @@ func (rh *RuntimeHost) setKiroBridge(on bool) {
 func kiroBridgeDisabled() bool { return light.BridgeDisabled("PERSONA_BUILTIN_KIRO") }
 
 // findKiroExecutable finds an installed `kiro-cli` without spawning a login shell. It is a var so tests can point it
-// at a fixture; the search itself lives in agentexec/light/discovery.go.
+// at a fixture; the search itself lives in node/agentexec/light/discovery.go.
 var findKiroExecutable = func() string {
 	return light.FindKiroExecutable(agentSystemDirs, userHome())
 }

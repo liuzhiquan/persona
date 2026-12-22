@@ -3,13 +3,18 @@ package hub
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +23,9 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/peercount"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
@@ -664,4 +671,589 @@ func (h *Hub) dropProxiedApps() {
 	for cancel := range proxied {
 		(*cancel)()
 	}
+}
+
+// The admin page's peers API (docs/archive/operations/plan-hub-mesh.md 2.7): registerPeerAdmin registers the routes
+// on the admin mux, behind the admin login.
+
+// peerItem is one paired hub as the admin page lists it.
+type peerItem struct {
+	HubID           string     `json:"hub_id"`
+	Name            string     `json:"name"`
+	State           string     `json:"state"` // connected | connecting | offline | refused
+	Address         string     `json:"address,omitempty"`
+	RTTMS           *int       `json:"rtt_ms,omitempty"`
+	Since           *time.Time `json:"since,omitempty"`
+	Error           string     `json:"error,omitempty"`
+	Machines        int        `json:"machines"`                   // the computers in its hub.json (a member's go through it to the center)
+	MachinesRelayed int        `json:"machines_relayed,omitempty"` // of Machines, separate relayed (derived) computers on this hub
+	MachinesDirect  int        `json:"machines_direct,omitempty"`  // of Machines, already reached directly on this hub (folded by machine_uid)
+	Role            string     `json:"role"`                       // center | member (plan-hub-center.md 6)
+}
+
+type discoveredHub struct {
+	HubID     string    `json:"hub_id"`
+	Name      string    `json:"name"`
+	Addresses []string  `json:"addresses"`
+	TLSPort   int       `json:"tls_port,omitempty"`
+	FP        string    `json:"fp"`
+	Version   string    `json:"version,omitempty"`
+	Seen      time.Time `json:"-"`
+}
+
+func (h *Hub) registerPeerAdmin(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/admin/peers", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"peers": h.peerItems(), "discovered": h.discoveredHubs()})
+	})
+	mux.HandleFunc("POST /api/v1/admin/peers/code", func(w http.ResponseWriter, r *http.Request) {
+		code, err := h.newPeerCode(r.Context())
+		if err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, errNoTLS) {
+				status = http.StatusConflict
+			}
+			writeErr(w, status, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, code)
+	})
+	mux.HandleFunc("POST /api/v1/admin/peers", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Code string `json:"code"`
+		}
+		if err := decodeJSONBody(w, r, &req, 16<<10); err != nil || strings.TrimSpace(req.Code) == "" {
+			writeBodyErr(w, err, errors.New("code is required"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		p, err := h.joinPeer(ctx, req.Code)
+		if err != nil {
+			status := http.StatusBadGateway
+			if errors.Is(err, errNoTLS) {
+				status = http.StatusConflict
+			}
+			writeErr(w, status, err)
+			return
+		}
+		// The link comes up within moments: answer with it when it does.
+		deadline := time.Now().Add(5 * time.Second)
+		for h.peerLinkTo(p.HubID) == nil && time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+			case <-h.meshWait():
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		for _, it := range h.peerItems() {
+			if it.HubID == p.HubID {
+				writeJSON(w, it)
+				return
+			}
+		}
+		writeJSON(w, peerItem{HubID: p.HubID, Name: p.Name, State: "connecting"})
+	})
+	mux.HandleFunc("POST /api/v1/admin/peers/probe", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Address string `json:"address"`
+		}
+		if err := decodeJSONBody(w, r, &req, 4<<10); err != nil || strings.TrimSpace(req.Address) == "" {
+			writeBodyErr(w, err, errors.New("address is required"))
+			return
+		}
+		info, err := federation.ProbeHub(r.Context(), req.Address)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, info)
+	})
+	mux.HandleFunc("DELETE /api/v1/admin/peers/{hub_id}", func(w http.ResponseWriter, r *http.Request) {
+		ok, err := h.unpairPeer(r.Context(), r.PathValue("hub_id"), true)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !ok {
+			writeErr(w, http.StatusNotFound, errors.New("not paired with that hub"))
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("GET /api/v1/admin/routes", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, h.meshRoutes())
+	})
+	mux.HandleFunc("GET /api/v1/admin/mesh", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, h.meshSummary())
+	})
+	// Set as center (plan-hub-center.md 2): {"confirm": true} when the center now in place cannot be reached.
+	mux.HandleFunc("POST /api/v1/admin/peers/{hub_id}/center", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Confirm bool `json:"confirm"`
+		}
+		// No body means confirm=false; a malformed or oversized one is refused rather than read as that.
+		if err := decodeJSONBody(w, r, &req, 4<<10); err != nil && !errors.Is(err, io.EOF) {
+			writeBodyErr(w, err, err)
+			return
+		}
+		target := r.PathValue("hub_id")
+		if target != h.hubID() && !h.inGroup(target) {
+			writeErrCode(w, http.StatusNotFound, "not_in_group", i18n.Err("hub-peer_admin.not_in_group"))
+			return
+		}
+		if _, err := h.setCenter(r.Context(), target, req.Confirm); err != nil {
+			if errors.Is(err, errMeshElection) {
+				writeErrCode(w, http.StatusInternalServerError, "election_failed", err)
+				return
+			}
+			code := "unreachable"
+			if errors.Is(err, errCenterOffline) {
+				code = "confirm_required"
+			}
+			writeErrCode(w, http.StatusConflict, code, err)
+			return
+		}
+		writeJSON(w, h.meshSummary())
+	})
+}
+
+// meshHubItem is a hub of the group as the admin page lists it.
+type meshHubItem struct {
+	HubID  string `json:"hub_id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	Online bool   `json:"online"`
+	Self   bool   `json:"self,omitempty"`
+	Paired bool   `json:"paired,omitempty"` // paired with this hub directly
+}
+
+// meshSummary is GET /api/v1/admin/mesh: this hub's role, the center, the term, and every hub of the group.
+func (h *Hub) meshSummary() map[string]any {
+	g, self, role := h.group(), h.hubID(), "center"
+	if g.Center != self {
+		role = "member"
+	}
+	center := map[string]any{"hub_id": g.Center, "name": h.hubNameOf(g.Center), "online": g.Center == self || h.meshView().reachable(g.Center)}
+	hubs := []meshHubItem{}
+	for _, mh := range h.meshHubs() {
+		it := meshHubItem{HubID: mh.HubID, Name: mh.Name, Role: "member", Online: mh.Online, Self: mh.Self}
+		if mh.Center {
+			it.Role = "center"
+		}
+		_, it.Paired = h.pairedWith(mh.HubID)
+		hubs = append(hubs, it)
+	}
+	return map[string]any{"role": role, "center": center, "term": g.Term, "hubs": hubs}
+}
+
+// inGroup: hub is paired with this one, or can be reached (through another hub of the group).
+func (h *Hub) inGroup(hub string) bool {
+	_, ok := h.pairedWith(hub)
+	return ok || h.meshView().reachable(hub)
+}
+
+// peerCLIRoutes serve the peers API to `personad hub pair --peer` and `personad hub peer …` on the hub's machine, under
+// /api/v1/admin/cli/: the master token, over loopback (like the admin UI's reload), no admin session.
+func (h *Hub) peerCLIRoutes(open *http.ServeMux) {
+	peers := http.NewServeMux()
+	h.registerPeerAdmin(peers)
+	h.adminDRRoutes(peers)
+	h.adminTLSRoutes(peers)
+	h.adminNodeRevokeCLIRoutes(peers)
+	open.Handle("/api/v1/admin/cli/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !remoteIP(r).IsLoopback() || tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(h.cfg.Token)) != 1 {
+			writeErrCode(w, http.StatusForbidden, "forbidden", errors.New("the peers command line needs the master token over loopback"))
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = strings.Replace(r.URL.Path, "/api/v1/admin/cli/", "/api/v1/admin/", 1)
+		r2.URL.RawPath = ""
+		jsonRouteErrors(peers).ServeHTTP(w, r2)
+	}))
+}
+
+func (h *Hub) peerItems() []peerItem {
+	v, idx := h.meshView(), peercount.NewIndex()
+	for _, m := range h.machinesNow() {
+		if !h.machineLeaving(m.cfg.ID) {
+			m.mu.Lock()
+			idx.Record(m.derived, m.paths)
+			m.mu.Unlock()
+		}
+	}
+	ms := &h.mesh
+	ms.mu.Lock()
+	out := make([]peerItem, 0, len(ms.peers))
+	for id, p := range ms.peers {
+		it := peerItem{HubID: id, Name: p.Name, State: "connecting", Role: "member"}
+		if v != nil && v.hubs[id] != nil && v.hubs[id].rec.Name != "" {
+			it.Name = v.hubs[id].rec.Name
+		}
+		if l := ms.links[id]; l != nil && l.Ctx.Err() == nil {
+			since := l.Since
+			it.State, it.Address, it.Since = "connected", l.Address, &since
+			if rtt := l.RTTMS(); rtt > 0 {
+				it.RTTMS = &rtt
+			}
+		} else if st, ok := ms.dialErr[id]; ok && st.Error != "" {
+			it.State, it.Error = "offline", st.Error
+			if st.Refused {
+				it.State = "refused"
+			}
+		}
+		if id == ms.group.Center {
+			it.Role = "center"
+		}
+		if r := ms.records[id]; r != nil {
+			it.Machines = len(r.Machines)
+			it.MachinesRelayed, it.MachinesDirect = idx.Count(id, len(r.Machines), func(i int) string { return r.Machines[i].ID })
+		}
+		out = append(out, it)
+	}
+	ms.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name || out[i].Name == out[j].Name && out[i].HubID < out[j].HubID
+	})
+	return out
+}
+
+// meshRoutes is GET /api/v1/admin/routes: how every hub of the group is reached, and every computer with its paths.
+func (h *Hub) meshRoutes() map[string]any {
+	v := h.meshView()
+	type hubRoute struct {
+		HubID     string `json:"hub_id"`
+		Name      string `json:"name"`
+		Reachable bool   `json:"reachable"`
+		Hops      int    `json:"hops"`
+		RTTMS     *int   `json:"rtt_ms,omitempty"`
+		Next      string `json:"next,omitempty"`
+		Self      bool   `json:"self,omitempty"`
+		Center    bool   `json:"center,omitempty"`
+	}
+	type machineRoute struct {
+		ID    string     `json:"id"`
+		UID   string     `json:"machine_uid,omitempty"`
+		Name  string     `json:"name"`
+		Paths []pathInfo `json:"paths"`
+	}
+	out := map[string]any{"hubs": []hubRoute{}, "machines": []machineRoute{}}
+	if v == nil {
+		return out
+	}
+	center := h.centerID()
+	var hubs []hubRoute
+	for id, vh := range v.hubs {
+		hr := hubRoute{HubID: id, Name: vh.rec.Name, Reachable: vh.reachable, Hops: vh.hops, Next: vh.next, Self: id == v.self, Center: id == center}
+		if vh.rtt >= 0 {
+			rtt := vh.rtt
+			hr.RTTMS = &rtt
+		}
+		hubs = append(hubs, hr)
+	}
+	sort.Slice(hubs, func(i, j int) bool {
+		return hubs[i].Hops < hubs[j].Hops || hubs[i].Hops == hubs[j].Hops && hubs[i].HubID < hubs[j].HubID
+	})
+	machines := []machineRoute{}
+	for _, m := range h.machineList() {
+		mm := h.localMachine(m.ID)
+		if mm == nil {
+			continue
+		}
+		machines = append(machines, machineRoute{ID: m.ID, UID: m.MachineUID, Name: m.Name, Paths: h.pathInfos(mm)})
+	}
+	out["hubs"], out["machines"] = hubs, machines
+	return out
+}
+
+// Plaintext hub links (docs/server/mesh.md "Plaintext links", #4514): off unless hub.json lists mesh.plaintext.allow. Then pairing
+// and the link may also go over http:// and ws://, in and out, but only with the addresses listed; everything else
+// still needs TLS. Nothing on such a link is encrypted or pinned: the peer credential, the apps' requests a member
+// passes on (with their credentials) and node streams can be read and changed on the way. The credentials each hub
+// issued the other are all that is checked.
+
+var errPlainNotAllowed = federation.ErrPlainNotAllowed
+
+// plainRules is mesh.plaintext.allow parsed. Each entry is one of:
+//   - "*": every address;
+//   - a network or an address ("192.0.2.0/24", "2001:db8::/32", "192.0.2.7");
+//   - an IPv4 address with trailing wildcard octets ("192.0.2.*", "198.51.*.*"), the same as its network;
+//   - a host name ("hub.example.com") or a name wildcard ("*.example.com": any name under it, not the name itself).
+//
+// Addresses apply both ways; names only to dialing, since an incoming connection has an address and no name (and a
+// reverse lookup says whatever its owner wants).
+type plainRules struct {
+	prefixes []netip.Prefix
+	names    []string // lower case; "*.example.com" or "hub.example.com"
+	any      bool
+}
+
+func (r plainRules) on() bool { return r.any || len(r.prefixes) > 0 || len(r.names) > 0 }
+
+func parsePlainRules(list []string) (plainRules, error) {
+	var r plainRules
+	for _, raw := range list {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case s == "":
+		case s == "*":
+			r.any = true
+		case strings.Contains(s, "*") && !strings.HasPrefix(s, "*."):
+			p, err := octetWildcard(s)
+			if err != nil {
+				return plainRules{}, err
+			}
+			r.prefixes = append(r.prefixes, p)
+		default:
+			if ps, err := parseCIDRs([]string{s}); err == nil {
+				r.prefixes = append(r.prefixes, ps...)
+			} else if validHostPattern(s) {
+				r.names = append(r.names, strings.TrimSuffix(s, "."))
+			} else {
+				return plainRules{}, fmt.Errorf("not a network, an address or a host name: %q", raw)
+			}
+		}
+	}
+	return r, nil
+}
+
+// octetWildcard: "192.0.2.*" is 192.0.2.0/24, "198.51.*.*" 198.51.0.0/16; a * only after the fixed octets.
+func octetWildcard(s string) (netip.Prefix, error) {
+	parts := strings.Split(s, ".")
+	bad := fmt.Errorf("a wildcard address is like 192.0.2.* (trailing * octets only): %q", s)
+	if len(parts) != 4 {
+		return netip.Prefix{}, bad
+	}
+	var b [4]byte
+	fixed := 0
+	for i, p := range parts {
+		if p == "*" {
+			continue
+		}
+		if fixed != i {
+			return netip.Prefix{}, bad
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 255 || p != strconv.Itoa(n) {
+			return netip.Prefix{}, bad
+		}
+		b[i] = byte(n)
+		fixed++
+	}
+	return netip.PrefixFrom(netip.AddrFrom4(b), fixed*8), nil
+}
+
+// validHostPattern: a DNS name, optionally starting with "*." (and at least two labels after it).
+func validHostPattern(s string) bool {
+	s = strings.TrimSuffix(s, ".")
+	if rest, ok := strings.CutPrefix(s, "*."); ok {
+		if !strings.Contains(rest, ".") {
+			return false // "*.com" would be most of the internet
+		}
+		s = rest
+	}
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	if last := s[strings.LastIndexByte(s, '.')+1:]; strings.Trim(last, "0123456789") == "" {
+		return false // "192.0.2" is a mistyped address, not a name
+	}
+	for _, l := range strings.Split(s, ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// matchName: host (a name, not an address) matches one of the name patterns.
+func (r plainRules) matchName(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	for _, n := range r.names {
+		if rest, ok := strings.CutPrefix(n, "*"); ok {
+			if strings.HasSuffix(host, rest) && len(host) > len(rest) {
+				return true
+			}
+		} else if host == n {
+			return true
+		}
+	}
+	return false
+}
+
+// plainPeerRules are mesh.plaintext.allow; none (plaintext off) when any entry does not parse, so a typo never
+// opens more than was meant.
+func (h *Hub) plainPeerRules() plainRules {
+	if len(h.cfg.Mesh.Plaintext.Allow) == 0 {
+		return plainRules{}
+	}
+	r, err := parsePlainRules(h.cfg.Mesh.Plaintext.Allow)
+	if err != nil {
+		return plainRules{}
+	}
+	return r
+}
+
+// plainPeersOn: plaintext links are allowed with something.
+func (h *Hub) plainPeersOn() bool { return h.plainPeerRules().on() }
+
+// checkPlainPeers logs, once at start, what mesh.plaintext does.
+func (h *Hub) checkPlainPeers() {
+	if len(h.cfg.Mesh.Plaintext.Allow) == 0 {
+		return
+	}
+	r, err := parsePlainRules(h.cfg.Mesh.Plaintext.Allow)
+	if err != nil {
+		h.logf("mesh.plaintext.allow: %v; links to other hubs stay TLS only until it is fixed", err)
+		return
+	}
+	if r.any {
+		h.logf("WARNING: mesh.plaintext.allow has \"*\": links with other hubs anywhere, the internet included, may go without TLS (unencrypted, unpinned)")
+		return
+	}
+	h.logf("WARNING: mesh.plaintext.allow is set; links with other hubs at %s may go without TLS (unencrypted, unpinned)",
+		strings.Join(h.cfg.Mesh.Plaintext.Allow, ", "))
+}
+
+// plainPeerAllowed: ip is in mesh.plaintext.allow. A container's gateway never is: it relays connections from
+// anywhere (admin_gateway.go), so allowing it would allow everyone.
+func (h *Hub) plainPeerAllowed(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	if !ip.IsValid() || h.adminGateway(ip) {
+		return false
+	}
+	r := h.plainPeerRules()
+	if r.any {
+		return true
+	}
+	for _, p := range r.prefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// plainPeerRequest: a plaintext request for pairing or a link (and nothing else) from an allowed address.
+func (h *Hub) plainPeerRequest(r *http.Request) bool {
+	if r.TLS != nil || (r.URL.Path != peerPath && r.URL.Path != peerPairPath) {
+		return false
+	}
+	if _, passed := forwardedOf(r); passed { // a member's link stream: never a pairing or a link of its own
+		return false
+	}
+	return h.plainPeerAllowed(remoteIP(r))
+}
+
+func isPlainEndpoint(e string) bool { return strings.HasPrefix(e, "http://") }
+
+// plainBase is raw as an http:// base URL (scheme and host only), if it is one.
+func plainBase(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" ||
+		u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	return "http://" + u.Host, true
+}
+
+// plainEndpoints are the http:// addresses other hubs may use to reach this one without TLS: mesh.plaintext.advertise
+// and, with no TLS listener, this hub's own plaintext addresses. None while plaintext links are off.
+func (h *Hub) plainEndpoints() []string {
+	if !h.plainPeersOn() {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		if b, ok := plainBase(raw); ok && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
+		}
+	}
+	for _, raw := range h.cfg.Mesh.Plaintext.Advertise {
+		add(raw)
+	}
+	for _, e := range h.endpointList() {
+		if e.Scheme == "http" {
+			add(e.URL)
+		}
+	}
+	return out
+}
+
+// peerDialable drops the http:// candidates this hub may not dial: all of them while plaintext links are off, and
+// those at an address not allowed (a name not matching a name rule is checked once it is resolved, plainPeerDial).
+func (h *Hub) peerDialable(eps []string) []string {
+	on := h.plainPeersOn()
+	var out []string
+	for _, e := range eps {
+		if isPlainEndpoint(e) {
+			if !on {
+				continue
+			}
+			if u, err := url.Parse(e); err != nil {
+				continue
+			} else if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !h.plainPeerAllowed(ip) {
+				continue
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// plainPeerDial connects to a peer's http:// address, to an allowed one only. A name matching a name rule may go to
+// whatever it resolves to (that rule trusts the name, and so the DNS answer); any other name is resolved here and
+// only its allowed addresses are used.
+func (h *Hub) plainPeerDial(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	var ips []netip.Addr
+	byName := false
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ips = []netip.Addr{ip}
+	} else {
+		if !h.plainPeersOn() {
+			return nil, errPlainNotAllowed
+		}
+		byName = h.plainPeerRules().matchName(host)
+		if ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host); err != nil {
+			return nil, err
+		}
+	}
+	var errs []error
+	for _, ip := range ips {
+		if !byName && !h.plainPeerAllowed(ip) {
+			continue
+		}
+		c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().WithZone("").String(), port))
+		if err == nil {
+			return c, nil
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return nil, errPlainNotAllowed
+	}
+	return nil, errors.Join(errs...)
+}
+
+// httpsOnly keeps the https candidates: what apps are shown (hello's mesh) never includes a plaintext address.
+func httpsOnly(eps []string) []string {
+	out := []string{}
+	for _, e := range eps {
+		if strings.HasPrefix(e, "https://") {
+			out = append(out, e)
+		}
+	}
+	return out
 }

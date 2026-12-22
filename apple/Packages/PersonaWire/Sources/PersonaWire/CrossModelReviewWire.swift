@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 // MARK: - Feature & Tool Constants
@@ -814,7 +816,11 @@ public nonisolated enum SecondOpinionHash {
 
     /// Lowercase 64-character hex SHA-256 digest of the UTF-8 encoding of `input`.
     public static func sha256Hex(_ input: String) -> String {
+        #if canImport(CryptoKit)
         let digest = SHA256.hash(data: Data(input.utf8))
+        #else
+        let digest = WireSHA256.hash(data: Data(input.utf8))
+        #endif
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 

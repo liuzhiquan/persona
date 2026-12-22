@@ -382,22 +382,8 @@ class NativeFormSyncController {
     const empty = defaultWidgetSnapshot();
     const emptyCards = defaultWidgetCardsSnapshot();
     this.lastSerialized = '';
-    try {
-      await widgetSharedStore.update<void>(
-        context,
-        [WIDGET_STORE_PENDING_TOGGLES_KEY],
-        (current: Record<string, string>): WidgetStoreMutation<void> => {
-          const cur = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
-          const remaining = forgottenHubId
-            ? cur.filter((entry: WidgetPendingTodoToggle) => entry.profileId !== forgottenHubId)
-            : [];
-          const writes: Record<string, string> = {};
-          writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(remaining);
-          return { writes: writes, result: undefined };
-        },
-        WIDGET_PREFS_NAME
-      );
-    } catch (_) {}
+    // A presentation-only clear has no authority over another paired Hub's queued actions.
+    if (forgottenHubId) await prunePendingWidgetTogglesForHub(context, forgottenHubId);
     if (seq !== this.syncSeq) return;
     await this.apply(context, empty, emptyCards, seq, 'clear');
   }

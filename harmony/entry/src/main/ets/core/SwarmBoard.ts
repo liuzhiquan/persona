@@ -569,7 +569,7 @@ export function swarmBoardPresentationKey(board: SwarmBoardView | null): string 
   const tally = summarizeSwarmBoard(board);
   const threadsOut = board.threads.map((t: SwarmPlanThreadView): Object => [t.id, t.title || t.goal || t.id, t.workerNames]);
   const membersOut = board.members.map((m: SwarmMemberView): Object => [
-    m.sessionId || m.conversationId || m.name,
+    m.sessionId, m.machineId, m.conversationId,
     m.name,
     m.role,
     m.state,
@@ -583,6 +583,7 @@ export function swarmBoardPresentationKey(board: SwarmBoardView | null): string 
   ]);
   return JSON.stringify([
     board.present,
+    board.machineId, board.sessionId, board.swarmId,
     board.active,
     board.title,
     board.goalTitle || board.goalLine,
@@ -637,6 +638,18 @@ export function resolveSwarmMemberTarget(
   const mid = (member.machineId || '').trim() || (fallbackMachineId || '').trim();
   if (!sid || !mid) return null;
   return { mid, sid };
+}
+
+/** Only a public session ID is a navigation target. A private conversation ID is not a substitute. */
+export function swarmWorkerTarget(board: SwarmBoardView, member: SwarmMemberView,
+  source: SwarmBoardTarget): SwarmMemberSessionRef | null {
+  if (!board.present || member.role === 'coordinator' || !member.sessionId.trim() ||
+    (board.sessionId && board.sessionId !== source.sid) ||
+    (board.machineId && source.mid && board.machineId !== source.mid)) return null;
+  const target = resolveSwarmMemberTarget(member, board.machineId || source.mid);
+  if (!target || (target.sid === source.sid && target.mid === (board.machineId || source.mid))) return null;
+  if ([target.mid, target.sid].some((id: string): boolean => id === '.' || id === '..' || /[\x00-\x1f\x7f/\\]/.test(id))) return null;
+  return target;
 }
 
 /**

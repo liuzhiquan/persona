@@ -28,6 +28,7 @@ vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" })
 
 const { Header } = await import("../shell/chat/ChatView");
 const { getState, reset } = await import("../../lib/store");
+const { chooseSubject, resetWorkspace } = await import("../../lib/workspace");
 const { closePanel, getPanel } = await import("../../lib/panel");
 const { openAgentMore } = await import("../../test/agent-menu");
 const { initI18n, t } = await import("../../i18n");
@@ -86,6 +87,7 @@ afterEach(() => {
   act(() => root.unmount());
   act(() => closePanel());
   host.remove();
+  resetWorkspace();
   reset();
   resetModulesForTest();
   localStorage.clear();
@@ -140,13 +142,55 @@ describe("an Agent chat's header", () => {
 });
 
 describe("a Persona chat's header", () => {
+  const draw = (session: Session, main = false) => act(() => root.render(
+    <Header session={session} title="Persona" machineName="Computer" siblings={[]} onInterrupt={() => {}}
+      assistant main={main} direction={!main} placement={{ id: CONVERSATION_TASKS, checked: false, onSelect: () => {} }} />,
+  ));
+
+  it("opens the direction's workspace before its followed worker, then another active worker", async () => {
+    const chat = { ...persona, cwd: "/assistant" };
+    const first = { ...agent, cwd: "/first" };
+    const second = { ...agent, session_id: "s2", cwd: "/second" };
+    Object.assign(getState(), {
+      sessions: { mac: [first, second] },
+      todos: [{ id: "task", origin: chat.session_id, agents: [first, second] }],
+    });
+    chooseSubject({ persona: true, mid: "", sid: chat.session_id }, { mid: "mac", sid: "s2" }, () => undefined);
+    draw({ ...chat, workspace_cwd: "/project" });
+    await flush();
+    act(() => files()!.click());
+    expect(getPanel()).toEqual({ kind: "files", mid: "mac", sid: "c1", cwd: "/project" });
+    draw(chat);
+    act(() => files()!.click());
+    expect(getPanel()).toEqual({ kind: "files", mid: "mac", sid: "s2", cwd: "/second" });
+    Object.assign(getState(), { todos: [{ id: "task", origin: chat.session_id, agents: [first] }] });
+    draw(chat);
+    act(() => files()!.click());
+    expect(getPanel()).toEqual({ kind: "files", mid: "mac", sid: "s1", cwd: "/first" });
+  });
+
+  it("uses the execution computer and falls back to the assistant directory only when needed", async () => {
+    const chat = { ...persona, execution_machine_id: "other", cwd: " " };
+    draw(chat, true);
+    await flush();
+    expect(files()).toBeNull();
+    Object.assign(getState(), { assistant: { cwd: "/assistant", conversations: [chat] } });
+    draw(chat, true);
+    act(() => files()!.click());
+    expect(getPanel()).toEqual({ kind: "files", mid: "other", sid: "c1", cwd: "/assistant" });
+    draw({ ...chat, cwd: "/current" }, true);
+    act(() => files()!.click());
+    expect(getPanel()).toEqual({ kind: "files", mid: "other", sid: "c1", cwd: "/current" });
+  });
+
   it("has the Workspace button in Tasks' place, opening the chat's tasks, and no Screen button, while the trial is on", async () => {
     localStorage.setItem(WORKSPACE_LAB_KEY, "1");
     const onSelect = vi.fn();
     act(() => root.render(
-      <Header session={persona} title="Persona" machineName="Mac Studio" siblings={[]} onInterrupt={() => {}} assistant placement={{ id: CONVERSATION_TASKS, checked: false, onSelect }} />,
+      <Header main session={{ ...persona, cwd: "/assistant" }} title="Persona" machineName="Mac Studio" siblings={[]} onInterrupt={() => {}} assistant placement={{ id: CONVERSATION_TASKS, checked: false, onSelect }} />,
     ));
     await flush();
+    expect(files()).toBeNull();
     expect(button(t("sidepanel.conversation_tasks"))).toBeNull();
     expect(screen()).toBeNull();
     act(() => workspace()!.click());

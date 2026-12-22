@@ -138,8 +138,8 @@ func TestExtensionXCallHostRefusesNodeAndDisabledCallers(t *testing.T) {
 func TestExtensionXCallHostEndToEndOverHostProc(t *testing.T) {
 	h, base := extensionTestHub(t)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	targetSock := filepath.Join(t.TempDir(), "target.sock")
-	callerSock := filepath.Join(t.TempDir(), "caller.sock")
+	targetSock := filepath.Join(shortTempDir(t), "target.sock")
+	callerSock := filepath.Join(shortTempDir(t), "caller.sock")
 	targetManifest := `{"manifest_version":1,"id":"svc-target","name":"Target","version":"1.2.0","engines":{"extension_protocol":1},"runtime":{"command":"bin/target"},"contributes":{"ui":[{"id":"main","title":"Target","placement":"nav_page"}]}}`
 	callerManifest := `{"manifest_version":1,"id":"svc-caller","name":"Caller","version":"1.0.0","engines":{"extension_protocol":1},"runtime":{"command":"bin/caller"},"depends":[{"id":"svc-target","version":">=1.0.0 <2.0.0"}],"contributes":{"ui":[{"id":"main","title":"Caller","placement":"nav_page"}]}}`
 	for _, row := range []extension.Record{

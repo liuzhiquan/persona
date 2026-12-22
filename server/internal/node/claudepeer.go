@@ -5,12 +5,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 )
 
 // The Claude Code peer-inbox wire, socket dial and transcript confirmation
-// core live in the execution-domain package agentexec/claude/peer. This file
+// core live in the execution-domain package node/agentexec/claude/peer. This file
 // keeps the node call sites and white-box tests stable through thin aliases and
 // wrappers; the node-specific owner-delivery and prompt-language context are
 // resolved here.

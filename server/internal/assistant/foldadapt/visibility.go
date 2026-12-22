@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -69,6 +70,15 @@ func NormalizeVisibility(p *assistantwire.ToolVisibilityPolicies) error {
 		entry.ToolVisibilityRule = rule
 	}
 	return nil
+}
+
+// FilterVisible applies the owner visibility decision and, for the read-only
+// reporting tool set, limits the catalog to the allowlisted reporting tools.
+func FilterVisible(tools []proto.Tool, toolSet string, visibility assistantwire.ToolVisibilityDecision) []proto.Tool {
+	if toolSet == assistantwire.ReadonlyReportsToolSet {
+		tools = assistantwire.ReadonlyReportTools(tools, compat.MCPToolIdentity)
+	}
+	return visibility.Filter(tools, compat.MCPToolIdentity)
 }
 
 // HasActiveRoleVisibility reports whether a role currently restricts its tool set.

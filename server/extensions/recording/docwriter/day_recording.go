@@ -48,6 +48,7 @@ func (s *Service) AppendDay(ctx context.Context, req AppendDayRequest) (*WriteOu
 		if cur.Trimmed() {
 			out.Status = StatusExpired
 			out.Revision = baseRev
+			out.MetaRevision = cur.Revision
 			out.Base = cur.Base
 			out.Next = cur.Next
 			out.Complete = cur.Complete
@@ -145,6 +146,7 @@ func (s *Service) AppendDay(ctx context.Context, req AppendDayRequest) (*WriteOu
 		// identical retry therefore writes nothing.
 		if len(fresh) == 0 && metaEqual(cur, &m) {
 			out.Revision = baseRev
+			out.MetaRevision = m.Revision
 			out.Base = m.Base
 			out.Next = m.Next
 			out.Complete = m.Complete
@@ -182,6 +184,7 @@ func (s *Service) AppendDay(ctx context.Context, req AppendDayRequest) (*WriteOu
 
 		out.Base = m.Base
 		out.Next = m.Next
+		out.MetaRevision = m.Revision
 		out.Complete = m.Complete
 		out.Stopped = m.Stopped()
 		out.DayRecapDue = m.Complete

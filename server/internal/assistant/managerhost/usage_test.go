@@ -1,6 +1,7 @@
 package managerhost
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -103,5 +104,106 @@ func TestUsageOwners(t *testing.T) {
 	}
 	if legacyCalls != 1 {
 		t.Errorf("legacy projection built %d times", legacyCalls)
+	}
+}
+
+func TestUsageOwnersManualVsUnknownAndLaunchWindow(t *testing.T) {
+	const dirA = "conv_lead_a"
+	minute0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	minute1 := minute0.Add(time.Minute)
+	launchAt := minute0.Add(55 * time.Second)
+	linkedAt := minute1.Add(2 * time.Second)
+
+	// Pre-launch timestamp helper clamps to now and preserves launch time before now.
+	ctx := WithAgentStartTime(context.Background(), launchAt)
+	if got := EffectiveLinkTime(ctx, linkedAt); !got.Equal(launchAt) {
+		t.Fatalf("EffectiveLinkTime(before now) = %v, want %v", got, launchAt)
+	}
+	if got := EffectiveLinkTime(ctx, launchAt.Add(-time.Second)); !got.Equal(launchAt.Add(-time.Second)) {
+		t.Fatalf("EffectiveLinkTime(after now) = %v, want now", got)
+	}
+
+	if got := EffectiveLinkTime(ctx, launchAt.Add(2*time.Minute+time.Nanosecond)); !got.Equal(launchAt.Add(2*time.Minute + time.Nanosecond)) {
+		t.Fatal("stale launch time escaped the two-minute bound")
+	}
+	m := NewUsageMembership("main-chat", map[[2]string]bool{
+		{"server", dirA}: true,
+	}, map[string]bool{dirA: true})
+	m.Link("box", "cross-min-worker", "todo_1", dirA, true, linkedAt)
+	m.Link("box", "late-manual-link", "todo_2", dirA, true, minute0.Add(10*time.Minute))
+	m.SetPersonaSessions(map[[2]string]time.Time{
+		{"box", "cross-min-worker"}:  launchAt,
+		{"old-box", "persona-alias"}: minute0,
+		{"server", "logical-root"}:   minute0,
+		{"box", "late-manual-link"}:  minute0,
+	})
+	aliases := func(machine string) []string {
+		if machine == "box" {
+			return []string{"box", "old-box"}
+		}
+		return []string{machine}
+	}
+	index := map[[2]string]*db.LogicalConversation{
+		{"box", "seg-of-root"}: {MachineID: "server", SessionID: "logical-root"},
+		{"box", "deleted-seg"}: {MachineID: "server", SessionID: dirA, Deleted: true},
+	}
+	lookup := m.Lookup(func(machine string) string {
+		if machine == "old-box" {
+			return "box"
+		}
+		return machine
+	}, conversationhistory.IndexLookup(index, aliases), func(map[string]string) map[string]string {
+		return map[string]string{}
+	})
+
+	cases := []struct {
+		name    string
+		machine string
+		session string
+		at      time.Time
+		want    devicewire.UsageOwner
+	}{
+		{
+			name:    "cross-minute launch attributes first minute via started_at alignment",
+			machine: "box", session: "cross-min-worker", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: dirA, Role: devicewire.UsageWorker},
+		},
+		{
+			name:    "cross-minute launch attributes second minute",
+			machine: "box", session: "cross-min-worker", at: minute1,
+			want: devicewire.UsageOwner{DirectionID: dirA, Role: devicewire.UsageWorker},
+		},
+		{
+			name:    "link far after start is not pulled back past slack",
+			machine: "box", session: "late-manual-link", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown},
+		},
+		{
+			name:    "unlinked Persona session via machine alias classifies as unknown",
+			machine: "box", session: "persona-alias", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown},
+		},
+		{
+			name:    "unlinked Persona session via logical root classifies as unknown",
+			machine: "box", session: "seg-of-root", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown},
+		},
+		{
+			name:    "deleted logical conversation stays unknown not manual",
+			machine: "box", session: "deleted-seg", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown},
+		},
+		{
+			name:    "standalone terminal session not in node_sessions classifies as manual",
+			machine: "box", session: "standalone-cli", at: minute0,
+			want: devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageManual},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := lookup(tc.machine, tc.session, tc.at.Unix()); got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

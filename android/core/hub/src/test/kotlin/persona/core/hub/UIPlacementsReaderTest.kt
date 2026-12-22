@@ -45,6 +45,7 @@ import persona.core.contracts.UIPlacementPresetPlan
 import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.UIPlacementVisibilityEdit
 import persona.core.contracts.CompactFocusPresetId
+import persona.core.contracts.planOverallLayoutAdoption
 import persona.core.contracts.UIPlacementsChangedEvent
 import persona.core.contracts.UIPlacementsFeature
 import persona.core.contracts.api.AssistantManagerChoice
@@ -53,7 +54,10 @@ import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.SocketHello
 import persona.core.contracts.generated.UIPlacementAdoptRecommendation
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
 import persona.core.contracts.generated.UIPlacementClearOverride
+import persona.core.contracts.generated.UIPlacementEntry
 import persona.core.contracts.generated.UIPlacementEntryVariantID
 import persona.core.contracts.generated.UIPlacementID
 import persona.core.contracts.generated.UIPlacementInvalidation
@@ -333,6 +337,63 @@ class UIPlacementsReaderTest {
         assertEquals(listOf(UIPlacementScope("global")), after.protectedUndo?.scopes)
         // The marker must be bound to the exact revision the projection and subsequent undo use.
         assertEquals(after.layout.revision, after.protectedUndo?.revision)
+        assertNoRequests()
+    }
+
+    @Test fun overallRecommendationBatchSharesTheAtomicWriteAndProtectedUndoPath() = withHub {
+        val global = UIPlacementScope("global")
+        val client = UIPlacementScope("android:compact")
+        val region = UIPlacementRegionID("core/conversation.header")
+        val id = UIPlacementID("core/conversation.files")
+        val accepted = UIPlacementEntry(
+            id = id,
+            binding = UIPlacementBinding(hosts = listOf("android")),
+            visibility = UIPlacementVisibility.Pinned,
+        )
+        val recommendation = listOf(
+            UIPlacementBucket(
+                scope = global, regionId = region,
+                entries = listOf(accepted.copy(visibility = UIPlacementVisibility.Hidden)),
+            ),
+        )
+        val previewSnapshot = UIPlacementSnapshot(
+            layout = UIPlacementLayout(
+                owner = owner,
+                revision = UIPlacementRevision("base"),
+                baseline = listOf(UIPlacementBucket(scope = global, regionId = region, entries = listOf(accepted))),
+                overrides = listOf(UIPlacementBucket(scope = client, regionId = region, entries = listOf(accepted))),
+            ),
+            recommendation = UIPlacementRecommendation(digest = "digest-overall", baseline = recommendation),
+        )
+        getReply.set(MockResponse().setBody(JsonCodec.encodeToString(UIPlacementSnapshot.serializer(), previewSnapshot)))
+        request("GET")
+        val preview = ready()
+        val plan = planOverallLayoutAdoption(preview, client)
+        assertEquals(1, plan.overrideCount)
+
+        patchReply.set(MockResponse().setBody(JsonCodec.encodeToString(UIPlacementReceipt.serializer(),
+            UIPlacementReceipt(
+                layout(owner, "overall").layout,
+                UIPlacementProtectedUndo(revision = UIPlacementRevision("overall")),
+            ))))
+        assertEquals(
+            UIPlacementEditResult.Saved,
+            reader.adoptOverallRecommendation(preview, plan, plan.changes.mapTo(hashSetOf()) { it.key }),
+        )
+
+        val patch = JsonCodec.decodeFromString<UIPlacementPatch>(request("PATCH").body.readUtf8())
+        assertNull(patch.presetId)
+        assertEquals(UIPlacementRevision("base"), patch.revision)
+        val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+        assertEquals("digest-overall", adoption.recommendationDigest)
+        assertEquals(UIPlacementLeaf.Visibility, adoption.confirmed.single().leaf)
+        val clear = patch.operations[1] as UIPlacementClearOverride
+        assertEquals(UIPlacementLeaf.Visibility, clear.leaf)
+        assertEquals(client, clear.target.scope)
+
+        val after = ready()
+        assertEquals(UIPlacementRevision("overall"), after.layout.revision)
+        assertEquals(UIPlacementRevision("overall"), after.protectedUndo?.revision)
         assertNoRequests()
     }
 

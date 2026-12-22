@@ -5,11 +5,11 @@ import type { UIPlacementEditorStatus } from './UIPlacementReads';
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import type { UIPlacementBucket, UIPlacementEntry, UIPlacementPatch } from '../models/UIPlacementsWire';
 
-const SAVED_PROMPT_REGION = 'core/composer.saved-prompts';
+export const savedPromptPlacementRegion = 'core/composer.saved-prompts';
 const FILL_DRAFT_PREFIX = 'saved-prompt/fill_draft/';
 
 function promptPlacementRegion(ids: readonly string[]): UIPlacementRegion {
-  return { id: SAVED_PROMPT_REGION, entries: ids, variants: [] };
+  return { id: savedPromptPlacementRegion, entries: ids, variants: [] };
 }
 
 export function savedPromptPlacementID(promptId: string): string {
@@ -24,7 +24,7 @@ export function savedPromptPlacementProjection(read: UIPlacementRead | undefined
   if (read?.layout.owner.kind !== 'assistant_private') return undefined;
   const ids = new Set<string>();
   for (const bucket of read.recommendation.baseline) {
-    if (bucket?.region_id !== SAVED_PROMPT_REGION) continue;
+    if (bucket?.region_id !== savedPromptPlacementRegion) continue;
     for (const entry of Array.isArray(bucket.entries) ? bucket.entries : []) {
       if (typeof entry?.id === 'string' && promptID(entry)) ids.add(entry.id);
     }

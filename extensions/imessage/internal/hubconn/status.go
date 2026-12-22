@@ -132,9 +132,13 @@ func (c *Conn) Check(ctx context.Context) {
 
 	var list imessagewire.ReaderList
 	err := c.nodes(ctx, c.machine, imessagewire.MethodList, map[string]any{}, &list)
+	// Resolve the display name outside the status lock. In production this closure performs a host RPC only once;
+	// later explain/status calls then reuse it without blocking concurrent status reads.
+	name := c.name()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	wasOK := c.status.State == StateOK
 	if err != nil {
 		// Hand-to-Persona gates content reads; connector.list is a status read and is never gated. If a host still
 		// answers not_handed here, the last status stands rather than being replaced by an error.
@@ -165,10 +169,13 @@ func (c *Conn) Check(ctx context.Context) {
 			}
 			c.guide = l.Guide
 			c.via = l.Via
+			if l.State == imessagewire.ReaderStateOK && !wasOK {
+				c.WakeWatch()
+			}
 			return
 		}
 	}
-	c.status = Status{State: StateNotConfigured, Error: c.name() + " 不是 Mac，或者上面没有「信息」的数据"}
+	c.status = Status{State: StateNotConfigured, Error: name + " 不是 Mac，或者上面没有「信息」的数据"}
 }
 
 // explain is a failed call in the built-in's exact Chinese words for the app. The four original mappings are
@@ -180,7 +187,7 @@ func (c *Conn) explain(err error) string {
 	case errors.Is(err, ErrOffline):
 		return name + " 不在线"
 	case errors.Is(err, ErrNodeTooOld):
-		return name + " 上的 personad 太旧，更新后才能读「信息」"
+		return name + " 上的 Persona 太旧，更新后才能读「信息」"
 	case errors.Is(err, imessagewire.ErrNoPermission):
 		return "macOS 不让 Persona 读 " + name + " 上的「信息」：要给它「完全磁盘访问权限」"
 	case errors.Is(err, imessagewire.ErrNoChat):

@@ -27,8 +27,8 @@ var (
 	// ErrOffline: the picked Mac's node connection is down (nodes.call code "offline").
 	ErrOffline = errors.New("the Mac is offline")
 	// ErrNodeTooOld: the Mac's node does not know the connector call (code unknown_method, or a node error whose
-	// message starts "unknown method"); the built-in maps both to the "update personad" state.
-	ErrNodeTooOld = errors.New("the Mac's personad is too old")
+	// message starts "unknown method"); the built-in maps both to the "update Persona" state.
+	ErrNodeTooOld = errors.New("the Mac's Persona node is too old")
 	// ErrNotHanded: the host's Hand-to-Persona gate withholds content reads. Status reads are not content reads and
 	// connector.list is never gated, so a status check must leave the last status untouched when this comes back.
 	ErrNotHanded = errors.New("Hand to Persona is not on")

@@ -331,8 +331,8 @@ test('AssistantFeedModel handles put-aside, recorded pending/refused decision ro
         }
         return { recorded: true, delivered: 'pending' };
       }
-      if (path.includes('/criteria/review')) {
-        if (body.reason === 'trigger_stale') {
+      if (path.includes('/api/v1/assistant/conversations/') && path.split('?')[0].endsWith('/route')) {
+        if (body.text === 'trigger_stale') {
           const err = new Error('Stale');
           err.status = 409;
           err.code = 'revision_stale';
@@ -340,6 +340,10 @@ test('AssistantFeedModel handles put-aside, recorded pending/refused decision ro
           throw err;
         }
         return { delivery: 'pending' };
+      }
+      if (path.includes('/criteria/review')) {
+        // The retired per-criterion route must never be called by the client anymore.
+        throw new Error('criteria/review must not be called');
       }
       if (path.includes('/api/v1/assistant/feed') || path.includes('/api/v1/todos')) {
         return { items: [], todos: [], task_cards: [], plans: {} };
@@ -397,19 +401,24 @@ test('AssistantFeedModel handles put-aside, recorded pending/refused decision ro
   assert.equal(feed.decisionReplyError(roundKey), 'card_action_recorded_refused');
   assert.equal(feed.decisionReplyDraft(roundKey), 'trigger_423');
 
-  // 4. Inline Verify Return: 409 keeps draft with stale notice; success records pending
+  // 4. Inline Verify Return: whole-task round return only; a 409 settles as already, success records pending.
   const retKey = feed.verifyReturnKey('todo-2', 'ask-2');
-  feed.openVerifyReturn(retKey, 'crit-1');
+  feed.openVerifyReturn(retKey);
   feed.setVerifyReturnDraft(retKey, 'trigger_stale');
-  const staleRes = await feed.submitVerifyReturn('todo-2', 'ask-2', 'crit-1', 'rev-1', 'conv-1', 'trigger_stale');
+  const staleRes = await feed.submitVerifyReturn('todo-2', 'ask-2', 'conv-1', 'trigger_stale');
   assert.equal(staleRes, false);
-  assert.equal(feed.verifyReturnState(retKey), 'stale');
-  assert.equal(feed.verifyReturnDraft(retKey), 'trigger_stale');
+  assert.equal(feed.verifyReturnState(retKey), 'already');
+  assert.equal(feed.verifyReturnDraft(retKey), '');
 
   feed.setVerifyReturnDraft(retKey, 'Needs unit tests');
-  const retRes = await feed.submitVerifyReturn('todo-2', 'ask-2', 'crit-1', 'rev-1', 'conv-1', 'Needs unit tests');
+  const retRes = await feed.submitVerifyReturn('todo-2', 'ask-2', 'conv-1', 'Needs unit tests');
   assert.equal(retRes, true);
   assert.equal(feed.verifyReturnState(retKey), 'pending');
+  // The return always targets the conversation route with the round; the retired criterion route is absent.
+  const returnRequests = requests.filter((r) => r.method === 'POST' && r.path.split('?')[0].endsWith('/conversations/conv-1/route'));
+  assert.equal(returnRequests.length, 2, 'the stale attempt and the successful return both use the round route');
+  assert.deepEqual(returnRequests.at(-1).body, { todo_id: 'todo-2', text: 'Needs unit tests', asked_at: 'ask-2', verification: true });
+  assert.equal(requests.some((r) => r.path.includes('/criteria/review')), false);
 
   // 5. Mark Done & undo from tray
   const okDone = await feed.setTodoDoneFromTray('todo-3', true);

@@ -1,4 +1,4 @@
-// Personal Profile — Privileged Rich WebUI v2 Workbench (0.4.0)
+// Personal Profile — Privileged Rich WebUI v2 Workbench (0.4.1)
 // Minimal Topbar + Two-Pane Titanium Vault (Apple Card × macOS Passwords).
 // Zero external dependencies, pure DOM construction, memory-only ephemeral state.
 
@@ -96,6 +96,33 @@ const BUILTIN_PICKER_IDS = [
 ];
 
 const CUSTOM_WIDGET_OPTIONS = ["text", "textarea", "number", "phone", "email", "date", "select"];
+
+const PRESET_SHORT_MAX = 8;
+const PRESET_PREVIEW_COUNT = 6;
+
+const BANK_CARD_FIELD_ORDER = [
+  "bank",
+  "card_type",
+  "card_network",
+  "account_alias",
+  "branch",
+  "holder_name",
+  "card_number",
+];
+
+function orderTemplateItems(templateId, items, keyFn) {
+  if (templateId !== "bank_card" || !Array.isArray(items) || items.length === 0) {
+    return items;
+  }
+  const rank = new Map(BANK_CARD_FIELD_ORDER.map((k, idx) => [k, idx]));
+  return items
+    .map((item, idx) => ({
+      item,
+      r: rank.has(keyFn(item)) ? rank.get(keyFn(item)) : BANK_CARD_FIELD_ORDER.length + idx,
+    }))
+    .sort((a, b) => a.r - b.r)
+    .map((entry) => entry.item);
+}
 
 const ADDRESS_DEFAULT_COPY_FIELDS = [
   "recipient",
@@ -1050,11 +1077,15 @@ function captureFocusedEditorControl() {
       ? `[data-mycard-field="${active.dataset.mycardField}"]`
       : active.dataset?.fieldInput
         ? `[data-field-input="${active.dataset.fieldInput}"]`
-        : active.dataset?.recordField
-          ? `[data-record-field="${active.dataset.recordField}"]`
-          : active.dataset?.ctField
-            ? `[data-ct-field="${active.dataset.ctField}"]`
-            : null;
+        : active.dataset?.fieldCustomInput
+          ? `[data-field-custom-input="${active.dataset.fieldCustomInput}"]`
+          : active.dataset?.presetSearch
+            ? `[data-preset-search="${active.dataset.presetSearch}"]`
+            : active.dataset?.recordField
+              ? `[data-record-field="${active.dataset.recordField}"]`
+              : active.dataset?.ctField
+                ? `[data-ct-field="${active.dataset.ctField}"]`
+                : null;
   if (!selector) return null;
   return {
     selector,
@@ -1226,6 +1257,9 @@ function openRecordEditor(rec) {
     unlockingL3: false,
     touched: {},
     cleared: {},
+    customOpen: {},
+    moreOpenFields: {},
+    optionSearch: {},
     saving: false,
     error: "",
   };
@@ -1337,6 +1371,9 @@ function openNewRecordEditor(initialTemplateId = "") {
     unlockingL3: false,
     touched: {},
     cleared: {},
+    customOpen: {},
+    moreOpenFields: {},
+    optionSearch: {},
     saving: false,
     error: "",
   };
@@ -1504,6 +1541,7 @@ function buildLockedGate() {
     if (state.unlockError) state.unlockError = "";
   });
   input.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
       handleUnlockSubmit();
@@ -2386,6 +2424,32 @@ function buildRecordDetailCanvas(overview) {
     meta.appendChild(expTag);
   }
   titleCol.appendChild(meta);
+
+  const recFields = orderTemplateItems(rec.template_id, rec.fields || [], (f) => f.key);
+  const revealed = state.revealedRecordId === rec.id && state.revealedFields ? state.revealedFields : null;
+
+  if (rec.template_id === "bank_card") {
+    const byKey = new Map(recFields.map((f) => [f.key, f]));
+    const attrs = [];
+    for (const key of ["bank", "card_type", "card_network"]) {
+      const f = byKey.get(key);
+      if (!f) continue;
+      const val = revealed && typeof revealed[key] === "string" ? revealed[key] : f.level === 1 ? f.display : "";
+      if (val && val !== "****") {
+        attrs.push({ key, val });
+      }
+    }
+    if (attrs.length > 0) {
+      const strip = el("div", "pp-bank-attrs");
+      strip.dataset.testid = "bank-card-attrs";
+      for (const attr of attrs) {
+        strip.appendChild(
+          el("span", attr.key === "bank" ? "pp-bank-attr-pill is-primary" : "pp-bank-attr-pill", attr.val)
+        );
+      }
+      titleCol.appendChild(strip);
+    }
+  }
   ident.append(iconBox, titleCol);
 
   const toolbar = el("div", "pp-detail-toolbar");
@@ -2423,7 +2487,6 @@ function buildRecordDetailCanvas(overview) {
   inner.appendChild(head);
 
   // Smart Copy Presets Bar (only when presets exist)
-  const recFields = rec.fields || [];
   const presets = rec.presets || [];
   const inSelectMode = state.selectMode && state.selectRecordId === rec.id && recFields.length > 0;
 
@@ -2455,7 +2518,6 @@ function buildRecordDetailCanvas(overview) {
 
   // Grouped Fields Table (macOS Passwords style)
   const fieldsSec = el("section", "");
-  const revealed = state.revealedRecordId === rec.id && state.revealedFields ? state.revealedFields : null;
   const hasMaskedFields = recFields.some((f) => f.level >= 2);
   const savedPref = savedCopyPreference(rec.template_id);
   const canPersistPref = rec.template_id !== "custom";
@@ -2858,11 +2920,13 @@ function buildMyCardEditorCanvas() {
       .join(" ");
     inp.dataset.mycardField = key;
     inp.value = d.values[key] || "";
+    const specPlaceholder =
+      fieldSpecFor(state.overview, key === "phone" || key === "email" ? "contact" : "identity", key)?.placeholder || "";
     inp.placeholder = isLockedL3
       ? d.placeholders[key] || s.formL3FieldLocked
       : d.loadingPlain
-        ? d.placeholders[key] || ""
-        : "";
+        ? d.placeholders[key] || specPlaceholder
+        : specPlaceholder;
     inp.addEventListener("input", (e) => {
       d.values[key] = e.target.value;
       d.touched[key] = true;
@@ -2978,6 +3042,9 @@ function buildRecordEditorCanvas(overview) {
     d.values = {};
     d.touched = {};
     d.cleared = {};
+    d.customOpen = {};
+    d.moreOpenFields = {};
+    d.optionSearch = {};
     d.error = "";
     d.moreOpen = false;
     renderCanvasOnly();
@@ -3103,12 +3170,16 @@ function buildRecordEditorCanvas(overview) {
     return { bar, inner };
   }
 
-  const specs = (currentTpl?.fields || []).filter((spec) => {
-    if (d.templateId === "custom" && /^(label|value)_[1-3]$/.test(spec.key)) {
-      return Boolean(d.existingKeys[spec.key]);
-    }
-    return true;
-  });
+  const specs = orderTemplateItems(
+    d.templateId,
+    (currentTpl?.fields || []).filter((spec) => {
+      if (d.templateId === "custom" && /^(label|value)_[1-3]$/.test(spec.key)) {
+        return Boolean(d.existingKeys[spec.key]);
+      }
+      return true;
+    }),
+    (f) => f.key
+  );
 
   const bar = el("div", "pp-editor-bar");
   const barInner = el("div", "pp-editor-bar-inner");
@@ -3326,6 +3397,9 @@ function buildRecordEditorCanvas(overview) {
         if (d.cleared[spec.key]) {
           d.values[spec.key] = "";
           d.touched[spec.key] = true;
+          d.customOpen[spec.key] = false;
+          d.moreOpenFields[spec.key] = false;
+          d.optionSearch[spec.key] = "";
         }
         renderCanvasOnly();
       });
@@ -3357,7 +3431,7 @@ function buildRecordEditorCanvas(overview) {
     } else if (isSelect) {
       if (d.cleared[spec.key]) {
         grp.appendChild(el("div", "form-hint-box", s.formWillClear));
-      } else {
+      } else if (!spec.allow_custom) {
         const chips = el("div", "chip-picker");
         chips.setAttribute("role", "radiogroup");
         chips.setAttribute("aria-label", spec.label);
@@ -3382,6 +3456,318 @@ function buildRecordEditorCanvas(overview) {
         if (isLockedL3) {
           grp.appendChild(el("p", "form-sub-desc", s.formL3FieldLocked));
         }
+      } else {
+        const options = spec.options;
+        const rawVal = String(d.values[spec.key] || "");
+        const trimmedVal = rawVal.trim();
+        const matchedIndex = trimmedVal ? options.indexOf(rawVal) : -1;
+        const matchedOption = matchedIndex >= 0 ? options[matchedIndex] : "";
+        const isCustomValue = trimmedVal !== "" && matchedIndex === -1;
+        const isCustomActive = isCustomValue || Boolean(d.customOpen[spec.key]);
+        const isLongList = options.length > PRESET_SHORT_MAX;
+        const isMoreOpen = isLongList && Boolean(d.moreOpenFields[spec.key]);
+
+        const control = el("div", "pp-preset-control");
+        control.dataset.selectWidget = spec.key;
+        control.dataset.allowCustom = "true";
+
+        const selectPreset = (opt, alreadyActive) => {
+          d.values[spec.key] = alreadyActive ? "" : opt;
+          d.touched[spec.key] = true;
+          d.cleared[spec.key] = false;
+          d.customOpen[spec.key] = false;
+          d.moreOpenFields[spec.key] = false;
+          d.optionSearch[spec.key] = "";
+          renderCanvasOnly();
+        };
+
+        const adoptCustomValue = (val) => {
+          d.values[spec.key] = val;
+          d.touched[spec.key] = true;
+          d.cleared[spec.key] = false;
+          d.customOpen[spec.key] = true;
+          d.moreOpenFields[spec.key] = false;
+          d.optionSearch[spec.key] = "";
+          renderCanvasOnly();
+        };
+
+        const openCustomEntry = () => {
+          d.customOpen[spec.key] = true;
+          d.moreOpenFields[spec.key] = false;
+          d.optionSearch[spec.key] = "";
+          renderCanvasOnly();
+          requestAnimationFrame(() => {
+            const inp = document.querySelector(`[data-field-custom-input="${spec.key}"]`);
+            if (inp) inp.focus({ preventScroll: true });
+          });
+        };
+
+        if (!isMoreOpen) {
+          const visibleOptions = isLongList ? options.slice(0, PRESET_PREVIEW_COUNT) : options.slice();
+          if (isLongList && matchedIndex >= PRESET_PREVIEW_COUNT) {
+            visibleOptions.push(options[matchedIndex]);
+          }
+
+          const chips = el("div", "chip-picker");
+          chips.setAttribute("role", "radiogroup");
+          chips.setAttribute("aria-label", spec.label);
+
+          for (const opt of visibleOptions) {
+            const active = !isCustomActive && matchedOption === opt;
+            const chip = el("button", active ? "pick-chip is-active" : "pick-chip");
+            chip.type = "button";
+            chip.dataset.presetOption = opt;
+            chip.setAttribute("role", "radio");
+            chip.setAttribute("aria-checked", active ? "true" : "false");
+            if (active) chip.appendChild(createIcon("check", 11));
+            chip.appendChild(el("span", "", opt));
+            chip.addEventListener("click", () => selectPreset(opt, active));
+            chips.appendChild(chip);
+          }
+
+          if (isLongList) {
+            const remaining = Math.max(0, options.length - visibleOptions.length);
+            const moreBtn = el("button", "pick-chip is-utility");
+            moreBtn.type = "button";
+            moreBtn.dataset.action = "preset-more";
+            moreBtn.dataset.fieldKey = spec.key;
+            moreBtn.setAttribute("aria-expanded", "false");
+            moreBtn.appendChild(el("span", "", s.selectMoreChip));
+            if (remaining > 0) {
+              moreBtn.appendChild(el("span", "pick-chip-count tabular", `+${remaining}`));
+            }
+            moreBtn.appendChild(createIcon("chevronDown", 12));
+            moreBtn.addEventListener("click", () => {
+              d.moreOpenFields[spec.key] = true;
+              d.optionSearch[spec.key] = "";
+              renderCanvasOnly();
+              requestAnimationFrame(() => {
+                const searchInp = document.querySelector(`[data-preset-search="${spec.key}"]`);
+                if (searchInp) searchInp.focus({ preventScroll: true });
+              });
+            });
+            chips.appendChild(moreBtn);
+          }
+
+          const customBtn = el("button", isCustomActive ? "pick-chip is-active" : "pick-chip is-utility");
+          customBtn.type = "button";
+          customBtn.dataset.action = "preset-custom";
+          customBtn.dataset.fieldKey = spec.key;
+          customBtn.setAttribute("role", "radio");
+          customBtn.setAttribute("aria-checked", isCustomActive ? "true" : "false");
+          customBtn.append(
+            createIcon(isCustomActive ? "check" : "edit", 11),
+            el("span", "", s.selectCustomChip)
+          );
+          customBtn.addEventListener("click", () => {
+            if (isCustomActive) {
+              if (!isCustomValue) {
+                d.customOpen[spec.key] = false;
+                renderCanvasOnly();
+              } else {
+                const inp = document.querySelector(`[data-field-custom-input="${spec.key}"]`);
+                if (inp) inp.focus({ preventScroll: true });
+              }
+            } else {
+              openCustomEntry();
+            }
+          });
+          chips.appendChild(customBtn);
+          control.appendChild(chips);
+        } else {
+          // Progressive-disclosure search panel for long preset catalogs (> 8 options)
+          const panel = el("div", "pp-preset-panel");
+          panel.dataset.presetPanel = spec.key;
+
+          const pHead = el("div", "pp-preset-panel-head");
+          const sBox = el("div", "pp-preset-search-box");
+          sBox.appendChild(createIcon("search", 13));
+
+          const searchInp = document.createElement("input");
+          searchInp.type = "search";
+          searchInp.className = "pp-preset-search-input";
+          searchInp.dataset.presetSearch = spec.key;
+          searchInp.value = d.optionSearch[spec.key] || "";
+          searchInp.placeholder = s.selectSearchPlaceholder(spec.label);
+          searchInp.setAttribute("aria-label", s.selectSearchPlaceholder(spec.label));
+
+          const clearSearchBtn = el("button", "pp-preset-search-clear");
+          clearSearchBtn.type = "button";
+          clearSearchBtn.hidden = !searchInp.value;
+          clearSearchBtn.setAttribute("aria-label", s.searchClear);
+          clearSearchBtn.appendChild(createIcon("x", 11));
+
+          sBox.append(searchInp, clearSearchBtn);
+
+          const lessBtn = el("button", "pick-chip is-utility pp-preset-collapse-btn");
+          lessBtn.type = "button";
+          lessBtn.dataset.action = "preset-less";
+          lessBtn.dataset.fieldKey = spec.key;
+          lessBtn.setAttribute("aria-expanded", "true");
+          lessBtn.append(el("span", "", s.selectLessChip), createIcon("chevronDown", 12, "is-rotated"));
+          lessBtn.addEventListener("click", () => {
+            d.moreOpenFields[spec.key] = false;
+            d.optionSearch[spec.key] = "";
+            renderCanvasOnly();
+          });
+
+          pHead.append(sBox, lessBtn);
+          panel.appendChild(pHead);
+
+          const pBody = el("div", "pp-preset-panel-body");
+
+          const renderPanelBody = () => {
+            pBody.replaceChildren();
+            const q = String(d.optionSearch[spec.key] || "").trim();
+            const qLower = q.toLowerCase();
+            const filtered = qLower ? options.filter((opt) => opt.toLowerCase().includes(qLower)) : options;
+            const hasExact = qLower !== "" && options.some((opt) => opt.toLowerCase() === qLower);
+
+            if (filtered.length > 0) {
+              const list = el("div", "pp-preset-panel-chips");
+              list.setAttribute("role", "radiogroup");
+              list.setAttribute("aria-label", spec.label);
+              for (const opt of filtered) {
+                const active = !isCustomActive && matchedOption === opt;
+                const chip = el("button", active ? "pick-chip is-active" : "pick-chip");
+                chip.type = "button";
+                chip.dataset.presetOption = opt;
+                chip.setAttribute("role", "radio");
+                chip.setAttribute("aria-checked", active ? "true" : "false");
+                if (active) chip.appendChild(createIcon("check", 11));
+                chip.appendChild(el("span", "", opt));
+                chip.addEventListener("click", () => selectPreset(opt, active));
+                list.appendChild(chip);
+              }
+              pBody.appendChild(list);
+            } else {
+              pBody.appendChild(el("p", "pp-preset-empty", s.selectNoMatches));
+            }
+
+            if (q && !hasExact) {
+              const adoptBtn = el("button", "pp-preset-adopt-btn");
+              adoptBtn.type = "button";
+              adoptBtn.dataset.action = "preset-adopt";
+              adoptBtn.dataset.fieldKey = spec.key;
+              adoptBtn.append(createIcon("plus", 13), el("span", "pp-preset-adopt-text", s.selectUseCustom(q)));
+              adoptBtn.addEventListener("click", () => adoptCustomValue(q));
+              pBody.appendChild(adoptBtn);
+            } else if (!q) {
+              const foot = el("div", "pp-preset-panel-foot");
+              const customBtn = el("button", isCustomActive ? "pick-chip is-active" : "pick-chip is-utility");
+              customBtn.type = "button";
+              customBtn.dataset.action = "preset-custom";
+              customBtn.dataset.fieldKey = spec.key;
+              customBtn.append(
+                createIcon(isCustomActive ? "check" : "edit", 11),
+                el("span", "", s.selectCustomChip)
+              );
+              customBtn.addEventListener("click", openCustomEntry);
+              foot.appendChild(customBtn);
+              pBody.appendChild(foot);
+            }
+          };
+
+          renderPanelBody();
+
+          searchInp.addEventListener("input", (e) => {
+            d.optionSearch[spec.key] = e.target.value;
+            clearSearchBtn.hidden = !e.target.value;
+            renderPanelBody();
+          });
+
+          searchInp.addEventListener("keydown", (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              d.moreOpenFields[spec.key] = false;
+              d.optionSearch[spec.key] = "";
+              renderCanvasOnly();
+              return;
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              const q = String(d.optionSearch[spec.key] || "").trim();
+              if (!q) return;
+              const qLower = q.toLowerCase();
+              const exact = options.find((opt) => opt.toLowerCase() === qLower);
+              if (exact) {
+                selectPreset(exact, false);
+                return;
+              }
+              const filtered = options.filter((opt) => opt.toLowerCase().includes(qLower));
+              if (filtered.length === 1) {
+                selectPreset(filtered[0], false);
+                return;
+              }
+              adoptCustomValue(q);
+            }
+          });
+
+          clearSearchBtn.addEventListener("click", () => {
+            d.optionSearch[spec.key] = "";
+            searchInp.value = "";
+            clearSearchBtn.hidden = true;
+            renderPanelBody();
+            searchInp.focus();
+          });
+
+          panel.appendChild(pBody);
+          control.appendChild(panel);
+        }
+
+        if (isCustomActive && !isMoreOpen) {
+          const customWrap = el("div", "pp-preset-custom-wrap");
+          customWrap.dataset.customInputWrap = spec.key;
+
+          const customBox = el("div", "pp-preset-custom-box");
+          const customInp = document.createElement("input");
+          customInp.type = "text";
+          customInp.className = [
+            "form-input",
+            "pp-preset-custom-input",
+            isLockedL3 ? "is-locked-l3" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          customInp.dataset.fieldCustomInput = spec.key;
+          customInp.value = isCustomValue ? rawVal : "";
+          customInp.placeholder = spec.placeholder || s.selectCustomPlaceholder;
+          customInp.setAttribute("aria-label", `${spec.label} · ${s.selectCustomChip}`);
+
+          const clearCustomBtn = el("button", "pp-preset-custom-clear");
+          clearCustomBtn.type = "button";
+          clearCustomBtn.hidden = !customInp.value;
+          clearCustomBtn.setAttribute("aria-label", s.selectCustomClear);
+          clearCustomBtn.appendChild(createIcon("x", 12));
+
+          customInp.addEventListener("input", (e) => {
+            d.values[spec.key] = e.target.value;
+            d.touched[spec.key] = true;
+            d.cleared[spec.key] = false;
+            d.customOpen[spec.key] = true;
+            clearCustomBtn.hidden = !e.target.value;
+          });
+
+          clearCustomBtn.addEventListener("click", () => {
+            d.values[spec.key] = "";
+            d.touched[spec.key] = true;
+            d.cleared[spec.key] = false;
+            d.customOpen[spec.key] = true;
+            customInp.value = "";
+            clearCustomBtn.hidden = true;
+            customInp.focus();
+          });
+
+          customBox.append(customInp, clearCustomBtn);
+          customWrap.appendChild(customBox);
+          control.appendChild(customWrap);
+        }
+
+        grp.appendChild(control);
+        if (isLockedL3) {
+          grp.appendChild(el("p", "form-sub-desc", s.formL3FieldLocked));
+        }
       }
     } else if (isTextarea) {
       const ta = document.createElement("textarea");
@@ -3399,9 +3785,7 @@ function buildRecordEditorCanvas(overview) {
         ? s.formWillClear
         : isLockedL3
           ? d.placeholders[spec.key] || s.formL3FieldLocked
-          : spec.key === "entries"
-            ? s.formEntriesPlaceholder
-            : "";
+          : spec.placeholder || (spec.key === "entries" ? s.formEntriesPlaceholder : "");
       ta.addEventListener("input", (e) => {
         d.values[spec.key] = e.target.value;
         d.touched[spec.key] = true;
@@ -3434,19 +3818,23 @@ function buildRecordEditorCanvas(overview) {
       inp.dataset.fieldInput = spec.key;
       inp.disabled = Boolean(d.cleared[spec.key]);
       inp.value = d.values[spec.key] || "";
-      if (!isDate) {
+      if (isDate) {
+        inp.placeholder = d.cleared[spec.key] ? s.formWillClear : spec.placeholder || s.formDatePlaceholder;
+      } else {
         inp.placeholder = d.cleared[spec.key]
           ? s.formWillClear
           : isLockedL3
             ? `${d.placeholders[spec.key] || "****"} · ${s.formL3FieldLocked}`
-            : "";
+            : spec.placeholder || "";
       }
       inp.addEventListener("input", (e) => {
         d.values[spec.key] = e.target.value;
         d.touched[spec.key] = true;
       });
       grp.appendChild(inp);
-      if (isDate && isLockedL3) {
+      if (isDate && d.cleared[spec.key]) {
+        grp.appendChild(el("p", "form-sub-desc", s.formWillClear));
+      } else if (isDate && isLockedL3) {
         grp.appendChild(el("p", "form-sub-desc", s.formL3FieldLocked));
       }
     }

@@ -11697,6 +11697,106 @@
       "value": "We couldn’t confirm the change. Check the current setting before trying again."
     },
     {
+      "name": "conversation_layout_recommendation_title",
+      "value": "Recommended layout update"
+    },
+    {
+      "name": "conversation_layout_recommendation_changes",
+      "value": "{count} layout changes"
+    },
+    {
+      "name": "conversation_layout_recommendation_dismiss",
+      "value": "Ignore this version"
+    },
+    {
+      "name": "conversation_layout_recommendation_hint",
+      "value": "Review the recommended updates. Changes that replace your custom choices stay unselected unless you choose them."
+    },
+    {
+      "name": "conversation_layout_recommendation_override",
+      "value": "Replaces your custom choice."
+    },
+    {
+      "name": "conversation_layout_recommendation_apply",
+      "value": "Apply {count} selected"
+    },
+    {
+      "name": "conversation_layout_recommendation_empty",
+      "value": "Select at least one update to apply."
+    },
+    {
+      "name": "conversation_layout_recommendation_limit",
+      "value": "Too many selected changes for one update. Deselect a few and try again."
+    },
+    {
+      "name": "conversation_layout_recommendation_item",
+      "value": "Layout item"
+    },
+    {
+      "name": "conversation_layout_recommendation_region",
+      "value": "Layout area"
+    },
+    {
+      "name": "conversation_layout_recommendation_unset",
+      "value": "Not set"
+    },
+    {
+      "name": "conversation_layout_recommendation_new",
+      "value": "New item"
+    },
+    {
+      "name": "conversation_layout_recommendation_current",
+      "value": "Now: {value}"
+    },
+    {
+      "name": "conversation_layout_recommendation_next",
+      "value": "Recommended: {value}"
+    },
+    {
+      "name": "conversation_layout_leaf_binding",
+      "value": "Availability"
+    },
+    {
+      "name": "conversation_layout_leaf_visibility",
+      "value": "Visibility"
+    },
+    {
+      "name": "conversation_layout_leaf_order",
+      "value": "Order"
+    },
+    {
+      "name": "conversation_layout_leaf_limit",
+      "value": "Pinned item limit"
+    },
+    {
+      "name": "conversation_layout_leaf_variant",
+      "value": "Layout style"
+    },
+    {
+      "name": "conversation_layout_leaf_slot",
+      "value": "Position"
+    },
+    {
+      "name": "conversation_layout_leaf_entry_variant",
+      "value": "Item style"
+    },
+    {
+      "name": "conversation_layout_leaf_indent",
+      "value": "Indentation"
+    },
+    {
+      "name": "conversation_layout_value_pinned",
+      "value": "Pinned"
+    },
+    {
+      "name": "conversation_layout_value_more",
+      "value": "In More"
+    },
+    {
+      "name": "conversation_layout_undo_last_layout_change",
+      "value": "Undo last layout change"
+    },
+    {
       "name": "topics_title",
       "value": "What we talked about"
     },
@@ -13810,11 +13910,11 @@
     },
     {
       "name": "hide_background_unread",
-      "value": "Fold only background runs in Unread"
+      "value": "Group background results in Unread"
     },
     {
       "name": "hide_background_unread_hint",
-      "value": "Group finished subagents and scheduled runs under Show while keeping handoffs and work that needs you visible."
+      "value": "Tap Show to see finished background work. Handoffs stay visible. Turn this off to use your previous filters without changing read marks."
     },
     {
       "name": "hide_routine_task_unread",
@@ -14507,6 +14607,206 @@
     {
       "name": "perm_unverified_confirmed_status",
       "value": "Confirmed: starts with {mode}"
+    },
+    {
+      "name": "perm_agent_unknown_named",
+      "value": "Persona can’t tell which Agent “{launcher}” starts, so it can’t check this permission."
+    },
+    {
+      "name": "perm_agent_unknown",
+      "value": "Persona can’t tell which Agent will run this task, so it can’t check this permission."
+    },
+    {
+      "name": "perm_agent_unknown_next",
+      "value": "Ask Persona to use an Agent it recognizes, or tap “{edit}” to choose another computer."
+    },
+    {
+      "name": "perm_computer_offline",
+      "value": "{machine} isn’t connected right now."
+    },
+    {
+      "name": "perm_computer_offline_next",
+      "value": "Start the task when the computer reconnects, or tap “{edit}” to choose another one."
+    },
+    {
+      "name": "perm_target_unresolved",
+      "value": "Persona couldn’t determine which computer, folder or app this task needs."
+    },
+    {
+      "name": "perm_pick_computer_next",
+      "value": "Tap “{edit}” to choose a computer, or tell Persona what to change."
+    },
+    {
+      "name": "agents_background_unread_hidden",
+      "value": "{count} background results hidden"
+    },
+    {
+      "name": "agents_background_unread_shown",
+      "value": "Showing {count} background results"
+    },
+    {
+      "name": "wave108_model_counts",
+      "value": "Custom models: {count} · Voice: {plugins}"
+    },
+    {
+      "name": "wave108_model_follows",
+      "value": "Follows {name}"
+    },
+    {
+      "name": "wave108_model_custom",
+      "value": "Uses its own model"
+    },
+    {
+      "name": "wave108_model_reset_target",
+      "value": "After reset: {parent} · {target}"
+    },
+    {
+      "name": "wave108_model_keep",
+      "value": "The default may not work here. This choice will stay."
+    },
+    {
+      "name": "wave108_model_review_one",
+      "value": "Preview reset"
+    },
+    {
+      "name": "wave108_model_review_group",
+      "value": "Preview group reset"
+    },
+    {
+      "name": "wave108_model_will_reset",
+      "value": "Models to reset: {count}"
+    },
+    {
+      "name": "wave108_model_did_reset",
+      "value": "Models reset: {count}"
+    },
+    {
+      "name": "wave108_model_skipped",
+      "value": "Kept {name}"
+    },
+    {
+      "name": "wave108_model_apply_reset",
+      "value": "Reset these models"
+    },
+    {
+      "name": "wave108_model_inheritance",
+      "value": "Models by use"
+    },
+    {
+      "name": "wave108_model_restored",
+      "value": "Models restored: {count}"
+    },
+    {
+      "name": "wave108_model_review_all",
+      "value": "Preview reset to defaults"
+    },
+    {
+      "name": "wave108_model_review_voice",
+      "value": "Preview voice reset"
+    },
+    {
+      "name": "wave108_model_will_skip",
+      "value": "Will skip pinned choices · Directions: {dirs} · Conversations: {convs}"
+    },
+    {
+      "name": "wave108_model_did_skip",
+      "value": "Kept pinned choices · Directions: {dirs} · Conversations: {convs}"
+    },
+    {
+      "name": "wave108_model_supervisor",
+      "value": "Supervisor"
+    },
+    {
+      "name": "wave108_model_handoff",
+      "value": "Hands off on the next message"
+    },
+    {
+      "name": "wave108_model_connection",
+      "value": "Uses a new connection next time"
+    },
+    {
+      "name": "wave108_model_replace_balanced",
+      "value": "Also replace presets that share work across models"
+    },
+    {
+      "name": "wave108_model_across",
+      "value": "Follow defaults even when the Agent changes"
+    },
+    {
+      "name": "wave108_model_across_hint",
+      "value": "Saved immediately. The main conversation and supervisors that follow the defaults can hand off on the next message."
+    },
+    {
+      "name": "wave108_model_segments",
+      "value": "Conversation segments are off. Conversations will stay with their current Agent."
+    },
+    {
+      "name": "wave108_model_conversations",
+      "value": "Conversations: {count}"
+    },
+    {
+      "name": "wave108_model_source_app",
+      "value": "Chosen in the conversation"
+    },
+    {
+      "name": "wave108_model_source_start",
+      "value": "Started with this model"
+    },
+    {
+      "name": "wave108_model_source_tier",
+      "value": "Started with a preset"
+    },
+    {
+      "name": "wave108_model_source_switch",
+      "value": "Changed during a handoff"
+    },
+    {
+      "name": "wave108_model_source_chat",
+      "value": "Changed by a chat command"
+    },
+    {
+      "name": "wave108_model_source_last_good",
+      "value": "Last working choice"
+    },
+    {
+      "name": "swarm_compact_status",
+      "value": "Swarm Board · Workers: {count} · {state}"
+    },
+    {
+      "name": "model_queue_after_reply",
+      "value": "After this reply: {model}"
+    },
+    {
+      "name": "model_queue_failed",
+      "value": "Couldn’t switch to {model}; still using {current}."
+    },
+    {
+      "name": "model_queue_keep_current",
+      "value": "Keep Current Model"
+    },
+    {
+      "name": "model_queue_waiting",
+      "value": "Waiting to switch"
+    },
+    {
+      "name": "conversation_layout_compact_apply",
+      "value": "Apply Compact Focus"
+    },
+    {
+      "name": "conversation_layout_compact_undo",
+      "value": "Undo Compact Focus"
+    },
+    {
+      "name": "conversation_layout_compact_preview",
+      "value": "Simplify the conversation and sidebar. Changes: {count}, including {custom} custom settings. You can undo this until the layout changes again."
+    },
+    {
+      "name": "conversation_layout_compact_global",
+      "value": "Background activity will also fold across devices. This layout’s exceptions will be cleared."
+    },
+    {
+      "name": "conversation_layout_compact_restore",
+      "value": "Restore all settings changed together, including any background activity preferences on other devices."
     }
   ]
 }

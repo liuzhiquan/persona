@@ -48,16 +48,25 @@ func SummaryOf(p *assistantwire.RolePipeline) *assistantwire.RolePipelineSummary
 		}
 	}
 	live := p.State == assistantwire.RolePipelineRunning || p.State == assistantwire.RolePipelineStateRework || p.State == assistantwire.RolePipelineReady
+	showCurrent := live || p.State == assistantwire.RolePipelineNeedsUser
 	stages := make([]assistantwire.RolePipelineSummaryStage, len(p.Stages))
 	for i, st := range p.Stages {
-		done := i < p.Current
-		if (p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted) && i == p.Current {
-			done = true
+		done := false
+		switch {
+		case i < p.Current:
+			done = stageEverAccepted(p, i)
+		case i == p.Current:
+			done = stageAccepted(p, i)
 		}
 		seats := make([]assistantwire.RolePipelineSummarySeat, 0, len(st.VerifySeats))
 		for _, seat := range st.VerifySeats {
 			state := seat.State
 			if state == "" || !state.Valid() {
+				state = assistantwire.RolePipelineSeatStatePending
+			}
+			// Only an active parallel verification group can own running seats; a closed, paused, ready or superseded
+			// group must never keep showing a seat as running.
+			if state == assistantwire.RolePipelineSeatStateRunning && !ParallelStageActive(p, i) {
 				state = assistantwire.RolePipelineSeatStatePending
 			}
 			seats = append(seats, assistantwire.RolePipelineSummarySeat{Role: seat.Role, State: state})
@@ -67,7 +76,7 @@ func SummaryOf(p *assistantwire.RolePipeline) *assistantwire.RolePipelineSummary
 			runtime = "personal_agent"
 		}
 		stages[i] = assistantwire.RolePipelineSummaryStage{ID: st.ID, Kind: st.Kind, Role: st.Role, Runtime: runtime,
-			Done: done, Current: live && i == p.Current, SentBack: sentBack[i], VerifySeats: seats}
+			Done: done, Current: showCurrent && i == p.Current, SentBack: sentBack[i], VerifySeats: seats}
 	}
 	lastHead := ""
 	for i := len(p.StageHeads) - 1; i >= 0; i-- {
@@ -97,15 +106,57 @@ func SummaryOf(p *assistantwire.RolePipeline) *assistantwire.RolePipelineSummary
 		h := p.HotSwaps[len(p.HotSwaps)-1]
 		lastSwap = &assistantwire.RolePipelineSummarySwap{FromRole: h.FromRole, ToRole: h.ToRole}
 	}
-	return &assistantwire.RolePipelineSummary{State: p.State, Current: p.Current, Total: len(p.Stages),
+	sum := &assistantwire.RolePipelineSummary{State: p.State, EffectiveState: BaseEffectiveState(p), Revision: int(p.Revision), Current: p.Current, Total: len(p.Stages),
 		ReworkRounds: p.ReworkRounds, MaxReworkRounds: p.MaxReworkRounds, Stages: stages,
 		LastHead: lastHead, LastArtifact: lastArtifact, LastFinding: lastFinding, LastSwap: lastSwap,
 		UpdatedAt: p.UpdatedAt}
+	NormalizeSummarySeats(sum)
+	return sum
 }
 
-// FinalPassed follows the current state. A valid request for changes also has an accepted receipt.
+// NormalizeSummarySeats clears residual running seat states on a projected summary unless the effective pipeline is
+// actively running a parallel group at the current stage, and removes current/sent-back stage markers for effective
+// states that neither run, need attention nor stopped with a bound session. Older managers may send raw markers.
+func NormalizeSummarySeats(sum *assistantwire.RolePipelineSummary) {
+	if sum == nil {
+		return
+	}
+	switch sum.EffectiveState {
+	case assistantwire.RolePipelineEffectiveStateReady, assistantwire.RolePipelineEffectiveStateRunning,
+		assistantwire.RolePipelineEffectiveStateRework, assistantwire.RolePipelineEffectiveStateNeedsUser,
+		assistantwire.RolePipelineEffectiveStateBlocked, assistantwire.RolePipelineEffectiveStateReceiptMissing,
+		assistantwire.RolePipelineEffectiveStateInterrupted, assistantwire.RolePipelineEffectiveStateUsageLimit,
+		assistantwire.RolePipelineEffectiveStateFailed:
+	default:
+		for i := range sum.Stages {
+			sum.Stages[i].Current = false
+			sum.Stages[i].SentBack = false
+		}
+	}
+	active := sum.EffectiveState == assistantwire.RolePipelineEffectiveStateRunning ||
+		sum.EffectiveState == assistantwire.RolePipelineEffectiveStateRework
+	for i := range sum.Stages {
+		live := active && i == sum.Current && len(sum.Stages[i].VerifySeats) > 1
+		for j := range sum.Stages[i].VerifySeats {
+			if sum.Stages[i].VerifySeats[j].State == assistantwire.RolePipelineSeatStateRunning && !live {
+				sum.Stages[i].VerifySeats[j].State = assistantwire.RolePipelineSeatStatePending
+			}
+		}
+	}
+}
+
+// FinalPassed reports whether the pipeline's final stage has a genuine passing receipt in the current round. A request
+// for changes also has an accepted receipt, and an operator acceptance of a needs_user/blocked pipeline closes it
+// unpassed: neither makes FinalPassed true. Closing a pipeline whose final stage already passed keeps that fact.
 func FinalPassed(p *assistantwire.RolePipeline) bool {
-	return p != nil && (p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted)
+	if p == nil || len(p.Stages) == 0 {
+		return false
+	}
+	last := len(p.Stages) - 1
+	if p.Current != last {
+		return false
+	}
+	return stageAccepted(p, last)
 }
 
 // HasVerdictStage reports a pipeline whose own review/verify stage owns acceptance.
@@ -156,6 +207,26 @@ func StageSessionFor(p *assistantwire.RolePipeline, index int) (assistantwire.Ro
 		}
 	}
 	return assistantwire.RolePipelineStageSession{}, false
+}
+
+// IsReleasedReadonlyStageCandidate reports whether a released link belongs to a read-only
+// pipeline stage that no longer owns the active turn and should not wake on owner-answer resume.
+func IsReleasedReadonlyStageCandidate(p *assistantwire.RolePipeline, machine, session string) bool {
+	if p == nil {
+		return false
+	}
+	for i := len(p.StageSessions) - 1; i >= 0; i-- {
+		ss := p.StageSessions[i]
+		if string(ss.MachineID) != machine || string(ss.SessionID) != session {
+			continue
+		}
+		ro := ss.ReadOnly || (ss.StageIndex >= 0 && ss.StageIndex < len(p.Stages) && p.Stages[ss.StageIndex].ReadOnly)
+		if !ro {
+			return false
+		}
+		return p.State == assistantwire.RolePipelineNeedsUser || p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted || ss.StageIndex != p.Current
+	}
+	return false
 }
 
 // LiveStageSession is the newest recorded stage session for the Agent currently linked to the to-do, or a synthetic
@@ -304,52 +375,114 @@ func BindStageSession(p *assistantwire.RolePipeline, session assistantwire.RoleP
 	return true
 }
 
-// SyncTaskReview makes task_review authoritative over a pipeline that reached pending_review: an acceptance settles
-// it, a cancellation cancels it, and a supervisor rework reopens the previous producing stage with that note. It
-// reports whether the document changed and whether the reopened stage should be dispatched.
+// SyncTaskReview makes task_review authoritative over a pipeline: an acceptance settles a pending result or closes an
+// active pipeline honestly, a cancellation cancels it, a parking/external wait or task closure/takeover settles an
+// active pipeline out of its active states, and a supervisor rework reopens the previous producing stage with that
+// note. An active review/verify stage is rerouted to its earlier writable producing stage instead of sending the
+// rework to the read-only reviewer. It reports whether the document changed and whether the reopened stage should be
+// dispatched.
 func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now time.Time) (changed, dispatch bool) {
+	res := SyncTaskReviewDetailed(p, verdict, note, now)
+	return res.Changed, res.Dispatch
+}
+
+// SyncTaskReviewDetailed is SyncTaskReview with the flags the manager needs to avoid also sending a rework to the
+// read-only reviewing session.
+func SyncTaskReviewDetailed(p *assistantwire.RolePipeline, verdict, note string, now time.Time) TaskReviewSync {
+	return SyncTaskReviewWithChecks(p, verdict, note, nil, now)
+}
+
+// SyncTaskReviewWithChecks applies task_review's verdict while preserving the full structured review checks and
+// handoff evidence on a rework. It is pure: on a refusal (read-only stage without a writable producer, exhausted
+// rework budget or a pending handoff) the document is unchanged and the caller must refuse before recording a ledger.
+func SyncTaskReviewWithChecks(p *assistantwire.RolePipeline, verdict, note string, checks []assistantwire.ReviewCheck, now time.Time) TaskReviewSync {
+	return SyncTaskReviewWithRequest(p, verdict, note, checks, "", now)
+}
+
+// SyncTaskReviewWithRequest is SyncTaskReviewWithChecks with an idempotency key for the caller's operation. When the
+// latest recorded rework already carries the same key, the request is treated as applied without adding a round.
+func SyncTaskReviewWithRequest(p *assistantwire.RolePipeline, verdict, note string, checks []assistantwire.ReviewCheck, requestKey string, now time.Time) TaskReviewSync {
 	if p == nil || p.State == assistantwire.RolePipelineCancelled {
-		return false, false
+		return TaskReviewSync{}
+	}
+	if verdict == "rework" && requestKey != "" {
+		for i := len(p.Reworks) - 1; i >= 0; i-- {
+			if p.Reworks[i].RequestKey == requestKey {
+				return TaskReviewSync{Rerouted: true, Dispatch: p.State == assistantwire.RolePipelineStateRework && p.Delivery == nil}
+			}
+		}
 	}
 	switch verdict {
 	case "accepted":
-		if p.State != assistantwire.RolePipelinePendingReview && p.State != assistantwire.RolePipelineNeedsUser {
-			return false, false
+		if p.State == assistantwire.RolePipelinePendingReview && FinalPassed(p) {
+			p.PersonalTurn = nil
+			p.State = assistantwire.RolePipelineCompleted
+			p.UpdatedAt = now
+			return TaskReviewSync{Changed: true}
 		}
-		p.PersonalTurn = nil
-		p.State = assistantwire.RolePipelineCompleted
+		if p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineNeedsUser {
+			// Accepted without a genuine final pass: close honestly rather than inventing Completed/FinalPassed.
+			CloseForTask(p, assistantwire.RolePipelineClosedTaskAccepted, now)
+			return TaskReviewSync{Changed: true}
+		}
+		if CloseForTask(p, assistantwire.RolePipelineClosedTaskAccepted, now) {
+			return TaskReviewSync{Changed: true}
+		}
+		return TaskReviewSync{}
 	case "cancelled":
 		p.PersonalTurn = nil
 		p.State = assistantwire.RolePipelineCancelled
+		p.ClosedReason, p.ClosedAt = assistantwire.RolePipelineClosedTaskCancelled, now
+		p.UpdatedAt = now
+		return TaskReviewSync{Changed: true}
+	case TaskReviewParked:
+		// Parking is a temporary task-side external wait; preserve the pipeline document, stages and receipts.
+		return TaskReviewSync{}
+	case TaskReviewClosed:
+		if CloseForTask(p, assistantwire.RolePipelineClosedTaskClosed, now) {
+			return TaskReviewSync{Changed: true}
+		}
+		return TaskReviewSync{}
+	case TaskReviewTakenOver:
+		if CloseForTask(p, assistantwire.RolePipelineClosedTaskTakenOver, now) {
+			return TaskReviewSync{Changed: true}
+		}
+		return TaskReviewSync{}
 	case "rework":
 		if p.Delivery != nil {
-			return false, false
+			return TaskReviewSync{}
 		}
-		if p.State != assistantwire.RolePipelinePendingReview && p.State != assistantwire.RolePipelineNeedsUser && p.State != assistantwire.RolePipelineCompleted {
-			return false, false
-		}
-		from := p.Current
-		target := PreviousProducingStage(p, from)
-		if target < 0 {
-			return false, false
-		}
-		p.ReworkRounds++
-		var findings []string
-		if trimmed := strings.TrimSpace(note); trimmed != "" {
-			if len([]rune(trimmed)) > 300 {
-				trimmed = string([]rune(trimmed)[:300])
+		switch p.State {
+		case assistantwire.RolePipelinePendingReview, assistantwire.RolePipelineNeedsUser, assistantwire.RolePipelineCompleted:
+			from := p.Current
+			target := PreviousProducingStage(p, from)
+			if target < 0 || target >= len(p.Stages) || p.Stages[target].ReadOnly || p.Stages[target].Contract.Verdict {
+				return TaskReviewSync{ReadOnlyBlocked: true}
 			}
-			findings = append(findings, trimmed)
+			if p.ReworkRounds >= p.MaxReworkRounds {
+				return TaskReviewSync{BudgetExhausted: true}
+			}
+			reopenTaskRework(p, target, note, checks, requestKey, now)
+			return TaskReviewSync{Changed: true, Dispatch: true, Rerouted: true}
+		case assistantwire.RolePipelineRunning, assistantwire.RolePipelineStateRework:
+			target, ok := activeReworkTarget(p)
+			if !ok {
+				if activeReadOnlyStage(p) {
+					return TaskReviewSync{ReadOnlyBlocked: true}
+				}
+				return TaskReviewSync{}
+			}
+			if p.ReworkRounds >= p.MaxReworkRounds {
+				return TaskReviewSync{BudgetExhausted: true}
+			}
+			reopenTaskRework(p, target, note, checks, requestKey, now)
+			return TaskReviewSync{Changed: true, Dispatch: true, Rerouted: true}
+		default:
+			return TaskReviewSync{}
 		}
-		p.Reworks = append(p.Reworks, assistantwire.RolePipelineRework{FromStage: from, ToStage: target, Round: p.ReworkRounds,
-			Findings: findings, Head: LastProducedHead(p), At: now})
-		p.Current, p.State = target, assistantwire.RolePipelineStateRework
-		return true, true
 	default:
-		return false, false
+		return TaskReviewSync{}
 	}
-	p.UpdatedAt = now
-	return true, false
 }
 
 func cmpOr(a, b string) string {
@@ -372,9 +505,9 @@ func StageMessage(p *assistantwire.RolePipeline, stageIndex int, locale, title, 
 		Prompt: stage.Prompt, Commit: stage.Contract.Commit, Artifact: stage.Contract.Artifact, Verdict: stage.Contract.Verdict,
 	}
 	if rework != nil {
-		prompt.Rework, prompt.Round, prompt.Findings, prompt.Head = true, rework.Round, strings.Join(rework.Findings, "; "), rework.Head
+		prompt.Rework, prompt.Round, prompt.Findings, prompt.Head = true, rework.Round, formatReworkFindings(rework.Findings), rework.Head
 	}
-	prompt.Title, prompt.Notes = title, textfmt.ClipRunes(notes, 4000)
+	prompt.Title, prompt.Notes = title, clipStageNotes(notes)
 	prompt.ReadOnly = stage.ReadOnly
 	if stage.PersonalAgent != nil && p.PersonalTurn != nil {
 		prompt.Turn = string(p.PersonalTurn.ID)
@@ -385,7 +518,7 @@ func StageMessage(p *assistantwire.RolePipeline, stageIndex int, locale, title, 
 	if n := len(p.Attempts); n > 0 {
 		last := p.Attempts[n-1]
 		if last.Accepted {
-			prompt.Previous = textfmt.ClipRunes(last.Summary, 2000)
+			prompt.Previous = clipWithMarker(last.Summary, 2000, "\n...[truncated; inspect artifact_ref or git log]")
 			prompt.Reference = textfmt.ClipRunes(last.ArtifactRef, 500)
 		}
 	}
@@ -398,6 +531,118 @@ func StageMessage(p *assistantwire.RolePipeline, stageIndex int, locale, title, 
 		}
 	}
 	return rendered
+}
+
+const (
+	stageNotesMaxRunes       = 12000
+	stageNotesHeadRunes      = 7500
+	stageNotesTailRunes      = 4000
+	manualReworkNoteMaxRunes = 2000
+	reworkFallbackSummaryMax = 1000
+)
+
+func clipWithMarker(s string, maxRunes int, marker string) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + marker
+}
+
+func clipStageNotes(notes string) string {
+	r := []rune(notes)
+	if len(r) <= stageNotesMaxRunes {
+		return notes
+	}
+	head := strings.TrimSpace(string(r[:stageNotesHeadRunes]))
+	tail := strings.TrimSpace(string(r[len(r)-stageNotesTailRunes:]))
+	omitted := len(r) - stageNotesHeadRunes - stageNotesTailRunes
+	return fmt.Sprintf("%s\n\n...[notes truncated (%d runes omitted); call todo_get for the full task description before changing code]...\n\n%s", head, omitted, tail)
+}
+
+func collectManualReworkFindings(p *assistantwire.RolePipeline, fromStage int, note string) []string {
+	var findings []string
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			return
+		}
+		if _, exists := seen[trimmed]; exists {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		findings = append(findings, trimmed)
+	}
+	if trimmed := strings.TrimSpace(note); trimmed != "" {
+		add(clipWithMarker(trimmed, manualReworkNoteMaxRunes, " ...[note truncated]"))
+	}
+	if p == nil {
+		return findings
+	}
+	if fromStage >= 0 && fromStage < len(p.Stages) && len(p.Stages[fromStage].VerifySeats) > 0 {
+		if merged, _ := MergeVerifyRework(p.Stages[fromStage].VerifySeats); len(merged) > 0 {
+			for _, f := range merged {
+				add(f)
+			}
+			return findings
+		}
+	}
+	round := -1
+	var roundAttempts []assistantwire.RolePipelineAttempt
+	for i := len(p.Attempts) - 1; i >= 0; i-- {
+		att := p.Attempts[i]
+		if att.StageIndex != fromStage {
+			continue
+		}
+		if round < 0 {
+			round = att.Round
+		} else if att.Round != round {
+			break
+		}
+		roundAttempts = append(roundAttempts, att)
+	}
+	slices.Reverse(roundAttempts)
+	hasNonPass := false
+	for _, att := range roundAttempts {
+		if att.Verdict != assistantwire.RoleVerdictPass {
+			hasNonPass = true
+			break
+		}
+	}
+	for _, att := range roundAttempts {
+		for _, f := range att.Findings {
+			add(f)
+		}
+		if len(att.Findings) == 0 && att.Summary != "" && (!hasNonPass || att.Verdict != assistantwire.RoleVerdictPass) {
+			add(clipWithMarker(att.Summary, reworkFallbackSummaryMax, " ...[summary truncated]"))
+		}
+	}
+	return findings
+}
+
+func formatReworkFindings(findings []string) string {
+	var clean []string
+	for _, f := range findings {
+		if t := strings.TrimSpace(f); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	switch len(clean) {
+	case 0:
+		return ""
+	case 1:
+		return clean[0]
+	default:
+		var b strings.Builder
+		for i, f := range clean {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "%d. %s", i+1, f)
+		}
+		return b.String()
+	}
 }
 
 // VerifySeatMessage renders one parallel verification seat's English single-source prompt, naming its @role and the
@@ -503,7 +748,7 @@ func WriterMode(r assistantwire.ResolvedLaunchWire) string {
 
 // HandoffDraft follows a confirmed choice or the writer of the current checkout.
 // A review shares the directory, never the writer's authority.
-func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelineStage, prev assistantwire.RolePipelineStageSession, confirmed, planCap string, lookup func(machine, session string) (assistantwire.ResolvedLaunchWire, bool)) (assistantwire.LaunchDraftInput, assistantwire.RolePipelineStageSession, bool) {
+func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelineStage, prev assistantwire.RolePipelineStageSession, confirmed, planCap string, lookup func(machine, session string) (assistantwire.ResolvedLaunchWire, bool), observedMode ...func(machine, session string) string) (assistantwire.LaunchDraftInput, assistantwire.RolePipelineStageSession, bool) {
 	launchFor := func(ss assistantwire.RolePipelineStageSession) assistantwire.ResolvedLaunchWire {
 		r, ok := lookup(string(ss.MachineID), string(ss.SessionID))
 		if !ok || r.Todo != string(p.TodoID) || string(r.Machine) != string(ss.MachineID) || ss.Cwd == "" || r.Workdir != ss.Cwd {
@@ -525,10 +770,27 @@ func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelin
 		if !prev.ReadOnly {
 			mode = WriterMode(prior)
 		} else if ss, ok := WriterFor(p, prev); ok {
-			mode = WriterMode(launchFor(ss))
+			writerLaunch := launchFor(ss)
+			mode = WriterMode(writerLaunch)
+			// Only inherit full/bypassPermissions on rework when provenance proves the
+			// prior writer actually ran with bypass (explicit/configured mode, even on a
+			// reused workspace, or live session observation when capability was launcher_default).
+			if mode == "" {
+				if r, ok := lookup(string(ss.MachineID), string(ss.SessionID)); ok &&
+					!ss.ReadOnly && r.Todo == string(p.TodoID) && string(r.Machine) == string(ss.MachineID) &&
+					r.Capability == "full" {
+					liveBypass := len(observedMode) > 0 && observedMode[0] != nil && observedMode[0](string(ss.MachineID), string(ss.SessionID)) == proto.ModeBypass
+					if r.EffectiveLegacyMode() == proto.ModeBypass || liveBypass {
+						mode, planCap = proto.ModeBypass, "full"
+					}
+				}
+			}
 		}
 	}
 	if mode != "" {
+		if planCap == "" {
+			planCap = dispatchcap.ModeRequiredCeiling(mode)
+		}
 		d.Capability, d.LegacyPermissionMode = planCap, mode
 		if stage.Worktree && (confirmed != "" || !prev.ReadOnly && prev.At.IsZero() && len(p.StageSessions) > 0) {
 			prev.Worktree = true

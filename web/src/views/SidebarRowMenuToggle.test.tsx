@@ -5,6 +5,7 @@
 // no ⋯ of its own: its menu opens on a right click or the menu key.
 // an Agent's menu opens once its layout is in: load it before the first test, so a busy run does not time out on it
 import "../test/agent-menu";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +86,7 @@ const openIdleSpaces = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   localStorage.setItem("persona.agentGrouping", "machine");
   localStorage.setItem("sidebar.terminals", "1");
   vi.stubGlobal("fetch", vi.fn((url: string) => json(answers[new URL(url, "http://x").pathname] ?? {})));

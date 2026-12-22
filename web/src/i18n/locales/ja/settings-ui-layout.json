@@ -1288,6 +1288,8 @@
   "variant_conv_default_desc": "標準の会話グループ表示。",
   "variant_conv_menu_default": "標準",
   "variant_conv_menu_default_desc": "サイドバー会話行の標準コンテキストメニュー配置。",
+  "variant_conv_three_column": "3タブ",
+  "variant_conv_three_column_desc": "メインチャットを上部に固定し、「チャット」「割り当てタスク」「ローカル」の3タブに分けて表示します。",
   "variant_file_browser_compact": "コンパクト",
   "variant_file_browser_compact_desc": "狭いサイドパネル向けに余白を抑えたバー。",
   "variant_file_browser_default": "標準",

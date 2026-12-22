@@ -213,7 +213,7 @@ func firstNonEmpty(v ...string) string {
 }
 
 // pathWithin reports whether p is dir or inside dir using the same lexical separator
-// rule as the node root's taskworkspace/local.Within.
+// rule as the node root's node/taskworkspace/local.Within.
 func pathWithin(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }

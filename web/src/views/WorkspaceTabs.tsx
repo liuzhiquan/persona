@@ -97,20 +97,21 @@ export interface ChatAgent {
   mid: string;
   sid: string;
   label: string;
+  cwd?: string;
   state?: AgentPhase;
 }
 
 const RANK: Partial<Record<AgentPhase, number>> = { needs_you: 0, working: 1 };
 
 /** A Persona chat's Agents, the most pressing first: waiting for you, then working, then the rest, newest first. */
-function chatAgents(todos: readonly Todo[], sessions: State["sessions"]): ChatAgent[] {
+export function chatAgents(todos: readonly Todo[], sessions: State["sessions"]): ChatAgent[] {
   const list = todos.flatMap((todo) => {
     const agents = taskChatAgents(todo);
     return agents.map((a): ChatAgent => {
       const session = (sessions[a.machine_id] ?? []).find((x) => x.session_id === a.session_id);
       const own = session?.title || a.title || a.agent || "";
       return {
-        key: `${a.machine_id}/${a.session_id}`, todo, mid: a.machine_id, sid: a.session_id,
+        key: `${a.machine_id}/${a.session_id}`, todo, mid: a.machine_id, sid: a.session_id, cwd: session?.cwd?.trim() || a.cwd?.trim(),
         label: agents.length > 1 && own ? `${todo.title} · ${own}` : todo.title, state: session ? stateOf(session) : undefined,
       };
     });

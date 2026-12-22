@@ -6,18 +6,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/cindy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cindy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Thin RuntimeHost wiring for the in-process Cindy bridge. The bridge protocol
-// and adapter logic live in server/internal/agentexec/cindy; this file only owns
+// and adapter logic live in server/internal/node/agentexec/cindy; this file only owns
 // the RuntimeHost lifecycle state and the Node engine probe.
 
 const cindyRuntimeID = cindy.RuntimeID
 
 // Compatibility aliases for the node white-box tests that predate the Cindy
-// extraction. The implementation lives in server/internal/agentexec/cindy.
+// extraction. The implementation lives in server/internal/node/agentexec/cindy.
 type cindyDBRow = cindy.DBRow
 
 var mapCindySessionRow = cindy.MapSessionRow

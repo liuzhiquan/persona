@@ -38,6 +38,7 @@ type Source struct {
 	Todo    string `json:"todo,omitempty"`
 	Routine string `json:"routine,omitempty"`
 	Session string `json:"session,omitempty"`
+	Purpose string `json:"purpose,omitempty"`
 }
 
 const (
@@ -45,6 +46,7 @@ const (
 	TodoHeader    = "X-Persona-Todo"
 	RoutineHeader = "X-Persona-Routine"
 	SessionHeader = "X-Persona-Session"
+	PurposeHeader = "X-Persona-Purpose"
 )
 
 func (s Source) Safe() Source {
@@ -54,6 +56,7 @@ func (s Source) Safe() Source {
 		s.Role = "background"
 	}
 	s.Todo, s.Routine, s.Session = sourceID(s.Todo), sourceID(s.Routine), sourceID(s.Session)
+	s.Purpose = purposeID(s.Purpose)
 	return s
 }
 
@@ -69,8 +72,40 @@ func sourceID(id string) string {
 	return id
 }
 
+// purposeID validates X-Persona-Purpose strictly against [a-zA-Z0-9_.-] and <=128 bytes.
+func purposeID(id string) string {
+	if len(id) == 0 || len(id) > 128 {
+		return ""
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {
+			return ""
+		}
+	}
+	return id
+}
+
+// NormalizePurpose maps spendcap caller labels ("extension:<id>" -> "extension.<id>",
+// "purpose:<p>" -> "<p>") and bare purpose identifiers into a validated X-Persona-Purpose value.
+func NormalizePurpose(raw string) string {
+	s := strings.TrimSpace(raw)
+	if rest, ok := strings.CutPrefix(s, "extension:"); ok {
+		if rest == "" {
+			return ""
+		}
+		s = "extension." + rest
+	} else if rest, ok := strings.CutPrefix(s, "purpose:"); ok {
+		s = rest
+	}
+	return purposeID(s)
+}
+
 func SourceHeader(name string) bool {
-	return strings.EqualFold(name, RoleHeader) || strings.EqualFold(name, TodoHeader) || strings.EqualFold(name, RoutineHeader) || strings.EqualFold(name, SessionHeader)
+	return strings.EqualFold(name, RoleHeader) ||
+		strings.EqualFold(name, TodoHeader) ||
+		strings.EqualFold(name, RoutineHeader) ||
+		strings.EqualFold(name, SessionHeader) ||
+		strings.EqualFold(name, PurposeHeader)
 }
 
 func ClearSource(h http.Header) {
@@ -96,6 +131,9 @@ func (s Source) Apply(h http.Header) {
 	}
 	if s.Session != "" {
 		h.Set(SessionHeader, s.Session)
+	}
+	if s.Purpose != "" {
+		h.Set(PurposeHeader, s.Purpose)
 	}
 }
 
@@ -140,6 +178,9 @@ func (s Source) mergeClaude(raw string, inject bool) string {
 	}
 	if s.Session != "" {
 		lines = append(lines, SessionHeader+": "+s.Session)
+	}
+	if s.Purpose != "" {
+		lines = append(lines, PurposeHeader+": "+s.Purpose)
 	}
 	return strings.Join(lines, "\n")
 }

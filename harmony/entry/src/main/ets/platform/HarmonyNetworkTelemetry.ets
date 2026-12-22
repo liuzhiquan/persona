@@ -1,7 +1,7 @@
 import { exportSanitizedNetworkDiagnostics, HttpRequestBatcher, httpRequestSpan, LayoutProbeTracker,
   NetworkLinkTelemetryTracker } from '../core/NetworkTelemetry';
 import type { HttpRequestBatch, LayoutProbeInput, LayoutSpan, LinkTransaction, NetworkBreadcrumb,
-  RequestTimings, SocketLifecycle } from '../core/NetworkTelemetry';
+  RequestTimings, SocketEnd, SocketLifecycle } from '../core/NetworkTelemetry';
 import { HubTransport } from './HubTransport';
 import type { HubRequestMetrics, HubRequestTelemetryObserver, HubSocketLifecycleObserver } from './HubTransport';
 import type { NativeNetResilience } from './NativeNetResilience';
@@ -64,11 +64,12 @@ export class HarmonyNetworkTelemetry {
   }
 
   private remember(transaction: LinkTransaction | HttpRequestBatch): void {
+    if (!HubTransport.telemetryEnabled()) return;
     this.transactions.push(transaction);
     if (this.transactions.length > 20) this.transactions.shift();
   }
 
-  private get collecting(): boolean { return this.active && this.foreground; }
+  private get collecting(): boolean { return this.active && this.foreground && HubTransport.telemetryEnabled(); }
 
   collectionGeneration(): number { return this.collectionEpoch; }
 
@@ -110,12 +111,23 @@ export class HarmonyNetworkTelemetry {
       const span = httpRequestSpan(metrics);
       if (span) this.batcher.add(span);
     };
-    this.socketObserver = (event: SocketLifecycle, restart: boolean, connectionKey: number): void => {
-      // An HTTP upgrade alone does not prove admission.
-      if (this.collecting && epoch === this.collectionEpoch && event !== 'ready') this.link.socket(connectionKey, event, restart);
+    this.socketObserver = (event: SocketLifecycle, restart: boolean, connectionKey: number, end?: SocketEnd): void => {
+      if (!this.active || epoch !== this.collectionEpoch || event === 'ready') return;
+      if (!HubTransport.telemetryEnabled() || event === 'closed') {
+        this.link.socket(connectionKey, 'closed');
+        return;
+      }
+      // Only a transport-confirmed loss can start a background interval. Queued
+      // path notifications and synthetic callbacks cannot turn sleep into a drop.
+      const confirmed = end?.peerClosed === true || end?.closeCode !== undefined || end?.errorCode !== undefined;
+      if (!this.foreground && !confirmed && event !== 'hello') return;
+      if (event === 'drop') {
+        this.link.socket(connectionKey, event, restart, Date.now(), { closeCode: end?.closeCode,
+          errorCode: end?.errorCode, appState: this.foreground ? 'foreground' : 'background' });
+      } else this.link.socket(connectionKey, event, restart, Date.now(), end);
     };
     HubTransport.setRequestTelemetryObserver(this.requestObserver);
-    HubTransport.setSocketLifecycleObserver(this.socketObserver);
+    HubTransport.setSocketLifecycleObserver(this.socketObserver, true);
   }
 
   /** Capture a generation-fenced probe callback at scheduling time so queued probes cannot cross disposal/restart. */

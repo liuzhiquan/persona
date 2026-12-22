@@ -308,6 +308,15 @@ nonisolated struct APIClient: Sendable {
         return helloTaskRouteFeatures
     }
 
+    /// The target Manager advertises `tasks_contracts_v1`, the Core Task read routes.
+    var taskContractsReadable: Bool {
+        get { taskRouteFeatures.tasksContracts }
+        set { helloTaskRouteFeatures.tasksContracts = newValue }
+    }
+
+    /// The target Manager's module system is present and Personal To-dos is switched off.
+    var personalTodosDisabled: Bool { taskRouteFeatures.personalTodosDisabled }
+
     /// The target Manager advertises `tasks_write_routes_v1`.
     var taskWriteRoutes: Bool {
         get { taskRouteFeatures.writeRoutes }

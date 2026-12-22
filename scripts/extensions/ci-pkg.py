@@ -26,6 +26,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import host_bash  # noqa: E402
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 BASE_ENV = (
     "CI_PKG_BASE",
@@ -250,11 +253,11 @@ def main(argv=None):
     if decision.mode == "all":
         print(f"ci-pkg: full-gate fallback required: {decision.reason}", flush=True)
         print("== pkg fallback all", flush=True)
-        command = ["bash", "scripts/extensions/ci.sh"]
+        command = [host_bash.bash(), "scripts/extensions/ci.sh"]
     else:
         print(f"ci-pkg: {decision.reason}", flush=True)
         print("ci-pkg: running repository-wide checks and this extension's complete checks", flush=True)
-        command = ["bash", "scripts/extensions/ci.sh", "pkg", ext_id]
+        command = [host_bash.bash(), "scripts/extensions/ci.sh", "pkg", ext_id]
 
     os.chdir(root)
     try:

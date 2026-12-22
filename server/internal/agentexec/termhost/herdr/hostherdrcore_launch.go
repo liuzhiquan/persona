@@ -15,7 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 // Starting sessions in the Herdr app (#2532, docs/integrations/herdr-core.md "herdr-core host"). A new terminal opens the

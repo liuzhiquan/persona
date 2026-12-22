@@ -358,7 +358,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
 	peers, devs := managerhost.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, SecretKey: o.SecretKey, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		MachineAliases: machineAliases,
-		UsageOwners:    func(ctx context.Context) (devices.UsageOwnerLookup, error) { return svc.usageOwners(ctx) },
+		UsageOwners:    managerhost.DeferredUsageOwners(&svc, (*Service).usageOwners),
 		OnSessionUsage: func(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, _ string, byModel map[string]proto.UsageCounts, incremental bool) {
 			budgetRuntime(svc).RecordSessionUsage(ctx, machine, session, byModel, incremental)
 		},
@@ -683,7 +683,7 @@ func newErrorTee(build update.Build) *errorTee {
 
 // usageOwners snapshots the same books the direction tree uses, once per
 // background write batch. It never asks a node or reads a transcript.
-func (s *Service) usageOwners(ctx context.Context) (devices.UsageOwnerLookup, error) {
+func (s *Service) usageOwners(ctx context.Context, sessions map[string][]string) (devices.UsageOwnerLookup, error) {
 	saved, ok := s.settingsLastGood(ctx)
 	if !ok {
 		return nil, errAssistantSettingsUnread
@@ -709,7 +709,10 @@ func (s *Service) usageOwners(ctx context.Context) (devices.UsageOwnerLookup, er
 			delete(special, key) // registered for workers, no leader conversation
 		}
 	}
-	owners := managerhost.NewUsageMembership(cfg.Main, special, known)
+	owners, err := managerhost.NewUsageMembershipWithStore(ctx, s.store(), cfg.Main, special, known, sessions, s.physicalAliases)
+	if err != nil {
+		return nil, err
+	}
 	for key, e := range s.directionEntries(records) {
 		owners.File(key, e.Direction, e.live())
 	}

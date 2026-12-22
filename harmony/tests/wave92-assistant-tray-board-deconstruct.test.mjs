@@ -58,7 +58,7 @@ test('Wave 92: board, tray, decision, verification and dock hooks retain their o
     'tray.decision.visual.', 'tray.decision.inline_img.', 'tray.decision.image_viewer.close', 'tray.decision.restore.',
     'tray.decision.blocked_resend.', 'tray.decision.blocked_dismiss.', 'tray.decision.blocked_terminal.',
     'tray.decision.more.', 'tray.decision.option.', 'tray.decision.other.', 'tray.decision.more.',
-    'tray.decision.reply_cancel.', 'tray.decision.reply_check.', 'tray.decision.reply_send.', 'tray.verify.criterion.',
+    'tray.decision.reply_cancel.', 'tray.decision.reply_check.', 'tray.decision.reply_send.',
     'tray.verify.return_cancel.', 'tray.verify.return_submit.', 'tray.verify.details.', 'tray.verify.return.', 'tray.verify.pass.'
   ].sort());
   assert.match(cards, /\.id\(this\.markDoneArmedId === entry\.id \? 'action-tray\.mark-done\.confirm' : 'action-tray\.mark-done'\)/);

@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "sources": {
+    "rsi-collect-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original geometric artwork drawn for RSI Collect."
+    },
     "archive": {
       "repository": "https://github.com/internetarchive/iaux",
       "revision": "751a9fff32b938a8ba27b6edf96226ceaab2682a",
@@ -179,6 +187,17 @@
     }
   },
   "icons": {
+    "rsi-collect": {
+      "path": "assets/icon.svg",
+      "source_id": "rsi-collect-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/rsi-collect/assets/icon.svg",
+      "sha256": "8bd81eaaab99fad5e4995d14307e1c97a3ca9c591280a83dd617696bb56407e4",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original archive-box icon for RSI Collect."
+    },
     "agent-bypass-allow": {
       "path": "assets/icon.png",
       "source_id": "persona",

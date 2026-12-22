@@ -1758,9 +1758,10 @@ freezes and the rolling-upgrade gates — is recorded in
   on first use, also for a `Service` a test builds as a literal. The `Host` asks for values (the conversations,
   whether one is available or deleted, the deletion ledger read once per sweep, the machine, whether the store is
   durable) and for the read side of the lock a deletion takes, not for the settings or the store's to-dos. The root
-  keeps what a deletion takes along besides the index (`finishDeletedConversation` in `conversation_delete.go`),
-  the command that empties the index (`SearchReindexCommand` in `owndb_wire.go`, which reads `hub.json`; the emptying
-  itself moved on to `assistant/owndb`), and the `searchKey` and `searchTitleOf` that `supervise_owner_result.go` and
+  keeps what a deletion takes along besides the index (`finishDeletedConversation` in `conversation_delete.go`).
+  The command that empties the index lives in `managercli/database_commands.go` (`searchReindexCommand`, which reads
+  `hub.json` through `managerhost.ReadHubConfigAt`; the emptying itself moved on to `assistant/owndb`), and the
+  `searchKey` and `searchTitleOf` that `supervise_owner_result.go` and
   `investigation_findings.go`, which #19908's lane owns, read unchanged. The root's integration tests of the index stay
   in the root while they build a `Service`, and take its fakes, sweeps, reads, cursors, retries and lock through
   `hooks.go`; the tests that need no root production code are the component's own.
@@ -2312,11 +2313,12 @@ freezes and the rolling-upgrade gates — is recorded in
   environment and opens databases. `main.go` calls it itself. `assistant/owndb/search_reindex.go` followed later
   (`server/scripts/assistant_extract/dbleaf.map`): where the built-in manager runs now, making nothing
   (`BuiltinDatabaseNow`), and the emptying of a manager's chat search index for `search-reindex` (`ResetChatSearch`).
-  The root keeps `owndb_wire.go`, with what reads `hub.json` through `main.go`'s `readHubConfig` and
-  `internal/managercli` calls: `DropSharedCommand`, `SearchReindexCommand` and `BuiltinDatabaseURL`; and
-  `SearchReindex`, a one-line forwarder `internal/manager` calls (the package's name for it differs, since the root may
-  declare no name the package exports). The package's tests, the database ones included, are its own, on a fixture with
-  the parts of the root's database kit they use; the root's `owndb_test.go` keeps that kit, which its other tests share,
+  The built-in manager's database maintenance commands live in `managercli/database_commands.go`: they read `hub.json`
+  through `managerhost.ReadHubConfigAt` and call the leaf directly (`dropSharedCommand`, `searchReindexCommand` and
+  `builtinDatabaseURL`). `internal/manager` calls `owndb.ResetChatSearch` directly for a manager made in the app. The
+  leaf's tests, the database ones included, are its own, on a fixture with the parts of the root's database kit they
+  use; `managercli/database_commands_test.go` drives the commands against scratch databases it makes and drops; the
+  root's `owndb_test.go` keeps that kit, which its other tests share,
   and the second database's name test, which reads `ownDatabaseName` through `hooks.go` because the legacy name it
   checks is registered for that path only.
 - **The manager's deep-health report** is in the leaf `assistant/dbpools` (#7891), beside the connection pools that

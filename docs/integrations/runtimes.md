@@ -639,8 +639,8 @@ end to end in `integrations/dsh/e2e/assistant.mjs`.
 | Antigravity CLI (`antigravity`) | `integrations/antigravity/companion.mjs`: companion process; reads CLI transcripts and runs terminal-less Agent and assistant sessions through `agy acp` | "Antigravity CLI" below |
 | Antigravity Desktop (`antigravity-desktop`) | `integrations/antigravity/desktop.mjs`: embedded `persona-antigravity-runtime` desktop companion, auto-supervised on macOS by `personad` via `server/internal/node/agydesktopbridge.go` while Antigravity Desktop is running and no external desktop companion is connected | "Antigravity Desktop (macOS)" below |
 | Managed Agents (`managed-agents`, configurable) | `integrations/managed-agents/companion.mjs`: standalone companion for Volcengine Ark Managed Agents and compatible endpoints (cloud or self-hosted, the user's own key); reads sessions over the REST API, sends, interrupts, starts, and answers tool confirmations and question / plan tools on the phone; `--listen` makes it a daemon | `docs/integrations/managed-agents.md` |
-| Cursor CLI (`cursor-cli`) | Built into the node (`server/internal/agentexec/cursor/cursor_history.go`) once Cursor is switched on for the computer; `integrations/cursor-cli/companion.mjs` remains the optional companion that adds Herdr Core follow-ups | [Cursor CLI history](#cursor-cli-history) |
-| Cursor ACP (`cursor-acp`) | Built into `RuntimeHost` (`server/internal/agentexec/cursor/cursoracp_bridge.go`) over `net.Pipe()`; default start path for Persona-started Cursor sessions via `cursor-agent acp`, with on-demand `session/load` recovery, hub-side `KeepAlways` approvals, plan cards, and question cards | [Cursor ACP](#cursor-acp) |
+| Cursor CLI (`cursor-cli`) | Built into the node (`server/internal/node/agentexec/cursor/cursor_history.go`) once Cursor is switched on for the computer; `integrations/cursor-cli/companion.mjs` remains the optional companion that adds Herdr Core follow-ups | [Cursor CLI history](#cursor-cli-history) |
+| Cursor ACP (`cursor-acp`) | Built into `RuntimeHost` (`server/internal/node/agentexec/cursor/cursoracp_bridge.go`) over `net.Pipe()`; default start path for Persona-started Cursor sessions via `cursor-agent acp`, with on-demand `session/load` recovery, hub-side `KeepAlways` approvals, plan cards, and question cards | [Cursor ACP](#cursor-acp) |
 | echo (example) | `integrations/runtime-sdk/examples/echo-runtime.mjs` (with `--listen <port>` it's a daemon) | "Minimal example" in this doc, `docs/integrations/daemons.md` |
 
 ### Separate task follow-up instructions
@@ -674,7 +674,7 @@ Its translated explanation asks the owner to enable the account feature with the
 
 Persona-started Cursor sessions default to Cursor's stdio Agent Client Protocol (`cursor-agent acp`)
 through an in-process `RuntimeHost` bridge connected over `net.Pipe()`
-(`server/internal/agentexec/cursor/cursoracp_bridge.go`, `cursoracp_protocol.go`, `cursoracp_history.go`,
+(`server/internal/node/agentexec/cursor/cursoracp_bridge.go`, `cursoracp_protocol.go`, `cursoracp_history.go`,
 `cursoracp_interactions.go`, `cursoracp_route.go`). Manually opened terminal Cursor sessions continue
 to use terminal panes, hooks, and the disk history reader below.
 
@@ -742,12 +742,12 @@ runtime that lists the session. A conversation therefore appears once.
 
 A Cursor CLI that herdr runs in a pane is listed under its native conversation id (`cursor-cli-<uuid>`) once known,
 falling back to the pane's placeholder id (`cursor-<pane>`, aliased automatically once upgraded) only until linked
-(`server/internal/agentexec/cursor/cursor_pane.go`, `placement.go`). The node reads the linked transcript like a stored one whether
+(`server/internal/node/agentexec/cursor/cursor_pane.go`, `placement.go`). The node reads the linked transcript like a stored one whether
 or not Cursor's history is switched on: Persona started the pane, or the person runs it in a pane Persona shows. Because
 the live pane uses `cursor-cli-<uuid>` directly (and excludes it from `sessions.history`), the conversation is one row.
 
 - **Hooks.** The node keeps report-only entries in Cursor's user hooks file, `~/.cursor/hooks.json`
-  (`server/internal/agentexec/cursor/cursorhooks.go`): `<binary> hook --cursor <event>` for sessionStart, beforeSubmitPrompt,
+  (`server/internal/node/agentexec/cursor/cursorhooks.go`): `<binary> hook --cursor <event>` for sessionStart, beforeSubmitPrompt,
   beforeShellExecution, beforeMCPExecution, postToolUse, stop and sessionEnd, each with a 5-second timeout. It writes
   them asynchronously when Cursor is enabled for this computer (Cursor CLI history is switched on or a Cursor launcher
   is configured) and Cursor is installed, or right before each Persona Cursor start, merging with the person's entries

@@ -13,11 +13,12 @@ export const SIDEBAR_DERIVED_NAV_ID = "sidebar-derived-nav";
 const FIELD = "derived_nav";
 type Settings = { manager?: string; sidebar_derived_nav?: boolean };
 
-function document_(on: boolean, serverSynced: boolean, saved = false): ConfigurationDocument {
+function document_(derivedOn: boolean, serverSynced: boolean, saved = false): ConfigurationDocument {
+  const classic = !derivedOn;
   return {
     schema_version: CONFIGURATION_VERSION,
     id: SIDEBAR_DERIVED_NAV_ID,
-    revision: String(on),
+    revision: String(derivedOn),
     title: t("settings-labs.area_sidebar"),
     groups: [{
       id: "sidebar",
@@ -38,7 +39,7 @@ function document_(on: boolean, serverSynced: boolean, saved = false): Configura
         ],
       }],
     }],
-    values: { [FIELD]: on },
+    values: { [FIELD]: classic },
     ...(saved && { notices: { [FIELD]: { kind: "info", message: t("settings-labs.sidebar_derived_nav_saved") } } }),
   };
 }
@@ -65,14 +66,15 @@ export function sidebarDerivedNavLabsSource(manager = ""): ConfigurationSource {
       if (!manager || !serverSynced) {
         const refused = checkUpdate(document_(sidebarDerivedNav(), false), u);
         if (refused) throw refused;
-        const next = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
-        if (!writeSidebarDerivedNav(next)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
+        const classic = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
+        if (!writeSidebarDerivedNav(!classic)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
         return document_(sidebarDerivedNav(), false);
       }
       const expected = u.revision === "true";
       const refused = checkUpdate(document_(expected, true), u);
       if (refused) throw refused;
-      const value = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
+      const classic = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
+      const value = !classic;
       try {
         const state = await api<Settings>("/assistant", {
           method: "PUT",
@@ -82,7 +84,7 @@ export function sidebarDerivedNavLabsSource(manager = ""): ConfigurationSource {
         });
         if (state.sidebar_derived_nav !== value) throw new ConfigurationError("configuration_unavailable");
         if (sameManager(manager, shownManager())) patchAssistant({ sidebar_derived_nav: state.sidebar_derived_nav === true });
-        if (sidebarDerivedNav()) writeSidebarDerivedNav(false);
+        if (!sidebarDerivedNav()) writeSidebarDerivedNav(true);
         return document_(state.sidebar_derived_nav === true, true, true);
       } catch (e) {
         if (e instanceof ApiError) throw ConfigurationError.fromBody(e.body, e.status);

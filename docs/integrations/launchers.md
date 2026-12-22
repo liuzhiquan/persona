@@ -212,7 +212,7 @@ Launcher health keeps such a launcher apart (`not_in_terminal`, `docs/server/lau
 
 **The node's own program, on a home reached through a link (#10365).** A home that is a link (`/home/me -> /data/home/me`) and a terminal in a container that mounts the home at `/home/me` without the real path: the node's resolved file (`/data/home/me/.persona/bin/personad`) does not exist there, so every managed launcher failed with `…/personad: No such file or directory`, and the Agents there lost Persona's hooks and MCP server, which name the same path.
 The node keeps two spellings of itself (`node/selfprogram.go`): the resolved file stays the update target (`node.info`'s `executable`) and what macOS attributes Full Disk Access to, while every process it starts is handed the data directory's spelling of the same file (`<PERSONA_HOME>/bin/personad`, where the start files already live), else the program under `$HOME`'s own spelling, else the file as it is. `personad node doctor` asks the same function, so the generated hooks, settings and MCP files it checks are the ones the node wrote and `--fix` does not flip them back.
-The checkouts the node makes with git (task and "New worktree…" checkouts on herdr-core or without herdr's worktree command, Agents' own worktrees, review copies) get their two git links rewritten to the home's spelling (`taskworkspace/local/worktree_links.go`), and a directory the hub resolves for an Agent to start in (`workspace.resolve` with `terminal`) or a checkout `worktree.prepare` hands back is named the same way, so git and the Agent work inside the container too.
+The checkouts the node makes with git (task and "New worktree…" checkouts on herdr-core or without herdr's worktree command, Agents' own worktrees, review copies) get their two git links rewritten to the home's spelling (`node/taskworkspace/local/worktree_links.go`), and a directory the hub resolves for an Agent to start in (`workspace.resolve` with `terminal`) or a checkout `worktree.prepare` hands back is named the same way, so git and the Agent work inside the container too.
 After the update a `not_in_terminal` record left by the old path still holds until a start with that launcher works: one explicit retry of the failed task (which passes the fixed-machine gate for this kind of record) clears it.
 
 The terminal's shell can also stop before the start types anything, on a question its startup files ask (oh-my-zsh's update question, compinit's insecure directories, a passphrase; #2570, #10365). The start then ends with `shell_waiting`, not a launcher problem: the tab is kept for 10 minutes and the App offers the question's answers. Picking one types it into that tab and starts the Agent there; the message that start refused goes out once it is up (`docs/protocol/protocol.md` "Answering a start's question"). The tab a start opens gets oh-my-zsh's, oh-my-bash's and powerlevel10k's own switches for those questions in its shell's environment where the engine takes one, unset again before the launcher runs (`docs/integrations/engines.md` "What a start tab's shell starts with").
@@ -362,7 +362,7 @@ Neither keeps token counts the node can read, so their usage is not on the token
 What these agents do not do here, and why:
 
 - Herdr drives the Cursor pane. Its row reads the conversation it runs, text and tool steps, once the node links them ([Cursor CLI panes](runtimes.md#cursor-cli-panes)); the node's [Cursor CLI history](runtimes.md#cursor-cli-history) also shows other CLI conversations as read-only rows.
-- No phone approval cards for agy in a pane: its own dialogs stay on the terminal (agy on its companion asks through Persona's cards). pi's come from its extension. Cursor's approval box ("Run this command?", `server/internal/screen/cursor.go`) is a permission card (`server/internal/agentexec/cursor/cursorask.go`): Allow presses `y`, Always presses `tab` (adds the command to Cursor's allowlist), Deny presses `n`, each only after the screen is read again and still shows the same box, and the answer counts once the box is gone. The card shows the exact command the pane's beforeShellExecution hook reported when it is the one on screen.
+- No phone approval cards for agy in a pane: its own dialogs stay on the terminal (agy on its companion asks through Persona's cards). pi's come from its extension. Cursor's approval box ("Run this command?", `server/internal/screen/cursor.go`) is a permission card (`server/internal/node/agentexec/cursor/cursorask.go`): Allow presses `y`, Always presses `tab` (adds the command to Cursor's allowlist), Deny presses `n`, each only after the screen is read again and still shows the same box, and the answer counts once the box is gone. The card shows the exact command the pane's beforeShellExecution hook reported when it is the one on screen.
 - Supervision (`report_to_supervisor`, done checks) reaches an agent Persona can send to. pi qualifies once its extension is in; cursor and agy qualify for a message through herdr, and nothing more.
 - **No read-only start in a pane.** Claude Code runs a read-only task with `bypassPermissions` and the constraint written into its first message, and Codex with `--sandbox read-only`; these three have neither in a terminal, and a prompt-only constraint would not hold an agent whose own tools write files. (agy on its companion is allowed: a read-only agy task the companion runs starts there with `bypassPermissions` and the first-message constraint like Claude Code, `docs/assistant/todos.md` "Read-only planned tasks".) So a `task_plan` task with `readonly: true` for one of them is refused when it is planned (#8316, `server/internal/assistant/tasks_placement.go` `readonlyLauncherRefusal`): `readonly_unsupported`, naming that computer's Claude Code and Codex launchers, so the task can be planned writable or on one of them. Nothing is saved or started, it is never started writable, and Persona does not substitute another launcher. The same check runs before a start (a card edited to one of them, a plan saved earlier), and the node still refuses a plan-mode start of theirs that reaches it, before any pane opens (`readonly_unsupported`, `server/internal/node/control.go`). An `a2a_send` launch in `plan` (its default) or a `dispatch_start` that Model configuration starts in `plan` is refused the same way when the tool is called, before its A2A task is recorded, and again when the start goes out (#14887, `server/internal/assistant/start_host.go`).
 
@@ -853,9 +853,10 @@ Persona checks the effective Base URL/provider address, never the launcher name.
 | Header | Value |
 | --- | --- |
 | `X-Persona-Role` | `main` for interactive main/side chats; `leader` for direction conversations; `routine` for scheduled runs and their conversations; `task_agent` for work Agents; `background` for sorting, knowledge helpers, supervision and model health probes |
-| `X-Persona-Todo` | Linked to-do ID, when known at process start (an `agent_start` makes its to-do before the start, so its Agent names it) |
-| `X-Persona-Routine` | Scheduled-task ID, when known |
+| `X-Persona-Todo` | Linked to-do ID, when known at process start or resume (including `agent_start`, backend task launches, resumes, and checkpoint forks) |
+| `X-Persona-Routine` | Scheduled-task ID, when known (never overloaded with non-routine purpose labels) |
 | `X-Persona-Session` | Persona session ID, when known at process start/resume |
+| `X-Persona-Purpose` | Orthogonal background/helper purpose identifier (`[a-zA-Z0-9_.-]`, up to 128 bytes), such as `models.discover`, `models.probe`, `quota.check`, `launcher.check`, `extension.<id>`, or an internal helper caller |
 
 Persona's own gateway reads for extensions (quota and usage through the hub or a node) and provider tests and model
 lists are `background`. Only role enums and validated IDs enter these fields. A routine delivered into an interactive conversation has the
@@ -882,20 +883,28 @@ configuration, compact `-c...` / `-p...` options and legacy administrator provid
 Use a Persona-managed or ordinary custom Responses provider on a local CLI when attribution is required. A new Codex session's ID is allocated after startup, so its initial process may omit
 `X-Persona-Session`; a resume with a known ID can include it.
 
-Persona does not add source headers to Antigravity (`agy`) Agent requests. Managed launchers with a Gemini API key
-select `modelProvider: gemini` by default. In agy 1.5.10, both the CLI and ACP ignored `AGY_LLM_GATEWAY_HEADERS`
-when sending generation requests to `GOOGLE_GEMINI_BASE_URL`. To check attribution, inspect a
-`streamGenerateContent` POST in the gateway log. A model catalog GET can carry headers that generation omits.
+Antigravity (`agy`) managed launchers that point `GOOGLE_GEMINI_BASE_URL` at an allowlisted gateway use a fail-closed
+loopback attribution proxy (`server/internal/modelhttp/sourceproxy`) instead of relying on `AGY_LLM_GATEWAY_HEADERS`
+(which `agy` 1.5.10 ignored on `streamGenerateContent` POST requests). When `GOOGLE_GEMINI_BASE_URL` is absent or does
+not match `PERSONA_MODEL_SOURCE_HOSTS` (including native Google sign-in), Persona starts no proxy and leaves the process
+environment and channel spec untouched. When allowlisted, Persona binds a local HTTP reverse proxy on `127.0.0.1:0` with
+an opaque 20-byte random hex path prefix (`/p/<40-hex>`), rewrites `GOOGLE_GEMINI_BASE_URL` to that loopback prefix,
+appends `127.0.0.1,localhost,::1` to `NO_PROXY`/`no_proxy`, streams SSE responses immediately (`FlushInterval: -1`),
+injects the validated `X-Persona-*` headers on upstream requests, and strips them on any cross-origin redirect:
 
-Antigravity's Enterprise Gateway can send operator-configured headers on generation requests. Its headers apply
-to the whole process. Persona's ACP companion shares one process across ordinary work Agents, so setting a task ID
-there would label other Agents' requests with the same ID. For a terminal Agent, an allowlist check would need
-the effective gateway destination because administrator settings can override the URL independently of the headers.
-See Google's [Enterprise Gateway configuration and precedence](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/deploy-enterprise-gateway#settings-precedence).
+- **Terminal panes**: `personad launch` receives the node's allowlist (`model_source_hosts`) and the pane's
+  `PERSONA_MODEL_SOURCE`, runs an in-process loopback proxy as the direct parent of `agy` (inheriting stdio, forwarding
+  signals, and closing on child exit), and stays independent of `personad node` restarts.
+- **ACP companion**: the node's shared loopback proxy rewrites the per-session channel spec and attaches an isolated
+  `scope` token so concurrent attributed tasks run in separate companion pool workers without superseding each other.
+- **`model.run` warm pool and cold runs**: warm `agy acp` workers share the node's loopback proxy and reuse leases per
+  `(upstream, source, proxyEnv)`, keeping warm-pool hit rate intact per purpose while isolating distinct purposes; cold
+  runs carry `PERSONA_MODEL_SOURCE` into `personad launch` and rewrite allowlisted base URLs directly.
 
-Direct Messages, Responses and Chat Completions helpers use `background`, including helpers sent through a node.
-Cross-origin redirects strip all source fields, even when the next origin is also allowlisted. A gateway should also
-strip these fields before forwarding a request to its vendor.
+Direct Messages, Responses, Chat Completions and Gemini helpers use `background` with `X-Persona-Purpose` populated from
+the caller context (such as `models.discover`, `models.probe`, `quota.check`, `launcher.check`, or `extension.<id>`),
+including helpers sent through a node (`api_via_node`). Cross-origin redirects strip all source fields, even when the
+next origin is also allowlisted. A gateway should also strip these fields before forwarding a request to its vendor.
 
 After deployment, inspect gateway ingress logs for one interactive main chat, one direction conversation, one scheduled
 run, one work Agent from each supported launcher and one background helper. Check the role and available IDs, without

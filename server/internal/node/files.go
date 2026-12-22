@@ -15,10 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // maxFileBytes caps what the phone can pull in one request: a bigger text file comes in pages (`offset`, `next`).

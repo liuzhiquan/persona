@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
 import PersonaCore
 
 /// Repository JSON, shared by the C-binding and native iOS ChatStore replays. It deliberately knows nothing about
@@ -49,9 +51,19 @@ public enum ContinuityJSON: Equatable, Sendable {
     public static func from(_ value: Any) throws -> ContinuityJSON {
         switch value {
         case is NSNull: .null
+        #if canImport(CoreFoundation)
         case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID(): .bool(value.boolValue)
         case let value as NSNumber: try jsonNumber(value)
         case let value as Bool: .bool(value)
+        #else
+        case let value as Bool where type(of: value as Any) == Bool.self: .bool(value)
+        case let value as NSNumber:
+            if type(of: value) === type(of: NSNumber(value: true)) {
+                .bool(value.boolValue)
+            } else {
+                try jsonNumber(value)
+            }
+        #endif
         case let value as String: .string(value)
         case let value as [Any]: .array(try value.map(from))
         case let value as [String: Any]: .object(try value.mapValues(from))

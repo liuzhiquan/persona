@@ -8,6 +8,7 @@ run separately and recorded in the Phase A1 pull request.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -21,8 +22,16 @@ import unittest
 REAL = pathlib.Path(__file__).resolve().parents[2]
 BUILD = pathlib.Path(__file__).with_name("build_bundled_extensions.py")
 SYNC = REAL / "scripts" / "dev" / "sync-bundled-extensions.sh"
+sys.path.insert(0, str(REAL / "scripts"))
+import host_bash  # noqa: E402
+sys.path.insert(0, str(REAL / "scripts" / "test"))
+import fake_exe  # noqa: E402
 PACKAGING_FILES = ("package.sh", "manifest.py", "catalog.py", "config_form.py", "icons.py")
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
+HAVE_JSONSCHEMA = (importlib.util.find_spec("jsonschema") is not None
+                   and importlib.util.find_spec("referencing") is not None)
+requires_jsonschema = unittest.skipUnless(
+    HAVE_JSONSCHEMA, "needs jsonschema and referencing from scripts/ci/requirements.txt")
 
 
 def digest_tree(root):
@@ -46,13 +55,13 @@ class BundleFixture(unittest.TestCase):
                          self.root / "scripts" / "extensions" / name)
         shutil.copy2(BUILD, self.root / "scripts" / "release" / BUILD.name)
         shutil.copy2(SYNC, self.root / "scripts" / "dev" / SYNC.name)
+        shutil.copy2(REAL / "scripts" / "host_bash.py", self.root / "scripts" / "host_bash.py")
         shutil.copytree(REAL / "sdk" / "go" / "wire" / "schema",
                         self.root / "sdk" / "go" / "wire" / "schema")
         self.go_log = self.temp / "go-builds.log"
         fake_bin = self.temp / "bin"
         fake_bin.mkdir()
-        go = fake_bin / "go"
-        go.write_text("""#!/bin/bash
+        fake_exe.write(fake_bin / "go", """#!/bin/bash
 set -euo pipefail
 out=""
 while [ "$#" -gt 0 ]; do
@@ -63,13 +72,13 @@ mkdir -p "$(dirname "$out")"
 printf 'fake-go:%s:%s\\n' "$GOOS" "$GOARCH" > "$out"
 chmod 755 "$out"
 if [ -n "${FAKE_GO_LOG:-}" ]; then printf '%s-%s %s\\n' "$GOOS" "$GOARCH" "$out" >> "$FAKE_GO_LOG"; fi
-""", encoding="utf-8")
-        go.chmod(0o755)
+""")
         python_dir = str(pathlib.Path(sys.executable).resolve().parent)
         self.env = dict(os.environ)
         self.env.update({
             "PATH": os.pathsep.join((str(fake_bin), python_dir, "/usr/local/bin", "/usr/bin", "/bin")),
             "PYTHON": sys.executable,
+            "PERSONA_BASH": str(host_bash.bash_path()),
             "FAKE_GO_LOG": str(self.go_log),
             "GOPROXY": "off",
             "GOSUMDB": "off",
@@ -162,7 +171,7 @@ if [ -n "${FAKE_GO_LOG:-}" ]; then printf '%s-%s %s\\n' "$GOOS" "$GOARCH" "$out"
 
     def run_sync(self, *arguments, check=True):
         result = subprocess.run(
-            ["bash", str(SYNC), "--root", str(self.root), *map(str, arguments)],
+            [host_bash.bash(), str(SYNC), "--root", str(self.root), *map(str, arguments)],
             cwd=self.temp, env=self.env, capture_output=True, text=True, timeout=180,
         )
         if check:
@@ -208,6 +217,7 @@ class BuilderTests(BundleFixture):
         self.assertFalse(output.exists())
         self.assertEqual(self.go_build_count(), 0)
 
+    @requires_jsonschema
     def test_mixed_platform_closure_and_non_target_exclusion(self):
         output = self.temp / "bundle"
         self.build(output)
@@ -249,6 +259,7 @@ class BuilderTests(BundleFixture):
         self.assertEqual(self.go_build_count("reader-linux-amd64"), 1)
         self.run_builder("--verify-bundle", output)
 
+    @requires_jsonschema
     def test_same_inputs_with_different_mtimes_build_byte_identically(self):
         first = self.temp / "first"
         second = self.temp / "second"
@@ -269,6 +280,7 @@ class BuilderTests(BundleFixture):
                     self.assertEqual((member.uid, member.gid), (0, 0))
                     self.assertEqual((member.uname, member.gname), ("", ""))
 
+    @requires_jsonschema
     def test_verify_rejects_a_same_size_archive_change(self):
         output = self.temp / "bundle"
         self.build(output, "--extension", "reader")
@@ -308,6 +320,7 @@ class SyncTests(BundleFixture):
         return self.run_sync("--target", "linux-amd64", "--output", output, "--cache", cache,
                              "--extension", "reader", *extra, check=check)
 
+    @requires_jsonschema
     def test_cache_hit_source_invalidation_and_corrupt_cache_refusal(self):
         output = self.temp / "dev-output"
         cache = self.temp / "cache"

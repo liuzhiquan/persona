@@ -94,7 +94,7 @@ alias agy-prefix='export AGY_ACCOUNT=a && agy'
 			rows := byName(list)
 			for name, model := range map[string]string{"agy-a": "", "agy-b": "example-b", "agy-c": "example c", "agy-d": ""} {
 				l := rows[name]
-				if l.Agent != agyAgent || l.Source != "zshrc" || l.RuntimeFallback || l.Model != model {
+				if l.Agent != agyAgent || !l.RunHere || l.Source != "zshrc" || l.RuntimeFallback || l.Model != model {
 					t.Errorf("%s = %+v, want agy alias with model %q", name, l, model)
 				}
 			}

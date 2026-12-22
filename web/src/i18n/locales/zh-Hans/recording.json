@@ -530,5 +530,18 @@
   "meetings_passcode_unreadable": "保存的会议密码无法读取，请带上密码重新预约。",
   "meetings_bookings_failed": "没能读取你的预约。读取成功前无法取消任何预约。",
   "meetings_booking_changed": "这个预约有了变化，请重新查看后再取消。",
-  "meetings_cancel_late": "会议已经开始，Persona 没能取消：它已在会中。"
+  "meetings_cancel_late": "会议已经开始，Persona 没能取消：它已在会中。",
+  "meetings_extension_sections": "扩展提供的会议",
+  "meet_today_title": "今日会议",
+  "meet_today_empty": "今天没有日程会议。",
+  "meet_today_untitled": "未命名会议",
+  "meet_today_now": "进行中",
+  "meet_today_join": "加入",
+  "meet_today_record": "开始录音",
+  "meet_today_recorded": "已录音",
+  "meet_minutes_ready": "纪要已生成",
+  "meet_minutes_pending": "纪要生成中",
+  "meet_minutes_failed": "纪要失败",
+  "meet_linked_event": "关联日程",
+  "meet_linked_event_time": "日程 {time}"
 }

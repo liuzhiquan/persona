@@ -15,7 +15,7 @@ func ItemFromWire(w kbwire.Item) Item {
 		category = ""
 	}
 	it := Item{BodyState: w.BodyState, BodyBytes: w.BodyBytes, BodyFetchedAt: w.BodyFetchedAt, BodySourceUpdatedAt: w.BodySourceUpdatedAt,
-		Kind: w.Kind, Source: w.Source, ID: w.ID, Title: w.Title, URL: w.URL, At: w.At, Where: w.Where, Projects: w.Projects,
+		Kind: w.Kind, Source: w.Source, ID: w.ID, Title: w.Title, URL: w.URL, At: w.At, EndAt: w.EndAt, Where: w.Where, Projects: w.Projects,
 		Note: w.Note, Seen: w.Seen, Signals: kbwire.CanonicalSignals(w.Signals), CanonicalKey: w.CanonicalKey, Aliases: slices.Clone(w.Aliases),
 		Revision: w.Revision, BodyHash: w.BodyHash, Content: w.Content, Summary: w.Summary, Category: category, Sensitive: w.Sensitive,
 		ModifiedAt: w.ModifiedAt, Sources: slices.Clone(w.Sources), Tagging: Tagging{Importance: w.Importance, Relevance: w.Relevance, Tags: w.Tags,

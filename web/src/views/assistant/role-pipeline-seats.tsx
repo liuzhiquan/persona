@@ -26,12 +26,17 @@ export function seatStateLabel(state: string): string {
   return t("role-pipeline.seat_state_pending");
 }
 
+/** A closed, paused or superseded group must not keep showing a running seat even on an older projection. */
+export function settleSeatStates<T extends VerifySeatLike>(seats: readonly T[], live: boolean): VerifySeatLike[] {
+  return seats.map((seat) => (seat.state === "running" && !live ? { ...seat, state: "pending" } : seat));
+}
+
 /** Compact pills for a stage with several verify seats; a single seat keeps the existing single-role line. */
-export function VerifySeatPills({ seats, className }: { seats: readonly VerifySeatLike[]; className?: string }) {
+export function VerifySeatPills({ seats, live = true, className }: { seats: readonly VerifySeatLike[]; live?: boolean; className?: string }) {
   if (seats.length < 2) return null;
   return (
     <span data-verify-seats className={cx("inline-flex min-w-0 flex-wrap items-center gap-1", className)}>
-      {seats.map((seat, i) => {
+      {settleSeatStates(seats, live).map((seat, i) => {
         const label = `${seat.role} · ${seatStateLabel(seat.state)}`;
         return (
           <span key={`${seat.role}-${i}`} data-verify-seat={seat.role} data-verify-seat-state={seat.state} title={label} aria-label={label}

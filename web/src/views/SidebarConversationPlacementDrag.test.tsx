@@ -2,6 +2,7 @@
 // End-to-end Web sidebar drag-and-drop and context-menu tests for moving Lark-originated
 // conversations between Persona chats and Agents (#37843).
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -79,6 +80,7 @@ let placementCalls: Array<{ id: string; placement: string }>;
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   endPlacementDrag();
   reset();
   resetDirectionNames();

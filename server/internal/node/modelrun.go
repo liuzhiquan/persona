@@ -17,8 +17,9 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
-	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/modelrunreg"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -227,7 +228,7 @@ func (n *Node) RunClaudeModel(ctx context.Context, p proto.ModelRunParams, dir s
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	settings, err := n.sourceClaudeSettings(ctx, p.Launcher, dir, n.claudeSettings(ctx, p.Launcher, ours, dir), "", modelhttp.Source{Role: "background"})
+	settings, err := n.sourceClaudeSettings(ctx, p.Launcher, dir, n.claudeSettings(ctx, p.Launcher, ours, dir), "", modelRunSource(p.Purpose))
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
@@ -306,7 +307,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(launch.File), ".ps1") {
 			cmd := loginShell(ctx, localInvocation(launch.File, localShellQuote)+localShellArgs(args))
 			cmd.Dir, cmd.Stdin = dir, input
-			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(sourceproxy.SourceOrBackground(ctx), n.bin)...)
 			return cmd, nil
 		}
 		if err == nil && (launch.Agent != "codex" || launch.envUnknown) {
@@ -358,14 +359,14 @@ fi
 }
 
 func (n *Node) resolvedCodexCommand(ctx context.Context, bin string, argv, env []string, dir string, input *os.File) (*exec.Cmd, error) {
-	return modelpool.ResolveCodexCommand(ctx, bin, argv, env, dir, input, n.home, n.codexResolvePorts())
+	return modelpool.ResolveCodexCommand(ctx, bin, argv, env, dir, input, n.home, n.codexResolvePorts(ctx))
 }
 
 // RunCodexModel executes a single isolated turn via `codex exec`. The run
 // orchestration core lives in modelpool; this adapter supplies the Node's
 // command builder and redaction ports.
 func (n *Node) RunCodexModel(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
-	return modelpool.RunCodexModel(ctx, p, dir, timedOut, n.codexRunDeps())
+	return modelpool.RunCodexModel(withAgyModelSource(ctx, modelRunSource(p.Purpose)), p, dir, timedOut, n.codexRunDeps())
 }
 
 // agyModelRunSettings builds the strict, zero-permission settings payload passed via `agy --settings` (cold) or written
@@ -378,7 +379,7 @@ func (n *Node) agyModelRunSettings(provider string, orch *proto.OrchestratorConf
 }
 
 func agySettingsPorts() modelpool.AgySettingsPorts {
-	return modelpool.NewAgySettingsPorts(agyOrchestratorSettingsMap, func(path string) (json.RawMessage, error) {
+	return modelpool.NewAgySettingsPorts(panebind.AgyOrchestratorSettingsMap, func(path string) (json.RawMessage, error) {
 		return os.ReadFile(path)
 	})
 }
@@ -505,6 +506,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		defer cancelRun(nil)
 
 		cmd := loginShell(runCtx, script)
+		src := modelRunSource(p.Purpose)
 		if runtime.GOOS == "windows" {
 			input, openErr := os.Open(inPath)
 			if openErr != nil {
@@ -518,6 +520,12 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 				env = append(withoutEnv(env, []string{"HOME", "USERPROFILE"}), "HOME="+iso.Home(), "USERPROFILE="+iso.Home())
 			}
 			cmd.Env = agy.WithFileSignIn(env, iso.DataDir())
+		}
+		if srcEnv := modelSourceEnvironment(src, n.bin); len(srcEnv) > 0 {
+			cmd.Env = append(cmd.Environ(), srcEnv...)
+		}
+		if env, ok := sourceproxy.ApplyLazyEnv(n.sourceProxyLazy(), cmd.Environ(), src); ok {
+			cmd.Env = env
 		}
 		killGroupOnCancel(cmd)
 		return runAgyModelCommandInDetailed(runCtx, cancelRun, cmd, p, iso.Home(), timedOut)

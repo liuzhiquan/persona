@@ -93,6 +93,9 @@ func (c *Connector) Watch(ctx context.Context, changed func(connector.Scope)) er
 // due, and returns how long GitHub wants the next poll to wait and whether a thing changed. They come 50 to a page,
 // newest first: poll follows the pages up to notificationPages (only the first while requests run low).
 func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
+	if left := c.pauseLeft(); left > 0 {
+		return left, false, nil // a 429 or rate-limited 403 asked for no requests until then
+	}
 	started := c.now()
 	gen := c.authGeneration()
 	st := &c.inbox
@@ -113,6 +116,9 @@ func (c *Connector) poll(ctx context.Context) (time.Duration, bool, error) {
 	var ns []notification
 	code, h, err := c.request(ctx, http.MethodGet, path, hdr, nil, &ns)
 	if err != nil {
+		if left := c.pauseLeft(); left > 0 {
+			return max(left, pollDefault), false, nil // wait out the limit instead of restarting Watch immediately
+		}
 		return 0, false, err
 	}
 	complete := code != http.StatusNotModified
@@ -195,10 +201,6 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, w
 	st := &c.inbox
 	me := c.Status(ctx).Account
 	budget := maxDetails
-	low := c.ratesLow()
-	if low {
-		budget = 0
-	}
 	unread := map[string]bool{}
 	seen := map[string]string{}
 	pending := map[string]*connector.InboxThing{}
@@ -244,8 +246,8 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, w
 		if known || older {
 			continue
 		}
-		if budget == 0 {
-			moreDetails = !low
+		if budget == 0 || c.ratesLow() { // checked per thread: a detail read may have hit the limit
+			moreDetails = true
 			continue
 		}
 		budget--

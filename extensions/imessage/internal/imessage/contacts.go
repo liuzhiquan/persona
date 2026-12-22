@@ -38,12 +38,18 @@ func (r *Reader) loadContacts(ctx context.Context) (*contacts, error) {
 	var lastErr error
 	read := 0
 	for _, book := range r.addressBooks() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var phones, emails []contactRow
 		err := r.query(ctx, book, "SELECT "+contactName+", p.ZFULLNUMBER AS value FROM ZABCDPHONENUMBER p JOIN ZABCDRECORD r ON r.Z_PK = p.ZOWNER", &phones)
 		if err == nil {
 			err = r.query(ctx, book, "SELECT "+contactName+", e.ZADDRESS AS value FROM ZABCDEMAILADDRESS e JOIN ZABCDRECORD r ON r.Z_PK = e.ZOWNER", &emails)
 		}
 		if err != nil {
+			if isContextErr(ctx, err) {
+				return nil, err
+			}
 			lastErr = err // a book that is missing (the top-level one often is) or unreadable: the others still count
 			continue
 		}

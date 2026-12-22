@@ -15,6 +15,7 @@ const (
 	UsageLeader     UsageRole              = "leader"
 	UsageWorker     UsageRole              = "worker"
 	UsageUnknown    UsageRole              = "unknown"
+	UsageManual     UsageRole              = "manual"
 	UsageMain       wireids.ConversationID = "main"
 	UsageUnassigned wireids.ConversationID = "unassigned"
 )

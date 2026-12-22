@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, StrictMode, type ReactNode } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagerList } from "../lib/managers";
@@ -150,6 +151,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.resetModules();
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   localStorage.setItem("persona.agentGrouping", "state");
   history.replaceState(null, "", "/persona");
@@ -370,13 +372,14 @@ describe("the complete catalog on the main first screen", () => {
       const at = "2026-01-01T00:00:00Z";
       return <HandoverDialog open todo={{ id: "demo", title: "Example", created_at: at, updated_at: at }} machines={[]} onClose={noop} />;
     }],
-    ["recording handoff", async () => {
-      const { useRecordingHandoff } = await import("../modules/recording/RecordingHandoff");
-      function RecordingHandoff() {
-        useRecordingHandoff(undefined, true);
+    // a module's page reads the roster through the same hook (modules/recording/RecordingHandoff.test.tsx)
+    ["module page", async () => {
+      const { useCompleteAgentSessions } = await import("../lib/sessions");
+      function ModulePage() {
+        useCompleteAgentSessions(true);
         return null;
       }
-      return <RecordingHandoff />;
+      return <ModulePage />;
     }],
   ];
 

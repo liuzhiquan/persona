@@ -745,7 +745,7 @@ test('SshTunnel.probeDirectNow triggers immediate direct reachability check inst
 
   let checks = 0;
   let restored = 0;
-  tunnel.watchDirect(async () => { checks++; return 'https://hub.test:8443/'; }, () => { restored++; });
+  tunnel.watchDirect(async () => { checks++; return 'https://hub.test:8443/'; }, () => { restored++; return true; });
   assert.equal(checks, 0, '120s timer should not have fired yet');
 
   const ok = await tunnel.probeDirectNow();

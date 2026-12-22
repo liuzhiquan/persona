@@ -274,6 +274,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "chat",
     clients: ["web", "ios", "android", "harmony", "macos"],
     variants: [
+      { id: "three-column", titleKey: "settings-ui-layout.variant_conv_three_column", descKey: "settings-ui-layout.variant_conv_three_column_desc", thumb: "enhanced" },
       { id: "default", titleKey: "settings-ui-layout.variant_conv_default", descKey: "settings-ui-layout.variant_conv_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_conv_compact", descKey: "settings-ui-layout.variant_conv_compact_desc", thumb: "compact" },
     ],

@@ -92,13 +92,14 @@ export function isEcho(sent: Sent, user: Seen): boolean {
  *  id, kept across calls) answers none, so the same words sent twice need two copies. The hub's ties go first; then the
  *  rest by words, each the oldest it can: a copy tied to a message here answers no other, and one tied to a message
  *  sent elsewhere only one that went in without an id. */
-export function echoed<T>(sent: T[], users: Seen[], describe: (t: T) => Sent, claimed: Set<string>): Set<T> {
+export function echoed<T>(sent: T[], users: Seen[], describe: (t: T) => Sent, claimed: Set<string>, onMatch?: (sent: T, user: Seen) => void): Set<T> {
   const left = [...sent].sort((a, b) => describe(a).at - describe(b).at);
   const ids = new Set(left.flatMap((t) => describe(t).id ?? []));
   const found = new Set<T>();
   const take = (user: Seen, i: number) => {
     if (i < 0) return;
     found.add(left[i]);
+    onMatch?.(left[i], user);
     left.splice(i, 1);
     if (user.id) claimed.add(user.id);
   };

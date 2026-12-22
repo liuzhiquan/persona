@@ -12,12 +12,6 @@ import (
 
 type AssistantSelectedFile struct{ Name, Path string }
 
-func RenderTaskConversationContext(language, id, title, notes, state string) string {
-	return render("assistant/task_conversation_context", struct {
-		Language, ID, Title, Notes, State string
-	}{language, ContextBody(id), ContextBody(title), ContextBody(notes), state})
-}
-
 func RenderAssistantSelectedFiles(files []AssistantSelectedFile, language string) string {
 	quoted := make([]AssistantSelectedFile, len(files))
 	for i, file := range files {

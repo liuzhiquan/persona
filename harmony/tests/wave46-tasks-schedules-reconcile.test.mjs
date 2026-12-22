@@ -79,6 +79,7 @@ registerHooks({
             revision() { return 0; }
             accepts() { return true; }
             async put(k, v) { this.data.set(k, v); }
+            async keys(prefix = '') { return [...this.data.keys()].filter(k => k.startsWith(prefix)); }
             async get(k) { return this.data.get(k) || ''; }
             async remove(k) { this.data.delete(k); }
             allowHub() {}

@@ -960,11 +960,16 @@ export class AssistantTodoController {
     return this.model.verifyReturnErrors[key] || '';
   }
 
+  /**
+   * Whole-task verification return (#34278): the per-criterion
+   * `POST /api/v1/todos/{id}/criteria/review` route was retired server-side (the hub no longer
+   * announces it; criteria remain read-only acceptance evidence). Returning the task for rework
+   * always goes through the conversation route with the round's `asked_at` so the delivery and
+   * round attribution stay intact.
+   */
   async submitVerifyReturn(
     todoId: string,
     askedAt: string,
-    criterion: string,
-    revision: string,
     conversation: string,
     rawReason: string,
     fallbackReason: string = 'Returned for rework — please review and update.'
@@ -978,13 +983,10 @@ export class AssistantTodoController {
 
     const cleanDraft = (rawReason || '').trim().slice(0, 1000);
     const reason = cleanDraft || fallbackReason;
-    const usesCriterion = !!(criterion && revision);
     const routeConv = (conversation || this.model.conversationId || '').trim();
-    const path = usesCriterion
-      ? this.host.ownerPath('/api/v1/todos/' + segment(id) + '/criteria/review')
-      : routeConv
-        ? this.host.ownerPath('/api/v1/assistant/conversations/' + segment(routeConv) + '/route')
-        : '';
+    const path = routeConv
+      ? this.host.ownerPath('/api/v1/assistant/conversations/' + segment(routeConv) + '/route')
+      : '';
     if (!path || this.host.blocked(path)) return false;
 
     const repository = this.repository;
@@ -996,11 +998,9 @@ export class AssistantTodoController {
     this.model.verifyReturnStates = replaceStringMap(this.model.verifyReturnStates, key, 'busy');
     this.model.verifyReturnErrors = replaceStringMap(this.model.verifyReturnErrors, key, '');
 
-    const body = usesCriterion
-      ? Wire.payload(['criterion', 'revision', 'action', 'reason'], [criterion, revision, 'return', reason])
-      : round
-        ? Wire.payload(['todo_id', 'text', 'asked_at', 'verification'], [id, reason, round, true])
-        : Wire.payload(['todo_id', 'text'], [id, reason]);
+    const body = round
+      ? Wire.payload(['todo_id', 'text', 'asked_at', 'verification'], [id, reason, round, true])
+      : Wire.payload(['todo_id', 'text'], [id, reason]);
 
     try {
       const response = await repository.call(path, 'POST', body, opId, admit, false, undefined, false, undefined, headers);
@@ -1017,13 +1017,9 @@ export class AssistantTodoController {
       const status = Wire.number(errInfo, 'status');
       const code = Wire.text(errInfo, 'code');
       if (status === 409) {
-        if (usesCriterion) {
-          this.model.verifyReturnStates = replaceStringMap(this.model.verifyReturnStates, key, 'stale');
-        } else {
-          this.model.verifyReturnStates = replaceStringMap(this.model.verifyReturnStates, key, 'already');
-          this.model.verifyReturnDrafts = replaceStringMap(this.model.verifyReturnDrafts, key, '');
-          this.model.verifyReturnOpenKeys = this.model.verifyReturnOpenKeys.filter((item: string): boolean => item !== key);
-        }
+        this.model.verifyReturnStates = replaceStringMap(this.model.verifyReturnStates, key, 'already');
+        this.model.verifyReturnDrafts = replaceStringMap(this.model.verifyReturnDrafts, key, '');
+        this.model.verifyReturnOpenKeys = this.model.verifyReturnOpenKeys.filter((item: string): boolean => item !== key);
         await this.host.refreshTodos(run);
         return false;
       }

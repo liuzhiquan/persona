@@ -123,6 +123,13 @@ internal class FakeAudio : VoiceAudio {
         this.listener = listener
         return opens
     }
+    val restarts = mutableListOf<Pair<Int, Int>>()
+    override fun restart(inputRate: Int, outputRate: Int, listener: VoiceAudio.Listener): Boolean {
+        restarts += inputRate to outputRate
+        rates = inputRate to outputRate
+        this.listener = listener
+        return opens
+    }
     override fun play(pcm: ByteArray) { played += pcm }
     override fun playTimed(pcm: ByteArray, stamp: VoiceMediaStamp) {
         played += pcm

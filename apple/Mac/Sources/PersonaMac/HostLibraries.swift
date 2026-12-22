@@ -172,12 +172,20 @@ final class HostLibraries {
         guard let controller, let client = controller.client else { return call.fail(.string("unauthorized")) }
         guard let path = args.first?.asString else { return call.fail(.string("bad_path")) }
         var body: Data?
-        if args.count > 1 {
-            body = try? JSONSerialization.data(withJSONObject: ValueJSON.object(args[1]), options: [.fragmentsAllowed])
+        let managerIndex: Int
+        switch method {
+        case .get, .delete:
+            managerIndex = 1
+        case .post, .put, .patch:
+            if args.count > 1, args[1] != .null {
+                body = try? JSONSerialization.data(withJSONObject: ValueJSON.object(args[1]), options: [.fragmentsAllowed])
+            }
+            managerIndex = 2
         }
+        let manager = args.count > managerIndex ? args[managerIndex].asString.flatMap { $0.isEmpty ? nil : $0 } : nil
         Task { @MainActor in
             do {
-                let data = try await client.call(method, path, body: body)
+                let data = try await client.call(method, path, body: body, manager: manager)
                 call.reply(try ValueJSON.value(data: data))
             } catch let error as HubError {
                 if case .unauthorized = error { controller.hubSaidUnauthorized() }

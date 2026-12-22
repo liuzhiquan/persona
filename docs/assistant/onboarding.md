@@ -63,7 +63,7 @@ Prerequisite: a signed and notarized Mac download containing hub + local compute
 | --- | --- | --- |
 | 1 | Click "Download for Mac" on the website, drag into Applications, and open | — |
 | 2 | On the first screen, choose "Use this Mac as hub" and tap "Start" | Create the database, write hub.json (new defaults in 4.1), and install a LaunchAgent. Automatically count this machine as a computer (`kind: local`, `hub/config.go:208`); detect local Claude Code |
-| 3 | Tap "Allow" when the system asks for local network access | LAN broadcast (mDNS, only with TLS enabled, `hub/mesh_discovery.go:26`) |
+| 3 | Tap "Allow" when the system asks for local network access | LAN broadcast (mDNS, only with TLS enabled, `hub/peer_federation.go`) |
 | 4 | Scan the on-screen QR code with the iPhone camera | One-time pairing code; if the app is not installed, land on the website download page |
 | 5 | The app opens and connects automatically | Deep-link pairing (already wired on three platforms) |
 | 6 | "Connect a model": if logged-in Claude Code is detected, show only "Use this"; otherwise choose a provider and paste a key | Section 4.3 |
@@ -119,7 +119,7 @@ Fields written to a new file:
 
 | Field | New installation | Why |
 | --- | --- | --- |
-| `public.tls_listen` | Bind only the LAN IPv4 address by default: `"<LAN-IP>:18662"`; change to `":18662"` only with `--outside` or when "Use away from home" is enabled later in the app (decision 8) | Persona Link requires TLS (`linkPairable`); mDNS broadcasts only with TLS. Binding only the IPv4 LAN address avoids exposing the port on public IPv6. `tls_listen` accepts an address (`public.go:84` uses `listenTCP`; `mesh_discovery.go:39` parses host). DHCP may change the LAN address; if binding fails at startup, hub must fall back and notify the app. Add this during implementation |
+| `public.tls_listen` | Bind only the LAN IPv4 address by default: `"<LAN-IP>:18662"`; change to `":18662"` only with `--outside` or when "Use away from home" is enabled later in the app (decision 8) | Persona Link requires TLS (`linkPairable`); mDNS broadcasts only with TLS. Binding only the IPv4 LAN address avoids exposing the port on public IPv6. `tls_listen` accepts an address (`public.go:84` uses `listenTCP`; `loopbackOnly` in `peer_federation.go` checks the listen address). DHCP may change the LAN address; if binding fails at startup, hub must fall back and notify the app. Add this during implementation |
 | `public_url` | `http://<LAN-IPv4>:<listen-port>`; for multiple interfaces, choose the default-route interface, unless it is a VPN tunnel (a full-tunnel VPN, whose address changes on reconnect; #11125): then the first private IPv4 on an interface that is not virtual. `public.tls_listen` uses the same address | Currently uses the full hostname (`config.go:215`), which phones often cannot resolve |
 | `admin.first_setup` | `"code"`: setting the first administrator password from the LAN also requires a setup code | Currently only loopback requires a code (`admin_setupcode.go:52`), so someone else on a shared LAN could set the password first. Old hub.json files omit this field and keep their behavior |
 | `machines` | Keep local `kind: local` if herdr or claude exists; remain empty in Docker | Same as today |

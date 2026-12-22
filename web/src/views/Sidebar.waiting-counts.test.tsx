@@ -139,7 +139,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const path = new URL(url, "http://hub.example.com").pathname;
       if (path === "/api/v1/assistant") return Response.json({
-        machine_id: "hub", main: "main", background_supervisor: "background", leaders: ["product", "hidden", "background"], conversations,
+        machine_id: "hub", main: "main", sidebar_derived_nav: false, background_supervisor: "background", leaders: ["product", "hidden", "background"], conversations,
       });
       if (path === "/api/v1/assistant/directions/tree") return Response.json(tree);
       if (path === "/api/v1/todos") return Response.json({ todos });
@@ -185,7 +185,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     const fetchHub = vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url, "http://hub.example.com").pathname;
       if (path === "/api/v1/assistant") return Response.json({
-        machine_id: "hub", main: "main", background_supervisor: supervisor.session_id,
+        machine_id: "hub", main: "main", sidebar_derived_nav: false, background_supervisor: supervisor.session_id,
         conversations: [conv("main", "Persona"), supervisor],
       });
       if (path === "/api/v1/machines") return Response.json({ machines: [{ id: "hub", name: "Hub", online: true }] });
@@ -283,6 +283,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
         return Promise.resolve(Response.json({
           machine_id: "hub",
           main: "main",
+          sidebar_derived_nav: false,
           background_supervisor: "bg-sup",
           leaders: ["dir-alpha", "dir-beta", "dir-hidden", "bg-sup"],
           conversations,
@@ -401,6 +402,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
         return Promise.resolve(Response.json({
           machine_id: "hub",
           main: "main",
+          sidebar_derived_nav: false,
           leaders: ["dir-alpha", "dir-beta"],
           conversations,
         }));

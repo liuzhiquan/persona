@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/host"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 // A tab a start opens runs the user's shell, and its startup files run before anything the node types: oh-my-zsh's

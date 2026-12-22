@@ -64,8 +64,12 @@ class ChildCardCloseUiTest {
         }
     }
 
-    private fun close() = rule.onNode(hasContentDescription("Dismiss card on this device") or
-        hasContentDescription("Close question without answering")).assertIsEnabled()
+    private fun close(): androidx.compose.ui.test.SemanticsNodeInteraction {
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        return rule.onNode(hasContentDescription("Dismiss card on this device") or
+            hasContentDescription("Close question without answering")).assertIsEnabled()
+    }
 
     private fun assertLocalDiscard(request: Interaction, answers: List<Resolution>, discarded: List<String>) {
         assertEquals(listOf(request.id), discarded)

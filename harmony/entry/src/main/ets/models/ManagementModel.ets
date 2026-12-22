@@ -1,3 +1,5 @@
+import type { ModelPickPlan } from '../core/QueuedModelChange';
+import { ModelPickReview, queuedModelPlan, queueRunningModel, readPendingSwitch } from '../core/QueuedModelChange';
 import { sessionModeAvailable, sessionModelLauncher, sessionModeSettingsPage } from './SessionModes';
 import { supportedInterfaceLocale } from '../core/ClientLocale';
 import { ClientModel } from './ClientModel';
@@ -647,16 +649,52 @@ export class ManagementModel {
     return ['default', 'acceptEdits', 'plan', 'auto'].includes(value) || value === 'bypassPermissions' && Wire.bool(data, 'bypass_available');
   }
 
+  private modelPlan(row: ResourceRow, field: string, value: string): ModelPickPlan | undefined {
+    if (field !== 'model' && field !== 'effort') return undefined;
+    const data = row.readData();
+    const running = queueRunningModel(data);
+    return queuedModelPlan(row.modelQueue(), data, this.providerModels, running, field, value,
+      Wire.text(Wire.object(data, 'pending_switch'), 'launcher'), sessionModelLauncher(data));
+  }
+
+  modeWouldChange(row: ResourceRow, field: string, value: string): boolean {
+    const plan = this.modelPlan(row, field, value);
+    return plan ? !!plan.body : Wire.text(row.readData(), field) !== value;
+  }
+
   async saveMode(model: ClientModel, field: string, value: string): Promise<boolean> {
     if (this.saving || this.loading || !this.sessionModeChoice(model, field, value)) return false;
     const row = model.selected, generation = this.generation, scope = model.scope(), target = model.target(row);
     const sid = row.session || row.id;
-    if (Wire.text(row.data(), field) === value) return false;
+    if (!this.modeWouldChange(row, field, value)) return false;
+    const plan = this.modelPlan(row, field, value);
+    const path = '/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/modes';
+    const review = new ModelPickReview(row.readData(), readPendingSwitch(row.readData()), plan);
+    const launcher = sessionModelLauncher(row.readData());
+    const matches = (latest: ResourceRow, cleared: boolean): boolean => {
+      const data = latest.readData();
+      return sessionModeAvailable(latest, field) && sessionModelLauncher(data) === launcher &&
+        review.admits(data, readPendingSwitch(data), this.modelPlan(latest, field, value), cleared);
+    };
+    const admit = (cleared: boolean): boolean => {
+      if (!this.active(model, generation, scope, target) || !this.sessionModeChoice(model, field, value)) return false;
+      if (field !== 'model' && field !== 'effort') return true;
+      // The selected row may be a retained copy while the roster already has a newer session.
+      const latest = model.sessions?.find((item: ResourceRow): boolean => item.machine === row.machine &&
+        (item.session || item.id) === sid && (!item.manager || item.manager === model.profile.manager) &&
+        (!item.group || item.group === model.profile.id));
+      if (plan && !latest) return false;
+      return matches(model.selected, cleared) && (!latest || latest === model.selected || matches(latest, cleared));
+    };
     this.saving = true; this.error = '';
     try {
-      const body = field === 'service_tier' ? buildServiceTierPayload(value) : Wire.payload([field], [value]);
-      await this.call(model, '/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/modes', 'POST', body, '',
-        (): boolean => this.active(model, generation, scope, target) && this.sessionModeChoice(model, field, value));
+      if (plan?.clearLauncher) {
+        const reset = Wire.payload(['launcher', 'from'], [plan.clearLauncher, plan.clearLauncher]);
+        const result = await this.call(model, path, 'POST', reset, '', (): boolean => admit(false));
+        if (!review.acknowledgesClear(result) || !admit(true)) return false;
+      }
+      const body = plan?.body ? plan.body : field === 'service_tier' ? buildServiceTierPayload(value) : Wire.payload([field], [value]);
+      await this.call(model, path, 'POST', body, '', (): boolean => admit(!!plan?.clearLauncher));
       if (!this.active(model, generation, scope, target)) return false;
       await model.refresh();
       return this.active(model, generation, scope, target);

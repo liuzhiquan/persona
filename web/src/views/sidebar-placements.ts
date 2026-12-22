@@ -19,11 +19,16 @@ import type {
 } from "../lib/ui-placements-wire";
 
 export type SidebarHeaderVariant = "icon" | "icon-label";
+export type SidebarConversationVariant = "three-column" | "default" | "compact";
 export type SidebarSpacesVariant = "icon-label" | "icon" | "icon-badge";
 export type SidebarUsageVariant = "summary" | "compact" | "icon";
 
 export function normalizeSidebarHeaderVariant(variant?: string): SidebarHeaderVariant {
   return variant === "icon-label" ? "icon-label" : "icon";
+}
+
+export function normalizeSidebarConversationVariant(variant?: string): SidebarConversationVariant {
+  return variant === "default" || variant === "compact" ? variant : "three-column";
 }
 
 export function normalizeSidebarSpacesVariant(variant?: string): SidebarSpacesVariant {
@@ -313,6 +318,8 @@ export interface ProjectedSidebarConversations {
   recentLimit: number;
   /** Raw projected placement limit when available (`undefined` if unconfigured). */
   limit?: number;
+  /** Effective sidebar conversation layout style (`"three-column"` by default). */
+  variant: SidebarConversationVariant;
   /** Effective scoped list indentation in 4px units and alignment anchor. */
   indent: SidebarConversationIndent;
 }
@@ -333,6 +340,7 @@ export const DEFAULT_SIDEBAR_CONVERSATIONS: ProjectedSidebarConversations = {
   showDirectionDetails: true,
   rowDisplay: DEFAULT_ROW_DISPLAY,
   recentLimit: RECENT_DEFAULT,
+  variant: "three-column",
   indent: DEFAULT_SIDEBAR_CONVERSATION_INDENT,
 };
 
@@ -391,6 +399,7 @@ export function projectSidebarConversations(
     },
     recentLimit: limit === 0 ? Number.MAX_SAFE_INTEGER : limit ?? defaultLimit,
     limit,
+    variant: normalizeSidebarConversationVariant(bucket.variant),
     indent: resolveSidebarConversationIndent(bucket.indent, choice),
   };
 }

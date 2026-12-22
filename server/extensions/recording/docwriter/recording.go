@@ -3,6 +3,7 @@ package docwriter
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
@@ -31,8 +32,11 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 	}
 	endedAt := normalizeEnded(req.EndedAt)
 	now := s.clock().UTC()
-
-	out := &WriteOutcome{DomainID: did, Status: StatusStored}
+	attendance, attendanceProblem := normalizeUploadAttendance(req.Attendance, req.AttendanceBad, u.Kind)
+	out := &WriteOutcome{
+		DomainID: did, Status: StatusStored,
+		Attendance: "off", AttendanceProblem: attendanceProblem,
+	}
 	var receipt kbdoc.CommitReceipt
 	var replayed bool
 
@@ -56,6 +60,8 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 		if exists && cur.Revision > u.Revision {
 			out.Status = StatusStale
 			out.Revision = baseRev
+			out.MetaRevision = cur.Revision
+			out.Attendance = attendanceRole(cur)
 			out.Base = cur.Base
 			out.Next = cur.Next
 			out.Stopped = cur.Stopped()
@@ -73,6 +79,7 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 			return kbdoc.Commit{}, DayFullError{Next: cur.Next}
 		}
 
+		req.Attendance = attendance
 		m := buildUploadMeta(cur, exists, did, u, req, endedAt, now)
 		segs := uploadSegments(u.Segments)
 
@@ -102,6 +109,8 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 
 		out.Base = m.Base
 		out.Next = m.Next
+		out.MetaRevision = m.Revision
+		out.Attendance = attendanceRole(m)
 		out.Stopped = m.Stopped()
 		out.Complete = m.Complete
 		out.TitleDue = titleDue(m)
@@ -134,6 +143,32 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 	return out, nil
 }
 
+// normalizeUploadAttendance mirrors the legacy upload rule: a bad role or a
+// role on a non-meeting turns attendance off and reports why without failing
+// the transcript upload. The empty stored role is reported to clients as "off".
+func normalizeUploadAttendance(raw string, bad bool, kind materialalgo.UploadKind) (role, problem string) {
+	role = strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case bad:
+		return "", "unknown_role"
+	case role == "" || role == "off":
+		return "", ""
+	case role != "participant" && role != "listener":
+		return "", "unknown_role"
+	case kind != materialalgo.KindMeeting:
+		return "", "not_meeting"
+	default:
+		return role, ""
+	}
+}
+
+func attendanceRole(m *Meta) string {
+	if m == nil || m.Attendance == "" || m.Trimmed() {
+		return "off"
+	}
+	return m.Attendance
+}
+
 // buildUploadMeta maps a cleaned upload onto the current meta, replacing the
 // fields the upload owns and carrying every other field forward.
 func buildUploadMeta(cur *Meta, exists bool, did kbdoc.DomainID, u materialalgo.Upload, req PutRecordingRequest, endedAt time.Time, now time.Time) *Meta {
@@ -161,6 +196,10 @@ func buildUploadMeta(cur *Meta, exists bool, did kbdoc.DomainID, u materialalgo.
 	m.Complete = req.Complete
 	m.Kind = Kind(u.Kind)
 	m.Calendar = mapCalendar(u.Calendar)
+	// The upload owns the main-chat attendance role. The separate meeting-room
+	// endpoint updates meeting.json and must not be used for this field.
+	m.Attendance = req.Attendance
+	m.AttendingSession = nil
 
 	if m.Kind == KindDay {
 		m.Day = u.Day

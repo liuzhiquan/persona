@@ -252,6 +252,7 @@ type Recording struct {
 	ImportedMeeting *MeetingRef  `json:"imported_meeting,omitempty"`
 	Items           []string     `json:"items,omitempty"`
 	MatchedRev      int64        `json:"matched_rev,omitempty"`
+	MatchVersion    int          `json:"match_version,omitempty"`
 	MinutesState    MinutesState `json:"minutes_state,omitempty"`
 	MinutesAsked    bool         `json:"minutes_asked,omitempty"` // the user asked for minutes: a meeting whatever its kind
 	// MinutesRev is the revision minutes.json was made from (0: none, or asked to be made again); MinutesVersion counts

@@ -142,10 +142,9 @@ Do what the issue asks; list other work worth doing at the end of the PR and lea
 ## Build and verify
 
 Run the checks for what you changed, once, and the affected-area entries once at the end; don't re-run passing checks or
-benchmark unless asked. For a hard-to-reproduce bug or a risky migration, check as much as you need. Portable entries are
-`scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`, `scripts/ci/apple.sh`, `scripts/ci/scripts.sh`,
-`scripts/ci/runtimes.sh`; every change also runs `python3 scripts/privacy_check.py`. Docs changes run the path, section,
-wire and Go-path tests. Exact commands and release gates are in [development-workflow.md](docs/operations/development-workflow.md#build-and-verify).
+benchmark unless asked. Portable entries are `scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`,
+`scripts/ci/apple.sh`, `scripts/ci/scripts.sh`, `scripts/ci/runtimes.sh`; every change also runs `python3 scripts/privacy_check.py`.
+Docs changes run the path, section, wire and Go-path tests; see [development-workflow.md](docs/operations/development-workflow.md#build-and-verify) for commands and exemptions.
 
 ## Most common pitfalls
 

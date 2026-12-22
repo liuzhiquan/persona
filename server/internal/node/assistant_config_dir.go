@@ -74,12 +74,13 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 		n.mu.Unlock()
 		running := false
 		if p != nil {
+			subagentBusy := p.agent == "claude" && p.alive() && n.hasRunningSubagent(id)
 			p.mu.Lock()
 			if selected == "" {
 				selected = p.model.ConfigDir
 			}
 			running = p.alive() && p.launcher == launcher && sameAssistantProfile(p.model.ConfigDir, selected)
-			held = running || p.alive() && p.workingLocked()
+			held = nodekit.AssistantProfileHeld(running, p.alive(), p.workingLocked(), p.releaseCompaction, subagentBusy)
 			p.mu.Unlock()
 		}
 		// When one id has several copies, the newest is the conversation (transcriptPath).
@@ -157,8 +158,9 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 	if err != nil {
 		return "", err
 	}
-	// Another launcher's private profile this one is signed out of: resume where it is signed in (#11694). Not for a
-	// start that names this very profile (a spawn after the send resolved it), nor for a launcher with a profile of its own.
+	// Another non-managed shell launcher's private or external profile this one is signed out of: resume where it is
+	// signed in (#11694). Not for a start that names this very profile (a spawn after the send resolved it), nor for a
+	// launcher with a profile of its own.
 	if resume && !itself && !held {
 		if pinned, err := normalize(asked); asked == "" || err == nil && !sameAssistantProfile(pinned, selected) {
 			if own, err := ownProfile(); err == nil && own == "" {
@@ -209,8 +211,8 @@ func (n *Node) assistantProfileSelection(ctx context.Context, id, launcher, aske
 //   - a non-managed wrapper launcher that sets its own CLAUDE_CONFIG_DIR runs there (unless an Agent-SDK-started
 //     conversation keeps running `command claude`);
 //   - an existing conversation checks its recorded, live, or transcript profile unless that profile is another
-//     launcher's private profile (<data dir>/profiles/<other>), in which case launcher checks its own new-conversation
-//     profile;
+//     non-managed launcher's private profile (<data dir>/profiles/<other>) or external shell launcher CLAUDE_CONFIG_DIR,
+//     in which case launcher checks its own new-conversation profile;
 //   - otherwise (or when conversation has no recorded or transcript profile), it resolves the new-conversation profile:
 //     asked (e.g. "legacy"), else the launcher's own profile, else Persona's private profile (<data dir>/profiles/<launcher>).
 func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation, asked string) (string, bool, error) {
@@ -340,6 +342,10 @@ func (n *Node) assistantAuthProfile(ctx context.Context, launcher, conversation,
 		profile := n.assistantConfigPath(selected)
 		owner := filepath.Base(profile)
 		if owner != launcher && n.privateProfile(profile) && sameScopePath(profile, filepath.Join(n.assistantProfilesRoot(), owner)) {
+			sel, err := newProfile()
+			return sel, false, err
+		}
+		if _, managed := n.managedLauncher(launcher); !managed && n.isOtherShellLauncherProfile(ctx, conversation, launcher, selected, nil) {
 			sel, err := newProfile()
 			return sel, false, err
 		}

@@ -22,6 +22,7 @@ type channelSpec struct {
 	ID       string            `json:"id"`
 	AuthMode string            `json:"auth_mode"`
 	Rev      string            `json:"rev,omitempty"`
+	Scope    string            `json:"scope,omitempty"`
 	Env      map[string]string `json:"env,omitempty"`
 }
 

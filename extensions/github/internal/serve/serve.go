@@ -173,7 +173,8 @@ type (
 		Args json.RawMessage `json:"args,omitempty"`
 	}
 	CallResult struct {
-		Text string `json:"text,omitempty"`
+		Text       string `json:"text,omitempty"`
+		MessageRef string `json:"message_ref,omitempty"`
 	}
 	// DescribeResult is what the card says about a write (connector.Actions.Describe).
 	DescribeResult struct {
@@ -424,9 +425,9 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		if p.RequestID == "" {
 			return nil, errors.New("recall.do without a request_id")
 		}
-		return s.recallOnce.doContext(ctx, p.RequestID, func() (wire.ConnectorRecallDoResult, error) {
+		return s.recallOnce.doContextKeep(ctx, p.RequestID, func() (wire.ConnectorRecallDoResult, error) {
 			return recallDo(ctx, recall, p), nil
-		})
+		}, cacheRecallResult)
 	case MActions:
 		a, ok := connector.As[connector.Actions](c)
 		if !ok {
@@ -584,11 +585,16 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, errors.New("actions.do without a request_id")
 		}
 		return s.once.doContext(ctx, p.RequestID, func() (CallResult, error) {
-			text, err := a.Do(ctx, p.Name, p.Args)
-			return CallResult{Text: text}, err
+			out, err := a.Do(ctx, p.Name, p.Args)
+			return CallResult{Text: out.Text, MessageRef: out.MessageRef}, err
 		})
 	}
 	return nil, ext.UnknownMethod(InPlugin(method))
+}
+
+// cacheRecallResult keeps only known-gone outcomes. A failure may be retried explicitly with the same request id.
+func cacheRecallResult(result wire.ConnectorRecallDoResult, err error) bool {
+	return err == nil && (result.Status == wire.ConnectorRecallOutcomeDone || result.Status == wire.ConnectorRecallOutcomeAlreadyRecalled)
 }
 
 // recallDo turns the connector's error classes into the protocol's closed outcome set. A handled recall answer is
@@ -709,6 +715,12 @@ func (w *writes[T]) do(id string, run func() (T, error)) (T, error) {
 }
 
 func (w *writes[T]) doContext(ctx context.Context, id string, run func() (T, error)) (T, error) {
+	return w.doContextKeep(ctx, id, run, func(T, error) bool { return true })
+}
+
+// doContextKeep also chooses whether a completed result enters the replay cache. Concurrent callers still share the
+// running operation; a result that is not kept can be tried again under the same id after it finishes.
+func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T, error), keep func(T, error) bool) (T, error) {
 	var zero T
 	w.mu.Lock()
 	if prev, ok := w.running[id]; ok {
@@ -741,15 +753,17 @@ func (w *writes[T]) doContext(ctx context.Context, id string, run func() (T, err
 	w.mu.Lock()
 	cur.res, cur.err = res, err
 	delete(w.running, id)
-	if w.done == nil {
-		w.done = map[string]*write[T]{}
-	}
-	w.done[id] = cur
-	w.order = append(w.order, id)
-	if len(w.order) > doneMost {
-		delete(w.done, w.order[0])
-		w.order[0] = ""
-		w.order = w.order[1:]
+	if keep(res, err) {
+		if w.done == nil {
+			w.done = map[string]*write[T]{}
+		}
+		w.done[id] = cur
+		w.order = append(w.order, id)
+		if len(w.order) > doneMost {
+			delete(w.done, w.order[0])
+			w.order[0] = ""
+			w.order = w.order[1:]
+		}
 	}
 	close(cur.done)
 	w.mu.Unlock()

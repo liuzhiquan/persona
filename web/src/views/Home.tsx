@@ -104,7 +104,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       !handled.has(todo.id) && !todo.view?.asks?.some((a) => a.interaction && pending.has(a.interaction)) &&
       !todo.agents?.some((a) => !a.released_at && waiting.has(agentKey(a))));
   }, [todos, taskSessions, taskRows, cards, dialogs, current, recheck]);
-  const recap = useMemo(() => recapRows(brief, today), [brief, today]);
+  const recap = useMemo(() => recapRows(brief, today, routines ?? []), [brief, today, routines]);
   const follow = useMemo(() => followRows(tasks, now), [tasks, todayDate]); // eslint-disable-line react-hooks/exhaustive-deps -- by the day
   const agenda = agendaRows(today, todos, routines ?? [], now);
 
@@ -119,7 +119,8 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   );
 
   const done = recap.filter((r) => r.ok).length;
-  const failed = recap.length - done;
+  // a switched-off routine's failure stays in the list as history but is not one to see to now
+  const failed = recap.filter((r) => !r.ok && !r.stopped).length;
   const meetings = agenda.filter((r) => r.kind === "meeting").length;
   const pressing = failed > 0 || needs > 0 || follow.rows.some((r) => r.due === "today" || r.due === "overdue");
   // the page's light takes the colour of what matters most this morning: something to see to, else all calm
@@ -167,7 +168,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   <DecisionRevalidationGroup todos={recheck} interactions={interactions} />
                 </Suspense>
               )}
-              <Yesterday rows={recap} fromBrief={Boolean(brief)} />
+              <Yesterday rows={recap} fromBrief={Boolean(brief)} now={now} />
               <FollowUps rows={follow.rows} moreOverdue={follow.moreOverdue} showFollowAll={overviewHeaderPlacement.showFollowAll} />
               <Today rows={agenda} now={now} />
             </div>

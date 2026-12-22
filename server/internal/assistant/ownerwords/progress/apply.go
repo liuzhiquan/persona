@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/triage"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -214,7 +215,8 @@ func (p *Progress) applyOne(ctx context.Context, st Store, name, value string, n
 		task := newTaskID(id)
 		words := lines[i].Text
 		head, _, _ := strings.Cut(strings.TrimSpace(words), "\n")
-		if err := p.host.CreateTask(ctx, task, textfmt.Cut(head, newTitleMost), words, ""); err != nil {
+		origin, directionID := triage.LineOriginDirection(ctx, st, lines[i])
+		if err := p.host.CreateTask(ctx, task, textfmt.Cut(head, newTitleMost), words, "", origin, directionID); err != nil {
 			return "", err
 		}
 		return "progress_settled_opened", correct(ctx, st, id, modapi.OwnerUtteranceVerdictNewTask, task, now)
@@ -248,7 +250,8 @@ func (p *Progress) applySuggestion(ctx context.Context, st Store, raw, value str
 		return "progress_settled_not_task", nil
 	}
 	task := newTaskID(x.line.ID)
-	if err := p.host.CreateTask(ctx, task, textfmt.Cut(x.title, newTitleMost), x.line.Text, ""); err != nil {
+	origin, directionID := triage.LineOriginDirection(ctx, st, x.line)
+	if err := p.host.CreateTask(ctx, task, textfmt.Cut(x.title, newTitleMost), x.line.Text, "", origin, directionID); err != nil {
 		return "", err
 	}
 	for _, l := range x.lines {

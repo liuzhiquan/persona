@@ -63,10 +63,62 @@ task detail). A task without a pipeline draws nothing at all: no banner, no empt
 already says it has none, no loading strip and no pipeline request. The plan card keeps the "single Agent / role
 pipeline" choice, and `task_plan.role_pipeline` can start one directly.
 
-When the current stage's Agent of an active pipeline stops without a receipt (cut off by an error, held by a usage
-limit, or never started), the stage line, the compact rail and the direction card say the task's own status in the
-task's word and tone, as the task's row and header do, and mark that stage stopped. The document itself stays
-`running`: nothing is inferred from an Agent stopping, and the pipeline's own word returns when the Agent continues.
+Every surface reads the server-projected `role_pipeline.effective_state` instead of guessing from the stored
+document's `state` alone. The summary fuses the stored pipeline document, the task's lifecycle and wait state, and the
+bound current-stage session's live state:
+
+| `effective_state` | Meaning |
+| --- | --- |
+| `ready`, `running`, `rework`, `pending_review`, `needs_user`, `completed`, `cancelled` | The pipeline document's own state, unchanged. `completed` requires a genuine final passing receipt; a legacy document that stored `completed` without one projects as `closed`, never green. |
+| `blocked` | The stored pipeline is `needs_user` (for example a handoff could not start, a workspace is not a Git repository, or the rework budget is exhausted) but no real owner decision is open. `needs_user` is projected only while the task is open and either an unanswered decision card asks the owner or the supervision state is `needs_user`; without an open decision, a pipeline waiting on the owner projects as `blocked` (orange attention, showing `last_finding`) and is never counted as "Needs you". If a bound current-stage session is actively working, it projects as `rework` when the task is reworking and `running` otherwise. Owner-wait kinds (`owner_decision`, `owner_action`) are decision waits, not `task_waiting`; `blocked`, `needs_user` and `rework` keep the current-stage and `!` marker. |
+| `receipt_missing` | The bound current-stage Agent stopped normally without delivering a structured receipt. |
+| `interrupted`, `usage_limit`, `failed` | The bound current-stage Agent stopped with a turn error, is waiting on a provider usage limit, or the task failed to start. |
+| `task_waiting` | The task moved to a temporary external wait the pipeline does not drive (for example waiting on a PR or a parked task). The pipeline document stays active and recoverable: when the wait ends or a watch wakes the task, its stages and receipts continue or can still receive a rework. |
+| `closed` | The task was accepted, cancelled, closed or taken over while the pipeline was active. A task is only permanently closed by one of these terminal outcomes; a temporary park or wait never closes the pipeline. |
+
+The stored document itself is never rewritten to fabricate completion: stages without an accepted done receipt in the
+current round stay `done: false`, a `changes` verdict or a blocked receipt is never a pass, and a parallel verification
+group is done only when every seat passed the same locked commit with accepting receipts. Accepting a `needs_user` or
+otherwise unpassed pipeline closes it as `closed` (`closed_reason: task_accepted`) without setting `completed` or
+`FinalPassed`; the UI never paints such a pipeline green. A pipeline whose final stage genuinely passed keeps its passed
+stage `done: true` after it closes. Parallel seats of a closed, paused or superseded round never project as `running`.
+The pipeline's own word returns when the Agent continues. A real startup failure stays `failed` and remains visible
+in every Web pipeline entry point even when the failed task row also carries `done_at`. `effective_state` is an
+optional additive field in the Task wire contract (N-1 compatible: an older manager omits it, and clients then fall
+back to the task's own status for the same word and tone).
+
+Each task summary carries the pipeline document `revision`; Web surfaces match a hydrated summary only to the same
+revision (or every bounded field from an older manager that omits it) and normalize residual `running` parallel
+seats outside an active current group. A parallel stage that already completed its locked group head and common round
+stays `done` on historical rounds even after later rework rounds reset the current seats.
+
+When a running collaboration pipeline receives `task_review(verdict="rework")` while its current stage is a read-only
+review or verify stage, the server validates the pipeline transition before writing the review ledger, routes the
+rework through the orchestration back to the nearest earlier writable producing stage (within `max_rework_rounds`),
+preserves the full structured checks, handoff commit/artifact and note in the rework record, releases the prior
+parallel verification seats, and dispatches the writable stage instead of sending the rework text to the read-only
+reviewing session. A read-only stage with no writable producer, an exhausted pipeline rework budget, an unreadable
+pipeline or an unfinished handoff is refused with an explicit error and no ledger, feed or pipeline side effects. A
+committed reroute claims its durable delivery synchronously so startup reconciliation can recover a lost reply. The
+review ledger write and the pipeline transition, including the prepared handoff claim, commit atomically through the
+same database transaction when both stores exist; a conflict or state change between preflight and commit is retried
+from a fresh pipeline snapshot and, if the pipeline changed or persistently conflicts, returns a retryable error
+instead of falling back to an ordinary send. A failed claim, handoff or pipeline save is reported back to the caller
+rather than swallowed, and a committed rework never reports success before its route is persisted. In a non-Git
+workspace a writable stage stays in the task workspace without creating a worktree and reuses a compatible producer
+session; if a handoff is truly blocked the projection is `blocked`, not a fake `needs_user` decision card. When
+the task is accepted, cancelled, closed or taken over by a new agent, the server explicitly closes the active pipeline
+(`closed_reason`/`closed_at`) while keeping every accepted attempt and incomplete stage record; parking only projects
+`effective_state: task_waiting`. Owner feedback on a `user_check` task reopens it and synchronously applies the same
+pipeline rework, returning the feedback to the writable producing stage instead of relaying it to the review session;
+a persisted round marker and deterministic request key make a failed reopen, pipeline save or feed write retryable in
+the same acceptance round without duplicating the rework round, feed item or Agent delivery. The rework's
+`request_key` is a server-internal idempotency field persisted for that recovery; clients receive it only as optional
+metadata alongside `checks` and never derive workflow state from it. An owner Pass completes
+the pipeline as `task_review(accepted)` would, and a pipeline save failure returns an error instead of reporting the
+Pass as successful. Structured checks preserve the full multiline note and each check's `artifacts`; an older manager
+omitting `revision` or the `blocked` state still renders through the documented fallback without ever showing
+"Needs you" for a non-decision block.
 
 Upgrading an open single-Agent task by hand is a low-frequency secondary action: with the Labs switch on, its `⋯`
 menu offers **Run as a role pipeline…**, which opens a dialog with the stage composer. If the task already has a
@@ -107,6 +159,12 @@ final review's `pass` moves the pipeline to `pending_review`; nothing is inferre
 
 A review's `changes` sends the work back to the previous stage, at most `max_rework_rounds` times, carrying the review's
 findings, the commit and the summary. At the cap, or on a blocked report, the pipeline moves to `needs_user`.
+`task_review(verdict="rework")` on an active read-only review or verify stage follows the same orchestration path: it
+reopens the nearest earlier writable producing stage as a rework round and dispatches that stage, never the read-only
+reviewer session. When no earlier writable stage exists, the rework is refused there instead of being sent to the
+read-only session. A task accepted, cancelled, closed or taken over settles the active pipeline as `cancelled` with its `closed_reason`;
+a temporary parked wait does not. Stage `done` remains true only for the current stage with a genuine accepted passing
+done receipt in the current round (or an earlier stage whose accepted receipt was not reopened).
 
 The same transitions are available over REST for apps and tests:
 
@@ -119,7 +177,9 @@ The same transitions are available over REST for apps and tests:
 | `POST /api/v1/todos/{id}/pipeline/cancel` | stop it |
 
 Every write is compare-and-set on the row's revision, so a receipt based on a stale view is refused (`pipeline_conflict`)
-and retried once. The document survives a Manager restart because the row is the state.
+and retried once. The document survives a Manager restart because the row is the state. Pipeline summaries include a `revision` field
+additive to the Task wire contract (N-1 compatible: older managers omit it and clients fall back to `updated_at` and
+field comparison); `effective_state` also includes the additive `blocked` value.
 
 ### Read-only parallel verification group (optional)
 
@@ -147,9 +207,45 @@ seat concurrently through the unified `/model-roles` resolution: each seat uses 
 channel, model and effort, is forced into `capability=readonly` with `enforce_readonly=true` (wire `permission_mode=plan`
 for older-node compatibility; on Claude the node launches in `default` (ask) mode under its fail-closed default-deny
 `PreToolUse` `readonlyguard` while keeping `PermissionRequest` / hub capability rules as a second gate, and Codex keeps
-its read-only sandbox), and receives the English
-single-source seat prompt naming its own `@role` and the exact commit SHA. Each seat is persisted and linked to the
-to-do as soon as its own start returns, so an early report is supervised while sibling starts are in flight. Before
+its read-only sandbox). Local read-only Codex threads on macOS and Linux receive a scoped `persona_reports` MCP
+channel with a session-lifetime reusable grant token, for both direct terminal starts (process-scoped: the token
+reaches only the launched Codex process and its reporting helper, never argv or the shared daemon environment) and
+prepared shared-daemon threads (thread-scoped: the token rides in that thread's `thread/start` config, not the TUI
+or daemon process environment), so stage reports reach the supervisor without writing the sandboxed report outbox.
+For a direct terminal start, `codex-start` injects `PERSONA_HOME` and the token into the launched Codex process
+environment, `mcp_servers.persona_reports.env_vars` inherits those two variables into the helper only, and
+`shell_environment_policy.set` clears the token for model shell commands. A prepared shared-daemon thread cannot
+inherit the pane's process environment, so its `thread/start` config carries `PERSONA_HOME`, the token and the
+reporting tool-set variables literally in `mcp_servers.persona_reports.env`. Both routes enable the same eight-tool
+allowlist and use `mcp_servers.persona_reports.enabled_tools`; the Hub and helper filter the catalog to that
+allowlist, skip generic scene folding/deferred loading, and keep session authentication, so the helper always sees
+the whole permitted reporting catalog (including `todo_repositories_get`) rather than a folded subset. Prepared
+threads are accepted only after `mcpServerStatus/list` verifies `persona_reports` is loaded, connected, has no
+tool-discovery error, exposes the session-independent tools (`report_to_supervisor`, `todo_decisions`,
+`todo_repositories_get`) and no unauthorized tool; before the grant is bound to a session, a production Hub omits
+session-scoped `expand_event` (and possibly scope-gated A2A tools), which readiness accepts while execution still
+enforces the eight-tool allowlist and grant session authentication. The node restricts the grant to the verified
+local `personad mcp` helper (same user, exact `mcp` argument, and an OS file image matching either the issuance
+binary image or the current node binary; a different file at the same path is rejected, while a deleted old issued
+image path stays valid for its already-running helper) and the live session pane. Waiting-row promotion atomically
+moves the pane binding, state and grant from the placeholder ID to the normalized public thread ID (including a
+non-default Codex home), and a pane identified as a different Codex session revokes the old grant immediately;
+only an unidentified startup window without an identified conflict is allowed. A stop or close revokes only after
+exit/close is confirmed; a refused guard or terminal failure does not revoke early. Transport resume keeps the same
+Node and grants, a same-process logical reconnect carries the shared registry across the new Node generation and
+re-verifies live presence per terminal host (an unobserved host keeps its grants pending instead of revoking them),
+and only Node process restart/exit ends all grants (old-process tokens are stale; after a restart a new-version
+helper matching the current binary reaches the stale-grant response while an old-version helper that matches neither
+image is refused at the peer boundary). Prepared first-message failure also revokes. Explicit `--remote`
+app-servers keep no local channel, and an active `PERSONA_LAUNCH_EXEC_HOOK` disables local reporting and refuses
+token-bearing launches. A task start with explicit
+effort uses `codex_effort_fallback: notify`: if the shared daemon cannot prepare the effort, the node returns
+`codex_effort_terminal` instead of silently switching to the terminal; after the hub records the fallback notice it
+retries with `announced` and terminal fallback proceeds (`bypassPermissions` announces up front without a notice).
+Each
+seat receives the English single-source seat prompt naming its own `@role` and the exact commit SHA. Each seat is
+persisted and linked to the to-do as soon as its own start returns, so an early report is supervised while sibling
+starts are in flight. Before
 the previous stage's Agent is released, its session is recorded in `stage_sessions`, so rework or a later stage can
 hand off from it. The task's compact summary (`role_pipeline.stages[].verify_seats`) projects each seat's role and
 live state for the rails.

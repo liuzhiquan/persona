@@ -292,7 +292,7 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 				return
 			}
 		}
-		page, err := index.Query(opts)
+		page, err := index.QueryContext(r.Context(), opts)
 		if err != nil {
 			sessionListErr(w, err)
 			return
@@ -329,7 +329,7 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 		writeJSON(w, counts)
 		return
 	}
-	page, err := index.Query(opts)
+	page, err := index.QueryContext(r.Context(), opts)
 	if err != nil {
 		sessionListErr(w, err)
 		return

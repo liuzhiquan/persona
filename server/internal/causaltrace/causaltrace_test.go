@@ -20,8 +20,15 @@ func TestTraceparentAndLineageValidation(t *testing.T) {
 	tp := causaltrace.TraceparentOf(ctx)
 	snap := slot.Snapshot()
 	gotTID, gotSID, flags, ok := causaltrace.ParseTraceparent(tp)
-	if !ok || gotTID != snap.TraceID() || gotSID != snap.SpanID() || flags != 1 {
-		t.Fatalf("ParseTraceparent(%q) = (%q,%q,%d,%v)", tp, gotTID, gotSID, flags, ok)
+	if !ok || gotTID != snap.TraceID() || gotSID != snap.SpanID() || flags != 0 {
+		t.Fatalf("ParseTraceparent(%q) = (%q,%q,%d,%v): a request nothing traces hands on an unsampled trace", tp, gotTID, gotSID, flags, ok)
+	}
+	// once the hub traces the request, the slot's span is the hub's span, sampled (#38442); a bad id changes nothing
+	slot.Follow("not-a-span-id")
+	slot.Follow("00f067aa0ba902b7")
+	if gotTID, gotSID, flags, ok = causaltrace.ParseTraceparent(causaltrace.TraceparentOf(ctx)); !ok || gotTID != snap.TraceID() ||
+		gotSID != "00f067aa0ba902b7" || flags != 1 {
+		t.Fatalf("after Follow: (%q,%q,%d,%v)", gotTID, gotSID, flags, ok)
 	}
 	for _, bad := range []string{
 		"", "00-00000000000000000000000000000000-00f067aa0ba902b7-01",

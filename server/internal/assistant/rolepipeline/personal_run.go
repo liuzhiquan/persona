@@ -46,8 +46,9 @@ type PersonalHost interface {
 	// Send calls a personal Agent tool with the originating device (empty for a background lease).
 	Send(ctx context.Context, name string, args json.RawMessage, device string) (proto.ToolResult, bool)
 	// Advance follows an applied receipt: the review wake-up or the next stage's dispatch.
-	Advance(ctx context.Context, saved *assistantwire.RolePipeline, decision assistantwire.RolePipelineDecision)
+	Advance(ctx context.Context, saved *assistantwire.RolePipeline, decision assistantwire.RolePipelineDecision, now time.Time)
 	Logf(format string, args ...any)
+	Release(ctx context.Context, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID)
 }
 
 // CheckTurn admits a receipt only from the live turn of a personal stage, and never a turn's receipt elsewhere.
@@ -152,7 +153,7 @@ func FinishTurn(ctx context.Context, h PersonalHost, p *assistantwire.RolePipeli
 		}
 		return
 	}
-	h.Advance(ctx, saved, decision)
+	h.Advance(ctx, saved, decision, time.Now())
 }
 
 // PollTurn reads one to-do's live turn and applies its receipt, or saves a change to its waiting flag.

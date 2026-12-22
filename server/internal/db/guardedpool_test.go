@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,6 +157,34 @@ func TestGuardedPoolReentrantDefaultModeCountsOnly(t *testing.T) {
 	}
 	if got := d.PoolStats().ReentrantAcquireTotal; got != 1 {
 		t.Fatalf("an ended transaction's ctx counted as re-entry: %d", got)
+	}
+}
+
+// A re-entry is logged once a minute per pool method the caller used, not once for every method: two re-entries
+// through QueryRow log one line, a third through Exec its own. (A wrapper frame around acquire once made every
+// re-entry share one site.)
+func TestGuardedPoolReentrantLogsOncePerMethod(t *testing.T) {
+	d, sink := guardedTestDB(t, AllSets, WithMaxConns(2))
+	err := d.TransactionContext(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := readPoolInsideTransaction(ctx, d); err != nil {
+				return err
+			}
+		}
+		_, err := d.pool.Exec(ctx, `SELECT 3`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("default mode refused a re-entrant acquire: %v", err)
+	}
+	if got := d.PoolStats().ReentrantAcquireTotal; got != 3 {
+		t.Fatalf("db_pool_reentrant_acquire_total = %d, want 3", got)
+	}
+	if got := strings.Count(sink.text(), "re-entrant acquire:"); got != 2 {
+		t.Fatalf("%d re-entry log lines, want 2 (QueryRow once, Exec once):\n%s", got, sink.text())
 	}
 }
 
@@ -338,5 +367,160 @@ func TestGuardedPoolRoleSuffixOnConfiguredName(t *testing.T) {
 	}
 	if name != AppManager+"-custom:bg" {
 		t.Fatalf("application_name = %q", name)
+	}
+}
+
+func TestAbnormalCooldownProgression(t *testing.T) {
+	want := []time.Duration{
+		0,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+		400 * time.Millisecond,
+		800 * time.Millisecond,
+		1600 * time.Millisecond,
+		2000 * time.Millisecond,
+		2000 * time.Millisecond,
+	}
+	for streak, expected := range want {
+		if got := abnormalCooldownFor(streak); got != expected {
+			t.Fatalf("abnormalCooldownFor(%d) = %s, want %s", streak, got, expected)
+		}
+	}
+}
+
+// TestGuardedPoolAbnormalDestroyThrottleBoundsServerBackends verifies that
+// connectPool configures MaxConnIdleTime=5m and that repeated slow queries
+// cancelled by short Go context timeouts do not multiply server-side Postgres
+// backends beyond a tight bound above MaxConns, while normal traffic recovers
+// cleanly once the stall ends.
+func TestGuardedPoolAbnormalDestroyThrottleBoundsServerBackends(t *testing.T) {
+	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("PERSONA_TEST_DATABASE_URL not set")
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	appPrefix := fmt.Sprintf("persona-throttle-%d", time.Now().UnixNano())
+	const maxConns = 3
+	d, err := Attach(t.Context(), url+sep+"application_name="+appPrefix, ManagerSet,
+		WithPoolRole(PoolForeground), WithMaxConns(maxConns),
+		WithRolePool(PoolControl, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	if got := d.pool.Config().MaxConnIdleTime; got != 5*time.Minute {
+		t.Fatalf("MaxConnIdleTime = %s, want 5m", got)
+	}
+
+	fgApp := appPrefix + ":fg"
+	stopPoll := make(chan struct{})
+	var peakBackends atomic.Int32
+	var pollWG sync.WaitGroup
+	pollWG.Go(func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var count int32
+			qctx, qcancel := context.WithTimeout(context.Background(), time.Second)
+			err := d.QueryRow(Control(qctx), `SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`, fgApp).Scan(&count)
+			qcancel()
+			if err == nil {
+				for {
+					prev := peakBackends.Load()
+					if count <= prev || peakBackends.CompareAndSwap(prev, count) {
+						break
+					}
+				}
+			}
+			select {
+			case <-stopPoll:
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+
+	// Drive 24 slow-query cancellations with short Go ctx deadlines across 6 concurrent
+	// workers. Without teardown slot cooldown and dial throttling, each wave of asyncClose
+	// would multiply active Postgres backends to several times MaxConns.
+	var burstWG sync.WaitGroup
+	for range 6 {
+		burstWG.Go(func() {
+			for range 4 {
+				qctx, qcancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+				var ignored any
+				_ = d.QueryRow(qctx, `SELECT pg_sleep(1.5)`).Scan(&ignored)
+				qcancel()
+			}
+		})
+	}
+	burstWG.Wait()
+	close(stopPoll)
+	pollWG.Wait()
+
+	stats := d.PoolStats()
+	if stats.AbnormalDestroyTotal == 0 {
+		t.Fatalf("expected abnormal destroys during short-ctx slow-query burst, got stats=%+v", stats)
+	}
+	if peak := peakBackends.Load(); peak > maxConns+2 {
+		t.Fatalf("peak server backends for %s = %d (maxConns=%d), expected throttling to prevent backend multiplication", fgApp, peak, maxConns)
+	}
+
+	// Normal recovery must succeed cleanly once the burst ends.
+	recoverCtx, recoverCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer recoverCancel()
+	var answer int
+	if err := d.QueryRow(recoverCtx, `SELECT 42`).Scan(&answer); err != nil || answer != 42 {
+		t.Fatalf("pool failed to recover after abnormal-destroy burst: answer=%d err=%v", answer, err)
+	}
+}
+
+func TestHubPoolLimitsFromEnvDefaultsBoundsAndClamping(t *testing.T) {
+	cases := []struct {
+		name        string
+		primaryEnv  string
+		controlEnv  string
+		wantPrimary int32
+		wantControl int32
+	}{
+		{name: "defaults when unset", wantPrimary: 8, wantControl: 2},
+		{name: "explicit valid values", primaryEnv: "12", controlEnv: "4", wantPrimary: 12, wantControl: 4},
+		{name: "trimmed minimums", primaryEnv: " 1 ", controlEnv: " 1 ", wantPrimary: 1, wantControl: 1},
+		{name: "clamped ceilings", primaryEnv: "999", controlEnv: "100", wantPrimary: 64, wantControl: 16},
+		{name: "zero falls back to default", primaryEnv: "0", controlEnv: "0", wantPrimary: 8, wantControl: 2},
+		{name: "negative falls back to default", primaryEnv: "-5", controlEnv: "-1", wantPrimary: 8, wantControl: 2},
+		{name: "non numeric falls back to default", primaryEnv: "abc", controlEnv: "2x", wantPrimary: 8, wantControl: 2},
+		{name: "overflow falls back to default", primaryEnv: "99999999999999999999999", controlEnv: "99999999999999999999999", wantPrimary: 8, wantControl: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PERSONA_HUB_DB_MAX_CONNS", tc.primaryEnv)
+			t.Setenv("PERSONA_HUB_DB_CONTROL_CONNS", tc.controlEnv)
+			gotPrimary, gotControl := HubPoolLimitsFromEnv()
+			if gotPrimary != tc.wantPrimary || gotControl != tc.wantControl {
+				t.Fatalf("HubPoolLimitsFromEnv() = (%d, %d), want (%d, %d)", gotPrimary, gotControl, tc.wantPrimary, tc.wantControl)
+			}
+			cfg := newOpenConfig([]OpenOption{WithHubPoolLimitsFromEnv()})
+			if cfg.maxConns != tc.wantPrimary {
+				t.Fatalf("openConfig.maxConns = %d, want %d", cfg.maxConns, tc.wantPrimary)
+			}
+			if len(cfg.extra) != 1 || cfg.extra[0].role != PoolControl || cfg.extra[0].maxConns != tc.wantControl {
+				t.Fatalf("openConfig.extra = %+v, want single PoolControl with maxConns=%d", cfg.extra, tc.wantControl)
+			}
+		})
+	}
+}
+
+func TestShortLivedPoolBudgetWithMaxConnsOne(t *testing.T) {
+	cfg := newOpenConfig([]OpenOption{WithMaxConns(1)})
+	if cfg.maxConns != 1 || len(cfg.extra) != 0 {
+		t.Fatalf("WithMaxConns(1) config = (maxConns=%d, extra=%+v), want (1, [])", cfg.maxConns, cfg.extra)
+	}
+	if def := newOpenConfig([]OpenOption{WithMaxConns(0), WithMaxConns(-2)}); def.maxConns != 8 {
+		t.Fatalf("non-positive WithMaxConns altered default: maxConns = %d, want 8", def.maxConns)
 	}
 }

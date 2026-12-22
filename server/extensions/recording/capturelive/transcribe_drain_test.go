@@ -186,6 +186,9 @@ func TestCloseLiveTranscriptionKeepsRunAfterCloseErrorAndTimeout(t *testing.T) {
 	if got := storedLiveRun(s, "rec-close-one"); got != lt {
 		t.Fatalf("liveRuns entry after failed close = %p, want original %p", got, lt)
 	}
+	// Model a transient upstream failure: the retry must call Close again and
+	// may now succeed instead of replaying the first error forever.
+	sess.closeErr = nil
 
 	sess.unblock()
 	ctx2, cancel2 := withTimeout(t)

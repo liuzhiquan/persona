@@ -184,11 +184,13 @@ var (
 	// executionDomains recognizes BOTH the legacy top-level paths and the new node
 	// namespace during the W10-1/W10-2 hybrid window.
 	executionDomains = slices.Concat(legacyExecutionDomains, nodeExecutionDomainRoots)
-	localExecutors   = []string{
-		"internal/taskworkspace/local", "internal/preview/local", "internal/machineops/local",
-		// W10-2b (#33387) moved the preview executor under internal/node/preview/local;
-		// keep the legacy path recognized for the rest of the hybrid window.
-		"internal/node/preview/local",
+	// localExecutors keeps the W10-1a0 taskworkspace and preview paths recognized
+	// alongside their W10-2 node homes during the hybrid window; the shared contract
+	// roots stay neutral.
+	localExecutors = []string{
+		"internal/taskworkspace/local", "internal/node/taskworkspace/local",
+		"internal/preview/local", "internal/node/preview/local",
+		"internal/machineops/local",
 	}
 	nodePart = slices.Concat([]string{"internal/node"}, executionDomains, localExecutors)
 	// dualHostCollectors are device-local collector leaves linked by both the standalone node

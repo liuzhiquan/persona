@@ -174,6 +174,36 @@ class CheckApp(AppFixture):
                 self.assertTrue(any("LSMinimumSystemVersion" in failure and "15.0" in failure
                                     for failure in failures), failures)
 
+    def test_expected_bundle_id_matches(self):
+        self.bundle(self.app, "Persona")
+        plist = self.app / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["CFBundleIdentifier"] = "com.chirpet.persona.desktop"
+        plist.write_bytes(plistlib.dumps(info, sort_keys=True))
+        failures = cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15}),
+                                 expected_bundle_id="com.chirpet.persona.desktop")
+        self.assertEqual(failures, [])
+
+    def test_wrong_bundle_id_fails_closed(self):
+        self.bundle(self.app, "Persona")
+        plist = self.app / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["CFBundleIdentifier"] = "com.example.persona.desktop"
+        plist.write_bytes(plistlib.dumps(info, sort_keys=True))
+        failures = cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15}),
+                                 expected_bundle_id="com.chirpet.persona.desktop")
+        self.assertTrue(any("CFBundleIdentifier" in f and "com.chirpet.persona.desktop" in f
+                            for f in failures), failures)
+
+    def test_unresolved_appid_macro_placeholder_is_rejected_without_expected_id(self):
+        self.bundle(self.app, "Persona")
+        plist = self.app / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["CFBundleIdentifier"] = "env.PERSONADESKTOPAPPID"
+        plist.write_bytes(plistlib.dumps(info, sort_keys=True))
+        failures = cma.check_app(str(self.app), FakeTools({"Persona": UNIVERSAL_15}))
+        self.assertTrue(any("PERSONADESKTOPAPPID" in f for f in failures), failures)
+
     def test_both_real_architectures_are_required(self):
         self.bundle(self.app, "Persona")
         for slices, missing in (

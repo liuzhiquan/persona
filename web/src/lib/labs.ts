@@ -2,6 +2,10 @@ import { uiLabPreference } from "./ui-lab-preferences";
 import { localUILabChoice, uiLabStorageKey } from "./labs-catalog";
 import { useSyncExternalStore } from "react";
 import { useStore } from "./store";
+import { usePublicUIPlacements } from "./ui-placements-client";
+import { effectiveUIPlacements } from "./ui-placements-effective";
+import { webUIPlacementScope } from "./ui-placements-projection";
+import { NARROW, useMedia } from "./viewport";
 
 // Browser-kept Labs preferences (docs/web/web.md "Labs"). The terminal renderer switch graduated in #36568: both
 // terminal views always start with WebGL (and fall back as before), and a saved persona.terminal.webgl is not read.
@@ -77,27 +81,36 @@ export const SIDEBAR_DERIVED_NAV_KEY = "persona.labs.sidebar_derived_nav";
 
 const sidebarDerivedNavListeners = new Set<() => void>();
 
-/** Whether the 3-tab Assistant sidebar & derived work navigation lab is enabled in this browser (#25221). */
+/** Whether the 3-tab Assistant sidebar & derived work navigation is enabled in this browser (#25221): on by default, off only when explicitly reverted. */
 export function sidebarDerivedNav(): boolean {
   try {
-    return localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) === "1";
+    return localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
 export function writeSidebarDerivedNav(on: boolean): boolean {
-  return storePreference(SIDEBAR_DERIVED_NAV_KEY, on ? "1" : null, sidebarDerivedNavListeners);
+  return storePreference(SIDEBAR_DERIVED_NAV_KEY, on ? null : "0", sidebarDerivedNavListeners);
 }
 
 export function subscribeSidebarDerivedNav(listener: () => void): () => void {
   return subscribePreference(SIDEBAR_DERIVED_NAV_KEY, sidebarDerivedNavListeners, () => listener());
 }
 
-/** Whether the 3-tab Assistant sidebar & derived work navigation lab is enabled (#25221): follows the assistant when supported, or this browser otherwise. */
+/** Whether the 3-tab Assistant sidebar & derived work navigation is active: respects saved Interface Layout variants, otherwise follows assistant.sidebar_derived_nav or the local rollback opt-out (on by default). */
 export function useSidebarDerivedNav(): boolean {
   const server = useStore((s) => s.assistant?.sidebar_derived_nav);
-  const local = useSyncExternalStore(subscribeSidebarDerivedNav, sidebarDerivedNav, () => false);
+  const local = useSyncExternalStore(subscribeSidebarDerivedNav, sidebarDerivedNav, () => true);
+  const placements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW);
+  const scope = webUIPlacementScope(narrow ? "compact" : "regular");
+  const region = "core/navigation.sidebar-conversations";
+  const override = placements?.layout.overrides.find((bucket) => bucket.region_id === region && bucket.scope === scope);
+  if (override?.variant === "three-column") return true;
+  if (override?.variant === "default" || override?.variant === "compact") return false;
+  const effective = effectiveUIPlacements(placements, scope).find((bucket) => bucket.region_id === region);
+  if (effective?.variant === "default" || effective?.variant === "compact") return false;
   return typeof server === "boolean" ? server : local;
 }
 

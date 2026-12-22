@@ -300,7 +300,7 @@ func TestStageWithdrawalSettlesBlockedTask(t *testing.T) {
 	if _, err := Decide(p, assistantwire.RolePipelineReceipt{Kind: assistantwire.RoleReceiptBlocked, Summary: "missing input"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if changed, dispatch := SyncTaskReview(p, "accepted", "", now); !changed || dispatch || p.State != assistantwire.RolePipelineCompleted || p.Attempts[0].Accepted {
+	if changed, dispatch := SyncTaskReview(p, "accepted", "", now); !changed || dispatch || p.State != assistantwire.RolePipelineCancelled || p.ClosedReason != assistantwire.RolePipelineClosedTaskAccepted || FinalPassed(p) || p.Attempts[0].Accepted {
 		t.Fatalf("withdrawal: %+v", p)
 	}
 	p = testPipeline(t, 2)
@@ -318,7 +318,7 @@ func TestStageWithdrawalSettlesBlockedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := h.load()
-	if got.State != assistantwire.RolePipelineCompleted || got.Delivery != nil || h.links != 0 || h.releases != 1 {
+	if got.State != assistantwire.RolePipelineCancelled || got.ClosedReason != assistantwire.RolePipelineClosedTaskAccepted || FinalPassed(got) || got.Delivery != nil || h.links != 0 || h.releases != 1 {
 		t.Fatalf("late receipt reopened accepted task: %+v", got)
 	}
 }

@@ -1,8 +1,21 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(os)
 import os
+#endif
+#if canImport(Security)
 import Security
+#endif
 
 /// SHA-256 fingerprint of an X.509 certificate's RFC 5280 DER SubjectPublicKeyInfo, encoded as 43-character unpadded
 /// canonical base64url (matching Go `link.Pin` byte-for-byte).
@@ -72,9 +85,16 @@ public nonisolated struct SPKIPin: Hashable, Codable, Sendable {
     }
 
     public static func fingerprint(ofCertificateDER der: Data) -> SPKIPin? {
-        extractSPKI(fromCertificateDER: der).flatMap { SPKIPin(digest: Data(SHA256.hash(data: $0))) }
+        extractSPKI(fromCertificateDER: der).flatMap { spki in
+            #if canImport(CryptoKit)
+            SPKIPin(digest: Data(SHA256.hash(data: spki)))
+            #else
+            SPKIPin(digest: Data(WireSHA256.hash(data: spki)))
+            #endif
+        }
     }
 
+    #if canImport(Security)
     public static func fingerprint(of certificate: SecCertificate) -> SPKIPin? {
         fingerprint(ofCertificateDER: SecCertificateCopyData(certificate) as Data)
     }
@@ -82,6 +102,7 @@ public nonisolated struct SPKIPin: Hashable, Codable, Sendable {
     public static func leaf(of trust: SecTrust) -> SPKIPin? {
         (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.flatMap(fingerprint(of:))
     }
+    #endif
 
     private static func encode(_ digest: Data) -> String {
         digest.base64EncodedString()
@@ -129,7 +150,9 @@ public nonisolated struct SPKIPinSet: Hashable, Codable, Sendable {
     }
 
     public func matches(certificateDER der: Data) -> Bool { SPKIPin.fingerprint(ofCertificateDER: der).map(matches) ?? false }
+    #if canImport(Security)
     public func matches(serverTrust trust: SecTrust) -> Bool { SPKIPin.leaf(of: trust).map(matches) ?? false }
+    #endif
 
     /// Applies an authenticated Hub announcement (`fp`, `fp_next`). Refuses unknown `announcedPrimary` against MITM.
     public func applyingRotation(announcedPrimary: SPKIPin?, announcedNext: SPKIPin?) -> SPKIPinSet {
@@ -153,6 +176,7 @@ public nonisolated struct SPKIPinSet: Hashable, Codable, Sendable {
         return applyingRotation(announcedPrimary: announcedPrimary, announcedNext: announcedNext)
     }
 
+    #if canImport(Security)
     /// Evaluates a server-trust challenge with strict TLS origin matching (canonical IPv6 & hostnames); matched origins never fall back.
     public func evaluate(challenge: URLAuthenticationChallenge, pinnedOrigin: URL? = nil) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
@@ -164,6 +188,7 @@ public nonisolated struct SPKIPinSet: Hashable, Codable, Sendable {
         guard let trust = space.serverTrust, matches(serverTrust: trust) else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(trust: trust))
     }
+    #endif
 
     static func originMatches(space: URLProtectionSpace, expected: (scheme: String, host: String, port: Int)) -> Bool {
         let rawProto = space.protocol?.lowercased() ?? ""
@@ -202,7 +227,11 @@ public nonisolated struct SPKIPinSet: Hashable, Codable, Sendable {
 /// Cache of pinned `URLSession`s keyed by `(origin, pinSet)` without invalidating live returned sessions.
 public nonisolated final class SPKIPinSessionCache: Sendable {
     private struct CacheKey: Hashable, Sendable { var origin: String; var pinSet: SPKIPinSet }
+    #if canImport(os)
     private let entries = OSAllocatedUnfairLock<[CacheKey: URLSession]>(initialState: [:])
+    #else
+    private let entries = LinuxStateLock<[CacheKey: URLSession]>(initialState: [:])
+    #endif
 
     public init() {}
 

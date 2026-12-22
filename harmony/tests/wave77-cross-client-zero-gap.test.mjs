@@ -309,20 +309,35 @@ const SUPPLEMENTAL_HARMONY_EVIDENCE = new Map([
     'harmony/tests/wave63-unread-quiet-idle-close-inbox-automation.test.mjs'
   ]],
   ['model-inheritance-catalog', [
-    'harmony/entry/src/main/ets/core/ModelProfiles.ts',
-    'harmony/tests/wave61-models-switch-all-quota.test.mjs'
+    'harmony/entry/src/main/ets/core/ModelSwitchAll.ts',
+    'harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets',
+    'harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets',
+    'harmony/tests/wave108-settings.mjs'
   ]],
   ['model-override-reset-restore', [
-    'harmony/entry/src/main/ets/core/AssistantModelSwitchLogic.ts',
-    'harmony/tests/wave61-models-switch-all-quota.test.mjs'
+    'harmony/entry/src/main/ets/core/ModelSwitchAll.ts',
+    'harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets',
+    'harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets',
+    'harmony/tests/wave108-settings.mjs'
   ]],
   ['model-switch-all', [
     'harmony/entry/src/main/ets/core/ModelSwitchAll.ts',
-    'harmony/tests/wave61-models-switch-all-quota.test.mjs'
+    'harmony/entry/src/main/ets/models/ModelSwitchAllModel.ets',
+    'harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets',
+    'harmony/tests/wave108-settings.mjs'
+  ]],
+  ['queued-model-change', [
+    'harmony/entry/src/main/ets/core/QueuedModelChange.ts',
+    'harmony/entry/src/main/ets/models/Wire.ets',
+    'harmony/entry/src/main/ets/models/SessionComposerModes.ets',
+    'harmony/entry/src/main/ets/components/SessionComposerModeChip.ets',
+    'harmony/entry/src/main/ets/components/AssistantModelSheet.ets',
+    'harmony/tests/wave108-queue.mjs'
   ]],
   ['model-pick-pin', [
-    'harmony/entry/src/main/ets/core/ModelDisplay.ts',
-    'harmony/tests/wave61-models-switch-all-quota.test.mjs'
+    'harmony/entry/src/main/ets/models/AssistantModelSwitch.ets',
+    'harmony/entry/src/main/ets/components/AssistantModelSheet.ets',
+    'harmony/tests/wave108-queue.mjs'
   ]],
   ['long-picture-slices', [
     'harmony/entry/src/main/ets/core/LongImageSlices.ts',

@@ -22,6 +22,15 @@ func TestStagePromptLanguages(t *testing.T) {
 				return StageMessage(p, p.Current, string(locale), "Review the retry", "Keep the identifier RetryV2.")
 			}
 			review := message()
+			reworkPipeline := testPipeline(t, 2)
+			reworkPipeline.Current = 1
+			reworkPipeline.State = assistantwire.RolePipelineStateRework
+			reworkPipeline.ReworkRounds = 1
+			reworkPipeline.Reworks = []assistantwire.RolePipelineRework{{
+				FromStage: 2, ToStage: 1, Round: 1,
+				Findings: []string{"Guard nil state", "Audit sibling branches"}, Head: head,
+			}}
+			rework := StageMessage(reworkPipeline, 1, string(locale), "Review the retry", "Keep the identifier RetryV2.")
 			p.HotSwaps = []assistantwire.RolePipelineHotSwap{{StageIndex: 2, FromRole: "@peer", ToRole: "@review", Reason: "Independent check"}}
 			swap := message()
 			p.HotSwaps[0].HandoffSent = true
@@ -29,7 +38,7 @@ func TestStagePromptLanguages(t *testing.T) {
 			p.PersonalTurn = &assistantwire.RolePersonalTurn{ID: "turn-1"}
 			personal := message()
 			seat := VerifySeatMessage(p, 2, "review", "@peer", head, string(locale))
-			got := strings.Join([]string{review, swap, personal, seat}, "\n\n") + "\n"
+			got := strings.Join([]string{review, rework, swap, personal, seat}, "\n\n") + "\n"
 			path := filepath.Join("testdata", "prompts", "stage."+string(locale)+".golden")
 			if os.Getenv("UPDATE_GOLDEN") == "1" {
 				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {

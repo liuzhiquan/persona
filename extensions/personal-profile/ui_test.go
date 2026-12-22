@@ -1564,3 +1564,60 @@ func TestDeclarativeBuiltinAndCustomTypeWidgets(t *testing.T) {
 		t.Fatalf("home expiry alerts missing vehicle/custom labels: %s", homeBody)
 	}
 }
+
+func TestPresetFieldsSupportSelectionCustomAndLegacyValues(t *testing.T) {
+	h := startVaultHost(t, "zh-Hans", func(svc *vault.Service) {
+		version, err := svc.Save(vault.ActorOwnerUI, 0, vault.Change{
+			Subject: &vault.Subject{ID: "subj_self", Kind: vault.Person, Title: "Sample"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Save(vault.ActorOwnerUI, version, vault.Change{Record: &vault.Record{
+			ID: "rec_legacy_doc", TemplateID: "document", SubjectID: "subj_self", Title: "旧证件",
+			Fields: map[string]string{"doc_type": "旧版特殊证件"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.render()
+
+	_, editForm := h.act("nav:record_edit:rec_legacy_doc", nil)
+	choice := findField(editForm, "f_doc_type_preset")
+	custom := findField(editForm, "f_doc_type")
+	if choice == nil || choice.Kind != wire.FieldKindChoice || choice.Value != unsetChoice {
+		t.Fatalf("legacy custom value must select the custom/blank choice: %+v", choice)
+	}
+	if !slices.ContainsFunc(choice.Choices, func(c wire.Choice) bool { return c.Value == "护照" }) {
+		t.Fatalf("preset choices missing Passport: %+v", choice.Choices)
+	}
+	if custom == nil || custom.Kind != wire.FieldKindText || custom.Value != "旧版特殊证件" {
+		t.Fatalf("legacy custom value must stay editable: %+v", custom)
+	}
+
+	// Older clients post the single f_doc_type value directly.
+	_, legacyDetail := h.act("save_record", map[string]string{
+		"title": "旧证件", "f_doc_type": "旧版特殊证件",
+	})
+	if body := assertValidView(t, legacyDetail); !strings.Contains(body, "旧版特殊证件") {
+		t.Fatalf("legacy custom value was not saved: %s", body)
+	}
+
+	h.act("nav:record_new:document", nil)
+	_, presetDetail := h.act("save_record", map[string]string{
+		"f_doc_type_preset": "护照",
+		"f_doc_type":        "stale custom text",
+	})
+	if body := assertValidView(t, presetDetail, "stale custom text"); !strings.Contains(body, "护照") {
+		t.Fatalf("preset selection was not saved: %s", body)
+	}
+
+	h.act("nav:record_new:document", nil)
+	_, customDetail := h.act("save_record", map[string]string{
+		"f_doc_type_preset": unsetChoice,
+		"f_doc_type":        "特别通行证明",
+	})
+	if body := assertValidView(t, customDetail); !strings.Contains(body, "特别通行证明") {
+		t.Fatalf("explicit custom value was not saved: %s", body)
+	}
+}

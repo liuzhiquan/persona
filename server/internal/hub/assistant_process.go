@@ -213,7 +213,7 @@ func AssistantToken(ctx context.Context, out io.Writer) error {
 	if cfg.DatabaseURL == "" {
 		return errors.New("hub.json has no database_url")
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet)
+	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return err
 	}

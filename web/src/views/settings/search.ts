@@ -64,6 +64,7 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "appearance", group: words(t("settings.theme_light"), t("settings.theme_dark")), hint: t("language.system"), anchor: "theme" },
   { tab: "appearance", group: t("ui-look.surface_style"), hint: words(t("ui-look.surface_default"), t("ui-look.surface_liquid_glass"), t("ui-look.glass_translucency")), anchor: "surface-style" },
   { tab: "appearance", group: t("ui-look.accent"), anchor: "theme-color" },
+  { tab: "appearance", group: t("ui-look.reply_highlight"), hint: words(t("ui-look.reply_highlight_hint"), t("ui-look.reply_highlight_auto")), anchor: "reply-highlight" },
   { tab: "appearance", group: t("ui-extensionthemepicker.label"), anchor: "extension-theme" },
   { tab: "appearance", group: t("ui-look.typography"), anchor: "typography" },
   { tab: "appearance", group: t("ui-look.text_size"), anchor: "text-size" },

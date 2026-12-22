@@ -4,7 +4,7 @@ import type { AssistantFeedHost } from './AssistantFeedActions';
 import type { AssistantFeedModel, PlanEditTask } from './AssistantFeed';
 import { feedSnapshot, hasId, replaceStringMap, segment, updated } from './AssistantFeedActions';
 import { Wire } from './Wire';
-import { parsePlanPermissionReview, previewToWireObject, type TaskPermissionPreview } from '../core/ExecutionPermission';
+import { isOwnerConfirmablePreview, parseTaskPermissionPreview, parsePlanPermissionReview, previewToWireObject, type TaskPermissionPreview } from '../core/ExecutionPermission';
 
 interface AcceptedPlanPreview {
   readonly version: string;
@@ -42,13 +42,11 @@ function validateConfirmUnverifiedForStart(
     if (!row || typeof row !== 'object') {
       return { valid: false, indices: [] };
     }
-    const reason = typeof row['reason'] === 'string' ? (row['reason'] as string).trim() : '';
-    const revision = typeof row['revision'] === 'string' ? (row['revision'] as string).trim() : '';
-    const requested = typeof row['requested'] === 'string' ? (row['requested'] as string).trim() : '';
-    if (reason !== 'unverified' || row['owner_confirmable'] !== true || !revision || !requested || requested === 'plan') {
+    const preview = parseTaskPermissionPreview(row);
+    if (!isOwnerConfirmablePreview(preview)) {
       return { valid: false, indices: [] };
     }
-    if (!storedConfirmed || storedConfirmed[String(raw)] !== revision) {
+    if (!storedConfirmed || storedConfirmed[String(raw)] !== preview.revision) {
       return { valid: false, indices: [] };
     }
     if (!seen.has(raw)) {

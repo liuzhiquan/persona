@@ -74,8 +74,12 @@ import Testing
         #expect(binding.currentValue == nil)
         #expect(binding.recommendedValue == .visibility(.more))
         #expect(!binding.overwritesUserOverride)
-        #expect(binding.confirmations == [UIPlacementConfirmation(
-            target: UIPlacementTarget(scope: clientScope, regionId: header, id: newChat), leaf: .binding)])
+        #expect(binding.confirmations == [
+            UIPlacementConfirmation(
+                target: UIPlacementTarget(scope: clientScope, regionId: header, id: newChat), leaf: .binding),
+            UIPlacementConfirmation(
+                target: UIPlacementTarget(scope: clientScope, regionId: header, id: newChat), leaf: .order),
+        ])
 
         let limit = try #require(plan.changes.first { $0.leaf == .limit })
         #expect(limit.currentValue == .limit(6))
@@ -95,6 +99,8 @@ import Testing
                     UIPlacementConfirmation(
                         target: UIPlacementTarget(scope: clientScope, regionId: header, id: newChat), leaf: .binding),
                     UIPlacementConfirmation(
+                        target: UIPlacementTarget(scope: clientScope, regionId: header, id: newChat), leaf: .order),
+                    UIPlacementConfirmation(
                         target: UIPlacementTarget(scope: clientScope, regionId: header), leaf: .variant),
                 ]))
         ])
@@ -109,7 +115,7 @@ import Testing
         }
         #expect(adoption.revision == UIPlacementRevision("rev-1"))
         #expect(adoption.recommendationDigest == "digest-1")
-        #expect(adoption.confirmed.map(\.leaf) == [.visibility, .visibility, .binding, .limit, .variant])
+        #expect(adoption.confirmed.map(\.leaf) == [.visibility, .visibility, .binding, .order, .limit, .variant])
         #expect(allBatch[1] == .clearOverride(UIPlacementClearOverride(
             target: UIPlacementTarget(scope: clientScope, regionId: header, id: tasks), leaf: .visibility)))
         #expect(allBatch[2] == .clearOverride(UIPlacementClearOverride(
@@ -205,6 +211,110 @@ import Testing
             entryPresentation: false)
         #expect(legacy.changes.map(\.id) == ["\(composer):\(extra):binding"])
         #expect(legacy.changes.first?.confirmations.map(\.leaf) == [.binding])
+    }
+
+    @Test func unadoptedEntryGetsOrderConfirmationBetweenExistingEntries() throws {
+        let a = UIPlacementID("core/message.thinking-block")
+        let b = UIPlacementID("core/message.work-steps")
+        let c = UIPlacementID("core/message.answer-body")
+        let region = UIPlacementRegion(id: process, defaultOrder: [a, b, c], protectedEntries: [c])
+        let recommendation = UIPlacementRecommendation(
+            digest: "digest-new-order",
+            baseline: [UIPlacementBucket(scope: UIPlacementScope("global"), regionId: process, entries: [
+                hosted(a, .pinned), hosted(b, .pinned), hosted(c, .pinned),
+            ])])
+
+        func makeLayout(overrides: [UIPlacementBucket] = [], order: [UIPlacementID]? = nil) -> UIPlacementLayout {
+            UIPlacementLayout(
+                owner: owner, revision: UIPlacementRevision("rev-new-order"),
+                baseline: [UIPlacementBucket(scope: UIPlacementScope("global"), regionId: process, entries: [
+                    hosted(a, .pinned), hosted(c, .pinned),
+                ], order: order)],
+                overrides: overrides)
+        }
+
+        let plan = UIPlacementProjection.planRecommendationUpdate(
+            layout: makeLayout(), recommendation: recommendation, scope: .iPhone, regions: [region])
+        let binding = try #require(plan.changes.first { $0.entryId == b && $0.leaf == .binding })
+        #expect(binding.confirmations.map(\.leaf) == [.binding, .order])
+        let batch = try #require(plan.operations(selecting: [binding.id]))
+        guard case .adoptRecommendation(let adoption) = batch.first else {
+            Issue.record("first op must be adopt_recommendation")
+            return
+        }
+        #expect(adoption.confirmed.map(\.leaf) == [.binding, .order])
+        #expect(adoption.confirmed.allSatisfy { $0.target.id == b })
+
+        // Server binding appends B to [A, C]; its order confirmation then moves it before C, preserving A/C order.
+        let simulated = simulateServerOrderAdopt([a, c, b], recOrder: [a, b, c], confirmed: [b])
+        #expect(simulated == [a, b, c])
+        let finalLayout = UIPlacementLayout(
+            owner: owner, revision: UIPlacementRevision("rev-new-order"),
+            baseline: [UIPlacementBucket(scope: UIPlacementScope("global"), regionId: process,
+                                          entries: simulated.map { hosted($0, .pinned) })])
+        let projection = UIPlacementProjection(
+            layout: finalLayout, recommendation: recommendation, scope: .iPhone, region: region)
+        #expect(projection.entries.map(\.id) == [a, b, c])
+
+        // An existing baseline position or an explicit ancestor/device order choice blocks a duplicate confirmation.
+        let alreadyOrdered = UIPlacementProjection.planRecommendationUpdate(
+            layout: makeLayout(order: [a, b, c]), recommendation: recommendation,
+            scope: .iPhone, regions: [region])
+        #expect(try #require(alreadyOrdered.changes.first { $0.entryId == b }).confirmations.map(\.leaf) == [.binding])
+
+        let deviceLocked = UIPlacementProjection.planRecommendationUpdate(
+            layout: makeLayout(overrides: [
+                UIPlacementBucket(scope: clientScope, regionId: process, order: [b]),
+            ]),
+            recommendation: recommendation, scope: .iPhone, regions: [region])
+        #expect(try #require(deviceLocked.changes.first { $0.entryId == b }).confirmations.map(\.leaf) == [.binding])
+
+        let ancestorLocked = UIPlacementProjection.planRecommendationUpdate(
+            layout: makeLayout(overrides: [
+                UIPlacementBucket(scope: UIPlacementScope("global"), regionId: process, order: [b]),
+            ]),
+            recommendation: recommendation, scope: .iPhone, regions: [region])
+        #expect(try #require(ancestorLocked.changes.first { $0.entryId == b }).confirmations.map(\.leaf) == [.binding])
+    }
+
+    @Test func recommendationEntryVariantsMustBeSupportedByTheNativeHost() throws {
+        let full = UIPlacementEntryVariantID("full")
+        let compact = UIPlacementEntryVariantID("compact")
+        let unknown = UIPlacementEntryVariantID("future-variant")
+        let layout = UIPlacementLayout(
+            owner: owner, revision: UIPlacementRevision("rev-variant"),
+            baseline: [UIPlacementBucket(scope: UIPlacementScope("global"), regionId: composer, entries: [
+                UIPlacementEntry(id: model, binding: UIPlacementBinding(hosts: ["ios"]),
+                                 visibility: .pinned, variant: full),
+            ])])
+        let recommendation = UIPlacementRecommendation(
+            digest: "digest-variant",
+            baseline: [UIPlacementBucket(scope: UIPlacementScope("global"), regionId: composer, entries: [
+                UIPlacementEntry(id: model, binding: UIPlacementBinding(hosts: ["ios"]),
+                                 visibility: .pinned, variant: unknown),
+                UIPlacementEntry(id: extra, binding: UIPlacementBinding(hosts: ["ios"]),
+                                 visibility: .more, variant: unknown),
+            ])],
+            entryChoices: [UIPlacementEntryChoices(
+                scope: clientScope, regionId: composer, id: model, variants: [unknown]),
+                UIPlacementEntryChoices(
+                    scope: clientScope, regionId: composer, id: extra, variants: [unknown])])
+        let region = UIPlacementRegion(
+            id: composer, entries: [model, extra],
+            entryVariants: [model: [full, compact], extra: [full]])
+
+        let plan = UIPlacementProjection.planRecommendationUpdate(
+            layout: layout, recommendation: recommendation, scope: .iPhone, regions: [region])
+        #expect(!plan.changes.contains { $0.leaf == .entryVariant })
+        #expect(!plan.changes.contains { $0.entryId == model })
+        let binding = try #require(plan.changes.first { $0.entryId == extra && $0.leaf == .binding })
+        #expect(binding.confirmations.map(\.leaf) == [.binding])
+        let batch = try #require(plan.operations(selecting: Set(plan.changes.map(\.id))))
+        guard case .adoptRecommendation(let adoption) = batch.first else {
+            Issue.record("first op must be adopt_recommendation")
+            return
+        }
+        #expect(!adoption.confirmed.contains { $0.leaf == .entryVariant })
     }
 
     @Test func skipsLockedVisibilityAndPlansRegionalIndentAndLimit() throws {
@@ -336,6 +446,55 @@ import Testing
             recommendationDigest: "digest",
             regions: [UIPlacementRecommendationRegion(regionId: header, changes: [limitChange])])
         #expect(unavailable.operations(selecting: Set(unavailable.changes.map(\.id))) == nil)
+    }
+
+    @Test func selectionLimitDetectionMatchesOperationAndConfirmationCaps() throws {
+        func overwritingChange(_ index: Int) -> UIPlacementRecommendationChange {
+            let id = UIPlacementID("core/limit.entry.\(index)")
+            return UIPlacementRecommendationChange(
+                regionId: header, entryId: id, leaf: .visibility, targetScope: clientScope,
+                confirmations: [UIPlacementConfirmation(
+                    target: UIPlacementTarget(scope: clientScope, regionId: header, id: id), leaf: .visibility)],
+                currentValue: .visibility(.pinned), recommendedValue: .visibility(.more),
+                overwritesUserOverride: true)
+        }
+        func plan(_ operationOverrides: Int) -> UIPlacementRecommendationPlan {
+            UIPlacementRecommendationPlan(
+                available: true, scope: clientScope, revision: UIPlacementRevision("rev"),
+                recommendationDigest: "digest",
+                regions: [UIPlacementRecommendationRegion(
+                    regionId: header, changes: (0..<operationOverrides).map(overwritingChange))])
+        }
+
+        let allowed = plan(63)
+        let allowedSelection = Set(allowed.changes.map(\.id))
+        #expect(!allowed.exceedsBatchLimit(selecting: allowedSelection))
+        #expect(allowed.operations(selecting: allowedSelection)?.count == 64)
+
+        let over = plan(64)
+        let overSelection = Set(over.changes.map(\.id))
+        #expect(over.exceedsBatchLimit(selecting: overSelection))
+        #expect(over.operations(selecting: overSelection) == nil)
+        #expect(!over.exceedsBatchLimit(selecting: []))
+
+        let target = UIPlacementTarget(scope: clientScope, regionId: header, id: tasks)
+        func confirmationPlan(_ count: Int) -> UIPlacementRecommendationPlan {
+            UIPlacementRecommendationPlan(
+                available: true, scope: clientScope, revision: UIPlacementRevision("rev"),
+                recommendationDigest: "digest",
+                regions: [UIPlacementRecommendationRegion(regionId: header, changes: [
+                    UIPlacementRecommendationChange(
+                        regionId: header, entryId: tasks, leaf: .binding, targetScope: clientScope,
+                        confirmations: Array(repeating: UIPlacementConfirmation(target: target, leaf: .binding),
+                                             count: count),
+                        recommendedValue: .visibility(.pinned)),
+                ])])
+        }
+        let allowedLeaves = confirmationPlan(256)
+        let leafSelection = Set(allowedLeaves.changes.map(\.id))
+        #expect(!allowedLeaves.exceedsBatchLimit(selecting: leafSelection))
+        let tooManyLeaves = confirmationPlan(257)
+        #expect(tooManyLeaves.exceedsBatchLimit(selecting: leafSelection))
     }
 
     @Test func operationsClearEveryExplicitlySelectedOverriddenNonBindingLeaf() throws {

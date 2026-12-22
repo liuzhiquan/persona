@@ -136,7 +136,7 @@ def problems(root):
                        "so it does not go in the repository (go build -o elsewhere, or delete it)")
     # Go code outside a module: scan extension-ecosystem trees (and standalone test roots) only,
     # leaving unrelated monorepo platform trees (server/, integrations/, etc.) to their own checks.
-    scan_roots = [os.path.join(root, d) for d in ("extensions", "pluginkit", "tools", "sdk/go")
+    scan_roots = [os.path.join(root, d) for d in ("extensions", "pluginkit", "tools", "sdk/go", "sdk/ts", "scripts")
                   if os.path.isdir(os.path.join(root, d))]
     if not scan_roots:
         scan_roots = [root]

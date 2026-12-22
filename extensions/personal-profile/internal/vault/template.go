@@ -36,7 +36,12 @@ type FieldSpec struct {
 	DefaultSensitivity Sensitivity
 	Widget             FieldWidget
 	Options            []string
+	AllowCustom        bool
+	Placeholder        string
 	ExpiryAlert        bool
+	// builtin distinguishes a built-in field from a custom type field that
+	// happens to reuse the same key.
+	builtin bool
 }
 
 type Template struct {
@@ -47,7 +52,7 @@ type Template struct {
 func defaultSensitivity(semantic string) Sensitivity {
 	switch semantic {
 	case "display_name", "alias", "title", "company_address", "account_alias", "category", "label_1", "label_2", "label_3",
-		"doc_type", "bank", "card_type", "address_type", "purpose", "service_type", "provider", "relation",
+		"doc_type", "bank", "card_type", "card_network", "address_type", "purpose", "service_type", "provider", "relation",
 		"model", "insurer", "inspection_expiry", "insurance_expiry", "policy_type", "claim_phone",
 		"effective_date", "expiry_date", "program", "tier":
 		return L1
@@ -70,11 +75,11 @@ func spec(key, label string, kind FieldType, mask Mask) FieldSpec {
 	case "tax_id", "doc_number", "account_number":
 		widget = WidgetNumber
 	}
-	return FieldSpec{Key: key, Label: label, Type: kind, Semantic: semantic, Mask: mask, DefaultSensitivity: defaultSensitivity(semantic), Widget: widget}
+	return applyFieldCatalog(FieldSpec{Key: key, Label: label, Type: kind, Semantic: semantic, Mask: mask, DefaultSensitivity: defaultSensitivity(semantic), Widget: widget})
 }
 
 func dateSpec(key, label string, level Sensitivity, alert bool) FieldSpec {
-	return FieldSpec{Key: key, Label: label, Type: Text, Semantic: key, Mask: Hidden, DefaultSensitivity: level, Widget: WidgetDate, ExpiryAlert: alert}
+	return applyFieldCatalog(FieldSpec{Key: key, Label: label, Type: Text, Semantic: key, Mask: Hidden, DefaultSensitivity: level, Widget: WidgetDate, ExpiryAlert: alert})
 }
 
 func Templates() []Template {
@@ -124,6 +129,7 @@ func RecordTemplates() []Template {
 			spec("bank", "开户行", Text, Hidden),
 			spec("branch", "开户支行", Text, Hidden),
 			spec("card_type", "卡种", Text, Hidden),
+			spec("card_network", "卡组织", Text, Hidden),
 			spec("holder_name", "持卡人", Text, Hidden),
 			spec("card_number", "卡号", Number, LastFour),
 		}},
@@ -132,8 +138,8 @@ func RecordTemplates() []Template {
 			spec("holder_name", "持证人", Text, Hidden),
 			spec("doc_number", "证件号", Text, LastFour),
 			spec("issuing_authority", "签发机关/国家", Text, Hidden),
-			dateSpec("issue_date", "签发日期 YYYY-MM-DD", L2, false),
-			dateSpec("expiry_date", "到期日期 YYYY-MM-DD", L2, true),
+			dateSpec("issue_date", "签发日期", L2, false),
+			dateSpec("expiry_date", "到期日期", L2, true),
 		}},
 		{"utility_account", []FieldSpec{
 			spec("service_type", "项目类型", Text, Hidden),
@@ -155,7 +161,7 @@ func RecordTemplates() []Template {
 			spec("phone", "手机号", Phone, PhoneMask),
 			spec("alt_phone", "备用电话", Phone, PhoneMask),
 			spec("address", "常用地址", Text, Hidden),
-			dateSpec("birthday", "生日 YYYY-MM-DD", L2, false),
+			dateSpec("birthday", "生日", L2, false),
 			spec("note", "备注", Text, Hidden),
 		}},
 		{"custom", []FieldSpec{

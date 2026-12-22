@@ -2,10 +2,13 @@
 import os
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import host_bash  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 
 
@@ -165,7 +168,7 @@ class PublicationPolicyTests(unittest.TestCase):
         for event, packages, anonymous, sign, expected in cases:
             with self.subTest(event=event, packages=packages, anonymous=anonymous, sign=sign):
                 result = subprocess.run(
-                    ["bash", "-c", command],
+                    [host_bash.bash(), "-c", command],
                     check=False,
                     capture_output=True,
                     text=True,
@@ -182,7 +185,7 @@ class PublicationPolicyTests(unittest.TestCase):
     def test_unchanged_catalog_is_an_explicit_successful_noop(self):
         command = job(self.text, "publication-required").split("run: |\n", 1)[1]
         for event in ("push", "workflow_dispatch"):
-            result = subprocess.run(["bash", "-c", command], check=False, capture_output=True, text=True,
+            result = subprocess.run([host_bash.bash(), "-c", command], check=False, capture_output=True, text=True,
                                     env={**os.environ, "GITHUB_EVENT_NAME": event,
                                          "PACKAGES_RESULT": "success" if event == "push" else "skipped",
                                          "ANONYMOUS_RESULT": "success", "SIGN_RESULT": "skipped", "CATALOG_UNCHANGED": "true"})
@@ -190,7 +193,7 @@ class PublicationPolicyTests(unittest.TestCase):
             self.assertIn("no catalog change", result.stdout)
         for anonymous, sign in (("success", "success"), ("failure", "skipped")):
             with self.subTest(anonymous=anonymous, sign=sign):
-                result = subprocess.run(["bash", "-c", command], check=False, capture_output=True, text=True,
+                result = subprocess.run([host_bash.bash(), "-c", command], check=False, capture_output=True, text=True,
                                         env={**os.environ, "GITHUB_EVENT_NAME": "push", "PACKAGES_RESULT": "success",
                                              "ANONYMOUS_RESULT": anonymous, "SIGN_RESULT": sign, "CATALOG_UNCHANGED": "true"})
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -224,7 +227,7 @@ class PublicationPolicyTests(unittest.TestCase):
                     env = {name: value(expression) for name, expression in
                            re.findall(expressions, aggregate.split("        run: |\n", 1)[0], re.MULTILINE)}
                     result = subprocess.run(
-                        ["bash", "-c", aggregate.split("run: |\n", 1)[1]],
+                        [host_bash.bash(), "-c", aggregate.split("run: |\n", 1)[1]],
                         check=False, capture_output=True, text=True,
                         env={**os.environ, "GITHUB_EVENT_NAME": event, **env},
                     )

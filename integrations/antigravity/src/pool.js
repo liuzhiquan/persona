@@ -1,4 +1,4 @@
-import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./errors.js";import{API_KEY_METHOD,geminiKeyMode}from"./provider.js";const NATIVE_UNSET=["GEMINI_API_KEY","GOOGLE_GEMINI_BASE_URL","PERSONA_AGY_MODEL_PROVIDER"];function channelKey(spec){return`${spec.id}\0${spec.authMode}\0${spec.rev}`}function normalizeChannel(raw,fallbackEnv,agyDir){if(raw&&typeof raw=="object"){const env=raw.env&&typeof raw.env=="object"?{...raw.env}:null,id=typeof raw.id=="string"&&raw.id.trim()?raw.id.trim():"native",hasKey=!!(env&&String(env.GEMINI_API_KEY||"").trim()),authRaw=(typeof raw.auth_mode=="string"?raw.auth_mode:typeof raw.authMode=="string"?raw.authMode:"").trim().toLowerCase(),keyMode=authRaw?authRaw===API_KEY_METHOD||authRaw==="gemini":hasKey,spec={id,authMode:keyMode?API_KEY_METHOD:"oauth",rev:typeof raw.rev=="string"?raw.rev.trim():"",env,keyMode};if (id.startsWith("agy@")) {
+import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./errors.js";import{API_KEY_METHOD,geminiKeyMode}from"./provider.js";const NATIVE_UNSET=["GEMINI_API_KEY","GOOGLE_GEMINI_BASE_URL","PERSONA_AGY_MODEL_PROVIDER"];function channelBaseKey(spec){return`${spec.id}\0${spec.authMode}\0${spec.rev}`}function channelKey(spec){return spec.scope?`${channelBaseKey(spec)}\0${spec.scope}`:channelBaseKey(spec)}function normalizeChannel(raw,fallbackEnv,agyDir){if(raw&&typeof raw=="object"){const env=raw.env&&typeof raw.env=="object"?{...raw.env}:null,id=typeof raw.id=="string"&&raw.id.trim()?raw.id.trim():"native",hasKey=!!(env&&String(env.GEMINI_API_KEY||"").trim()),authRaw=(typeof raw.auth_mode=="string"?raw.auth_mode:typeof raw.authMode=="string"?raw.authMode:"").trim().toLowerCase(),keyMode=authRaw?authRaw===API_KEY_METHOD||authRaw==="gemini":hasKey,scope=typeof raw.scope=="string"?raw.scope.replace(/\0/g,"").trim():"",spec={id,authMode:keyMode?API_KEY_METHOD:"oauth",rev:typeof raw.rev=="string"?raw.rev.trim():"",scope,env,keyMode};if (id.startsWith("agy@")) {
     const profile = profileIdOf(id);
     if (!profile || authRaw !== "oauth" || env?.PERSONA_AGY_PROFILE !== profile ||
         env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1" || typeof env.HOME !== "string" ||
@@ -9,7 +9,7 @@ import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./err
     }
     delete env.ANTIGRAVITY_GEMINI_DIR;
   }
-  return spec.key=channelKey(spec),spec}const keyMode=geminiKeyMode({env:fallbackEnv,agyDir}),spec={id:"native",authMode:keyMode?API_KEY_METHOD:"oauth",rev:"",env:null,keyMode};return spec.key=channelKey(spec),spec}class AgyAcpPool {
+  return spec.key=channelKey(spec),spec}const keyMode=geminiKeyMode({env:fallbackEnv,agyDir}),spec={id:"native",authMode:keyMode?API_KEY_METHOD:"oauth",rev:"",scope:"",env:null,keyMode};return spec.key=channelKey(spec),spec}class AgyAcpPool {
   constructor({ defaultSpec, defaultCwd, make }) {
     this.defaultSpec = defaultSpec
     this.defaultCwd = defaultCwd || process.cwd()
@@ -30,8 +30,9 @@ import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./err
   keyFor(spec, cwd, gen = this.binaryGen, authGen = this.authGeneration(spec || this.defaultSpec), scope = '') {
     const s = spec || this.defaultSpec
     const authPart = isNativeOAuthChannel(s) && authGen > 0 ? `\0a${authGen}` : ''
-    const scopePart = scope ? `\0s${scope}` : ''
-    return `${s.key}\0${resolve(cwd || this.defaultCwd)}\0g${gen}${authPart}${scopePart}`
+    const sc = s.scope && scope ? `${s.scope}|${scope}` : (s.scope || scope)
+    const scopePart = sc ? `\0s${sc}` : ''
+    return `${channelBaseKey(s)}\0${resolve(cwd || this.defaultCwd)}\0g${gen}${authPart}${scopePart}`
   }
   rekeyAuth(key, authGen) {
     return String(key).replace(/(?:\0a\d+)?(\0s[^\0]*)?$/, (_, scope = '') => (authGen > 0 ? `\0a${authGen}` : '') + scope)
@@ -81,7 +82,7 @@ import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./err
       acp = this.make(s, key, this.binaryGen, this.authGeneration(s), opts)
       this.pools.set(key, acp)
     }
-    if (s.id !== 'native' && (opts?.markLatest !== false || !this.latestByChannel.has(s.id))) this.latestByChannel.set(s.id, s.key)
+    if (s.id !== 'native' && (opts?.markLatest !== false || !this.latestByChannel.has(s.id))) this.latestByChannel.set(s.id, channelBaseKey(s))
     return acp
   }
   bindSession(rawId, spec, cwd, scope = '') {
@@ -104,7 +105,8 @@ import{isAbsolute,join,resolve}from"node:path";import{nativeAuthError}from"./err
     if (typeof acp?.binaryGen === 'number' && acp.binaryGen !== this.binaryGen) return true
     if (this.isAuthSuperseded(acp)) return true
     const spec = acp?.channelSpec, id = spec?.id
-    return !!(id && id !== 'native' && this.latestByChannel.get(id) && this.latestByChannel.get(id) !== spec.key)
+    const latest = id && id !== 'native' ? this.latestByChannel.get(id) : ''
+    return !!(latest && latest !== (spec.scope ? channelBaseKey(spec) : spec.key))
   }
   hasActiveExtra() {
     for (const [key, acp] of this.pools) {

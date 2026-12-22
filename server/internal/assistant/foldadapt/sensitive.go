@@ -5,6 +5,7 @@
 package foldadapt
 
 import (
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -59,6 +60,16 @@ func FilterBaselineIfFolding(foldingOn bool, tools []proto.Tool, scene toolfold.
 		return tools
 	}
 	return FilterBaseline(tools, scene, mode, SensitivityCallback(ext), allowlist)
+}
+
+// FilterBaselineForToolSet applies the baseline unless the caller requests the
+// read-only reporting catalog. That catalog is an explicit allowlist filtered by
+// FilterVisible; generic scene folding must not hide required reporting tools.
+func FilterBaselineForToolSet(toolSet string, foldingOn bool, tools []proto.Tool, scene toolfold.Scene, mode string, ext any, allowlist []string) []proto.Tool {
+	if toolSet == assistantwire.ReadonlyReportsToolSet {
+		return tools
+	}
+	return FilterBaselineIfFolding(foldingOn, tools, scene, mode, ext, allowlist)
 }
 
 // FilterBaseline returns the tools that survive the high-sensitivity scene baseline. It never mutates the input slice or its

@@ -3823,6 +3823,28 @@ test('cold queue isolates uncertain dispatch until a matching native export arri
   assert.deepEqual(history.prompts(), ['Opening turn', 'Opening turn'])
 })
 
+// A queued message that leads with a quote (`> ` lines, as the apps send "Quote") and lost its write receipt clears once
+// the native export shows what was written, with or without its client_msg_id.
+for (const withId of [true, false]) {
+  test(`a quoted message in doubt clears when its native export arrives (${withId ? 'with' : 'without'} client_msg_id)`, async t => {
+    const { fx, history, call, queue } = await heldQueue(t)
+    const quoted = '> Summary: the **garden** plan is settled as of **2026-01-15**, but the budget is still open\n' +
+      '> 总结：“花园”计划——截至 **2026-01-15** 已经定了，预算还没定，也…\n\nWhat do you make of this?' // i18n-ignore: synthetic quoted reply
+    await queue(quoted, 'quoted')
+    await queue('Do this later', 'later')
+    history.reply('Ready')
+    history.respond(0)
+    await until('head written without native echo', () => history.prompts().length === 2, SLOW)
+    await fx.restart()
+    assert.deepEqual(fx.row().queued_unconfirmed, [0])
+    const sent = history.prompts().at(-1)
+    assert.equal(sent, quoted, 'written as queued')
+    history.input(sent, withId ? 'quoted' : undefined)
+    await call('session.items')
+    await until('the quoted message confirmed', () => fx.row()?.queued?.[0] === 'Do this later' && !fx.row()?.queued_unconfirmed, SLOW)
+  })
+}
+
 test('cold queue refuses to replay a steered prompt when a different ID echoes the same text', async t => {
   const { fx, history, call, queue } = await heldQueue(t)
   await queue('Same text', 'steered')
@@ -3865,6 +3887,37 @@ for (const path of ['steer', 'handoff']) {
     history.input('Do once', 'once')
     await call('session.items')
     await until('late input confirmed', () => !fx.row()?.queued, SLOW)
+  })
+}
+
+// A pipe that closed before the client handled the process's exit refuses the write. That input certainly never went
+// in, so it stays an ordinary queued message instead of one in doubt that only a native echo could clear.
+for (const path of ['steer', 'handoff']) {
+  test(`a ${path} refused before the write leaves the head sendable`, async t => {
+    const { fx, history, call, queue } = await heldQueue(t)
+    await queue('Do once', 'once')
+    const prompt = AgyAcpClient.prototype.call
+    let refuse = true
+    t.mock.method(AgyAcpClient.prototype, 'call', function (method, ...args) {
+      if (method !== 'session/prompt' || !refuse || !this.proc) return prompt.call(this, method, ...args)
+      refuse = false
+      // The pipe is already closed; the exit has not been handled yet.
+      const stdin = this.proc.stdin
+      Object.defineProperty(stdin, 'writable', { value: false, configurable: true })
+      return prompt.call(this, method, ...args).finally(() => delete stdin.writable)
+    })
+    if (path === 'steer') {
+      await call('session.queue.send_now')
+      await until('steer refused', () => !refuse, SLOW)
+    }
+    history.reply('Done')
+    history.respond(0)
+    if (path === 'handoff') await until('handoff refused', () => !refuse, SLOW)
+    await until('head settled', () => history.prompts().length > 1 || fx.runtime.idle(), SLOW)
+    assert.equal(fx.row()?.queued_unconfirmed, undefined, 'not in doubt')
+    if (history.prompts().length === 1) await call('session.queue.send_now')
+    await until('head written', () => history.prompts().length === 2, SLOW)
+    assert.deepEqual(history.prompts(), ['Opening turn', 'Do once'])
   })
 }
 

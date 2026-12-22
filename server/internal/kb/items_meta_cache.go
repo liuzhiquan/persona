@@ -127,7 +127,8 @@ func cloneItemMetadata(it Item) Item {
 // instrumentation.
 func itemMetaEntryBytes(path string, it *Item) int64 {
 	n := itemMetaCacheEstimateFixed + int64(len(path)+len(it.Content)+len(it.Title)+len(it.URL)+len(it.Where)+
-		len(it.Note)+len(it.CanonicalKey)+len(it.BodyHash)+len(it.Summary)+len(it.Category)+len(it.Source))
+		len(it.Note)+len(it.CanonicalKey)+len(it.BodyHash)+len(it.Summary)+len(it.Category)+len(it.Source)+
+		len(it.derivedEndRaw)+len(it.derivedURL)+len(it.derivedWhere))
 	addStrings := func(values []string) {
 		for _, v := range values {
 			n += int64(len(v))
@@ -257,10 +258,13 @@ func contentFingerprint(s string) uint64 {
 // would perform: its decoded byte length, whether its text is blank and a body-change fingerprint. It deliberately
 // does not allocate a string.
 type contentScan struct {
-	ctx      context.Context
-	length   int
-	nonBlank bool
-	sum      uint64
+	ctx        context.Context
+	length     int
+	nonBlank   bool
+	sum        uint64
+	maxPrefix  int
+	prefix     []byte
+	prefixFull bool
 }
 
 func (c *contentScan) UnmarshalJSON(raw []byte) error {
@@ -268,6 +272,8 @@ func (c *contentScan) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	c.sum = contentHashOffset
+	c.prefix = nil
+	c.prefixFull = false
 	if len(raw) == 4 && raw[0] == 'n' && raw[1] == 'u' && raw[2] == 'l' && raw[3] == 'l' {
 		c.length, c.nonBlank = 0, false
 		return nil
@@ -275,11 +281,11 @@ func (c *contentScan) UnmarshalJSON(raw []byte) error {
 	if len(raw) < 2 || raw[0] != '"' {
 		return errItemContentJSON
 	}
-	n, nonBlank, sum, err := scanJSONContent(raw, c.ctx)
+	n, nonBlank, sum, prefix, err := scanJSONContentPrefix(raw, c.ctx, c.maxPrefix)
 	if err != nil {
 		return err
 	}
-	c.length, c.nonBlank, c.sum = n, nonBlank, sum
+	c.length, c.nonBlank, c.sum, c.prefix = n, nonBlank, sum, prefix
 	return nil
 }
 
@@ -348,44 +354,63 @@ func scanJSONEscape(raw []byte, i int) (r rune, next, size int, err error) {
 }
 
 func scanJSONContent(raw []byte, ctx context.Context) (length int, nonBlank bool, sum uint64, err error) {
+	length, nonBlank, sum, _, err = scanJSONContentPrefix(raw, ctx, 0)
+	return length, nonBlank, sum, err
+}
+
+func scanJSONContentPrefix(raw []byte, ctx context.Context, maxPrefix int) (length int, nonBlank bool, sum uint64, prefix []byte, err error) {
 	sum = contentHashOffset
+	prefixFull := maxPrefix <= 0
+	appendPrefix := func(encoded []byte) {
+		if prefixFull {
+			return
+		}
+		if len(prefix)+len(encoded) > maxPrefix {
+			prefixFull = true
+			return
+		}
+		prefix = append(prefix, encoded...)
+	}
 	for i := 1; i < len(raw); {
 		if i&0xFFFF == 0 {
 			if ctx.Err() != nil {
-				return 0, false, 0, ctx.Err()
+				return 0, false, 0, nil, ctx.Err()
 			}
 		}
 		b := raw[i]
 		switch {
 		case b == '"':
 			if i != len(raw)-1 {
-				return 0, false, 0, errItemContentJSON
+				return 0, false, 0, nil, errItemContentJSON
 			}
-			return length, nonBlank, sum, nil
+			return length, nonBlank, sum, prefix, nil
 		case b == '\\':
 			r, next, size, escErr := scanJSONEscape(raw, i)
 			if escErr != nil {
-				return 0, false, 0, escErr
+				return 0, false, 0, nil, escErr
 			}
 			length += size
 			if r < utf8.RuneSelf {
 				sum = contentHashByte(sum, byte(r))
+				appendPrefix([]byte{byte(r)})
 			} else {
 				var buf [utf8.UTFMax]byte
 				n := utf8.EncodeRune(buf[:], r)
 				for _, encoded := range buf[:n] {
 					sum = contentHashByte(sum, encoded)
 				}
+				appendPrefix(buf[:n])
 			}
 			if !unicode.IsSpace(r) {
 				nonBlank = true
 			}
 			i = next
 		case b < 0x20:
-			return 0, false, 0, errItemContentJSON
+			return 0, false, 0, nil, errItemContentJSON
 		case b < utf8.RuneSelf:
 			length++
 			sum = contentHashByte(sum, b)
+			appendPrefix([]byte{b})
 			if !asciiJSONSpace(b) {
 				nonBlank = true
 			}
@@ -400,11 +425,13 @@ func scanJSONContent(raw []byte, ctx context.Context) (length int, nonBlank bool
 				for _, encoded := range buf[:n] {
 					sum = contentHashByte(sum, encoded)
 				}
+				appendPrefix(buf[:n])
 			} else {
 				length += size
 				for _, encoded := range raw[i : i+size] {
 					sum = contentHashByte(sum, encoded)
 				}
+				appendPrefix(raw[i : i+size])
 			}
 			if !unicode.IsSpace(r) {
 				nonBlank = true
@@ -412,7 +439,7 @@ func scanJSONContent(raw []byte, ctx context.Context) (length int, nonBlank bool
 			i += size
 		}
 	}
-	return 0, false, 0, errItemContentJSON
+	return 0, false, 0, nil, errItemContentJSON
 }
 
 // itemMetadataWire resolves the duplicate content field at a shallower depth than the embedded Item, so every other
@@ -454,6 +481,10 @@ func (s *Store) itemMetadataAt(ctx context.Context, path string, info os.FileInf
 	var wire itemMetadataWire
 	wire.Content.ctx = ctx
 	wire.Content.sum = contentHashOffset
+	isEvent := filepath.Base(filepath.Dir(path)) == KindEvent
+	if isEvent {
+		wire.Content.maxPrefix = eventMetaMaxScanBytes
+	}
 	// Bound the decode even if the file grows after stat.
 	reader := &io.LimitedReader{R: f, N: info.Size() + 1}
 	dec := json.NewDecoder(ctxReader{ctx: ctx, r: reader})
@@ -482,6 +513,9 @@ func (s *Store) itemMetadataAt(ctx context.Context, path string, info os.FileInf
 	it.contentSum = wire.Content.sum
 	it.normalizeBodyLen(wire.Content.length > 0, wire.Content.length)
 	it.Persisted = true
+	if isEvent || it.Kind == KindEvent {
+		it.applyDerivedEventMeta(string(wire.Content.prefix))
+	}
 	s.itemMeta.put(path, st, &it)
 	if s.itemMetaReadDone != nil {
 		s.itemMetaReadDone()

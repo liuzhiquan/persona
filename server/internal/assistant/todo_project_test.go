@@ -241,10 +241,10 @@ func TestDirectionForTodoAndProjectPrecedence(t *testing.T) {
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "leader1", Source: sourceLeader}}}
 	putTodo(s, leader)
 	worker.Supervision.Supervisor = leaderRef("box", "leader1")
-	if id, _, ok := s.directionForTodo(ctx, worker); !ok || id != "lead" {
-		t.Fatalf("leaderAbove direction = %q, %v", id, ok)
+	putTodo(s, worker)
+	if err := s.superviseTodo(ctx, worker.ID, worker.Supervision.Supervisor, nil, 0); err != nil || s.todoForPlanContext(&PlanTask{TodoID: worker.ID}).DirectionID != "lead" {
+		t.Fatalf("task-leader supervision did not store its direction: %v", err)
 	}
-	worker.Supervision.Supervisor = "lead"
 	worker.Project = "诊断能力"
 	if got := s.projectsForTask(ctx, e, worker, "box", "/code/other"); len(got) != 1 || got[0].Slug != "诊断能力" {
 		t.Fatalf("todo.Project must beat direction and cwd: %+v", got)

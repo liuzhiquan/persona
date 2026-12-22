@@ -138,6 +138,7 @@ func (n *Node) useBotmux(on, fallback bool) {
 			delete(n.onAgentsList, id)
 		}
 	}
+	n.revokeExitedReadonlyReportsLocked()
 	n.mu.Unlock()
 }
 

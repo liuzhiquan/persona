@@ -1,14 +1,14 @@
 package node
 
 // Read-only disk transcript reader for stopped omp sessions. The JSONL-to-proto-item mapping and the mtime/size cache
-// live in server/internal/agentexec/light (transcript.go); this file keeps the node's cache field and the
+// live in server/internal/node/agentexec/light (transcript.go); this file keeps the node's cache field and the
 // session.items paging contract shared with the Cursor disk reader (diskItemsPage).
 
 import (
 	"encoding/json"
 	"fmt"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

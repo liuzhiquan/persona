@@ -45,7 +45,7 @@ func newAudioBridgeHarness(t *testing.T) *audioBridgeHarness {
 	if err := os.WriteFile(filepath.Join(recDir, "meta.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "audio-bridge.sock")
+	path := filepath.Join(shortTempDir(t), "audio-bridge.sock")
 	b, err := startAudioBridge(path, st, nil, "recording")
 	if err != nil {
 		t.Fatalf("startAudioBridge: %v", err)
@@ -279,7 +279,7 @@ func TestAudioBridgeReadOnlyMapsToNonRetryable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenReadOnly: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "audio-readonly.sock")
+	path := filepath.Join(shortTempDir(t), "audio-readonly.sock")
 	b, err := startAudioBridge(path, ro, nil, "recording")
 	if err != nil {
 		t.Fatalf("startAudioBridge: %v", err)
@@ -378,7 +378,7 @@ func TestAudioBridgeErrorMapping(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "audio.sock")
+			path := filepath.Join(shortTempDir(t), "audio.sock")
 			b, err := startAudioBridge(path, &fakeAudioBackend{err: tc.err}, nil, "recording")
 			if err != nil {
 				t.Fatal(err)
@@ -478,7 +478,7 @@ func TestAudioBridgeBindObserver(t *testing.T) {
 }
 
 func TestAudioBridgeConsumersFailClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "audio.sock")
+	path := filepath.Join(shortTempDir(t), "audio.sock")
 	b, err := startAudioBridge(path, &fakeAudioBackend{}, nil)
 	if err != nil {
 		t.Fatal(err)

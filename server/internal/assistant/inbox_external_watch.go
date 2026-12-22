@@ -168,24 +168,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 	if triggeredAt.IsZero() {
 		triggeredAt = now
 	}
-	l := s.lang(ctx)
-	source := inboxview.WatchSourceLabel(l, work.Ref)
-	sender := inboxview.WatchSender(work.Senders)
-	message := prompts.ExternalWatchWake{
-		Language:    answerLanguage(s.hello(ctx).Locale),
-		Event:       work.Key,
-		WatchTitle:  watch.Title,
-		Instruction: watch.Instruction,
-		Source:      source,
-		Sender:      sender,
-		Title:       work.Title,
-		Summary:     work.Summary,
-		URL:         work.URL,
-	}
-	msgSource := &proto.MessageSource{
-		Kind:  proto.SourceFollowup,
-		Title: firstNonEmpty(watch.Title, work.Title, source),
-	}
+	message, msgSource := inboxview.WatchWakeMessage(s.lang(ctx), answerLanguage(s.hello(ctx).Locale), watch, work)
 	machine := string(watch.MachineID)
 	if machine == "" {
 		machine = s.settings(ctx).MachineID
@@ -228,6 +211,8 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 				OriginRef: string(watch.ID),
 				MachineID: machine,
 				Space:     watch.Space,
+				Visitor:   watch.CreatorVisitor,
+				DMVisitor: watch.CreatorDMVisitor,
 			})
 		})
 	if sess.SessionID != "" {

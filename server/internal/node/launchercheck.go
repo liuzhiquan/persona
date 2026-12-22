@@ -16,11 +16,11 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -191,7 +191,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		if err != nil {
 			return proto.LauncherCheck{Agent: agent, Error: err.Error()}
 		}
-		settings, err = n.sourceClaudeSettings(ctx, name, dir, settings, "", modelhttp.Source{Role: "background"})
+		settings, err = n.sourceClaudeSettings(ctx, name, dir, settings, "", modelRunSource("launcher.check"))
 		if err != nil {
 			return proto.LauncherCheck{Agent: agent, Error: err.Error()}
 		}
@@ -210,8 +210,8 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		}
 		cmd := loginShell(ctx, line)
 		cmd.Env = turn.env
-		if agent == "codex" {
-			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+		if agent == "codex" || agent == agyAgent {
+			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelRunSource("launcher.check"), n.bin)...)
 		} // nil (the node's own) but for an assistant turn
 		killGroupOnCancel(cmd)
 		out, err := cmd.CombinedOutput()
@@ -534,6 +534,7 @@ func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string)
 		Launcher: name,
 		Model:    model,
 		Prompt:   prompt,
+		Purpose:  "launcher.check",
 	}, builtinAgyBacked, timedOut)
 	res := proto.LauncherCheck{
 		Agent:      agyAgent,

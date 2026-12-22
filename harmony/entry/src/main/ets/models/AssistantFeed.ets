@@ -5,6 +5,19 @@ import { feedSnapshot, hasId, segment, timestamp, updated } from './AssistantFee
 import type { BriefAction, BriefRoute } from './BriefRowActions';
 import { BriefRowLedger, briefLedgerFor, briefRowPath, briefTake, briefWritable } from './BriefRowActions';
 import { Wire, ResourceRow } from './Wire';
+import {
+  domainListRows,
+  isRouteAbsenceFailure,
+  routeAbsenceEvidenceFromError
+} from './TaskRouteCompat';
+import {
+  directoryDomains,
+  mergeDomainDirectoryPages,
+  resolveTodoDomainCapabilities,
+  type TodoDomainCapability,
+  type TodoDomainDirectoryPage,
+  type TodoDomainManagerEntry
+} from './TodoDomainRead';
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
 import type { ConversationTray } from './ConversationTrayWire';
@@ -606,6 +619,7 @@ export class AssistantFeedModel {
     if (type==='task_plan') {
       this.repository?.invalidateInFlightGets?.('/api/v1/todos');
       this.repository?.invalidateInFlightGets?.('/api/v1/tasks');
+      this.repository?.invalidateInFlightGets?.('/api/v1/modules/personal-todos/items');
       const plan=Wire.object(frame,'plan'), id=Wire.text(plan,'id'), origin=Wire.text(plan,'conversation');
       if (!this.planController.matchesPlanOwner(id,plan) || !origin) return;
       if (origin!==this.conversationId && (!this.isMainConversation() || Wire.text(plan,'space')==='health')) return;
@@ -1214,25 +1228,85 @@ export class AssistantFeedModel {
     await this.readTodos(run);
   }
 
+  private todoDomainCapabilities(): TodoDomainCapability {
+    const client = this.client;
+    const manager = this.owner || client?.profile.manager || client?.rosterDefaultId || '';
+    const roster = (client?.managers || []).map((row: ResourceRow | Record<string, Object>): TodoDomainManagerEntry => {
+      // Roster entries are normally ResourceRow instances; Node test doubles may be plain objects.
+      const data: Record<string, Object> = typeof (row as ResourceRow).data === 'function'
+        ? (row as ResourceRow).data()
+        : (row as Record<string, Object>);
+      const id = Wire.text(data, 'id', (row as ResourceRow).id);
+      return {
+        id,
+        online: Wire.bool(data, 'online', (data['state'] === 'online')),
+        tasks_contracts_v1: Wire.bool(data, 'tasks_contracts_v1'),
+        module_features: Wire.has(data, 'module_features') ? Wire.strings(data, 'module_features') : undefined
+      };
+    });
+    return resolveTodoDomainCapabilities({
+      features: client?.features || [],
+      defaultManager: client?.rosterDefaultId || '',
+      targetManager: manager,
+      roster
+    });
+  }
+
   private async readTodos(run: number, publish?: () => boolean): Promise<boolean> {
     if (!this.current(run) || !this.repository || !this.client) return false;
     const sequence=++this.todoRead, route=this.routeSnapshot(), group=this.client.profile.id;
     const current=():boolean => this.current(run) && this.todoRead===sequence && (!publish || publish());
-    let path = '/api/v1/todos';
-    if (this.owner) path += '?manager=' + segment(this.owner);
     this.todosReady = false;
+    const managerQuery = this.owner ? '?manager=' + segment(this.owner) : '';
     try {
-      const result = await this.repository.call(path);
+      const caps = this.todoDomainCapabilities();
+      const domains = directoryDomains(caps);
+      let rows: Record<string, Object>[];
+      if (domains.length === 1 && domains[0] === 'legacy') {
+        // N-1 Hub or no Core contract: the wide merged ledger remains the single read.
+        const result = await this.repository.call('/api/v1/todos' + managerQuery);
+        if (!current()) return false;
+        rows = domainListRows(result);
+      } else {
+        // Canonical domains: Core tasks plus (when advertised) the personal module. Each read is
+        // independent; a module 404 that is verifiably pre-handler absence degrades to tasks-only
+        // instead of failing the whole directory (module disabled mid-session).
+        const pages: TodoDomainDirectoryPage[] = [];
+        const tasksPath = '/api/v1/tasks' + managerQuery;
+        const tasksResult = await this.repository.call(tasksPath);
+        if (!current()) return false;
+        pages.push({ domain: 'tasks', raw: tasksResult });
+        if (domains.includes('personal')) {
+          try {
+            const personalPath = '/api/v1/modules/personal-todos/items' +
+              (this.owner ? '?manager=' + segment(this.owner) : '');
+            const personalResult = await this.repository.call(personalPath);
+            if (!current()) return false;
+            pages.push({ domain: 'personal', raw: personalResult });
+          } catch (personalError) {
+            const evidence = personalError instanceof Error
+              ? routeAbsenceEvidenceFromError(personalError as Object)
+              : undefined;
+            // A missing module route is expected on hubs without the extension; any other failure
+            // must not hide the Core task directory.
+            if (!isRouteAbsenceFailure(evidence)) {
+              if (personalError instanceof Error) throw personalError;
+              throw new Error(String(personalError));
+            }
+          }
+        }
+        rows = mergeDomainDirectoryPages(pages, this.owner);
+      }
       if (!current()) return false;
-      if (!briefOwned(result,group,this.owner)) throw new Error('request_updated');
-      this.directoryTodos = Wire.rows(result, 'todos').filter((todo:Record<string,Object>): boolean =>
+      const directory = rows.filter((todo:Record<string,Object>): boolean =>
         !!Wire.text(todo,'id') && briefOwned(todo,group,this.owner));
+      this.directoryTodos = directory;
       // Workflow writes stay with the supervising conversation, even when its main tray lists the whole directory.
       this.todos = this.directoryTodos.filter((todo:Record<string,Object>): boolean => Wire.text(todo,'origin') === this.conversationId);
       this.todoError = '';
       this.todosReady = true;
       await this.refreshBriefDecisions(run,(): boolean => current() && this.routeIsCurrent(route));
-      return current() && this.routeIsCurrent(route) && Array.isArray(result['todos']);
+      return current() && this.routeIsCurrent(route);
     } catch (error) { if (current()) { this.todoError = this.errorKey(error as Error); this.todosReady = false; } }
     return false;
   }
@@ -1782,12 +1856,10 @@ export class AssistantFeedModel {
   async submitVerifyReturn(
     todoId: string,
     askedAt: string,
-    criterion: string,
-    revision: string,
     conversation: string,
     rawReason: string,
     fallbackReason: string = 'Returned for rework — please review and update.'
   ): Promise<boolean> {
-    return this.todoController.submitVerifyReturn(todoId, askedAt, criterion, revision, conversation, rawReason, fallbackReason);
+    return this.todoController.submitVerifyReturn(todoId, askedAt, conversation, rawReason, fallbackReason);
   }
 }

@@ -790,6 +790,8 @@ final class AppController {
         let editable = editor.status == .ready
         let visible = editable && plan.available && !plan.changes.isEmpty
             && ignoredRecommendationDigest != plan.recommendationDigest
+        let overLimit = plan.exceedsBatchLimit(selecting: recommendationSelection)
+        let limitMessage = overLimit ? l10n("Layout.Recommendation.SelectionLimit") : ""
         var summary = l10n("Layout.Recommendation.Changes", String(plan.changes.count))
         if plan.safeCount > 0 {
             summary += " · " + l10n("Layout.Recommendation.Safe", String(plan.safeCount))
@@ -836,6 +838,8 @@ final class AppController {
             "reviewing": .bool(recommendationReviewOpen && plan.available && !plan.changes.isEmpty),
             "regions": .list(regions),
             "selected": .int(recommendationSelection.count),
+            "overLimit": .bool(overLimit),
+            "limitMessage": .string(limitMessage),
             "reassurance": .string(l10n("Layout.Recommendation.Reassurance")),
             "customSettings": .string(l10n("Layout.Recommendation.CustomSettings")),
             "applyTitle": .string(l10n("Layout.Recommendation.Apply")),
@@ -894,6 +898,10 @@ final class AppController {
         let plan = uiPlacements.recommendationUpdatePlan
         syncRecommendationSelection(for: plan)
         let selection = recommendationSelection
+        guard !plan.exceedsBatchLimit(selecting: selection) else {
+            window.recommendationChanged()
+            return false
+        }
         let outcome = await uiPlacements.applyRecommendationUpdate(selecting: selection)
         switch outcome {
         case .applied, .noChange:

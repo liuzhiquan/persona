@@ -2,6 +2,7 @@
 // A herdr tab with several panes has a menu of its own on its lead row. That menu is one function per tab, so a push for
 // another agent does not re-render the lead row (SessionRow's memo), and the menu still opens on the tab as it is now.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -47,6 +48,7 @@ const menu = () => document.querySelector('[role="menu"]');
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   localStorage.setItem("persona.agentGrouping", "machine");
   draftReads.clear();
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));

@@ -6,12 +6,13 @@ import (
 	"flag"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/owndb"
 	"github.com/nwverse/persona/server/internal/managerconf"
 )
 
 // cmdSearchReindex is `personad manager search-reindex [--dir D]` (#6340): the chat search index of a manager made in
 // the app emptied in its database (manager.json's database_url, as manager run uses it), so that it reads its chats
-// again from the start (assistant.SearchReindex). The built-in manager's is `personad assistant search-reindex`.
+// again from the start (owndb.ResetChatSearch). The built-in manager's is `personad assistant search-reindex`.
 func cmdSearchReindex(ctx context.Context, e *env, args []string) error {
 	fs := flag.NewFlagSet("manager search-reindex", flag.ContinueOnError)
 	fs.SetOutput(e.stdout)
@@ -39,5 +40,5 @@ func cmdSearchReindex(ctx context.Context, e *env, args []string) error {
 	if hub := assistant.HubDatabaseURL(); hub != "" && assistant.SameDatabase(c.DatabaseURL, hub) {
 		return ConfigError{assistant.ErrHubDatabase} // as manager run refuses it (ownDatabase)
 	}
-	return assistant.SearchReindex(ctx, c.DatabaseURL, "manager "+c.ID, e.stdout)
+	return owndb.ResetChatSearch(ctx, c.DatabaseURL, "manager "+c.ID, e.stdout)
 }

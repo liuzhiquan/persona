@@ -966,6 +966,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
   });
 
   it("updates the archive menu and mark-all-seen row without hiding the Agents menu", async () => {
+    placementsState.assistant = { sidebar_derived_nav: false };
     placementsState.features = [AGENT_ARCHIVES_FEATURE];
     placementsState.sessions = {
       m1: [{ machine_id: "m1", session_id: "agent-1", kind: "agent", title: "Worker", cwd: "/work", state: "unread", status: "idle" }],
@@ -1004,6 +1005,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     placementsState.assistant = {
       machine_id: "m1",
       main: "main-chat",
+      sidebar_derived_nav: false,
       leaders: ["leader-1"],
       conversations: [
         { machine_id: "m1", session_id: "main-chat", title: "Persona", cwd: "/work", status: "idle", state: "idle", assistant: true },
@@ -1169,6 +1171,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     placementsState.assistant = {
       machine_id: "m1",
       main: "main-chat",
+      sidebar_derived_nav: false,
       leaders: ["leader-1"],
       conversation_groups: [{ tag: "Launch", color: "blue" }],
       conversations: [
@@ -1633,5 +1636,56 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
       root.render(<UsageBars accounts={[]} now={now} variant="icon" />);
     });
     expect(host.querySelector("[data-usage-bars]")).toBeNull();
+  });
+
+  it("coexists with classic Workbench variants without overwriting saved layouts and promotes three-column as default", async () => {
+    // 1. Uncustomized layout resolves to three-column default in both pure projection and runtime Sidebar.
+    const uncustomized = makeSnapshot();
+    expect(projectSidebarConversations(uncustomized, "regular").variant).toBe("three-column");
+    placementsState.value = uncustomized;
+    await act(async () => {
+      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+      await vi.dynamicImportSettled();
+    });
+    expect([...host.querySelectorAll<HTMLElement>("[data-primary-tab]")].map((el) => el.getAttribute("data-primary-tab"))).toEqual([
+      "chats", "dispatched", "local",
+    ]);
+
+    // 2. Saved non-three-column Workbench variant ("compact" / "default") is preserved even when sidebar_derived_nav defaults true.
+    for (const savedVariant of ["default", "compact"] as const) {
+      const customSnapshot = makeSnapshot([
+        {
+          scope: uIPlacementScope("web:regular"),
+          region_id: uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION),
+          variant: savedVariant as never,
+        },
+      ]);
+      expect(projectSidebarConversations(customSnapshot, "regular").variant).toBe(savedVariant);
+      placementsState.value = customSnapshot;
+      await act(async () => {
+        root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+        await vi.dynamicImportSettled();
+      });
+      expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
+    }
+
+    // 3. Switching back to "three-column" in Workbench re-enables the 3-tab sidebar even if Labs rollback is on.
+    placementsState.assistant = { sidebar_derived_nav: false };
+    const threeColSnapshot = makeSnapshot([
+      {
+        scope: uIPlacementScope("web:regular"),
+        region_id: uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION),
+        variant: "three-column" as never,
+      },
+    ]);
+    expect(projectSidebarConversations(threeColSnapshot, "regular").variant).toBe("three-column");
+    placementsState.value = threeColSnapshot;
+    await act(async () => {
+      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+      await vi.dynamicImportSettled();
+    });
+    expect([...host.querySelectorAll<HTMLElement>("[data-primary-tab]")].map((el) => el.getAttribute("data-primary-tab"))).toEqual([
+      "chats", "dispatched", "local",
+    ]);
   });
 });

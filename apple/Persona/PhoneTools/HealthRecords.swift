@@ -245,6 +245,10 @@ enum HealthRecords {
         var samples: [HealthStoredSample]
         var deleted: [String]
         var anchor: Data?
+
+        /// Whether another read may find more. Deletions fill a page too: one of only deletions has no samples while
+        /// newer samples still wait behind its anchor. A full last page costs one empty read, never a missed sample.
+        func mayHaveMore(limit: Int) -> Bool { samples.count + deleted.count >= limit }
     }
 
     /// Anchors travel as `a1.` + base64url of HealthKit's archived anchor; `s1.<offset>` pages through a snapshot answer.
@@ -368,7 +372,7 @@ enum HealthRecords {
             ("unit", Output.opt(unit)),
             ("samples", .array(page.samples.map(\.json))),
             ("deleted", .array(page.deleted.map { .string($0) })),
-            ("more", .bool(page.samples.count >= limit)),
+            ("more", .bool(page.mayHaveMore(limit: limit))),
             ("anchor", Output.opt(anchorText(page.anchor ?? anchor))),
             ("source", .string("live")),
         ]))

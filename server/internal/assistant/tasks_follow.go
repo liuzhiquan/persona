@@ -1290,13 +1290,46 @@ func (s *Service) routeToTask(ctx context.Context, conversation, todoID, text st
 	}
 	s.reviewDismissals.actions.acquire(todoID)
 	var err error
-	if t, ok := s.todoNow(todoID); ok && t.Origin == conversation && t.Supervision.state(t) == reviewUserCheck {
-		err = s.reopenTodo(ctx, todoID)
+	var feedItem FeedItem
+	rerouted := false
+	if t, ok := s.todoNow(todoID); ok && t.Origin == conversation && t.StartError == "" {
+		a, _ := s.acceptAskLocked(todoID)
+		if pending := pendingUserCheckFeedback(a); pending != nil {
+			rerouted = true
+			feedItem, err = s.resumeUserCheckFeedbackRound(ctx, t, conversation, *pending)
+			if err == nil {
+				err = s.finishUserCheckFeedbackRound(ctx, todoID, pending.AskedAt)
+			}
+		} else if t.Supervision.state(t) == reviewUserCheck {
+			now := time.Now()
+			rerouted, err = s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
+			if err == nil && rerouted {
+				ask, present := s.askCopy(todoID)
+				if !present {
+					err = i18n.Err("assistant-feishu_cards.already_handled")
+				} else {
+					var round *acceptFeedbackRound
+					round, err = s.beginUserCheckFeedbackRound(ctx, todoID, ask, text, text, "", "", now)
+					if err == nil {
+						feedItem, err = s.resumeUserCheckFeedbackRound(ctx, t, conversation, *round)
+						if err == nil {
+							err = s.finishUserCheckFeedbackRound(ctx, todoID, round.AskedAt)
+						}
+					}
+				}
+			}
+			if err == nil && !rerouted {
+				err = s.reopenTodo(ctx, todoID)
+			}
+		}
 	}
 	// Only the round change is serialized: other messages must still join an Agent start in flight.
 	s.reviewDismissals.actions.release(todoID)
 	if err != nil {
 		return FeedItem{}, err
+	}
+	if rerouted {
+		return feedItem, nil
 	}
 	return s.routeToTaskChecked(ctx, conversation, todoID, text, nil)
 }
@@ -1310,7 +1343,7 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 	s.reviewDismissals.actions.acquire(id)
 	defer s.reviewDismissals.actions.release(id)
 	t, ok := s.todoNow(id)
-	if !ok || t.Origin != conversation || t.Supervision == nil || t.Supervision.state(t) != reviewUserCheck {
+	if !ok || t.Origin != conversation || t.Supervision == nil {
 		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
 	}
 	a, err := s.acceptAskLocked(id)
@@ -1318,8 +1351,34 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 		return FeedItem{}, err
 	}
 	at, parseErr := time.Parse(timeKeyLayout, asked)
-	if a == nil || asked == "" || parseErr != nil || !a.AskedAt.Equal(at) || a.Outcome != "" || a.Conclusion || !a.AcceptedAt.IsZero() || acceptAskStale(a, t) {
+	if a == nil || asked == "" || parseErr != nil || !a.AskedAt.Equal(at) || a.Outcome != "" || a.Conclusion || !a.AcceptedAt.IsZero() {
 		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
+	}
+	if pending := pendingUserCheckFeedback(a); pending != nil {
+		item, err := s.resumeUserCheckFeedbackRound(ctx, t, conversation, *pending)
+		if err == nil {
+			err = s.finishUserCheckFeedbackRound(ctx, id, pending.AskedAt)
+		}
+		return item, err
+	}
+	if t.Supervision.state(t) != reviewUserCheck || acceptAskStale(a, t) {
+		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
+	}
+	now := time.Now()
+	rerouted, pipelineErr := s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
+	if pipelineErr != nil {
+		return FeedItem{}, pipelineErr
+	}
+	if rerouted {
+		round, beginErr := s.beginUserCheckFeedbackRound(ctx, id, *a, text, text, "", "", now)
+		if beginErr != nil {
+			return FeedItem{}, beginErr
+		}
+		item, err := s.resumeUserCheckFeedbackRound(ctx, t, conversation, *round)
+		if err == nil {
+			err = s.finishUserCheckFeedbackRound(ctx, id, round.AskedAt)
+		}
+		return item, err
 	}
 	item, sendErr := s.routeToTaskChecked(ctx, conversation, id, text, func(cur Todo) bool {
 		return cur.DoneAt == nil && cur.Origin == conversation && cur.Supervision != nil && cur.Supervision.state(cur) == reviewUserCheck && !acceptAskStale(a, cur)

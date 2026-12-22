@@ -1,20 +1,21 @@
 package main
 
-// hub.go is the hub-side connector program of the official imessage package (nwverse/persona#16271, slice T16271-E2):
-// the no-argument default command. The hub starts the manifest's runtime.command (bin/imessage-<platform>, no args);
-// the same darwin binaries serve the Mac reader through the manifest's node.command with the "node" argument (see
-// node.go). The program reads config.machines[0] (the one picked Mac; none means the setup state), the hub timezone
-// and the scoped hub URL/token from initialize, resolves the Mac's display name with machines.read, and runs the
-// hubconn status loop. It reaches the Mac only through the hub's nodes.call with connector.list in this slice.
+// hub.go is the hub-side connector program of the official imessage package. The no-argument command reads the one
+// selected Mac from config, accepts only the declared credential-free grants, resolves its display name through
+// machines.status when machines.read was granted, and serves the same connector RPC rules as the built-in Manager.
+// Content reads and the Inbox/archive loops live in internal/hubconn.
 
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/hubconn"
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // hubConfig is the package's configuration schema (persona-extension.json "configuration"): one picked Mac id.
@@ -22,70 +23,145 @@ type hubConfig struct {
 	Machines []string `json:"machines"`
 }
 
+var connectorContribution = func() wire.ConnectorItem {
+	var m wire.Manifest
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		panic(err)
+	}
+	if len(m.Contributes.Connectors) != 1 {
+		panic("imessage manifest must declare one connector")
+	}
+	return m.Contributes.Connectors[0]
+}()
+
 // hubProgram returns the ext.Program the no-argument binary serves. The Conn is created in Init because the hub
-// handle and the initialize payload (config, timezone, hub URL/token) arrive there; the SDK answers no namespace
-// call before initialize finishes, so the connector closure sees the assigned Conn.
+// handle and initialize payload arrive there; the SDK answers no namespace call before initialize finishes.
 func hubProgram() ext.Program {
 	var conn *hubconn.Conn
+	var watchOnce sync.Once
+	var runOnce sync.Once
+	var startWatch func()
+	var startRun func()
 	return ext.Program{
-		ID:      about.ID,
-		Version: about.Version,
-		// The runtime manifest (source-only icon/tags dropped), so the `manifest` subcommand and the protocol's
-		// manifest RPC answer exactly what the hub packaged.
+		ID:       about.ID,
+		Version:  about.Version,
 		Manifest: manifest,
 		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 			var cfg hubConfig
-			if err := in.Config(&cfg); err != nil {
-				return nil, err
+			if in.Info().ID != about.ID || !in.On("connectors", about.ID) || in.Config(&cfg) != nil ||
+				len(cfg.Machines) != 1 || strings.TrimSpace(cfg.Machines[0]) == "" {
+				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
 			}
-			machineID := ""
-			if len(cfg.Machines) > 0 {
-				machineID = cfg.Machines[0] // maxItems 1 in the schema; only the first is read
+			if len(in.Secrets) != 0 || in.Granted.Secrets != nil || len(in.Granted.Network) != 0 || in.Granted.HubAPI {
+				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages accepts no secrets or network access"}
 			}
+			machineID := cfg.Machines[0]
 
 			zone := time.UTC
 			if tz := strings.TrimSpace(in.Hub.Timezone); tz != "" {
 				if loc, err := time.LoadLocation(tz); err == nil {
 					zone = loc
 				}
-				// An unknown timezone keeps UTC; status text in E2 is Chinese and does not format times yet.
 			}
 
-			// The hub delivers a fresh scoped token in initialize when permissions.hub includes machines.read; the
-			// SDK's environment fallback covers launches that carry the variables instead.
-			baseURL, token := in.Hub.URL, in.Hub.Token
-			if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(token) == "" {
-				env := ext.Env()
-				if strings.TrimSpace(baseURL) == "" {
-					baseURL = env.HubURL
+			// A display name is text only. The host RPC is available after initialize and is used only when the
+			// initialize grant includes machines.read. Cache a successful lookup; a transient failure stays on the
+			// configured id and a later status check can retry instead of pinning the fallback for the process.
+			var nameMu sync.Mutex
+			displayName := ""
+			name := func() string {
+				nameMu.Lock()
+				defer nameMu.Unlock()
+				if displayName != "" {
+					return displayName
 				}
-				if strings.TrimSpace(token) == "" {
-					token = env.HubToken
+				if !slices.Contains(in.Granted.Hub, "machines.read") {
+					displayName = machineID
+					return displayName
 				}
+				var machine wire.MachinesStatusResult
+				if hub.Call(ctx, "machines.status", wire.MachinesStatusParams{MachineID: machineID}, &machine) == nil &&
+					machine.MachineID == machineID && machine.Name != "" {
+					displayName = machine.Name
+				} else {
+					return machineID
+				}
+				return displayName
 			}
-			namer := hubconn.NewMachineNamer(baseURL, token)
 
 			conn = hubconn.New(hubconn.Config{
-				Machine:     machineID,
-				Zone:        zone,
-				Now:         time.Now,
-				Nodes:       hubconn.HubNodeCaller(hub),
-				Name:        func() string { return namer.Name(machineID) },
-				ResolveName: namer.Resolve,
-				// E3: the Watch loop's connector.changed events reach the hub through the SDK notification;
-				// the hub then collects inbox.collect and pulls archive.changes for the scopes.
+				Machine: machineID,
+				Zone:    zone,
+				Now:     time.Now,
+				Nodes:   hubconn.HubNodeCaller(hub),
+				Name:    name,
 				Changed: func(scope string) error {
 					return hub.ConnectorChanged(about.ID, scope)
 				},
 			})
-			go conn.Run(ctx)
-			go conn.Watch(ctx)
-			return nil, nil
+			startWatch = func() { go conn.Watch(ctx) }
+			startRun = func() { go conn.Run(ctx) }
+			return map[string]any{"connectors": []wire.ConnectorItem{connectorContribution}}, nil
 		},
 		Namespaces: map[string]ext.Handler{
 			"connector": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-				return conn.Handle(ctx, method, params)
+				if err := validateManagerTarget(method, params); err != nil {
+					return nil, err
+				}
+
+				switch method {
+				case "status":
+					conn.Check(ctx)
+					runOnce.Do(startRun)
+					result, err := conn.Handle(ctx, method, params)
+					if err == nil && conn.Status(ctx).State == hubconn.StateOK {
+						watchOnce.Do(startWatch)
+					}
+					return result, err
+				case "machines.online":
+					var p wire.ConnectorMachineParams
+					if err := json.Unmarshal(params, &p); err != nil {
+						return nil, &ext.Error{Code: "invalid_params", Message: "machines.online: " + err.Error()}
+					}
+					if p.Machine == conn.Machine() {
+						conn.Check(ctx)
+						runOnce.Do(startRun)
+						if conn.Status(ctx).State == hubconn.StateOK {
+							started := false
+							watchOnce.Do(func() {
+								started = true
+								startWatch()
+							})
+							if !started {
+								conn.WakeWatch()
+							}
+							// The host caches status and archive state. Ask it to refresh even when the newest
+							// conversation did not move.
+							conn.NotifyChanged(wire.ConnectorScopeChats)
+						}
+					}
+					return ext.Empty{}, nil
+				default:
+					return conn.Handle(ctx, method, params)
+				}
 			},
 		},
 	}
+}
+
+// validateManagerTarget binds every RPC to this one contribution. The catalog source is a lookup key, and only
+// machines.online may name a machine; no call can redirect an archive read to another source or Mac.
+func validateManagerTarget(method string, params json.RawMessage) error {
+	var target struct{ Contribution, Source, Machine string }
+	if err := json.Unmarshal(params, &target); err != nil {
+		return ext.Unsupported("invalid parameters")
+	}
+	if target.Contribution != about.ID {
+		return ext.NoContribution(target.Contribution)
+	}
+	if (target.Source != "" && method != "catalog.call") ||
+		(target.Machine != "" && method != "machines.online") {
+		return &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "unexpected source or machine"}
+	}
+	return nil
 }

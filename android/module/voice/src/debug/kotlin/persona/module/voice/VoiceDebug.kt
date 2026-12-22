@@ -23,19 +23,21 @@ internal class FakeVoiceAudio : VoiceAudio {
     @Volatile private var running = false
     @Volatile private var lastAudioAt = 0L
     private var thread: Thread? = null
+    @Volatile private var microphone: Pair<Int, VoiceAudio.Listener>? = null
 
     @Synchronized
     override fun start(inputRate: Int, outputRate: Int, listener: VoiceAudio.Listener): Boolean {
         if (running) return false
         running = true
-        val frame = ByteArray(inputRate / 50 * 2)
+        microphone = inputRate to listener
         thread = Thread({
             val began = SystemClock.elapsedRealtime()
             var speaking = false
             while (running) {
                 val now = SystemClock.elapsedRealtime()
                 val level = (0.32 + 0.26 * sin((now - began) / 1000.0 * 2 * PI / 3.2)).toFloat()
-                frame.fill(0)
+                val (rate, listener) = microphone ?: break
+                val frame = ByteArray(rate / 50 * 2)
                 listener.onFrame(frame, frame.size, level)
                 val playing = now - lastAudioAt < 300
                 if (playing != speaking) { speaking = playing; listener.onSpeaking(playing) }
@@ -43,6 +45,11 @@ internal class FakeVoiceAudio : VoiceAudio {
             }
         }, "voice-fake").apply { isDaemon = true; start() }
         return true
+    }
+
+    override fun restart(inputRate: Int, outputRate: Int, listener: VoiceAudio.Listener): Boolean {
+        microphone = inputRate to listener
+        return running
     }
 
     override fun play(pcm: ByteArray) { lastAudioAt = SystemClock.elapsedRealtime() }

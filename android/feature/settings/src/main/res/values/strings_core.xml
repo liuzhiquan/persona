@@ -541,6 +541,25 @@
     <string name="settings_layout_preset_compact_focus_confirm_global">Background Activity is a global switch: this changes it on every device and platform, and any older per-size override that would keep the old value is cleared.</string>
     <string name="settings_layout_preset_compact_focus_apply">Apply</string>
     <string name="settings_layout_preset_compact_focus_applied">Compact Focus is already applied</string>
+    <string name="settings_layout_recommendation_update_title">Recommended layout updates</string>
+    <string name="settings_layout_recommendation_update_summary">Review the available changes for this layout size (%1$d).</string>
+    <string name="settings_layout_recommendation_update_ignore">Ignore this recommendation version</string>
+    <string name="settings_layout_recommendation_update_dialog_title">Review layout updates</string>
+    <string name="settings_layout_recommendation_update_dialog_body">Safe updates are selected. Changes that replace a setting you made stay unselected unless you choose them.</string>
+    <string name="settings_layout_recommendation_update_override">Replaces your custom setting</string>
+    <string name="settings_layout_recommendation_update_apply">Apply selected</string>
+    <string name="settings_layout_recommendation_update_none">Select at least one change.</string>
+    <string name="settings_layout_recommendation_update_too_many">Too many changes are selected. Clear some choices before applying.</string>
+    <string name="settings_layout_recommendation_leaf_binding">Add to layout</string>
+    <string name="settings_layout_recommendation_change_title">%1$s · %2$s</string>
+    <string name="settings_layout_recommendation_leaf_visibility">Visibility</string>
+    <string name="settings_layout_recommendation_leaf_order">Order</string>
+    <string name="settings_layout_recommendation_leaf_limit">Pinned limit</string>
+    <string name="settings_layout_recommendation_leaf_variant">Region style</string>
+    <string name="settings_layout_recommendation_leaf_slot">Placement</string>
+    <string name="settings_layout_recommendation_leaf_entry_variant">Action style</string>
+    <string name="settings_layout_recommendation_leaf_indent">Indentation</string>
+    <string name="settings_layout_recommendation_item">Layout item</string>
     <string name="settings_layout_move_up">Move up</string>
     <string name="settings_layout_move_down">Move down</string>
 </resources>

@@ -8,13 +8,13 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/peer"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/procinfo"
 	"golang.org/x/sys/windows"
 )
 
 // ccPluginPeerPID identifies local plugin and hook callers. The Windows
-// SIO_AF_UNIX_GETPEERPID syscall lives in agentexec/claude/peer.
+// SIO_AF_UNIX_GETPEERPID syscall lives in node/agentexec/claude/peer.
 func ccPluginPeerPID(c net.Conn) (int, error) { return peer.SocketPeerPID(c) }
 
 // peerRestrictedSIDs reads the peer's primary token, never request metadata or

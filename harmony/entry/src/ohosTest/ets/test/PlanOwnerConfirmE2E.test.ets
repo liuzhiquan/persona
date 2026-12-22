@@ -56,23 +56,43 @@ async function reveal(driver: Driver, target: On, label: string, containerId: st
 }
 
 async function openSummary(driver: Driver): Promise<void> {
-  // feed_m9 is just above the newest items. Avoid searching the entire virtualized history from its beginning.
+  // feed_m9 sits directly above assistant.brief.card (~2x viewport tall) and directly below feed_m8c.
+  // Wait for assistant.brief.card, then use visible-bounds direction detection (ignoring cachedCount
+  // nodes below bounds.bottom) with asymmetric up/down strides so it can neither vault over feed_m9
+  // nor oscillate across it.
   try {
     const target = ON.id('assistant.detail.plan.feed_m9');
-    for (let i = 0; i < 12; i++) {
-      const summary = await visibleComponent(driver, target, i === 0 ? 2000 : 350);
+    const brief = ON.id('assistant.brief.card');
+    await visibleComponent(driver, brief, 10000);
+    for (let i = 0; i < 20; i++) {
+      const summary = await visibleComponent(driver, target, i === 0 ? 800 : 300);
       const bounds = await (await requireId(driver, TRANSCRIPT)).getBounds();
       const height = bounds.bottom - bounds.top;
-      const y = summary ? (await summary.getBoundsCenter()).y : bounds.top;
-      if (summary && y > bounds.top + height * 0.12 && y < bounds.top + height * 0.7) {
-        await summary.click();
-        return;
-      }
       const x = Math.floor((bounds.left + bounds.right) / 2);
-      const upper = Math.floor(bounds.top + height * 0.32), lower = Math.floor(bounds.top + height * 0.58);
-      if (y >= bounds.top + height * 0.7) await driver.swipe(x, lower, x, upper, 1000);
-      else await driver.swipe(x, upper, x, lower, 1000);
-      await driver.delayMs(250);
+      if (summary) {
+        const y = (await summary.getBoundsCenter()).y;
+        if (y > bounds.top + height * 0.12 && y < bounds.top + height * 0.78) {
+          await summary.click();
+          return;
+        }
+        const mid = Math.floor(bounds.top + height * 0.5);
+        const delta = Math.floor(height * 0.14);
+        if (y >= bounds.top + height * 0.78) await driver.swipe(x, mid + delta, x, mid - delta, 700);
+        else await driver.swipe(x, mid - delta, x, mid + delta, 700);
+      } else {
+        const briefComp = await driver.findComponent(brief);
+        const briefBounds = briefComp ? await briefComp.getBounds() : undefined;
+        const belowFeedM9 = briefBounds !== undefined && briefBounds.bottom > bounds.top + 40 &&
+          briefBounds.top < bounds.bottom - 40;
+        if (belowFeedM9) {
+          const upper = Math.floor(bounds.top + height * 0.34), lower = Math.floor(bounds.top + height * 0.62);
+          await driver.swipe(x, upper, x, lower, 900);
+        } else {
+          const upper = Math.floor(bounds.top + height * 0.40), lower = Math.floor(bounds.top + height * 0.60);
+          await driver.swipe(x, lower, x, upper, 700);
+        }
+      }
+      await driver.delayMs(200);
     }
     await (await reveal(driver, target, 'plan_mock_3', TRANSCRIPT)).click();
   } catch (error) {

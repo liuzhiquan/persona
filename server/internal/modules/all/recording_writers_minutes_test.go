@@ -654,3 +654,43 @@ func TestMinutesNoLongerMeetingAndRoundBound(t *testing.T) {
 		t.Fatalf("%d tried in a round, want 2", got)
 	}
 }
+
+// A late recording (17:29-17:39 PST) inside an ongoing 16:30-18:00 PST calendar event whose end time exists only
+// in its content text matches that event end-to-end and records MatchVersionSpanOverlap.
+func TestMinutesLateRecordingInOngoingEvent(t *testing.T) {
+	pst := time.FixedZone("PST", -8*3600)
+	evStart := time.Date(2026, 12, 21, 16, 30, 0, 0, pst)
+	recStart := time.Date(2026, 12, 21, 17, 29, 0, 0, pst)
+	recEnd := time.Date(2026, 12, 21, 17, 39, 0, 0, pst)
+
+	model := &funcModel{f: func(int, string, string) (string, error) {
+		return `{"title":"Afternoon sync","points":[{"text":"Reviewed rollout","line":1}]}`, nil
+	}}
+	e := goldenEngine(t, model)
+	ev := &kb.Item{
+		Kind:    recordingwire.KindEvent,
+		ID:      "ev-ongoing-1",
+		Title:   "Afternoon sync",
+		At:      evStart.UTC(),
+		Where:   "calendar",
+		Content: "开始：2026-12-21 16:30 PST；结束：2026-12-21 18:00 PST（America/Los_Angeles）；全天：否\n\nhttps://meetings.example.com/j/123456",
+	}
+	if err := e.Store.PutItem(ev); err != nil {
+		t.Fatal(err)
+	}
+	u := meetingUpload(1, recStart.UTC(), "Reviewed rollout plan and schedule.")
+	u.EndedAt = &recEnd
+	u.Duration = 600
+	putRecording(t, e, recID, u, recEnd.Add(5*time.Minute))
+
+	if n := e.WriteMinutes(context.Background(), 2); n != 1 {
+		t.Fatalf("wrote %d minutes, want 1", n)
+	}
+	r := recordingNow(t, e, recID)
+	if r.Meeting == nil || r.Meeting.Kind != recordingwire.MeetingRefEvents || r.Meeting.ID != "ev-ongoing-1" {
+		t.Fatalf("expected late recording matched to ev-ongoing-1, got %+v", r.Meeting)
+	}
+	if r.MatchVersion != recordingwire.MatchVersionSpanOverlap {
+		t.Fatalf("MatchVersion = %d, want %d", r.MatchVersion, recordingwire.MatchVersionSpanOverlap)
+	}
+}

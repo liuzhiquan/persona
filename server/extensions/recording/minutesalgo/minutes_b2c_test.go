@@ -164,6 +164,75 @@ func TestMatchCalendarOverlapAndTieBreak(t *testing.T) {
 	}
 }
 
+func TestMatchCalendarSpanOverlapAndRanking(t *testing.T) {
+	loc := time.FixedZone("PST", -8*3600)
+	evStart := time.Date(2026, 12, 21, 16, 30, 0, 0, loc)
+	evEnd := time.Date(2026, 12, 21, 18, 0, 0, 0, loc)
+
+	// Late recording (17:29-17:39) inside 16:30-18:00 event must match.
+	recStart := time.Date(2026, 12, 21, 17, 29, 0, 0, loc)
+	recEnd := time.Date(2026, 12, 21, 17, 39, 0, 0, loc)
+	lateWin := CalendarWindow{Start: recStart, From: recStart.Add(-15 * time.Minute), To: recEnd}
+	if ki, ii := MatchCalendar(lateWin, []CalendarItem{{At: evStart, EndAt: evEnd, Title: "Long sync"}}); ki != 0 || ii != 0 {
+		t.Fatalf("late recording should match ongoing event, got %d,%d", ki, ii)
+	}
+
+	// Recording starting before event within CalendarAhead=15m and continuing into it overlaps.
+	earlyStart := evStart.Add(-10 * time.Minute)
+	earlyWin := CalendarWindow{Start: earlyStart, From: earlyStart.Add(-15 * time.Minute), To: evStart.Add(10 * time.Minute)}
+	if ki, ii := MatchCalendar(earlyWin, []CalendarItem{{At: evStart, EndAt: evEnd, Title: "Long sync"}}); ki != 0 || ii != 0 {
+		t.Fatalf("early start entering event should match, got %d,%d", ki, ii)
+	}
+
+	// Recording starting after event ended must not match the finished event.
+	afterStart := evEnd.Add(5 * time.Minute)
+	afterWin := CalendarWindow{Start: afterStart, From: afterStart.Add(-15 * time.Minute), To: afterStart.Add(20 * time.Minute)}
+	if ki, ii := MatchCalendar(afterWin,
+		[]CalendarItem{
+			{At: evStart, EndAt: evEnd, Title: "Finished"},
+			{At: evEnd, EndAt: evEnd.Add(time.Hour), Title: "Next"},
+		}); ki != 0 || ii != 1 {
+		t.Fatalf("expected back-to-back next event (0,1), got %d,%d", ki, ii)
+	}
+
+	// No EndAt retains CalendarAhead=15m fallback.
+	noEndWin := CalendarWindow{Start: evStart.Add(10 * time.Minute), From: evStart.Add(-5 * time.Minute), To: evStart.Add(25 * time.Minute)}
+	if ki, ii := MatchCalendar(noEndWin, []CalendarItem{{At: evStart, Title: "No end"}}); ki != 0 || ii != 0 {
+		t.Fatalf("no-end fallback should match within ahead window, got %d,%d", ki, ii)
+	}
+	tooLateNoEnd := CalendarWindow{Start: evStart.Add(20 * time.Minute), From: evStart.Add(5 * time.Minute), To: evStart.Add(35 * time.Minute)}
+	if ki, ii := MatchCalendar(tooLateNoEnd, []CalendarItem{{At: evStart, Title: "No end"}}); ki != -1 || ii != -1 {
+		t.Fatalf("no-end event older than 15m should not match, got %d,%d", ki, ii)
+	}
+
+	// Multiple overlapping events: longest overlap wins over closer start.
+	multiStart := time.Date(2026, 12, 21, 10, 0, 0, 0, loc)
+	multiWin := CalendarWindow{Start: multiStart, From: multiStart.Add(-15 * time.Minute), To: multiStart.Add(60 * time.Minute)}
+	candidates := []CalendarItem{
+		{At: multiStart, EndAt: multiStart.Add(10 * time.Minute), Title: "Brief overlap"},
+		{At: multiStart.Add(-15 * time.Minute), EndAt: multiStart.Add(60 * time.Minute), Title: "Full overlap"},
+	}
+	if ki, ii := MatchCalendar(multiWin, candidates); ki != 0 || ii != 1 {
+		t.Fatalf("longest overlap should win (0,1), got %d,%d", ki, ii)
+	}
+
+	// Equal overlap and equal start gap: shorter event span wins over all-day block.
+	sameOverlap := []CalendarItem{
+		{At: multiStart, EndAt: multiStart.Add(12 * time.Hour), Title: "All-day block"},
+		{At: multiStart, EndAt: multiStart.Add(time.Hour), Title: "Exact meeting"},
+	}
+	if ki, ii := MatchCalendar(multiWin, sameOverlap); ki != 0 || ii != 1 {
+		t.Fatalf("shorter span should beat all-day block on tie (0,1), got %d,%d", ki, ii)
+	}
+
+	// Events kind still wins over meetings kind even when meeting has longer overlap.
+	if ki, ii := MatchCalendar(multiWin,
+		[]CalendarItem{{At: multiStart, EndAt: multiStart.Add(5 * time.Minute), Title: "Event"}},
+		[]CalendarItem{{At: multiStart, EndAt: multiStart.Add(60 * time.Minute), Title: "Meeting"}}); ki != 0 || ii != 0 {
+		t.Fatalf("events kind must win over meetings kind, got %d,%d", ki, ii)
+	}
+}
+
 // --- MinutesPeople ---------------------------------------------------------
 
 func TestMinutesPeople(t *testing.T) {

@@ -1005,4 +1005,26 @@ describe("expired ask_user todo stays in its asking conversation's Needs you (#1
     expect(got.running).toEqual([]);
     expect(got.parked).toEqual([]);
   });
+
+  it("keeps a quiet owner decision ask with an open PR in Needs you rather than spilling it to Parked", () => {
+    const quietDecisionWithPR: Todo = {
+      id: "todo_quiet_pr_decide",
+      title: "Merge or fix blocking finding?",
+      origin: "dir-meridian",
+      quiet: true,
+      created_at: at,
+      updated_at: at,
+      ask: { verdict: "Approve merge or rework?", outcome: "decide", asked_at: at },
+      pr_url: "https://github.com/example/app/pull/42",
+      pr_status: { url: "https://github.com/example/app/pull/42", state: "open", checks: "failure", checked_at: at },
+      supervision: { supervisor: "dir-meridian", state: "rework" },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    } as Todo;
+    for (const conversation of ["main", "dir-meridian"]) {
+      const got = assistantEntries({ conversation, main: "main", todos: [quietDecisionWithPR], sessions: [], interactions: [], plans: {}, feed: [], now: Date.parse(at) });
+      expect(got.needsYou.map((i) => i.key)).toEqual(["task:todo_quiet_pr_decide"]);
+      expect(got.parked).toEqual([]);
+      expect(directUserWaiting(got.needsYou).map((i) => i.key)).toEqual(["task:todo_quiet_pr_decide"]);
+    }
+  });
 });

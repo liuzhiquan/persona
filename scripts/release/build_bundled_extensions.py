@@ -29,6 +29,10 @@ import sys
 import tarfile
 import tempfile
 
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import host_bash  # noqa: E402
+
 SCHEMA_VERSION = 1
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
 STATUSES = {"active", "staged", "blocked"}
@@ -199,6 +203,7 @@ def input_digest(root, catalog_path, target, edition, entries):
     hasher.update(json.dumps([SCHEMA_VERSION, target, edition, selection], separators=(",", ":")).encode())
     add_hash_file(hasher, "catalog/bundled.json", catalog_path)
     packaging = [
+        "scripts/host_bash.py",
         "scripts/extensions/package.sh",
         "scripts/extensions/manifest.py",
         "scripts/extensions/catalog.py",
@@ -441,7 +446,7 @@ def run_package_script(root, entry, target, dist):
         "LC_ALL": "C",
     })
     result = subprocess.run(
-        ["bash", str(root / "scripts" / "extensions" / "package.sh"), extension_id],
+        [host_bash.bash(), str(root / "scripts" / "extensions" / "package.sh"), extension_id],
         cwd=root, env=env, capture_output=True, text=True,
     )
     if result.returncode != 0:

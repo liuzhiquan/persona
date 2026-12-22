@@ -41,7 +41,7 @@ var about = func() (out struct {
 func main() {
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == "node":
-		ext.Main(nodeProgram())
+		ext.Main(productionNodeProgram())
 	case len(os.Args) > 1 && os.Args[1] == "manifest":
 		// ext.Main answers the manifest subcommand because hubProgram sets Program.Manifest.
 		ext.Main(hubProgram())

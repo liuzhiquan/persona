@@ -12,7 +12,9 @@ import { ChatMessage, Decision } from './Wire';
 import type { ModelChangePoint } from '../core/EngineSwitch';
 import { Tokens } from '../design/Tokens';
 import type { ClientViewLease } from './ClientModel';
-import { AutoEarlierFillBudget, DirectionReadingCoordinator, DirectionReadingMemory, measuredReadingBoundary, readingAnchorIndex, readingSizeClassChanges } from '../core/ConversationReading';
+import { historyRetryMs, TranscriptPaginationGuard } from '../core/TranscriptPaginationGuard';
+import type { ReconnectEpochFence } from '../core/ReconnectEpochFence';
+import { DirectionReadingCoordinator, DirectionReadingMemory, measuredReadingBoundary, readingAnchorIndex, readingSizeClassChanges } from '../core/ConversationReading';
 import type { ReadingAnchor, ReadingBoundary, RelatedReadingPosition } from '../core/ConversationReading';
 import { Motion } from '../design/Motion';
 import type { ConversationRecapItem } from './Wire';
@@ -49,8 +51,6 @@ interface ReadingFrameOrigin {
   rows: Map<number, MeasuredReadingRow>;
 }
 
-// A failed history page is read again on the next pull at the top, but not more often than this.
-const historyRetryMs: number = 3000;
 export class ConversationLine {
   workBatch?: WorkInspectionStep[];
   continuation: boolean = false;
@@ -165,7 +165,16 @@ export class ConversationTranscriptReading {
   resumeHistory?: () => void;
   timelinePending: boolean = false;
   private autoPageCursor: number = -1;
-  private autoEarlierBudget: AutoEarlierFillBudget = new AutoEarlierFillBudget();
+  private autoPageHistory?: string;
+  private autoEarlierBudget?: TranscriptPaginationGuard;
+  private get earlierPages(): TranscriptPaginationGuard {
+    if (!this.autoEarlierBudget) this.autoEarlierBudget = new TranscriptPaginationGuard();
+    return this.autoEarlierBudget;
+  }
+  private get readFence(): ReconnectEpochFence | undefined {
+    if (!this.model.connected || this.model.demo) return undefined;
+    return this.model.repo?.().transport.reconnectFence;
+  }
   private revealOlder: boolean = false;
   @Trace earlierFailed: boolean = false;
   private earlierFailedAt: number = 0;
@@ -231,7 +240,9 @@ export class ConversationTranscriptReading {
     if (this.seekingHit === key || this.failedHit === key) return;
     const owner = this.model, source = this.decisionTool, epoch = this.readingEpoch, motion = this.readingMotion;
     let hit = this.searchHitId;
+    const fence = this.readFence, ticket = fence?.capture();
     const current = (): boolean => this.active && this.model === owner && this.seekingHit === key &&
+      (!ticket || fence?.current(ticket) === true) &&
       epoch === this.readingEpoch && this.hitScope() === key && this.readingMotion === motion;
     // A failed page is not the end of history. Layout callbacks must wait for Retry.
     const fail = (): void => {
@@ -247,7 +258,8 @@ export class ConversationTranscriptReading {
           this.lastManualAnchor = undefined;
           this.readingRestoring = false; this.readingFailed = false; this.searchedHit = key;
           this.getUIContext().postFrameCallback(new ConversationFrame((): void => {
-            if (!this.active || this.model !== owner || epoch !== this.readingEpoch || this.hitScope() !== key || this.readingMotion !== motion) return;
+            if (!this.active || this.model !== owner || epoch !== this.readingEpoch || this.hitScope() !== key ||
+              this.readingMotion !== motion || (ticket && !fence?.current(ticket))) return;
             const visible = this.findSearchLine(hit);
             if (visible < 0) return;
             this.clearSearchHighlight(); this.readingRestoring = false; this.atEnd = false;
@@ -304,6 +316,7 @@ export class ConversationTranscriptReading {
         if (floor && !anchor.atEnd && anchor.clearFloorSeq !== floor) return true;
         // Invalidate the in-flight local lease read. A user drag can still cancel this restore.
         this.readingEpoch++;
+        this.autoPageCursor = -1; this.autoEarlierBudget?.reset();
         this.readingFetching = false; this.readingFailed = false; this.readingCursors.clear();
         this.readingLoading = false; this.revealOlder = false; this.seekingHit = '';
         this.relationAnchor = undefined; this.relationLoading = false;
@@ -338,7 +351,7 @@ export class ConversationTranscriptReading {
     const position = this.takeReturnAnchor();
     this.relationAnchor = position;
     this.relationLoading = false;
-    this.autoPageCursor = -1; this.autoEarlierBudget.reset(); this.earlierFailed = false; this.readingLoading = false; this.revealOlder = false;
+    this.autoPageCursor = -1; this.autoEarlierBudget?.reset(); this.earlierFailed = false; this.readingLoading = false; this.revealOlder = false;
     this.atEnd = true; this.jumpAvailable = false; this.firstVisibleIndex = 0; this.lastVisibleIndex = 0;
     this.resetReadingUI(position, epoch, key);
     this.readingLease = undefined; this.readingCursors.clear(); this.readingFetching = false;
@@ -363,6 +376,8 @@ export class ConversationTranscriptReading {
     if (this.model.demo || this.model.profile?.id) this.bindContinuation(key);
   }
   retryReading(): void {
+    this.autoEarlierBudget?.reset();
+    this.autoPageCursor = -1;
     this.failedHit = '';
     if (!this.readingAnchorReady) { this.readingKey = ''; this.syncReading(); }
     else { this.readingCursors.clear(); this.readingFailed = false; this.scheduleReading(); }
@@ -390,25 +405,46 @@ export class ConversationTranscriptReading {
       if (this.lines.length > 0) { this.scroller.scrollToIndex(this.readingPrefix(), false, ScrollAlign.START); this.readingRestoring = false; this.atEnd = false; }
       return;
     }
-    if (this.feed.nextCursor) {
-      if (this.readingCursors.has(this.feed.nextCursor)) { this.readingFailed = true; return; }
-      this.readingCursors.add(this.feed.nextCursor);
+    const cursor = this.feed.nextCursor;
+    if (cursor) {
+      if (this.readingCursors.has(cursor)) { this.readingFailed = true; return; }
+      this.readingCursors.add(cursor);
     }
     const epoch = this.readingEpoch, before = this.readingProgress();
+    const owner = this.model, history = owner.transcriptHistory(), pages = this.earlierPages;
+    const page = pages.begin(JSON.stringify([owner.scope(), owner.target(), history]),
+      owner.hasMoreMessages ? owner.oldestTranscriptSeq : 0, false, !!cursor);
+    if (!page) { this.readingFailed = true; return; }
+    const prior = new Set<string>(page.readItems ? owner.messages.map((message: ChatMessage): string => message.itemId) : []);
+    const fence = this.readFence, ticket = fence?.capture();
     this.readingFetching = true;
     try {
-      const results = await Promise.all([this.model.hasMoreMessages ? this.model.loadOlder() : Promise.resolve(true), this.feed.nextCursor ? this.feed.loadMore() : Promise.resolve(true)]);
-      if (epoch !== this.readingEpoch || !this.active || !this.readingRestoring) return;
+      const results = await Promise.all([page.readItems ? owner.loadOlder() : Promise.resolve(true),
+        cursor ? this.feed.loadMore() : Promise.resolve(true)]);
+      if (epoch !== this.readingEpoch || !this.active || !this.readingRestoring || (ticket && !fence?.current(ticket))) return;
+      if (this.model !== owner || owner.transcriptHistory() !== history) return;
       const after = this.readingProgress();
-      if (before === after || results.some((ok: boolean): boolean => ok === false)) this.readingFailed = true;
-    } finally { if (epoch === this.readingEpoch) { this.readingFetching = false; if (!this.readingFailed) this.scheduleReading(); } }
+      const stalled = results[0] && !pages.finish(page, owner.oldestTranscriptSeq,
+        page.readItems && this.addedOlderMessage(page.before, prior), owner.hasMoreMessages);
+      // The guard parks stalled items, but the feed page that just landed (or a follow-up feed page) may hold the anchor.
+      const feedProgressed = !!cursor && results[1] && this.feed.nextCursor !== cursor;
+      if ((stalled && !feedProgressed) || before === after || results.some((ok: boolean): boolean => !ok)) this.readingFailed = true;
+    } finally {
+      pages.cancel(page);
+      if (epoch === this.readingEpoch) {
+        this.readingFetching = false;
+        if (!this.readingFailed && (!ticket || fence?.current(ticket))) this.scheduleReading();
+      }
+    }
   }
   restoreRelationAnchor(): void {
     const anchor = this.relationAnchor;
     if (!anchor || !this.active || this.relationLoading || this.model.chatHistoryLoading) return;
     const epoch = this.readingEpoch;
     this.atEnd = false;
-    const current = (): boolean => this.active && epoch === this.readingEpoch && this.relationAnchor === anchor;
+    const fence = this.readFence, ticket = fence?.capture();
+    const current = (): boolean => this.active && epoch === this.readingEpoch && this.relationAnchor === anchor &&
+      (!ticket || fence?.current(ticket) === true);
     const visibleId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
     const found = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visibleId) >= 0;
     if (!found && !this.model.transcriptHistoryReady) return;
@@ -454,6 +490,16 @@ export class ConversationTranscriptReading {
     }));
   }
   private readingProgress(): string { return JSON.stringify([this.model.transcriptItems().map((item: TranscriptItem): string => item.id), this.model.hasMoreMessages, this.feed.nextCursor]); }
+  // Projection is current even when the native List is held still during a drag.
+  // An append at the live end or a held bubble is not an older visible row.
+  private addedOlderMessage(before: number, prior: Set<string>): boolean {
+    const older = new Set<string>();
+    for (const item of this.model.transcriptItems()) {
+      if (item.seq >= before) break;
+      if (!prior.has(item.id)) older.add(item.id);
+    }
+    return this.model.messages.some((message: ChatMessage): boolean => !message.held && older.has(message.itemId));
+  }
   visibleReadingAnchor(): ReadingAnchor | undefined {
     const prefix = this.readingPrefix(), index = Math.max(prefix, this.firstVisibleIndex), line = this.lines[index - prefix];
     if (!line) return undefined;
@@ -464,28 +510,60 @@ export class ConversationTranscriptReading {
     return undefined;
   }
   async loadEarlier(manual: boolean = true): Promise<void> {
-    if (!this.active || !this.model.connected) return; if (manual) this.autoEarlierBudget.reset();
+    if (!this.active || !this.model.connected) return;
     if (this.readingLoading) { if (manual) this.revealOlder = true; return; }
     const anchor = this.visibleReadingAnchor(), known = new Set<string>(this.lines.map((line: ConversationLine): string => line.readingId));
     const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
     const epoch = this.readingEpoch, key = this.readingKey, motion = this.readingMotion;
-    const valid = (): boolean => this.active && this.model === owner && owner.owns(generation, scope) && owner.target() === target &&
-      this.readingEpoch === epoch && this.readingKey === key && this.readingMotion === motion;
-    this.atEnd = false; this.readingLoading = true; this.earlierFailed = false; this.revealOlder = manual;
+    const fence = this.readFence, ticket = fence?.capture(), pages = this.earlierPages;
+    const history = owner.transcriptHistory();
+    this.autoPageHistory = history;
+    const pageKey = JSON.stringify([scope, target, history]);
+    const current = (): boolean => this.active && this.model === owner && owner.owns(generation, scope) && owner.target() === target &&
+      this.readingEpoch === epoch && this.readingKey === key && owner.transcriptHistory() === history &&
+      (!ticket || fence?.current(ticket) === true);
+    const valid = (): boolean => current() && this.readingMotion === motion;
+    if (manual) pages?.reset();
+    this.atEnd = false; this.readingLoading = true; this.revealOlder = manual;
     try {
-      let boundary = 0;
+      let boundary = 0, explicit = manual;
       do {
         const before = owner.oldestTranscriptSeq, cursor = this.feed.nextCursor;
-        const results = await Promise.all([owner.hasMoreMessages ? owner.loadOlder() : Promise.resolve(true),
-          cursor ? this.feed.loadMore() : Promise.resolve(true)]);
+        const readItems = owner.hasMoreMessages;
+        const page = pages?.begin(pageKey, readItems ? before : 0, explicit, !!cursor);
+        // The visible cursor can be zero when every loaded row was withdrawn.
+        // An explicit tap can still ask the reducer for its own cursor once.
+        const fetchItems = readItems && (!pages || !!page?.readItems || (explicit && before === 0));
+        if (!fetchItems && (!cursor || (pages && !page))) break;
+        this.earlierFailed = false;
+        const prior = new Set<string>(page?.readItems ? owner.messages.map((message: ChatMessage): string => message.itemId) : []);
+        let results: boolean[];
+        try {
+          results = await Promise.all([fetchItems ? owner.loadOlder() : Promise.resolve(true),
+            cursor ? this.feed.loadMore() : Promise.resolve(true)]);
+        } catch (error) {
+          if (page) pages.cancel(page);
+          throw error as Error;
+        }
+        if (!current()) {
+          if (epoch === this.readingEpoch) this.autoPageCursor = -1;
+          if (page) pages.cancel(page);
+          return;
+        }
+        const stalled = page !== undefined && results[0] && !pages.finish(page, owner.oldestTranscriptSeq,
+          page.readItems && this.addedOlderMessage(before, prior), owner.hasMoreMessages);
+        if (page && !results[0]) pages.cancel(page);
         if (!valid()) return;
-        // A gesture keeps its momentum: the older rows go in when it settles, above the row the reader is on (finishScroll).
+        // Keep momentum: publish above the reading anchor when the gesture settles.
         if (this.userScrolling && !this.revealOlder) this.timelinePending = true;
         else { this.syncTimeline(); boundary = this.lines.findIndex((line: ConversationLine): boolean => known.has(line.readingId)); }
-        const stalled = owner.oldestTranscriptSeq === before && this.feed.nextCursor === cursor;
-        this.earlierFailed = results.some((ok: boolean): boolean => !ok) || (stalled && boundary === 0 && (owner.hasMoreMessages || !!this.feed.nextCursor));
+        const unchanged = owner.oldestTranscriptSeq === before && this.feed.nextCursor === cursor;
+        this.earlierFailed = results.some((ok: boolean): boolean => !ok) || stalled ||
+          (unchanged && boundary === 0 && (owner.hasMoreMessages || !!this.feed.nextCursor));
         if (this.earlierFailed) this.earlierFailedAt = Date.now();
-        if (boundary !== 0 || !this.revealOlder || this.earlierFailed) break;
+        if (boundary !== 0 || !this.revealOlder || this.earlierFailed || (fetchItems && before === 0)) break;
+        // Only the first request was a tap; crossing additional folded pages is automatic.
+        explicit = false;
       } while (owner.hasMoreMessages || this.feed.nextCursor);
       if (!valid()) return;
       const reveal = this.revealOlder && boundary > 0;
@@ -833,18 +911,26 @@ export class ConversationTranscriptReading {
   }
   /** At the top, a pull reads the next page even when the list did not move; a failed page is read again. */
   pullHistory(offset: number): void {
-    if (offset < 0 && this.firstVisibleIndex < this.readingPrefix()) { this.autoEarlierBudget.rearmForGesture(); this.pageHistory(this.firstVisibleIndex); }
+    // onWillScroll also calls this for anchor restoration. Only userScroll has
+    // the native source, so this callback can request a page but never re-arm.
+    if (offset < 0 && this.firstVisibleIndex < this.readingPrefix()) this.pageHistory(this.firstVisibleIndex, true);
   }
   reachedEarliest(): void {
-    if (this.userScrolling) { this.autoEarlierBudget.rearmForGesture(); this.pageHistory(this.firstVisibleIndex); }
+    if (this.userScrolling) this.pageHistory(this.firstVisibleIndex, true);
   }
   /** Read the next older page as the reader nears the top. Each page is read once, unless its read failed. */
-  private pageHistory(start: number): void {
+  private pageHistory(start: number, atTop: boolean = false): void {
     const cursor = this.model.oldestTranscriptSeq;
+    const history = this.model.transcriptHistory?.();
+    if (this.autoPageHistory !== history) {
+      this.autoPageHistory = history;
+      this.autoPageCursor = -1;
+      this.autoEarlierBudget?.reset();
+    }
     const retry = this.earlierFailed && Date.now() - this.earlierFailedAt >= historyRetryMs;
     if (this.model.selected.kind !== 'session' || !this.userScrolling || this.atEnd ||
       this.readingLoading || !this.model.hasMoreMessages || cursor <= 0 || (this.autoPageCursor === cursor && !retry) ||
-      start > this.readingPrefix() + 5 || !this.autoEarlierBudget.allowAutoFill()) return;
+      start > this.readingPrefix() + 5 || (!atTop && this.autoEarlierBudget && !this.autoEarlierBudget.allowAutoFill())) return;
     this.autoPageCursor = cursor;
     void this.loadEarlier(false);
   }
@@ -903,10 +989,16 @@ export class ConversationTranscriptReading {
   userScroll(offset: number, source: ScrollSource): void {
     if (!offset || ![ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.OTHER_USER_INPUT,
       ScrollSource.SCROLL_BAR, ScrollSource.SCROLL_BAR_FLING].includes(source)) return;
+    const newGesture = !this.scrollingByHand;
     this.trackScrollMotion(offset, source);
     this.userScrolling = true;
     this.relationAnchor = undefined;
-    if (offset < 0) this.atEnd = false; else this.autoEarlierBudget.observeUserScroll(offset);
+    if (offset < 0) this.atEnd = false;
+    const direct = source === ScrollSource.DRAG || source === ScrollSource.SCROLL_BAR || source === ScrollSource.OTHER_USER_INPUT;
+    if (direct && newGesture && !this.readingLoading) {
+      this.autoEarlierBudget?.observeUserScroll(offset);
+      if (offset < 0 && !this.earlierFailed) this.autoPageCursor = -1;
+    }
     if (!this.atEnd && !this.resumeHistory) this.trackHistoryRendering(this.lastVisibleIndex);
   }
   reachedLatest(): void {

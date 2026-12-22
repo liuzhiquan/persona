@@ -299,7 +299,8 @@ func TestP0SuppressesPriorityHigh(t *testing.T) {
 	}
 }
 
-// Ranking precedence: a fresh P0 decision outranks a month-old ordinary waiting ask; ties break by id.
+// Ranking precedence: a fresh P0 decision outranks everything current; ties break by id. A month-old waiting ask
+// keeps its capped score but is past the recheck age, so it ranks after the current ones (TestRecheckItemsRankAfterCurrent).
 func TestTopNOrderingPrecedenceAndTieBreak(t *testing.T) {
 	in := baseInput()
 	in.TopNLimit = 10
@@ -319,15 +320,16 @@ func TestTopNOrderingPrecedenceAndTieBreak(t *testing.T) {
 		t.Fatalf("first = %q, want p0_fresh (P0 precedence)", ids[0])
 	}
 	// The two equal-score one-hour asks tie on score and waiting/age; id ascending wins.
-	if ids[2] != "tie_a" || ids[3] != "tie_b" {
+	if ids[1] != "tie_a" || ids[2] != "tie_b" {
 		t.Fatalf("tie order = %v, want tie_a before tie_b", ids)
 	}
 	if slices.Contains(ids, "closed_signal") {
 		t.Fatalf("closed item must not be ranked: %v", ids)
 	}
-	// The old capped ask (268) still outranks the fresh 1h ties (101).
-	if ids[1] != "old_wait" {
-		t.Fatalf("second = %q, want old_wait (capped age 268 > 101)", ids[1])
+	// The old capped ask (268) scores above the fresh 1h ties (101) but waits in the recheck tier after them.
+	old := findItem(t, d, "old_wait")
+	if ids[3] != "old_wait" || !old.Recheck || old.Score != 268 {
+		t.Fatalf("old_wait = %+v at %v, want last, recheck, score 268", old, ids)
 	}
 }
 
@@ -371,18 +373,23 @@ func itoa(n int) string {
 	return string(b)
 }
 
-// Task backoff candidates: healthy tasks are omitted; armed/failing tasks rank with the code and params.
+// Task backoff candidates: healthy tasks are omitted; armed/failing tasks rank with the code and params. A routine
+// the owner switched off is omitted too: its old failures stay history, not something to handle now.
 func TestTaskBackoffCandidates(t *testing.T) {
 	in := baseInput()
 	in.Tasks = []assistantwire.OverviewDigestTask{
 		{ID: "task_ok", Title: "daily brief", Enabled: true},
 		{ID: "task_backoff", Title: "nightly lane", Enabled: true, DeterministicFails: 3, FailureBackoffUntil: fixedNow.Add(30 * time.Minute)},
-		{ID: "task_stale", Title: "old lane", Enabled: false, DeterministicFails: 2, FailureBackoffUntil: fixedNow.Add(-time.Hour)},
+		{ID: "task_stale", Title: "old lane", Enabled: true, DeterministicFails: 2, FailureBackoffUntil: fixedNow.Add(-time.Hour)},
+		{ID: "task_off", Title: "morning brief", Enabled: false, DeterministicFails: 4, FailureBackoffUntil: fixedNow.Add(time.Hour)},
 	}
 	d := overviewdigest.Build(in)
 	ids := topIDs(d)
 	if slices.Contains(ids, "task_ok") {
 		t.Fatalf("healthy task must not rank: %v", ids)
+	}
+	if slices.Contains(ids, "task_off") {
+		t.Fatalf("a switched-off routine's failures must not rank: %v", ids)
 	}
 	active := findItem(t, d, "task_backoff")
 	if active.Kind != overviewdigest.KindTask || active.DeepLink == nil || active.DeepLink.TaskID != "task_backoff" {
@@ -407,6 +414,70 @@ func TestTaskBackoffCandidates(t *testing.T) {
 	// The active backoff task outranks the stale one.
 	if ids[0] != "task_backoff" {
 		t.Fatalf("task order = %v", ids)
+	}
+}
+
+// Possibly stale cards (the Overview Needs you revalidation rule) rank after every current card, whatever their
+// score, and keep their reasons; current cards, needs_recheck asks and young waits are not marked.
+func TestRecheckItemsRankAfterCurrent(t *testing.T) {
+	in := baseInput()
+	in.Items = []assistantwire.OverviewDigestItem{
+		{ID: "fresh_ask", Open: true, AskWaiting: true, WaitingSince: hoursAgo(3)},
+		{ID: "sweep_recheck", Open: true, AskWaiting: true, WaitingSince: hoursAgo(30), LifecycleState: "needs_recheck"},
+		{ID: "overdue_todo", Open: true, DueAt: hoursAgo(2)},
+		{ID: "expired_state", Open: true, AskWaiting: true, WaitingSince: hoursAgo(5), LifecycleState: "expired", PushLevel: "p0"},
+		{ID: "recipient_gone", Open: true, LifecycleState: "recipient_invalid"},
+		{ID: "expiry_passed", Open: true, AskWaiting: true, WaitingSince: hoursAgo(4), ExpiresAt: hoursAgo(1)},
+		{ID: "aged_wait", Open: true, AskWaiting: true, WaitingSince: hoursAgo(14 * 24)},
+		{ID: "almost_aged", Open: true, AskWaiting: true, WaitingSince: hoursAgo(14*24 - 1)},
+	}
+	d := overviewdigest.Build(in)
+	ids := topIDs(d)
+	current := map[string]bool{"fresh_ask": true, "sweep_recheck": true, "overdue_todo": true, "almost_aged": true}
+	seenRecheck := false
+	for _, p := range d.TopN {
+		if p.Recheck == current[string(p.ID)] {
+			t.Fatalf("%s recheck = %v, want %v", p.ID, p.Recheck, !current[string(p.ID)])
+		}
+		if p.Recheck {
+			seenRecheck = true
+		} else if seenRecheck {
+			t.Fatalf("current item %s ranked after a recheck item: %v", p.ID, ids)
+		}
+	}
+	if len(ids) != len(in.Items) {
+		t.Fatalf("every open card must stay ranked: %v", ids)
+	}
+	expired := findItem(t, d, "expired_state")
+	if !slices.Contains(codes(expired), overviewdigest.CodeLifecycleExpired) || !slices.Contains(codes(expired), overviewdigest.CodeP0Card) {
+		t.Fatalf("recheck item keeps its reasons: %+v", expired.Reasons)
+	}
+	// A limit smaller than the current set leaves the stale cards out of the Top-N, never a current one.
+	in.TopNLimit = 4
+	top := topIDs(overviewdigest.Build(in))
+	for _, id := range top {
+		if !current[id] {
+			t.Fatalf("stale card %s crowded out a current one: %v", id, top)
+		}
+	}
+}
+
+// Every ranked to-do names the direction chat that owns it, whatever the grouping axis.
+func TestPriorityItemNamesOwnerDirection(t *testing.T) {
+	in := baseInput()
+	in.Axis = overviewdigest.AxisCategory
+	in.DirectionNames = map[string]string{"dir_a": "Trip planning"}
+	in.Items = []assistantwire.OverviewDigestItem{
+		{ID: "owned", Open: true, Priority: "high", CategoryID: "cat_x", DirectionID: "dir_a"},
+		{ID: "unowned", Open: true, Priority: "high"},
+	}
+	d := overviewdigest.Build(in)
+	owned := findItem(t, d, "owned")
+	if owned.DirectionID != "dir_a" || owned.DirectionLabel != "Trip planning" || owned.ClusterKey != "cat_x" {
+		t.Fatalf("owned = %+v", owned)
+	}
+	if unowned := findItem(t, d, "unowned"); unowned.DirectionID != "" || unowned.DirectionLabel != "" {
+		t.Fatalf("unowned = %+v", unowned)
 	}
 }
 
@@ -706,7 +777,7 @@ func TestAllReasonCodesAreStable(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		in.Items = append(in.Items, assistantwire.OverviewDigestItem{ID: assistantwire.OverviewDigestID("c" + itoa(i)), Open: true, PartOf: "all"})
 	}
-	in.Tasks = []assistantwire.OverviewDigestTask{{ID: "t", DeterministicFails: 1, FailureBackoffUntil: fixedNow.Add(time.Minute)}}
+	in.Tasks = []assistantwire.OverviewDigestTask{{ID: "t", Enabled: true, DeterministicFails: 1, FailureBackoffUntil: fixedNow.Add(time.Minute)}}
 	d := overviewdigest.Build(in)
 	seen := map[string]bool{}
 	for _, p := range d.TopN {

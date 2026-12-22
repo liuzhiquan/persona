@@ -130,7 +130,7 @@ func maskedSummary(fields []field) string {
 			}
 		case "issuing_authority":
 			value = item.value
-		case "doc_type", "card_type", "bank", "address_type", "purpose", "service_type", "provider", "relation",
+		case "doc_type", "card_type", "card_network", "bank", "address_type", "purpose", "service_type", "provider", "relation",
 			"model", "insurer", "policy_type", "program", "tier", "expiry_date", "inspection_expiry", "insurance_expiry", "effective_date":
 			if item.level == L1 {
 				value = item.value

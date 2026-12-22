@@ -1288,6 +1288,8 @@
   "variant_conv_default_desc": "默认对话分组与摘要排布。",
   "variant_conv_menu_default": "标准",
   "variant_conv_menu_default_desc": "侧边栏对话行默认的右键菜单排布。",
+  "variant_conv_three_column": "三栏分栏",
+  "variant_conv_three_column_desc": "主对话固定在顶部，下方侧栏分为「对话」「派发任务」「本机会话」三栏标签页。",
   "variant_file_browser_compact": "紧凑",
   "variant_file_browser_compact_desc": "更紧凑的工具栏间距，适配窄侧边面板。",
   "variant_file_browser_default": "标准",

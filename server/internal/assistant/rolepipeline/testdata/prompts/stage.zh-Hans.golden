@@ -8,6 +8,18 @@ Put pass or changes in report_to_supervisor's verdict field. On changes, list ev
 )
 check the commit
 
+(Persona collaboration pipeline: stage 2/3, role @dev, kind implement. Continue in this session and workspace; do not open a new session. Write replies and findings in Simplified Chinese unless the user requests another language. Preserve quotations, identifiers and protocol values.
+Task: Review the retry
+Task context: Keep the identifier RetryV2.
+This is rework round 1. The review's findings:
+1. Guard nil state
+2. Audit sibling branches
+Verify each item against the latest code, audit any sibling enum/branch variants and cross-layer boundaries sharing this flow, and add a combined boundary regression test covering the full failure sequence before reporting done.
+The previous commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+When done, report the full commit SHA (40 or 64 hex characters) in report_to_supervisor's head field; without it this stage does not pass.
+)
+fix it
+
 (Persona collaboration role handoff: @peer → @review, stage 3/3. Keep this workspace and your permission ceiling; take over in this session. Write replies and findings in Simplified Chinese unless the user requests another language. Preserve quotations, identifiers and protocol values.
 Why the role changed: Independent check
 )

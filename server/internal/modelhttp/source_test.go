@@ -85,3 +85,47 @@ func TestSourceNilHeaderAndTrailingDotAllowlist(t *testing.T) {
 		(Source{Role: "main", Todo: "t1"}).ApplyForURL(nil, "https://gw.example.com/v1")
 	}()
 }
+
+func TestSourcePurposeOrthogonalAndValidation(t *testing.T) {
+	t.Setenv(SourceHostsEnv, "*.example.com")
+
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"models.discover", "models.discover"},
+		{"purpose:triage_sort", "triage_sort"},
+		{"extension:demo-ext_1", "extension.demo-ext_1"},
+		{"  quota.check  ", "quota.check"},
+		{"bad\r\nX-Inject: 1", ""},
+		{"has space", ""},
+		{"extension:", ""},
+		{"purpose:", ""},
+		{strings.Repeat("a", 129), ""},
+		{strings.Repeat("a", 128), strings.Repeat("a", 128)},
+	} {
+		if got := NormalizePurpose(tc.in); got != tc.want {
+			t.Errorf("NormalizePurpose(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// X-Persona-Purpose is orthogonal to X-Persona-Routine and never populates X-Persona-Routine.
+	s := Source{Role: "background", Purpose: "models.probe"}
+	h := http.Header{"X-Persona-Routine": {"stale-routine"}, "X-Persona-Purpose": {"stale-purpose"}}
+	s.ApplyForURL(h, "https://gw.example.com/v1")
+	if h.Get(RoleHeader) != "background" || h.Get(PurposeHeader) != "models.probe" || h.Get(RoutineHeader) != "" {
+		t.Fatalf("unexpected headers: %v", h)
+	}
+
+	raw := "X-Team: blue\nX-Persona-Purpose: stale\nX-Persona-Routine: old"
+	merged := s.MergeClaudeForURL(raw, "https://gw.example.com/v1")
+	if merged != "X-Team: blue\nX-Persona-Role: background\nX-Persona-Purpose: models.probe" {
+		t.Fatalf("merged=%q", merged)
+	}
+	cleared := s.MergeClaudeForURL(merged, "https://api.anthropic.com/v1")
+	if strings.Contains(strings.ToLower(cleared), "x-persona-") {
+		t.Fatalf("official destination kept source header: %q", cleared)
+	}
+	if !SourceHeader(PurposeHeader) {
+		t.Fatalf("SourceHeader(%q) = false, want true", PurposeHeader)
+	}
+}

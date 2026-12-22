@@ -674,7 +674,8 @@ func (c *Client) setCustomHeaders(req *http.Request) {
 	for name, value := range c.cfg.Headers {
 		req.Header.Set(name, value)
 	}
-	modelhttp.Source{Role: "background"}.ApplyForURL(req.Header, req.URL.String())
+	_, callerSource := spendcap.CallerFromContext(req.Context())
+	modelhttp.Source{Role: "background", Purpose: modelhttp.NormalizePurpose(callerSource)}.ApplyForURL(req.Header, req.URL.String())
 }
 
 // setUserAgent gives an explicit connection value precedence over Persona's default.

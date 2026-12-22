@@ -34,7 +34,7 @@ func BuiltinDatabaseNow(home, shared string) (string, error) {
 // manager builds a staged generation at its next sweep (searchindex's searchLoad) and swaps it in atomically once
 // caught up; a manager that is stopped resumes the rebuild when it starts.
 func ResetChatSearch(ctx context.Context, url, who string, out io.Writer) error {
-	d, err := db.Attach(ctx, url, db.ManagerSet)
+	d, err := db.Attach(ctx, url, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return fmt.Errorf("%s's database %s: %w", who, db.DatabaseName(url), err)
 	}

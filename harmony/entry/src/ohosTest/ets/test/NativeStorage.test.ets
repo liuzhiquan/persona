@@ -24,6 +24,48 @@ export default function nativeStorageTests(): void {
         await vault.remove(id); expect(await vault.get(id)).assertNull();
       } finally { await vault.remove(id); }
     });
+    it('purge_and_asset_removal_isolate_prefixes_wildcards_and_managers_after_reopen', 0, async (): Promise<void> => {
+      const context = nativeTestContext(), nonce = util.generateRandomUUID();
+      const name = 'isolation-' + nonce + '.db', vault = new CredentialVault(context);
+      const first = new LocalStore(name), reopened = new LocalStore(name);
+      const hubs: string[] = ['hub-1', 'hub-10', 'hub_1%', 'hubX1other', 'a:b', 'a:b:c'];
+      const managers: string[] = ['personal', 'work'];
+      // The test owns a disposable database. Namespace even the synthetic AssetStore aliases.
+      try {
+        await first.open(context);
+        for (const hub of hubs) {
+          await vault.put(nonce + hub, 'synthetic-' + hub);
+          for (const manager of managers) {
+            const scope = JSON.stringify([hub, manager]);
+            const target = JSON.stringify([scope, 'session', 'machine', 'chat']);
+            await first.put('draft:' + target, scope);
+            await first.put('health:watch:snapshot:' + scope + ':metric', scope);
+            await first.put('xiaoyi:' + scope + ':push-outbox', scope);
+          }
+        }
+        for (const hub of ['hub-1', 'hub_1%', 'a:b']) {
+          await first.purgeHub(hub);
+          first.allowHub(hub);
+          await vault.remove(nonce + hub);
+        }
+        await first.close(); await reopened.open(context);
+        for (let i = 0; i < hubs.length; i++) {
+          const hub = hubs[i], removed = i % 2 === 0;
+          if (removed) expect(await vault.get(nonce + hub)).assertNull();
+          else expect(await vault.get(nonce + hub)).assertEqual('synthetic-' + hub);
+          for (const manager of managers) {
+            const scope = JSON.stringify([hub, manager]), expected = removed ? '' : scope;
+            const target = JSON.stringify([scope, 'session', 'machine', 'chat']);
+            expect(await reopened.get('draft:' + target)).assertEqual(expected);
+            expect(await reopened.get('health:watch:snapshot:' + scope + ':metric')).assertEqual(expected);
+            expect(await reopened.get('xiaoyi:' + scope + ':push-outbox')).assertEqual(expected);
+          }
+        }
+      } finally {
+        await first.close(); await reopened.close(); await relationalStore.deleteRdbStore(context, name);
+        await Promise.all(hubs.map((hub: string): Promise<void> => vault.remove(nonce + hub)));
+      }
+    });
     it('an_uncertain_write_stays_blocked_after_the_real_database_reopens', 0, async (): Promise<void> => {
       const context = nativeTestContext();
       const name = 'native-test-' + util.generateRandomUUID() + '.db';

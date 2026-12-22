@@ -130,6 +130,9 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 	case msg.Tool == noticeTool && strings.HasPrefix(msg.From, coordWakeFrom):
 		what = "it leaves the queue; silent coordination wake does not push"
 		return false, nil
+	case msg.Tool == assistantwire.DaemonAlertTool:
+		what = "it leaves the queue; local daemon alert does not push"
+		return false, nil
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):
 		what = "the push it stood for goes out"
 		return false, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }

@@ -45,6 +45,8 @@ x-hub-slot: &hub-slot
     PERSONA_ASSISTANT_HUB: http://edge:18660
     # In service mode (default for new installs), the dedicated manager service runs the built-in assistant.
     PERSONA_BUILTIN_MANAGER: separate
+    PERSONA_HUB_DB_MAX_CONNS: ${PERSONA_HUB_DB_MAX_CONNS:-}
+    PERSONA_HUB_DB_CONTROL_CONNS: ${PERSONA_HUB_DB_CONTROL_CONNS:-}
   volumes:
     # A single host store is visible at either image generation's state root (also carries run/ sockets for edge).
     # Never mount docker.sock into any container; deploy/docker/switch.sh orchestrates blue-green cutovers from the host.
@@ -145,6 +147,10 @@ services:
       PERSONA_NODE_PACKAGES: ${PERSONA_NODE_PACKAGES:-}
       PERSONA_SPLIT_PROGRAMS: ${PERSONA_SPLIT_PROGRAMS:-}
       PERSONA_MANAGER_STOP_WAIT_SECONDS: ${PERSONA_MANAGER_STOP_WAIT_SECONDS:-}
+      PERSONA_MANAGER_DB_FOREGROUND_CONNS: ${PERSONA_MANAGER_DB_FOREGROUND_CONNS:-}
+      PERSONA_MANAGER_DB_BACKGROUND_CONNS: ${PERSONA_MANAGER_DB_BACKGROUND_CONNS:-}
+      PERSONA_MANAGER_DB_CONTROL_CONNS: ${PERSONA_MANAGER_DB_CONTROL_CONNS:-}
+      PERSONA_MANAGER_DB_LEASE_CONNS: ${PERSONA_MANAGER_DB_LEASE_CONNS:-}
     volumes:
       - ./data:/home/persona/.persona
       - ./data:/home/jarvis/.jarvis
@@ -172,24 +178,45 @@ services:
             export POSTGRES_PASSWORD
           fi
         fi
-        # wal_compression=auto (the default): lz4 when this postgres takes it (15 or later, built with lz4), else off.
-        # PERSONA_POSTGRES_IMAGE can name any image, and postgres does not start with a value it does not know.
-        for a in "$$@"; do
+        # Resolve version-gated auto settings before exec:
+        # - wal_compression=auto: lz4 on Postgres 15+ built with lz4, else off.
+        # - client_connection_check_interval=auto: 1s on Postgres 14+, else omitted (older versions reject the GUC).
+        # PERSONA_POSTGRES_IMAGE can name any image, and postgres does not start with a value or setting it does not know.
+        n=$$#
+        i=0
+        while [ "$$i" -lt "$$n" ]; do
+          a=$$1
           shift
-          if [ "$$a" = wal_compression=auto ]; then
-            a=wal_compression=off
-            major=$$(postgres -V 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')
-            if [ "$${major:-0}" -ge 15 ] && pg_config --configure 2>/dev/null | grep -q -- --with-lz4; then
-              a=wal_compression=lz4
+          i=$$((i + 1))
+          if [ "$$a" = -c ] && [ "$$i" -lt "$$n" ]; then
+            v=$$1
+            shift
+            i=$$((i + 1))
+            if [ "$$v" = wal_compression=auto ]; then
+              v=wal_compression=off
+              major=$$(postgres -V 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')
+              if [ "$${major:-0}" -ge 15 ] && pg_config --configure 2>/dev/null | grep -q -- --with-lz4; then
+                v=wal_compression=lz4
+              fi
+            elif [ "$$v" = client_connection_check_interval=auto ]; then
+              major=$$(postgres -V 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p')
+              if [ "$${major:-0}" -ge 14 ]; then
+                v=client_connection_check_interval=1s
+              else
+                continue
+              fi
             fi
+            set -- "$$@" "$$a" "$$v"
+          else
+            set -- "$$@" "$$a"
           fi
-          set -- "$$@" "$$a"
         done
         exec docker-entrypoint.sh "$$@"
       - postgres-entrypoint
-    # PostgreSQL's own defaults unless .env says otherwise, except wal_compression (auto, which the entrypoint above
-    # resolves) and checkpoint_timeout (15min; docs/operations/docker.md "Disk writes"). Settings given here win over
-    # ALTER SYSTEM and postgresql.conf.
+    # Controlled Postgres defaults overridable from .env (docs/operations/docker.md "Disk writes").
+    # Memory and durability knobs (shared_buffers, work_mem, synchronous_commit=on, wal_writer_delay=200ms) stay at
+    # PostgreSQL defaults unless explicitly configured; max_wal_size stays at 1GB for 1 GiB container memory limits.
+    # Settings given here win over ALTER SYSTEM and postgresql.conf.
     command:
       - postgres
       - -c
@@ -200,6 +227,16 @@ services:
       - checkpoint_timeout=${PERSONA_POSTGRES_CHECKPOINT_TIMEOUT:-15min}
       - -c
       - wal_writer_delay=${PERSONA_POSTGRES_WAL_WRITER_DELAY:-200ms}
+      - -c
+      - checkpoint_completion_target=${PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET:-0.9}
+      - -c
+      - max_wal_size=${PERSONA_POSTGRES_MAX_WAL_SIZE:-1GB}
+      - -c
+      - max_connections=${PERSONA_POSTGRES_MAX_CONNECTIONS:-200}
+      - -c
+      - superuser_reserved_connections=${PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS:-5}
+      - -c
+      - client_connection_check_interval=${PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL:-auto}
     logging: *logging
     environment:
       # These are persistent database identities, not product display names.

@@ -1028,6 +1028,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		}
 	}
 	taken := false // the node took this send (or may have): a direction's notes block it carried counts as given
+	if p, ok := params.(map[string]any); ok && agentnaming.StartsSession(method) {
+		models.SessionStartModelSource(p, func(id string) modelhttp.Source { return s.conversationModelSource(ctx, device, id) })
+	}
 	if p, ok := params.(map[string]any); ok && (method == DeviceAssistantSend || method == DeviceAssistantWarm || sessionSend ||
 		method == assistantwire.DeviceAssistantAnswerAgain || method == assistantwire.DeviceAssistantResumeTurn) {
 		id, _ := p["session_id"].(string)

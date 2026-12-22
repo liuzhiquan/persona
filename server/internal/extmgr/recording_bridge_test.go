@@ -438,7 +438,7 @@ func TestRecordingBridgesStartAndCloseWithManager(t *testing.T) {
 	provider := &recordingBridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
 	capture := &recordingStartupCapture{captureHostProvider: provider}
 	manager := New(Options{
-		Dir:              t.TempDir(),
+		Dir:              shortTempDir(t),
 		RecordingCapture: func() recordinghost.Capture { return capture },
 	})
 	manager.startRecordingBridges()

@@ -508,7 +508,7 @@ const (
 
 // Routes are the routes the assistant answers (net/http patterns): the hub relays the apps' requests on them as
 // http.request. The assistant registers exactly these (assistant.TestRoutesAreTheWireOnes).
-var Routes = append([]string{
+var Routes = []string{
 	"POST /api/v1/skills/import",
 	"POST /api/v1/assistant/health/workouts",
 	"GET /api/v1/sessions/archived",
@@ -728,7 +728,7 @@ var Routes = append([]string{
 	"GET /api/v1/kb/selection",
 	"PUT /api/v1/kb/selection",
 	"GET /api/v1/kb/selection/candidates",
-}, recordingBusinessRoutes...)
+}
 
 // SocketRoutes are the assistant's routes that upgrade to a WebSocket. The hub relays them over a relay stream
 // (extwire.MethodAccept) to the default manager, as it relays the extensions' routes, never as http.request; the

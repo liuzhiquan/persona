@@ -37,7 +37,9 @@ import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset } from "../../lib/store";
 import { toast } from "../../ui/atoms";
+import { SettingsAdvancedReveal } from "../settings/SettingsParts";
 import { SettingsV2Shell } from "./SettingsV2Shell";
+import { SkillsPage } from "./SkillsPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -610,6 +612,46 @@ function installHubFetch(opts?: {
   return { requests };
 }
 
+function cliCapabilitiesGroup() {
+  const group = host.querySelector<HTMLElement>('[data-settings-group="cli-skills"]');
+  expect(group).not.toBeNull();
+  return group!;
+}
+
+function cliCapabilitiesToggle() {
+  const toggle = cliCapabilitiesGroup().querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]');
+  expect(toggle).not.toBeNull();
+  return toggle!;
+}
+
+function expectCliCapabilitiesOpen(open: boolean) {
+  expect(cliCapabilitiesToggle().getAttribute("aria-expanded")).toBe(String(open));
+  const body = cliCapabilitiesGroup().querySelector(".rounded-card");
+  expect(body).not.toBeNull();
+  expect(body!.closest("[inert]") !== null).toBe(!open);
+}
+
+async function expandCliCapabilities() {
+  const toggle = cliCapabilitiesToggle();
+  if (toggle.getAttribute("aria-expanded") !== "true") {
+    await act(async () => toggle.click());
+    await flush();
+  }
+  expectCliCapabilitiesOpen(true);
+}
+
+async function foldCliCapabilities() {
+  const toggle = cliCapabilitiesToggle();
+  if (toggle.getAttribute("aria-expanded") === "true") {
+    await act(async () => toggle.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    await flush();
+  }
+  expectCliCapabilitiesOpen(false);
+}
+
 beforeAll(async () => {
   await loadPages();
 });
@@ -718,6 +760,14 @@ describe("Settings v2 SkillsPage", () => {
     );
     expect(anchors).toEqual(["context-budget", "tools-mcp", "skills", "saved-prompts", "cli-skills"]);
 
+    for (const anchor of ["context-budget", "tools-mcp", "skills", "saved-prompts"]) {
+      const group = host.querySelector<HTMLElement>(`[data-settings-group="${anchor}"]`)!;
+      expect(group.querySelector('[data-group-title] button[aria-expanded]'), anchor).toBeNull();
+      expect(group.querySelector(".rounded-card")?.closest("[inert]"), anchor).toBeNull();
+    }
+    expectCliCapabilitiesOpen(false);
+    await expandCliCapabilities();
+
     // Default launcher (agy) selected and fetched via /assistant/skills?machine_id=mac-studio&launcher=agy
     const tabs = [...host.querySelectorAll<HTMLButtonElement>("[data-testid^=\"skills-cli-tab-\"]")];
     expect(tabs.map((b) => b.dataset.tab)).toEqual(["agy", "claude", "codex"]);
@@ -780,6 +830,128 @@ describe("Settings v2 SkillsPage", () => {
     expect(host.querySelector('[data-settings-group="saved-prompts"]')?.textContent).toContain("/review");
   });
 
+  it("reveals Active CLI Capabilities for a direct #cli-skills link", async () => {
+    installHubFetch();
+    history.replaceState(null, "", "/settings?tab=skills#cli-skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expectCliCapabilitiesOpen(true);
+    expect(host.querySelector('[data-cli-skill="frontend-motion"]')!.closest("[inert]")).toBeNull();
+  });
+
+  it("reveals Active CLI Capabilities from a Settings search result", async () => {
+    installHubFetch();
+    history.replaceState(null, "", "/settings");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Active CLI Capabilities");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((button) => button.textContent?.includes("Active CLI Capabilities"));
+    expect(result).not.toBeUndefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=skills#cli-skills");
+    expectCliCapabilitiesOpen(true);
+  });
+
+  it("opens the Tools sub-view and outer group for #cli-write-boundary without trapping later tab switches", async () => {
+    installHubFetch({
+      onCliCapabilities: () => json({
+        launcher: "agy",
+        engine: "agy",
+        status: "ready",
+        tools: [],
+        mcp_servers: [],
+        config_files: [],
+        write_boundary: { mode: "off", os_sandbox: false },
+      }),
+    });
+    history.replaceState(null, "", "/settings?tab=skills#cli-write-boundary");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expectCliCapabilitiesOpen(true);
+    expect(host.querySelector('[data-testid="cli-subtab-tools"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[data-settings-row="cli-write-boundary"]')!.closest("[inert]")).toBeNull();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-skills"]')!.click());
+    await flush();
+    expect(location.hash).toBe("#cli-write-boundary");
+    expect(host.querySelector('[data-testid="cli-subtab-skills"]')?.getAttribute("aria-selected")).toBe("true");
+    expectCliCapabilitiesOpen(true);
+  });
+
+  it("reveals Active CLI Capabilities through the Modified only disclosure context", async () => {
+    installHubFetch();
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(
+        <SettingsAdvancedReveal.Provider value={true}>
+          <SkillsPage manager="assistant" onOpenWriteBoundary={() => {}} />
+        </SettingsAdvancedReveal.Provider>,
+      );
+    });
+    await flush();
+
+    expectCliCapabilitiesOpen(true);
+  });
+
+  it("reveals a customized write boundary without reopening a manual fold during refresh", async () => {
+    const refreshed = deferred<Response>();
+    let capabilityCalls = 0;
+    const capabilities = () => json({
+      launcher: "agy",
+      engine: "agy",
+      status: "ready",
+      tools: [],
+      mcp_servers: [],
+      config_files: [],
+      write_boundary: { mode: "off", os_sandbox: true },
+    });
+    installHubFetch({
+      onCliCapabilities: () => {
+        capabilityCalls++;
+        return capabilityCalls === 1 ? capabilities() : refreshed.promise;
+      },
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+
+    expectCliCapabilitiesOpen(true);
+    await foldCliCapabilities();
+
+    const refreshButton = [...cliCapabilitiesGroup().querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Refresh")!;
+    await act(async () => refreshButton.click());
+    await flush(3);
+    expect(capabilityCalls).toBe(2);
+    expectCliCapabilitiesOpen(false);
+
+    refreshed.resolve(capabilities());
+    await flush();
+    expectCliCapabilitiesOpen(false);
+  });
+
   it("shows recoverable retry state when a CLI engine fails to return its skill catalog", async () => {
     installHubFetch({ failCodex: true });
     history.replaceState(null, "", "/settings?tab=skills");
@@ -792,6 +964,7 @@ describe("Settings v2 SkillsPage", () => {
       );
     });
     await flush();
+    await expandCliCapabilities();
 
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="skills-cli-tab-codex"]')!.click());
     await flush();
@@ -893,6 +1066,7 @@ describe("Settings v2 SkillsPage", () => {
 
     const group = host.querySelector('[data-settings-group="cli-skills"]')!;
     expect(group.textContent).toContain("assistant unavailable");
+    expectCliCapabilitiesOpen(true);
     expect(group.querySelectorAll('[data-testid^="skills-cli-tab-"]')).toHaveLength(0);
 
     const retryBtn = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!;
@@ -945,6 +1119,7 @@ describe("Settings v2 SkillsPage", () => {
 
     const group = host.querySelector('[data-settings-group="cli-skills"]')!;
     expect(group.textContent).toContain("Mac Studio is offline");
+    expectCliCapabilitiesOpen(true);
 
     const retryBtn = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!;
     await act(async () => retryBtn.click());
@@ -1301,6 +1476,8 @@ describe("Settings v2 SkillsPage", () => {
     expect(host.querySelector('[data-shared-skill-summary-status="persona-builtin"]')?.textContent).toBe("Truncated");
     expect(host.querySelector('[data-shared-skill-state="persona-builtin"]')?.textContent).toBe("Default · On demand");
 
+    await expandCliCapabilities();
+
     // CLI Built-in Tools sub-view shows tool description and cli_tool call count
     const cliToolsTab = host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-tools"]')!;
     await act(async () => cliToolsTab.click());
@@ -1454,6 +1631,7 @@ describe("Settings v2 SkillsPage", () => {
       root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
     });
     await flush();
+    expectCliCapabilitiesOpen(true);
     expect(host.querySelector('[data-settings-row="cli-write-boundary"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cli-subtab-tools"]')!.click());
     await flush();
@@ -1490,6 +1668,7 @@ describe("Settings v2 SkillsPage", () => {
     // Shared skills, Saved prompts, and CLI skills still work seamlessly
     expect(host.querySelector('[data-settings-group="skills"]')?.textContent).toContain("persona-builtin");
     expect(host.querySelector('[data-settings-group="saved-prompts"]')?.textContent).toContain("/review");
+    await expandCliCapabilities();
     expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="main-tool-surface"]')).toBeNull();
   });
@@ -1677,6 +1856,7 @@ describe("Settings v2 SkillsPage", () => {
     await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="cap-inspect-close"]')!.click());
     await flush();
 
+    await expandCliCapabilities();
     const cliInspectBtn = host.querySelector<HTMLButtonElement>('[data-testid="cli-skill-inspect-frontend-motion"]')!;
     await act(async () => cliInspectBtn.click());
     await flush();

@@ -323,7 +323,7 @@ Persona supervisors/workers: separate sessions, via managers.
 | Node and session identities | [`node/node.go`](../../server/internal/node/node.go), [`node/runtimes.go`](../../server/internal/node/runtimes.go) |
 | Terminal sessions | [`host/`](../../server/internal/host/), [`node/hostherdr.go`](../../server/internal/node/hostherdr.go) |
 | Headless runtime sessions | [`node/runtimehost.go`](../../server/internal/node/runtimehost.go), [`integrations/`](../../integrations/) |
-| Local history and workspaces | [`transcript/`](../../server/internal/transcript/), [`taskworkspace/local/task_workspace.go`](../../server/internal/taskworkspace/local/task_workspace.go), [`taskworkspace/local/task_workspace_session.go`](../../server/internal/taskworkspace/local/task_workspace_session.go) |
+| Local history and workspaces | [`transcript/`](../../server/internal/transcript/), [`node/taskworkspace/local/task_workspace.go`](../../server/internal/node/taskworkspace/local/task_workspace.go), [`node/taskworkspace/local/task_workspace_session.go`](../../server/internal/node/taskworkspace/local/task_workspace_session.go) |
 | Manager scheduling | [`assistant/admission.go`](../../server/internal/assistant/admission.go), [`assistant/placement_queue.go`](../../server/internal/assistant/placement_queue.go), [`assistant/sharedresources/`](../../server/internal/assistant/sharedresources/) |
 
 A resident node normally serves one machine. Sessions can share a host/runtime,
@@ -354,7 +354,7 @@ Implementation: [Agent states](../protocol/agent-states.md),
 [agent view](../../server/internal/assistant/agentview/),
 [admission](../../server/internal/assistant/admission.go),
 [shared resources](../../server/internal/assistant/sharedresources/),
-[workspace locks](../../server/internal/taskworkspace/local/task_workspace_session.go),
+[workspace locks](../../server/internal/node/taskworkspace/local/task_workspace_session.go),
 [scoped workers](../../server/internal/assistant/task_spawn.go),
 [usage](../../server/internal/proto/usage.go),
 [terminal send guards](../../server/internal/node/sendsafe.go) and
@@ -365,7 +365,7 @@ Implementation: [Agent states](../protocol/agent-states.md),
 ### Local workspaces and preview execution
 
 For people running tasks on their own computers, a terminal disconnect must preserve their checkout and browser profile.
-The node supplies live session, terminal and path policy to [local workspace operations](../../server/internal/taskworkspace/local/).
+The node supplies live session, terminal and path policy to [local workspace operations](../../server/internal/node/taskworkspace/local/).
 One node shares its fetch queue and mirror coordination across preparation, inventory and cleanup. Reclaim checks the
 receipt, physical identity, live uses and shared store locks before deleting anything. The assistant uses the parent
 workspace package for contracts. The hub reads [preview frames](../../server/internal/preview/frame.go) while

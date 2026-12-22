@@ -1,3 +1,4 @@
+import type { ModelQueueState, PendingModel } from '../core/QueuedModelChange';
 import type { ReplySource } from '../core/ReplyModels';
 import type { SupervisionActivity } from '../core/SupervisionActivity';
 import type { TurnChangeSet } from '../core/WorkPresentation';
@@ -231,6 +232,16 @@ export class ResourceRow {
   readData(): Record<string, Object> { return this.cachedData(); }
   /** Memoized parse returning an isolated clone so in-place caller mutations cannot corrupt the cache. */
   data(): Record<string, Object> { return cloneJsonRecord(this.cachedData()); }
+  /** Read the latest roster row, never carry a dropped pick over to the next snapshot. */
+  modelQueue(): ModelQueueState {
+    const data = this.cachedData(), raw = Wire.object(data, 'pending_model');
+    const id = Wire.text(raw, 'model').trim();
+    const pending: PendingModel | undefined = id ? {
+      model: id, effort: Wire.text(raw, 'effort').trim(), error: Wire.text(raw, 'error').trim()
+    } : undefined;
+    return { enabled: Wire.bool(Wire.object(data, 'capabilities'), 'model_queue'),
+      busy: this.state === 'working' || this.state === 'needs_you', pending };
+  }
   // A per-manager roster may omit its own Hub or manager on each row.
   static ownedMachine(rows: ResourceRow[], id: string, group: string, manager: string): ResourceRow | undefined {
     return rows.find((row: ResourceRow) => row.id === id && row.kind === 'machine' &&
@@ -352,6 +363,7 @@ export class HeldAgentMessage implements HeldMessageStatusInput {
   line: string = '';
   state: string = '';
   queued: boolean = false;
+  reason: string = '';
   images: number = 0;
   at: string = '';
   deleteOnly: boolean = false;
@@ -359,11 +371,16 @@ export class HeldAgentMessage implements HeldMessageStatusInput {
   backgroundTasks: UndeliveredBackgroundTask[] = [];
   backgroundTasksCount: number = 0;
 
+  waitsForWork(): boolean {
+    return this.state === 'waiting' && this.queued && !this.reason && !this.computer && !this.blocker && !this.deleteOnly;
+  }
+
   static from(data: Record<string, Object>): HeldAgentMessage | undefined {
     const id = Wire.text(data, 'id'), computer = Wire.text(data, 'computer'), state = Wire.text(data, 'state');
     if (!id || (state !== 'waiting' && state !== 'failed')) return undefined;
     const held = new HeldAgentMessage();
     held.id = id; held.computer = computer; held.state = state;
+    held.reason = Wire.text(data, 'reason');
     held.queued = Wire.bool(data, 'queued') && state !== 'failed';
     held.text = Wire.text(data, 'text'); held.line = Wire.text(data, 'error'); held.images = Wire.number(data, 'images');
     held.at = Wire.text(data, 'at'); held.deleteOnly = Wire.bool(data, 'delete_only');

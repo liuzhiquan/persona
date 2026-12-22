@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/boardview"
@@ -131,6 +132,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		p.tasks[i].summary, p.tasks[i].view, p.tasks[i].wait, p.tasks[i].nextChangeAt = task, view, wait, view.NextChangeAt
 	}
 	projection.VisitReadRows(facts, now, legacy, func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, section string, blocker assistantwire.TodoBlockerID) {
+		rolepipeline.ReconcileProjectedSummary(list[i].RolePipeline, view, wait)
 		p.views[i], p.waits[i], p.sections[i] = view, wait, section
 		if inputs != nil {
 			inputs.Deadline(view.NextChangeAt)

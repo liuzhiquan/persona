@@ -186,6 +186,7 @@ struct LayoutRecommendationSheet: View {
         let plan = reader.recommendationUpdatePlan
         let key = "\(plan.revision.rawValue)|\(plan.recommendationDigest)"
         let chosen = selectionKey == key ? selection : plan.defaultSelection
+        let overLimit = plan.exceedsBatchLimit(selecting: chosen)
         let editor = reader.editor()
         NavigationStack {
             SettingsForm {
@@ -195,6 +196,13 @@ struct LayoutRecommendationSheet: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     LayoutPlacementStatus(editor: editor, id: "layout-recommendation-sheet-status")
+                    if overLimit {
+                        Text("Too many changes selected. Uncheck some before applying. One update can include at most 64 steps and 256 item changes.")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.Hue.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("layout-recommendation-selection-limit")
+                    }
                 }
                 ForEach(plan.regions) { region in
                     Section {
@@ -225,7 +233,7 @@ struct LayoutRecommendationSheet: View {
                 }
                 SheetConfirm(id: "layout-recommendation-confirm",
                              name: String(localized: "Apply Updates"),
-                             disabled: chosen.isEmpty || editor.status != .ready,
+                             disabled: chosen.isEmpty || overLimit || editor.status != .ready,
                              busy: editor.status == .saving) {
                     apply(plan: plan, selection: chosen)
                 }
@@ -288,7 +296,8 @@ struct LayoutRecommendationSheet: View {
     }
 
     private func apply(plan: UIPlacementRecommendationPlan, selection: Set<String>) {
-        guard model.hub?.uiPlacementEditor === reader else { return }
+        guard model.hub?.uiPlacementEditor === reader,
+              !plan.exceedsBatchLimit(selecting: selection) else { return }
         Task {
             let outcome = await reader.applyRecommendationUpdate(selecting: selection)
             switch outcome {

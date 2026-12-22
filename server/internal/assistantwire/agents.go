@@ -98,6 +98,25 @@ func IsReadonlyReportTool(name string) bool {
 	return slices.Contains(ReadonlyReportToolNames, name)
 }
 
+// ReadonlyReportTools keeps only allowlisted reporting tools, canonicalizes their
+// names with identity and clears generic loading/folding marks so the reporting
+// catalog is advertised whole to the sandbox-external MCP helper.
+func ReadonlyReportTools(tools []proto.Tool, identity func(string) string) []proto.Tool {
+	out := make([]proto.Tool, 0, min(len(tools), len(ReadonlyReportToolNames)))
+	for _, tool := range tools {
+		name := tool.Name
+		if identity != nil {
+			name = identity(name)
+		}
+		if !IsReadonlyReportTool(name) {
+			continue
+		}
+		tool.Name, tool.DeferLoading = name, false
+		out = append(out, tool)
+	}
+	return out
+}
+
 // A2AToolNames are the A2A tools every session in scope gets, whatever its harness: the node binds their caller
 // (node.callerTools) and the A2A-only catalogs (session MCP tickets, daemons, `personad tool`) keep exactly these.
 // a2a_read reads another session's recent conversation (#13831).

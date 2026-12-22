@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -18,7 +18,7 @@ import (
 const canStopClaudeWriter = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 
 // claudeTakeoverWriter is the node name for the sink's identified writer; the
-// scan, identity, stop and wait-loop behaviour lives in agentexec/claude.
+// scan, identity, stop and wait-loop behaviour lives in node/agentexec/claude.
 type claudeTakeoverWriter = claude.TakeoverWriter
 
 // takeoverWriterPort adapts the node/OS process primitives to

@@ -192,7 +192,7 @@ final class HealthSampleWatcher {
             }
             samples = HealthSampleSnapshot.merged(samples, added: page.samples, deleted: Set(page.deleted), keepAfter: keepAfter)
             anchor = page.anchor ?? anchor
-            if page.samples.count < pageSize { break }
+            if !page.mayHaveMore(limit: pageSize) { break }
         }
         await store.save(HealthSampleSnapshot(name: name, asOf: now, anchor: anchor, samples: samples))
     }

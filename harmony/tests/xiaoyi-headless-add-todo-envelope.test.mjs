@@ -122,46 +122,48 @@ function makeService(responses) {
   return { service, calls };
 }
 
-test('addTodo unwraps the Core {"task":…} envelope without losing id/title (P1)', async () => {
+test('addTodo unwraps the personal-module {"item":…} envelope without losing id/title (H1)', async () => {
   const { service } = makeService({
-    '/api/v1/tasks': { task: { id: 't-1', title: 'Server Title' } }
+    '/api/v1/modules/personal-todos/items': { item: { id: 'p-1', title: 'Server Title' } }
   });
   const result = await service.addTodo('Server Title');
-  assert.equal(result.id, 't-1');
+  assert.equal(result.id, 'p-1');
   assert.equal(result.title, 'Server Title');
 });
 
 test('addTodo unwraps the legacy {"todo":…} envelope', async () => {
   const { service } = makeService({
-    '/api/v1/tasks': { todo: { id: 't-2', title: 'Legacy Title' } }
+    '/api/v1/modules/personal-todos/items': { todo: { id: 't-2', title: 'Legacy Title' } }
   });
   const result = await service.addTodo('Legacy Title');
   assert.equal(result.id, 't-2');
   assert.equal(result.title, 'Legacy Title');
 });
 
-test('addTodo falls back to /todos on a generic 405 router signature and keeps the legacy envelope', async () => {
-  const httpError = new Error('Hub HTTP 405');
-  httpError.status = 405;
+test('addTodo falls back to /todos on a generic 404 router signature and keeps the legacy envelope', async () => {
+  const httpError = new Error('Hub HTTP 404');
+  httpError.status = 404;
   httpError.code = 'http_error';
-  httpError.rawBody = 'Method Not Allowed\n';
+  httpError.rawBody = '404 page not found\n';
   const { service, calls } = makeService({
-    '/api/v1/tasks': httpError,
+    '/api/v1/modules/personal-todos/items': httpError,
     '/api/v1/todos': { todo: { id: 't-3', title: 'Fallback Title' } }
   });
   const result = await service.addTodo('Fallback Title');
   assert.equal(result.id, 't-3');
   assert.equal(result.title, 'Fallback Title');
-  assert.deepEqual(calls.map(c => c.path), ['/api/v1/tasks', '/api/v1/todos']);
+  assert.deepEqual(calls.map(c => c.path), ['/api/v1/modules/personal-todos/items', '/api/v1/todos']);
+  // The fallback reuses the same op id so an uncertain first attempt cannot create twice.
+  assert.equal(calls[0].opId, calls[1].opId);
 });
 
-test('addTodo does not retry on a handler-level custom 405', async () => {
-  const custom405 = new Error('nope');
-  custom405.status = 405;
-  custom405.code = 'method_not_allowed';
-  custom405.rawBody = JSON.stringify({ code: 'method_not_allowed', error: 'custom handler refusal' });
-  const { service, calls } = makeService({ '/api/v1/tasks': custom405 });
+test('addTodo does not retry on a handler-level custom 404', async () => {
+  const custom404 = new Error('nope');
+  custom404.status = 404;
+  custom404.code = 'todo_not_found';
+  custom404.rawBody = JSON.stringify({ code: 'todo_not_found', error: 'todo not found' });
+  const { service, calls } = makeService({ '/api/v1/modules/personal-todos/items': custom404 });
   await assert.rejects(() => service.addTodo('X'), /nope/);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].path, '/api/v1/tasks');
+  assert.equal(calls[0].path, '/api/v1/modules/personal-todos/items');
 });

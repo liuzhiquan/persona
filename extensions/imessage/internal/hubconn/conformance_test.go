@@ -192,9 +192,10 @@ func TestManifestDeclaresTheE2Connector(t *testing.T) {
 			} `json:"connectors"`
 		} `json:"contributes"`
 		Node struct {
-			Command  map[string]string `json:"command"`
-			Args     []string          `json:"args"`
-			Machines string            `json:"machines"`
+			Command     map[string]string `json:"command"`
+			Args        []string          `json:"args"`
+			Machines    string            `json:"machines"`
+			KeepRunning string            `json:"keep_running"`
 		} `json:"node"`
 	}
 	if err := json.Unmarshal(readPackageManifest(t), &m); err != nil {
@@ -233,8 +234,8 @@ func TestManifestDeclaresTheE2Connector(t *testing.T) {
 			t.Errorf("node.command[%s] = %q != runtime %q", platform, m.Node.Command[platform], m.Runtime.Command[platform])
 		}
 	}
-	if !equalStrings(m.Node.Args, []string{"node"}) || m.Node.Machines != "machines" {
-		t.Errorf("node args/machines = %v/%q", m.Node.Args, m.Node.Machines)
+	if !equalStrings(m.Node.Args, []string{"node"}) || m.Node.Machines != "machines" || m.Node.KeepRunning != "lease" {
+		t.Errorf("node args/machines/keep_running = %v/%q/%q", m.Node.Args, m.Node.Machines, m.Node.KeepRunning)
 	}
 }
 

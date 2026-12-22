@@ -29,6 +29,27 @@ type ChangesPage struct {
 	More    bool    `json:"more,omitempty"`
 }
 
+func changePosition(cursor string) (int64, error) {
+	position, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || position < 0 {
+		return 0, errors.New("bad cursor")
+	}
+	return position, nil
+}
+
+// Follows checks a returned cursor, allowing the final page to be delivered again.
+func Follows(page ChangesPage, cursor string) bool {
+	next, err := changePosition(page.Next)
+	if err != nil {
+		return false
+	}
+	if cursor == "" {
+		cursor = "0"
+	}
+	previous, err := changePosition(cursor)
+	return err == nil && (next > previous || next == previous && !page.More)
+}
+
 // Keep modes: which conversations go to Persona. The values are the imessagewire contract constants, so the Mac
 // reader and the manager's scoped calls speak the same strings; the old module names stay as aliases.
 const (
@@ -60,9 +81,9 @@ func (r *Reader) Changes(ctx context.Context, cursor string, limit int, since ti
 	}
 	var start int64
 	if cursor != "" {
-		n, err := strconv.ParseInt(cursor, 10, 64)
-		if err != nil || n < 0 {
-			return ChangesPage{}, fmt.Errorf("bad cursor")
+		n, err := changePosition(cursor)
+		if err != nil {
+			return ChangesPage{}, err
 		}
 		start = n
 	} else {
@@ -152,7 +173,10 @@ ORDER BY m.ROWID, j.chat_id LIMIT %d`, start, limit+1, limit, msgColumns, limit,
 	if err != nil {
 		return ChangesPage{}, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return ChangesPage{}, err
+	}
 	wrote := map[string]bool{}
 	if keep != KeepAll {
 		if wrote, err = r.wrote(ctx, order); err != nil {
@@ -167,7 +191,7 @@ ORDER BY m.ROWID, j.chat_id LIMIT %d`, start, limit+1, limit, msgColumns, limit,
 	if err != nil {
 		return ChangesPage{}, err
 	}
-	replied, err := r.replied(ctx, threads)
+	replied, err := r.replied(ctx, threads, replyMaskAlways)
 	if err != nil {
 		return ChangesPage{}, err
 	}
@@ -327,7 +351,10 @@ ORDER BY m.date DESC, m.ROWID DESC, j.chat_id LIMIT %d`, appleNanos(since), scan
 	if err != nil {
 		return nil, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return nil, err
+	}
 	wrote := map[string]bool{}
 	if keep != KeepAll {
 		if wrote, err = r.wrote(ctx, hitConvs); err != nil {

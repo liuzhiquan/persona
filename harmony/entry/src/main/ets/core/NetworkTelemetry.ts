@@ -235,19 +235,33 @@ export interface LinkState {
 }
 export interface NetworkBreadcrumb { category: 'persona.network'; atMs: number; attributes: Attributes; }
 export interface LinkTransaction {
-  name: 'net.offline' | 'ws.drop';
-  op: 'network.offline' | 'network.reconnect';
+  name: 'net.offline' | 'ws.drop' | 'ws.switch';
+  op: 'network.offline' | 'network.reconnect' | 'network.reroute';
   startMs: number;
   endMs: number;
   attributes: Attributes;
 }
-export type SocketLifecycle = 'attempt' | 'drop' | 'ready' | 'hello' | 'closed';
-interface SocketDrop { startMs: number; restart: boolean; attempts: number; offlineMs: number; }
+export type SocketLifecycle = 'attempt' | 'drop' | 'switch' | 'ready' | 'hello' | 'closed';
+export type LinkSwitchReason = 'route' | 'stalled' | 'config';
+export type SocketAppState = 'foreground' | 'background' | 'suspended';
+export interface SocketEnd {
+  reason?: LinkSwitchReason;
+  peerClosed?: boolean;
+  closeCode?: number;
+  errorCode?: number;
+  appState?: SocketAppState;
+}
+interface LinkRecovery extends SocketEnd { startMs: number; restart: boolean; attempts: number; offlineMs: number; }
+
+export function isSocketCloseCode(code: number): boolean {
+  return Number.isInteger(code) && ((code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+    (code >= 3000 && code <= 4999));
+}
 
 export class NetworkLinkTelemetryTracker {
   private current?: LinkState;
   private offlineSince?: number;
-  private readonly drops: Map<number, SocketDrop> = new Map();
+  private readonly recoveries: Map<number, LinkRecovery> = new Map();
   private readonly emit: (transaction: LinkTransaction) => void;
   readonly breadcrumbs: NetworkBreadcrumb[] = [];
 
@@ -271,7 +285,7 @@ export class NetworkLinkTelemetryTracker {
     if (this.breadcrumbs.length > 20) this.breadcrumbs.shift();
     if (next.online && this.offlineSince !== undefined) {
       const start = this.offlineSince;
-      this.drops.forEach((drop: SocketDrop) => { drop.offlineMs += this.overlap(drop, now); });
+      this.recoveries.forEach((drop: LinkRecovery) => { drop.offlineMs += this.overlap(drop, now); });
       this.offlineSince = undefined;
       const data: Attributes = {};
       data['down_ms'] = Math.max(0, now - start);
@@ -283,38 +297,49 @@ export class NetworkLinkTelemetryTracker {
   // another path observation, even if the last observed path was also down.
   onBackground(): void {
     this.offlineSince = undefined;
-    this.drops.clear();
+    this.recoveries.clear();
   }
 
-  private overlap(drop: SocketDrop, now: number): number {
+  private overlap(drop: LinkRecovery, now: number): number {
     return this.offlineSince === undefined ? 0 : Math.max(0, now - Math.max(drop.startMs, this.offlineSince));
   }
 
-  socket(connectionKey: number, event: SocketLifecycle, restart: boolean = false, now: number = Date.now()): void {
-    if (event === 'closed') { this.drops.delete(connectionKey); return; }
-    const drop = this.drops.get(connectionKey);
-    if (event === 'drop') {
-      if (drop) {
-        if (restart) drop.restart = true;
-      } else {
-        // Abandoned connections may never reconnect or close explicitly.
-        if (this.drops.size >= 16) this.drops.delete(this.drops.keys().next().value as number);
-        this.drops.set(connectionKey, { startMs: now, attempts: 0, restart: restart, offlineMs: 0 });
-      }
+  socket(connectionKey: number, event: SocketLifecycle, restart: boolean = false, now: number = Date.now(), end?: SocketEnd): void {
+    if (event === 'closed') { this.recoveries.delete(connectionKey); return; }
+    const pending = this.recoveries.get(connectionKey);
+    if (event === 'drop' || event === 'switch') {
+      // A failed retry is not another loss of a live socket. Keep the first cause and timestamps.
+      if (pending) return;
+      if (event === 'switch' && end?.reason !== 'route' && end?.reason !== 'stalled' && end?.reason !== 'config') return;
+      if (this.recoveries.size >= 16) this.recoveries.delete(this.recoveries.keys().next().value as number);
+      this.recoveries.set(connectionKey, { startMs: now, attempts: 0, offlineMs: 0,
+        restart: restart || end?.closeCode === 1001 || end?.closeCode === 1012,
+        reason: event === 'switch' ? end?.reason : undefined, closeCode: end?.closeCode,
+        errorCode: end?.errorCode, appState: end?.appState });
       return;
     }
-    if (!drop) return;
-    if (event === 'attempt') { drop.attempts++; return; }
-    if (event !== 'ready' && event !== 'hello') return;
-    this.drops.delete(connectionKey);
-    const duration = Math.max(0, now - drop.startMs);
-    const offline = Math.min(duration, drop.offlineMs + this.overlap(drop, now));
+    if (!pending) return;
+    if (event === 'attempt') { pending.attempts++; return; }
+    if (event !== 'hello' && (pending.reason || event !== 'ready')) return;
+    this.recoveries.delete(connectionKey);
+    const duration = Math.max(0, now - pending.startMs);
+    const offline = Math.min(duration, pending.offlineMs + this.overlap(pending, now));
     const data: Attributes = {};
     data['down_ms'] = duration;
     data['offline_ms'] = offline;
-    data['attempts'] = drop.attempts;
-    data['cause'] = drop.restart ? 'restart' : offline > 0 ? 'offline' : 'other';
-    this.emit({ name: 'ws.drop', op: 'network.reconnect', startMs: drop.startMs, endMs: drop.startMs + duration, attributes: data });
+    if (pending.reason) {
+      data['reason'] = pending.reason;
+      this.emit({ name: 'ws.switch', op: 'network.reroute', startMs: pending.startMs,
+        endMs: pending.startMs + duration, attributes: data });
+      return;
+    }
+    data['attempts'] = pending.attempts;
+    data['cause'] = pending.restart ? 'restart' : offline > 0 ? 'offline' : 'other';
+    if (pending.appState) data['app_state'] = pending.appState;
+    if (pending.closeCode !== undefined && isSocketCloseCode(pending.closeCode)) data['close_code'] = pending.closeCode;
+    if (pending.errorCode !== undefined && Number.isSafeInteger(pending.errorCode)) data['error_code'] = pending.errorCode;
+    this.emit({ name: 'ws.drop', op: 'network.reconnect', startMs: pending.startMs,
+      endMs: pending.startMs + duration, attributes: data });
   }
 }
 
@@ -361,10 +386,11 @@ const NUMBERS = new Set<string>(['startMs', 'endMs', 'atMs', 'requests', 'droppe
 const BOOLEANS = new Set<string>(['failed', 'net.expensive', 'net.constrained']
   .concat(FLAGS.map((key: string) => 'network.connection.' + key)));
 const WORDS: Map<string, string[]> = new Map();
-WORDS.set('name', ['layout', 'http.requests', 'net.offline', 'ws.drop']);
-WORDS.set('op', ['probe', 'http.client', 'http.batch', 'network.offline', 'network.reconnect']);
+WORDS.set('name', ['layout', 'http.requests', 'net.offline', 'ws.drop', 'ws.switch']);
+WORDS.set('op', ['probe', 'http.client', 'http.batch', 'network.offline', 'network.reconnect', 'network.reroute']);
 WORDS.set('category', ['persona.network']);
-WORDS.set('reason', ['timer', 'count', 'background', 'manual']);
+WORDS.set('reason', ['timer', 'count', 'background', 'manual', 'route', 'stalled', 'config']);
+WORDS.set('app_state', ['foreground', 'background', 'suspended']);
 WORDS.set('cause', ['offline', 'restart', 'other']);
 WORDS.set('net.state', ['online', 'offline']);
 WORDS.set('net.interface', ['none', 'wifi', 'cellular', 'ethernet', 'other']);
@@ -380,6 +406,8 @@ export function scrubTelemetryPayload(payload: Object, depth: number = 0): Recor
   for (const key of Object.keys(source)) {
     const value = source[key];
     if (typeof value === 'number' && Number.isFinite(value) && NUMBERS.has(key)) out[key] = value;
+    else if (typeof value === 'number' && ((key === 'close_code' && isSocketCloseCode(value)) ||
+      (key === 'error_code' && Number.isSafeInteger(value)))) out[key] = value;
     else if (typeof value === 'boolean' && BOOLEANS.has(key)) out[key] = value;
     else if (typeof value === 'string') {
       if (key === 'url.path' || key === 'url') out[key] = urlTemplate(value);

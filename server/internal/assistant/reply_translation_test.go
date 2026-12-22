@@ -48,9 +48,7 @@ func TestReplyTranslationUsesTranslatePurposeAndCache(t *testing.T) {
 func TestReplyTranslationDoesNotReuseClippedShortText(t *testing.T) {
 	h := newInboxHub(t)
 	model, calls := captureModel(t, `{"texts":["Translation"]}`)
-	h.in.mu.Lock()
-	h.in.models[models.PurposeTranslate] = model
-	h.in.mu.Unlock()
+	h.in.setPurposeModel(models.PurposeTranslate, model)
 	text := strings.Repeat("x", inboxtranslate.ShortTextMax+20)
 	if _, err := h.Service.inboxtranslate().Texts(context.Background(), []string{text}, "en"); err != nil {
 		t.Fatal(err)
@@ -65,9 +63,7 @@ func TestReplyTranslationDoesNotReuseClippedShortText(t *testing.T) {
 func TestReplyTranslationRejectsInvalidInputWithoutCallingModel(t *testing.T) {
 	h := newInboxHub(t)
 	model, calls := captureModel(t, `{"texts":["Translation"]}`)
-	h.in.mu.Lock()
-	h.in.models[models.PurposeTranslate] = model
-	h.in.mu.Unlock()
+	h.in.setPurposeModel(models.PurposeTranslate, model)
 	for _, text := range []string{"", "   ", strings.Repeat("x", 32001)} {
 		body, _ := json.Marshal(map[string]string{"text": text, "target": "en"})
 		if code, _ := inboxCall(t, h.routes(), "POST", "/api/v1/translate/message", string(body)); code != http.StatusBadRequest {
@@ -83,9 +79,7 @@ func TestReplyTranslationRejectsEmptyModelOutput(t *testing.T) {
 	for _, text := range []string{"", " \t "} {
 		h := newInboxHub(t)
 		answer, _ := json.Marshal(map[string][]string{"texts": {text}})
-		h.in.mu.Lock()
-		h.in.models[models.PurposeTranslate] = fakeModel(t, string(answer))
-		h.in.mu.Unlock()
+		h.in.setPurposeModel(models.PurposeTranslate, fakeModel(t, string(answer)))
 		if code, _ := inboxCall(t, h.routes(), "POST", "/api/v1/translate/message", `{"text":"Original","target":"en"}`); code != http.StatusBadGateway {
 			t.Fatalf("empty translation returned HTTP %d", code)
 		}

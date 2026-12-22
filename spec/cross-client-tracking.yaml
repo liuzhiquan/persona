@@ -2318,7 +2318,7 @@ items:
       issues: [27102, 30859]
       paths:
         - server/internal/proto/interaction.go
-        - server/internal/agentexec/t3code/t3codebridge_questions.go
+        - server/internal/node/agentexec/t3code/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
         - harmony/entry/src/main/ets/models/InteractionDecision.ets
@@ -2477,9 +2477,9 @@ items:
     evidence:
       issues: [199, 20082]
       paths:
-        - server/internal/agentexec/cursor/cursoracp_bridge.go
-        - server/internal/agentexec/cursor/cursoracp_protocol.go
-        - server/internal/agentexec/cursor/cursoracp_route.go
+        - server/internal/node/agentexec/cursor/cursoracp_bridge.go
+        - server/internal/node/agentexec/cursor/cursoracp_protocol.go
+        - server/internal/node/agentexec/cursor/cursoracp_route.go
         - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
         - apple/Shared/Models.swift
         - harmony/entry/src/main/ets/core/LauncherFleetHealth.ts
@@ -3018,8 +3018,8 @@ items:
         status: shipped
         note: "`session-panel.ts` `pickPlan` queues a pick while the Agent works; the pill and the model panel draw `pending_model` (#38280)."
       ios:
-        status: gap
-        note: "In progress (#38346): the mode menus still close the model rows while the Agent works."
+        status: shipped
+        note: "`SessionModes.queuedPick` queues a model picked while the Agent works (an Antigravity effort as its variant); the mode menus show the pick that waits or failed, with Keep Current Model (#38346)."
       android:
         status: gap
         note: Does not read `capabilities.model_queue` or `pending_model`.
@@ -3028,9 +3028,11 @@ items:
         note: Does not read `capabilities.model_queue` or `pending_model`.
     exit_bar: Every client sends a model picked while the Agent works as a queued change and shows the pick that waits.
     evidence:
-      issues: [38181, 38215, 38280, 38346, 38360]
+      issues: [38181, 38215, 38280, 38346, 38360, 38384]
       paths:
         - integrations/antigravity/src/pending-model.ts
         - server/internal/node/runtimes_events.go
         - web/src/lib/session-panel.ts
         - web/src/lib/session-models.ts
+        - apple/Persona/Views/Chat/SessionModes.swift
+        - apple/Persona/App/AppModel+QueuedModel.swift

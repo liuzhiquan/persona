@@ -3319,7 +3319,8 @@ var ButtonRoles = []string{"normal", "destructive"}
 
 // Placement: A slot in the apps an extension draws at (docs "UI slots"). extension_page is plugin_page's new name (UI
 // version 3): the hub takes both and answers the new API with extension_page, the old one with plugin_page.
-// side_panel is a page the Web opens in the right-hand panel beside any page; clients that do not know it ignore it.
+// side_panel is a page the Web opens in the right-hand panel beside any page; meetings_section is a section on the
+// Meetings page; clients that do not know either ignore it.
 const (
 	PlacementPluginPage      = "plugin_page"
 	PlacementLauncherSection = "launcher_section"
@@ -3331,10 +3332,11 @@ const (
 	PlacementWidget          = "widget"
 	PlacementCapsuleCard     = "capsule_card"
 	PlacementSidePanel       = "side_panel"
+	PlacementMeetingsSection = "meetings_section"
 )
 
 // Placements are the values of Placement, in order.
-var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel"}
+var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel", "meetings_section"}
 
 // Size: how much room a view has: compact (a card), full (a page, a section), or for a widget the family it is drawn
 // for (WidgetFamily).
@@ -7974,6 +7976,8 @@ type ConnectorKBItem struct {
 	Title  string    `json:"title"`
 	URL    string    `json:"url,omitempty"`
 	At     time.Time `json:"at,omitzero"`
+	// When an event or meeting ended, when known.
+	EndAt time.Time `json:"end_at,omitzero"`
 	// Where it came from (a chat id, calendar…).
 	Where    string    `json:"where,omitempty"`
 	Projects []string  `json:"projects,omitempty"`
@@ -8761,6 +8765,20 @@ type KBEntry struct {
 	// A recording's imported meeting: the id of the meetings item it overlaps, as the meetings list has it (#8872);
 	// absent on other kinds, before a match and from an older hub.
 	MeetingID string `json:"meeting_id,omitempty"`
+	// When an event or recording started, when known.
+	StartAt time.Time `json:"start_at,omitzero"`
+	// When an event or recording ended, when known.
+	EndAt time.Time `json:"end_at,omitzero"`
+	// A recording's length in seconds, when known.
+	Duration float64 `json:"duration,omitempty"`
+	// A validated http(s) link for an event list entry; unsafe schemes are omitted.
+	URL string `json:"url,omitempty"`
+	// An event's location or calendar origin, when known.
+	Where string `json:"where,omitempty"`
+	// The calendar event or imported meeting a recording matched.
+	MeetingRef *KBEntryRef `json:"meeting_ref,omitempty"`
+	// A recording's minutes lifecycle; absent when not applicable.
+	MinutesState KBMinutesState `json:"minutes_state,omitempty"`
 	// A recording whose stored state is in flight (an upload not complete, minutes or a day recap pending, a hub
 	// transcription not final) while nothing can settle it: module_off when the recording module is off. Derived when
 	// read, never stored; absent otherwise and from an older hub.
@@ -8769,6 +8787,41 @@ type KBEntry struct {
 	ProjectMode string              `json:"project_mode,omitempty"`
 	Freshness   *KBProjectFreshness `json:"freshness,omitempty"`
 	Sources     []KBProjectSource   `json:"sources,omitempty"`
+}
+
+// KBEntryRefKind: A referenced knowledge-base entity's kind.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBEntryRefKind string
+
+const (
+	KBEntryRefKindEvents     KBEntryRefKind = "events"
+	KBEntryRefKindMeetings   KBEntryRefKind = "meetings"
+	KBEntryRefKindRecordings KBEntryRefKind = "recordings"
+)
+
+// KBEntryRefKinds are the values of KBEntryRefKind, in order.
+var KBEntryRefKinds = []KBEntryRefKind{KBEntryRefKindEvents, KBEntryRefKindMeetings, KBEntryRefKindRecordings}
+
+// Valid reports whether v is one of KBEntryRefKinds.
+func (v KBEntryRefKind) Valid() bool {
+	switch v {
+	case KBEntryRefKindEvents, KBEntryRefKindMeetings, KBEntryRefKindRecordings:
+		return true
+	}
+	return false
+}
+
+// KBEntryRefID: A referenced knowledge-base entity's identifier.
+type KBEntryRefID string
+
+// String returns the ID as it is on the wire.
+func (v KBEntryRefID) String() string { return string(v) }
+
+// KBEntryRef: A reference from one list entry to another knowledge-base entity.
+type KBEntryRef struct {
+	Kind KBEntryRefKind `json:"kind"`
+	ID   KBEntryRefID   `json:"id"`
+	Name string         `json:"name,omitempty"`
 }
 
 // KBRecentParams: kb.recent (kb.read): what came in from every source in [since, until), newest first, across kinds:
@@ -16792,6 +16845,7 @@ var newDef = map[string]func() any{
 	"KBListParams":                        func() any { return new(KBListParams) },
 	"KBListResult":                        func() any { return new(KBListResult) },
 	"KBEntry":                             func() any { return new(KBEntry) },
+	"KBEntryRef":                          func() any { return new(KBEntryRef) },
 	"KBRecentParams":                      func() any { return new(KBRecentParams) },
 	"KBRecentResult":                      func() any { return new(KBRecentResult) },
 	"KBGetParams":                         func() any { return new(KBGetParams) },

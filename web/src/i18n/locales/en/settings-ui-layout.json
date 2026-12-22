@@ -1300,6 +1300,8 @@
   "variant_conv_default_desc": "Default conversation groups and summaries.",
   "variant_conv_menu_default": "Standard",
   "variant_conv_menu_default_desc": "Default context menu layout for sidebar conversation rows.",
+  "variant_conv_three_column": "Three-tab",
+  "variant_conv_three_column_desc": "Pin Main chat on top and split Chats, Dispatched tasks, and Local sessions into three tabs.",
   "variant_file_browser_compact": "Compact",
   "variant_file_browser_compact_desc": "Tighter toolbar spacing for narrow side panels.",
   "variant_file_browser_default": "Standard",

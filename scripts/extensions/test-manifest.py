@@ -123,7 +123,10 @@ class JunkTests(unittest.TestCase):
             'example': {'type': 'string', 'section': 'connection'},
         }})
         market = {'extensions': [{'manifest': prior}]}
-        with mock.patch.object(manifest.catalog, 'verified', return_value=(b'', market)):
+        catalog_path = root / 'persona-extensions.json'
+        catalog_path.write_text('')
+        with mock.patch.object(manifest.catalog, 'CATALOG', catalog_path), \
+                mock.patch.object(manifest.catalog, 'verified', return_value=(b'', market)):
             path.write_text(json.dumps(source))
             with redirect_stderr(io.StringIO()) as stderr:
                 self.assertFalse(manifest.check())
@@ -358,15 +361,21 @@ class ReservedIdTests(unittest.TestCase):
         self.assertEqual(manifest.check_codeowners(), [])
 
     def test_patterns_and_owners_it_cannot_evaluate_are_refused(self):
-        for line in ('* @maintainer', '/extensions/office/** @maintainer', 'extensions/office/ @maintainer',
-                     '/extensions/office @maintainer', '/extensions/../office/ @maintainer', '/extensions/office/',
-                     '/extensions/office/ maintainer', '/extensions/office/ me@example.com'):
+        for line, rule_error in (
+                ('* @maintainer', True), ('/extensions/office/** @maintainer', False),
+                ('extensions/office/ @maintainer', True), ('/extensions/office @maintainer', False),
+                ('/extensions/../office/ @maintainer', True), ('/extensions/office/', False),
+                ('/extensions/office/ maintainer', True), ('/extensions/office/ me@example.com', True)):
             self.codeowners(self.rules('.github/', 'scripts/', 'extensions/voice/', 'extensions/volc/') + line + '\n')
             bad = manifest.check_codeowners()
-            # The unevaluable line itself, plus the office and imessage reserved rules the synthetic file omits.
-            self.assertEqual(len(bad), 3, (line, bad))
-            self.assertIn('CODEOWNERS:5:', bad[0])
+            # Invalid paths and owners add a line diagnostic. File rules and ownerless resets are legal CODEOWNERS
+            # syntax, so they only lack the reserved directory rules checked below.
+            self.assertEqual(len(bad), 3 if rule_error else 2, (line, bad))
             joined = '\n'.join(bad)
+            if rule_error:
+                self.assertIn('CODEOWNERS:5:', bad[0])
+            else:
+                self.assertNotIn('CODEOWNERS:5:', joined)
             self.assertIn('no rule owns /extensions/office/', joined)
             self.assertIn('no rule owns /extensions/imessage/', joined)
 

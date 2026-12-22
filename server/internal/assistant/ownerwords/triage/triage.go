@@ -53,8 +53,8 @@ type Host interface {
 	// PurposeModel is the client of the model use id (Purpose).
 	PurposeModel(id string) *ai.Client
 	// CreateTask creates a task through the Task Kernel's create path (the one task_create uses: item type task), with
-	// the id the triage chose for it, its title, notes (the owner's words) and project ("" for none).
-	CreateTask(ctx context.Context, id, title, notes, project string) error
+	// the id the triage chose for it, its title, notes (the owner's words), project, origin, and direction ("" for none).
+	CreateTask(ctx context.Context, id, title, notes, project, origin, directionID string) error
 	// TasksKernelOn says the Task Kernel experiment is on: without it the triage writes nothing into the Task Workspace.
 	TasksKernelOn(ctx context.Context) bool
 	// TriageSetting is one of the triage's module settings as stored, in JSON, nil when never set: its opt-in

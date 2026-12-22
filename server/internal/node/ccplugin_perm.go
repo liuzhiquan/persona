@@ -2,7 +2,7 @@ package node
 
 // Permission/plan/question/elicitation bridging for Persona's Claude Code
 // plugin. The typed request id validation and interaction-id salt live in
-// agentexec/claude/peer; the session registry state machine and the
+// node/agentexec/claude/peer; the session registry state machine and the
 // process-long resident.PermLedger are wired through ccplugin_bridge.go. This
 // file keeps the Node HTTP/ask orchestration and the argv hook detection.
 import (

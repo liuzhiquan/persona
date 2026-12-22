@@ -265,6 +265,7 @@ type RequestSnapshot struct {
 	lineage        string
 	route          string
 	clientObserved bool
+	sampled        bool
 }
 
 func (s RequestSnapshot) TraceID() string      { return s.trace }
@@ -284,6 +285,7 @@ type RequestSlot struct {
 	lineage        string
 	route          string
 	clientObserved bool
+	sampled        bool // Follow: the hub traces the request, and the trace it hands on is sampled
 }
 
 // BeginRequest attaches a freshly generated RequestSlot to ctx without trusting any caller headers.
@@ -363,13 +365,32 @@ func (s *RequestSlot) Snapshot() RequestSnapshot {
 		lineage:        s.lineage,
 		route:          s.route,
 		clientObserved: s.clientObserved,
+		sampled:        s.sampled,
 	}
 }
 
-// Context snapshots the slot as an immutable TraceContext.
+// Follow makes the slot's span the request's exported span (the hub's own, telemetry.Request), spanID, and the trace
+// it hands on sampled: what the request calls (a manager answering it) then continues that span. A slot nothing
+// follows hands on an unsampled trace, so a program it calls records no span of its own for a request the hub left
+// untraced; the causal spans of every program set the flag again themselves (StartSpan), so their ring is the same
+// (#38442).
+func (s *RequestSlot) Follow(spanID string) {
+	if s == nil || !validSpanID(spanID) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.span, s.sampled = spanID, true
+}
+
+// Context snapshots the slot as an immutable TraceContext: sampled only once the hub traces it (Follow).
 func (s *RequestSlot) Context() TraceContext {
 	snap := s.Snapshot()
-	return TraceContext{trace: snap.trace, span: snap.span, parent: snap.parent, lineage: snap.lineage, flags: 1}
+	var flags byte
+	if snap.sampled {
+		flags = 1
+	}
+	return TraceContext{trace: snap.trace, span: snap.span, parent: snap.parent, lineage: snap.lineage, flags: flags}
 }
 
 func newTraceID() string { return randomNonZeroHex(16) }

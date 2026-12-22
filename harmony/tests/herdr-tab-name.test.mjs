@@ -98,7 +98,7 @@ test('ClientModel, UI components, and trilingual resources wire use_herdr_tab_na
   assert.match(store, /syncViewsAgentsDisplay\(/);
   assert.match(
     connection,
-    /agentsDisplayKey\((?:profile\.id|ownerId)\)[\s\S]{0,180}if\s*\(!this\.model\.owns\(generation,\s*scope\)[\s\S]{0,80}\)\s*return;[\s\S]{0,400}this\.model\.useHerdrTabName\s*=/
+    /agentsDisplayKey\((?:profile\.id|ownerId)\)[\s\S]{0,180}if\s*\((?:!this\.model\.owns\(generation,\s*scope\)|!selected\(\))[\s\S]{0,80}\)\s*return;[\s\S]{0,400}this\.model\.useHerdrTabName\s*=/
   );
   assert.match(
     store,

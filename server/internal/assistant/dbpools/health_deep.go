@@ -25,6 +25,10 @@ type extensionLeaseAgeReader interface {
 	ExtensionLeaseRenewAge() time.Duration
 }
 
+type poolCapacityReader interface {
+	CheckPoolCapacity(ctx context.Context) (db.PoolCapacity, error)
+}
+
 // HealthDeep is the manager's deep-health report (assistant.health_deep, #18578, #18792): its pool telemetry
 // (:fg/:bg/:ctl), aged idle-in-tx count, re-entrant acquire counter, lock waits and extension lease renewal age, read
 // on the control pool (:ctl) so diagnostics remain responsive even when :fg is completely saturated. store is the
@@ -119,6 +123,18 @@ func HealthDeepWithDevices(ctx context.Context, store, ext, devs any, probes ...
 				WaitEvent:   row.WaitEvent,
 				Query:       row.Query,
 			})
+		}
+	}
+
+	if capReader, ok := store.(poolCapacityReader); ok {
+		if capacity, err := capReader.CheckPoolCapacity(ctrlCtx); err == nil && capacity.MaxConnections > 0 {
+			rep.DBConnections = &assistantwire.DBConnectionWatermarkView{
+				InUse:          capacity.InUse,
+				MaxConnections: capacity.MaxConnections,
+				Reserved:       capacity.Reserved,
+				Headroom:       capacity.Headroom(),
+				Ours:           capacity.Ours,
+			}
 		}
 	}
 

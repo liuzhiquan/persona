@@ -893,7 +893,9 @@ export struct AssistantActivityCards {
   // Only the message ID is fixed for this mount. All mutable fields come from the live parameter.
   @Builder message(item: Record<string, Object>) {
     if (this.feed.isWriteBackAside(this.messageId(item))) {
-      this.asideButton(item)
+      ForEach([this.messageActionRevision], (_revision: number): void => {
+        this.asideButton(this.item)
+      }, (revision: number): string => String(revision))
     } else {
       Column({ space: Tokens.gap }) {
         Text([Wire.text(this.body, 'sender'), Wire.text(this.body, 'chat')].filter((value: string): boolean => !!value).join(' · ') || tr('assistant_feed_message'))
@@ -1037,10 +1039,12 @@ export struct AssistantActivityCards {
   @Builder activity(item: Record<string, Object>) {
     if (this.trayMessage) this.message(item)
     else if (Wire.text(item, 'kind') === 'task') {
-      if (this.directStartReceipt) this.directButton(item, (): DirectStartPresentation | undefined => this.directStartReceipt)
-      else this.carryoverButton(item, (): CarryoverTaskSummary => projectCarryoverTask(this.item, this.carryoverTodos()),
-        (): SupersededInfo | undefined => this.carryoverSupersededInfo(this.item),
-        (): string => this.carryoverStatusLabel(this.item), (): ResourceColor => this.carryoverStatusColor(this.item))
+      ForEach([this.messageActionRevision], (_revision: number): void => {
+        if (this.directStartReceipt) this.directButton(this.item, (): DirectStartPresentation | undefined => this.directStartReceipt)
+        else this.carryoverButton(this.item, (): CarryoverTaskSummary => projectCarryoverTask(this.item, this.carryoverTodos()),
+          (): SupersededInfo | undefined => this.carryoverSupersededInfo(this.item),
+          (): string => this.carryoverStatusLabel(this.item), (): ResourceColor => this.carryoverStatusColor(this.item))
+      }, (revision: number): string => String(revision))
     }
     else if (Wire.text(item, 'kind') === 'answered') this.answered()
     else if (Wire.text(item, 'kind') === 'review') this.review()

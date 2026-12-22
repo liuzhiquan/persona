@@ -1,13 +1,20 @@
-import { composerModelEditor, deviceChatToolRows, conversationPlacementReset, conversationPlacementRows, modelID } from '../core/ConversationPlacements';
+import { BACKGROUND_ACTIVITY_PLACEMENT_ID, composerModelEditor, deviceChatToolRows, conversationPlacementReset,
+  conversationPlacementRows, messageProcessBlocksRegion, modelID } from '../core/ConversationPlacements';
 import type { ComposerModelChoice, ComposerModelEditor, ComposerModelVariant, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
-import { savedPromptPlacementReset, savedPromptPlacementRows } from '../core/SavedPromptPlacements';
+import { savedPromptPlacementRegion, savedPromptPlacementReset, savedPromptPlacementRows } from '../core/SavedPromptPlacements';
 import { secondaryPlacementReset, secondaryPlacementRows, secondaryPlacementSections, secondarySectionLabel } from '../core/SecondaryPlacements';
 import type { SecondaryPlacementGroup, SecondaryPlacementSection } from '../core/SecondaryPlacements';
-import { placementEditorWritable, placementMovePatch } from '../core/UIPlacementProjection';
-import type { UIPlacementChoice, UIPlacementFormFactor, UIPlacementRow } from '../core/UIPlacementProjection';
-import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
+import { layoutSectionTitleKey } from '../core/LayoutSections';
+import type { LayoutSection } from '../core/LayoutSections';
+import { COMPACT_FOCUS_PRESET_ID, overallDefaultSelectedKeys, overallRecommendationDismissKey,
+  planOverallLayoutAdoption, placementEditorWritable, placementMovePatch, planPresetApply, presetApplyPatch,
+  protectedUndoPatch } from '../core/UIPlacementProjection';
+import type { HarmonyOverallAdoptionChange, HarmonyOverallAdoptionPlan, HarmonyOverallAdoptionRegion,
+  HarmonyPresetApplyPlan, UIPlacementChoice, UIPlacementFormFactor, UIPlacementRegion, UIPlacementRow } from '../core/UIPlacementProjection';
+import type { UIPlacementEditorStatus, UIPlacementOverallOutcome } from '../core/UIPlacementReads';
 import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
+import { PhoneSettingsRow } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
@@ -15,12 +22,13 @@ import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { ClientModel } from '../models/ClientModel';
 import { savedPromptsFor, SavedPromptsStore } from '../models/SavedPromptsStore';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { overallRecommendationPreference } from '../platform/OverallRecommendationPreference';
+import { common } from '@kit.AbilityKit';
 import { nativeSheetInset } from '../platform/NativeInsets';
 import { ComposerModelLabel } from './ComposerModelLabel';
 import { SidebarLayoutSettings } from './SidebarLayoutSettings';
 import { LayoutMoveButtons } from './LayoutMoveButtons';
 
-type LayoutSection = ConversationPlacementSection | SecondaryPlacementSection | 'prompts' | 'device';
 const secondaryGroups: SecondaryPlacementGroup[] = ['inbox', 'tasks', 'agents', 'terminal', 'files'];
 function groupLabel(group: SecondaryPlacementGroup): string {
   return group === 'tasks' ? 'conversation_layout_tasks' : group;
@@ -37,6 +45,14 @@ export struct ConversationLayoutSettings {
   @Local private styleOpen: boolean = false;
   @Local private pendingStyle: ComposerModelVariant | undefined = undefined;
   @Local private styleInset: number = 0;
+  @Local private overallOpen: boolean = false;
+  @Local private overallSelected: string[] = [];
+  @Local private overallApplying: boolean = false;
+  @Local private overallError: string = '';
+  @Local private dismissedRecommendationKeys: string[] = [];
+  @Local private undoingProtected: boolean = false;
+  private overallRevision: string = '';
+  private overallDigest: string = '';
   private styleOwner: string = '';
   private get promptStore(): SavedPromptsStore { return savedPromptsFor(this.model); }
 
@@ -57,6 +73,8 @@ export struct ConversationLayoutSettings {
 
   aboutToAppear(): void {
     this.model.setPlacementFormFactor(this.formFactor);
+    overallRecommendationPreference.load(this.getUIContext().getHostContext() as common.Context | undefined);
+    this.dismissedRecommendationKeys = overallRecommendationPreference.snapshot();
     this.loadPrompts();
   }
 
@@ -124,7 +142,9 @@ export struct ConversationLayoutSettings {
 
   @Monitor('environment.safeBottomPx')
   measureStyleSheet(): void {
-    if (this.styleOpen) this.styleInset = nativeSheetInset(this.getUIContext(), 'settings.model.sheet', this.environment.safeBottomPx);
+    if (this.styleOpen || this.overallOpen) {
+      this.styleInset = nativeSheetInset(this.getUIContext(), 'settings.model.sheet', this.environment.safeBottomPx);
+    }
   }
 
   private modelStyleLabel(choice: ComposerModelVariant): string {
@@ -134,6 +154,199 @@ export struct ConversationLayoutSettings {
   private canEditStyle(): boolean {
     return this.active && this.model.connected && this.model.viewerRole === 'full' &&
       placementEditorWritable(this.model.publicPlacementEditorStatus);
+  }
+
+  private overallWritable(): boolean {
+    return this.active && this.model.connected && this.model.viewerRole === 'full' &&
+      placementEditorWritable(this.model.publicPlacementEditorStatus);
+  }
+
+  private secondarySections(): SecondaryPlacementSection[] {
+    const sections: SecondaryPlacementSection[] = ['sidebarConversations'];
+    for (const group of secondaryGroups) {
+      for (const section of secondaryPlacementSections(group)) sections.push(section);
+    }
+    return sections;
+  }
+
+  private managedSections(): LayoutSection[] {
+    const sections: LayoutSection[] = ['header', 'messages', 'composer'];
+    for (const section of this.secondarySections()) sections.push(section);
+    return sections;
+  }
+
+  private managedRegions(): UIPlacementRegion[] {
+    const regions: UIPlacementRegion[] = [];
+    for (const section of this.managedSections()) {
+      const first = this.rows(section)[0];
+      if (first && !regions.some((region: UIPlacementRegion) => region.id === first.region.id)) {
+        regions.push(first.region);
+      }
+    }
+    if (!regions.some((region: UIPlacementRegion) => region.id === messageProcessBlocksRegion)) {
+      regions.push({ id: messageProcessBlocksRegion, entries: [BACKGROUND_ACTIVITY_PLACEMENT_ID], variants: [] });
+    }
+    return regions;
+  }
+
+  @Computed get overallRecommendationPlan(): HarmonyOverallAdoptionPlan | undefined {
+    const read = this.model.publicPlacementRead;
+    if (!read) return undefined;
+    return planOverallLayoutAdoption(read, this.formFactor, this.managedRegions());
+  }
+
+  private overallScopeKey(): string {
+    const owner = this.model.publicPlacementRead?.layout.owner;
+    return JSON.stringify([this.model.scope(), owner?.hub_scope ?? '', owner?.manager_id ?? '']);
+  }
+
+  @Computed get showOverallRecommendation(): boolean {
+    const plan = this.overallRecommendationPlan;
+    if (!this.overallWritable() || !plan || !plan.available || plan.noop) return false;
+    const key = overallRecommendationDismissKey(this.overallScopeKey(), this.formFactor, plan.recommendationDigest);
+    return !this.dismissedRecommendationKeys.includes(key);
+  }
+
+  @Computed get showProtectedUndo(): boolean {
+    const read = this.model.publicPlacementRead;
+    if (!read || !read.protectedUndo) return false;
+    if (read.protectedUndo.preset_id === COMPACT_FOCUS_PRESET_ID) return false;
+    return this.overallWritable() && read.protectedUndo.revision === read.layout.revision;
+  }
+
+  @Monitor('formFactor', 'model.publicPlacementRead')
+  closeOverallOnRevisionChange(): void {
+    if (!this.overallOpen) return;
+    const read = this.model.publicPlacementRead;
+    const revision = read?.layout.revision ?? '';
+    const digest = read?.recommendation.digest ?? '';
+    if (revision !== this.overallRevision || digest !== this.overallDigest) this.overallOpen = false;
+  }
+
+  private onExpand(): void {
+    const plan = this.overallRecommendationPlan;
+    if (!this.showOverallRecommendation || !plan) return;
+    this.overallSelected = Array.from(overallDefaultSelectedKeys(plan));
+    this.overallRevision = plan.revision;
+    this.overallDigest = plan.recommendationDigest;
+    this.overallError = '';
+    this.overallOpen = true;
+  }
+
+  private onCancel(): void {
+    this.overallOpen = false;
+  }
+
+  private onDismiss(): void {
+    const plan = this.overallRecommendationPlan;
+    if (!plan) return;
+    overallRecommendationPreference.dismiss(
+      overallRecommendationDismissKey(this.overallScopeKey(), this.formFactor, plan.recommendationDigest));
+    this.dismissedRecommendationKeys = overallRecommendationPreference.snapshot();
+    this.overallOpen = false;
+  }
+
+  private toggleOverallChange(key: string, selected: boolean): void {
+    if (this.overallApplying) return;
+    const next = this.overallSelected.filter((value: string) => value !== key);
+    if (selected) next.push(key);
+    this.overallSelected = next;
+    this.overallError = '';
+  }
+
+  private async onConfirm(): Promise<void> {
+    const plan = this.overallRecommendationPlan;
+    if (!plan || this.overallApplying || this.overallSelected.length === 0) {
+      this.overallError = 'conversation_layout_recommendation_empty';
+      return;
+    }
+    this.overallApplying = true;
+    this.overallError = '';
+    const outcome: UIPlacementOverallOutcome = await this.model.applyOverallRecommendation(
+      this.formFactor, this.overallSelected, this.managedRegions(), plan);
+    this.overallApplying = false;
+    if (outcome === 'applied' || outcome === 'noop' || outcome === 'conflict') {
+      this.overallOpen = false;
+    } else if (outcome === 'invalid') {
+      this.overallError = 'conversation_layout_recommendation_limit';
+    } else if (outcome === 'unavailable') {
+      this.overallError = 'conversation_layout_offline';
+    } else {
+      this.overallError = 'conversation_layout_unconfirmed';
+    }
+  }
+
+  private async onRestore(): Promise<void> {
+    if (this.undoingProtected || !this.showProtectedUndo) return;
+    this.undoingProtected = true;
+    await this.model.undoPublicProtectedPlacement();
+    this.undoingProtected = false;
+  }
+
+  private overallLeafLabel(leaf: string): string {
+    switch (leaf) {
+      case 'binding': return tr('conversation_layout_leaf_binding');
+      case 'visibility': return tr('conversation_layout_leaf_visibility');
+      case 'order': return tr('conversation_layout_leaf_order');
+      case 'limit': return tr('conversation_layout_leaf_limit');
+      case 'variant': return tr('conversation_layout_leaf_variant');
+      case 'slot': return tr('conversation_layout_leaf_slot');
+      case 'entry_variant': return tr('conversation_layout_leaf_entry_variant');
+      case 'indent': return tr('conversation_layout_leaf_indent');
+      default: return tr('conversation_layout_recommendation_item');
+    }
+  }
+
+  private overallValueLabel(value: string | undefined): string {
+    if (value === undefined) return tr('conversation_layout_recommendation_unset');
+    switch (value) {
+      case 'pinned': return tr('conversation_layout_value_pinned');
+      case 'more': return tr('conversation_layout_value_more');
+      case 'hidden': return tr('conversation_layout_hidden');
+      case 'full': return tr('conversation_layout_model_full');
+      case 'compact': return tr('conversation_layout_model_compact');
+      default: return value;
+    }
+  }
+
+  private overallEntryLabel(regionId: string, entryId: string): string {
+    if (entryId === BACKGROUND_ACTIVITY_PLACEMENT_ID) return tr('background_activity');
+    for (const section of this.managedSections()) {
+      const row = this.rows(section).find((candidate: UIPlacementRow) =>
+        candidate.region.id === regionId && candidate.id === entryId);
+      if (row) return tr(row.label);
+    }
+    return tr('conversation_layout_recommendation_item');
+  }
+
+  private overallRegionTitle(regionId: string): string {
+    if (regionId === 'core/conversation.header') return tr(layoutSectionTitleKey('header'));
+    if (regionId === 'core/message.footer') return tr(layoutSectionTitleKey('messages'));
+    if (regionId === 'core/composer.actions') return tr(layoutSectionTitleKey('composer'));
+    if (regionId === savedPromptPlacementRegion) return tr(layoutSectionTitleKey('prompts'));
+    if (regionId === messageProcessBlocksRegion) return tr('background_activity');
+    // Device-only tools share the message and composer Hub regions. Their own settings heading uses
+    // layoutSectionTitleKey('device'); an overall region is titled by the shared Hub region above.
+    for (const section of this.secondarySections()) {
+      const first = this.rows(section)[0];
+      if (first?.region.id === regionId) return tr(layoutSectionTitleKey(section));
+    }
+    return tr('conversation_layout_recommendation_region');
+  }
+
+  private overallChangeTitle(change: HarmonyOverallAdoptionChange): string {
+    const leaf = this.overallLeafLabel(change.leaf);
+    if (!change.entryId) return leaf;
+    return this.overallEntryLabel(change.regionId, change.entryId) + ' · ' + leaf;
+  }
+
+  private overallChangeDetail(change: HarmonyOverallAdoptionChange): string {
+    const current = change.currentValue === undefined ? tr('conversation_layout_recommendation_new') :
+      tr('conversation_layout_recommendation_current')
+        .replace('{value}', this.overallValueLabel(change.currentValue));
+    const recommended = tr('conversation_layout_recommendation_next')
+      .replace('{value}', this.overallValueLabel(change.recommendedValue));
+    return current + ' · ' + recommended;
   }
 
   private async editModelStyle(choice: ComposerModelChoice): Promise<void> {
@@ -336,6 +549,40 @@ export struct ConversationLayoutSettings {
     }.width('100%').padding(Tokens.inset)
   }
 
+  @Computed get compactFocus(): HarmonyPresetApplyPlan {
+    return planPresetApply(this.model.publicPlacementRead, this.formFactor);
+  }
+
+  @Computed get undoFocus(): boolean {
+    const read = this.model.publicPlacementRead;
+    return read?.protectedUndo?.preset_id === COMPACT_FOCUS_PRESET_ID && protectedUndoPatch(read) !== undefined;
+  }
+
+  private changeFocus(key: string, plan: HarmonyPresetApplyPlan, undo: boolean): void {
+    const read = this.model.publicPlacementRead;
+    if (!read || !this.canEditStyle() || key !== this.editorKey() || plan !== this.compactFocus || undo !== this.undoFocus) return;
+    const patch = undo ? protectedUndoPatch(read) : presetApplyPatch(read, plan);
+    if (patch) void this.model.movePlacement(patch);
+  }
+
+  @Builder focusSection(plan: HarmonyPresetApplyPlan, undo: boolean, key: string) {
+    Column({ space: Tokens.gap }) {
+      if (undo) {
+        this.detail('conversation_layout_compact_restore')
+      } else {
+        Text(tr('conversation_layout_compact_preview').replace('{count}', String(plan.changes.length))
+          .replace('{custom}', String(plan.overrideCount)))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary).width('100%')
+        if (plan.globalChangeCount > 0) this.detail('conversation_layout_compact_global')
+      }
+      PhoneSettingsRow({ label: tr(undo ? 'conversation_layout_compact_undo' : 'conversation_layout_compact_apply'),
+        symbol: undo ? Symbols.refresh : Symbols.appearance, tint: Colors.link, last: true,
+        identity: 'settings.conversation-layout.compact-focus', action: () => this.changeFocus(key, plan, undo) })
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder backgroundActivitySection() {
     Column({ space: Tokens.gap }) {
       this.sectionHeading('background_activity')
@@ -432,11 +679,11 @@ export struct ConversationLayoutSettings {
   }
 
   @Builder promptSection() {
-    this.sectionHeading('conversation_layout_prompt_shortcuts')
+    this.sectionHeading(layoutSectionTitleKey('prompts'))
     this.detail('conversation_layout_prompt_scope')
     if (this.promptRows.length > 0) {
       this.placementRows('prompts')
-      this.restoreSection('prompts', 'conversation_layout_prompt_shortcuts', this.editorKey())
+      this.restoreSection('prompts', layoutSectionTitleKey('prompts'), this.editorKey())
     } else if (this.promptStore.state === 'ready') {
       this.detail('conversation_layout_no_prompts')
     }
@@ -459,9 +706,114 @@ export struct ConversationLayoutSettings {
     }
   }
 
+  @Builder protectedUndoCard() {
+    Button(tr('conversation_layout_undo_last_layout_change'))
+      .attributeModifier(ButtonStyles.quiet)
+      .width('100%').enabled(!this.undoingProtected)
+      .accessibilityText(tr('conversation_layout_undo_last_layout_change'))
+      .onClick(() => { void this.onRestore(); })
+      .id('settings.conversation-layout.undo-protected')
+  }
+
+  @Builder overallRecommendationCard() {
+    Column({ space: Tokens.fine }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Tokens.gap }) {
+          SymbolGlyph(Symbols.refresh).fontSize(Tokens.symbolFont).fontColor([Colors.link]).accessibilityLevel('no')
+          Column({ space: Tokens.fine }) {
+            this.rowTitle(tr('conversation_layout_recommendation_title'))
+            Text(tr('conversation_layout_recommendation_changes')
+              .replace('{count}', String(this.overallRecommendationPlan?.changes.length ?? 0)))
+              .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontColor(Colors.secondary)
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          SymbolGlyph(Symbols.expand).fontSize(Tokens.symbolFont).fontColor([Colors.secondary]).accessibilityLevel('no')
+        }.width('100%').padding(Tokens.inset)
+      }.attributeModifier(ButtonStyles.quiet).width('100%')
+      .accessibilityText(tr('conversation_layout_recommendation_title') + ' · ' +
+        tr('conversation_layout_recommendation_changes')
+          .replace('{count}', String(this.overallRecommendationPlan?.changes.length ?? 0)))
+      .onClick(() => this.onExpand())
+      .id('settings.conversation-layout.recommendation')
+      Button(tr('conversation_layout_recommendation_dismiss'))
+        .attributeModifier(ButtonStyles.quiet)
+        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+        .enabled(!this.overallApplying)
+        .onClick(() => this.onDismiss())
+        .id('settings.conversation-layout.recommendation.dismiss')
+    }.width('100%').backgroundColor(Colors.surface).borderRadius(Tokens.card)
+  }
+
+  @Builder overallChangeRow(change: HarmonyOverallAdoptionChange) {
+    Row({ space: Tokens.gap }) {
+      Checkbox({ name: change.key })
+        .select(this.overallSelected.includes(change.key))
+        .selectedColor(Colors.action).unselectedColor(Colors.secondary)
+        .enabled(!this.overallApplying)
+        .accessibilityText(this.overallChangeTitle(change))
+        .onChange((selected: boolean) => this.toggleOverallChange(change.key, selected))
+      Column({ space: Tokens.fine }) {
+        Text(this.overallChangeTitle(change))
+          .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .fontColor(Colors.ink).width('100%')
+        Text(this.overallChangeDetail(change))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary).width('100%')
+        if (change.overwritesUserOverride) {
+          Text(tr('conversation_layout_recommendation_override'))
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.secondary).width('100%')
+        }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+    }.width('100%').padding(Tokens.inset)
+  }
+
+  @Builder overallRegionGroup(group: HarmonyOverallAdoptionRegion) {
+    Column({ space: Tokens.fine }) {
+      this.sectionHeading(this.overallRegionTitle(group.regionId))
+      Column() {
+        ForEach(group.changes, (change: HarmonyOverallAdoptionChange, index: number) => {
+          if (index > 0) Divider().strokeWidth(Tokens.divider).color(Colors.divider)
+          this.overallChangeRow(change)
+        }, (change: HarmonyOverallAdoptionChange) => change.key + ':' +
+          String(this.overallSelected.includes(change.key)))
+      }.backgroundColor(Colors.surface).borderRadius(Tokens.card).width('100%')
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder overallSheet() {
+    Scroll() {
+      Column({ space: Tokens.gap }) {
+        this.detail('conversation_layout_recommendation_hint')
+        if (this.overallError) this.detail(this.overallError)
+        if (this.overallRecommendationPlan) {
+          ForEach(this.overallRecommendationPlan.regions, (group: HarmonyOverallAdoptionRegion) => {
+            this.overallRegionGroup(group)
+          }, (group: HarmonyOverallAdoptionRegion) => group.regionId)
+        }
+        Row({ space: Tokens.gap }) {
+          Button(tr('cancel')).attributeModifier(ButtonStyles.secondary).layoutWeight(1)
+            .enabled(!this.overallApplying).onClick(() => this.onCancel())
+          Button(tr('conversation_layout_recommendation_apply')
+            .replace('{count}', String(this.overallSelected.length)))
+            .attributeModifier(ButtonStyles.primary).layoutWeight(1)
+            .enabled(!this.overallApplying && this.overallSelected.length > 0)
+            .onClick(() => { void this.onConfirm(); })
+            .id('settings.conversation-layout.recommendation.apply')
+        }.width('100%')
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.page + this.styleInset })
+    }.width('100%').id('settings.overall-recommendation.sheet')
+  }
+
   build() {
     Scroll() {
       Column({ space: Tokens.inset }) {
+        if (this.showOverallRecommendation) this.overallRecommendationCard()
+        if (this.showProtectedUndo) this.protectedUndoCard()
         this.areaHeading('conversation_layout_sidebar')
         SidebarLayoutSettings({ model: this.model, active: this.active, collapsible: true })
         this.sectionHeading(secondarySectionLabel('sidebarConversations'))
@@ -476,12 +828,15 @@ export struct ConversationLayoutSettings {
             .onClick(() => { if (this.active) void this.model.retryPublicPlacements(); })
             .id('settings.conversation-layout.retry')
         }
+        if (this.canEditStyle() && (this.undoFocus || (this.compactFocus.available && !this.compactFocus.noop))) {
+          this.focusSection(this.compactFocus, this.undoFocus, this.editorKey())
+        }
         this.publicSection('composer', 'conversation_layout_composer')
         this.publicSection('header', 'conversation_layout_header')
         this.publicSection('messages', 'conversation_layout_messages')
         this.backgroundActivitySection()
         this.promptSection()
-        this.sectionHeading('meeting_this_device')
+        this.sectionHeading(layoutSectionTitleKey('device'))
         this.placementRows('device')
         if (this.look.error === 'device_look_storage_failed') this.detail(this.look.error)
         this.areaHeading('conversation_layout_other')
@@ -489,6 +844,10 @@ export struct ConversationLayoutSettings {
           this.secondaryGroup(group, this.editorKey())
         }, (group: SecondaryPlacementGroup) => this.editorKey() + ':' + group)
       }.width('100%').padding(Tokens.page).alignItems(HorizontalAlign.Start)
+        .bindSheet($$this.overallOpen, this.overallSheet(), {
+          title: { title: tr('conversation_layout_recommendation_title') }, height: SheetSize.LARGE, showClose: true,
+          onAppear: () => this.measureStyleSheet()
+        })
     }.width('100%').height('100%').align(Alignment.TopStart)
       .backgroundColor(Colors.sheetBackground)
       .id('settings.conversation-layout')

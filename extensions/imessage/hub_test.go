@@ -1,9 +1,8 @@
 package main
 
-// hub_test.go exercises the E2 default command (the hub connector program) through the real built binary over the
-// extension JSON-lines protocol, the same way node_test.go exercises `imessage node`. With no machines configured
-// the hub program must answer connector.status with the built-in's no-Mac state and Chinese setup sentence, make no
-// nodes.call, write nothing to stderr and exit cleanly when stdin closes. The `manifest` subcommand is checked too.
+// hub_test.go exercises the default command over the real extension JSON-lines protocol: strict selected-Mac
+// initialization, the manifest subcommand and the catalog/tool declarations. Mac RPC behavior and no-Mac status
+// remain covered by the hubconn unit and parity tests.
 
 import (
 	"bufio"
@@ -15,8 +14,6 @@ import (
 	"testing"
 	"time"
 )
-
-const wantNoMacText = "没有设置「信息」：在 设置 › 扩展 › 信息 选一台 Mac"
 
 // startHub starts the binary with no arguments (the hub runtime command) and returns a minimal frame session.
 func startHub(t *testing.T, bin string) *protoSession {
@@ -47,16 +44,12 @@ func startHub(t *testing.T, bin string) *protoSession {
 	return s
 }
 
-func TestHubProgramProtocolNoMac(t *testing.T) {
+func TestHubProgramProtocolWithSelectedMac(t *testing.T) {
 	bin := buildNodeBinary(t)
 	s := startHub(t, bin)
 
 	// The handshake: protocol 1 and the embedded manifest's id/version.
-	init := s.call(t, "1", "initialize", map[string]any{
-		"protocol": 1,
-		"hub":      map[string]any{"timezone": "UTC"},
-		"config":   json.RawMessage(`{"machines":[]}`),
-	})
+	init := s.call(t, "1", "initialize", json.RawMessage(selectedInit))
 	if init.Error != nil {
 		t.Fatalf("initialize error: %+v; stderr: %s", init.Error, s.stderr.String())
 	}
@@ -72,36 +65,10 @@ func TestHubProgramProtocolNoMac(t *testing.T) {
 		t.Fatalf("initialize result = %+v", initResult)
 	}
 
-	// No picked Mac: the exact setup state and words, without reaching any Mac.
-	st := s.call(t, "2", "connector.status", map[string]any{"contribution": "imessage"})
-	if st.Error != nil {
-		t.Fatalf("connector.status error: %+v; stderr: %s", st.Error, s.stderr.String())
-	}
-	var status struct {
-		State string `json:"state"`
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(st.Result, &status); err != nil {
-		t.Fatalf("decode status %s: %v", st.Result, err)
-	}
-	if status.State != "not_configured" || status.Error != wantNoMacText {
-		t.Fatalf("status = %+v, want not_configured + %q", status, wantNoMacText)
-	}
-	// With no Mac the name is empty; the response must omit account/via rather than render the malformed
-	// " 上的「信息」" suffix the unconditional name append produced.
-	var rawStatus map[string]json.RawMessage
-	if err := json.Unmarshal(st.Result, &rawStatus); err != nil {
-		t.Fatalf("decode raw status %s: %v", st.Result, err)
-	}
-	if _, ok := rawStatus["account"]; ok {
-		t.Errorf("connector.status %s carries account with no Mac picked; want it omitted", st.Result)
-	}
-	if _, ok := rawStatus["via"]; ok {
-		t.Errorf("connector.status %s carries via with no Mac picked; want it omitted", st.Result)
-	}
+	// Catalog and tools are declaration-only RPCs and need no successful Mac read. If a status call starts the
+	// background loop, protoSession answers any incidental nodes.call offline.
 
-	// E4: the subscription catalog and the read-tool list are declarations served without a picked Mac (they make
-	// no nodes.call). The catalog has the one imessage source with the four read-only short tools; tools.list has
+	// E4: the subscription catalog and the read-tool list are served without a successful Mac read. The catalog has the one imessage source with the four read-only short tools; tools.list has
 	// the three full-named assistant tools, byte-shaped from the embedded parity list.
 	catalog := s.call(t, "3", "connector.catalog.list", map[string]any{"contribution": "imessage"})
 	if catalog.Error != nil {

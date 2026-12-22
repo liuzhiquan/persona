@@ -19,6 +19,8 @@ func TestDeriveTitlesOnlyWhenBlank(t *testing.T) {
 		{"address", map[string]string{"district": "西湖区", "detail": "示例街19号"}, "西湖区示例街19号"},
 		{"bank_card", map[string]string{"bank": "民生银行", "card_type": "借记卡", "card_number": "123456789012"}, "民生银行 · 借记卡"},
 		{"bank_card", map[string]string{"bank": "招商银行", "account_alias": "工资卡", "card_type": "借记卡", "card_number": "123456789012"}, "招商银行 · 工资卡"},
+		{"bank_card", map[string]string{"bank": "招商银行", "card_network": "Visa", "card_type": "信用卡", "card_number": "123456789012"}, "招商银行 · Visa 信用卡"},
+		{"bank_card", map[string]string{"bank": "招商银行", "card_network": "Visa", "card_number": "123456789012"}, "招商银行 · Visa"},
 		{"document", map[string]string{"doc_type": "护照"}, "护照"},
 		{"invoice", map[string]string{"title": "公司"}, "公司"},
 		{"contact", map[string]string{"purpose": "工作", "phone": "13812345678"}, "工作"},

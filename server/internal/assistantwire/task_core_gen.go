@@ -294,6 +294,57 @@ func (v *RolePipelineState) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// RolePipelineEffectiveState: the server's unified pipeline projection: the stored state fused with the task's
+// waiting/closed state and the bound stage session's live state. receipt_missing means the stage session stopped
+// normally without delivering its structured receipt; interrupted, usage_limit and failed are abnormal stops;
+// task_waiting means the task is waiting outside the pipeline; closed means the task or an operator settled the
+// pipeline out of its active states; blocked means the stored pipeline needs user input or failed internally while no
+// real user decision card is open.
+// A value this side does not know keeps its raw string and is not Valid.
+type RolePipelineEffectiveState string
+
+const (
+	RolePipelineEffectiveStateReady          RolePipelineEffectiveState = "ready"
+	RolePipelineEffectiveStateRunning        RolePipelineEffectiveState = "running"
+	RolePipelineEffectiveStateRework         RolePipelineEffectiveState = "rework"
+	RolePipelineEffectiveStatePendingReview  RolePipelineEffectiveState = "pending_review"
+	RolePipelineEffectiveStateCompleted      RolePipelineEffectiveState = "completed"
+	RolePipelineEffectiveStateNeedsUser      RolePipelineEffectiveState = "needs_user"
+	RolePipelineEffectiveStateCancelled      RolePipelineEffectiveState = "cancelled"
+	RolePipelineEffectiveStateReceiptMissing RolePipelineEffectiveState = "receipt_missing"
+	RolePipelineEffectiveStateInterrupted    RolePipelineEffectiveState = "interrupted"
+	RolePipelineEffectiveStateUsageLimit     RolePipelineEffectiveState = "usage_limit"
+	RolePipelineEffectiveStateFailed         RolePipelineEffectiveState = "failed"
+	RolePipelineEffectiveStateTaskWaiting    RolePipelineEffectiveState = "task_waiting"
+	RolePipelineEffectiveStateClosed         RolePipelineEffectiveState = "closed"
+	RolePipelineEffectiveStateBlocked        RolePipelineEffectiveState = "blocked"
+)
+
+// RolePipelineEffectiveStates are the values of RolePipelineEffectiveState, in order.
+var RolePipelineEffectiveStates = []RolePipelineEffectiveState{RolePipelineEffectiveStateReady, RolePipelineEffectiveStateRunning, RolePipelineEffectiveStateRework, RolePipelineEffectiveStatePendingReview, RolePipelineEffectiveStateCompleted, RolePipelineEffectiveStateNeedsUser, RolePipelineEffectiveStateCancelled, RolePipelineEffectiveStateReceiptMissing, RolePipelineEffectiveStateInterrupted, RolePipelineEffectiveStateUsageLimit, RolePipelineEffectiveStateFailed, RolePipelineEffectiveStateTaskWaiting, RolePipelineEffectiveStateClosed, RolePipelineEffectiveStateBlocked}
+
+// Valid reports whether v is one of RolePipelineEffectiveStates.
+func (v RolePipelineEffectiveState) Valid() bool {
+	switch v {
+	case RolePipelineEffectiveStateReady, RolePipelineEffectiveStateRunning, RolePipelineEffectiveStateRework, RolePipelineEffectiveStatePendingReview, RolePipelineEffectiveStateCompleted, RolePipelineEffectiveStateNeedsUser, RolePipelineEffectiveStateCancelled, RolePipelineEffectiveStateReceiptMissing, RolePipelineEffectiveStateInterrupted, RolePipelineEffectiveStateUsageLimit, RolePipelineEffectiveStateFailed, RolePipelineEffectiveStateTaskWaiting, RolePipelineEffectiveStateClosed, RolePipelineEffectiveStateBlocked:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *RolePipelineEffectiveState) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = RolePipelineEffectiveState(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("RolePipelineEffectiveState", raw)
+	}
+	return nil
+}
+
 // RolePipelineStageKind: the capability kind of one pipeline stage or collaboration role.
 // A value this side does not know keeps its raw string and is not Valid.
 type RolePipelineStageKind string
@@ -407,7 +458,12 @@ type RolePipelineSummaryStage struct {
 }
 
 type RolePipelineSummary struct {
-	State           RolePipelineState          `json:"state"`
+	State RolePipelineState `json:"state"`
+	// The authoritative server-side effective pipeline state. Older managers omit it; clients fall back to state.
+	EffectiveState RolePipelineEffectiveState `json:"effective_state,omitempty"`
+	// The stored pipeline document revision this summary projects. Older managers omit it; clients fall back to matching
+	// the bounded fields.
+	Revision        int                        `json:"revision,omitempty"`
 	Current         int                        `json:"current"`
 	Total           int                        `json:"total"`
 	ReworkRounds    int                        `json:"rework_rounds"`

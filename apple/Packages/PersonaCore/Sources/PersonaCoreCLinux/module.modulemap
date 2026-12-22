@@ -1,0 +1,4 @@
+module PersonaCoreC {
+    header "../../../../../native/app-core/crates/persona-core-ffi/include/persona_core.h"
+    export *
+}

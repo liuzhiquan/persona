@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
@@ -741,7 +741,7 @@ func (n *Node) paseoEngine(ctx context.Context) proto.Engine {
 }
 
 // Thin delegation shims for the local companion mechanics extracted to
-// server/internal/agentexec/light/companion.go. The RuntimeHost supervision loops and the runtime-package store stay
+// server/internal/node/agentexec/light/companion.go. The RuntimeHost supervision loops and the runtime-package store stay
 // here; these wrappers keep the existing node call sites and tests unchanged.
 
 func userHome() string { return light.Home() }

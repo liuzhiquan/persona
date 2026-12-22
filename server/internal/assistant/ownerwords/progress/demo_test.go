@@ -48,9 +48,9 @@ type demoHost struct {
 
 func (h demoHost) Store() platform.Store { return h.d }
 
-func (h demoHost) CreateTask(ctx context.Context, id, title, notes, project string) error {
+func (h demoHost) CreateTask(ctx context.Context, id, title, notes, project, origin, directionID string) error {
 	now := time.Now().UTC()
-	return h.d.CreateTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, Project: project, ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now})
+	return h.d.CreateTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, Project: project, Origin: origin, DirectionID: directionID, ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now})
 }
 
 func (h demoHost) SetTaskDone(ctx context.Context, id string, done bool) error {

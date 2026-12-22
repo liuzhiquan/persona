@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // linkHome moves w onto a home reached through a link (as a container's /home/me is the host's /data/home/me): the

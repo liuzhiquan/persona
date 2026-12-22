@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
@@ -674,6 +675,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		}
 	}
 	s.tonecards().Started(toneStart, res.SessionID) // "" when it failed
+	s.origins.holds.Answered(p.NewSessionID, callerror.StartNotSent(err))
 	if ctx.Value(appStartTimingKey{}) != nil {
 		s.interactiveTurnTiming("start_runtime", used, runtimeStart, err)
 	}
@@ -801,6 +803,8 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	}
 	if p.DMVisitor != "" { // a visitor's: noted under the id it is given before its computer is asked (and call keeps it), or not started
 		p.NewSessionID, ctx = cmp.Or(p.NewSessionID, newGuestSessionID()), requestrole.WithVisitor(ctx, p.DMVisitor)
+		s.origins.holds.Begin(p.NewSessionID) // a start known not to have reached its computer takes the note back
+		defer func() { s.originRelease(context.WithoutCancel(ctx), p.NewSessionID) }()
 		if err = s.noteOrigin(ctx, p.NewSessionID, convOrigin{MachineID: machine, Origin: p.Origin, Ref: p.OriginRef, Visitor: p.Visitor, DM: p.DMVisitor}); err != nil {
 			return proto.Session{}, err
 		}
@@ -817,12 +821,8 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	guestID := ""
 	guestAdopted := false
 	if p.GuestTools != nil {
-		if p.NewSessionID != "" {
-			guestID = p.NewSessionID
-		} else {
-			guestID = newGuestSessionID()
-			p.NewSessionID = guestID
-		}
+		p.NewSessionID = cmp.Or(p.NewSessionID, newGuestSessionID())
+		guestID = p.NewSessionID
 		// The conversation's MCP server can discover its tools before assistant.send returns. Register the guest's
 		// restriction first, as roomCreate does, so that first discovery is the declared list rather than an empty one.
 		if p.GuestHandoff != "" {

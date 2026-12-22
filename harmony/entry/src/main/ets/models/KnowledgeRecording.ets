@@ -638,12 +638,22 @@ export class KnowledgeRecording {
     };
     this.hubAudio.onRemoteStop = () => { void this.handleRemoteStop(); };
     this.hubAudio.begin(io,entry.roomRole || 'off');
-    this.audioEvents=owner.observeEvents((raw:string):void=>{
+    const unsubscribe:()=>void=owner.observeEvents((raw:string):void=>{
+      if(this.audioEvents!==unsubscribe)return;
       if(!current()) {this.withdrawHubAudio();return;}
       if(raw.length>2*1024*1024)return;
-      const kind=Wire.text(Wire.parse(raw),'type');
+      const event=Wire.parse(raw),kind=Wire.text(event,'type');
+      if(kind==='meeting_live'){
+        const manager=Wire.text(event,'manager');
+        if((!manager || manager===(choice.manager || owner.rosterDefaultId)) &&
+          Wire.text(event,'recording_id').toLowerCase()===entry.id.toLowerCase() && Wire.strings(event,'changed').includes('room')){
+          this.hubAudio.roomChanged();
+        }
+        return;
+      }
       if(['assistant','assistant_config','assistant_settings','plugin','plugins','extensions','features'].includes(kind)) this.hubAudio.recheck();
     });
+    this.audioEvents=unsubscribe;
   }
   private attachRoom(entry:KnowledgeRecordingEntry, local:RecordingLocalSnapshot):void {
     if (!entry.roomRole || !this.isLocalCurrent(local) || this.entry?.id!==entry.id) return;

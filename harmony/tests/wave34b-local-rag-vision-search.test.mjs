@@ -165,6 +165,7 @@ registerHooks({
                 async querySql(sql, args = []) {
                   let rows = [];
                   if (sql === 'SELECT key FROM client_state') rows = Array.from(data.keys()).map(k => [k]);
+                  else if (sql.startsWith('SELECT COALESCE')) rows = [[data.get('profiles') || '', data.get('selection_epoch') || '0']];
                   else if (sql.startsWith('SELECT value FROM client_state WHERE key = ?')) {
                     if (data.has(args[0])) rows = [[data.get(args[0])]];
                   }
@@ -202,6 +203,21 @@ registerHooks({
           };
         `
       };
+    }
+    if (url === 'w34b-kit:@kit.CoreFileKit') {
+      return { format: 'module', shortCircuit: true, source: `const files = new Map(); let nextFd = 1; const fdPath = new Map();
+        export const fileIo = { OpenMode: {},
+        accessSync(path) { return files.has(path); },
+        statSync(fd) { const b = files.get(fdPath.get(fd)); return { size: b ? b.byteLength : 0 }; },
+        openSync(path) { const fd = nextFd++; fdPath.set(fd, path); return { fd }; },
+        async open(path) { const fd = nextFd++; fdPath.set(fd, path); return { fd, async lock() {}, unlock() {} }; },
+        readSync(fd, buf) { const b = files.get(fdPath.get(fd)); if (!b) return 0; const n = Math.min(b.byteLength, buf.byteLength); new Uint8Array(buf).set(b.subarray(0, n)); return n; },
+        writeSync(fd, data, opts) { const src = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data, 0, opts?.length); files.set(fdPath.get(fd), src.slice()); return src.byteLength; },
+        fsyncSync() {},
+        renameSync(oldPath, newPath) { if (files.has(oldPath)) { files.set(newPath, files.get(oldPath)); files.delete(oldPath); } },
+        unlinkSync(path) { files.delete(path); },
+        closeSync(file) { if (file) fdPath.delete(file.fd); },
+        async close(file) { if (file) fdPath.delete(file.fd); } };` };
     }
     if (url === 'w34b-kit:@kit.AssetStoreKit') {
       return {
@@ -386,7 +402,7 @@ registerHooks({
           export class ReplyTranslationOwner {}
           export class SessionWorkspace {}
           export class TranscriptModel { async open() {} close() {} }
-          export const nativePushKit = { diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
+          export const nativePushKit = { forgetHub() {}, diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
         `
       };
     }
@@ -929,7 +945,7 @@ test('LocalAiBridge: 2in1 localChatModel/rag vs phone/tablet extractive fallback
 
 test('ConfidentialVault & CredentialVault: AssetStoreKit lifecycle, ConfidentialSpace enclave vs deterministic redaction fallback', async () => {
   mockEnv.assetStore.clear();
-  const credVault = new CredentialVault({});
+  const credVault = new CredentialVault({ getApplicationContext: () => ({ filesDir: 'sandbox' }) });
   await credVault.put('hubA', 'device-tok-1');
   assert.equal(await credVault.get('hubA'), 'device-tok-1');
 
@@ -1021,7 +1037,7 @@ test('ClientModel: askLocalArchive, searchVisualArchive, scope generation fencin
 
   const model = new ClientModel();
   try {
-    await model.initialize({});
+    await model.initialize({ getApplicationContext: () => ({ filesDir: 'sandbox' }) });
     const profileA = new HubProfile('hubA', 'Hub A', 'https://huba.example.test');
     profileA.hubId = 'hubA';
     profileA.manager = 'mgrA';

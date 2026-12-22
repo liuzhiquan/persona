@@ -21,19 +21,20 @@ import (
 // visitorStarts are the start entries a visitor's tree reaches, and the function that decides whose tree the start is
 // in: it must mention one of visitorDecisions.
 var visitorStarts = map[string]string{
-	"runTool":                 "tool",                // agent_start: the tool call's mark (and the to-do it is for, todo_creation_id)
-	"toolConversationNew":     "toolConversationNew", // the new conversation's DMVisitor, from the call's mark
-	"dispatchStart":           "startResolved",       // started from the calling Agent
-	"taskSpawn":               "startTaskAgent",      // the spawned task's to-do
-	"runPlanTaskStart":        "startTaskAgent",      // a planned task's to-do, whoever presses Start
-	"executeOwnerTodoHandoff": "startTaskAgent",      // the owner's handoff of a visitor's to-do
-	"startTaskSuccessor":      "startTaskSuccessor",  // the to-do its stopped Agents were on
-	"startRoleWorker":         "startResolved",       // a role stage's or verification seat's to-do
-	"runAutoReview":           "runAutoReview",       // the reviewed to-do
-	"startSessionReview":      "startResolved",       // started from the reviewed session
-	"A2ALaunch":               "startResolved",       // started from the session that sent the task (a2ahop, its Host's StartResolved)
-	"runTaskOnce":             "taskStartParams",     // a scheduled run: its task's DMVisitor
-	"StartGuest":              "StartGuest",          // the visitor's own full session: its DMVisitor
+	"runTool":                  "tool",                     // agent_start: the tool call's mark (and the to-do it is for, todo_creation_id)
+	"toolConversationNew":      "toolConversationNew",      // the new conversation's DMVisitor, from the call's mark
+	"dispatchStart":            "startResolved",            // started from the calling Agent
+	"taskSpawn":                "startTaskAgent",           // the spawned task's to-do
+	"runPlanTaskStart":         "startTaskAgent",           // a planned task's to-do, whoever presses Start
+	"executeOwnerTodoHandoff":  "startTaskAgent",           // the owner's handoff of a visitor's to-do
+	"startTaskSuccessor":       "startTaskSuccessor",       // the to-do its stopped Agents were on
+	"startRoleWorker":          "startResolved",            // a role stage's or verification seat's to-do
+	"runAutoReview":            "runAutoReview",            // the reviewed to-do
+	"startSessionReview":       "startResolved",            // started from the reviewed session
+	"A2ALaunch":                "startResolved",            // started from the session that sent the task (a2ahop, its Host's StartResolved)
+	"runTaskOnce":              "taskStartParams",          // a scheduled run: its task's DMVisitor
+	"StartGuest":               "StartGuest",               // the visitor's own full session: its DMVisitor
+	"deliverExternalWatchWake": "deliverExternalWatchWake", // the rule's stored creator mark (Visitor/DMVisitor); tool-created rules reach non-owner outward conversations, while a private-DM visitor root is only stored directly because DM visitors cannot call watch_source
 }
 
 // visitorOutOfReach are the start entries through which no visitor's tree makes a new session, with why.
@@ -56,7 +57,6 @@ var visitorOutOfReach = map[string]string{
 	"StartGroupGuest":           "a group teammate's isolated guest: a guest's start is held by the guest's own record",
 	"startBackground":           "the background supervisor's own conversation",
 	"startReviewConversation":   "the weekly review meeting's call conversation the owner booked",
-	"deliverExternalWatchWake":  "an external watch rule's own wake conversation, the owner's",
 	"StartReplacement":          "the owner's direction handoff in the app: a direction's replacement conversation",
 	"followupSend":              "the owner's follow-up question on a meeting recording, asked in the app",
 	"startSession":              "the apps' POST /api/v1/sessions (the hub's): an app starting an Agent for the owner",

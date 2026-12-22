@@ -194,7 +194,7 @@ func (e *setupEnv) localMachine(ctx context.Context, cfg *setupConfig) error {
 func keptMachines(ctx context.Context, cfg *Config) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	database, err := db.Attach(ctx, cfg.DatabaseURL, db.HubSet)
+	database, err := db.Attach(ctx, cfg.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", machinesKeptKey, err)
 	}

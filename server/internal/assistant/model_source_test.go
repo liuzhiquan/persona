@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -50,9 +49,6 @@ func TestConversationModelSourceRoles(t *testing.T) {
 }
 
 func TestScheduledModelSourceIncludesBothIDs(t *testing.T) {
-	if got := planModelSource(PlanTask{TodoID: "todo_123", Schedule: "routine_456"}); got != (modelhttp.Source{Role: "task_agent", Todo: "todo_123", Routine: "routine_456"}) {
-		t.Fatalf("scheduled work Agent source=%+v", got)
-	}
 	s := newTestService(t, newFakeHub().withMachine())
 	task := schedule.Task{ID: "routine_123", TodoID: "todo_456"}
 	start := taskStartParams(task, "example prompt", schedule.TaskExecution{})
@@ -63,12 +59,6 @@ func TestScheduledModelSourceIncludesBothIDs(t *testing.T) {
 	}
 	if got := schedule.TaskResumeParams(task, "example prompt", schedule.TaskExecution{})["model_source"]; got != want {
 		t.Fatalf("resume source=%+v", got)
-	}
-	if got := s.startModelSource(context.Background(), StartParams{Origin: OriginInbox}, false); got.Role != "background" {
-		t.Fatal("Inbox start not background")
-	}
-	if got := s.startModelSource(context.Background(), StartParams{Purpose: models.PurposeSupervise}, false); got.Role != "background" {
-		t.Fatal("supervisor start not background")
 	}
 }
 

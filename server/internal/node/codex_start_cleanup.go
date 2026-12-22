@@ -135,6 +135,7 @@ func (n *Node) deleteFailedAgent(session, pane string) {
 	if a, ok := n.agents[session]; ok && a.PaneID == pane {
 		delete(n.agents, session)
 	}
+	n.readonlyRegistryLocked().RevokeSession(session)
 	n.mu.Unlock()
 }
 

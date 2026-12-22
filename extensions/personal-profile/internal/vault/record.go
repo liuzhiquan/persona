@@ -186,7 +186,7 @@ func (record Record) fields(types map[string]CustomType) ([]field, error) {
 			}
 			item.entries = entries
 		}
-		if spec.Widget == WidgetSelect && !slices.Contains(spec.Options, value) {
+		if spec.Widget == WidgetSelect && !spec.AllowCustom && !slices.Contains(spec.Options, value) {
 			return nil, ErrInvalid
 		}
 		if spec.Widget == WidgetDate {

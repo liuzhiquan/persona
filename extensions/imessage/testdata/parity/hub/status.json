@@ -115,21 +115,21 @@
     "answer": {
       "error": {
         "kind": "node_too_old",
-        "message": "the Mac's personad is too old"
+        "message": "the Mac's Persona is too old"
       }
     },
     "status": {
       "state": "error",
       "account": "Studio Mac",
       "via": "Studio Mac 上的「信息」",
-      "error": "Studio Mac 上的 personad 太旧，更新后才能读「信息」",
+      "error": "Studio Mac 上的 Persona 太旧，更新后才能读「信息」",
       "last_sync": "0001-01-01T00:00:00Z",
       "last_event": "0001-01-01T00:00:00Z"
     },
     "detail": {
       "machine": "Studio Mac",
       "status": "error",
-      "error": "Studio Mac 上的 personad 太旧，更新后才能读「信息」",
+      "error": "Studio Mac 上的 Persona 太旧，更新后才能读「信息」",
       "ai": true
     }
   },

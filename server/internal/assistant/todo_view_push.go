@@ -58,6 +58,7 @@ type todoClass struct {
 	laterUntil    int64  // the owner's deferral ends, even when an independent run keeps this row in Needs you
 	canWait, seen bool
 	steps         assistantwire.TodoStepCount
+	pipeline      assistantwire.RolePipelineEffectiveState // the server-projected pipeline state, when the row has one
 }
 
 // todoClassOf is the classification of view v.
@@ -212,6 +213,9 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 	}
 	for i := range p.facts {
 		c := todoClassOf(p.views[i])
+		if p.tasks != nil && i < len(p.tasks) && p.tasks[i].summary.RolePipeline != nil {
+			c.pipeline = p.tasks[i].summary.RolePipeline.EffectiveState
+		}
 		if at := p.facts[i].DecisionLaterUntil; !at.IsZero() {
 			c.laterUntil = at.UnixNano()
 		}

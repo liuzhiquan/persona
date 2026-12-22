@@ -149,7 +149,8 @@ var (
 		// The page's link (web.go webNetNames): the connection as navigator.connection and navigator.onLine say, on an
 		// operation, a page view and a net span; a dropped socket's or a retried request's attempts, a drop's cause, how
 		// long the page was hidden or offline in it and its whole length (a net span itself covers at most its last
-		// minutes, so its start stays in the window); the requests an operation sent again.
+		// minutes, so its start stays in the window); a drop's close code, and how long of it the page was frozen
+		// (Chrome's freeze / resume) or the computer slept (#38408); the requests an operation sent again.
 		"net.state":          {on: webNetOn, kind: kindEnum, values: []string{"offline", "online"}},
 		"net.type":           {on: webNetOn, kind: kindEnum, values: webNetTypes},
 		"net.effective_type": {on: webNetOn, kind: kindEnum, values: []string{"2g", "3g", "4g", "slow-2g"}},
@@ -161,6 +162,9 @@ var (
 		"hidden_ms":          {on: []string{"net"}, kind: kindInt, most: webWeekMs},
 		"offline_ms":         {on: []string{"net"}, kind: kindInt, most: webWeekMs},
 		"down_ms":            {on: []string{"net"}, kind: kindInt, most: webWeekMs},
+		"close_code":         {on: []string{"net"}, kind: kindInt, most: 4999},
+		"frozen_ms":          {on: []string{"net"}, kind: kindInt, most: webWeekMs},
+		"slept_ms":           {on: []string{"net"}, kind: kindInt, most: webWeekMs},
 		"retries":            {on: []string{"op"}, kind: kindInt, most: 1000},
 		// the layout probe (web/src/lib/rum/layout-probe.ts): its times in microseconds, the page's counts, whether the
 		// page has shown the inbox, and seconds since the last route change and since the page loaded

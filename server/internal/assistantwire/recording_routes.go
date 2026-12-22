@@ -48,6 +48,8 @@ var recordingBusinessRoutes = []string{
 	"PUT /api/v1/recordings/{id}/audio",
 }
 
+func init() { Routes = append(Routes, recordingBusinessRoutes...) }
+
 // MigratableRecordingRoutes are the recording business routes an extension may take over by declaring the same
 // method and path. They never include the knowledge base's reserved history reads.
 var MigratableRecordingRoutes = slices.Concat(

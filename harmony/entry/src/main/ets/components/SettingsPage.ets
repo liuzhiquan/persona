@@ -1,3 +1,5 @@
+import { SelectiveBackgroundUnreadRow } from './PhoneAgentSettingsPage';
+import { pendingModelNote } from '../core/QueuedModelChange';
 import { DeviceMark } from '../design/DeviceMark';
 import type { MachinePlatform } from '../models/DeviceIdentity';
 import { machinePlatform } from '../models/DeviceIdentity';
@@ -525,6 +527,10 @@ export struct SettingsPage {
   }
   private currentModeName(field: string): string {
     const value = Wire.text(this.model.selected.data(), field);
+    const queued = this.model.selected.modelQueue().pending;
+    if (field === 'model' && queued) {
+      return pendingModelNote(queued, this.modeName(field, value), this.management.providerModels, tr);
+    }
     if (!value && field === 'model') return tr('unknown');
     return value ? this.modeName(field, value) : tr('automatic');
   }
@@ -1308,7 +1314,7 @@ export struct SettingsPage {
             }
           }
           ListItem() { Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save')).enabled(!this.management.saving &&
-            !this.management.loading && this.modeOptionsFor(field).includes(this.modeDraft(field)) && this.modeDraft(field) !== Wire.text(this.model.selected.data(), field))
+            !this.management.loading && this.modeOptionsFor(field).includes(this.modeDraft(field)) && this.management.modeWouldChange(this.model.selected, field, this.modeDraft(field)))
             .onClick(() => this.saveMode(field)) }
         }.width('100%')
       }
@@ -4457,6 +4463,9 @@ export struct SettingsPage {
           }
           if (this.model.hideAgentIntroducedUnreadSupported) {
             this.agentsDisplayToggle('agents_hide_agent_introduced_unread', 'agents_hide_agent_introduced_unread_hint', this.model.broadHideAgentIntroducedUnread, this.model.hideAgentIntroducedUnreadSaving, false, (v: boolean) => { this.model.setHideAgentIntroducedUnread(v); })
+          }
+          if (this.model.hideBackgroundUnreadSupported) {
+            SelectiveBackgroundUnreadRow({ model: this.model, identity: 'appearance.hide-background-unread' })
           }
           if (this.model.keepSeenUnreadSupported) {
             Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.page })

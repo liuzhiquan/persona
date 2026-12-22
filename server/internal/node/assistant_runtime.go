@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -104,7 +105,7 @@ func (n *Node) canResumeAgy(ctx context.Context, h *runtimeConn, launcher, id st
 	if h == nil || h.remoteAgent() || h.isDaemon() || !n.runtimes.owns(h, id) {
 		return false
 	}
-	channel, err := n.agyChannelForRuntime(ctx, h, launcher)
+	channel, err := n.agyChannelForRuntime(n.withSessionAgySource(ctx, id), h, launcher)
 	if err != nil {
 		return false
 	}
@@ -401,13 +402,28 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	var agyChannel *agyChannelSpec
+	var agyScope string
+	defer func() {
+		if agyScope != "" {
+			n.existingSourceProxy().ReleaseScope(agyScope)
+		}
+	}()
+	execMeta, _ := ctx.Value(runtimeCacheExecutionKey{}).(modelExecution)
+	rtSource := assistantModelSource(execMeta)
+	if execMeta.Source.Role == "" && known && st.ModelSource.Role != "" {
+		rtSource = st.ModelSource.Safe()
+	}
 	isAgy := h.agent() == agyAgent
 	localAgy := isAgy && localAgyCompactionRuntime(h)
 	if isAgy {
 		var err error
-		agyChannel, err = n.agyChannelForRuntime(ctx, h, launcher)
+		agyCtx, _ := sourceproxy.WithSessionSource(ctx, rtSource, id, newUUID)
+		agyChannel, err = n.agyChannelForRuntime(agyCtx, h, launcher)
 		if err != nil {
 			return "", err
+		}
+		if startedNew && agyChannel != nil {
+			agyScope = agyChannel.Scope
 		}
 	}
 	orch := runtimeOrchestratorFrom(ctx)
@@ -644,6 +660,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			st.AutoDegraded = true
 		}
 		id = s.SessionID
+		if agyScope != "" && id != "" {
+			n.existingSourceProxy().RebindSession(agyScope, id)
+			agyScope = ""
+		}
 		bindCache(id)
 		if localAgy && id != "" {
 			defer n.execution().Writes().Take(id)()
@@ -701,11 +721,16 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	originStateChanged := !deferOriginPersist && (st.Origin != origin || st.OriginKnown != originKnown)
-	if startedNew || !known || !st.RuntimeAssistant || st.IsMain != main || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
+	persistedSource := sourceSession(rtSource, id)
+	sourceChanged := persistedSource.Role != "" && st.ModelSource != persistedSource
+	if startedNew || !known || !st.RuntimeAssistant || st.IsMain != main || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || sourceChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
 		if st.StartedAt.IsZero() {
 			st.StartedAt = time.Now().UTC()
 		}
 		st.Launcher, st.Cwd = launcher, cwd
+		if persistedSource.Role != "" {
+			st.ModelSource = persistedSource
+		}
 		if !deferOriginPersist {
 			st.Origin, st.OriginKnown = origin, originKnown
 		}

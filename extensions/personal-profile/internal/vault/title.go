@@ -1,6 +1,9 @@
 package vault
 
-import "cmp"
+import (
+	"cmp"
+	"strings"
+)
 
 func genericTemplateTitle(templateID string) string {
 	switch templateID {
@@ -78,7 +81,7 @@ func (record Record) derivedTitle(types map[string]CustomType, masked bool) stri
 	case "invoice":
 		return cmp.Or(values["title"], "发票抬头")
 	case "bank_card":
-		detail := cmp.Or(values["account_alias"], values["card_type"])
+		detail := bankCardDetail(values)
 		if values["bank"] != "" && detail != "" && values["bank"] != detail {
 			return values["bank"] + " · " + detail
 		}
@@ -114,6 +117,29 @@ func pairedTitle(first, second, fallback string) string {
 		return first + " · " + second
 	}
 	return cmp.Or(first, second, fallback)
+}
+
+// bankCardDetail keeps the legacy alias/type title when no network is known.
+// With a network it composes "Visa Credit Card" and preserves a distinct
+// account alias as an additional segment.
+func bankCardDetail(values map[string]string) string {
+	if values["card_network"] == "" {
+		return cmp.Or(values["account_alias"], values["card_type"])
+	}
+	network := strings.TrimSpace(values["card_network"])
+	cardType := strings.TrimSpace(values["card_type"])
+	alias := strings.TrimSpace(values["account_alias"])
+	if network == "" {
+		return cmp.Or(values["account_alias"], values["card_type"])
+	}
+	networkAndType := network
+	if cardType != "" && !strings.EqualFold(cardType, network) {
+		networkAndType += " " + cardType
+	}
+	if alias != "" && !strings.EqualFold(alias, cardType) && !strings.Contains(networkAndType, alias) {
+		return alias + " · " + networkAndType
+	}
+	return networkAndType
 }
 
 func maskedNumber(value string, mask Mask) string {

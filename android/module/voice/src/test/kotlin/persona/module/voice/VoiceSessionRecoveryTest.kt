@@ -21,6 +21,8 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class VoiceSessionRecoveryTest {
+    /** 3 seconds of 20 ms frames, as the web client keeps. */
+    private val heldFrames = 150
     private val scope = TestScope(StandardTestDispatcher())
     private var now = 0L
     private val extensions = FakeExtensions()
@@ -174,9 +176,95 @@ class VoiceSessionRecoveryTest {
         assertEquals("The microphone and player keep going", 1, audio.starts)
         assertEquals(0, audio.stops)
         assertFalse("Its start already said it", extensions.socket.texts.any { it.contains("audio_capabilities") })
-        talk(1)
-        assertEquals("The microphone goes to the new connection", 1, extensions.socket.frames.size)
+        assertEquals("What was said in the gap goes first", 3, extensions.socket.frames.size)
+        talk(1, value = 7)
+        assertEquals(4, extensions.socket.frames.size)
+        assertArrayEquals("Then the microphone as it goes", frame(7), extensions.socket.frames.last())
+        assertTrue("Same rates: the audio is not opened again", audio.restarts.isEmpty())
         call.stop()
+    }
+
+    @Test fun onlyTheLastThreeSecondsOfTheGapAreKept() {
+        val call = session().live()
+        extensions.extension.onClosed(1001, "")
+        repeat(heldFrames + 50) { i -> frame(i).let { f -> audio.listener!!.onFrame(f, f.size, 0f) } }
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        extensions.extension.onOpen()
+        extensions.extension.onText(Ready)
+        val sent = extensions.socket.frames
+        assertEquals(heldFrames, sent.size)
+        assertArrayEquals("The oldest kept is 3 s before ready", frame(50), sent.first())
+        assertArrayEquals(frame(heldFrames + 49), sent.last())
+        call.stop()
+    }
+
+    @Test fun mutingWhileReconnectingSilencesWhatWasSaidBeforeIt() {
+        val call = session().live()
+        extensions.extension.onClosed(1001, "")
+        talk(2)
+        call.setMuted(true)
+        talk(1)
+        call.setMuted(false)
+        talk(1, value = 7)
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        extensions.extension.onOpen()
+        extensions.extension.onText(Ready)
+        assertEquals("The timing is kept", 4, extensions.socket.frames.size)
+        extensions.socket.frames.take(3).forEach { assertArrayEquals(ByteArray(640), it) }
+        assertArrayEquals(frame(7), extensions.socket.frames.last())
+        call.stop()
+    }
+
+    @Test fun aLaterConnectionsCaptionsNeverRestateAnEarlierOnes() {
+        val call = session(protocol = 2, target = VoiceTarget("m", "s")).live("""{"type":"ready","protocol":2}""")
+        extensions.extension.onText("""{"type":"transcript","id":"u1","role":"user","text":"几点开会","final":true}""")
+        extensions.extension.onText("""{"type":"transcript","id":"a1","role":"assistant","text":"三点","final":true}""")
+        extensions.extension.onClosed(1001, "")
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        extensions.extension.onOpen()
+        extensions.extension.onText("""{"type":"ready","protocol":2}""")
+        // The new conversation numbers its lines from u1/a1 again.
+        extensions.extension.onText("""{"type":"transcript","id":"a1","role":"assistant","text":"还有别的吗","final":true}""")
+        extensions.extension.onText("""{"type":"transcript","id":"u1","role":"user","text":"没了","final":true,"before":"a1"}""")
+        assertEquals(listOf("几点开会", "三点", "没了", "还有别的吗"), call.state.value.lines.map { it.text })
+
+        extensions.extension.onClosed(1001, "")
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        extensions.extension.onOpen()
+        val start = extensions.socket.texts.single()
+        assertTrue("The next history has every line", listOf("几点开会", "三点", "没了", "还有别的吗").all { start.contains(it) })
+        call.stop()
+    }
+
+    @Test fun aRestartedExtensionAskingForOtherRatesGetsThem() {
+        val call = session().live()
+        extensions.extension.onClosed(1001, "")
+        talk(3)
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        extensions.extension.onOpen()
+        extensions.extension.onText("""{"type":"ready","input_rate":24000,"output_rate":16000}""")
+        assertEquals(listOf(24000 to 16000), audio.restarts)
+        assertEquals(1, audio.starts)
+        assertEquals("What was said in the gap still goes, at the new rate: 20 ms is 480 samples", List(3) { 960 },
+            extensions.socket.frames.map { it.size })
+        val middle = extensions.socket.frames[1]
+        assertArrayEquals("The same sound", ByteArray(960) { frame(3000)[it % 2] }, middle)
+        assertEquals(VoiceState.Phase.Live, call.state.value.phase)
+        val f = ByteArray(960) // 20 ms at 24 kHz
+        audio.listener!!.onFrame(f, f.size, 0f)
+        assertEquals(4, extensions.socket.frames.size)
+        call.stop()
+    }
+
+    @Test fun audioThatDoesNotOpenAgainAtTheNewRatesEndsTheCall() {
+        val failing = session().live()
+        extensions.extension.onClosed(1001, "")
+        scope.advanceTimeBy(1_000); scope.runCurrent()
+        audio.opens = false
+        extensions.extension.onOpen()
+        extensions.extension.onText("""{"type":"ready","input_rate":48000}""")
+        assertEquals(VoiceState.Phase.Ended, failing.state.value.phase)
+        assertEquals(text.microphone, failing.state.value.error)
     }
 
     @Test fun threeFailedTriesEndTheCallAsBefore() {

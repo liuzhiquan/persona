@@ -6,8 +6,8 @@ import (
 	"os/exec"
 	"time"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // The Git orchestration's value records live in node/workspace/gitops. These aliases keep the node root's existing

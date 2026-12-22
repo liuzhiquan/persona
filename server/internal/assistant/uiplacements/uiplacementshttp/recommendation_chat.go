@@ -316,7 +316,13 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		}
 		rec.EntryChoices = append(rec.EntryChoices, choice)
 	}
+	sidebarVariants := []assistantwire.UIPlacementVariantID{"three-column", "default", "compact"}
 	for _, scope := range []assistantwire.UIPlacementScope{"web:regular", "web:compact"} {
+		rec.VariantChoices = append(rec.VariantChoices, assistantwire.UIPlacementVariantChoices{
+			Scope:    scope,
+			RegionID: "core/navigation.sidebar-conversations",
+			Variants: sidebarVariants,
+		})
 		composer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: composerRegion}
 		add(&composer, "core/composer.context-meter", "bottom-bar", menu, "bar", "ring", "percent")
 		add(&composer, "core/composer.model", "in-composer", menu, "full", "compact")

@@ -76,6 +76,7 @@ const setInput = (input: HTMLInputElement, value: string) => {
 
 beforeEach(async () => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   setRecentCount(5);
   await initI18n("zh-Hans");
   writes = [];

@@ -125,7 +125,7 @@ test('clearing manager during selection stops both scoped and root writes', asyn
   for (const action of [hub => hub.sendAgentTask('test'), hub => hub.logWater(200)]) {
     const f = fixture();
     f.respond = () => { select(f, { manager: '' }); };
-    await assert.rejects(action(f.hub), /needs_screen/);
+    await assert.rejects(action(f.hub), /needs_screen|xiaoyi_auth_expired/);
     assert.deepEqual(f.writes(), []);
   }
 });

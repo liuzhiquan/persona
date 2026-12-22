@@ -74,6 +74,13 @@ type Action struct {
 	Visible string `json:"visible,omitempty"`
 }
 
+// WriteResult is what a confirmed action answered. MessageRef is the written message's id on the other side, when
+// the service gave one and the message can be recalled; it is empty when there is none.
+type WriteResult struct {
+	Text       string
+	MessageRef string
+}
+
 // Actions are tools that write (comment, send). They never run without the gate letting them through (Gate): by
 // default the user allows each one on the phone.
 type Actions interface {
@@ -83,7 +90,7 @@ type Actions interface {
 	// before the user is asked.
 	Describe(ctx context.Context, name string, args json.RawMessage) (Action, string, error)
 	// Do runs it (the gate let it through), refusing arguments it cannot use as Describe does.
-	Do(ctx context.Context, name string, args json.RawMessage) (string, error)
+	Do(ctx context.Context, name string, args json.RawMessage) (WriteResult, error)
 }
 
 // Options is a connector with settings of its own the user changes in the app (GitHub's: which CI failures, muted

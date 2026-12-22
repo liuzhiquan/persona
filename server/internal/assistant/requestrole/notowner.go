@@ -10,9 +10,13 @@ import "context"
 // call (WithNotOwner); kb_update then may not ask for a summary to be rewritten past the knowledge base's rewrite
 // cooldown, and what conversation_new opens and what schedule_followup and schedule_routine schedule or change are
 // noted not the owner's in turn (NotOwner), so the mark follows every conversation such a call leads to, now or when a
-// scheduled run starts it. The root and two of its components (kbtools, schedule) read it.
+// scheduled run starts it. The root and three of its components (kbtools, schedule, externalsources) read it. The
+// watch_source branch in the root tool dispatch applies the same mark directly (it returns before runTool's
+// MarksNotOwner block), refusing when ownership cannot be determined, so the rule it stores carries the caller's
+// non-owner scope and its wake opens in that tree.
 
-// MarksNotOwner says whether the root marks a call of tool (WithNotOwner): the tools that read the mark.
+// MarksNotOwner says whether the root marks a call of tool (WithNotOwner) inside runTool: the tools that read the mark.
+// watch_source is handled separately in tool() because its component dispatch returns before runTool.
 func MarksNotOwner(tool string) bool {
 	switch tool {
 	case "kb_update", "conversation_new", "schedule_routine", "schedule_followup":

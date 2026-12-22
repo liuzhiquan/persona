@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
-	"github.com/nwverse/persona/server/internal/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +18,7 @@ import (
 
 // Outside/bg Claude sessions (background daemons, the desktop app, and cli
 // claudes in terminals no engine owns) are classified, projected and delivered
-// by agentexec/claude.BgFlow behind the BgHost port. The placement rationale
+// by node/agentexec/claude.BgFlow behind the BgHost port. The placement rationale
 // lives with that type. This file keeps the exact node signatures white-box
 // tests and callers depend on, the bgw9bPort adapter, and the rpc/map effects.
 
@@ -35,7 +35,7 @@ var claudeBgStatus = map[string]string{
 }
 
 // parkedClaudeSessions are the sessions only parked claudes have open, each with the background job it went to. The
-// selection state machine lives in agentexec/claude (ParkedSessions); this adapts the node process registry and keeps
+// selection state machine lives in node/agentexec/claude (ParkedSessions); this adapts the node process registry and keeps
 // the node parkedJob shape the placement code reads.
 func parkedClaudeSessions(procs []claudeProc) map[string]parkedJob {
 	in := make([]claude.ParkedProcess, 0, len(procs))

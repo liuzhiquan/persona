@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // Source checks both the process-local revisions and the committed store snapshot.
@@ -93,10 +94,13 @@ func (s Source) current(ctx context.Context, cached *validity) string {
 	return LookupHit
 }
 
-// Serve captures a complete page before applying the caller's conditional headers.
+// Serve captures a complete page before applying the caller's conditional headers. In a traced request the lookup
+// (the cache, or the wait for another request's build of the same list: single flight) and the build are spans
+// (telemetry.ListLookup, telemetry.ListPhase; #38442).
 func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag bool, stats *CacheStats, logf func(string, ...any),
 	begin func(context.Context) (*Reply, func(*Reply)), build func(http.ResponseWriter, context.Context)) {
 	ctx := withRunDeadline(r.Context(), s.scoped || role == "extension")
+	build = tracedBuild(build)
 	if skip := CacheSkipReason(role, s.scoped, s.store != nil); skip != "" {
 		build(w, ctx)
 		if line := stats.RecordSkip(time.Now(), skip); line != "" {
@@ -104,8 +108,10 @@ func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag b
 		}
 		return
 	}
+	looked := telemetry.ListLookup(ctx, telemetry.ListTodos)
 	cached, finish := begin(ctx)
 	if finish == nil {
+		looked(telemetry.LookupCancelled)
 		return
 	}
 	var lookupReason, storeReason string
@@ -128,10 +134,12 @@ func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag b
 	}
 	lookupReason = s.current(ctx, guard)
 	if lookupReason == LookupHit {
+		looked(telemetry.LookupHit)
 		storeReason = StoreReused
 		keep, response = cached, cached
 		return
 	}
+	looked(telemetry.LookupBuilt)
 	version, err := s.version(ctx)
 	if err != nil {
 		storeReason = StoreError
@@ -197,4 +205,13 @@ func (cache *Projection[T]) Read(ctx context.Context, s Source, query string, bu
 		}
 	}
 	return value, err
+}
+
+// tracedBuild is build as the list's build span (telemetry.ListPhase): the phases it reads its rows in go under it.
+func tracedBuild(build func(http.ResponseWriter, context.Context)) func(http.ResponseWriter, context.Context) {
+	return func(w http.ResponseWriter, ctx context.Context) {
+		ctx, built := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseBuild)
+		build(w, ctx)
+		built(-1)
+	}
 }

@@ -31,6 +31,67 @@ const (
 // and launcher resolution.
 const StartMarker = "PERSONA_CODEX_START=1"
 
+// ReadonlyReportStartError is returned when a token-bearing start reaches the
+// external launch-exec hook boundary. The token is a session-scoped credential
+// for the local persona_reports MCP server; an external hook that receives or
+// rewrites the launch environment must never observe it.
+type ReadonlyReportStartError struct {
+	reason string
+	err    error
+}
+
+func NewReadonlyReportStartError(reason string, err error) *ReadonlyReportStartError {
+	return &ReadonlyReportStartError{reason: reason, err: err}
+}
+
+func (e *ReadonlyReportStartError) Reason() string {
+	if e == nil {
+		return ""
+	}
+	return e.reason
+}
+
+func (e *ReadonlyReportStartError) Error() string {
+	if e == nil {
+		return "codex-start read-only reporting error"
+	}
+	if e.err == nil {
+		return "codex-start read-only reporting refused: " + e.reason
+	}
+	return "codex-start read-only reporting refused (" + e.reason + "): " + e.err.Error()
+}
+
+func (e *ReadonlyReportStartError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func envHasKey(env []string, key string) bool {
+	for _, kv := range env {
+		if name, _, ok := strings.Cut(kv, "="); ok && name == key {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutEnvKey(env []string, key string) []string {
+	if !envHasKey(env, key) {
+		return env
+	}
+	return withoutEnvKeys(env, []string{key})
+}
+
+func hookReadonlyReportTokenError(env, explicit []string, hookVar string) error {
+	key := nodeclient.ReadonlyReportTokenEnv
+	if envHasKey(env, key) || envHasKey(explicit, key) {
+		return NewReadonlyReportStartError("launch_hook_active", fmt.Errorf("local read-only reporting token cannot cross the external launch hook (%s); start without the hook or without local reporting", hookVar))
+	}
+	return nil
+}
+
 // StartFile is what `personad codex-start` runs: the launcher's words (variables
 // set in front, `A=1 codex …`, then the command and its arguments) and the
 // first message. The node root keeps a same-shaped alias so its white-box
@@ -286,7 +347,9 @@ func RunStartFile(f StartFile, codex bool, p RunnerPorts) error {
 	if (f.IsolateHooks && OwnProcess(argv) == "" || readonlyWindows) && !OnRemote(argv) && !slices.Contains(argv, "--no-daemon") {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		probe := exec.CommandContext(ctx, path, "--help")
-		probe.Env = env
+		// The probe only answers capability questions; the reporting credential
+		// stays out of every spawned process that does not need it.
+		probe.Env = withoutEnvKey(env, nodeclient.ReadonlyReportTokenEnv)
 		help, err := probe.Output()
 		cancel()
 		if err == nil && strings.Contains(string(help), "--no-daemon") {
@@ -400,31 +463,41 @@ func ExecWithHook(ctx context.Context, path string, argv, env, explicit []string
 		return path, argv, env, sandbox.AgentStatus{State: sandbox.AgentOff}, nil
 	}
 	if p.HookConfigured(env) {
-		guarded, err := EnsureNoSharedDaemon(ctx, path, argv, env, p)
+		// The launch-exec hook receives the complete launch environment and can
+		// rewrite the launched process. A reporting token is a credential issued
+		// for this session's local MCP helper, so the hook boundary must fail
+		// closed instead of exposing it. The node normally disables local
+		// reporting while a hook is active; this guards a stale start file too.
+		if err := hookReadonlyReportTokenError(env, explicit, p.HookEnvVar); err != nil {
+			return "", nil, nil, sandbox.AgentStatus{}, err
+		}
+		probeEnv := withoutEnvKey(env, nodeclient.ReadonlyReportTokenEnv)
+		guarded, err := EnsureNoSharedDaemon(ctx, path, argv, probeEnv, p)
 		if err != nil {
 			return "", nil, nil, sandbox.AgentStatus{}, err
 		}
 		argv = guarded
 		home, _ := os.UserHomeDir()
 		cwd, _ := os.Getwd()
-		reqExe, reqArgv, reqEnv := path, argv, env
+		reqExplicit := withoutEnvKey(explicit, nodeclient.ReadonlyReportTokenEnv)
+		reqExe, reqArgv, reqEnv := path, argv, probeEnv
 		if !filepath.IsAbs(reqExe) && runtime.GOOS != "windows" {
 			shell, err := exec.LookPath(p.ShellProgram())
 			if err != nil {
 				return "", nil, nil, sandbox.AgentStatus{}, fmt.Errorf("codex executable %q could not be resolved for %s: %w", path, p.HookEnvVar, err)
 			}
-			carriers, extraEnv := ShellEnvCarriers(explicit)
-			reqEnv = append(slices.Clone(env), extraEnv...)
+			carriers, extraEnv := ShellEnvCarriers(reqExplicit)
+			reqEnv = append(slices.Clone(probeEnv), extraEnv...)
 			reqArgv = append([]string{shell, p.ShellFlag(shell), p.NativeScript, "persona-codex-start", cwd}, carriers...)
 			reqArgv = append(reqArgv, argv...)
 			reqExe = shell
 		}
-		hookExe, hookArgv, hookEnv, wrapped, err := p.HookApply(ctx, "codex-start", "codex", "", reqExe, reqArgv, reqEnv, cwd, home, p.IdentityDataDir(home))
+		hookExe, hookArgv, hookEnv, wrapped, err := p.HookApply(ctx, "codex-start", "codex", "", reqExe, reqArgv, withoutEnvKey(reqEnv, nodeclient.ReadonlyReportTokenEnv), cwd, home, p.IdentityDataDir(home))
 		if err != nil {
 			return "", nil, nil, sandbox.AgentStatus{}, err
 		}
 		if wrapped {
-			return hookExe, hookArgv, hookEnv, sandbox.AgentStatus{State: sandbox.AgentActive}, nil
+			return hookExe, hookArgv, withoutEnvKey(hookEnv, nodeclient.ReadonlyReportTokenEnv), sandbox.AgentStatus{State: sandbox.AgentActive}, nil
 		}
 	}
 	finalPath, finalArgv, finalEnv, st := Exec(path, argv, env, explicit, p)

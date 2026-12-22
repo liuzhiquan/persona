@@ -162,6 +162,9 @@ type TodoSupervisionGuard struct {
 	DirectionID      *string
 	DirectionIfEmpty bool
 	ExternalRun      *TodoExternalRunReview
+	// Pipeline writes the collaboration pipeline row in the same transaction as the ledger change. A conflict rolls
+	// back the whole commit, so the caller can retry from a fresh document without a half-recorded review.
+	Pipeline *TodoRolePipelineWrite
 }
 
 func (e todoStateEdit) checkSupervision(prior *time.Time) error {
@@ -223,6 +226,9 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 			}
 		}
 		if err := edit.write(ctx, tx, change, answer, TodoStateProjection{Todo: edit.row.Legacy, Supervision: &r}); err != nil {
+			return err
+		}
+		if err := putTodoRolePipelineTx(ctx, tx, r.TodoID, r.StateGuard.Pipeline); err != nil {
 			return err
 		}
 		if run := r.StateGuard.ExternalRun; run != nil {
@@ -317,6 +323,9 @@ type TodoReviewGuard struct {
 	PriorSupervisionAt *time.Time
 	Stage              *TodoReviewStage
 	CheckCompletion    func(TaskBriefRow, json.RawMessage) error
+	// Pipeline writes the collaboration pipeline row in the same transaction as the task closure and ledger, so a
+	// conflict rolls the whole review back for a retryable result.
+	Pipeline *TodoRolePipelineWrite
 }
 
 func (g TodoReviewGuard) checkDelivery(ctx context.Context, tx pgx.Tx, id string) error {
@@ -413,6 +422,9 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 		if ledger != nil {
 			err = edit.write(ctx, tx, TodoStateRecord{}, "", TodoStateProjection{Todo: legacyTodo(cur), Supervision: ledger})
 		}
+		if err == nil {
+			err = putTodoRolePipelineTx(ctx, tx, id, expected.Pipeline)
+		}
 		return nil, false, err
 	}
 	if expected.OwnerPassAt != nil {
@@ -450,6 +462,9 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 		by = DoneByReview
 	}
 	if err := writeTodoCompletion(ctx, tx, cur, edit, by, reason, at, ledger); err != nil {
+		return nil, false, err
+	}
+	if err := putTodoRolePipelineTx(ctx, tx, id, expected.Pipeline); err != nil {
 		return nil, false, err
 	}
 	return cur, true, nil

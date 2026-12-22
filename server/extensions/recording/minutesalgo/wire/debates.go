@@ -123,6 +123,7 @@ type NotedPart struct {
 // CalendarItem is a calendar or meeting entry matchCalendar scores.
 type CalendarItem struct {
 	At    time.Time
+	EndAt time.Time
 	Title string
 }
 

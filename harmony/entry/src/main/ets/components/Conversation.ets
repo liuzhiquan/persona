@@ -37,6 +37,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import type { JsonObject, ToolTurnProjection } from '../core/Domain';
 import { SessionLinks } from './SessionLinks';
+import type { SwarmCompact } from '../models/SwarmCompact';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { SessionRevision, SessionRevisionOutcome } from '../models/SessionRevision';
 import type { SessionRevisionRestore } from '../core/SessionRevision';
@@ -209,6 +210,8 @@ export struct Conversation {
   @Param liftHost: PhoneMessageLiftHost = new PhoneMessageLiftHost();
   @Param readingHeader:AgentReadingHeader | undefined=undefined;
   @Param headerOwner:string='';
+  @Param compactSwarm: SwarmCompact | undefined = undefined;
+  @Event onSwarmWorker: (row: ResourceRow) => void = () => {};
   @Param forwardState: PhoneChatForward = new PhoneChatForward();
   @Event onForwardOrigin: (row:ResourceRow, item:string) => void = () => {};
   @Param active: boolean = true;
@@ -606,7 +609,9 @@ export struct Conversation {
     return ids.some((id: string, index: number) => !native.includes(id) || id !== ordered[index]) ? ordered : [];
   }
   private composerModelAvailable(): boolean {
-    if (this.model.decision) return false;
+    const queue = this.model.modelQueue();
+    if (this.model.decision && !(queue.busy && queue.enabled)) return false;
+    if (queue.enabled || queue.pending) return true;
     if (this.isAssistantConversationRow()) return pickerAvailable(true, this.model.features);
     const identity = this.dock.sessionIdentity;
     return this.model.selected.kind === 'session' && !!(identity.model || identity.effort || identity.speed ||
@@ -2703,7 +2708,7 @@ export struct Conversation {
   }
   @Builder composerModeControl(showButton: boolean) {
     SessionComposerModeChip({ model: this.model, active: this.active && !this.dock.draftEditorOpen,
-      showButton, compact: composerModelVariant(this.composerPlacements) === 'compact', openMenuRequest: this.modeMenuRequest,
+      showButton, placementFormFactor: this.placementFormFactor, compact: composerModelVariant(this.composerPlacements) === 'compact', openMenuRequest: this.modeMenuRequest,
       onMenu: (open: boolean): void => { this.dock.modeMenuOpen = open; }
     }).layoutWeight(1)
   }
@@ -3090,6 +3095,8 @@ export struct Conversation {
     return decisionHost(!!this.model.decision, this.viewingHistory, this.model.selected.kind === 'session');
   }
   @LocalBuilder blockingContent() {
+    if (this.model.decision && !this.viewingHistory && !this.composerAvailable() &&
+      this.composerPinned('core/composer.model') && this.composerModelAvailable()) this.composerModeControl(true)
     if (this.showContextMenu && !this.composerAvailable()) Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.ink) }
       .attributeModifier(ButtonStyles.quiet).width(Tokens.touch).height(Tokens.touch).padding(0).accessibilityText(tr('more')).onClick((): void => { Haptics.tap(); this.openFallbackActions(); })
       .bindMenu(this.actionsVisible, this.actionsMenu, this.actionMenuOptions(this.actionsRequest)).id('chat.more.fallback')
@@ -3199,7 +3206,7 @@ export struct Conversation {
     }.width('100%').height('100%')
   }
   @Builder assistantModelPickerBuilder() {
-    AssistantModelSheet({ model: this.model, conversationRow: this.model.selected, startOnSwitch: this.assistantModelSwitchMode, onClose: () => { this.assistantModelSheetOpen = false; } })
+    AssistantModelSheet({ model: this.model, conversationRow: this.model.selected, placementFormFactor: this.placementFormFactor, startOnSwitch: this.assistantModelSwitchMode, onClose: () => { this.assistantModelSheetOpen = false; } })
   }
 
   @Builder importantTurnsSheetContent() { ImportantTurnsSheet({ turns: this.highlightTurns, pending: this.highlightsStore.pending, jumpingTurnId: this.highlightsStore.jumpingTurnId, onSelectTurn: (turn: HighlightTurnItem) => this.jumpToImportantTurn(turn), onRequestPreview: (turn: HighlightTurnItem) => { if (this.model.timelineHighlights === true && turn.loadPreview && turn.seq > 0) this.highlightsStore.requestPreviewFor(this.model, () => this.active, () => this.mounted, turn.id, turn.seq); }, onClose: () => { this.importantTurnsOpen = false; } }) }
@@ -3225,8 +3232,10 @@ export struct Conversation {
     Column() {
       Row() {
         Column() {
-          if (this.active && (this.model.selected.kind === 'session' || !this.sideSessionsState.isEmpty)) {
+          if (this.active && (this.model.selected.kind === 'session' || !this.sideSessionsState.isEmpty || this.compactSwarm?.expanded)) {
             SessionLinks({
+              swarm: this.compactSwarm,
+              onSwarmWorker: (row: ResourceRow): void => { if (this.active && this.admission()) this.onSwarmWorker(row); },
               model: this.model,
               active: this.active,
               sides: this.sideSessionsState,

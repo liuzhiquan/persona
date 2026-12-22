@@ -234,7 +234,7 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 		if d.Config == nil {
 			return topology("upgrade_database")
 		}
-		activeHub, err = db.Attach(ctx, d.Config.DatabaseURL, db.HubSet)
+		activeHub, err = db.Attach(ctx, d.Config.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 		if err != nil {
 			return topology("upgrade_database")
 		}
@@ -330,7 +330,7 @@ func CollectUpgradeExtensions(ctx context.Context, cfg *DatabaseConfig, policy i
 			return err
 		}
 	}
-	d, err := db.Attach(ctx, managerDB.URL, db.ManagerSet)
+	d, err := db.Attach(ctx, managerDB.URL, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return err
 	}

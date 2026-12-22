@@ -15,11 +15,14 @@ import pathlib
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts"))
+import host_bash  # noqa: E402
 _spec = importlib.util.spec_from_file_location('manifest', pathlib.Path(__file__).with_name('manifest.py'))
 manifest = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(manifest)
@@ -82,7 +85,7 @@ class PackageJunkTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
 
     def test_junk_planted_in_source_never_lands_in_tarball(self):
-        r = subprocess.run(['bash', 'scripts/extensions/package.sh', EXT_ID], cwd=self.tmp,
+        r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', EXT_ID], cwd=self.tmp,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         version = json.loads((self.tmp / 'extensions' / EXT_ID / manifest.NEW).read_text())['version']
@@ -124,7 +127,7 @@ class MontereyPackageTests(unittest.TestCase):
                     m['runtime']['command'] = command
                     m['node']['command'] = command
                     (src / manifest.NEW).write_text(json.dumps(m))
-                    r = subprocess.run(['bash', 'scripts/extensions/package.sh', extension], cwd=root,
+                    r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', extension], cwd=root,
                                        capture_output=True, text=True, timeout=300)
                     self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
                     archive = root / 'dist' / f"{extension}-{m['version']}.tar.gz"
@@ -146,7 +149,7 @@ class LooksPackageTests(unittest.TestCase):
         for name in ('package.sh', 'manifest.py', 'catalog.py', 'config_form.py', 'icons.py'):
             shutil.copy2(REPO / 'scripts' / 'extensions' / name, tmp / 'scripts' / 'extensions' / name)
         shutil.copytree(REPO / 'extensions' / 'custom-looks', tmp / 'extensions' / 'custom-looks')
-        r = subprocess.run(['bash', 'scripts/extensions/package.sh', 'custom-looks'], cwd=tmp, capture_output=True, text=True)
+        r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', 'custom-looks'], cwd=tmp, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         m = json.loads((tmp / 'extensions' / 'custom-looks' / manifest.NEW).read_text())
         wanted = {p for _, p, _ in manifest.referenced(m)}
@@ -185,7 +188,7 @@ class SkillProgramsPackageTests(unittest.TestCase):
         m = {'manifest_version': 1, 'id': self.TOOL_ID, 'name': 'Skill tool', 'version': '1.0.0', 'publisher': 'nwverse',
              'engines': {'persona': '>=202612021428'}, 'contributes': {'skills': [skill]}}
         (src / manifest.NEW).write_text(json.dumps(m))
-        r = subprocess.run(['bash', 'scripts/extensions/package.sh', self.TOOL_ID], cwd=tmp, capture_output=True, text=True,
+        r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', self.TOOL_ID], cwd=tmp, capture_output=True, text=True,
                            timeout=300)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         tarball = tmp / 'dist' / ('%s-1.0.0.tar.gz' % self.TOOL_ID)
@@ -273,7 +276,7 @@ class PreSectionHubCompatibilityTests(unittest.TestCase):
         for name in ('package.sh', 'manifest.py', 'catalog.py', 'config_form.py', 'icons.py'):
             shutil.copy2(REPO / 'scripts' / 'extensions' / name, tmp / 'scripts' / 'extensions' / name)
         shutil.copytree(REPO / 'extensions' / 'larkx', tmp / 'extensions' / 'larkx')
-        r = subprocess.run(['bash', 'scripts/extensions/package.sh', 'larkx'], cwd=tmp, capture_output=True, text=True)
+        r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', 'larkx'], cwd=tmp, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
         source = json.loads((tmp / 'extensions' / 'larkx' / manifest.NEW).read_text())
@@ -347,7 +350,7 @@ class WebBundlePackageTests(unittest.TestCase):
 
     def _run_package(self, tmp):
         return subprocess.run(
-            ['bash', 'scripts/extensions/package.sh', self.EXT_ID],
+            [host_bash.bash(), 'scripts/extensions/package.sh', self.EXT_ID],
             cwd=tmp,
             capture_output=True,
             text=True,

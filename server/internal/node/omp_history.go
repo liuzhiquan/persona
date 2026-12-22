@@ -1,13 +1,13 @@
 package node
 
 // OMP's full on-disk catalog for sessions.history (#24036). The uncapped scan and cache live in
-// server/internal/agentexec/light (history.go); this file keeps the Node-backed history projection, which applies the
+// server/internal/node/agentexec/light (history.go); this file keeps the Node-backed history projection, which applies the
 // node's ownership, scope and blocked-session rules.
 
 import (
 	"path/filepath"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"

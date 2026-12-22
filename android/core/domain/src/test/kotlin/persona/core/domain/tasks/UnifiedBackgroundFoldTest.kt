@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.ImagePayload
 import persona.core.contracts.Interaction
 import persona.core.contracts.Injected
 import persona.core.contracts.Item
@@ -23,18 +24,20 @@ import persona.core.domain.lines.chatLines
 
 /** #35466: heterogeneous unified background coalescing, settled-approval collapse and fail-visible boundaries. */
 class UnifiedBackgroundFoldTest {
-    private fun user(n: Int, text: String, source: MessageSource? = null) =
+    private fun user(n: Int, text: String, source: MessageSource? = null, queued: Boolean? = null) =
         Item("u$n", n, ts = "2026-12-20T10:00:${n.toString().padStart(2, '0')}Z", role = "user", kind = "text",
-            text = text, source = source)
+            text = text, source = source, queued = queued)
     private fun reply(n: Int, text: String = "Done") =
         Item("a$n", n, role = "assistant", kind = "text", text = text)
+    private fun assistantImage(n: Int) =
+        Item("img$n", n, role = "assistant", kind = "image", image = ImagePayload("image/png", "AA=="))
     private fun use(n: Int, tool: String, input: kotlinx.serialization.json.JsonObject? = null) =
         Item("use$n", n, role = "assistant", kind = "tool_use", toolUseId = "call$n", toolName = tool, toolInput = input)
     private fun result(n: Int, call: Int, text: String = "ok", error: Boolean? = null) =
         Item("res$n", n, role = "user", kind = "tool_result", toolUseId = "call$call", text = text, isError = error)
 
-    private fun project(items: List<Item>, folding: BackgroundFolding = BackgroundFolding(unified = true)): List<ChatLine> =
-        AssistantConversation.project(chatLines(items.map(::LineItem), LineOptions()).lines, items, folding).foreground
+    private fun project(items: List<Item>, folding: BackgroundFolding = BackgroundFolding(unified = true), inline: Boolean = false): List<ChatLine> =
+        AssistantConversation.project(chatLines(items.map(::LineItem), LineOptions()).lines, items, folding, inline).foreground
 
     private fun groups(lines: List<ChatLine>): List<UnifiedBackgroundGroup> =
         lines.mapNotNull { (it as? ChatLine.Extra)?.payload as? UnifiedBackgroundGroup }
@@ -88,6 +91,170 @@ class UnifiedBackgroundFoldTest {
         val secondGroup = all.drop(firstGroup + 1).indexOfFirst { it.isGroup() } + firstGroup + 1
         assertTrue(firstGroup < secondGroup)
         assertTrue(all.subList(firstGroup, secondGroup).any { it.id == "u6" })
+    }
+
+    @Test fun midTurnSupervisionCannotFoldAnUnansweredOwnerReply() {
+        for (queued in listOf(false, true)) {
+            val items = listOf(
+                user(1, "Please inspect this"),
+                reply(2, "An intermediate update"),
+                use(3, "Read"), result(4, 3),
+                user(5, "Background supervision", MessageSource("supervision"), queued),
+                reply(6, "The owner-facing answer"),
+            )
+            val foreground = project(items, inline = true)
+            assertTrue("The owner reply stays visible when queued=$queued", foreground.any { it.id == "a6" })
+            assertTrue(rounds(foreground).isEmpty())
+            assertTrue(groups(foreground).isEmpty())
+        }
+    }
+
+    @Test fun backgroundRoundReplyDoesNotSettleAnUnansweredOwner() {
+        for (queued in listOf(false, true)) {
+            val items = listOf(
+                user(1, "Owner question"),
+                user(2, "Background patrol", MessageSource("patrol", title = "Nightly")), reply(3, "Patrol result"),
+                user(4, "Background supervision", MessageSource("supervision"), queued),
+                reply(5, "The owner-facing answer"),
+            )
+            val foreground = project(items, inline = true)
+            assertTrue("The owner reply stays visible when queued=$queued", foreground.any { it.id == "a5" })
+            assertEquals(listOf("bg-u2"), rounds(foreground).map { it.id })
+            assertTrue(rounds(foreground).single().lines.any { it.id == "a3" })
+        }
+    }
+
+    @Test fun supervisionOnlyRoundStillFoldsWithoutAnOwnerQuestion() {
+        val items = listOf(
+            user(1, "Background supervision", MessageSource("supervision")),
+            use(2, "Read"), result(3, 2), reply(4, "Background result"),
+        )
+        val foreground = project(items, inline = true)
+        val round = rounds(foreground).single()
+        assertEquals("bg-u1", round.id)
+        assertTrue(round.lines.any { it.id == "a4" })
+        assertFalse(foreground.any { it.id == "a4" })
+    }
+
+    @Test fun supervisionAfterAnOwnerReplyStartsANewFoldedRound() {
+        val items = listOf(
+            user(1, "Owner question"), reply(2, "Owner answer"),
+            user(3, "Background supervision", MessageSource("supervision")),
+            use(4, "Read"), result(5, 4), reply(6, "Background result"),
+        )
+        val foreground = project(items, inline = true)
+        val round = rounds(foreground).single()
+        assertEquals("bg-u3", round.id)
+        assertTrue(round.lines.any { it.id == "a6" })
+        assertTrue(foreground.any { it.id == "u1" })
+        assertTrue(foreground.any { it.id == "a2" })
+        assertFalse(foreground.any { it.id == "a6" })
+    }
+
+    @Test fun assistantImageSettlesOwnerBeforeNewSupervision() {
+        val items = listOf(
+            user(1, "Draw a chart"), assistantImage(2),
+            user(3, "Background supervision", MessageSource("supervision")),
+            use(4, "Read"), result(5, 4), reply(6, "Background result"),
+        )
+        val foreground = project(items, inline = true)
+        val round = rounds(foreground).single()
+        assertEquals("bg-u3", round.id)
+        assertTrue(round.lines.any { it.id == "a6" })
+        assertFalse(foreground.any { it.id == "a6" })
+    }
+
+    @Test fun withdrawnOwnerMessageDoesNotProtectNewSupervision() {
+        val items = listOf(
+            user(1, "Withdrawn question").copy(withdrawn = true),
+            user(2, "Background supervision", MessageSource("supervision")),
+            use(3, "Read"), result(4, 3), reply(5, "Background result"),
+        )
+        val foreground = project(items, inline = true)
+        val round = rounds(foreground).single()
+        assertEquals("bg-u2", round.id)
+        assertTrue(round.lines.any { it.id == "a5" })
+        assertFalse(foreground.any { it.id == "a5" })
+    }
+
+    @Test fun absorbedRoundWithoutOwnerAnswerStaysFolded() {
+        val emptyTurns = listOf(
+            listOf(Item("a6", 6, role = "assistant", kind = "text", text = "Still working", narration = true)),
+            listOf(use(6, "Read"), result(7, 6)),
+            listOf(reply(6, " ")),
+        )
+        for (tail in emptyTurns) {
+            val items = listOf(
+                user(1, "Please inspect this"),
+                use(2, "Read"), result(3, 2),
+                user(5, "Background supervision", MessageSource("supervision"), queued = true),
+            ) + tail
+            val foreground = project(items, inline = true)
+            val round = rounds(foreground).single()
+            assertEquals("bg-u5", round.id)
+            assertTrue(groups(foreground).isEmpty())
+            assertFalse(foreground.any { line -> tail.any { it.id == line.id } })
+        }
+    }
+
+    @Test fun absorbedRoundWithoutOwnerAnswerStaysInQuietBackground() {
+        val items = listOf(
+            user(1, "Please inspect this"),
+            use(2, "Read"), result(3, 2),
+            user(5, "Background supervision", MessageSource("supervision"), queued = true),
+            Item("a6", 6, role = "assistant", kind = "text", text = "Still working", narration = true),
+        )
+        val conversation = AssistantConversation.project(
+            chatLines(items.map(::LineItem), LineOptions()).lines,
+            items,
+            folding = null,
+            inline = false,
+        )
+        assertFalse(conversation.foreground.any { it.id == "u5" || it.id == "w-u5" })
+        assertTrue(conversation.background.any { it.id == "u5" || it.id == "w-u5" })
+    }
+
+    @Test fun absorbedNonQueuedReplyClearsOwnerEmptyResponse() {
+        val items = listOf(
+            user(1, "Please inspect this"),
+            use(2, "Read"), result(3, 2),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(6, "The owner-facing answer"),
+        )
+        for (folding in listOf(BackgroundFolding(unified = true), null)) {
+            val foreground = AssistantConversation.project(
+                chatLines(items.map(::LineItem), LineOptions()).lines,
+                items,
+                folding = folding,
+                inline = true,
+            ).foreground
+            assertTrue(foreground.any { it.id == "a6" })
+            assertTrue("The answered owner must not retain a No-response card", foreground.none { it is ChatLine.EmptyResponse })
+        }
+    }
+
+    @Test fun absorbedReplyCleanupKeepsOtherUnansweredOwnerEmptyResponse() {
+        val items = listOf(
+            user(1, "Please inspect this"),
+            use(2, "Read"), result(3, 2),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(6, "The owner-facing answer"),
+            user(7, "A separate unanswered question"),
+        )
+        val foreground = project(items, inline = true)
+        val emptyResponses = foreground.filterIsInstance<ChatLine.EmptyResponse>()
+        assertEquals(listOf("u7"), emptyResponses.map { it.user.id })
+    }
+
+    @Test fun absorbedRoundFailVisibleSignalsDoNotNeedOwnerAnswer() {
+        val ownerWork = listOf(user(1, "Please inspect this"), use(2, "Read"), result(3, 2))
+        val supervision = user(5, "Background supervision", MessageSource("supervision"), queued = true)
+        val pending = project(ownerWork + supervision + use(6, "ask_user"), inline = true)
+        assertTrue("A pending question stays visible without an assistant answer", rounds(pending).isEmpty() && groups(pending).isEmpty())
+
+        val terminal = Item("n6", 6, role = "assistant", kind = "notice", text = "API Error: 502 boom")
+        val failed = project(ownerWork + supervision + terminal, inline = true)
+        assertTrue("A terminal error stays visible without an assistant answer", rounds(failed).isEmpty() && groups(failed).isEmpty())
     }
 
     @Test fun settledAskUserRoundIsClassifiedSettledApprovalAndCollapsesIntoGroup() {

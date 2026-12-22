@@ -5,13 +5,13 @@ import (
 	"log"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Claude Desktop send-through-the-app open-and-wait orchestration is sunk behind
-// desktop.DesktopOpenPort in agentexec/claude/desktop/openflow.go. This file keeps
+// desktop.DesktopOpenPort in node/agentexec/claude/desktop/openflow.go. This file keeps
 // the timing knobs, the context markers and the node adapter; the index/peer
 // readiness decision and the deadline loop live in the sink.
 

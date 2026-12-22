@@ -358,3 +358,7 @@ type feedEvent struct {
 	Minutes    int          `json:"minutes,omitempty"`
 	Attendance string       `json:"attendance,omitempty"`
 }
+
+// FeedEvent is the exported live-event shape used by process composition to
+// publish meeting_live API events.
+type FeedEvent = feedEvent

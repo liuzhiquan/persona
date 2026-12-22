@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
+	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -260,7 +261,8 @@ type extensions struct {
 	switchMu sync.Mutex
 	// packageMu serializes package changes with automatic rollback and data restoration.
 	// Registry callbacks may take a runtime lock, but must not acquire packageMu.
-	packageMu sync.Mutex
+	packageMu   sync.Mutex
+	storageGate storage.PerPluginGate
 
 	h            *Manager
 	ctx          context.Context

@@ -1,3 +1,4 @@
+import type { ModelQueueState } from '../core/QueuedModelChange';
 import type { CallFirstStartOptions, StartGateLock } from '../core/StarterCallCoordinator';
 import {
   canAcknowledgeMissingReceiptFields,
@@ -30,6 +31,7 @@ import {
   readCollaborationRoles,
   saveCollaborationRole as putModelRole
 } from '../core/CollaborationRoles';
+import { matchesHealthConsentKey } from '../core/HealthKitBridge';
 import type { CollaborationRoleCatalog, CollaborationRoleInput, CollaborationRoleTransport } from '../core/CollaborationRoles';
 import { parseBranchGroup } from '../core/RewindEdit';
 import type { HubAccess } from '../core/HubAccess';
@@ -56,6 +58,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { DemoRepository } from './DemoRepository';
 import { utf8Bytes } from '../core/TranscriptCache';
 import { feedMemoryCacheFor, purgeFeedMemoryCacheForHub } from '../core/FeedCacheSync';
+import { ForwardTransferCleanup } from './ForwardTransferCleanup';
 import { ChatDraftStore, ChatDraft, ChatOutboxEntry, DraftForwardImage, draftForwardRows } from './ChatDraftStore';
 import { clearImagePreviews } from '../platform/NativePreview';
 import { forwardPrefix, forwardOrigin, forwardGroups } from '../core/ChatForwardWire';
@@ -69,6 +72,7 @@ import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import { AgentAttentionCard } from './AgentAttention';
 import type { AssistantQuestionEvidenceRow } from './AgentAttention';
 import type { PreparedAttachmentSend } from './ChatAttachments';
+import { nativeNotifications } from '../platform/NativeNotifications';
 import { nativeLiveView } from '../platform/NativeLiveView';
 import { SessionWorkspace } from './SessionWorkspace';
 import { common } from '@kit.AbilityKit';
@@ -76,6 +80,7 @@ import { util } from '@kit.ArkTS';
 import { HubTransport, EndpointConfig, HttpFailure } from '../platform/HubTransport';
 import type { DebugMockHubLaunch } from '../platform/DebugMockHubLaunch';
 import { CredentialVault } from '../platform/CredentialVault';
+import type { CredentialRemoval } from '../platform/CredentialVault';
 import { LocalStore } from '../platform/LocalStore';
 import { SessionRelations } from './SessionRelations';
 import { SessionArchive } from './SessionArchive';
@@ -84,9 +89,9 @@ import { HubRepository, segment } from './HubRepository';
 import { backgroundActivityFolded, backgroundActivityFoldPatch, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset } from '../core/ConversationPlacements';
 import type { ComposerModelChoice, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
 import { savedPromptPlacementPatch, savedPromptPlacementReset } from '../core/SavedPromptPlacements';
-import type { UIPlacementChoice, UIPlacementFormFactor } from '../core/UIPlacementProjection';
+import type { OverallAdoptionIdentity, UIPlacementChoice, UIPlacementFormFactor, UIPlacementRegion } from '../core/UIPlacementProjection';
 import { UIPlacementReads } from '../core/UIPlacementReads';
-import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
+import type { UIPlacementEditorStatus, UIPlacementOverallOutcome, UIPlacementUndoOutcome } from '../core/UIPlacementReads';
 import { publicPlacementAccess, UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
 import { secondaryPlacementPatch, secondaryPlacementReset } from '../core/SecondaryPlacements';
 import type { SecondaryPlacementGroup, SecondaryPlacementSection } from '../core/SecondaryPlacements';
@@ -106,7 +111,7 @@ import type { HeldBlockerMeta, UndeliveredBackgroundTask } from '../core/HeldMes
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord } from './MutationStore';
-import { canonicalMutationPath } from './TaskRouteCompat';
+import { mutationItemKey } from './TaskRouteCompat';
 import { TranscriptModel } from './TranscriptModel';
 import type { TranscriptLoadState } from './TranscriptModel';
 import type { ItemsErrorKind } from '../core/ItemsLoadRecovery';
@@ -155,9 +160,10 @@ import {
   isSessionTakeoverOffered,
   parseClaudeTakeoverPlan
 } from '../core/ClaudeTakeover';
-import type { KeptHubCountsViews } from '../core/CountsView';
+import { reduceCountsViews, type KeptHubCountsViews } from '../core/CountsView';
 import { buildDeviceRegisterPayload, deviceRegisterPath } from '../core/NotificationSettings';
-import { scheduleWidgetSnapshotSync } from '../platform/NativeFormSync';
+import { preferences } from '@kit.ArkData';
+import { clearWidgetSnapshot, scheduleWidgetSnapshotSync } from '../platform/NativeFormSync';
 import { QuestionReadsBook } from '../core/QuestionReads';
 import type { QuestionReadsSnapshot } from '../core/QuestionReads';
 import type { RuntimeSessionSearchItem } from '../core/AssistantSearch';
@@ -208,6 +214,8 @@ interface PendingShareDraft {
   claim: ShareHandoffClaim;
 }
 
+type ForwardDestination = 'directory' | 'created' | 'recovery';
+
 interface ComposerSessionSnapshot {
   row: ResourceRow;
   raw: string;
@@ -217,10 +225,32 @@ interface ComposerSessionSnapshot {
 
 class LocalHealthSnapshotStorage implements HealthSnapshotBacking {
   private readonly store: LocalStore;
-  constructor(store: LocalStore) { this.store = store; }
-  get(key: string): Promise<string> { return this.store.get(key); }
-  put(key: string, value: string): Promise<void> { return this.store.put(key, value); }
-  remove(key: string): Promise<void> { return this.store.remove(key); }
+  private readonly scope: string;
+  private readonly epoch: number;
+  private readonly current: () => boolean;
+  constructor(store: LocalStore, scope: string, current: () => boolean) {
+    this.store = store;
+    this.scope = scope;
+    this.current = current;
+    this.epoch = store.revision('health:watch:types:' + scope);
+  }
+  private accepts(key: string): boolean {
+    return this.current() && this.store.accepts(key, this.epoch) &&
+      (key === 'health:watch:types:' + this.scope || key === 'health:snapshot:' + this.scope + ':summary' ||
+        key.startsWith('health:watch:snapshot:' + this.scope + ':'));
+  }
+  async get(key: string): Promise<string> {
+    if (!this.accepts(key)) return '';
+    const value = await this.store.get(key);
+    return this.accepts(key) ? value : '';
+  }
+  async put(key: string, value: string): Promise<void> {
+    if (!this.accepts(key)) throw new Error('scope_retired');
+    await this.store.put(key, value, this.epoch);
+  }
+  async remove(key: string): Promise<void> {
+    if (this.accepts(key)) await this.store.remove(key, this.epoch);
+  }
 }
 
 export class SideLandingTarget {
@@ -482,8 +512,9 @@ export class ClientModel {
   }
   async setPendingShareDraft(claim: ShareHandoffClaim, draft: string): Promise<'staged' | 'delivered' | 'retry'> {
     const envelope = claim.envelope;
-    const scope = this.scope();
+    const scope = this.scope(), pairing = this.pairingRevision();
     if (await new ChatDraftStore(this.local).acceptedShare(scope, envelope.token)) return 'delivered';
+    if (this.retired || this.pairingRequired || pairing !== this.pairingRevision()) return 'retry';
     if (this.demo || this.scope() !== scope || claim.until <= Date.now() || this.profile.id !== envelope.targetProfileId ||
       this.profile.manager !== envelope.targetManagerId) return 'retry';
     const target = new PendingContinuationDraft(this.profile.id, envelope.targetMachineId,
@@ -491,8 +522,8 @@ export class ClientModel {
     this.pendingShareDraft = { target: target, claim: claim };
     return 'staged';
   }
-  clearPendingShareDraft(): void {
-    if (this.pendingShareDraft) void this.pendingShareDraft.claim.release();
+  clearPendingShareDraft(cleanup: Promise<void>[] = []): void {
+    if (this.pendingShareDraft) cleanup.push(this.pendingShareDraft.claim.release().then((): void => {}, (): void => {}));
     this.pendingShareDraft = undefined;
   }
   hasPendingShareDraft(): boolean {
@@ -585,7 +616,8 @@ export class ClientModel {
     if (this.flushingShareTodo || !this.pendingShareTodo) return false;
     if (!this.connected && !this.demo) return false;
     const todo = this.pendingShareTodo;
-    if (todo.targetProfileId && !this.demo && this.profile.id !== todo.targetProfileId) return false;
+    const scope = this.scope(), pairing = this.pairingRevision();
+    if (todo.targetProfileId && (this.demo || this.profile.id !== todo.targetProfileId)) return false;
     if (todo.targetManagerId && !this.demo && this.profile.manager !== todo.targetManagerId) return false;
     if (this.forgettingProfiles.has(this.profile.id)) return false;
     const prefix = this.pendingShareTodoLocationPrefix;
@@ -601,7 +633,7 @@ export class ClientModel {
         todo.todoLocation,
         prefix
       );
-      if (!ok && !this.connected && !this.demo && !this.pendingShareTodo && !this.forgettingProfiles.has(this.profile.id)) {
+      if (!ok && this.scope() === scope && this.pairingRevision() === pairing && !this.connected && !this.demo && !this.pendingShareTodo && !this.forgettingProfiles.has(this.profile.id)) {
         this.pendingShareTodo = todo;
         this.pendingShareTodoLocationPrefix = prefix;
         this.pendingShareTodoRevision++;
@@ -917,6 +949,10 @@ export class ClientModel {
   revisionSessionRow(row: ResourceRow = this.selected): ResourceRow {
     return this.sessionStore.revisionSessionRow(row);
   }
+  modelQueue(row: ResourceRow = this.selected): ModelQueueState {
+    const source = row.kind === 'conversation' ? this.revisionConversationRow(row) || row : row;
+    return this.revisionSessionRow(source).modelQueue();
+  }
   revisionConversationRow(row: ResourceRow = this.selected): ResourceRow | undefined {
     return this.sessionStore.revisionConversationRow(row);
   }
@@ -961,7 +997,10 @@ export class ClientModel {
     const view = new ClientModel();
     view.detached = true;
     view.local = this.local;
-    view.vault = this.vault;
+    view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
+    view.sessionPairing = this.sessionPairing;
+    view.sessionToken = this.sessionToken;
+    view.sessionGeneration = this.sessionGeneration;
     view.context = this.context;
     view.demo = this.demo;
     view.demoRepository = this.demoRepository;
@@ -994,15 +1033,24 @@ export class ClientModel {
     return view;
   }
 
-  releaseSideOverlayModel(sideModel: ClientModel): void {
+  releaseSideOverlayModel(sideModel: ClientModel, cleanup: Promise<void>[] = []): void {
     this.sideViews.delete(sideModel);
-    sideModel.hideConversation();
+    sideModel.hideConversation(true, cleanup);
     sideModel.retired = true;
   }
 
   private syncSideViews(): void {
     this.sideViews.forEach((view: ClientModel): void => {
       if (view.retired) return;
+      const rebound = view.scope() === this.scope() && view.repository !== this.repository;
+      if (rebound) {
+        view.advanceConnection();
+        void view.detachTranscript();
+        view.repository = this.repository;
+        view.sessionToken = this.sessionToken;
+        view.sessionGeneration = this.sessionGeneration;
+        view.sessionPairing = this.sessionPairing;
+      }
       view.connected = this.connected;
       view.features = this.features.slice();
       view.viewerRole = this.viewerRole;
@@ -1019,7 +1067,9 @@ export class ClientModel {
         const latest = this.sessionStore.conversationById(sel.id, sel.machine);
         if (latest && !sel.matches(latest)) view.selected = latest;
       }
-      if (view.demo && view.isChat() && view.chatVisible) {
+      if (rebound && view.connected && !view.demo) {
+        view.connection.resumeSocketChat(true);
+      } else if (view.demo && view.isChat() && view.chatVisible) {
         void view.loadChat(view.selected);
       } else if (view.isChat() && view.selected.kind === 'session' && (view.connected || view.demo)) {
         view.refreshDecisions().catch((): void => {});
@@ -1047,7 +1097,8 @@ export class ClientModel {
   private async connectView(manager: string, key: string, generation: number, scope: string, source: HubProfile = this.profile): Promise<ClientModel> {
     let view = this.views.get(key);
     if (!view || view.retired) {
-      view = new ClientModel(); view.detached = true; view.local = this.local; view.vault = this.vault; view.context = this.context;
+      view = new ClientModel(); view.detached = true; view.local = this.local; view.context = this.context;
+      view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
       if (this.context) view.ssh.initialize(this.context);
       view.ready = this.ready; view.foreground = this.foreground; view.appearance = this.appearance; view.style = this.style; view.alerts = false;
       view.networkOnline = this.networkOnline; view.networkBearer = this.networkBearer;
@@ -1072,13 +1123,44 @@ export class ClientModel {
   }
   refreshDirectory(): Promise<void> { return this.sessionStore.refreshDirectory(); }
   private publishDirectory(): void { this.sessionStore.publishDirectory(); }
-  private retireViews(id: string = ''): void {
+  private clearOwnerExtras(): void {
+    this.messageSideRequests.clear(); this.messageCardReplies.clear(); this.computerStatusCache.clear();
+    this.activityOwner = ''; this.activityRounds = []; this.sideLanding = undefined;
+    this.resourceRows = []; this.detail = ''; this.reply = '';
+  }
+  private clearSessionProjection(): void {
+    this.sessionToken = ''; this.sessionGeneration = '';
+    this.connected = false; this.repository = undefined;
+    this.clearOwnerExtras(); this.clearPendingDecisions(); this.clearDelegatedState(); this.clearLocalMessages();
+    this.sessionStore.resetArchives(); this.sessionStore.resetNavigation('unknown', true);
+    this.sessionStore.resetDisplayState(false); this.sessionStore.invalidateTodayTokens(); this.todayTokens = 0;
+    this.resetWidgetMeetings(); this.resetCollaborationRoles(); this.questionReadsBook.reset(); this.questionReadsRevision++;
+    this.sessionsReady = false; this.sessions = []; this.conversations = []; this.machines = []; this.managers = [];
+    this.inbox = []; this.todos = []; this.knowledge = []; this.messages = []; this.selected = new ResourceRow();
+    this.features = []; this.rememberedHubModules = null; this.publicPlacementRead = undefined;
+    this.mainId = ''; this.mainMachineId = ''; this.rosterDefaultId = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = '';
+    this.draft = ''; this.draftRevision = ''; this.sourceContext = ''; this.draftLoading = false;
+    this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false;
+    this.unresolvedWrites = []; this.operationState = ''; this.sendAttempts.clear(); this.feedbackChanged();
+  }
+  private retireViews(id: string = '', cleanup: Promise<void>[] = []): void {
+    // Overlays borrow the parent's repository. Invalidate them without closing a sibling connection.
+    for (const side of Array.from(this.sideViews)) {
+      if (id && side.profile.id !== id) continue;
+      side.cancelDraftTimer(); this.releaseSideOverlayModel(side, cleanup); side.advanceConnection();
+      side.clearSessionProjection();
+    }
     for (const key of this.views.keys()) {
       const view = this.views.get(key); if (!view || id && view.profile.id !== id) continue;
       view.retired = true; view.generation++; view.selectionGeneration++;
-      view.background().catch((): void => {}); this.views.delete(key);
+      view.retireViews('', cleanup); cleanup.push(view.background().catch((): void => {}));
+      view.clearSessionProjection(); this.views.delete(key);
     }
-    this.viewTasks.clear();
+    if (!id) this.viewTasks.clear();
+    else for (const task of this.viewTasks.keys()) {
+      const owner = (JSON.parse(task) as string[])[1];
+      if ((JSON.parse(owner) as string[])[0] === id) this.viewTasks.delete(task);
+    }
   }
   private vault: CredentialVault | undefined;
   private local: LocalStore;
@@ -1233,7 +1315,15 @@ export class ClientModel {
     const plan = planMemoryTrim(this.lastMemoryTrimLevel, activePaneCount, chatVisible);
     return cache.trimToBudget(plan.markdownDocMaxEntries, plan.markdownDocMaxChars);
   }
-  private connectionFailure(error: Error): void { this.connection.connectionFailure(error); }
+  private connectionFailure(error: Error, anonymousProbe: boolean = false): void {
+    // A route probe has not presented a Hub credential. Only an authenticated dial can revoke it.
+    if (anonymousProbe && error instanceof HttpFailure && error.status === 401 &&
+      error.code !== 'cloudflare_access_required' && error.code !== 'cloudflare_access_rejected') {
+      this.connection.connectionFailure(new Error('hub_unavailable'));
+      return;
+    }
+    if (!this.rejectCredential(error)) this.connection.connectionFailure(error);
+  }
   private chatVisible: boolean = false;
   private chatVisibilityRevision: number = 0;
   private decisionsVisible: boolean = false;
@@ -1334,7 +1424,9 @@ export class ClientModel {
     return this.connection.openDebugMockHub(context, probe, spec);
   }
   initialize(context: common.UIAbilityContext): Promise<void> {
-    return this.connection.initialize(context);
+    return this.connection.initialize(context).then((): void => {
+      void ForwardTransferCleanup.resume(this.local).catch((): void => { this.error = 'cache_unavailable'; });
+    });
   }
   scope(): string { return scopeKey({ groupId: this.profile.id, managerId: this.profile.manager }); }
   target(row: ResourceRow = this.selected): string { return JSON.stringify([this.scope(), row.kind, row.machine, row.id]); }
@@ -1392,18 +1484,132 @@ export class ClientModel {
   isChat(): boolean { return this.selected.kind === 'conversation' || this.selected.kind === 'session'; }
   isAppInForeground(): boolean { return !this.retired && this.foreground; }
   isForegroundChat(): boolean { return !this.retired && this.foreground && this.chatVisible && this.isChat(); }
-  reportError(error: Error | HttpFailure): void { this.failure(error as Error); }
-  operationBlocked(path: string): boolean {
-    // Compare through canonicalMutationPath so a journal record persisted under /todos before the
-    // prefix upgrade still blocks the equivalent /tasks write afterwards (#34278). The active
-    // profile manager is the journal scope manager, so a redundant ?manager=<self> is folded with
-    // a legacy no-query record while an explicit other-manager query stays distinct.
-    const scopeManager = (this.profile?.manager || '').trim();
-    const canonical = canonicalMutationPath(path, '', scopeManager);
-    return this.unresolvedWrites.some((record: MutationRecord): boolean => canonicalMutationPath(record.path, record.method, scopeManager) === canonical);
+  reportError(error: Error | HttpFailure): void {
+    // Public callers can finish after a switch. Confirm an unattributed rejection on the
+    // current authenticated transport; never remove B's credential on a late error from A.
+    if (error instanceof HttpFailure && error.status === 401 && !error.code.startsWith('cloudflare_access_')) {
+      if (this.demo || this.retired) return;
+      const repo = this.repository, generation = this.generation, scope = this.scope();
+      if (repo?.transport && this.connected) {
+        repo.transport.request('/api/v1/managers').catch((cause: Error): void => {
+          if (this.owns(generation, scope) && this.repository === repo) this.failure(cause);
+        });
+      } else this.connection.failure(error as Error);
+      return;
+    }
+    this.failure(error as Error);
   }
-  private failure(error: Error): void { this.connection.failure(error); }
-  private saveProfiles(): Promise<void> { return this.connection.saveProfiles(); }
+  operationBlocked(path: string): boolean {
+    // Compare through the domain-independent item key so a journal record persisted under /todos
+    // before the prefix upgrade blocks the equivalent /tasks or personal-module write afterwards
+    // (#34278/#34745 H1). The active profile manager is the journal scope manager, so a redundant
+    // ?manager=<self> is folded with a legacy no-query record while an explicit other-manager query
+    // stays distinct.
+    const scopeManager = (this.profile?.manager || '').trim();
+    const canonical = mutationItemKey(path, scopeManager);
+    return this.unresolvedWrites.some((record: MutationRecord): boolean =>
+      mutationItemKey(record.path, scopeManager) === canonical);
+  }
+  private failure(error: Error): void {
+    if (!this.rejectCredential(error)) this.connection.failure(error);
+  }
+  private sessionToken: string = '';
+  private sessionGeneration: string = '';
+  private sessionPairing: number | undefined;
+  // A 401 invalidates the shared device token, not a single manager. Do not turn an edge
+  // challenge, a 403, or a failure from a retired pairing into destructive account removal.
+  private rejectCredential(error: Error): boolean {
+    if (!(error instanceof HttpFailure) || error.status !== 401 || error.code === 'cloudflare_access_required' ||
+      error.code === 'cloudflare_access_rejected') return false;
+    const id = this.profile.id;
+    if (!id || this.retired || this.demo || this.profile.debugMock ||
+      (this.sessionPairing !== undefined && this.sessionPairing !== this.pairingRevision())) return true;
+    let root: ClientModel = this;
+    while (root.directoryParent) root = root.directoryParent;
+    const rejected = this.sessionToken, expectedGeneration = this.sessionGeneration;
+    if (root.forgettingProfiles.has(id) || !root.vault || !rejected) return true;
+    const revision = root.pairingRevision(id), generation = this.generation, rootToken = root.sessionToken;
+    const current = (): boolean => !root.retired && !root.forgettingProfiles.has(id) && root.pairingRevision(id) === revision;
+    this.stopReconnect();
+    root.vault.removeIfMatches(id, rejected, expectedGeneration, async (): Promise<void> => {
+      if (!current()) return;
+      if (root.profile.id === id && root.sessionToken && root.sessionToken !== rootToken && root.sessionToken !== rejected) return;
+      await root.revokePairing(id);
+    }).then((outcome: CredentialRemoval): void => {
+      if (outcome !== 'replaced' || !current() || this.retired || this.generation !== generation ||
+        this.sessionToken !== rejected || this.sessionGeneration !== expectedGeneration) return;
+      // An overlay borrows its parent's transport. Reconnect only the stale owner, keeping its projections.
+      const parent = this.directoryParent;
+      const owner = parent && parent.sideViews.has(this) ? parent : this;
+      if (owner.profile.id !== id || owner.sessionToken !== rejected || owner.sessionGeneration !== expectedGeneration) return;
+      owner.stopReconnect(); owner.advanceConnection(); owner.connected = false;
+      void owner.detachTranscript();
+      owner.closePendingRoute(); owner.ssh.stop();
+      if (owner.repository) owner.repository.close();
+      owner.repository = undefined;
+      owner.syncSideViews();
+      owner.pairingRequired = false; owner.reconnectPaused = false; owner.error = ''; owner.scheduleReconnect();
+    }).catch((): void => {
+      if (current() && !this.retired && this.generation === generation) this.error = 'cleanup_incomplete';
+    });
+    return true;
+  }
+  private async revokePairing(id: string): Promise<void> {
+    const cleanup: Promise<void>[] = [];
+    this.retirePairing(id);
+    const revokedRevision = this.pairingRevision(id);
+    this.forgetShareTargets(id, cleanup); this.forgetHeldActions(id);
+    this.backgroundSeenStore.clearHub(id); this.clearMainBackgroundForHub(id);
+    this.countsViews = reduceCountsViews(this.countsViews, { event: 'signedOut', hub: id }); this.countsRevision++;
+    purgeFeedMemoryCacheForHub(this.local as Object, id);
+    if (this.profile.id === id) {
+      this.pairingRequired = true; this.reconnectPaused = true; this.stopReconnect();
+      if (this.draftTimer !== -1) cleanup.push(this.persistDraft());
+      this.cancelDraftTimer(); this.clearPendingSeen(); cleanup.push(this.closeTranscript()); this.releaseTerminal();
+      this.advanceConnection(); this.closePendingRoute(); this.ssh.stop(); this.repository?.close();
+      this.placementReads.disconnect(); this.privatePlacementReads.disconnect();
+      this.clearSessionProjection();
+      this.error = 'workspace_pair_again';
+      if (this.context) cleanup.push(clearWidgetSnapshot(this.context, id));
+    }
+    this.retireViews(id, cleanup); this.publishDirectory();
+    cleanup.push(nativeNotifications.clear(id), nativeLiveView.stopNow(id));
+    // A failed adapter must not release a replacement writer ahead of the others,
+    // nor report cleanup failure as a clean revocation.
+    const results = await Promise.allSettled(cleanup);
+    const cleanupFailed = results.some((result: PromiseSettledResult<void>): boolean => result.status === 'rejected');
+    if (cleanupFailed) {
+      if (!this.retired && this.profile.id === id && this.pairingRevision(id) === revokedRevision) {
+        this.error = 'cleanup_incomplete';
+      }
+      throw new Error('cleanup_incomplete');
+    }
+  }
+  private demoTransition: Promise<void> | undefined;
+  private demoTransitionGeneration: number = -1;
+  private demoContinuation: string = '';
+  private async saveProfiles(demoGeneration?: number): Promise<void> {
+    // A concurrent rename or reconnect must not queue a live selection behind the Demo commit.
+    while (demoGeneration === undefined && this.demoTransition) {
+      const transition = this.demoTransition;
+      try { await transition; } catch (_) { /* A superseded Demo save must not cancel the live selection. */ }
+      if (transition === this.demoTransition) break;
+    }
+    if (demoGeneration === undefined) return this.connection.saveProfiles();
+    const current = (): boolean => !this.retired && demoGeneration === this.generation;
+    // Change only the selection. If this is the first save after pairing, use the usual
+    // serializer to establish the registry (including display labels) first.
+    let raw = await this.local.get('profiles');
+    if (!raw && this.profiles.length && current()) {
+      await this.connection.saveProfiles();
+      raw = await this.local.get('profiles');
+    }
+    const saved = Wire.parse(raw);
+    saved['active'] = 'demo';
+    const values = new Map<string, string>(), expected = new Map<string, string>();
+    values.set('profiles', JSON.stringify(saved)); expected.set('profiles', raw);
+    await this.local.updateRecords('profiles', this.local.revision('profiles'), values, [], current, expected);
+  }
   private async applyAppearance(change: DevicePreferenceChange): Promise<boolean> {
     let saved = false;
     await this.changePreferences(async (): Promise<void> => {
@@ -1543,7 +1749,8 @@ export class ClientModel {
   private reloadOpenChatForBackgroundFold(): void {
     if (!this.isChat() || !this.transcript) return;
     if (this.transcriptKey !== this.target(this.selected)) return;
-    void this.loadChat(this.selected).catch((error: Error): void => this.failure(error));
+    const generation = this.generation, scope = this.scope();
+    void this.loadChat(this.selected).catch((error: Error): void => { if (this.owns(generation, scope)) this.failure(error); });
   }
 
   /**
@@ -1647,6 +1854,17 @@ export class ClientModel {
 
   async retryPublicPlacements(): Promise<void> {
     await this.placementReads.retry();
+  }
+
+  async applyOverallRecommendation(formFactor: UIPlacementFormFactor, selectedKeys: string[],
+    regions?: UIPlacementRegion[], expected?: OverallAdoptionIdentity): Promise<UIPlacementOverallOutcome> {
+    if (!this.connected || this.viewerRole !== 'full') return 'unavailable';
+    return this.placementReads.applyRecommendationAdoption(formFactor, selectedKeys, regions, expected);
+  }
+
+  async undoPublicProtectedPlacement(): Promise<UIPlacementUndoOutcome> {
+    if (!this.connected || this.viewerRole !== 'full') return 'unavailable';
+    return this.placementReads.undoProtected();
   }
 
   async editSecondaryPlacement(formFactor: UIPlacementFormFactor, section: SecondaryPlacementSection,
@@ -2700,6 +2918,7 @@ export class ClientModel {
   markSessionSeenOnOpen(row: ResourceRow): void { this.sessionStore.markSessionSeenOnOpen(row); }
   async select(row: ResourceRow, openConversation: boolean = true, admit?: () => boolean, onChatSelected?: () => void): Promise<void> {
     if (admit && !admit()) return;
+    if (this.retired || this.pairingRequired) throw new Error('request_updated');
     if (row.group && row.group !== this.profile.id || row.manager && row.manager !== this.profile.manager) throw new Error('request_updated');
     const generation = this.generation, scope = this.scope(), selection = ++this.selectionGeneration;
     this.cancelDraftTimer(); await this.persistDraft();
@@ -2715,7 +2934,14 @@ export class ClientModel {
     if (opened && onChatSelected) onChatSelected();
     let continuationApplied = false;
     try {
-      const saved = await new ChatDraftStore(this.local).read(this.target());
+      const target = this.target(), store = new ChatDraftStore(this.local);
+      let saved: ChatDraft, receiptRevision: number;
+      do {
+        receiptRevision = ForwardTransferCleanup.revision;
+        saved = await store.read(target);
+        if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+        if (saved.context.includes('"local_transfer"')) await ForwardTransferCleanup.restore(this.local, target, saved);
+      } while (receiptRevision !== ForwardTransferCleanup.revision);
       if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
       this.draft = saved.text; this.sourceContext = saved.context; this.draftRevision = saved.revision;
       if (this.pendingContinuationDraft) {
@@ -3462,22 +3688,28 @@ export class ClientModel {
   pauseTranscriptAutoRetry(): void {
     this.transcript?.pauseAutoRetry();
   }
-  private closeTranscript(): Promise<void> {
+  // Retire the old reader before a replacement transport can receive its late history errors.
+  // Keep the rendered transcript and actions in place until the new reader publishes.
+  private detachTranscript(): Promise<void> {
     if (this.transcriptKey) chatTrace.noteStoreLifecycle(this.transcriptKey, this.forgettingProfiles.has(this.profile.id) ? 'dropped' : 'cleared');
+    const reader = this.transcript;
+    this.transcriptOwner = undefined;
+    this.transcript = undefined;
+    this.transcriptKey = '';
+    return reader ? Promise.resolve(reader.close()).catch((): void => {}) : Promise.resolve();
+  }
+  private closeTranscript(): Promise<void> {
+    const closing = this.detachTranscript();
     this.expandedAttachments.clear();
     this.messageProjectionScope = '';
     this.exchangeProjection = undefined;
     this.projectedMessages = undefined;
     this.transcriptHistoryReady = false;
     this.resetTranscriptLoadState();
-    this.transcriptOwner = undefined;
-    const closing = this.transcript ? Promise.resolve(this.transcript.close()).catch((): void => {}) : Promise.resolve();
     this.liveTranscriptText = '';
     this.liveStreamOwnerSeq = STREAM_OWNER_UNSET;
     this.lastObservedEchoedUserSeq = -1;
     this.pendingStreamTurnReset = false;
-    this.transcript = undefined;
-    this.transcriptKey = '';
     this.planReplay = undefined;
     this.publishedSource = undefined;
     this.publishedBranchSource = undefined;
@@ -3495,7 +3727,11 @@ export class ClientModel {
     return this.loadChat(row).catch((error: Error): void => { if (current()) this.failure(error); })
       .finally((): void => { if (current()) this.chatHistoryLoading = false; });
   }
-  hideConversation(releaseTools: boolean = true): void { this.chatVisible = false; this.feedbackChanged(); this.chatHistoryLoading = false; this.chatVisibilityRevision++; this.closeTranscript(); this.clearPendingDecisions(); if (releaseTools) this.releaseTerminal(); this.persistDraft().catch((): void => { this.error = 'failed'; }); }
+  hideConversation(releaseTools: boolean = true, cleanup: Promise<void>[] = []): void {
+    this.chatVisible = false; this.feedbackChanged(); this.chatHistoryLoading = false; this.chatVisibilityRevision++;
+    cleanup.push(this.closeTranscript()); this.clearPendingDecisions(); if (releaseTools) this.releaseTerminal();
+    cleanup.push(this.persistDraft().catch((): void => { this.error = 'failed'; }));
+  }
   decisionSourceMessage(toolUseId: string): string {
     return this.transcriptKey === this.target() ? this.transcript?.decisionSource(toolUseId) || '' : '';
   }
@@ -3516,9 +3752,10 @@ export class ClientModel {
   }
   /** An earlier page that cannot be read is reported by the Load more row with its Retry, not as a page notice. */
   async loadOlder(): Promise<boolean> {
-    try { if (!this.transcript) return false; await this.transcript.older(); return true; }
+    const owner = this.transcript;
+    try { if (!owner) return false; await owner.older(); return this.transcript === owner; }
     catch (error) {
-      if (error instanceof HttpFailure && (error.status === 401 || error.status === 403)) this.failure(error as Error);
+      if (this.transcript === owner && error instanceof HttpFailure && (error.status === 401 || error.status === 403)) this.failure(error as Error);
       return false;
     }
   }
@@ -3645,60 +3882,147 @@ export class ClientModel {
     const root=this.directoryParent;
     return root && root.profile.id===this.profile.id && root.profile.hubId===this.profile.hubId ? root : this;
   }
-  canForwardTo(row:ResourceRow,ended:boolean=true,allowSelected:boolean=false):boolean {
-    if (!this.connected || (row.group && row.group!==this.profile.id) || !['session','conversation'].includes(row.kind) ||
+  canForwardTo(row: ResourceRow, ended: boolean = true, allowSelected: boolean = false,
+    destination: ForwardDestination = 'directory'): boolean {
+    const created = destination !== 'directory';
+    if ((!this.connected && destination !== 'recovery') || (row.group && row.group!==this.profile.id) || !['session','conversation'].includes(row.kind) ||
       !row.id || !row.machine || !this.profile.id) return false;
     const endpoints=this.forwardDirectory();
+    // The create reply is authoritative while the directory refresh catches up. Never
+    // use it to override a newer read-only/archive flag, or for a picker destination.
+    if (created && (row.kind !== 'session' || row.group !== this.profile.id || row.manager !== this.profile.manager)) return false;
     const current=endpoints.conversations.concat(endpoints.sessions).find((r: ResourceRow): boolean => r.kind===row.kind && r.id===row.id &&
-      r.machine===row.machine && (!r.group || r.group===this.profile.id) && (!r.manager || !row.manager || r.manager===row.manager));
+      r.machine===row.machine && (!r.group || r.group===this.profile.id) && (!r.manager || !row.manager || r.manager===row.manager)) || (created ? row : undefined);
     if(!current)return false;
     const d=current.data(), effective=this.capabilities(current), caps=Wire.object(d,'capabilities');
     if(Wire.bool(d,'deleted') || Wire.has(d,'capabilities') && !Wire.bool(caps,'send'))return false;
     if (!effective.canSend || Wire.bool(d,'archived') || Wire.bool(d,'health') || Wire.bool(d,'is_health') ||
         Wire.text(d,'space')==='health' || Wire.text(d,'purpose')==='health' || Wire.text(d,'kind')==='health') return false;
     if (!allowSelected && this.selected.machine===row.machine && (this.selected.session||this.selected.id)===(row.session||row.id)) return false;
-    if (row.kind==='conversation' || Wire.bool(d,'assistant')) return true;
+    // Retaining an accepted session’s draft is local. Do not require a live computer for it.
+    if (destination === 'recovery' || row.kind==='conversation' || Wire.bool(d,'assistant')) return true;
     const machine=endpoints.machines.find((m:ResourceRow): boolean => m.id===row.machine && (!m.group || m.group===this.profile.id));
-    return !!machine && Wire.bool(machine.data(),'online') && (ended || current.state.toLowerCase()!=='offline');
+    if (!machine) return created && current === row;
+    return Wire.bool(machine.data(),'online') && (ended || current.state.toLowerCase()!=='offline');
   }
-  async receiveForward(target:ResourceRow,refs:Record<string,Object>[],images:DraftForwardImage[],transfer:string,admit:()=>boolean,allowSelected:boolean=false):Promise<(() => Promise<boolean>) | undefined> {
+  async receiveForward(target:ResourceRow,refs:Record<string,Object>[],images:DraftForwardImage[],transfer:string,admit:()=>boolean,allowSelected:boolean=false,destination:ForwardDestination='directory'):Promise<(() => Promise<boolean>) | undefined> {
     const generation=this.connectionGeneration(),scope=this.scope();
     const key=JSON.stringify([scopeKey({groupId:this.profile.id,managerId:target.manager || this.profile.manager}),target.kind,target.machine,target.id]);
-    const current=():boolean=>admit() && this.owns(generation,scope) && this.canForwardTo(target,true,allowSelected);
+    const current=():boolean=>admit() && this.owns(generation,scope) && this.canForwardTo(target,true,allowSelected,destination);
     if(!current()) throw new Error('request_updated');
     const root=this.directoryParent || this, viewers:ClientModel[]=[root,...Array.from(root.views.values())];
     const active=viewers.filter((v: ClientModel): boolean => !!v.selected.id && v.target()===key && !v.draftLoading && !v.retired);
     for(const v of active) if(v.draftTimer!==-1){v.cancelDraftTimer();await v.persistDraft();}
     const snapshots=new Map<ClientModel,string>();
     for(const v of active)snapshots.set(v,v.draftRevision);
-    const store=new ChatDraftStore(this.local);
+    const store=new ChatDraftStore(this.local), pairing=this.pairingRevision(), hub=this.profile.id;
     let merged=await store.appendForwards(key,refs,images,transfer,current);
     if(!current())throw new Error('request_updated');
+    if (active.length && merged.context.includes('"local_transfer"')) await ForwardTransferCleanup.restore(this.local, key, merged);
     for(const v of active) if(v.target()===key && !v.retired) {
       if(v.draftRevision!==snapshots.get(v)){
         v.cancelDraftTimer();await v.persistDraft();
         merged=await store.appendForwards(key,refs,images,transfer,current);
+        await ForwardTransferCleanup.restore(this.local, key, merged);
       }
       if(!current() || v.target()!==key || v.retired)continue;
       v.draft=merged.text;v.sourceContext=merged.context;v.draftRevision=merged.revision;
     }
-    // A detached first send bypasses the outbox. Remove only this transfer on success, preserving unrelated draft text or forwards.
+    const receipt = new ForwardTransferCleanup(this.local, key, transfer, merged.context);
     return async (): Promise<boolean> => {
-      const updated = await store.removeForwardTransfer(key, transfer);
-      let pruned = !!updated;
-      const live: ClientModel[] = [root, ...Array.from(root.views.values())];
-      for (const v of live) {
-        if (v.target() !== key || v.retired || v.draftLoading) continue;
-        const currentRefs = v.draftContexts(v.sourceContext);
-        const remaining = currentRefs.filter((ref: Record<string, Object>): boolean =>
-          Wire.text(ref, 'local_transfer') !== transfer);
-        if (remaining.length === currentRefs.length) continue;
-        pruned = true;
-        v.sourceContext = remaining.length ? JSON.stringify(Wire.payload(['contexts'], [remaining])) : '';
-        if (updated && v.draftRevision === transfer) v.draftRevision = updated.revision;
-      }
-      return pruned;
+      if (this.pairingRevision(hub) !== pairing || !receipt.valid()) return false;
+      this.suppressForward(key, transfer);
+      await receipt.acknowledge();
+      return true;
     };
+  }
+  private suppressForward(key: string, transfer: string): void {
+    const root = this.directoryParent || this;
+    // Suppress every live copy synchronously, before even the receipt write can fail.
+    const live: ClientModel[] = [root, ...Array.from(root.views.values())];
+    for (const v of live) {
+      if (v.target() !== key || v.retired) continue;
+      const currentRefs = v.draftContexts(v.sourceContext);
+      const remaining = currentRefs.filter((ref: Record<string, Object>): boolean =>
+        Wire.text(ref, 'local_transfer') !== transfer);
+      if (remaining.length === currentRefs.length) continue;
+      v.sourceContext = remaining.length ? JSON.stringify(Wire.payload(['contexts'], [remaining])) : '';
+      if (v.draftRevision === transfer) v.draftRevision = v.draft || v.sourceContext ? transfer + ':settled' : '';
+    }
+  }
+
+  async quarantineForward(row: ResourceRow, refs: Record<string, Object>[], images: DraftForwardImage[], transfer: string,
+    note: string, current: () => boolean): Promise<ForwardTransferCleanup> {
+    if (!current() || !this.canForwardTo(row, true, true, 'recovery')) throw new Error('request_updated');
+    const target = this.target(row), receipt = new ForwardTransferCleanup(this.local, target, transfer, '');
+    this.suppressForward(target, transfer);
+    await receipt.stage(refs, images, note, current);
+    return receipt;
+  }
+
+  async recoverForward(row: ResourceRow, receipt: ForwardTransferCleanup, current: () => boolean): Promise<void> {
+    const key = this.target(row), root = this.directoryParent || this;
+    const allowed = (): boolean => current() && receipt.valid() && this.canForwardTo(row, true, true, 'recovery');
+    const active = [root, ...Array.from(root.views.values())].filter((v: ClientModel): boolean =>
+      v.target() === key && !v.retired && !v.draftLoading);
+    const revisions = new Map<ClientModel, string>();
+    for (const view of active) {
+      if (view.draftTimer !== -1) { view.cancelDraftTimer(); await view.persistDraft(); }
+      revisions.set(view, view.draftRevision);
+    }
+    const unchanged = (): boolean => active.every((view: ClientModel): boolean =>
+      view.target() === key && !view.retired && view.draftRevision === revisions.get(view));
+    const saved = await receipt.reject((): boolean => allowed() && unchanged());
+    receipt.release();
+    for (const view of active) {
+      if (!allowed() || view.target() !== key || view.retired || view.draftRevision !== revisions.get(view)) continue;
+      view.draft = saved.text; view.sourceContext = saved.context; view.draftRevision = saved.revision;
+    }
+  }
+
+  async reconcileForwards(checked: Set<string> = new Set<string>()): Promise<void> {
+    await this.reconcileForwardReceipts(checked, []);
+  }
+
+  private async reconcileForwardReceipts(checked: Set<string>, admitted: MutationRecord[]): Promise<void> {
+    const generation = this.connectionGeneration(), scope = this.scope(), repo = this.repo();
+    const current = (): boolean => this.owns(generation, scope) && this.repository === repo;
+    await ForwardTransferCleanup.resume(this.local, scope, async (receipt: ForwardTransferCleanup, target: string, id: string): Promise<void> => {
+      if (!current()) return;
+      const parts = JSON.parse(target) as string[];
+      if (parts[0] !== scope || parts[1] !== 'session') return;
+      const row = new ResourceRow(parts[3], '', parts[1]);
+      row.machine = parts[2]; row.group = this.profile.id; row.manager = this.profile.manager;
+      const journal = repo.mutations, staged = receipt.staged();
+      // Only a loaded journal can prove a staged send never reached admission. A crash
+      // after admission can leave the phase behind even though dispatch was possible.
+      if (journal && staged) await journal.load();
+      if (!current() || !receipt.valid()) return;
+      // finish() can prune its own terminal row. Retain the admitted object through this pass.
+      const record = journal?.record(id) || admitted.find((op: MutationRecord): boolean => op.id === id);
+      if (journal && staged) {
+        if (!record) {
+          if (this.canForwardTo(row, true, true, 'recovery')) await this.recoverForward(row, receipt, current);
+          return;
+        }
+        await receipt.submitted(record.id);
+        if (!current() || !receipt.valid()) return;
+      }
+      let state = record?.state;
+      if (state !== 'done' && state !== 'failed' && !checked.has(id) && this.features.includes('client_ops')) {
+        try { state = Wire.text(await repo.call('/api/v1/ops/' + segment(id)), 'state'); }
+        catch (_) { return; } // A missing receipt does not prove failure.
+        if (journal && record && (state === 'done' || state === 'failed')) {
+          await journal.finish(record, state, (): boolean => current() && receipt.valid() && journal.blocked().includes(record));
+          if (!current() || (journal.record(id) && journal.record(id) !== record)) return;
+          this.unresolvedWrites = journal.blocked();
+          state = record.state;
+        }
+      }
+      if (!receipt.valid() || !current()) return;
+      if (state === 'done') await receipt.acknowledge();
+      else if (state === 'failed' && this.canForwardTo(row, true, true, 'recovery')) await this.recoverForward(row, receipt, current);
+    });
   }
   async removeForward(item:string,url:string):Promise<void> {
     const before=this.sourceContext,key=this.target(),old=this.draftRevision;
@@ -3793,7 +4117,9 @@ export class ClientModel {
     }
   }
   healthSnapshotBacking(): HealthSnapshotBacking {
-    return new LocalHealthSnapshotStorage(this.local);
+    const scope = this.scope(), pairing = this.pairingRevision();
+    return new LocalHealthSnapshotStorage(this.local, scope, (): boolean =>
+      !!this.profile.id && !this.demo && !this.retired && !this.pairingRequired && this.scope() === scope && this.pairingRevision() === pairing);
   }
 
   insertDraftText(snippet: string): void {
@@ -4388,7 +4714,7 @@ export class ClientModel {
         (selected.manager && selected.manager !== this.profile.manager)) return false;
       if (!this.canCompose() && Wire.bool(data, 'deleted')) return false;
       const held = this.matchingHeldInstruction(expected, selected);
-      return !!held && (!retry || (held.state === 'failed' && !held.deleteOnly));
+      return !!held && held.waitsForWork() === expected.waitsForWork() && (!retry || (held.state === 'failed' && !held.deleteOnly));
     }
     if (!this.features.includes('agent_message_hold')) return false;
     if (!row.machine || !(row.session || row.id) || (row.group && row.group !== this.profile.id) ||
@@ -4399,7 +4725,7 @@ export class ClientModel {
       !capabilities.readOnly && !Wire.bool(data, 'deleted');
     if (!this.canCompose() && !heldPlaceholder) return false;
     const held = this.matchingHeldInstruction(expected, row);
-    return !!held && held.text === expected.text && held.images === expected.images && held.computer === expected.computer &&
+    return !!held && held.waitsForWork() === expected.waitsForWork() && held.text === expected.text && held.images === expected.images && held.computer === expected.computer &&
       held.at === expected.at && (!retry || (held.state === 'failed' && !held.deleteOnly));
   }
   private matchingHeldInstruction(expected: HeldAgentMessage, row: ResourceRow): HeldAgentMessage | undefined {
@@ -4429,6 +4755,12 @@ export class ClientModel {
     return '/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/held/' + segment(id);
   }
   async actOnHeld(message: ChatMessage, retry: boolean, admit?: () => boolean): Promise<void> {
+    // The same delivery control retries failed messages but only interrupts for a waiting one.
+    // The server still owns that message; neither post it again nor mark it delivered here.
+    if (retry && message.held?.waitsForWork()) {
+      await this.stop((): boolean => (!admit || admit()) && !this.hasCompactionInFlight() && this.canActOnHeld(message, false));
+      return;
+    }
     if (admit && !admit() || !this.canActOnHeld(message, retry) || !message.held) return;
     const row = this.selected, expected = message.held, id = expected.id, path = this.heldActionPath(id, expected);
     const repo = this.repo(), scope = this.scope(), generation = this.generation, hub = this.profile.id, pairing = this.pairingRevision();
@@ -4594,13 +4926,15 @@ export class ClientModel {
         }
       }
       if (current()) {
+        await this.reconcileForwards();
+        if (!current()) return;
         this.unresolvedWrites = repo.mutations?.blocked() || [];
         await this.restoreOutbox(generation, scope);
-        await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
+        if (current()) await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
       }
       return;
     }
-    const records = (repo.mutations?.blocked() || []).slice();
+    const admitted = (repo.mutations?.blocked() || []).slice(), records = admitted.slice();
     for (const entry of await new ChatDraftStore(this.local).list(scope)) if (['pending', 'unknown'].includes(entry.state) && !records.some((record: MutationRecord): boolean => record.id === entry.id) && !this.activeMessages.has(entry.id)) { const record = new MutationRecord(); record.id = entry.id; record.state = entry.state; records.push(record); }
     for (const record of records) {
       if (!current()) return;
@@ -4629,9 +4963,10 @@ export class ClientModel {
         /* A missing receipt never proves that a write did not execute. */
       }
     }
+    if (current()) await this.reconcileForwardReceipts(new Set<string>(records.map((record: MutationRecord): string => record.id)), admitted);
     if (current()) { this.unresolvedWrites = repo.mutations?.blocked() || [];
       await this.restoreOutbox(generation, scope);
-      await this.loadOfflineQueueForCurrentChat(generation, scope, this.target()); }
+      if (current()) await this.loadOfflineQueueForCurrentChat(generation, scope, this.target()); }
   }
   async acknowledgeWrite(id: string): Promise<void> {
     const repo = this.repo(), generation = this.generation, scope = this.scope();
@@ -4642,6 +4977,7 @@ export class ClientModel {
         const state = Wire.text(result, 'state'), record = repo.mutations?.blocked().find((item: MutationRecord): boolean => item.id === id);
         if (state !== 'unknown') {
           if (record && ['done', 'failed', 'pending'].includes(state)) await repo.mutations?.finish(record, state);
+          if (current() && (state === 'done' || state === 'failed')) await this.reconcileForwardReceipts(new Set<string>(), record ? [record] : []);
           if (!current()) return;
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === id);
           if (entry && state === 'done') await this.completeLocalDelivery(entry, scope, repo, generation);
@@ -4798,7 +5134,36 @@ export class ClientModel {
     }
     if (demo) void this.refreshTodayTokens(demo, this.generation, this.scope());
   }
-  useDemo(): void {
+  async useDemo(preserveContinuation: boolean = false): Promise<void> {
+    if (this.demoTransition && this.demoTransitionGeneration === this.generation) {
+      if (preserveContinuation) this.demoContinuation = this.pendingContinuation;
+      return this.demoTransition;
+    }
+    if (this.demo || this.retired) return;
+    this.demoContinuation = preserveContinuation ? this.pendingContinuation : '';
+    this.demoTransitionGeneration = this.generation;
+    const transition = this.activateDemo();
+    this.demoTransition = transition;
+    try { await transition; } finally {
+      if (this.demoTransition === transition) { this.demoTransition = undefined; this.demoContinuation = ''; }
+    }
+  }
+  private async activateDemo(): Promise<void> {
+    if (!this.detached && (this.context || this.profiles.length)) {
+      const generation = this.generation;
+      try {
+        await this.saveProfiles(generation);
+      } catch (_) {
+        if (generation === this.generation) this.error = 'cache_unavailable';
+        return;
+      }
+      if (this.retired || generation !== this.generation) return;
+    }
+    if (this.draftTimer !== -1) void this.persistDraft().catch((): void => {});
+    this.clearOwnerExtras(); this.sessionToken = ''; this.sessionGeneration = '';
+    if (this.pendingContinuation !== this.demoContinuation) this.pendingContinuation = '';
+    this.pendingXiaoYiRoute = ''; this.notificationTarget = '';
+    if (this.pendingShareHandoff) { void this.pendingShareHandoff.release(); this.pendingShareHandoff = undefined; }
     this.ssh.stop(); this.stopReconnect(); this.closePendingRoute(); this.cancelDraftTimer(); this.flushBackgroundCallbacks().catch((): void => {}); this.closeTranscript(); this.releaseTerminal(); this.retireViews(); this.repository?.close(); this.generation++; this.selectionGeneration++;
     this.placementReads.disconnect();
     this.privatePlacementReads.disconnect();
@@ -5307,16 +5672,19 @@ export class ClientModel {
   clearWithdrawnNotice(id: string): void { this.messaging.clearWithdrawnNotice(id); }
 
   private advanceConnection(): number {
+    this.sessionToken = ''; this.sessionGeneration = '';
     this.offlineQueueBusy = false;
     this.generation++;
     this.selectionGeneration++;
     return this.generation;
   }
 
-  private pruneShareTargets(keep: boolean, profile: HubProfile): void {
-    if (!keep) this.pendingContinuationDraft = undefined;
-    const targetScope = this.demo ? 'demo' : profile.id;
-    if (this.pendingShareDraft && this.pendingShareDraft.target.profileScope !== targetScope) {
+  private prepareScopeSwitch(keep: boolean, profile: HubProfile): void {
+    this.sessionPairing = this.pairingRevision(profile.id);
+    if (this.vault) this.vault.pendingSession = { hubId: profile.id };
+    if (!keep) { this.clearOwnerExtras(); this.pendingContinuationDraft = undefined; }
+    const targetScope = profile.id;
+    if (this.pendingShareDraft && (this.pendingShareDraft.target.profileScope !== targetScope || this.pendingShareDraft.target.managerId !== profile.manager)) {
       this.clearPendingShareDraft();
     }
     if (this.pendingShareTodo && this.pendingShareTodo.targetProfileId && this.pendingShareTodo.targetProfileId !== profile.id) {
@@ -5325,17 +5693,22 @@ export class ClientModel {
     }
   }
 
-  private forgetShareTargets(id: string): void {
-    const remainingOtherHubs = this.profiles.filter((item: HubProfile): boolean => item.id !== id).length;
-    if (this.pendingShareHandoff && (this.pendingShareHandoff.envelope.targetProfileId === id || this.profile.id === id || (!this.pendingShareHandoff.envelope.targetProfileId && remainingOtherHubs === 0))) {
-      void this.pendingShareHandoff.release();
+  private forgetShareTargets(id: string, cleanup: Promise<void>[] = []): void {
+    const unscoped = this.profile.id === id || !this.profiles.some((item: HubProfile): boolean => item.id !== id);
+    const belongs = (target: string): boolean => target ? target === id : unscoped;
+    if (this.profile.id === id) this.clearOwnerExtras();
+    if (this.pendingContinuationDraft?.profileScope === id) this.pendingContinuationDraft = undefined;
+    if (this.pendingContinuation && decodeContinuationState(this.pendingContinuation)?.profileScope === id) this.pendingContinuation = '';
+    nativePushKit.forgetHub(id);
+    if (this.pendingShareHandoff && belongs(this.pendingShareHandoff.envelope.targetProfileId)) {
+      cleanup.push(this.pendingShareHandoff.release().then((): void => {}, (): void => {}));
       this.pendingShareHandoff = undefined;
       this.pendingShareHandoffRevision++;
     }
-    if (this.pendingShareDraft && (this.pendingShareDraft.target.profileScope === id || this.profile.id === id || (!this.pendingShareDraft.target.profileScope && remainingOtherHubs === 0))) {
-      this.clearPendingShareDraft();
+    if (this.pendingShareDraft && belongs(this.pendingShareDraft.target.profileScope)) {
+      this.clearPendingShareDraft(cleanup);
     }
-    if (this.pendingShareTodo && (this.pendingShareTodo.targetProfileId === id || this.profile.id === id || (!this.pendingShareTodo.targetProfileId && remainingOtherHubs === 0))) {
+    if (this.pendingShareTodo && belongs(this.pendingShareTodo.targetProfileId)) {
       this.pendingShareTodo = undefined;
       this.pendingShareTodoLocationPrefix = '';
       this.pendingShareTodoRevision++;
@@ -5435,7 +5808,7 @@ export class ClientModel {
   private connectionHost(): ClientConnectionHost {
     return {
       advanceConnection: (): number => this.advanceConnection(),
-      pruneShareTargets: (keep: boolean, profile: HubProfile): void => this.pruneShareTargets(keep, profile),
+      pruneShareTargets: (keep: boolean, profile: HubProfile): void => this.prepareScopeSwitch(keep, profile),
       forgetShareTargets: (id: string): void => this.forgetShareTargets(id),
       clearLocalMessages: (): void => this.clearLocalMessages(),
       forgetHeldActions: (id: string): void => this.forgetHeldActions(id),
@@ -5452,6 +5825,13 @@ export class ClientModel {
       sideViews: (): Set<ClientModel> => this.sideViews,
       peerConnection: (view: ClientModel): ClientConnectionController => view.connection,
       vault: (): CredentialVault | undefined => this.vault,
+      setSessionToken: (token: string): void => {
+        const session = this.vault?.pendingSession;
+        this.sessionToken = token;
+        this.sessionGeneration = session && session.hubId === this.profile.id ? session.generation || '' : '';
+        if (this.vault) this.vault.pendingSession = undefined;
+      },
+      sessionMatches: (token: string): boolean => this.sessionToken === token,
       repository: (view?: ClientModel): HubRepository | undefined => (view || this).repository,
       connectHubSocket: (transport: HubTransport, hubId: string, owns: () => boolean, confirm: (() => boolean) | undefined, dialFailure: (cause: Error) => void): Promise<boolean> => this.connectHubSocket(transport, hubId, owns, confirm, dialFailure),
       clearPendingDecisions: (): void => this.clearPendingDecisions(),
@@ -5488,7 +5868,7 @@ export class ClientModel {
       countsViewsKey: (hubId: string): string => this.countsViewsKey(hubId),
       agentsDisplayKey: (hubId: string): string => this.agentsDisplayKey(hubId),
       restoreSnapshot: (generation: number, scope: string): Promise<void> => this.restoreSnapshot(generation, scope),
-      connectionFailure: (error: Error): void => this.connectionFailure(error),
+      connectionFailure: (error: Error, anonymousProbe?: boolean): void => this.connectionFailure(error, anonymousProbe),
       applyCountsRosterReconcile: (hub: string): void => this.applyCountsRosterReconcile(hub),
       flushNotification: (): Promise<void> => this.flushNotification(),
       transcriptKey: (): string => this.transcriptKey,
@@ -5609,5 +5989,14 @@ export class ClientModel {
     };
   }
 }
+
+// Health consent lives outside the RDB. Enumerate all managers, including inactive ones.
+ClientModel.registerForgetHook(async (id: string, context: common.Context): Promise<void> => {
+  const store = await preferences.getPreferences(context, 'persona_health_kit_sync');
+  for (const key of Object.keys(store.getAllSync())) {
+    if (matchesHealthConsentKey(key, id)) store.deleteSync(key);
+  }
+  await store.flush();
+});
 
 export const client = new ClientModel();

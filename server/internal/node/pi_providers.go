@@ -1,7 +1,7 @@
 package node
 
 // pi and Persona's model providers (#8194). The pure catalog-to-pi mapping lives in
-// server/internal/agentexec/light/provider.go; this file keeps the Node-side secret pulls (ensureManaged) and the
+// server/internal/node/agentexec/light/provider.go; this file keeps the Node-side secret pulls (ensureManaged) and the
 // manager default lookup over the node's peer.
 
 import (
@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

@@ -118,6 +118,24 @@ describe("ContextMeter + lazy SessionInsightsPopover", () => {
     expect(section()?.querySelector('[role="progressbar"]')).toBeNull();
     expect(dialog.querySelector("[data-insights-tokens]")?.textContent).toContain("13.5K");
   });
+  it("folds the token and performance details with the shared section header", async () => {
+    let h = emptyRateHistory();
+    h = recordTokens(h, { turn: "t1", tokens: 40, at: 1000, now: 1000 });
+    h = recordTokens(h, { turn: "t1", tokens: 340, at: 7000, now: 7000 });
+    saveRateHistory("m1/s1", h);
+    await mount(<ContextMeter session={baseSession} items={sampleItems} />);
+    await act(async () => host.querySelector("button")!.click());
+    const dialog = await waitForPopover();
+    for (const name of ["tokens", "performance"]) {
+      const fold = dialog.querySelector(`[data-insights-${name}]`)!;
+      const header = fold.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+      expect(header.getAttribute("aria-expanded")).toBe("false");
+      expect(fold.querySelector("dl")!.closest("[inert]")).not.toBeNull();
+      await act(async () => header.click());
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+      expect(fold.querySelector("dl")!.closest("[inert]")).toBeNull();
+    }
+  });
   it("opens the lazy popover on click and displays context, tokens, cache hit rate, multi-model, and speed", async () => {
     let h = emptyRateHistory();
     h = recordTokens(h, { turn: "t1", tokens: 40, at: 1000, now: 1000 });

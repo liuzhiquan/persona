@@ -25,6 +25,7 @@ import (
 type Host interface {
 	platform.Base
 	platform.Routes
+	platform.ModelSource
 
 	// AnswerRefusal is why a review card refuses r before anything is sent (it takes no edited text and no sender), in
 	// the errors the card routes answer with 400; nil when it takes r.

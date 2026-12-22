@@ -40,6 +40,7 @@
     },
     "args": ["node"],
     "machines": "machines",
+    "keep_running": "lease",
     "permissions": {
       "files": true,
       "macos_privacy": true

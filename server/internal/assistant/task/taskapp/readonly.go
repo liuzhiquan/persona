@@ -56,6 +56,42 @@ func OwnerReadonlyApproval(rows []db.TodoDecisionRow, readonlyAt time.Time) (tim
 	return time.Time{}, false
 }
 
+// AdvanceReadonlyFallback tracks the latest non-resume agent link timestamp separately
+// from an answer_resume lower bound so a resumed legacy row without a prior dispatch
+// record still preserves a post-resume cutoff while earlier dispatches remain intact.
+func AdvanceReadonlyFallback(primary, resume time.Time, source string, linkedAt time.Time) (time.Time, time.Time) {
+	if source == "answer_resume" {
+		if linkedAt.After(resume) {
+			resume = linkedAt
+		}
+		return primary, resume
+	}
+	if linkedAt.After(primary) {
+		primary = linkedAt
+	}
+	return primary, resume
+}
+
+// ResolveReadonlyFallback prefers the non-resume dispatch timestamp when present and falls
+// back to the answer_resume lower bound only when no non-resume link was recorded.
+func ResolveReadonlyFallback(primary, resume time.Time) time.Time {
+	if !primary.IsZero() {
+		return primary
+	}
+	return resume
+}
+
+// ReadonlyAgentsFallback resolves the fallback readonly timestamp across a slice of linked
+// agent records indexed by at without pulling assistant root types into taskapp.
+func ReadonlyAgentsFallback(n int, at func(int) (source string, linkedAt time.Time)) time.Time {
+	var primary, resume time.Time
+	for i := range n {
+		source, linkedAt := at(i)
+		primary, resume = AdvanceReadonlyFallback(primary, resume, source, linkedAt)
+	}
+	return ResolveReadonlyFallback(primary, resume)
+}
+
 // PermissionRank orders modes by the authority retained across a provider or launcher switch.
 func PermissionRank(mode string, readonly bool) int {
 	switch m := strings.TrimSpace(mode); m {

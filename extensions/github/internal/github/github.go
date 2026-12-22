@@ -165,18 +165,16 @@ func (c *Connector) noteRateFor(gen uint64, h http.Header) {
 		return // an answer from the previous account cannot set the new account's rate state
 	}
 	switch h.Get("X-RateLimit-Resource") {
+	case "", "core":
+		c.rateLow, c.rateReset = low, until
 	case "search":
 		c.searchLow, c.searchReset = low, until
-	default:
-		c.rateLow, c.rateReset = low, until
 	}
 }
 
 // ratesLow says whether to save core requests (only notifications are polled).
 func (c *Connector) ratesLow() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.rateLow && time.Now().Before(c.rateReset)
+	return !c.limitedUntil(time.Now()).IsZero()
 }
 
 // searchQuotaLow says whether the separate Search API quota is nearly gone.
@@ -237,14 +235,26 @@ func (c *Connector) notePauseFor(gen uint64, h http.Header, err error) {
 	}
 }
 
-// limitedUntil returns the active connector-wide pause, or zero.
+// limitedUntil is when the core quota's low state or the connector-wide pause stops holding requests back, zero
+// when neither is active.
 func (c *Connector) limitedUntil(now time.Time) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pausedUntil.After(now) {
-		return c.pausedUntil
+	var until time.Time
+	if c.rateLow && now.Before(c.rateReset) {
+		until = c.rateReset
 	}
-	return time.Time{}
+	if c.pausedUntil.After(now) && c.pausedUntil.After(until) {
+		until = c.pausedUntil
+	}
+	return until
+}
+
+// pauseLeft is how long the explicit GitHub-requested pause still holds, independent of the core quota's low state.
+func (c *Connector) pauseLeft() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(time.Until(c.pausedUntil), 0)
 }
 
 func (c *Connector) clearRateStateLocked() {
@@ -566,7 +576,8 @@ func (c *Connector) request(ctx context.Context, method, path string, hdr http.H
 		return 0, nil, err
 	}
 	gen := c.authGeneration()
-	read := method == http.MethodGet || method == http.MethodHead
+	read := method == http.MethodGet || method == http.MethodHead ||
+		(method == http.MethodPost && path == "/graphql" && readOnlyGraphQL(body))
 	if expected, ok := ctx.Value(authEpochContextKey{}).(uint64); ok && expected != gen {
 		return 0, nil, ErrAccountChanged
 	}

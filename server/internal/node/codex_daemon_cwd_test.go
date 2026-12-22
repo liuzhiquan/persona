@@ -75,7 +75,7 @@ mv "$CODEX_HOME/fixture.sock" "$CODEX_HOME/app-server-control/app-server-control
 	t.Cleanup(func() { _ = server.Close() })
 
 	start := func(ctx context.Context, cwd string) (*codexPreparedThread, error) {
-		return n.prepareCodexEffort(ctx, &herdrHost{}, []string{cli}, cwd, modelExecution{})
+		return n.prepareCodexEffort(ctx, &herdrHost{}, []string{cli}, cwd, modelExecution{}, "")
 	}
 	type startResult struct {
 		thread *codexPreparedThread

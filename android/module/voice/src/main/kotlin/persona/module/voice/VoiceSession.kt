@@ -77,6 +77,8 @@ internal class VoiceSession(
     private var readyJob: Job? = null
     private var audible = false
     @Volatile private var inputRate = 16_000
+    /** Holds the microphone's last seconds while a dropped call reconnects, so what the user said then is not lost. */
+    private val uplink = VoiceUplink()
     /** What this connection's extension was last told of echo cancellation (`start` or `audio_capabilities`). */
     private var saidEcho: Boolean? = null
     private val barge = VoiceBargeIn()
@@ -187,18 +189,19 @@ internal class VoiceSession(
         return until != 0L && nowMs() < until
     }
 
-    private val microphone = object : VoiceAudio.Listener {
+    /** The microphone opened at [rate] Hz: its frames say so, whatever the current connection asks for. */
+    private inner class Microphone(private val rate: Int) : VoiceAudio.Listener {
         override fun onFrame(pcm: ByteArray, length: Int, level: Float) {
             if (stopped) return
-            // Only to a connection that is ready: while one reconnects, its start frame has to go first.
-            val up = synchronized(lock) { if (readyGeneration == generation) socket else null }
+            val up = synchronized(lock) { readyGeneration == generation }
             // Local barge-in: armed only while the voice plays to an unmuted microphone that cancels echo.
-            val armed = up != null && !muted && state.value.speaking && audio.echoCancellation == true
-            val ms = (length / 2) * 1000 / inputRate.coerceAtLeast(1)
+            val armed = up && !muted && state.value.speaking && audio.echoCancellation == true
+            val ms = (length / 2) * 1000 / rate.coerceAtLeast(1)
             if (barge.push(pcmRms(pcm, length), ms, armed)) interrupt()
             // Muted still sends: silence, so the extension's turn taking keeps running.
             if (muted) pcm.fill(0, 0, length)
-            up?.send(pcm, 0, length)
+            // Only to a connection that is ready (its start frame has to go first); until then the last seconds are held.
+            uplink.push(pcm, length, rate)
             heard.value = smoothLevel(heard.value, if (muted) 0f else level)
         }
 
@@ -269,6 +272,7 @@ internal class VoiceSession(
         val (old, wait) = synchronized(lock) {
             if (stopped || gen != generation) return
             generation++ // what the old connection still says is ignored from now on
+            uplink.hold()
             val old = socket
             socket = null
             attempt++
@@ -325,7 +329,13 @@ internal class VoiceSession(
                     avatarController.onReplyEnded()
                 }
             }
-            is VoiceEvent.Transcript -> mutable.update { it.copy(lines = it.lines.with(event)) }
+            is VoiceEvent.Transcript -> {
+                // Each connection is a new conversation numbering its lines from u1/a1 again: a later connection's
+                // ids carry its generation, so they never restate a line of an earlier one (as the web and Apple).
+                val line = if (gen == FirstGeneration) event
+                    else event.copy(id = "$gen:${event.id}", before = event.before?.let { "$gen:$it" })
+                mutable.update { it.copy(lines = it.lines.with(line)) }
+            }
             is VoiceEvent.Tool -> {
                 tools = tools.with(event, text.working)
                 val current = tools.current
@@ -340,24 +350,30 @@ internal class VoiceSession(
     }
 
     /**
-     * The extension is ready: only now do the microphone and the player start (once per call: a reconnect keeps them),
-     * and the microphone's echo cancellation is said when this connection's `start` did not already say it.
+     * The extension is ready: only now do the microphone and the player start (once per call: a reconnect keeps them,
+     * unless the restarted extension asks for other rates, when they are opened again at those), what the microphone
+     * held while reconnecting goes first, and its echo cancellation is said when this connection's `start` did not.
      */
     private fun begin(ready: VoiceEvent.Ready, gen: Int) {
         val hasAvatar = VoiceAvatarWire.FEATURE in ready.features && ready.avatar != null
-        val first = synchronized(lock) {
+        val (first, rerated) = synchronized(lock) {
             if (stopped || gen != generation || readyGeneration == gen) return
             readyGeneration = gen
             val first = !audible
+            val rerated = !first && (ready.inputRate != inputRate || ready.outputRate != outputRate)
             audible = true
             avatarNegotiated = hasAvatar
             playoutFeature = PlayoutFeature in ready.features
-            outputRate = ready.outputRate
-            first
-        }
-        if (first) {
             inputRate = ready.inputRate
-            val ok = try { audio.start(ready.inputRate, ready.outputRate, microphone) } catch (_: Exception) { false }
+            outputRate = ready.outputRate
+            first to rerated
+        }
+        if (first || rerated) {
+            val microphone = Microphone(ready.inputRate)
+            val ok = try {
+                if (first) audio.start(ready.inputRate, ready.outputRate, microphone)
+                else audio.restart(ready.inputRate, ready.outputRate, microphone)
+            } catch (_: Exception) { false }
             if (!ok) {
                 end(text.microphone)
                 return
@@ -365,9 +381,15 @@ internal class VoiceSession(
         }
         if (hasAvatar) {
             val decoder = opusDecoder
-            if (decoder != null) decoder.reset() else opusDecoder = opusDecoderFactory(ready.outputRate)
+            if (decoder != null && !rerated) decoder.reset()
+            else {
+                decoder?.close()
+                opusDecoder = opusDecoderFactory(ready.outputRate)
+            }
         }
         synchronized(lock) {
+            if (stopped || gen != generation) return // it dropped while the audio opened
+            socket?.let { uplink.open(ready.inputRate, it) }
             everReady = true
             attempt = 0
             readyJob?.cancel()
@@ -390,6 +412,7 @@ internal class VoiceSession(
     fun setMuted(on: Boolean) {
         if (stopped) return
         muted = on
+        if (on) uplink.silencePending() // said before muting and not sent yet: not sent afterwards either
         mutable.update { it.copy(muted = on) }
     }
 
@@ -485,6 +508,8 @@ internal class VoiceSession(
         val RetryDelaysMs = listOf(1_000L, 4_000L, 10_000L)
         /** A reconnect that has not said `ready` by then is given up like a dropped one. */
         const val ReadyTimeoutMs = 15_000L
+        /** The call's first connection: its caption ids are the extension's own. */
+        private const val FirstGeneration = 1
         /** Longest the PCM of a reply cut here is dropped while the extension's `clear` has not come (#33179). */
         const val PcmCutMaxMs = 2_000L
     }

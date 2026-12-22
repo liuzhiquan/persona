@@ -325,6 +325,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 	if w := n.codexWaiting[a.PaneID]; w != nil && w.id == p.id {
 		delete(n.codexWaiting, a.PaneID)
 	}
+	n.readonlyRegistryLocked().RevokePane(a.PaneID)
 	if p.engine == agyAgent {
 		candidates := append([]string(nil), p.agyCleared...)
 		p.agyCleared = nil

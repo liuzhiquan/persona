@@ -2,6 +2,7 @@
 // Records only `(hubScope, ownerManagerId, scope) -> digest` on explicit user dismissal;
 // never writes on mount or render, and automatically resurfaces when `recommendation.digest` changes.
 import { useSyncExternalStore } from "react";
+import { browserStorage } from "../../../lib/compatibility";
 import type { UIPlacementOwnerRef, UIPlacementScope } from "../../../lib/ui-placements-wire";
 
 export const OVERALL_ADOPTION_DISMISS_STORAGE_KEY = "persona.ui-layout.dismissed-recommendations.v1";
@@ -10,6 +11,9 @@ type DismissMap = Record<string, string>;
 
 const listeners = new Set<() => void>();
 let storageListenerInstalled = false;
+// Dismissals whose persistence was refused (blocked storage getter, quota or read-only writes).
+// Session-local only; a successful write or a cross-tab storage event makes storage authoritative again.
+let memoryFallback: DismissMap = {};
 
 function notify() {
   for (const listener of listeners) listener();
@@ -20,6 +24,8 @@ function installStorageListener() {
   storageListenerInstalled = true;
   window.addEventListener("storage", (event) => {
     if (event.key === null || event.key === OVERALL_ADOPTION_DISMISS_STORAGE_KEY) {
+      // Another tab's write or clear is the authoritative persisted state.
+      memoryFallback = {};
       notify();
     }
   });
@@ -29,10 +35,10 @@ function dismissKey(owner: Pick<UIPlacementOwnerRef, "hub_scope" | "manager_id">
   return `${owner.hub_scope}\u001f${owner.manager_id}\u001f${scope}`;
 }
 
-function readDismissMap(): DismissMap {
-  if (typeof window === "undefined" || !window.localStorage) return {};
+function readStoredDismissMap(storage: Storage | null): DismissMap {
+  if (!storage) return {};
   try {
-    const raw = window.localStorage.getItem(OVERALL_ADOPTION_DISMISS_STORAGE_KEY);
+    const raw = storage.getItem(OVERALL_ADOPTION_DISMISS_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -46,13 +52,28 @@ function readDismissMap(): DismissMap {
   }
 }
 
-function writeDismissMap(next: DismissMap): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(OVERALL_ADOPTION_DISMISS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota or private-mode errors; dismissal stays best-effort local state.
+function readDismissMap(): DismissMap {
+  return { ...readStoredDismissMap(browserStorage()), ...memoryFallback };
+}
+
+function writeDismissMap(next: DismissMap, key: string, digest: string): void {
+  const storage = browserStorage();
+  if (!storage) {
+    memoryFallback[key] = digest;
+    return;
   }
+  try {
+    storage.setItem(OVERALL_ADOPTION_DISMISS_STORAGE_KEY, JSON.stringify(next));
+    delete memoryFallback[key];
+  } catch {
+    // Quota or read-only storage: keep the dismissal for this session instead of rereading the stale map.
+    memoryFallback[key] = digest;
+  }
+}
+
+/** Test-only: drop session-local fallbacks so cases do not share state. */
+export function resetDismissFallbackForTests(): void {
+  memoryFallback = {};
 }
 
 export function getDismissedRecommendationDigest(
@@ -83,7 +104,7 @@ export function dismissRecommendationDigest(
   const key = dismissKey(owner, scope);
   if (map[key] === digest) return;
   map[key] = digest;
-  writeDismissMap(map);
+  writeDismissMap(map, key, digest);
   notify();
 }
 

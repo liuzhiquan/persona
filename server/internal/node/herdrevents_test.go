@@ -46,14 +46,13 @@ func TestPanesChangedResubscribes(t *testing.T) {
 }
 
 func TestHostDue(t *testing.T) {
-	herdrSig := newWatcherSignals()
-	coreSig := newWatcherSignals()
+	herdrSig, coreSig := newWatcherSignals(), newWatcherSignals()
 	n := &Node{
 		agents:  map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
 		hostSig: map[string]*watcherSignals{host.Herdr: herdrSig, host.HerdrCore: coreSig},
 	}
 	now := time.Now()
-	// Without a live stream every host is polled every tick.
+	// Without a live stream an inventory host is polled every tick.
 	if !n.hostDue(host.Herdr, now, false) {
 		t.Fatal("without an event stream herdr is polled every tick")
 	}
@@ -65,12 +64,8 @@ func TestHostDue(t *testing.T) {
 	if !n.hostDue(host.Herdr, now.Add(-slowSnapshot), false) {
 		t.Fatal("the slow snapshot still runs")
 	}
-	// herdr-core announcing a change schedules only herdr-core, not herdr (the combined engine's isolation).
-	if n.hostDue(host.Herdr, now, false) {
-		t.Fatal("herdr-core's event must not snapshot herdr")
-	}
-	if !n.hostDue(host.HerdrCore, now, true) {
-		t.Fatal("the kicked host is due")
+	if !n.hostDue(host.HerdrCore, now, true) || n.hostDue(host.Herdr, now, false) {
+		t.Fatal("only the kicked host is due")
 	}
 	// a compatible CLI state lives in the title spinner, which sends no event: its own host stays due, the other one not.
 	n.agents["t1"] = host.Agent{Agent: traexAgent, PaneID: "herdr-core:t9"}
@@ -82,10 +77,14 @@ func TestHostDue(t *testing.T) {
 	}
 }
 
-func TestHostWithoutWatcherAlwaysDue(t *testing.T) {
-	n := &Node{} // Orca has no Watcher: hostDue is true on every tick
-	if !n.hostDue(host.Orca, time.Now(), false) {
-		t.Fatal("a host without an event stream is polled every tick")
+func TestHostsWithoutWatchers(t *testing.T) {
+	n := &Node{hosts: host.NewRegistry(newTmuxHost())}
+	now := time.Now()
+	if !n.hostDue(host.Orca, now, false) || n.hostDue(host.Tmux, now, false) {
+		t.Fatal("poll inventory hosts only")
+	}
+	if !n.hostDue(host.Tmux, time.Time{}, false) || !n.hostDue(host.Tmux, now, true) {
+		t.Fatal("passive host lost its initial or requested refresh")
 	}
 }
 

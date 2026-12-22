@@ -388,9 +388,14 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // is honored — this also covers an older hub during rolling upgrade. With #15680's projection the hub instead sends
     // a non-needs_you view for user_check, so `hub` is false below and it falls through to the calm To verify layer.
     const supervisesHere = todo.supervision?.supervisor === conversation;
-    const quietOwnerAskHere = todo.quiet && (isMain || supervisesHere) &&
-      (reviewState(todo) === "user_check" ||
-        (openSupervisorNeedsUser(todo) && !input.deferred?.[decisionLaterKey(todo)]));
+    const ownsHere = isMain || supervisesHere || todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation;
+    const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
+    const quietOwnerDecision = !ownerActionDeferred && (
+      reviewState(todo) === "user_check" ||
+      openSupervisorNeedsUser(todo) ||
+      (todo.view?.section === "needs_you" && (decision || deliveryApproval || todo.view.reason === "owner_decides" || todo.view.reason === "delivery_ok"))
+    );
+    const quietOwnerAskHere = Boolean(todo.quiet && ownsHere && quietOwnerDecision);
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
     const hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
     const item: NeedsYouTask = { kind: "task", key, todo, status, asks, countsOpen };

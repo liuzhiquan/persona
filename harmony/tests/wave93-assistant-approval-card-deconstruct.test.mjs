@@ -32,7 +32,7 @@ test('Wave 93: the dock and feed delegate layout, not native actions', () => {
     assert.match(host, new RegExp(`${slot}: \\([^]*?\\): void =>\\s*this\\.${method}\\(`));
     assert.match(member(host, method), /\bButton\(|\.onClick\(/);
   }
-  for (const [action, count] of Object.entries({ Button: 59, onClick: 65, MenuItem: 6, bindMenu: 3, bindSheet: 7, accessibilityText: 43 })) {
+  for (const [action, count] of Object.entries({ Button: 58, onClick: 64, MenuItem: 6, bindMenu: 3, bindSheet: 7, accessibilityText: 42 })) {
     const pattern = new RegExp(`\\b${action}\\s*\\(`, 'g');
     assert.equal(host.match(pattern)?.length, count, action);
     assert.doesNotMatch(cards, pattern);
@@ -70,7 +70,6 @@ test('Wave 93: every ID expression retains its suffix, multiplicity and owner', 
     'tray.decision.reply_cancel.' + entry.id
     'tray.decision.reply_check.' + entry.id
     'tray.decision.reply_send.' + entry.id
-    'tray.verify.criterion.' + entry.id + '.' + opt['criterion']
     'tray.verify.return_cancel.' + entry.id
     'tray.verify.return_submit.' + entry.id
     'tray.verify.details.' + entry.id

@@ -1577,7 +1577,7 @@ export function TaskWorkspaceBoard({
             />
             <span
               data-testid="tw-direction-title"
-              className="min-w-0 flex-1 truncate text-meta font-semibold text-ink"
+              className={cx("min-w-0 flex-1 truncate text-meta", dir.uncategorized ? "font-medium text-ink-2" : "font-semibold text-ink")}
             >
               {dir.label}
             </span>
@@ -2296,7 +2296,7 @@ export function TaskWorkspaceBoard({
                             chevronSize={11}
                             chevronClassName="text-ink-3"
                           >
-                            <Icon name="archive" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+                            <Icon name="archive" size={13} stroke={2} className="shrink-0 text-ink-3" />
                             <span className="truncate">
                               {t("task-workspace.past_directions", { count: railGroups.history.length })}
                             </span>
@@ -2317,7 +2317,7 @@ export function TaskWorkspaceBoard({
                             chevronSize={11}
                             chevronClassName="text-ink-3"
                           >
-                            <Icon name="check" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+                            <Icon name="check" size={13} stroke={2} className="shrink-0 text-ink-3" />
                             <span className="truncate">
                               {t("task-workspace.done_fold_label", { count: totalDoneCount })}
                             </span>
@@ -2402,7 +2402,7 @@ export function TaskWorkspaceBoard({
                             chevronSize={11}
                             chevronClassName="text-ink-3"
                           >
-                            <Icon name="x" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+                            <Icon name="x" size={13} stroke={2} className="shrink-0 text-ink-3" />
                             <span className="truncate">
                               {t("task-workspace.cancelled_fold_label", { count: totalCancelledCount })}
                             </span>

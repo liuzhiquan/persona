@@ -17,6 +17,7 @@ type contentTaintContextKey struct{}
 const (
 	untrustedExternalContentTag    = "<untrusted_external_content"
 	reasonUntrustedExternalContent = "untrusted_external_content"
+	daemonAlertPromptHeader        = "This is an alert reported by a local daemon on this computer, not a message from the user."
 	TaintPivotBreakerTTL           = 30 * time.Minute
 )
 

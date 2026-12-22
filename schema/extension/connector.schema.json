@@ -1543,6 +1543,7 @@
         "title": {"type": "string"},
         "url": {"type": "string"},
         "at": {"type": "string", "format": "date-time"},
+        "end_at": {"type": "string", "format": "date-time", "description": "When an event or meeting ended, when known."},
         "where": {"type": "string", "description": "Where it came from (a chat id, calendar…)."},
         "projects": {"type": "array", "items": {"type": "string"}},
         "note": {"type": "string"},

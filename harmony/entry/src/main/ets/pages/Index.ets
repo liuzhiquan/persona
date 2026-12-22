@@ -22,6 +22,9 @@ import { SessionSpaceTabs } from '../components/SessionSpaceTabs';
 import { PhoneSessionHeading } from '../components/PhoneSessionHeading';
 import { AgentReadingBar } from '../components/AgentReadingBar';
 import { AgentReadingHeader } from '../models/AgentReadingHeader';
+import { PersonaStatusPill } from '../design/NormalizedPrimitives';
+import { compactSwarmDigest, SwarmCompact } from '../models/SwarmCompact';
+import type { SwarmBoardCounts } from '../core/SwarmBoard';
 import { SessionSpace } from '../models/SessionSpace';
 import { HubDemoVideo } from '../components/HubDemoVideo';
 import { PhoneFirstRun } from '../components/PhoneFirstRun';
@@ -538,6 +541,7 @@ struct Index {
         .bindContextMenu(this.backHistory(), ResponseType.LongPress).id(this.phoneAtRoot ? 'shell.spaces' : 'shell.back')
       PhoneSessionHeading({ model: this.detailModel, space: this.phoneSessionSpace, heading: this.routes.phonePageName(), slim: true,
         expand: () => this.agentReadingHeader.reveal(this.readingHeaderOwner) }).layoutWeight(1)
+      this.swarmStatus()
       this.sessionMoreButton(true)
     }.width('100%').constraintSize({ minHeight: AgentReadingHeader.slimHeight }).padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: 2, bottom: 2 }).alignItems(VerticalAlign.Center).backgroundColor(Colors.canvas)
   }
@@ -644,10 +648,44 @@ struct Index {
         .onClick(action).id(identity)
     }
   }
+  @Local private compactSwarm: SwarmCompact = new SwarmCompact();
+  private swarmOwner(): ClientModel | undefined {
+    return this.environment.foreground && this.phoneChatActionsReady &&
+      (this.phoneTop === 'session' || this.phoneTop === 'conversation') && this.detailModel.selected.kind === this.phoneTop
+      ? this.detailModel : undefined;
+  }
+  @Computed get compactSwarmKey(): string { return compactSwarmDigest(this.swarmOwner()); }
+  @Monitor('compactSwarmKey', 'routes.detailModel')
+  syncCompactSwarm(): void { this.compactSwarm.bind(this.swarmOwner()); }
+  @Computed get compactSwarmStatus(): SwarmBoardCounts | undefined {
+    const owner = this.swarmOwner();
+    return owner ? this.compactSwarm.counts(owner) : undefined;
+  }
+  @Builder swarmStatus() {
+    if (this.compactSwarmStatus) {
+      PersonaStatusPill({
+        identity: 'chat.swarm.status', showDot: true, tone: this.compactSwarmStatus.active ? 'working' : 'neutral',
+        label: String(this.compactSwarmStatus.workerCount),
+        expansionLabel: tr('swarm_compact_status').replace('{count}', String(this.compactSwarmStatus.workerCount))
+          .replace('{state}', tr(this.compactSwarmStatus.active ? 'swarm_state_working' : 'swarm_state_stopped')),
+        onExpand: (): void => {
+          const owner = this.swarmOwner();
+          if (owner) this.compactSwarm.expand(owner);
+        }
+      })
+    }
+  }
+  private openSwarmWorker(row: ResourceRow): void {
+    const owner = this.swarmOwner();
+    if (!owner || row.group !== owner.profile.id || row.manager !== owner.profile.manager) return;
+    const generation = owner.connectionGeneration(), scope = owner.scope(), source = owner.target();
+    void this.openLinkedResource(row, (): boolean => this.swarmOwner() === owner && owner.owns(generation, scope) &&
+      owner.target() === source);
+  }
   @Local private phone: ShellPhoneNavigation = new ShellPhoneNavigation({
     model: this.model, look: this.look, environment: this.environment,
     detail: (): ClientModel => this.detailModel, phoneTop: (): string => this.phoneTop,
-    pinnedCount: (): number => this.pinnedChatActions(this.phoneTop, this.phoneParam).length,
+    pinnedCount: (): number => this.pinnedChatActions(this.phoneTop, this.phoneParam).length + (this.compactSwarmStatus ? 1 : 0),
     getUIContext: (): UIContext => this.windowUI(), wide: (): boolean => this.wide(),
     phoneAtRoot: (): boolean => this.phoneAtRoot, phonePeer: (): boolean => this.phonePeer(),
     overlayOpen: (): boolean => this.anyOverlayOpen(), spacesShown: (): boolean => this.spacesShown,
@@ -829,6 +867,7 @@ struct Index {
             .fontWeight(FontWeight.Bold).fontColor(Colors.ink)
             .textAlign(TextAlign.Center).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
         } else Blank().layoutWeight(1)
+        this.swarmStatus()
         if (this.compactPaletteOnRight()) {
           Row({ space: this.phone.compactChromeGap() }) {
             if (this.phonePeer() && this.compactPeerIndex() === 0 || this.phoneTop === 'conversation') {
@@ -1373,8 +1412,10 @@ struct Index {
       this.clipboardOffer.initialize(host).catch((): void => {});
     } catch (_) { /* Clipboard offers require a live window. */ }
     this.sheets.registerDocumentScanner();
+    this.syncCompactSwarm();
   }
   aboutToDisappear(): void {
+    this.compactSwarm.dispose();
     this.workstation.dispose();
     this.attachedUI = undefined;
     this.sidebarMounted = false;
@@ -3406,7 +3447,12 @@ struct Index {
       if (['projects','project','project_tree','machine_projects'].includes(name)) {
         this.projectPage(name, param as string)
       } else if (name === 'session' || name === 'conversation') {
-        if (this.targetReady(name, param)) Conversation({ onRelated:(row:ResourceRow,anchor?:RelatedReadingPosition) => this.routes.openRelated(name,param,row,anchor), takeReturnAnchor:() => this.routes.takeRelatedAnchor(name,param), onOpenComputer:(row:ResourceRow) => {
+        if (this.targetReady(name, param)) Conversation({
+          compactSwarm: this.compactSwarm,
+          onSwarmWorker: (row: ResourceRow): void => {
+            if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.openSwarmWorker(row);
+          },
+          onRelated:(row:ResourceRow,anchor?:RelatedReadingPosition) => this.routes.openRelated(name,param,row,anchor), takeReturnAnchor:() => this.routes.takeRelatedAnchor(name,param), onOpenComputer:(row:ResourceRow) => {
           if (this.activeChild === this.childKey(name,param) && this.targetReady(name,param) && this.selectedComputer()?.key() === row.key()) this.openComputer(row);
         }, onOpenInChatScreen:(row:ResourceRow) => {
           if (this.activeChild === this.childKey(name,param) && this.targetReady(name,param) && this.selectedComputer()?.key() === row.key()) this.openInChatScreen(row);

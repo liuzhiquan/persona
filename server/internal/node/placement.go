@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log"
 	"maps"
-	"reflect"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,17 +27,7 @@ var errHostGone = errors.New("the host left the registry during the refresh")
 // a bare Node) has nothing to compare and takes h as current. Caller holds n.mu, so a removal that follows bumps
 // n.engEpoch (detachHostViews) after this answer is written and drops it again.
 func (n *Node) hostCurrent(h host.Host) bool {
-	if n.hosts == nil {
-		return true
-	}
-	cur := n.hosts.Get(h.Kind())
-	if cur == nil {
-		return false
-	}
-	if !reflect.TypeOf(cur).Comparable() || !reflect.TypeOf(h).Comparable() {
-		return false // identity cannot be established safely for non-comparable host values
-	}
-	return cur == h
+	return n.hosts == nil || host.SameHost(n.hosts.Get(h.Kind()), h)
 }
 
 // errNoHost: the node has no terminal host to look at.
@@ -61,21 +51,21 @@ type layout struct {
 // It has no agents, except a claude pane a live process still names (drivenAgentsWhileDown): the socket can vanish
 // while that process and its terminal keep running, and clearing the row made a send resume the session.
 func (n *Node) refreshHosts(ctx context.Context, only ...host.Host) error {
-	return n.refreshHostInventoryWithFailures(ctx, false, nil, only...)
+	return n.refreshHostInventoryWithFailures(ctx, false, nil, nil, only...)
 }
 
 // refreshHostsWithFailures refreshes only (or every host when empty) and reports which host kinds failed to answer.
 // host.ErrNotRunning counts as an answer (not a failure).
 func (n *Node) refreshHostsWithFailures(ctx context.Context, only ...host.Host) (map[string]bool, error) {
 	failed := map[string]bool{}
-	err := n.refreshHostInventoryWithFailures(ctx, false, failed, only...)
+	err := n.refreshHostInventoryWithFailures(ctx, false, failed, nil, only...)
 	return failed, err
 }
 
 // refreshHostInventory retains the display's tolerant refresh by default. An
 // update evidence producer must request every host and reject cached fallbacks.
 func (n *Node) refreshHostInventory(ctx context.Context, strict bool, only ...host.Host) error {
-	return n.refreshHostInventoryWithFailures(ctx, strict, nil, only...)
+	return n.refreshHostInventoryWithFailures(ctx, strict, nil, nil, only...)
 }
 
 func (n *Node) nextHostSnapSeqLocked(kind string) uint64 {
@@ -153,6 +143,7 @@ func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 		}
 	}
 	delete(n.panes, pane)
+	n.readonlyRegistryLocked().RevokePane(pane)
 	for id, alias := range n.idAlias {
 		if alias.pane == pane {
 			delete(n.idAlias, id)
@@ -171,7 +162,7 @@ func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 	n.agentsCommitted = n.agentsGen
 }
 
-func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool, failed map[string]bool, only ...host.Host) error {
+func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool, failed map[string]bool, proof *func() bool, only ...host.Host) error {
 	if n.sessionScope != nil {
 		if strict {
 			return errors.New("scoped node cannot attest complete host inventory")
@@ -236,25 +227,19 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 			if o.err != nil && !errors.Is(o.err, host.ErrNotRunning) {
 				return fmt.Errorf("incomplete host inventory %s: %w", o.kind, o.err)
 			}
+			if proof != nil && slices.ContainsFunc(o.agents, nodekit.TerminalBlocksSwitch) {
+				return fmt.Errorf("terminal host %s has active or uncertain work", o.kind)
+			}
 			if o.err == nil && !o.full {
 				return fmt.Errorf("incomplete host inventory %s: full snapshot unavailable", o.kind)
 			}
 		}
-		if len(targets) != len(all) {
-			return errors.New("partial host refresh cannot attest complete inventory")
-		}
-		for _, h := range all {
-			found := false
-			for _, target := range targets {
-				found = found || h == target
-			}
-			if !found {
-				return errors.New("host inventory target set differs from configured hosts")
-			}
-		}
 	}
-
 	n.mu.Lock()
+	if strict && !n.hosts.SameInventory(targets, seqs, n.hostSnapSeq) {
+		n.mu.Unlock()
+		return errors.New("incomplete or superseded host inventory")
+	}
 	if n.engEpoch != epoch {
 		n.mu.Unlock()
 		return errEngineChanged
@@ -321,7 +306,19 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 		return errEngineChanged
 	}
 	if !committed {
+		if strict {
+			return errors.New("host inventory merge superseded")
+		}
 		return nil
+	}
+	if proof != nil {
+		// Capture this merge. Sampling after refresh could pick up a newer,
+		// display-only fallback while the native checks are still in flight.
+		*proof = func() bool {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			return n.engEpoch == epoch && n.agentsGen == gen && n.agentsCommitted == gen && n.hosts.SameInventory(targets, seqs, n.hostSnapSeq)
+		}
 	}
 	n.backfillResume(union) // herdrresume.go
 	if snapped {
@@ -872,9 +869,11 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		}
 		look, ok := n.codexPaneIdentity(a, bound, w != nil, m, paneDeadline)
 		if w != nil {
-			n.mu.Lock()
-			w.herdr, w.titled = look.named, look.titled
-			n.mu.Unlock()
+			if ok {
+				n.mu.Lock()
+				w.herdr, w.titled = look.named, look.titled
+				n.mu.Unlock()
+			}
 			m[w.id] = a
 			continue
 		}
@@ -939,7 +938,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		if isCodexWaitID(id) && n.panes[a.PaneID] != id {
 			// The look for threads won a concurrent refresh. Follow the current binding, including a pane that left.
 			delete(m, id)
-			if bound := n.panes[a.PaneID]; bound != "" && !liveTaken(m, bound) {
+			if bound := n.panes[a.PaneID]; bound != "" && !isCodexWaitID(bound) && !liveTaken(m, bound) {
 				m[bound] = a
 			}
 		}
@@ -1109,6 +1108,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			delete(n.codexManual, pane)
 			if n.panes[pane] == thread {
 				delete(n.panes, pane)
+				n.readonlyRegistryLocked().RevokePane(pane)
 			}
 		}
 	}
@@ -1195,6 +1195,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	}
 	n.agents = m
 	n.onAgentsList = onList
+	n.revokeExitedReadonlyReportsLocked()
 	if n.lastPanes == nil {
 		n.lastPanes = map[string]string{}
 	}

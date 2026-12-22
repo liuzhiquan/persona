@@ -19,7 +19,8 @@ const (
 	goldColor    = "#CEAA54"
 	curtainSpan  = 0.55 // how far a gathered curtain reaches along the wall at each side of an opening
 	curtainFold  = 0.1
-	curtainGap   = 0.17 // what furniture keeps clear of a wall with curtains
+	curtainGap   = 0.17  // what furniture keeps clear of a wall with curtains
+	proud        = 0.005 // how far trim stands off the face it covers: two faces in one plane flicker as the model turns
 )
 
 // shade lightens (delta > 0) or darkens a #RRGGBB color by delta on each channel.
@@ -183,9 +184,13 @@ func doorShapes(center [2]float64, width, thickness, yaw, top, wallH float64, op
 		return [2]float64{center[0] + ux*along + nx*across, center[1] + uy*along + ny*across}
 	}
 	fd := max(thickness, 0.04) + 0.04
+	jambTop := dt
+	if dt > wallH-proud {
+		jambTop = wallH - proud // just under the wall's top, not in its plane
+	}
 	var out []wire.SceneShape
 	for _, s := range []float64{-1, 1} {
-		out = append(out, sceneBox(at(s*(width/2+0.025), 0), [2]float64{0.05, fd}, yaw, 0.005, 0, dt, frameColor, wire.SceneMaterialWood))
+		out = append(out, sceneBox(at(s*(width/2+0.025-proud), 0), [2]float64{0.05, fd}, yaw, 0.005, 0, jambTop, frameColor, wire.SceneMaterialWood))
 	}
 	if dt < wallH-0.05 {
 		out = append(out, sceneBox(at(0, 0), [2]float64{width + 0.1, fd}, yaw, 0.005, dt, dt+0.05, frameColor, wire.SceneMaterialWood))
@@ -211,7 +216,7 @@ func windowFrameShapes(center [2]float64, width, thickness, yaw, bottom, wallH, 
 	fd := max(thickness, 0.04) + 0.02
 	var out []wire.SceneShape
 	if bottom > 0.05 {
-		out = append(out, sceneBox(at(0), [2]float64{width + 0.06, fd + 0.02}, yaw, 0.005, bottom-0.03, bottom, windowFrame, wire.SceneMaterialMetal))
+		out = append(out, sceneBox(at(0), [2]float64{width + 0.06, fd + 0.02}, yaw, 0.005, bottom-0.03, bottom+proud, windowFrame, wire.SceneMaterialMetal))
 	}
 	for _, s := range []float64{-1, 1} {
 		out = append(out, sceneBox(at(s*(width/2-0.02)), [2]float64{0.04, fd}, yaw, 0.004, bottom, wallH, windowFrame, wire.SceneMaterialMetal))

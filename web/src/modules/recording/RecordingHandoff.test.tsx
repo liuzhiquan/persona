@@ -15,12 +15,17 @@ vi.mock("../../lib/store", async (orig) => {
   };
 });
 vi.mock("../../lib/router", async (orig) => ({ ...(await orig<typeof import("../../lib/router")>()), navigate: vi.fn() }));
+vi.mock("../../lib/sessions", async (orig) => {
+  const real = await orig<typeof import("../../lib/sessions")>();
+  return { ...real, useCompleteAgentSessions: vi.fn(real.useCompleteAgentSessions) };
+});
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 
 import { initI18n } from "../../i18n";
 import { recording } from "./module";
 import { setToken } from "../../lib/api";
 import { navigate } from "../../lib/router";
+import { useCompleteAgentSessions } from "../../lib/sessions";
 import type { Machine, Session } from "../../lib/types";
 import { toast } from "../../ui/atoms";
 import { handoffProblem, lastHandoff, meetingAgents, RecordingHandoffDialog, RecordingHandoffRow, useRecordingHandoff, type MeetingHandoff } from "./RecordingHandoff";
@@ -225,6 +230,18 @@ describe("handing a meeting to an Agent on the web (#8852)", () => {
     expect(latest).toEqual(hA);
     await act(() => root.render(<Probe recId="rec-b" />));
     expect(latest).toBeNull();
+  });
+
+  it("asks for the complete roster only while the meeting can be handed over", async () => {
+    // that hook starts the roster's read at once, whatever page is open (views/SidebarCompleteSessions.test.tsx)
+    function Probe({ canHand }: { canHand: boolean }) {
+      useRecordingHandoff(undefined, canHand);
+      return null;
+    }
+    await act(() => root.render(<Probe canHand={false} />));
+    expect(useCompleteAgentSessions).toHaveBeenLastCalledWith(false);
+    await act(() => root.render(<Probe canHand />));
+    expect(useCompleteAgentSessions).toHaveBeenLastCalledWith(true);
   });
 });
 

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -64,7 +64,7 @@ type claudeDirs struct {
 
 // procEnv is what the scan keeps from a running claude's environment: its config directory, and the API endpoint
 // and model a launcher function exported (used to tell which launcher started a claude Persona did not start).
-// The parser and its typed record live in the agentexec/claude core; the node aliases the same shape so scan and
+// The parser and its typed record live in the node/agentexec/claude core; the node aliases the same shape so scan and
 // fan-out code keeps reading its exported fields.
 type procEnv = claude.ProcEnv
 
@@ -1081,7 +1081,7 @@ func envVarRe(name string) *regexp.Regexp {
 
 func claudeEnvFlag(value string) bool { return mcpcatalog.EnvFlag(value) }
 
-// parseProcEnv is the node symbol the scan and white-box tests call; the parser core lives in agentexec/claude.
+// parseProcEnv is the node symbol the scan and white-box tests call; the parser core lives in node/agentexec/claude.
 func parseProcEnv(env string) procEnv { return claude.ParseProcEnv(env) }
 
 // scanClaudeProcesses maps this user's running claude processes to the variables procEnv keeps from their
@@ -1158,7 +1158,7 @@ func scanClaudeProcessesPS() (map[int]procEnv, bool) {
 }
 
 // parsePSEnv reads `ps -E -o pid=,command=` output: the command line is followed by the environment. The pure parse
-// lives in agentexec/claude; this wrapper keeps the node's per-pid cwd resolution of a relative --settings value.
+// lives in node/agentexec/claude; this wrapper keeps the node's per-pid cwd resolution of a relative --settings value.
 func parsePSEnv(s string) map[int]procEnv {
 	out, _ := parsePSEnvChecked(s)
 	return out
@@ -1178,7 +1178,7 @@ func parsePSEnvChecked(s string) (map[int]procEnv, bool) {
 }
 
 // isClaudeCmd: the command line runs Claude Code — its native binary, or its script under node / bun. The classifier
-// lives in the agentexec/claude core; the node keeps the symbol as a thin wrapper because process scans across
+// lives in the node/agentexec/claude core; the node keeps the symbol as a thin wrapper because process scans across
 // platform files call it.
 func isClaudeCmd(argv []string) bool { return claude.IsClaudeCmd(argv) }
 

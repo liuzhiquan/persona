@@ -25,3 +25,17 @@ type SocketRecoveryHint struct {
 func NewSocketRecoveryHint(code SocketRecoveryCode) SocketRecoveryHint {
 	return SocketRecoveryHint{Type: "error", Code: code}
 }
+
+// SocketRecoveryCodeFor is what an app gets instead of a frame of type frameType too big to send: the page to read in
+// its place (a session's items, or the session lists), a hello too large, or the frame simply unavailable.
+func SocketRecoveryCodeFor(frameType string) SocketRecoveryCode {
+	switch frameType {
+	case "items", "item_delta", "delta", "revs":
+		return SocketItemsPageRequired
+	case "machines", "sessions", "sessions_delta", "sessions_list", "session":
+		return SocketSessionsPageRequired
+	case "hello":
+		return SocketHelloTooLarge
+	}
+	return SocketFrameUnavailable
+}

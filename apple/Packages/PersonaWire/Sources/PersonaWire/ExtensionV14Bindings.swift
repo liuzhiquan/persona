@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Extracted UI v14 `$expr` bindings on `x-legacy-type` fields (`text`, `metric`, `progress`, `row`, `badge`,
 /// `stat_grid`, `cell_strip`, `matrix_grid`, `formula`, `action.values`) whose Swift generated properties remain
@@ -400,12 +402,16 @@ public final class ExtensionV14BindingCache: Sendable {
     public static let shared = ExtensionV14BindingCache()
     private static let maxEntries = 256
 
-    private struct Storage {
+    private struct Storage: Sendable {
         var map: [ExtensionView: ExtensionV14BindingMap] = [:]
         var order: [ExtensionView] = []
     }
 
+    #if canImport(os)
     private let state = OSAllocatedUnfairLock(initialState: Storage())
+    #else
+    private let state = LinuxStateLock(initialState: Storage())
+    #endif
 
     public init() {}
 

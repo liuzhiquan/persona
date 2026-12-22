@@ -239,5 +239,13 @@ describe("main conversation direct-user waiting", () => {
       "task:quiet-review-only",
       "task:released-no-view",
     ]);
+
+    const quietAskDecide = task("quiet-ask-decide", "follow_up", [], {
+      quiet: true,
+      origin: "dir-lead",
+      ask: { outcome: "decide", verdict: "Ship now?", asked_at: at },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    });
+    expect(directUserWaiting([quietAskDecide]).map((item) => item.key)).toEqual(["task:quiet-ask-decide"]);
   });
 });

@@ -170,24 +170,28 @@ export function resumeMessageHandoff(mid: string, sid: string, id: string, text?
   listenOwners();
   const k = key(mid, sid, id);
   if (scopedObservation(k)?.done) return;
-  const row = deps.getSession(mid, sid);
   let e = flights.get(k);
-  if (e && (!current(e) || e.echoed || e.settled)) return;
+  if (e && (!current(e) || e.echoed)) return;
   if (!e) {
     e = create(mid, sid, id);
     if (text) e.text = text;
     e.phase = "delivered";
   }
   if (e.phase === "failed") return;
-  e.handoff = true;
-  e.state = row ? activityOf(row) : e.state;
-  e.since = row?.state_since ?? e.since;
-  e.work = row?.work?.phase ?? e.work;
-  e.failure = row?.failure_reason ?? e.failure;
-  if (e.phase !== "sending") e.phase = "delivered";
-  e.feedback = e.phase === "sending" ? "sending" : "processing";
-  wait(e);
-  publish();
+  // The session becoming active can settle feedback before an echo reaches the transcript.
+  if (!e.settled) {
+    const row = deps.getSession(mid, sid);
+    e.handoff = true;
+    e.state = row ? activityOf(row) : e.state;
+    e.since = row?.state_since ?? e.since;
+    e.work = row?.work?.phase ?? e.work;
+    e.failure = row?.failure_reason ?? e.failure;
+    if (e.phase !== "sending") e.phase = "delivered";
+    e.feedback = e.phase === "sending" ? "sending" : "processing";
+    wait(e);
+    publish();
+  }
+  return () => Boolean(e.echoed);
 }
 export function settleMessageEcho(mid: string, sid: string, id: string, queued = false) {
   const e = requests.get(key(mid, sid, id)) ?? flights.get(key(mid, sid, id));

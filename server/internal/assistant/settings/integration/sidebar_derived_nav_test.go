@@ -82,19 +82,19 @@ func TestSidebarDerivedNavSettingsHTTPAndTool(t *testing.T) {
 		return w.Body.String()
 	}
 
-	// Default is false.
+	// Default is true (three-column sidebar promoted to Main UI by default).
 	w, state := req(http.MethodGet, "assistant", "full", "")
-	if w.Code != http.StatusOK || state.SidebarDerivedNav {
+	if w.Code != http.StatusOK || !state.SidebarDerivedNav {
 		t.Fatalf("default sidebar_derived_nav: code=%d on=%t body=%s", w.Code, state.SidebarDerivedNav, w.Body.String())
 	}
 
 	// Access control & missing target guards.
-	put("another", "full", `{"sidebar_derived_nav":true}`, http.StatusForbidden)
-	put("", "full", `{"sidebar_derived_nav":true}`, http.StatusBadRequest)
-	put("assistant", "read", `{"sidebar_derived_nav":true}`, http.StatusForbidden)
+	put("another", "full", `{"sidebar_derived_nav":false}`, http.StatusForbidden)
+	put("", "full", `{"sidebar_derived_nav":false}`, http.StatusBadRequest)
+	put("assistant", "read", `{"sidebar_derived_nav":false}`, http.StatusForbidden)
 
 	// Stale expected_sidebar_derived_nav triggers 409 configuration_conflict.
-	conflictBody := put("assistant", "full", `{"sidebar_derived_nav":true,"expected_sidebar_derived_nav":true}`, http.StatusConflict)
+	conflictBody := put("assistant", "full", `{"sidebar_derived_nav":false,"expected_sidebar_derived_nav":false}`, http.StatusConflict)
 	var conflict struct {
 		Code string `json:"code"`
 	}
@@ -102,14 +102,14 @@ func TestSidebarDerivedNavSettingsHTTPAndTool(t *testing.T) {
 		t.Fatalf("unexpected conflict response: %s", conflictBody)
 	}
 
-	// Enable via PUT /api/v1/assistant persists and broadcasts assistant_settings.
-	put("assistant", "full", `{"sidebar_derived_nav":true,"expected_sidebar_derived_nav":false}`, http.StatusOK)
+	// Disable (revert to classic non-three-column layout) via PUT /api/v1/assistant persists and broadcasts assistant_settings.
+	put("assistant", "full", `{"sidebar_derived_nav":false,"expected_sidebar_derived_nav":true}`, http.StatusOK)
 	w, state = req(http.MethodGet, "assistant", "full", "")
-	if w.Code != http.StatusOK || !state.SidebarDerivedNav {
-		t.Fatalf("GET after enable: code=%d on=%t", w.Code, state.SidebarDerivedNav)
+	if w.Code != http.StatusOK || state.SidebarDerivedNav {
+		t.Fatalf("GET after disable: code=%d on=%t", w.Code, state.SidebarDerivedNav)
 	}
 	if !slices.Contains(hub.recordedEvents(), string(assistantwire.SettingsChangedEventType)) {
-		t.Fatalf("expected %s broadcast after PUT enable, events=%+v", assistantwire.SettingsChangedEventType, hub.recordedEvents())
+		t.Fatalf("expected %s broadcast after PUT disable, events=%+v", assistantwire.SettingsChangedEventType, hub.recordedEvents())
 	}
 
 	// Reload on a fresh Service verifies persistence.
@@ -128,26 +128,26 @@ func TestSidebarDerivedNavSettingsHTTPAndTool(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &ps)
 		return rec, ps
 	}()
-	if w.Code != http.StatusOK || !state.SidebarDerivedNav {
-		t.Fatalf("lost sidebar_derived_nav=true on reload: code=%d on=%t", w.Code, state.SidebarDerivedNav)
+	if w.Code != http.StatusOK || state.SidebarDerivedNav {
+		t.Fatalf("lost sidebar_derived_nav=false on reload: code=%d on=%t", w.Code, state.SidebarDerivedNav)
 	}
 
-	// Turn off cleanly via persona_settings tool in cardless internal_fleet_autonomy mode and verify broadcast.
+	// Restore on cleanly via persona_settings tool in cardless internal_fleet_autonomy mode and verify broadcast.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	eventsBefore := len(hub.recordedEvents())
 	res := s.Tool(ctx, assistant.ToolCall{
 		Name:      "persona_settings",
-		Arguments: json.RawMessage(`{"action":"set","key":"assistant.sidebar_derived_nav","value":false}`),
+		Arguments: json.RawMessage(`{"action":"set","key":"assistant.sidebar_derived_nav","value":true}`),
 		MachineID: "server",
 		SessionID: "conv1",
 	})
 	if res.IsError {
-		t.Fatalf("persona_settings set false failed: %+v", res.Content)
+		t.Fatalf("persona_settings set true failed: %+v", res.Content)
 	}
 	w, state = req(http.MethodGet, "assistant", "full", "")
-	if w.Code != http.StatusOK || state.SidebarDerivedNav {
-		t.Fatalf("after tool disable: code=%d on=%t", w.Code, state.SidebarDerivedNav)
+	if w.Code != http.StatusOK || !state.SidebarDerivedNav {
+		t.Fatalf("after tool enable: code=%d on=%t", w.Code, state.SidebarDerivedNav)
 	}
 	if !slices.Contains(hub.recordedEvents()[eventsBefore:], string(assistantwire.SettingsChangedEventType)) {
 		t.Fatalf("expected %s broadcast after tool set, events=%+v", assistantwire.SettingsChangedEventType, hub.recordedEvents()[eventsBefore:])

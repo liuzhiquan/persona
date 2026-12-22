@@ -6,11 +6,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/localport"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"log"
@@ -131,7 +131,7 @@ var powerShellLiteralUnescaper = strings.NewReplacer("''", "'", "‘‘", "‘",
 
 var powerShellStartLineRE = regexp.MustCompile(`^& (` + powerShellLiteralPattern + `)(?:; \$null = ` + powerShellLiteralPattern + `)?$`)
 
-// The envelope parser/take rule live in agentexec/claude/peer; the fake inbox
+// The envelope parser/take rule live in node/agentexec/claude/peer; the fake inbox
 // reuses the exact core expression so its fixture behavior cannot drift.
 var claudeEnvelopeRe = peer.EnvelopeRe
 

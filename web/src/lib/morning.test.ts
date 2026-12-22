@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BriefBody, FeedItem, TodayBody } from "./feed";
-import { agendaRows, briefConversations, dueOf, followRows, latestBrief, recapRows } from "./morning";
+import { agendaRows, briefConversations, dueOf, followRows, latestBrief, recapDay, recapRows } from "./morning";
 import type { Task } from "./routines";
 import type { Todo, TodoStatus } from "./todos";
 
@@ -48,6 +48,47 @@ describe("recapRows", () => {
   it("falls back to the Today card without a brief", () => {
     const today: TodayBody = { date: "2026-12-01", done: [{ id: "1", title: "Notes sorted" }], failed: [{ kind: "task", id: "x", title: "Deploy", at: iso(30, 19) }] };
     expect(recapRows(undefined, today).map((r) => r.title)).toEqual(["Deploy", "Notes sorted"]);
+  });
+});
+
+describe("recapRows with routines", () => {
+  it("keeps a switched-off routine's failure as history, marked stopped, and leaves the others failing", () => {
+    const failed = [
+      { kind: "routine" as const, id: "morning", title: "Morning briefing", at: iso(1, 7, 30), why: "model unavailable" },
+      { kind: "routine" as const, id: "backup", title: "Nightly backup", at: iso(30, 23) },
+      { kind: "task" as const, id: "morning", title: "A task sharing the id", at: iso(30, 20) },
+    ];
+    const rows = recapRows(brief({ failed }), undefined, [task({ id: "morning", enabled: false }), task({ id: "backup", enabled: true })]);
+    expect(rows.map((r) => [r.title, r.ok, Boolean(r.stopped)])).toEqual([
+      ["Morning briefing", false, true],
+      ["Nightly backup", false, false],
+      ["A task sharing the id", false, false],
+    ]);
+  });
+  it("marks nothing stopped before the routines are read", () => {
+    const rows = recapRows(brief({ failed: [{ kind: "routine", id: "morning", title: "Morning briefing", at: iso(1, 7) }] }), undefined);
+    expect(rows[0]?.stopped).toBeUndefined();
+  });
+});
+
+describe("recapDay", () => {
+  it("tells this morning from last night in local time, around midnight too", () => {
+    expect(recapDay(iso(1, 7, 30), now)).toBe("today");
+    expect(recapDay(iso(1, 0, 0), now)).toBe("today");
+    expect(recapDay(new Date(2026, 10, 30, 23, 59).toISOString(), now)).toBe("yesterday");
+    expect(recapDay(iso(30, 18), now)).toBe("yesterday");
+    expect(recapDay(iso(29, 18), now)).toBe("earlier");
+    expect(recapDay(undefined, now)).toBeUndefined();
+    expect(recapDay("not a time", now)).toBeUndefined();
+  });
+  it("reads an offset timestamp from another zone by the local day", () => {
+    const local = new Date(2026, 11, 1, 6, 15);
+    const offset = -local.getTimezoneOffset();
+    const sign = offset >= 0 ? "+" : "-";
+    const pad = (n: number) => String(Math.abs(n)).padStart(2, "0");
+    const shifted = new Date(local.getTime() + offset * 60_000).toISOString().slice(0, 19) + `${sign}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
+    expect(recapDay(shifted, now)).toBe("today");
+    expect(recapDay(new Date(local.getTime() - 7 * 3_600_000).toISOString(), now)).toBe("yesterday");
   });
 });
 

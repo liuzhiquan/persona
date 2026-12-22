@@ -383,12 +383,19 @@ The hub relays the request to the manager. Extension tokens and read-only sessio
   The manager resolves the reporting computer and session to a logical conversation. A registered leader takes priority,
   including a separate `main` bucket for the main chat. A worker follows its task during the recorded assignment, then
   the owner's filing if no task applies. A conflicting minute or an unknown owner counts once under `unassigned`
-  with role `unknown`. A shared repository or temporary folder gives no evidence of direction ownership.
-- The manager stores counts per direction and role in `machine_usage.directions` and discards local session keys.
+  with role `unknown` when Persona started the session. Standalone terminal sessions with no Persona launch
+  record use role `manual` under the same `unassigned` direction. A failed provenance query never proves a manual
+  session. A shared repository or temporary folder gives no evidence of direction ownership.
+- The manager stores counts per direction and role in `machine_usage.directions` and keeps session counters in
+  `usage_session_shards` in the same transaction.
   Replaying the 26-hour file window replaces the original totals but preserves credited counts on the same key.
-  Moving a worker to another direction cannot move its past usage. One session accounting for a whole bucket can
-  fill an unclaimed balance or attribute new usage. Mixed sessions, a changed key or decreasing counts can leave
-  an ambiguous balance. The manager marks it `unassigned` permanently. If the original claims exceed any corrected
+  Moving a worker to another direction cannot move its past usage. Valid session shards attribute each session's
+  non-negative counter growth independently, including concurrent workers in a shared directory. One session
+  accounting for a whole bucket can also fill an unclaimed balance after late filing. Manual credits stay manual.
+  On an owner-lookup failure the metered total advances but the confirmed allocation and shard checkpoints stay
+  unchanged, so a later successful replay can attribute the outstanding increments exactly once. Until then the
+  unclaimed balance remains `not_split`. A changed key, decreasing counts or incomplete shards can leave an
+  ambiguous balance. The manager marks that balance `unassigned/unknown` permanently. If the original claims exceed any corrected
   counter, the whole corrected bucket is ambiguous. The manager never prorates a claim.
 - Runtime deltas and the regular ten-minute and hourly rollups sum each owner and role.
   The project view keeps its existing directory key. Pruning a row removes its partition too.

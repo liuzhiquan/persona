@@ -598,6 +598,7 @@ function CliCapabilitiesCard({
   const [cliCapsLoading, setCliCapsLoading] = useState(false);
   const [cliCapsError, setCliCapsError] = useState("");
   const [cliCapsUnsupported, setCliCapsUnsupported] = useState(false);
+  const [hasCustomWriteBoundary, setHasCustomWriteBoundary] = useState(false);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [launcherReloadTick, setLauncherReloadTick] = useState(0);
@@ -607,6 +608,7 @@ function CliCapabilitiesCard({
   const launchersAbort = useRef<AbortController | null>(null);
   const skillsAbort = useRef<AbortController | null>(null);
   const cliCapsAbort = useRef<AbortController | null>(null);
+  const handledWriteBoundaryHash = useRef("");
 
   const scopedApi: typeof api = useCallback(
     (path, init) =>
@@ -616,6 +618,19 @@ function CliCapabilitiesCard({
       }),
     [manager],
   );
+
+  // The write-boundary row lives in the Tools sub-view. Handle each deep link once so Group can find
+  // its child anchor without preventing a later manual sub-view switch.
+  useEffect(() => {
+    const target = window.location.hash.slice(1);
+    if (target !== "cli-write-boundary") {
+      handledWriteBoundaryHash.current = "";
+      return;
+    }
+    if (handledWriteBoundaryHash.current === target) return;
+    handledWriteBoundaryHash.current = target;
+    setSubView("tools");
+  });
 
   // 1. Load assistant execution metadata (machine_id, default launcher, cwd).
   const loadInfo = useCallback(() => {
@@ -775,6 +790,9 @@ function CliCapabilitiesCard({
       (res) => {
         if (ac.signal.aborted) return;
         setCliCaps(res);
+        // Keep the last confirmed value while a refresh is in flight: a manual fold must not reopen
+        // merely because the same customized policy disappeared temporarily and then returned.
+        setHasCustomWriteBoundary(Boolean(res.write_boundary && (res.write_boundary.mode !== "off" || res.write_boundary.os_sandbox)));
         onPinnedSummariesChange(res.pinned_skill_summaries ?? null);
         setCliCapsLoading(false);
       },
@@ -865,6 +883,8 @@ function CliCapabilitiesCard({
     <Group
       anchor="cli-skills"
       tocTitle={t("settings-v2.skills_cli_title")}
+      collapsible
+      reveal={hasCustomWriteBoundary}
       title={
         <span className="flex items-center gap-2">
           {t("settings-v2.skills_cli_title")}

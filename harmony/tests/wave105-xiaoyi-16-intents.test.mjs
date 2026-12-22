@@ -111,14 +111,33 @@ test('locked reads suppress profile disambiguation and fallback links on failure
   }
 });
 
-test('push and knowledge receipts keep the producing workspace even if the active profile changes', async () => {
+test('push and knowledge receipts keep the producing workspace and fail closed on mid-flight account switches', async () => {
   for (const [name, dest, mode] of [
     ['PushPersonaItem', 'inbox', 'sent'], ['PushPersonaItem', 'inbox', 'queued'],
     ['SearchPersonaKnowledge', 'knowledge', 'hit'], ['SearchPersonaKnowledge', 'knowledge', 'empty']
   ]) {
+    // Switching away during the in-flight request must fail closed and never leak hits or write a retired outbox.
+    const switched = fixture();
+    switched.respond = () => {
+      switched.store.set('profiles', JSON.stringify({ active: 'office', profiles: [{ ...profile, id: 'office', manager: 'other' }] }));
+      if (mode === 'queued') throw new HttpFailure(503);
+      if (mode === 'empty') return { hits: [] };
+    };
+    const blocked = (await switched.run(name)).result;
+    assert.equal(blocked.status, 'auth_required', `mid-flight ${name}:${mode}`);
+    assert.equal(switched.store.get('xiaoyi:["home","personal"]:push-outbox'), undefined);
+
+    // When the request completes under the current workspace, receipts tag the producing workspace (even if profiles change afterward).
     const f = fixture();
+    let unlockedChecks = 0;
+    screenLock.isScreenLocked = async () => {
+      unlockedChecks++;
+      if (name === 'SearchPersonaKnowledge' && unlockedChecks === 3) {
+        f.store.set('profiles', JSON.stringify({ active: 'office', profiles: [{ ...profile, id: 'office', manager: 'other' }] }));
+      }
+      return false;
+    };
     f.respond = () => {
-      f.store.set('profiles', JSON.stringify({ active: 'office', profiles: [{ ...profile, id: 'office', manager: 'other' }] }));
       if (mode === 'queued') throw new HttpFailure(503);
       if (mode === 'empty') return { hits: [] };
     };
@@ -239,11 +258,18 @@ test('blocked approval, disabled recording, scoped context expiry and failed bas
   await assert.rejects(f.hub.askPersona('test', { contextId: 'ctx' }), /needs_screen/);
   assert.deepEqual(f.writes(), []);
   assert.ok(!f.calls.some(c => c.path.endsWith('/assistant')));
-  f.respond = (path, method) => {
-    if (method === 'POST') f.store.set('profiles', JSON.stringify({ active: 'work', profiles: [{ ...profile, id: 'work' }] }));
-  };
+  f.respond = undefined;
   await f.hub.askPersona('test', { contextId: 'ctx' });
   assert.equal(f.writes()[0].path, '/api/v1/sessions/m1/old/messages');
+  // Mid-POST profile switch fails closed without polling or leaking a reply.
+  const midSwitch = fixture();
+  await midSwitch.hub.setContextConversation('ctx', 'm1', 'old');
+  midSwitch.respond = (_path, method) => {
+    if (method === 'POST') midSwitch.store.set('profiles', JSON.stringify({ active: 'work', profiles: [{ ...profile, id: 'work' }] }));
+  };
+  await assert.rejects(midSwitch.hub.askPersona('test', { contextId: 'ctx' }), e => e.code === 'xiaoyi_auth_expired');
+  assert.equal(midSwitch.calls.some(c => c.path.includes('after_seq')), false);
+  f.store.set('profiles', JSON.stringify({ active: 'work', profiles: [{ ...profile, id: 'work' }] }));
   await assert.rejects(f.hub.getContextConversation('ctx'), /needs_screen/);
   const restart = fixture();
   restart.hub.local = f.hub.local;
@@ -320,7 +346,7 @@ test('A2A cancel belongs to one live turn and context; late callbacks cannot aff
 test('an unbound legacy profile requires a unique authenticated manager, not a convenient default', async () => {
   const { hub, store } = fixture();
   store.set('profiles', JSON.stringify({ active: 'home', profiles: [{ ...profile, manager: '' }] }));
-  hub.vault = { async get() { return 'fixture'; } };
+  Object.assign(hub.vault, { async get() { return 'fixture'; } });
   const open = () => HeadlessHubService.prototype.openConnection.call(hub);
   HubTransport.roster = { default: 'one', managers: [{ id: 'one' }, { id: 'two' }] };
   await assert.rejects(open(), e => e.code === 'xiaoyi_ambiguous' && e.choices.join() === 'one,two');
@@ -427,7 +453,7 @@ test('changing account during selection blocks the write, and approval cards nev
       f.store.set('profiles', JSON.stringify({ active: 'office', profiles: [{ ...profile, id: 'office' }] }));
     }
   };
-  assert.equal((await f.run('SendAgentTask')).result.status, 'needs_screen');
+  assert.equal((await f.run('SendAgentTask')).result.status, 'auth_required');
   assert.deepEqual(f.writes(), []);
   const second = fixture();
   second.rows.interactions.push({ ...second.rows.interactions[0], id: 'd2' });

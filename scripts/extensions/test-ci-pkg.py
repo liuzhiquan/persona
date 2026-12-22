@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the single-extension CI router and ci.sh pkg selection.
 
-Run: python3 -I scripts/test-ci-pkg.py
+Run: python3 -I scripts/extensions/test-ci-pkg.py
 
 The ci.sh integration tests build a synthetic repository and put fake go/node/gofmt
 tools first on PATH.  No real Go compiler, extension build or network access is used.
@@ -15,9 +15,13 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import host_bash  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("ci_pkg", ROOT / "scripts" / "ci-pkg.py")
+spec = importlib.util.spec_from_file_location(
+    "ci_pkg", ROOT / "scripts" / "extensions" / "ci-pkg.py"
+)
 ci_pkg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci_pkg)
 
@@ -26,6 +30,8 @@ PYTHON_STEPS = (
     "check-docs.py",
     "test-docs.py",
     "check-layout.py",
+    "check-isolation.py",
+    "test-isolation.py",
     "test-layout.py",
     "test-ci-pkg.py",
     "test-source-rebuild.py",
@@ -102,11 +108,13 @@ class GitFixture:
 
 class WiringTests(unittest.TestCase):
     def test_full_gate_runs_this_suite_and_exposes_the_runner_contract(self):
-        pipeline = (ROOT / "scripts" / "ci.sh").read_text(encoding="utf-8")
-        self.assertIn("python3 -I scripts/test-ci-pkg.py", pipeline)
+        pipeline = (ROOT / "scripts" / "extensions" / "ci.sh").read_text(encoding="utf-8")
+        self.assertIn("python3 -I scripts/extensions/test-ci-pkg.py", pipeline)
         self.assertIn("PERSONA_CI_PKG_SUPPORT=1", pipeline)
-        self.assertTrue((ROOT / "scripts" / "ci-pkg.sh").is_file())
-        self.assertTrue((ROOT / "scripts" / "ci-pkg.py").is_file())
+        self.assertIn(".github/workflows/extensions-ci.yml", pipeline)
+        self.assertIn(".github/workflows/extensions-publish.yml", pipeline)
+        self.assertTrue((ROOT / "scripts" / "extensions" / "ci-pkg.sh").is_file())
+        self.assertTrue((ROOT / "scripts" / "extensions" / "ci-pkg.py").is_file())
 
 
 class IdValidationTests(unittest.TestCase):
@@ -137,7 +145,7 @@ class IdValidationTests(unittest.TestCase):
         for ext_id in ("../escape", "A", "missing-extension-for-ci-pkg-test"):
             with self.subTest(ext_id=ext_id):
                 result = subprocess.run(
-                    [sys.executable, "-I", str(ROOT / "scripts" / "ci-pkg.py"), ext_id],
+                    [sys.executable, "-I", str(ROOT / "scripts" / "extensions" / "ci-pkg.py"), ext_id],
                     cwd=str(ROOT),
                     capture_output=True,
                     text=True,
@@ -151,7 +159,7 @@ class DecisionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="ci-pkg-decision-")
         self.addCleanup(self.temp.cleanup)
         self.repo = GitFixture(self.temp.name)
-        self.repo.write("scripts/ci.sh", "# baseline\n")
+        self.repo.write("scripts/extensions/ci.sh", "# baseline\n")
         self.repo.write("extensions/demo/app.go", "package demo\n")
         self.base = self.repo.commit("base")
         self.repo.origin_main(self.base)
@@ -228,12 +236,13 @@ class DecisionTests(unittest.TestCase):
 
     def test_shared_paths_always_fall_back_to_all(self):
         cases = (
-            "scripts/ci.sh",
+            "scripts/extensions/ci.sh",
             "sdk/go/example.go",
             "pluginkit/rpc.go",
             "tools/check.go",
             "schema/extension.json",
-            ".github/workflows/ci.yml",
+            ".github/workflows/extensions-ci.yml",
+            ".github/workflows/extensions-publish.yml",
             "persona-extensions.json",
             "docs/releases.md",
             "extensions/other/app.go",
@@ -253,10 +262,10 @@ class DecisionTests(unittest.TestCase):
 
     def test_uncommitted_shared_change_falls_back(self):
         self.commit_change("extensions/demo/app.go")
-        self.repo.write("scripts/manifest.py", "uncommitted\n")
+        self.repo.write("scripts/extensions/manifest.py", "uncommitted\n")
         decision = self.decide()
         self.assertEqual(decision.mode, "all")
-        self.assertIn("scripts/manifest.py", decision.reason)
+        self.assertIn("scripts/extensions/manifest.py", decision.reason)
 
     def test_untracked_shared_and_private_files_are_classified(self):
         self.commit_change("extensions/demo/app.go")
@@ -303,7 +312,7 @@ class DecisionTests(unittest.TestCase):
     def test_path_classification_rejects_traversal_and_unknown_shapes(self):
         self.assertEqual(ci_pkg._path_kind("extensions/demo/app.go", "demo"), "private")
         self.assertEqual(ci_pkg._path_kind("extensions/other/app.go", "demo"), "another extension")
-        self.assertEqual(ci_pkg._path_kind("scripts/ci.sh", "demo"), "shared repository path")
+        self.assertEqual(ci_pkg._path_kind("scripts/extensions/ci.sh", "demo"), "shared repository path")
         for path in ("../escape", "/absolute", "extensions/demo/../other", "extensions//demo"):
             self.assertNotEqual(ci_pkg._path_kind(path, "demo"), "private", path)
 
@@ -349,13 +358,17 @@ class RouterProcessTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="ci-pkg-router-")
         self.addCleanup(self.temp.cleanup)
         self.repo = GitFixture(self.temp.name)
+        shutil.copy2(ROOT / ".gitignore", self.repo.root / ".gitignore")
         (self.repo.root / "scripts").mkdir(exist_ok=True)
-        shutil.copy2(ROOT / "scripts" / "ci-pkg.py", self.repo.root / "scripts" / "ci-pkg.py")
-        shutil.copy2(ROOT / "scripts" / "ci-pkg.sh", self.repo.root / "scripts" / "ci-pkg.sh")
+        scripts = self.repo.root / "scripts" / "extensions"
+        scripts.mkdir()
+        shutil.copy2(ROOT / "scripts" / "host_bash.py", self.repo.root / "scripts" / "host_bash.py")
+        shutil.copy2(ROOT / "scripts" / "extensions" / "ci-pkg.py", scripts / "ci-pkg.py")
+        shutil.copy2(ROOT / "scripts" / "extensions" / "ci-pkg.sh", scripts / "ci-pkg.sh")
         self.args_dir = tempfile.TemporaryDirectory(prefix="ci-pkg-args-")
         self.addCleanup(self.args_dir.cleanup)
         self.args_file = pathlib.Path(self.args_dir.name) / "ci-args.txt"
-        self.fake_ci = self.repo.root / "scripts" / "ci.sh"
+        self.fake_ci = scripts / "ci.sh"
         self.fake_ci.write_text(
             "#!/bin/bash\n"
             " : > \"$CI_ARGS_FILE\"\n"
@@ -371,7 +384,7 @@ class RouterProcessTests(unittest.TestCase):
 
     def invoke(self, *args):
         return run(
-            ["bash", "scripts/ci-pkg.sh", *args],
+            [host_bash.bash(), "scripts/extensions/ci-pkg.sh", *args],
             self.repo.root,
             self.env,
             check=False,
@@ -422,14 +435,16 @@ class CiScriptSelectionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="ci-pkg-script-")
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
-        self.scripts = self.root / "scripts"
+        self.scripts = self.root / "scripts" / "extensions"
         self.bin = self.root / "fake-bin"
-        self.scripts.mkdir()
+        self.scripts.mkdir(parents=True)
         self.bin.mkdir()
         self.log = self.root / "commands.log"
-        shutil.copy2(ROOT / "scripts" / "ci.sh", self.scripts / "ci.sh")
-        shutil.copy2(ROOT / "scripts" / "ci-pkg.py", self.scripts / "ci-pkg.py")
-        shutil.copy2(ROOT / "scripts" / "ci-pkg.sh", self.scripts / "ci-pkg.sh")
+        shutil.copy2(ROOT / ".gitignore", self.root / ".gitignore")
+        shutil.copy2(ROOT / "scripts" / "extensions" / "ci.sh", self.scripts / "ci.sh")
+        shutil.copy2(ROOT / "scripts" / "extensions" / "ci-pkg.py", self.scripts / "ci-pkg.py")
+        shutil.copy2(ROOT / "scripts" / "extensions" / "ci-pkg.sh", self.scripts / "ci-pkg.sh")
+        shutil.copy2(ROOT / "scripts" / "host_bash.py", self.root / "scripts" / "host_bash.py")
 
         for name in PYTHON_STEPS:
             body = (
@@ -454,8 +469,6 @@ class CiScriptSelectionTests(unittest.TestCase):
             "if [ \"$1\" = ids ]; then printf '%s\\n' alpha beta pyext enkeep-memory; fi\n"
             "if [ \"$1\" = version ]; then echo 1.2.3; fi\n",
         )
-        self._shell_stub("index.py", "printf 'index:%s\\n' \"$*\" >> \"$CI_LOG\"\n")
-        self._shell_stub("sign-index.py", "printf 'signature:%s\\n' \"$*\" >> \"$CI_LOG\"\n")
         self._shell_stub("package.sh", "printf 'package:%s\\n' \"$1\" >> \"$CI_LOG\"\n")
 
         self._fake(
@@ -502,7 +515,7 @@ class CiScriptSelectionTests(unittest.TestCase):
         path.chmod(0o755)
 
     def run_ci(self, *args):
-        return run(["bash", "scripts/ci.sh", *args], self.root, self.env, check=False)
+        return run([host_bash.bash(), "scripts/extensions/ci.sh", *args], self.root, self.env, check=False)
 
     def lines(self):
         return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
@@ -512,8 +525,6 @@ class CiScriptSelectionTests(unittest.TestCase):
         for name in PYTHON_STEPS:
             self.assertIn("python:" + name, joined, name)
         self.assertIn("manifest:check", lines)
-        self.assertIn("index:check", lines)
-        self.assertIn("signature:verify", lines)
         self.assertTrue(any(line.startswith("gofmt:") for line in lines))
         self.assertTrue(any(line.startswith("go <run>") for line in lines))
 
@@ -564,7 +575,7 @@ class CiScriptSelectionTests(unittest.TestCase):
         run(["git", "commit", "-q", "-m", "guide"], self.root, git_env)
 
         result = run(
-            ["bash", "scripts/ci-pkg.sh", "alpha", "--base", base],
+            [host_bash.bash(), "scripts/extensions/ci-pkg.sh", "alpha", "--base", base],
             self.root,
             git_env,
             check=False,

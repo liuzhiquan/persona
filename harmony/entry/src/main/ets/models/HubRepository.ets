@@ -19,8 +19,11 @@ import { MutationStore, MutationRecord } from './MutationStore';
 import type { PersonalTodoRequest } from '../core/PersonalTodos';
 import type { CallFirstStartOptions } from '../core/StarterCallCoordinator';
 import {
+  domainDetailRow,
+  domainListRows,
   legacyPathForTaskPath,
   mayRetryLegacyPrefix,
+  taskRowToWide,
   type RouteAbsenceEvidence
 } from './TaskRouteCompat';
 import type { UIPlacementPatch } from './UIPlacementsWire';
@@ -200,7 +203,9 @@ export class HubRepository {
     const verb = (method || 'GET').toUpperCase();
     const isTaskFamily = (p: string): boolean =>
       p === '/api/v1/tasks' || p.startsWith('/api/v1/tasks/') || p.startsWith('/api/v1/tasks?') ||
-      p === '/api/v1/todos' || p.startsWith('/api/v1/todos/') || p.startsWith('/api/v1/todos?');
+      p === '/api/v1/todos' || p.startsWith('/api/v1/todos/') || p.startsWith('/api/v1/todos?') ||
+      p === '/api/v1/modules/personal-todos/items' || p.startsWith('/api/v1/modules/personal-todos/items/') ||
+      p.startsWith('/api/v1/modules/personal-todos/items?');
     const isDedupeGet = verb === 'GET' && isTaskFamily(path);
     const dedupeKey = isDedupeGet ? (verb + '\n' + path + '\n' + getHeadersSignature(headers)) : '';
     if (dedupeKey) {
@@ -225,6 +230,7 @@ export class HubRepository {
       if (verb !== 'GET' && verb !== 'HEAD' && isTaskFamily(path)) {
         this.invalidateInFlightGets('/api/v1/tasks');
         this.invalidateInFlightGets('/api/v1/todos');
+        this.invalidateInFlightGets('/api/v1/modules/personal-todos/items');
       }
       return responseText;
     };
@@ -242,7 +248,8 @@ export class HubRepository {
 
   async call(path: string, method: string = 'GET', body: Record<string, Object> = {}, op: string = '', admit?: () => boolean, completedAsAck: boolean = false,
     acknowledged?: (result: Record<string, Object>) => boolean, emptyRequest: boolean = false,
-    messageRequestBytes?: number, extraHeaders?: Record<string, string>, customTimeout?: number): Promise<Record<string, Object>> {
+    messageRequestBytes?: number, extraHeaders?: Record<string, string>, customTimeout?: number,
+    prepare?: (recordId: string) => Promise<boolean>): Promise<Record<string, Object>> {
     const payload=method==='GET' || emptyRequest && !Object.keys(body).length ? '' : JSON.stringify(body);
     const catalogRead = method === 'GET' && /^\/api\/v1\/machines\/[^/]+\/launchers\/[^/]+\/models(?:\?|$)/.test(path);
     // An earlier transcript page can make the Hub read a long file from the computer; it is prefetched, so waiting is unseen.
@@ -252,6 +259,7 @@ export class HubRepository {
       : method === 'POST' && (path === '/api/v1/sessions' || path.endsWith('/takeover')) ? 110000
       : method === 'POST' && path.endsWith('/fork') ? 100000 : undefined;
     if (method === 'GET' || !this.mutations) {
+      if (prepare) throw new HttpFailure(0, 'request_updated', false);
       if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
       let result: Record<string, Object>;
       try {
@@ -276,6 +284,11 @@ export class HubRepository {
     const record = await this.mutations.begin(path, method, payload, op, extraHeaders?.['X-Persona-Manager'] || ''); this.changed();
     let pendingReceipt = false;
     try {
+      if (prepare) {
+        let prepared = false;
+        try { prepared = await prepare(record.id); } catch (_) { prepared = false; }
+        if (!prepared) { await this.mutations.finish(record, 'failed'); throw new HttpFailure(0, 'request_updated', false); }
+      }
       if (admit && !admit()) { await this.mutations.finish(record, 'failed'); throw new HttpFailure(0, 'request_updated', false); }
       const result = Wire.parse(await this.requestWithLegacyTwin(path, method, payload, record.id, messageRequestBytes, timeout, extraHeaders));
       const state = Wire.text(result, 'state');
@@ -446,7 +459,20 @@ export class HubRepository {
   }
   async machines(): Promise<ResourceRow[]> { return this.list('/api/v1/machines', 'machines', 'machine', true); }
   isDefaultManager(): boolean { return !this.defaultOwner || this.owner === this.defaultOwner; }
-  async todos(): Promise<ResourceRow[]> { return this.list('/api/v1/todos', 'todos', 'todo'); }
+  /**
+   * Generic resource list for to-dos (#34745 H1): the canonical Core `/tasks` collection is the
+   * primary read. The transport's strict route-absence fallback retries the wide `/todos` ledger
+   * once on an N-1 Hub. Sparse TaskSummary rows are folded to the wide vocabulary so ResourceRow
+   * consumers keep reading status/state consistently. Personal owner items are served by the
+   * dedicated personal module surface (TodoWorkspace/AssistantFeed dual-domain reads).
+   */
+  async todos(): Promise<ResourceRow[]> {
+    const result = await this.call('/api/v1/tasks');
+    // The strict N-1 fallback may have answered the wide {todos} envelope; decode either shape.
+    const rows = domainListRows(result).map((row: Record<string, Object>): Record<string, Object> =>
+      Wire.has(result, 'tasks') ? taskRowToWide(row) : row);
+    return this.resourceRows(rows, 'todo', false);
+  }
   async inbox(): Promise<ResourceRow[]> { return this.list('/api/v1/inbox?sources=all', 'items', 'inbox', true); }
   async knowledge(kind: string = 'projects', query: string = ''): Promise<ResourceRow[]> {
     if (!['projects', 'chats', 'people', 'docs', 'meetings', 'events', 'recordings'].includes(kind)) throw new Error('unsupported');
@@ -509,9 +535,26 @@ export class HubRepository {
   }
   async resource(row: ResourceRow): Promise<ResourceRow> {
     if (row.kind === 'knowledge_hit') return row;
-    const root = row.kind === 'todo' ? '/todos/' : row.kind === 'inbox' ? '/inbox/' : '/kb/' + segment(row.path) + '/';
+    if (row.kind === 'todo') {
+      // H1 domain detail: canonical Core Task detail ({task} rich row); the strict transport
+      // fallback answers the legacy wide {todo} on an N-1 Hub. Personal-source rows are addressed
+      // through the personal module by their source marker.
+      const managerQuery = row.manager ? '?manager=' + segment(row.manager) : '';
+      const personal = Wire.text(row.data(), 'item_type') === 'personal' ||
+        Wire.text(row.data(), 'source_domain') === 'personal';
+      const path = personal
+        ? '/api/v1/modules/personal-todos/items/' + segment(row.id) + managerQuery
+        : '/api/v1/tasks/' + segment(row.id) + managerQuery;
+      const result = await this.call(path);
+      const data = domainDetailRow(result) || Wire.object(result, 'todo');
+      const next = ResourceRow.from(Object.keys(data).length ? data : result, row.kind);
+      next.path = row.path; next.manager = row.manager;
+      if (next.id && next.id !== row.id) throw new Error('identity_changed');
+      next.id = row.id; return next;
+    }
+    const root = row.kind === 'inbox' ? '/inbox/' : '/kb/' + segment(row.path) + '/';
     const result = await this.call('/api/v1' + root + segment(row.id) + '?manager=' + segment(row.manager));
-    const data = Wire.object(result, row.kind === 'todo' ? 'todo' : row.kind === 'knowledge' ? 'detail' : 'item');
+    const data = Wire.object(result, row.kind === 'knowledge' ? 'detail' : 'item');
     const next = ResourceRow.from(Object.keys(data).length ? data : result, row.kind); next.path = row.path; next.manager = row.manager;
     if (next.id && next.id !== row.id) throw new Error('identity_changed');
     next.id = row.id; return next;
@@ -561,7 +604,8 @@ export class HubRepository {
     return this.call(path, 'GET', {}, '', admit);
   }
   async send(row: ResourceRow, text: string, op: string, context: string, images: Object[] = [], admit?: () => boolean, messageRequestBytes?: number,
-    editGroupId: string = '', reuseImagesFromItemId: string = '', clearDraft: string = '', applySwitch: boolean = false, steer?: boolean): Promise<Record<string, Object>> {
+    editGroupId: string = '', reuseImagesFromItemId: string = '', clearDraft: string = '', applySwitch: boolean = false, steer?: boolean,
+    prepare?: (recordId: string) => Promise<boolean>): Promise<Record<string, Object>> {
     const sid = row.session || row.id;
     if (sid.includes('@') || Wire.bool(row.data(), 'is_subagent') || Wire.text(row.data(), 'source_kind') === 'subagent_transcript') {
       throw new HttpFailure(409, 'subagent_read_only');
@@ -573,7 +617,7 @@ export class HubRepository {
     if (clearDraft) body['clear_draft'] = clearDraft;
     if (applySwitch) body['apply_switch'] = true;
     if (typeof steer === 'boolean') body['steer'] = steer;
-    return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/messages', 'POST', body, op, admit, true, undefined, false, messageRequestBytes, undefined, applySwitch ? HUB_SWITCH_SEND_WAIT_MS : undefined);
+    return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/messages', 'POST', body, op, admit, true, undefined, false, messageRequestBytes, undefined, applySwitch ? HUB_SWITCH_SEND_WAIT_MS : undefined, prepare);
   }
   async gitReview(machine: string, cwd: string, paths: readonly string[] = [], admit?: () => boolean): Promise<Record<string, Object>> {
     const query: string[] = ['cwd=' + segment(cwd)];

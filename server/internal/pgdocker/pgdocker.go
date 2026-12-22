@@ -26,10 +26,77 @@ const Image = "postgres:18-alpine"
 // ServerArgs follow Image in docker run: the container's command, postgres with the settings Persona's databases
 // get beyond PostgreSQL's defaults. The first change to a page after a checkpoint writes the whole page to the WAL,
 // and on a personal hub that is most of the WAL of a write to a random page: wal_compression=lz4 halves those page
-// images for a little CPU (Image is built with lz4), and checkpoint_timeout=15min (PostgreSQL's is 5min) writes them
-// a third as often, for a longer crash recovery. scripts/deploy/db.sh passes the same, and compose its own defaults
+// images for a little CPU (Image is built with lz4), checkpoint_timeout=15min (PostgreSQL's is 5min) writes them
+// a third as often, checkpoint_completion_target=0.9 smooths checkpoint I/O, max_wal_size=1GB stays within 1 GiB
+// container memory limits, max_connections=200 and superuser_reserved_connections=5 leave headroom for rolling
+// restarts and maintenance, and client_connection_check_interval=1s reclaims abandoned client backends promptly.
+// Memory and durability parameters (shared_buffers, work_mem, synchronous_commit, wal_writer_delay) stay at
+// PostgreSQL defaults. scripts/deploy/db.sh passes the same, and compose uses matching defaults
 // (docs/operations/docker.md "Disk writes").
-var ServerArgs = []string{"postgres", "-c", "wal_compression=lz4", "-c", "checkpoint_timeout=15min"}
+var ServerArgs = []string{
+	"postgres",
+	"-c", "wal_compression=lz4",
+	"-c", "checkpoint_timeout=15min",
+	"-c", "checkpoint_completion_target=0.9",
+	"-c", "max_wal_size=1GB",
+	"-c", "max_connections=200",
+	"-c", "superuser_reserved_connections=5",
+	"-c", "client_connection_check_interval=1s",
+}
+
+const imageMajorVersion = 18
+
+// ResolveServerArgs builds the postgres command arguments for a server of major version pgMajor, applying
+// PERSONA_POSTGRES_* environment overrides when set and resolving version-gated "auto" defaults safely:
+//   - wal_compression=auto resolves to "lz4" when pgMajor >= 15 and hasLZ4 is true, else "off".
+//   - client_connection_check_interval=auto resolves to "1s" when pgMajor >= 14, else is omitted so older
+//     PostgreSQL releases do not fail to start on an unknown parameter.
+//   - max_wal_size defaults to "1GB" to respect 1 GiB container memory limits.
+//
+// Memory and durability parameters (shared_buffers, work_mem, synchronous_commit, wal_writer_delay) are never added.
+func ResolveServerArgs(pgMajor int, hasLZ4 bool, getenv func(string) string) []string {
+	lookup := func(name, def string) string {
+		if getenv == nil {
+			return def
+		}
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			return v
+		}
+		return def
+	}
+	walCompression := lookup("PERSONA_POSTGRES_WAL_COMPRESSION", "auto")
+	if walCompression == "auto" {
+		if pgMajor >= 15 && hasLZ4 {
+			walCompression = "lz4"
+		} else {
+			walCompression = "off"
+		}
+	}
+	checkpointTimeout := lookup("PERSONA_POSTGRES_CHECKPOINT_TIMEOUT", "15min")
+	checkpointTarget := lookup("PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET", "0.9")
+	maxWALSize := lookup("PERSONA_POSTGRES_MAX_WAL_SIZE", "1GB")
+	maxConnections := lookup("PERSONA_POSTGRES_MAX_CONNECTIONS", "200")
+	superuserReserved := lookup("PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS", "5")
+	clientCheck := lookup("PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL", "auto")
+
+	args := []string{
+		"postgres",
+		"-c", "wal_compression=" + walCompression,
+		"-c", "checkpoint_timeout=" + checkpointTimeout,
+		"-c", "checkpoint_completion_target=" + checkpointTarget,
+		"-c", "max_wal_size=" + maxWALSize,
+		"-c", "max_connections=" + maxConnections,
+		"-c", "superuser_reserved_connections=" + superuserReserved,
+	}
+	if clientCheck == "auto" {
+		if pgMajor >= 14 {
+			args = append(args, "-c", "client_connection_check_interval=1s")
+		}
+	} else {
+		args = append(args, "-c", "client_connection_check_interval="+clientCheck)
+	}
+	return args
+}
 
 // User and Database are the role and database a container is made with.
 const (
@@ -98,7 +165,7 @@ func (c *Container) Create(ctx context.Context, password string) error {
 	args := []string{"run", "-d", "--name", c.Name, "--restart", "unless-stopped",
 		"-p", fmt.Sprintf("127.0.0.1:%d:5432", c.Port), "-v", c.Volume + ":/var/lib/postgresql",
 		"-e", "POSTGRES_USER=" + c.user(), "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=" + c.database(), Image}
-	args = append(args, ServerArgs...)
+	args = append(args, ResolveServerArgs(imageMajorVersion, true, os.Getenv)...)
 	if out, err := c.Run(ctx, []string{"POSTGRES_PASSWORD=" + password}, "docker", args...); err != nil {
 		return &StepError{Step: "run", Output: firstDetail(out, err)}
 	}

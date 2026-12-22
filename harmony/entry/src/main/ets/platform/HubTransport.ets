@@ -9,8 +9,9 @@ import {
 } from '../core/HubCompat';
 import { MAX_VIA_CANDIDATES, canonicalUrlKey, isAllowedAltAddress, isLanAltUrl, normalizeViaHttpsUrl } from '../core/MeshPairing';
 import { SocketReceiveBuffer } from '../core/SocketReceiveBuffer';
-import { isMeasuredRequest, urlTemplate } from '../core/NetworkTelemetry';
-import type { HttpRequestTelemetryInput, SocketLifecycle } from '../core/NetworkTelemetry';
+import { ReconnectEpochFence } from '../core/ReconnectEpochFence';
+import { isMeasuredRequest, isSocketCloseCode, urlTemplate } from '../core/NetworkTelemetry';
+import type { HttpRequestTelemetryInput, LinkSwitchReason, SocketEnd, SocketLifecycle } from '../core/NetworkTelemetry';
 import { TransportBackpressureQueue } from '../core/TransportBackpressure';
 import type { OutboundFrameReplaceCategory } from '../core/TransportBackpressure';
 import { NativeScreenVideo } from './NativeScreenVideo';
@@ -405,7 +406,7 @@ export interface HubRequestMetrics extends HttpRequestTelemetryInput {
   timeInfo?: Record<string, number>;
 }
 export type HubRequestTelemetryObserver = (metrics: HubRequestMetrics) => void;
-export type HubSocketLifecycleObserver = (event: SocketLifecycle, restart: boolean, connectionKey: number) => void;
+export type HubSocketLifecycleObserver = (event: SocketLifecycle, restart: boolean, connectionKey: number, end?: SocketEnd) => void;
 
 // Keep the response, request, headers and error text on this side of the observer boundary.
 function readResponseMetrics(metrics: HubRequestMetrics, response: rcp.Response): void {
@@ -429,12 +430,20 @@ function readResponseMetrics(metrics: HubRequestMetrics, response: rcp.Response)
 export class HubTransport {
   private static requestObserver?: HubRequestTelemetryObserver;
   private static socketObserver?: HubSocketLifecycleObserver;
+  private static includeSocketEnd: boolean = false;
+  private static demoMode: () => boolean = (): boolean => false;
+  static setDemoModeSource(source: () => boolean): void { HubTransport.demoMode = source; }
+  static telemetryEnabled(): boolean { return !HubTransport.demoMode(); }
+
+  // The event owner shares this fence with its verified replacement, never with a probe.
+  reconnectFence: ReconnectEpochFence = new ReconnectEpochFence();
 
   static setRequestTelemetryObserver(observer?: HubRequestTelemetryObserver): void {
     HubTransport.requestObserver = observer;
   }
 
-  static setSocketLifecycleObserver(observer?: HubSocketLifecycleObserver): void {
+  static setSocketLifecycleObserver(observer?: HubSocketLifecycleObserver, includeEnd: boolean = false): void {
+    HubTransport.includeSocketEnd = includeEnd;
     HubTransport.socketObserver = observer;
   }
 
@@ -443,17 +452,31 @@ export class HubTransport {
     if (HubTransport.socketObserver === socketObserver) HubTransport.socketObserver = undefined;
   }
 
-  private socketEvent(event: SocketLifecycle, restart: boolean = false): void {
+  static cancelSocketRecovery(key: number): void {
+    try { HubTransport.socketObserver?.('closed', false, key); } catch (_) {}
+  }
+
+  private socketEvent(event: SocketLifecycle, restart: boolean = false, end?: SocketEnd): void {
     if (!HubTransport.socketObserver || this.connectionKey === undefined || this.streamPath !== '/api/v1/ws') return;
-    try { HubTransport.socketObserver(event, restart, this.connectionKey); } catch (_) {}
+    try {
+      if (!HubTransport.telemetryEnabled()) return;
+      if (end && HubTransport.includeSocketEnd) HubTransport.socketObserver(event, restart, this.connectionKey, end);
+      else HubTransport.socketObserver(event, restart, this.connectionKey);
+    } catch (_) {}
   }
 
   // A replacement can already be live by the time the close handshake settles.
   // Retire the old socket once, at the start of the handshake, not after the write.
-  private finishSocketTelemetry(event: 'closed' | 'drop'): void {
+  beginReplacement(reason: LinkSwitchReason): void {
+    if (!this.helloSent || this.closed || this.closing) return;
+    this.helloSent = false;
+    this.socketEvent('switch', false, { reason: reason });
+  }
+
+  private finishSocketTelemetry(event: 'closed' | 'drop', end?: SocketEnd): void {
     if (!this.helloSent) return;
     this.helloSent = false;
-    this.socketEvent(event, event === 'drop' && (this.restartAnnounced || this.closeCode === 1012));
+    this.socketEvent(event, event === 'drop' && (this.restartAnnounced || this.closeCode === 1012), end);
   }
 
   private static sessionPathPreference: rcp.SessionPathPreference = 'auto';
@@ -744,7 +767,7 @@ export class HubTransport {
       createTunnel: 'always', security: { serverAuthentication: { authenticationType: 'basic', credential: {
         username: this.proxy.username, password: this.proxy.password } } } };
     request.cacheControl = { noCache: true, noStore: true };
-    const observer = HubTransport.requestObserver;
+    const observer = HubTransport.telemetryEnabled() ? HubTransport.requestObserver : undefined;
     let metrics: HubRequestMetrics | undefined;
     if (observer && isMeasuredRequest(pathOnly)) {
       const now = Date.now();
@@ -916,9 +939,36 @@ export class HubTransport {
     const textBytes = utf8(body).length;
     if (textBytes > requestLimit) throw new HttpFailure(0, 'request_too_large');
     const responseLimit = verb === 'GET' && path.split('?')[0] === '/api/v1/sessions' ? MAX_HUB_EVENT_BYTES : MAX_HTTP_BYTES;
-    const response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders, false, undefined, textBytes);
-    try { return utf8String(new Uint8Array(response.data), true); }
+    // Reject stale pages before HubRepository hands them to a reducer, including
+    // prefetched reads which were not started by the currently visible List.
+    const paged = verb === 'GET' && /^\/api\/v1\/(sessions\/[^/]+\/[^/]+\/items|assistant\/conversations\/[^/]+\/feed)(?:\?|$)/.test(path);
+    const fence = this.reconnectFence;
+    const ticket = fence.capture();
+    const earlier = paged && /[?&]before_seq=/.test(path);
+    // Newest-page failures use the transcript's bounded retry policy. An
+    // obsolete earlier cursor must instead wait for a fresh reader request.
+    const retired = (): HttpFailure => new HttpFailure(0,
+      !earlier && /\/items(?:\?|$)/.test(path) ? 'transport_failed' : 'request_updated');
+    let response: BytesResponse;
+    try {
+      response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders, false, undefined, textBytes);
+    } catch (error) {
+      if (paged && !fence.current(ticket)) throw retired();
+      throw error as Error;
+    }
+    let text: string;
+    try { text = utf8String(new Uint8Array(response.data), true); }
     catch (_) { throw new HttpFailure(0, 'response_invalid', !['GET', 'HEAD'].includes(verb)); }
+    if (paged) {
+      let writer: Object | undefined;
+      try { writer = (JSON.parse(text) as Record<string, Object>)['writer_epoch']; }
+      catch (_) { throw new HttpFailure(0, 'response_invalid'); }
+      if (this.closed || this.closing || this.reconnectFence !== fence || !fence.admit(ticket, writer)) {
+        throw retired();
+      }
+      if (earlier) fence.noteEarlierPage();
+    }
+    return text;
   }
   /** Only the transfer protocol defines 202 as a task snapshot; it is still not completion. */
   async requestAccepted(path: string, method: string, body: string): Promise<string> {
@@ -1306,13 +1356,13 @@ export class HubTransport {
   }
 
   private processControl(opcode: number, payload: Uint8Array): void {
-    if (opcode === 9) { this.enqueueFrame(10, payload).catch(() => { if (!this.closing) this.failSocket(new Error('socket_write_failed')); }); return; }
+    if (opcode === 9) { this.enqueueFrame(10, payload).catch((error: Error) => { if (!this.closing) this.failSocket(error); }); return; }
     if (opcode === 10) return;
     if (opcode === 8) {
       if (payload.length === 1) { this.failSocket(new Error('invalid_close_frame')); return; }
       if (payload.length >= 2) {
         const code = readU16(payload, 0);
-        if (code < 1000 || code === 1004 || code === 1005 || code === 1006 || code === 1015 || (code > 1014 && code < 3000) || code > 4999) {
+        if (!isSocketCloseCode(code)) {
           this.failSocket(new Error('invalid_close_frame')); return;
         }
         let reason = '';
@@ -1324,7 +1374,7 @@ export class HubTransport {
         ? new Error(this.closeReason)
         : new Error('server_closed');
       this.closing = true;
-      this.finishSocketTelemetry('drop');
+      this.finishSocketTelemetry('drop', { closeCode: this.closeCode || undefined, peerClosed: true });
       this.withTimeout(this.enqueueFrame(8, payload), 500, 'close_timeout').catch(() => undefined)
         .finally(() => this.failSocket(closeError));
     }
@@ -1418,7 +1468,7 @@ export class HubTransport {
 
   send(payload: string): boolean {
     const bytes = utf8(payload); if (!this.upgraded || this.closed || this.closing || bytes.length > this.outgoingLimit(1) || this.proxy && !this.proxy.isCurrent()) return false;
-    this.enqueueFrame(1, bytes).catch(() => { if (!this.closing) this.failSocket(new Error('socket_write_failed')); });
+    this.enqueueFrame(1, bytes).catch((error: Error) => { if (!this.closing) this.failSocket(error); });
     return !this.closed;
   }
 
@@ -1430,7 +1480,7 @@ export class HubTransport {
 
   sendBinary(payload: ArrayBuffer, replaceQueuedMotion: boolean = false, category?: OutboundFrameReplaceCategory): boolean {
     if (!this.upgraded || this.closed || this.closing || payload.byteLength > MAX_FRAME_BYTES || this.proxy && !this.proxy.isCurrent()) return false;
-    this.enqueueFrame(2, new Uint8Array(payload), replaceQueuedMotion, category).catch(() => { if (!this.closing) this.failSocket(new Error('socket_write_failed')); });
+    this.enqueueFrame(2, new Uint8Array(payload), replaceQueuedMotion, category).catch((error: Error) => { if (!this.closing) this.failSocket(error); });
     return !this.closed;
   }
 
@@ -1469,7 +1519,8 @@ export class HubTransport {
     try { this.tcpSocket?.close().catch(() => undefined); } catch (_) { }
     this.tlsSocket = undefined; this.tcpSocket = undefined;
     this.rx = new SocketReceiveBuffer(); this.fragmentParts = []; this.fragmentSize = 0;
-    this.finishSocketTelemetry(state === 'closed' ? 'closed' : 'drop');
+    const end: SocketEnd | undefined = typeof code === 'number' ? { errorCode: code as number } : undefined;
+    this.finishSocketTelemetry(state === 'closed' ? 'closed' : 'drop', end);
     this.stateCallback?.(state, _error);
   }
 

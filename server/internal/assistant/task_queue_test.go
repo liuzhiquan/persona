@@ -525,18 +525,6 @@ func TestAdmissionQueueTimesOutAfterLookbackDowntime(t *testing.T) {
 	}
 }
 
-// waitSignal blocks until ch is closed or fails the test after a bounded deadline, without fixed sleeps.
-func waitSignal(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	timeout := time.NewTimer(5 * time.Second)
-	defer timeout.Stop()
-	select {
-	case <-ch:
-	case <-timeout.C:
-		t.Fatalf("timed out waiting for %s", what)
-	}
-}
-
 // withDirectionCap pins an admission setting carrying only a per-direction cap, so the direction line is the only
 // gate line in play for the pull-forward tests.
 func withDirectionCap(s *Service, byDirection map[string]int) {
