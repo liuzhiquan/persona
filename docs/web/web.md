@@ -1796,7 +1796,10 @@ conversation and the leader conversations (`AssistantInfo.leaders`), while `main
 (Settings › Assistant › **Fold background rounds**, `settings/AssistantSettings.tsx`; gate `lib/background-fold.ts`
 `foldsBackgroundRounds`), a round whose first input's source is `conversation`, `followup` or `patrol` folds into the
 same one-line disclosure as a quiet supervision round (`chatLines`' `background` option, `lib/turns.ts`;
-`SupervisionLine` in `views/chat/Lines.tsx`). An ordinary side conversation keeps showing every round. The header
+`SupervisionLine` in `views/chat/Lines.tsx`). An ordinary side conversation keeps showing every round.
+A round with a formal reply stays open unless it explicitly finished silently (#38608, `hasVisibleFormalReply`), and a
+refresh that returns a held raw round as a background placeholder, or the other way round, updates in place instead of
+replacing the page (`lib/transcript-reconcile.ts`). The header
 shows a neutral name for the originating conversation or event. Supervision and collaboration roles use an accent
 mention pill. The row previews the finish summary, a review with its task title, the event's one-line text, or a plain-text
 excerpt of the assistant's final reply. Running rounds show their current status. The hub's

@@ -268,6 +268,27 @@ test('enforced readonly session forces default mode, isolates ACP worker pool, b
   assert.equal(persisted.enforce_readonly, true)
 })
 
+test('enforced read-only denies a write and sends one tagged follow-up', async (t) => {
+  const { work, n, rt, record, effectiveSandbox } = await setupRoRuntime(t)
+  const request = {
+    toolCall: { name: 'write_to_file', rawInput: { TargetFile: join(work, 'notes.txt') } },
+    endOnAnswer: true,
+    followUps: [{ reply: 'I can inspect the file instead.' }],
+  }
+  await n.peer.call('session.start', {
+    cwd: work, prompt: `ask-full ${JSON.stringify(request)}`,
+    enforce_readonly: true, readonly_sandbox: effectiveSandbox,
+  })
+  await until('the denial and the follow-up complete', () => received(record).filter(m => m.ended === SESSION).length === 2 && rt.idle(), SLOW)
+  assert.deepEqual(permissionAnswers(record).map(m => m.result), [{ outcome: { outcome: 'selected', optionId: 'reject' } }])
+  assert.equal(n.asked.length, 0)
+  const prompts = received(record).filter(m => m.method === 'session/prompt')
+  assert.equal(prompts.length, 2)
+  const followUp = prompts[1].params.prompt[0].text
+  assert.ok(followUp.startsWith('<persona-context kind="message-source" title="">\n{"kind":"auto-continue"}\n</persona-context>\n'))
+  assert.match(followUp, /Tool "write_to_file" is not allowed in enforced read-only mode\./)
+})
+
 test('darwin sandbox-exec enforces read-only on workspace while permitting agy state and TMPDIR writes', { skip: process.platform !== 'darwin' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-ro-sb-'))
   try {

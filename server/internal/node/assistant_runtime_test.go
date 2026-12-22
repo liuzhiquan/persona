@@ -22,7 +22,7 @@ import (
 )
 
 func TestRuntimeAssistantFirstMessageIsVerbatimWithoutAutomaticCommands(t *testing.T) {
-	for _, engine := range []string{"agy", "cursor", "dsh"} {
+	for _, engine := range []string{"agy", "dsh"} { // cursor routes through cursor-acp (see cursoracptest)
 		t.Run(engine, func(t *testing.T) {
 			n, hub := runtimeNode(t)
 			assistantHub(hub)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
+	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
 
 func TestSnapshotIsDetachedAndInvalidationFencesLateFetch(t *testing.T) {
@@ -48,14 +49,12 @@ func TestSnapshotIsDetachedAndInvalidationFencesLateFetch(t *testing.T) {
 	}
 }
 
-func TestUnknownPolicyProtectsFilesAndCommandsUntilVerifiedOff(t *testing.T) {
+func TestUnknownPolicyProtectsFilesUntilVerifiedOff(t *testing.T) {
 	var store PolicyStore
 	home := t.TempDir()
 	write := func(b writeboundary.Boundary) writeboundary.Decision {
 		return b.CheckPaths(home, []string{filepath.Join(home, "notes")})
 	}
-	command := func(b writeboundary.Boundary) writeboundary.Decision { return b.CheckCommand(home, "touch notes") }
-	read := func(b writeboundary.Boundary) writeboundary.Decision { return b.CheckCommand(home, "ls") }
 	check := func(s Snapshot, op func(writeboundary.Boundary) writeboundary.Decision) writeboundary.Decision {
 		return s.Check(true, false, home, func(proto.AssistantWriteBoundary) []string {
 			t.Fatal("read writable roots without verified protection")
@@ -63,17 +62,30 @@ func TestUnknownPolicyProtectsFilesAndCommandsUntilVerifiedOff(t *testing.T) {
 		}, "unknown", op)
 	}
 	unknown := store.Snapshot()
-	for _, op := range []func(writeboundary.Boundary) writeboundary.Decision{write, command} {
-		d := check(unknown, op)
-		if d.Action() != writeboundary.Deny || d.Reason() != "unknown" {
-			t.Fatalf("unverified write: %v", d)
-		}
-	}
-	if d := check(unknown, read); d.Action() == writeboundary.Deny || d.Action() == writeboundary.Confirm {
-		t.Fatal("read blocked")
+	if d := check(unknown, write); d.Action() != writeboundary.Deny || d.Reason() != "unknown" {
+		t.Fatalf("unverified write: %v", d)
 	}
 	off, _, _ := store.Publish(unknown, proto.AssistantLark{}, time.Now())
 	if d := check(off, write); d.Action() == writeboundary.Deny {
 		t.Fatal("verified off treated as unknown")
+	}
+	defer ossandbox.SetSupportedForTest(func() bool { return true })()
+	shell := func(b writeboundary.Boundary) writeboundary.Decision {
+		return b.CheckTool("Bash", home, []byte(`{"command":"echo x > out"}`))
+	}
+	noSB, _, _ := store.Publish(off, proto.AssistantLark{WriteBoundary: proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce}}, time.Now())
+	withSB, _, _ := store.Publish(noSB, proto.AssistantLark{WriteBoundary: proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, OSSandbox: true}}, time.Now())
+	roots := []string{filepath.Join(home, "allowed")}
+	key := writeboundary.ConfinementKey(home, true, true, roots)
+	for _, tc := range []struct {
+		snap Snapshot
+		key  string
+		want writeboundary.Action
+	}{
+		{unknown, key, writeboundary.Deny}, {noSB, key, writeboundary.Deny}, {withSB, "", writeboundary.Deny}, {withSB, key, writeboundary.Pass},
+	} {
+		if d := tc.snap.CheckWithOSConfinement(true, false, tc.key, home, func(proto.AssistantWriteBoundary) []string { return roots }, "unknown", shell); d.Action() != tc.want {
+			t.Fatalf("key=%q want=%v got=%+v", tc.key, tc.want, d)
+		}
 	}
 }

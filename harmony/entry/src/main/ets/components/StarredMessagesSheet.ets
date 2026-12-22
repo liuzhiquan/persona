@@ -11,6 +11,7 @@ import { Colors } from '../design/Colors';
 import { IconActions } from '../design/IconActions';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -284,7 +285,7 @@ export struct StarredMessagesSheet {
       }
 
       if (star.omitted_chars && star.omitted_chars > 0) {
-        Text(tr('starred_omitted_chars').replace('{count}', String(star.omitted_chars)))
+        Text(formatCount(tr, 'starred_omitted_chars_one', 'starred_omitted_chars', star.omitted_chars))
           .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))

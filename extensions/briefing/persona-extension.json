@@ -1,0 +1,35 @@
+{
+  "manifest_version": 1,
+  "id": "briefing",
+  "name": "Daily briefing",
+  "version": "1.0.0",
+  "icon": "assets/icon.png",
+  "description": "Summarize what needs your attention in your morning and evening routines.",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/briefing",
+  "engines": {
+    "extension_protocol": 1
+  },
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/briefing-linux-amd64",
+      "linux-arm64": "bin/briefing-linux-arm64",
+      "darwin-amd64": "bin/briefing-darwin-amd64",
+      "darwin-arm64": "bin/briefing-darwin-arm64"
+    },
+    "rpc": "stdio",
+    "http": true
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "permissions": {},
+  "contributes": {
+    "api": [
+      {
+        "id": "briefing",
+        "prefix": "briefing"
+      }
+    ]
+  }
+}

@@ -212,6 +212,10 @@
     <string name="machines_usage_scale_used">使用済み</string>
     <string name="machines_usage_scale_remaining">残り</string>
     <string name="machines_usage_scale_label">表示モード</string>
+    <string name="machines_usage_use_active">%1$s で使用中</string>
+    <string name="machines_usage_use_active_cooling">%1$s で使用中 · 上限に到達 · %2$s</string>
+    <string name="machines_usage_use_standby">待機中</string>
+    <string name="machines_usage_use_cooling">上限に到達 · %1$s</string>
     <string name="machines_usage_stale_age">古いデータ · %1$s</string>
     <string name="machines_usage_pace_over">ペースが速い</string>
     <string name="machines_usage_pace_under">ペースが遅い</string>

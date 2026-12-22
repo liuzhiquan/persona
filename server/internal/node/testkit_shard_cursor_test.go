@@ -525,13 +525,13 @@ func runFakeCursorACPServer() {
 					})
 				}
 			}
-
+			if i := strings.LastIndex(text, "</persona-acp-interrupted>"); i >= 0 {
+				text = strings.TrimSpace(text[i+26:])
+			}
 			switch {
 			case strings.Contains(text, "RUN_PERM"):
-				// Emit tool_call + tool_call_update carrying rawInput.command, then
-				// request_permission WITHOUT rawInput and with a newline in toolCallId.
-				// Use non-read-only commands (different on "second") to prove hub AlwaysKeys ("tool:Bash")
-				// auto-approves subsequent Bash commands in the same session without mutating cli-config.json.
+				// Emit tool_call + tool_call_update carrying rawInput.command, then request_permission WITHOUT rawInput
+				// and with a newline in toolCallId. Non-read-only commands verify hub AlwaysKeys ("tool:Bash").
 				cmd := "npm run build"
 				if strings.Contains(text, "second") {
 					cmd = "npm test"

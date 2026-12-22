@@ -67,8 +67,8 @@ var componentHooks = []struct {
 	// the root's review call test: how long a review call is listed at the longest, when the next call is over, and
 	// the sweep's stop (#7891)
 	{"internal/assistant/livecalls/hooks.go", 3},
-	// the root's place tests: the bound on the places the limit test fills up to, and the book a use takes (#7891)
-	{"internal/assistant/savedplaces/hooks.go", 2},
+	// the root's place limit test: the bound on the places it fills up to (#7891)
+	{"internal/assistant/savedplaces/hooks.go", 1},
 	// the root's busy Lark /agent conversation test: the one switch it queues (#7891)
 	{"internal/assistant/larkagentmodel/hooks.go", 1},
 	// the root's scheduled work queue test: the settings of the shared resources' definitions and of a resource's

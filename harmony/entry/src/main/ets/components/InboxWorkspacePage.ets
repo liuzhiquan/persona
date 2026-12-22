@@ -53,6 +53,7 @@ import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { workspaceGridColumns, workspaceGridGutter, workspaceHorizontalPadding } from '../core/WorkspaceGrid';
@@ -1363,7 +1364,7 @@ export struct InboxWorkspacePage {
       Haptics.success();
       const undoId = reply.undoId;
       toastCenter.success(
-        tr('inbox_merged_toast').replace('{count}', String(targets.length)),
+        formatCount(tr, 'inbox_merged_toast_one', 'inbox_merged_toast', targets.length),
         undoId ? tr('undo') : '',
         undoId ? () => {
           void this.workspace.undoMerge(undoId).then((ok: boolean) => {

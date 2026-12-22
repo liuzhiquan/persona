@@ -24,6 +24,7 @@ import {
 import { Colors } from '../design/Colors';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -380,7 +381,7 @@ export struct SettingsCopySheet {
     if (this.selectedKeys.includes(key) && this.previewResult && !this.previewLoading) {
       const diffCount = countCopyDiffsByKey(this.previewResult)[key] || 0;
       parts.push(diffCount > 0
-        ? tr('settings_copy_key_diff_count').replace('{count}', String(diffCount))
+        ? formatCount(tr, 'settings_copy_key_diff_count_one', 'settings_copy_key_diff_count', diffCount)
         : tr('settings_copy_key_all_match'));
     }
     return parts.join(', ');
@@ -478,7 +479,7 @@ export struct SettingsCopySheet {
                       .fontColor(Colors.ink)
                     if (this.selectedKeys.includes(key) && this.previewResult && !this.previewLoading) {
                       Text((countCopyDiffsByKey(this.previewResult)[key] || 0) > 0
-                        ? tr('settings_copy_key_diff_count').replace('{count}', String(countCopyDiffsByKey(this.previewResult)[key] || 0))
+                        ? formatCount(tr, 'settings_copy_key_diff_count_one', 'settings_copy_key_diff_count', countCopyDiffsByKey(this.previewResult)[key] || 0)
                         : tr('settings_copy_key_all_match'))
                         .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                         .minFontScale(Tokens.typeMinScale('caption'))

@@ -18,6 +18,12 @@ func TestNodeUpdateMethodsKeepLegacyWire(t *testing.T) {
 			`{"size":7,"sha256":"abcd","version":"new-build"}`,
 			`{"id":"update-one","offset":3}`, proto.NodeUpdateBeginResult{ID: "update-one", Offset: 3})
 	})
+	t.Run("begin-gzip", func(t *testing.T) {
+		checkNodeUpdateWire(t, devicewire.NodeUpdateBeginMethod, "node.update.begin",
+			proto.NodeUpdateBeginParams{Size: 7, SHA256: "abcd", Version: "new-build", Encoding: proto.NodeUpdateEncodingGzip, CompressedSize: 4, CompressedSHA256: "ef01"},
+			`{"size":7,"sha256":"abcd","version":"new-build","encoding":"gzip","compressed_size":4,"compressed_sha256":"ef01"}`,
+			`{"id":"update-one","offset":2}`, proto.NodeUpdateBeginResult{ID: "update-one", Offset: 2})
+	})
 	t.Run("abort", func(t *testing.T) {
 		checkNodeUpdateWire(t, devicewire.NodeUpdateAbortMethod, "node.update.abort",
 			proto.NodeUpdateAbortParams{ID: "update-one"}, `{"id":"update-one"}`, `{"ok":true}`, buswire.None{})

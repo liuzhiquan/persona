@@ -11,6 +11,7 @@ import { TokenFormat } from '../core/TokenFormat';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -318,7 +319,7 @@ export struct ReplyCostSheet {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontColor(Colors.secondary)
             .layoutWeight(1)
-          Text(vm.singleModelLabel || tr('reply_cost_models_count').replace('{count}', String(vm.modelCount)))
+          Text(vm.singleModelLabel || formatCount(tr, 'reply_cost_models_count_one', 'reply_cost_models_count', vm.modelCount))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
             .maxFontScale(Tokens.typeMaxScale('secondary'))

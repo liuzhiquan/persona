@@ -20,6 +20,7 @@ import { Colors } from '../design/Colors';
 import { SelectStyles } from '../design/Controls';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -310,7 +311,7 @@ export struct CollabGroupsStatusCard {
                   .maxFontScale(Tokens.typeMaxScale('secondary'))
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Colors.ink)
-                Text(tr('collab_lark_topics_count').replace('{count}', String(this.lark.topics)))
+                Text(formatCount(tr, 'collab_lark_topics_count_one', 'collab_lark_topics_count', this.lark.topics))
                   .fontSize(Tokens.typeSize('caption', this.compact))
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))

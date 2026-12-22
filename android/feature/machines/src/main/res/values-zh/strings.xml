@@ -212,6 +212,10 @@
     <string name="machines_usage_scale_used">已用</string>
     <string name="machines_usage_scale_remaining">剩余</string>
     <string name="machines_usage_scale_label">显示方式</string>
+    <string name="machines_usage_use_active">正在 %1$s 上使用</string>
+    <string name="machines_usage_use_active_cooling">正在 %1$s 上使用 · 额度已用完 · %2$s</string>
+    <string name="machines_usage_use_standby">待命</string>
+    <string name="machines_usage_use_cooling">额度已用完 · %1$s</string>
     <string name="machines_usage_stale_age">已过期 · %1$s</string>
     <string name="machines_usage_pace_over">消耗偏快</string>
     <string name="machines_usage_pace_under">用得偏慢</string>

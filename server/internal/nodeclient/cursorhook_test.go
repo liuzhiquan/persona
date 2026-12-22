@@ -157,3 +157,84 @@ func TestRunHookTakesTheCursorFlag(t *testing.T) {
 		t.Fatalf("printed %q", out.String())
 	}
 }
+
+func TestParseCursorPreCompactReport(t *testing.T) {
+	in := `{"conversation_id":"` + strings.ToUpper(cursorTestConv) + `","hook_event_name":"PreCompact",` +
+		`"trigger":"auto","context_usage_percent":90.5,"context_tokens":181000,"context_window_size":200000,` +
+		`"message_count":42,"messages_to_compact":30,"is_first_compaction":true}`
+	for _, ev := range []string{"preCompact", "PreCompact"} {
+		r, ok := parseCursorReport(ev, []byte(in))
+		if !ok {
+			t.Fatalf("event %q rejected valid PreCompact input", ev)
+		}
+		if r.Event != CursorEventPreCompact || r.Conversation != cursorTestConv || r.Trigger != "auto" ||
+			r.ContextUsagePercent == nil || *r.ContextUsagePercent != 90.5 ||
+			r.ContextTokens != 181000 || r.ContextWindowSize != 200000 ||
+			r.MessageCount != 42 || r.MessagesToCompact != 30 ||
+			r.IsFirstCompaction == nil || !*r.IsFirstCompaction {
+			t.Fatalf("event %q parsed = %+v", ev, r)
+		}
+	}
+	// Also accept camelCase hook_event_name with PascalCase CLI arg.
+	camelIn := `{"conversation_id":"` + cursorTestConv + `","hook_event_name":"preCompact","trigger":"manual","context_tokens":50000,"context_window_size":200000,"is_first_compaction":false}`
+	r, ok := parseCursorReport("PreCompact", []byte(camelIn))
+	if !ok || r.Event != CursorEventPreCompact || r.Trigger != "manual" || r.IsFirstCompaction == nil || *r.IsFirstCompaction {
+		t.Fatalf("camelCase hook_event_name parsed = %+v %v", r, ok)
+	}
+	// Mismatched hook_event_name is still rejected.
+	if _, ok := parseCursorReport("preCompact", []byte(`{"conversation_id":"`+cursorTestConv+`","hook_event_name":"stop"}`)); ok {
+		t.Fatal("accepted mismatched hook_event_name for preCompact")
+	}
+}
+
+func TestCursorHookPreCompactReportsWithoutPane(t *testing.T) {
+	home, err := os.MkdirTemp("/tmp", "pch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("PERSONA_HOME", home)
+	if err := os.MkdirAll(filepath.Dir(SocketPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", SocketPath())
+	if err != nil {
+		t.Skipf("unix socket: %v", err)
+	}
+	defer l.Close()
+
+	got := make(chan Request, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		line, _ := bufio.NewReader(c).ReadBytes('\n')
+		var req Request
+		_ = json.Unmarshal(line, &req)
+		got <- req
+		_, _ = c.Write([]byte("{\"ok\":true}\n"))
+	}()
+
+	payload := `{"conversation_id":"` + cursorTestConv + `","hook_event_name":"PreCompact","trigger":"auto","context_usage_percent":89.5,"context_tokens":179000,"context_window_size":200000,"message_count":28,"messages_to_compact":20,"is_first_compaction":true}`
+	var out bytes.Buffer
+	RunCursorHook(context.Background(), []string{"PreCompact"}, strings.NewReader(payload), &out, func(string) string { return "" })
+	if out.String() != "{}\n" {
+		t.Fatalf("printed %q, want {}\n", out.String())
+	}
+	select {
+	case req := <-got:
+		var rep cursorReport
+		if req.Kind != CursorHookKind || req.Pane != "" || json.Unmarshal(req.Input, &rep) != nil {
+			t.Fatalf("request = %+v (%s)", req, req.Input)
+		}
+		if rep.Event != CursorEventPreCompact || rep.Conversation != cursorTestConv || rep.Trigger != "auto" ||
+			rep.ContextTokens != 179000 || rep.ContextWindowSize != 200000 || rep.MessagesToCompact != 20 ||
+			rep.IsFirstCompaction == nil || !*rep.IsFirstCompaction {
+			t.Fatalf("report = %+v", rep)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("preCompact did not dial without pane")
+	}
+}

@@ -70,13 +70,13 @@ var GrantSafeTools = map[string]bool{
 // advertised list is stable regardless of map or input order.
 var sceneCores = map[Scene][]string{
 	SceneMain: {
-		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "task_plan", "task_review",
+		"ask_user", "ask_escalate", "notify_user", "agents_list", "agent_read", "agent_send", "task_plan", "task_review",
 		"todo_list", "todo_get", "todo_update", "kb_search", "kb_get", "conversations_list",
 		"conversation_read", "conversation_send", "interaction_answer", "schedule_followup", "list_followups", "supervision_finish",
 	},
 	SceneLeader: {
 		// Leaders also keep Agent starts, task review, progress, and to-do creation direct.
-		"ask_user", "notify_user", "agents_list", "agent_read", "agent_send", "agent_start",
+		"ask_user", "ask_escalate", "notify_user", "agents_list", "agent_read", "agent_send", "agent_start",
 		"todo_list", "todo_get", "todo_update", "kb_search", "kb_get", "conversations_list",
 		"conversation_read", "conversation_send", "interaction_answer", "schedule_followup", "list_followups", "supervision_finish",
 		"task_plan", "task_review", "leader_progress", "todo_create",
@@ -105,7 +105,7 @@ var sceneCores = map[Scene][]string{
 // SupervisingCoreTools join an ordinary or Space conversation's core while it supervises an open task (#36518): every
 // supervision wake-up reads its Agents and ends with supervision_finish, and folded, each call went through
 // persona_tool_call, often after a persona_tools_search. Main and Leader cores hold them already.
-var SupervisingCoreTools = []string{"agent_read", "agent_send", "agents_list", "supervision_finish"}
+var SupervisingCoreTools = []string{"agent_read", "agent_send", "agents_list", "ask_escalate", "interaction_answer", "supervision_finish"}
 
 // SupervisingSupplement reports whether scene's core takes SupervisingCoreTools while its conversation supervises an
 // open task.

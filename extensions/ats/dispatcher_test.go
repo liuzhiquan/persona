@@ -54,7 +54,7 @@ func TestTodoAttachOutcomeIsVisibleAfterQueueReload(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.Method != http.MethodPut || req.URL.Path != "/api/v1/todos/todo_1/agents/"+testMachine+"/session-1" {
+				if req.Method != http.MethodPut || req.URL.Path != "/api/v1/tasks/todo_1/agents/"+testMachine+"/session-1" {
 					t.Errorf("attach request: %s %s", req.Method, req.URL.Path)
 				}
 				w.WriteHeader(tc.status)
@@ -279,7 +279,7 @@ func TestWritingTaskRunsInItsOwnWorktreeAndPassesAcceptance(t *testing.T) {
 	if len(written) != 1 || written[0].Choice != "通过验收" || written[0].Ref != "ats:"+task.ID+":succeeded:pass" {
 		t.Fatalf("decisions: %+v", written)
 	}
-	if r.todos.paths[0] != "/api/v1/todos/todo_1/decisions" {
+	if r.todos.paths[0] != "/api/v1/tasks/todo_1/decisions" {
 		t.Fatalf("decision path %s", r.todos.paths[0])
 	}
 	r.tick()
@@ -2053,7 +2053,7 @@ func TestHubClientSendMessagePostsToTheExistingSession(t *testing.T) {
 }
 
 func TestHubClientDetachTodo(t *testing.T) {
-	const path = "/api/v1/todos/todo%2Fone/agents/machine%2Fone/session%2Fone"
+	const path = "/api/v1/tasks/todo%2Fone/agents/machine%2Fone/session%2Fone"
 	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusNotFound, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -2061,6 +2061,9 @@ func TestHubClientDetachTodo(t *testing.T) {
 					t.Errorf("detach request: %s %s", req.Method, req.URL.EscapedPath())
 				}
 				w.WriteHeader(status)
+				if status == http.StatusNotFound {
+					_, _ = w.Write([]byte(`{"code":"task_not_found","error":"task is gone"}`))
+				}
 				if status == http.StatusInternalServerError {
 					_, _ = w.Write([]byte(`{"code":"internal_error","error":"could not unlink\nextra details"}`))
 				}
@@ -2699,7 +2702,7 @@ func TestCancelDuringAttachDetachesSessionAfterAttachReturns(t *testing.T) {
 	var linked atomic.Bool
 	var deletes atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if want := "/api/v1/todos/todo_1/agents/" + testMachine + "/session-1"; req.URL.Path != want {
+		if want := "/api/v1/tasks/todo_1/agents/" + testMachine + "/session-1"; req.URL.Path != want {
 			t.Errorf("request path %q, want %q", req.URL.Path, want)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -2719,6 +2722,7 @@ func TestCancelDuringAttachDetachesSessionAfterAttachReturns(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			} else {
 				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"code":"task_not_found","error":"task is gone"}`))
 			}
 		default:
 			t.Errorf("unexpected method %s", req.Method)

@@ -390,11 +390,12 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     const supervisesHere = todo.supervision?.supervisor === conversation;
     const ownsHere = isMain || supervisesHere || todo.origin === conversation || todo.effective_direction_id === conversation || todo.direction_id === conversation;
     const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
-    const quietOwnerDecision = !ownerActionDeferred && (
+    const quietDeliveryDecision = Boolean(todo.view?.section === "needs_you" && deliveryApproval);
+    const quietOwnerDecision = quietDeliveryDecision || (!ownerActionDeferred && (
       reviewState(todo) === "user_check" ||
       openSupervisorNeedsUser(todo) ||
-      (todo.view?.section === "needs_you" && (decision || deliveryApproval || todo.view.reason === "owner_decides" || todo.view.reason === "delivery_ok"))
-    );
+      (todo.view?.section === "needs_you" && (decision || todo.view.reason === "owner_decides"))
+    ));
     const quietOwnerAskHere = Boolean(todo.quiet && ownsHere && quietOwnerDecision);
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
     const hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));

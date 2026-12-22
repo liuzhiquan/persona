@@ -19,20 +19,20 @@ import (
 // signedStage is the file Commit installs and its sha256: with a Signer, a copy of the upload signed with the
 // certificate; when that fails, one signed ad hoc under the configured identifier (the build is new either way, so
 // that costs no permission that still applied); when that fails too, the upload as it came.
-func (m *Manager) signedStage(ctx context.Context, u *upload) (string, string) {
-	if preserveOfficial(ctx, u.Path) {
+func (m *Manager) signedStage(ctx context.Context, u *upload, srcPath string) (string, string) {
+	if preserveOfficial(ctx, srcPath) {
 		m.logSign("node signing: update %s keeps its official release signature", u.Spec.Version)
-		return u.Path, u.Spec.SHA256
+		return srcPath, u.Spec.SHA256
 	}
 	if m.signer == nil {
-		return u.Path, u.Spec.SHA256
+		return srcPath, u.Spec.SHA256
 	}
 	check := func(path string) error {
 		_, err := selfCheck(ctx, path, u.Spec, m.requireResidentHandover, m.requireRuntimePackages)
 		return err
 	}
 	for _, adhoc := range []bool{false, true} {
-		path, err := m.signedCopy(ctx, u.Path, adhoc, check)
+		path, err := m.signedCopy(ctx, srcPath, adhoc, check)
 		var sum string
 		if err == nil {
 			if sum, err = fileHash(path); err != nil {
@@ -52,7 +52,7 @@ func (m *Manager) signedStage(ctx context.Context, u *upload) (string, string) {
 			m.logSign("node signing: update %s installs with the signature it came with: %v", u.Spec.Version, err)
 		}
 	}
-	return u.Path, u.Spec.SHA256
+	return srcPath, u.Spec.SHA256
 }
 
 // SignInstalled signs the installed program when a Signer is set up and the file does not meet it: a build another

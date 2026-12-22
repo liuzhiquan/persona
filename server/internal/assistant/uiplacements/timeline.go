@@ -8,7 +8,83 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
-// Timeline class IDs are the closed configurable vocabulary shared with the wire contract. protected and unknown
+// TimelineClass identifies one configurable timeline class. The zero TimelineClass is no class. A non-empty class
+// unknown to this build keeps its raw spelling for stored-data round trips, but is not a legal write target.
+type TimelineClass struct{ timelineClass string }
+
+type timelineClassState uint8
+
+const (
+	timelineClassUnknown timelineClassState = iota
+	timelineClassSupervision
+	timelineClassConversationRelay
+	timelineClassPatrolFollowup
+	timelineClassScheduledTask
+	timelineClassSettledDispatch
+	timelineClassSettledApproval
+	timelineClassInboxAutoForward
+	timelineClassExtensionInfo
+	timelineClassTaskDoneNotice
+	timelineClassAutoRollover
+	timelineClassTodayBriefing
+	timelineClassActiveTaskCard
+	timelineClassAnsweredReceipt
+	timelineClassDraftSuggestion
+	timelineClassDynamicViewReport
+	timelineClassCompactionRecap
+	timelineClassModeChange
+	timelineClassDeviceHandoff
+)
+
+func (c TimelineClass) state() timelineClassState {
+	switch c.timelineClass {
+	case "supervision":
+		return timelineClassSupervision
+	case "conversation_relay":
+		return timelineClassConversationRelay
+	case "patrol_followup":
+		return timelineClassPatrolFollowup
+	case "scheduled_task":
+		return timelineClassScheduledTask
+	case "settled_dispatch":
+		return timelineClassSettledDispatch
+	case "settled_approval":
+		return timelineClassSettledApproval
+	case "inbox_auto_forward":
+		return timelineClassInboxAutoForward
+	case "extension_info":
+		return timelineClassExtensionInfo
+	case "task_done_notice":
+		return timelineClassTaskDoneNotice
+	case "auto_rollover":
+		return timelineClassAutoRollover
+	case "today_briefing":
+		return timelineClassTodayBriefing
+	case "active_task_card":
+		return timelineClassActiveTaskCard
+	case "answered_receipt":
+		return timelineClassAnsweredReceipt
+	case "draft_suggestion":
+		return timelineClassDraftSuggestion
+	case "dynamic_view_report":
+		return timelineClassDynamicViewReport
+	case "compaction_recap":
+		return timelineClassCompactionRecap
+	case "mode_change":
+		return timelineClassModeChange
+	case "device_handoff":
+		return timelineClassDeviceHandoff
+	default:
+		return timelineClassUnknown
+	}
+}
+
+func (c TimelineClass) known() bool { return c.state() != timelineClassUnknown }
+
+// Wire returns the class spelling for the adapter, including an unknown stored value.
+func (c TimelineClass) Wire() string { return c.timelineClass }
+
+// timelineClassList returns the closed configurable vocabulary shared with the wire contract. protected and unknown
 // are deliberately absent: those entries are hard-locked or fail-closed and can never be placed by this resource.
 func timelineClassList() []string {
 	return []string{
@@ -19,34 +95,40 @@ func timelineClassList() []string {
 	}
 }
 
-func timelineClassRegistered(raw string) bool {
-	return slices.Contains(timelineClassList(), raw)
-}
-
 // ParseTimelineClass validates a class that a write may address. Unknown, protected and unregistered classes fail.
-func ParseTimelineClass(raw string) (out outcome.Of[Label, Fail]) {
-	if !timelineClassRegistered(raw) {
+func ParseTimelineClass(raw string) (out outcome.Of[TimelineClass, Fail]) {
+	value := TimelineClass{timelineClass: raw}
+	if !value.known() {
 		return out.Err(bad("timelineClass"))
 	}
-	return out.Ok(ParseLabel(raw))
+	return out.Ok(value)
+}
+
+// ParseStoredTimelineClass reads a stored or recommended class. A non-empty value introduced by a newer peer restores as
+// the explicit unknown state with its raw spelling intact; only an empty class is invalid.
+func ParseStoredTimelineClass(raw string) (out outcome.Of[TimelineClass, Fail]) {
+	if raw == "" {
+		return out.Err(bad("timelineClass"))
+	}
+	return out.Ok(TimelineClass{timelineClass: raw})
 }
 
 // TimelineClassCatalog is the closed configurable class collection. The zero TimelineClassCatalog is empty; use
 // NewTimelineClassCatalog for the complete contract set.
-type TimelineClassCatalog struct{ timelineClassCatalog []Label }
+type TimelineClassCatalog struct{ timelineClassCatalog []TimelineClass }
 
 // NewTimelineClassCatalog returns the configurable classes in contract order.
 func NewTimelineClassCatalog() TimelineClassCatalog {
 	ids := timelineClassList()
-	classes := make([]Label, 0, len(ids))
+	classes := make([]TimelineClass, 0, len(ids))
 	for _, id := range ids {
-		classes = append(classes, ParseLabel(id))
+		classes = append(classes, TimelineClass{timelineClass: id})
 	}
 	return TimelineClassCatalog{timelineClassCatalog: classes}
 }
 
 // TimelineClassVisitor receives one configurable class.
-type TimelineClassVisitor interface{ VisitTimelineClass(Label) }
+type TimelineClassVisitor interface{ VisitTimelineClass(TimelineClass) }
 
 // Accept visits every configurable class in contract order.
 func (c TimelineClassCatalog) Accept(v TimelineClassVisitor) {
@@ -55,70 +137,225 @@ func (c TimelineClassCatalog) Accept(v TimelineClassVisitor) {
 	}
 }
 
-func timelinePositionValid(value Label) bool {
-	switch value.label {
-	case "inside", "outside":
-		return true
+// TimelinePosition is an inside/outside placement. The zero TimelinePosition is unset; a non-empty unknown stored
+// value keeps its spelling for round trips but cannot be written by a new operation.
+type TimelinePosition struct{ timelinePosition string }
+
+type timelinePositionState uint8
+
+const (
+	timelinePositionUnknown timelinePositionState = iota
+	timelinePositionInside
+	timelinePositionOutside
+)
+
+func (p TimelinePosition) state() timelinePositionState {
+	switch p.timelinePosition {
+	case "inside":
+		return timelinePositionInside
+	case "outside":
+		return timelinePositionOutside
+	default:
+		return timelinePositionUnknown
 	}
-	return false
 }
 
-func timelineDisclosureValid(value Label) bool {
-	switch value.label {
-	case "collapsed", "expanded":
-		return true
-	}
-	return false
-}
+func (p TimelinePosition) known() bool { return p.state() != timelinePositionUnknown }
 
-func timelineGroupingValid(value Label) bool {
-	switch value.label {
-	case "adjacent", "same_class", "single":
-		return true
-	}
-	return false
-}
+// Wire returns the position spelling for the adapter, including an unknown stored value.
+func (p TimelinePosition) Wire() string { return p.timelinePosition }
 
-func timelineStyleValid(value Label) bool {
-	switch value.label {
-	case "compact", "card":
-		return true
-	}
-	return false
-}
-
-// ParseTimelinePosition validates a timeline position.
-func ParseTimelinePosition(raw string) (out outcome.Of[Label, Fail]) {
-	value := ParseLabel(raw)
-	if !timelinePositionValid(value) {
+// ParseTimelinePosition validates a timeline position supplied by a write.
+func ParseTimelinePosition(raw string) (out outcome.Of[TimelinePosition, Fail]) {
+	value := TimelinePosition{timelinePosition: raw}
+	if !value.known() {
 		return out.Err(bad("timelinePosition"))
 	}
 	return out.Ok(value)
 }
 
+// ParseStoredTimelinePosition reads a stored or recommended position, preserving a non-empty unknown value verbatim.
+func ParseStoredTimelinePosition(raw string) (out outcome.Of[TimelinePosition, Fail]) {
+	if raw == "" {
+		return out.Err(bad("timelinePosition"))
+	}
+	return out.Ok(TimelinePosition{timelinePosition: raw})
+}
+
+// TimelineDisclosure is an initial scene disclosure state. The zero TimelineDisclosure is unset; a non-empty unknown
+// stored value keeps its spelling but cannot be written by a new operation.
+type TimelineDisclosure struct{ timelineDisclosure string }
+
+type timelineDisclosureState uint8
+
+const (
+	timelineDisclosureUnknown timelineDisclosureState = iota
+	timelineDisclosureCollapsed
+	timelineDisclosureExpanded
+)
+
+func (d TimelineDisclosure) state() timelineDisclosureState {
+	switch d.timelineDisclosure {
+	case "collapsed":
+		return timelineDisclosureCollapsed
+	case "expanded":
+		return timelineDisclosureExpanded
+	default:
+		return timelineDisclosureUnknown
+	}
+}
+
+func (d TimelineDisclosure) known() bool { return d.state() != timelineDisclosureUnknown }
+
+// Wire returns the disclosure spelling for the adapter, including an unknown stored value.
+func (d TimelineDisclosure) Wire() string { return d.timelineDisclosure }
+
 // ParseTimelineDisclosure validates an initial disclosure scene leaf.
-func ParseTimelineDisclosure(raw string) (out outcome.Of[Label, Fail]) {
-	value := ParseLabel(raw)
-	if !timelineDisclosureValid(value) {
+func ParseTimelineDisclosure(raw string) (out outcome.Of[TimelineDisclosure, Fail]) {
+	value := TimelineDisclosure{timelineDisclosure: raw}
+	if !value.known() {
 		return out.Err(bad("timelineDisclosure"))
 	}
 	return out.Ok(value)
 }
 
+// ParseStoredTimelineDisclosure reads a stored or recommended disclosure, preserving a non-empty unknown value verbatim.
+func ParseStoredTimelineDisclosure(raw string) (out outcome.Of[TimelineDisclosure, Fail]) {
+	if raw == "" {
+		return out.Err(bad("timelineDisclosure"))
+	}
+	return out.Ok(TimelineDisclosure{timelineDisclosure: raw})
+}
+
+// TimelineGrouping is a scene grouping mode. The zero TimelineGrouping is unset; a non-empty unknown stored value
+// keeps its spelling but cannot be written by a new operation.
+type TimelineGrouping struct{ timelineGrouping string }
+
+type timelineGroupingState uint8
+
+const (
+	timelineGroupingUnknown timelineGroupingState = iota
+	timelineGroupingAdjacent
+	timelineGroupingSameClass
+	timelineGroupingSingle
+)
+
+func (g TimelineGrouping) state() timelineGroupingState {
+	switch g.timelineGrouping {
+	case "adjacent":
+		return timelineGroupingAdjacent
+	case "same_class":
+		return timelineGroupingSameClass
+	case "single":
+		return timelineGroupingSingle
+	default:
+		return timelineGroupingUnknown
+	}
+}
+
+func (g TimelineGrouping) known() bool { return g.state() != timelineGroupingUnknown }
+
+// Wire returns the grouping spelling for the adapter, including an unknown stored value.
+func (g TimelineGrouping) Wire() string { return g.timelineGrouping }
+
 // ParseTimelineGrouping validates a grouping scene leaf.
-func ParseTimelineGrouping(raw string) (out outcome.Of[Label, Fail]) {
-	value := ParseLabel(raw)
-	if !timelineGroupingValid(value) {
+func ParseTimelineGrouping(raw string) (out outcome.Of[TimelineGrouping, Fail]) {
+	value := TimelineGrouping{timelineGrouping: raw}
+	if !value.known() {
 		return out.Err(bad("timelineGrouping"))
 	}
 	return out.Ok(value)
 }
 
+// ParseStoredTimelineGrouping reads a stored or recommended grouping, preserving a non-empty unknown value verbatim.
+func ParseStoredTimelineGrouping(raw string) (out outcome.Of[TimelineGrouping, Fail]) {
+	if raw == "" {
+		return out.Err(bad("timelineGrouping"))
+	}
+	return out.Ok(TimelineGrouping{timelineGrouping: raw})
+}
+
+// TimelineStyle is a scene presentation style. The zero TimelineStyle is unset; a non-empty unknown stored value
+// keeps its spelling but cannot be written by a new operation.
+type TimelineStyle struct{ timelineStyle string }
+
+type timelineStyleState uint8
+
+const (
+	timelineStyleUnknown timelineStyleState = iota
+	timelineStyleCompact
+	timelineStyleCard
+)
+
+func (s TimelineStyle) state() timelineStyleState {
+	switch s.timelineStyle {
+	case "compact":
+		return timelineStyleCompact
+	case "card":
+		return timelineStyleCard
+	default:
+		return timelineStyleUnknown
+	}
+}
+
+func (s TimelineStyle) known() bool { return s.state() != timelineStyleUnknown }
+
+// Wire returns the style spelling for the adapter, including an unknown stored value.
+func (s TimelineStyle) Wire() string { return s.timelineStyle }
+
 // ParseTimelineStyle validates a style scene leaf.
-func ParseTimelineStyle(raw string) (out outcome.Of[Label, Fail]) {
-	value := ParseLabel(raw)
-	if !timelineStyleValid(value) {
+func ParseTimelineStyle(raw string) (out outcome.Of[TimelineStyle, Fail]) {
+	value := TimelineStyle{timelineStyle: raw}
+	if !value.known() {
 		return out.Err(bad("timelineStyle"))
+	}
+	return out.Ok(value)
+}
+
+// ParseStoredTimelineStyle reads a stored or recommended style, preserving a non-empty unknown value verbatim.
+func ParseStoredTimelineStyle(raw string) (out outcome.Of[TimelineStyle, Fail]) {
+	if raw == "" {
+		return out.Err(bad("timelineStyle"))
+	}
+	return out.Ok(TimelineStyle{timelineStyle: raw})
+}
+
+// TimelineLeaf names one removable timeline override leaf. The zero TimelineLeaf is no leaf.
+type TimelineLeaf struct{ timelineLeaf string }
+
+type timelineLeafState uint8
+
+const (
+	timelineLeafUnknown timelineLeafState = iota
+	timelineLeafPosition
+	timelineLeafInitialDisclosure
+	timelineLeafGrouping
+	timelineLeafStyle
+)
+
+func (l TimelineLeaf) state() timelineLeafState {
+	switch l.timelineLeaf {
+	case "position":
+		return timelineLeafPosition
+	case "initial_disclosure":
+		return timelineLeafInitialDisclosure
+	case "grouping":
+		return timelineLeafGrouping
+	case "style":
+		return timelineLeafStyle
+	default:
+		return timelineLeafUnknown
+	}
+}
+
+// Wire returns the leaf spelling for the adapter.
+func (l TimelineLeaf) Wire() string { return l.timelineLeaf }
+
+// ParseTimelineLeaf validates a leaf named by a clear operation. Unknown values and the empty string fail.
+func ParseTimelineLeaf(raw string) (out outcome.Of[TimelineLeaf, Fail]) {
+	value := TimelineLeaf{timelineLeaf: raw}
+	if value.state() == timelineLeafUnknown {
+		return out.Err(bad("timelineLeaf"))
 	}
 	return out.Ok(value)
 }
@@ -136,13 +373,13 @@ func (a TimelineAdoption) IsAdopted() bool { return a.timelineAdoption == "adopt
 
 // TimelineScene holds the independently inherited scene leaves. The zero TimelineScene is the all-inherited scene.
 type TimelineScene struct {
-	disclosure opt.Option[Label]
-	grouping   opt.Option[Label]
-	style      opt.Option[Label]
+	disclosure opt.Option[TimelineDisclosure]
+	grouping   opt.Option[TimelineGrouping]
+	style      opt.Option[TimelineStyle]
 }
 
 // NewTimelineScene sets only the supplied scene leaves.
-func NewTimelineScene(disclosure, grouping, style opt.Option[Label]) TimelineScene {
+func NewTimelineScene(disclosure opt.Option[TimelineDisclosure], grouping opt.Option[TimelineGrouping], style opt.Option[TimelineStyle]) TimelineScene {
 	return TimelineScene{disclosure: disclosure, grouping: grouping, style: style}
 }
 
@@ -161,13 +398,13 @@ func (s TimelineScene) overlay(next TimelineScene) TimelineScene {
 
 // TimelineEntry is one class's position in a scope layer. The zero TimelineEntry is invalid to construct directly because it has no class.
 type TimelineEntry struct {
-	class    Label
-	position opt.Option[Label]
+	class    TimelineClass
+	position opt.Option[TimelinePosition]
 }
 
 // NewTimelineEntry records a class and its optional position leaf.
-func NewTimelineEntry(class Label, position opt.Option[Label]) TimelineEntry {
-	if class == (Label{}) {
+func NewTimelineEntry(class TimelineClass, position opt.Option[TimelinePosition]) TimelineEntry {
+	if class == (TimelineClass{}) {
 		defect.Raise("uiplacements.TimelineEntry", "the zero class")
 	}
 	return TimelineEntry{class: class, position: position}
@@ -188,7 +425,7 @@ func NewTimelineBucket(scope Scope, entries []TimelineEntry, scene TimelineScene
 	return TimelineBucket{scope: scope, entries: slices.Clone(entries), scene: scene}
 }
 
-func (b TimelineBucket) entry(class Label) TimelineEntry {
+func (b TimelineBucket) entry(class TimelineClass) TimelineEntry {
 	for _, entry := range b.entries {
 		if entry.class == class {
 			return entry
@@ -271,6 +508,13 @@ func (l Layout) WithTimeline(timeline Timeline) Layout {
 	return l
 }
 
+// WithTimelineFrom carries source's decoded timeline onto a layout whose legacy sheets were rebuilt for composer
+// move seeding. The source is the only place the decoded section comes from; an unnegotiated source keeps its zero.
+func (l Layout) WithTimelineFrom(source Layout) Layout {
+	l.timeline = source.timeline
+	return l
+}
+
 // WithTimeline attaches the negotiated timeline recommendation to a recommendation.
 func (r Recommendation) WithTimeline(timeline TimelineRecommendation) Recommendation {
 	r.timeline = timeline
@@ -279,19 +523,19 @@ func (r Recommendation) WithTimeline(timeline TimelineRecommendation) Recommenda
 
 // TimelineSeed is the one-time legacy fold conversion applied at the first adoption. The zero TimelineSeed is a no-op seed.
 type TimelineSeed struct {
-	position Label
-	classes  []Label
+	position TimelinePosition
+	classes  []TimelineClass
 }
 
 // NewTimelineSeed names the position every listed class receives once, derived from the old fold boolean.
-func NewTimelineSeed(position Label, classes []Label) TimelineSeed {
+func NewTimelineSeed(position TimelinePosition, classes []TimelineClass) TimelineSeed {
 	return TimelineSeed{position: position, classes: slices.Clone(classes)}
 }
 
 type setTimelinePosition struct {
 	scope    Scope
-	class    Label
-	position Label
+	class    TimelineClass
+	position TimelinePosition
 }
 
 type setTimelineScene struct {
@@ -301,8 +545,8 @@ type setTimelineScene struct {
 
 type clearTimelineOverride struct {
 	scope Scope
-	leaf  Label
-	class opt.Option[Label]
+	leaf  TimelineLeaf
+	class opt.Option[TimelineClass]
 }
 
 type adoptTimelineBaseline struct {
@@ -312,7 +556,7 @@ type adoptTimelineBaseline struct {
 }
 
 // NewSetTimelinePosition changes one registered class's position in one editable scope.
-func NewSetTimelinePosition(scope Scope, class, position Label) Command {
+func NewSetTimelinePosition(scope Scope, class TimelineClass, position TimelinePosition) Command {
 	return setTimelinePosition{scope: scope, class: class, position: position}
 }
 
@@ -322,7 +566,7 @@ func NewSetTimelineScene(scope Scope, scene TimelineScene) Command {
 }
 
 // NewClearTimelineOverride removes one position or scene leaf from an override layer.
-func NewClearTimelineOverride(scope Scope, leaf Label, class opt.Option[Label]) Command {
+func NewClearTimelineOverride(scope Scope, leaf TimelineLeaf, class opt.Option[TimelineClass]) Command {
 	return clearTimelineOverride{scope: scope, leaf: leaf, class: class}
 }
 
@@ -332,7 +576,7 @@ func NewAdoptTimelineBaseline(revision Revision, digest Digest, seed TimelineSee
 }
 
 func (c setTimelinePosition) edit(layout *Layout, _ Recommendation) Fail {
-	if !c.scope.editable() || !timelineClassRegistered(c.class.label) || !timelinePositionValid(c.position) {
+	if !c.scope.editable() || !c.class.known() || !c.position.known() {
 		return bad("timelinePosition")
 	}
 	bucket := layout.timeline.at(layout.timeline.overrides, c.scope)
@@ -358,9 +602,9 @@ func (c setTimelineScene) edit(layout *Layout, _ Recommendation) Fail {
 
 func validScene(scene TimelineScene) bool {
 	valid := true
-	scene.disclosure.Match(func(value Label) { valid = valid && timelineDisclosureValid(value) }, func() {})
-	scene.grouping.Match(func(value Label) { valid = valid && timelineGroupingValid(value) }, func() {})
-	scene.style.Match(func(value Label) { valid = valid && timelineStyleValid(value) }, func() {})
+	scene.disclosure.Match(func(value TimelineDisclosure) { valid = valid && value.known() }, func() {})
+	scene.grouping.Match(func(value TimelineGrouping) { valid = valid && value.known() }, func() {})
+	scene.style.Match(func(value TimelineStyle) { valid = valid && value.known() }, func() {})
 	return valid
 }
 
@@ -368,11 +612,10 @@ func (c clearTimelineOverride) edit(layout *Layout, _ Recommendation) Fail {
 	if !c.scope.editable() {
 		return bad("timelineScope")
 	}
-	leaf := c.leaf.label
-	if leaf == "position" {
-		var class Label
-		c.class.Match(func(value Label) { class = value }, func() {})
-		if class == (Label{}) || !timelineClassRegistered(class.label) {
+	if c.leaf.state() == timelineLeafPosition {
+		var class TimelineClass
+		c.class.Match(func(value TimelineClass) { class = value }, func() {})
+		if class == (TimelineClass{}) || !class.known() {
 			return bad("timelineClass")
 		}
 		bucket := layout.timeline.at(layout.timeline.overrides, c.scope)
@@ -380,31 +623,31 @@ func (c clearTimelineOverride) edit(layout *Layout, _ Recommendation) Fail {
 		if entry.position.IsNone() {
 			return nil
 		}
-		entry.position = opt.None[Label]()
+		entry.position = opt.None[TimelinePosition]()
 		// Keep the class addressable so nested unknown members survive a clear, like legacy entry clears.
 		bucket.entries = withTimelineEntry(entry, bucket.entries)
 		layout.timeline.overrides = layout.timeline.withBucket(layout.timeline.overrides, bucket)
 		return nil
 	}
-	if !c.class.IsNone() || !timelineSceneLeaf(leaf) {
+	if !c.class.IsNone() || !c.leaf.sceneLeaf() {
 		return bad("timelineLeaf")
 	}
 	bucket := layout.timeline.at(layout.timeline.overrides, c.scope)
-	switch leaf {
-	case "initial_disclosure":
-		bucket.scene.disclosure = opt.None[Label]()
-	case "grouping":
-		bucket.scene.grouping = opt.None[Label]()
-	case "style":
-		bucket.scene.style = opt.None[Label]()
+	switch c.leaf.state() {
+	case timelineLeafInitialDisclosure:
+		bucket.scene.disclosure = opt.None[TimelineDisclosure]()
+	case timelineLeafGrouping:
+		bucket.scene.grouping = opt.None[TimelineGrouping]()
+	case timelineLeafStyle:
+		bucket.scene.style = opt.None[TimelineStyle]()
 	}
 	layout.timeline.overrides = layout.timeline.withBucket(layout.timeline.overrides, bucket)
 	return nil
 }
 
-func timelineSceneLeaf(leaf string) bool {
-	switch leaf {
-	case "initial_disclosure", "grouping", "style":
+func (l TimelineLeaf) sceneLeaf() bool {
+	switch l.state() {
+	case timelineLeafInitialDisclosure, timelineLeafGrouping, timelineLeafStyle:
 		return true
 	}
 	return false
@@ -418,11 +661,11 @@ func (c adoptTimelineBaseline) edit(layout *Layout, recommendation Recommendatio
 		return reread("recommendation_conflict")
 	}
 	baseline := slices.Clone(recommendation.timeline.baseline)
-	if !layout.timeline.adoption.IsAdopted() && timelinePositionValid(c.seed.position) && len(c.seed.classes) != 0 {
+	if !layout.timeline.adoption.IsAdopted() && c.seed.position.known() && len(c.seed.classes) != 0 {
 		global := Scope{scope: "global"}
 		bucket := timelineBucketFrom(baseline, global)
 		for _, class := range c.seed.classes {
-			if !timelineClassRegistered(class.label) {
+			if !class.known() {
 				return bad("timelineClass")
 			}
 			entry := bucket.entry(class)
@@ -462,23 +705,23 @@ func setTimelineBucket(buckets []TimelineBucket, bucket TimelineBucket) []Timeli
 // TimelinePlacement is one class's effective leaves and the scope that supplied each leaf. The zero TimelinePlacement is an empty placement with no class. A zero source scope means
 // the catalog default or that the leaf is unset.
 type TimelinePlacement struct {
-	class           Label
-	position        Label
+	class           TimelineClass
+	position        TimelinePosition
 	positionScope   Scope
-	disclosure      Label
+	disclosure      TimelineDisclosure
 	disclosureScope Scope
-	grouping        Label
+	grouping        TimelineGrouping
 	groupingScope   Scope
-	style           Label
+	style           TimelineStyle
 	styleScope      Scope
 }
 
 // TimelinePlacementVisitor receives one effective class at a time.
 type TimelinePlacementVisitor interface {
-	VisitTimelinePosition(Label, Label, Scope)
-	VisitTimelineDisclosure(Label, Label, Scope)
-	VisitTimelineGrouping(Label, Label, Scope)
-	VisitTimelineStyle(Label, Label, Scope)
+	VisitTimelinePosition(TimelineClass, TimelinePosition, Scope)
+	VisitTimelineDisclosure(TimelineClass, TimelineDisclosure, Scope)
+	VisitTimelineGrouping(TimelineClass, TimelineGrouping, Scope)
+	VisitTimelineStyle(TimelineClass, TimelineStyle, Scope)
 }
 
 // Accept visits all four effective leaves and their source scopes.
@@ -499,8 +742,9 @@ func (v TimelineView) Accept(visitor TimelinePlacementVisitor) {
 	}
 }
 
-// ProjectTimeline evaluates catalog defaults, baseline and overrides through global, form factor and client scope.
-// Each leaf inherits independently; a narrower explicit leaf replaces only that leaf.
+// ProjectTimeline evaluates catalog defaults, recommendation scene defaults, accepted baseline and overrides through
+// global, form factor and client scope. Each leaf inherits independently; a narrower explicit leaf replaces only
+// that leaf. Unset defaults stay empty rather than acquiring hard-coded scene values.
 func ProjectTimeline(timeline Timeline, recommendation TimelineRecommendation, scope Scope) (out outcome.Of[TimelineView, Fail]) {
 	scopes := scope.layers()
 	if len(scopes) == 0 {
@@ -511,10 +755,24 @@ func ProjectTimeline(timeline Timeline, recommendation TimelineRecommendation, s
 		placement := TimelinePlacement{class: class}
 		for _, entry := range recommendation.defaults {
 			if entry.class == class {
-				entry.position.Match(func(value Label) {
+				entry.position.Match(func(value TimelinePosition) {
 					placement.position = value
 				}, func() {})
 			}
+		}
+		// The recommendation previews the scene a first adoption will accept. Its scopes inherit in the same order
+		// as the stored sheets, but its entries do not replace the catalog position defaults.
+		for _, layerScope := range scopes {
+			bucket := timelineBucketFrom(recommendation.baseline, layerScope)
+			bucket.scene.disclosure.Match(func(value TimelineDisclosure) {
+				placement.disclosure, placement.disclosureScope = value, layerScope
+			}, func() {})
+			bucket.scene.grouping.Match(func(value TimelineGrouping) {
+				placement.grouping, placement.groupingScope = value, layerScope
+			}, func() {})
+			bucket.scene.style.Match(func(value TimelineStyle) {
+				placement.style, placement.styleScope = value, layerScope
+			}, func() {})
 		}
 		for _, sheet := range [][]TimelineBucket{timeline.baseline, timeline.overrides} {
 			for _, layerScope := range scopes {
@@ -523,17 +781,17 @@ func ProjectTimeline(timeline Timeline, recommendation TimelineRecommendation, s
 					if entry.class != class {
 						continue
 					}
-					entry.position.Match(func(value Label) {
+					entry.position.Match(func(value TimelinePosition) {
 						placement.position, placement.positionScope = value, layerScope
 					}, func() {})
 				}
-				bucket.scene.disclosure.Match(func(value Label) {
+				bucket.scene.disclosure.Match(func(value TimelineDisclosure) {
 					placement.disclosure, placement.disclosureScope = value, layerScope
 				}, func() {})
-				bucket.scene.grouping.Match(func(value Label) {
+				bucket.scene.grouping.Match(func(value TimelineGrouping) {
 					placement.grouping, placement.groupingScope = value, layerScope
 				}, func() {})
-				bucket.scene.style.Match(func(value Label) {
+				bucket.scene.style.Match(func(value TimelineStyle) {
 					placement.style, placement.styleScope = value, layerScope
 				}, func() {})
 			}
@@ -541,6 +799,11 @@ func ProjectTimeline(timeline Timeline, recommendation TimelineRecommendation, s
 		placements = append(placements, placement)
 	}
 	return out.Ok(TimelineView{timelineView: placements})
+}
+
+// ProjectLayoutTimeline evaluates the timeline carried by a canonical layout and its recommendation for scope.
+func ProjectLayoutTimeline(layout Layout, recommendation Recommendation, scope Scope) (out outcome.Of[TimelineView, Fail]) {
+	return ProjectTimeline(layout.timeline, recommendation.timeline, scope)
 }
 
 // TimelineVisitor receives the adoption marker and each stored bucket in order.
@@ -568,8 +831,8 @@ func (l Layout) AcceptTimeline(v TimelineVisitor) {
 
 // TimelineBucketVisitor receives one bucket's scope, scene options and class entries.
 type TimelineBucketVisitor interface {
-	VisitTimelineBucket(Scope, opt.Option[Label], opt.Option[Label], opt.Option[Label])
-	VisitTimelineEntry(Label, opt.Option[Label])
+	VisitTimelineBucket(Scope, opt.Option[TimelineDisclosure], opt.Option[TimelineGrouping], opt.Option[TimelineStyle])
+	VisitTimelineEntry(TimelineClass, opt.Option[TimelinePosition])
 }
 
 // Accept visits one timeline layer.

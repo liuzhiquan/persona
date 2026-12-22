@@ -685,7 +685,7 @@ const (
 	SourceConversation  = "conversation"
 	SourcePatrol        = "patrol"
 	SourceFollowup      = "followup"
-	SourceAutoContinue  = "auto-continue" // a hub-generated continuation after a transient error or usage-limit reset
+	SourceAutoContinue  = "auto-continue" // an automatic continuation of existing work, including after a non-owner refusal
 	SourceSupervision   = "supervision"
 	SourceNotice        = "notice"         // a notice relayed by Persona
 	SourceScheduledTask = "scheduled_task" // a scheduler outside Persona, e.g. a Codex heartbeat

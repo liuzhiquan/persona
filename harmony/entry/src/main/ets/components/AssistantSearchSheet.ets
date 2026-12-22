@@ -5,6 +5,7 @@ import { IconActions } from '../design/IconActions';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -1094,7 +1095,7 @@ export struct AssistantSearchSheet {
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
               text: this.query.trim()
-                ? tr('local_vision_count').replace('{count}', String(this.visualHits.length))
+                ? formatCount(tr, 'local_vision_count_one', 'local_vision_count', this.visualHits.length)
                 : tr('local_vision_section_title')
             })
             if (this.searchingVisual) {
@@ -1141,7 +1142,7 @@ export struct AssistantSearchSheet {
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
               text: this.query.trim()
-                ? tr('phone_search_conversation_count').replace('{count}', String(this.chatResults.length))
+                ? formatCount(tr, 'phone_search_conversation_count_one', 'phone_search_conversation_count', this.chatResults.length)
                 : tr('recent')
             })
             if (this.searchingRemote) {
@@ -1213,7 +1214,7 @@ export struct AssistantSearchSheet {
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
               text: this.query.trim()
-                ? tr('project_agent_count').replace('{count}', String(this.agentResults.length))
+                ? formatCount(tr, 'wave117_project_agent_count_one', 'project_agent_count', this.agentResults.length)
                 : tr('recent')
             })
             if (this.searchingRemote) {

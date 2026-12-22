@@ -4,6 +4,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -162,7 +163,7 @@ export struct StandingAuthSheet {
   private sourceText(source: string): string {
     const parsed = normalizeStandingSource(source);
     if (parsed.kind === 'suggested_rule') {
-      return tr('standing_source_suggested_rule').replace('{count}', String(parsed.count));
+      return formatCount(tr, 'standing_source_suggested_rule_one', 'standing_source_suggested_rule', parsed.count);
     }
     if (parsed.kind === 'main_chat') return tr('main_chat');
     if (parsed.kind === 'a_chat') return tr('standing_source_chat');

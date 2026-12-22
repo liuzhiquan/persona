@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -183,53 +184,96 @@ func TestSteerAssistantRuntime(t *testing.T) {
 	}
 }
 
+const steerQueued = `{"type":"queue-operation","operation":"enqueue","content":"next"}`
+
 type steerHost struct {
-	bareHost
+	screenHost
+	t       *testing.T
+	path    string
 	actions []string
 }
 
-func (h *steerHost) Read(context.Context, host.PaneRef, host.ReadOpts) (string, error) {
-	return "────────────\n❯ \n────────────\n  ? for shortcuts", nil
-}
 func (h *steerHost) Agent(context.Context, host.PaneRef) (*host.Agent, error) {
 	h.actions = append(h.actions, "settled")
 	return &host.Agent{Agent: "claude", AgentStatus: proto.StatusIdle}, nil
 }
 func (h *steerHost) SendKeys(_ context.Context, _ host.PaneRef, keys ...string) error {
 	h.actions = append(h.actions, keys...)
+	if h.path != "" && len(keys) == 1 && keys[0] == "esc" {
+		appendEchoTestLine(h.t, h.path, userLine("stop", time.Now(), "[Request interrupted by user]"))
+	}
 	return nil
 }
 func (h *steerHost) Prompt(_ context.Context, _ host.PaneRef, text string) error {
+	if h.path != "" {
+		line := steerQueued
+		if len(h.actions) > 0 {
+			line = userLine("u2", time.Now(), text)
+		}
+		appendEchoTestLine(h.t, h.path, line)
+	}
 	h.actions = append(h.actions, text)
 	return nil
 }
 
 func TestSteerClaudeAgent(t *testing.T) {
+	withSubmitGrace(t, 0)
+	const empty = "────────────\n❯ \n────────────\n  ? for shortcuts"
+	const thinking = `{"type":"assistant","uuid":"k","parentUuid":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"}]}}`
+	reply := assistantLine("a", time.Now(), "working")
+	steered, sent := []string{"esc", "settled", "next"}, []string{"next"}
 	for _, tc := range []struct {
-		name           string
+		name, output   string
 		steer, pending bool
 		want           []string
 	}{
-		{"steer", true, false, []string{"esc", "settled", "next"}},
-		{"default", false, false, []string{"next"}},
-		{"pending", true, true, []string{"next"}},
+		{"steer", reply, true, false, steered},
+		{"old matching queue entry", reply + "\n" + steerQueued, true, false, steered},
+		{"tool", usageAgentCall("a", "call"), true, false, steered},
+		{"unanswered", "", true, false, sent},
+		{"thinking", thinking, true, false, sent},
+		{"unknown", "", true, false, sent},
+		{"default", reply, false, false, sent},
+		{"pending", reply, true, true, sent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := &steerHost{bareHost: bareHost{kind: host.Herdr}}
+			h := &steerHost{t: t, screenHost: screenHost{bareHost: bareHost{kind: host.Herdr}, screen: empty}}
 			n := remoteTestNode(t)
 			n.hosts = host.NewRegistry(h)
 			n.agents = map[string]host.Agent{"s1": {Agent: "claude", AgentStatus: proto.StatusWorking, PaneID: "w1:p1"}}
+			if tc.name != "unknown" {
+				h.path = writeRefusalTranscript(t, n, "s1", userLine("u", time.Now(), "start"), tc.output)
+			}
 			if tc.pending {
 				n.setPendingInteractionSessions([]string{"s1"})
 			}
-			if err := n.send(t.Context(), "s1", "next", nil, sendOpts{Steer: tc.steer}); err != nil {
-				t.Fatal(err)
+			if tc.name == "unanswered" && rpcCode(n.a2aInterruptBusy(t.Context(), "s1", "claude")) != "a2a_session_busy" {
+				t.Error("a busy Claude must defer A2A delivery before the first reply")
 			}
-			if !reflect.DeepEqual(h.actions, tc.want) || n.stopCause("s1") != "" {
-				t.Fatalf("actions %v, stop %q", h.actions, n.stopCause("s1"))
+			ctx, queued := withSendQueued(t.Context())
+			err := n.send(ctx, "s1", "next", nil, sendOpts{Steer: tc.steer})
+			if err != nil || !reflect.DeepEqual(h.actions, tc.want) || n.stopCause("s1") != "" || *queued != (len(tc.want) == 1 && h.path != "") {
+				t.Fatalf("send %v, actions %v, stop %q, queued %v", err, h.actions, n.stopCause("s1"), *queued)
 			}
 		})
 	}
+	t.Run("outside", func(t *testing.T) {
+		env := newOwnerTmuxTestNode(t, "busy", empty, empty, false, false)
+		if !env.n.canSteerClaude(sidA) {
+			t.Fatal("expected an open turn with a reply before the screen check")
+		}
+		env.pane.unconfirmed = "new unanswered prompt" // arrives while checking the screen
+		if err := env.n.steerOutside(t.Context(), sidA); err != nil || env.pane.writeCount() != 0 {
+			t.Errorf("outside steer: %v, keys %v", err, env.pane.sentKeys())
+		}
+		env.pane.confirmRead = func(text string) {
+			appendEchoTestLine(t, env.transcript, `{"type":"queue-operation","operation":"enqueue","content":"`+text+`"}`)
+		}
+		res, err := request(t, env.n, "session.send", map[string]any{"session_id": sidA, "text": "!next", "owner_input": true, "steer": true})
+		if err != nil || res["queued"] != true || len(env.pane.sentKeys()) != 0 {
+			t.Fatalf("outside queue: %v, err %v, keys %v", res, err, env.pane.sentKeys())
+		}
+	})
 }
 
 func TestSteerAssistantCodex(t *testing.T) {

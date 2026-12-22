@@ -13,11 +13,13 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const decisionRefMaxRunes = 200
 
-// OutcomeDecisionPayload is the body posted to POST /api/v1/todos/{id}/decisions under scope todos.write (#1235).
+// OutcomeDecisionPayload is the body posted to POST /api/v1/tasks/{id}/decisions under scope todos.write (#1235).
 type OutcomeDecisionPayload struct {
 	Question string `json:"question"`
 	Choice   string `json:"choice"`
@@ -25,7 +27,7 @@ type OutcomeDecisionPayload struct {
 	Ref      string `json:"ref"`
 }
 
-// OutcomeDecisionResponse is the Hub's response to POST /api/v1/todos/{id}/decisions.
+// OutcomeDecisionResponse is the Hub's response to POST /api/v1/tasks/{id}/decisions.
 type OutcomeDecisionResponse struct {
 	Inserted bool            `json:"inserted"`
 	Decision json.RawMessage `json:"decision,omitempty"`
@@ -307,24 +309,42 @@ func (w *DecisionWriter) WriteTaskOutcome(ctx context.Context, q *Queue, taskID 
 	if err != nil {
 		return DecisionWriteResult{}, err
 	}
-	endpoint := fmt.Sprintf("%s/api/v1/todos/%s/decisions", hubURL, url.PathEscape(todoID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return DecisionWriteResult{}, err
+	escapedID := url.PathEscape(todoID)
+	primaryPath := fmt.Sprintf("/api/v1/tasks/%s/decisions", escapedID)
+	legacyPath := fmt.Sprintf("/api/v1/todos/%s/decisions", escapedID)
+	post := func(path string) (int, []byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, hubURL+path, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+hubToken)
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return resp.StatusCode, respBody, nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+hubToken)
 
-	resp, err := client.Do(req)
+	status, respBody, err := post(primaryPath)
 	if err != nil {
 		return DecisionWriteResult{}, err
 	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	// One N-1 retry only when the canonical route provably never reached its
+	// handler. A business 404/403 or transport failure must not replay the write.
+	if ext.PreHandlerRouteAbsent(status, "", "", respBody) {
+		primaryPath = legacyPath
+		status, respBody, err = post(legacyPath)
+		if err != nil {
+			return DecisionWriteResult{}, err
+		}
+	}
 
 	// 404 or 403: mark skipped so we never retry in a loop.
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
-		skipReason := fmt.Sprintf("http_%d", resp.StatusCode)
+	if status == http.StatusNotFound || status == http.StatusForbidden {
+		skipReason := fmt.Sprintf("http_%d", status)
 		_ = q.markDecisionSkipped(t.ID, skipReason)
 		w.mu.Lock()
 		w.writtenRefs[payload.Ref] = true
@@ -339,8 +359,8 @@ func (w *DecisionWriter) WriteTaskOutcome(ctx context.Context, q *Queue, taskID 
 		}, nil
 	}
 
-	if resp.StatusCode/100 != 2 {
-		return DecisionWriteResult{}, fmt.Errorf("POST /api/v1/todos/%s/decisions returned HTTP %d: %s", todoID, resp.StatusCode, strings.TrimSpace(string(respBody)))
+	if status/100 != 2 {
+		return DecisionWriteResult{}, fmt.Errorf("POST %s returned HTTP %d: %s", primaryPath, status, strings.TrimSpace(string(respBody)))
 	}
 
 	var out OutcomeDecisionResponse

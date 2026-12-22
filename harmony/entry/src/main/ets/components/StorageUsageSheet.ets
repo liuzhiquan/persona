@@ -3,6 +3,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -438,7 +439,7 @@ export struct StorageUsageSheet {
       this.pendingTrashIds = [];
       this.pendingTrashBytes = 0;
       Haptics.tap();
-      this.showBanner(tr('storage_reclaim_restored_done').replace('{count}', String(result.restored.length)), 'info');
+      this.showBanner(formatCount(tr, 'storage_reclaim_restored_done_one', 'storage_reclaim_restored_done_other', result.restored.length), 'info');
       void this.loadUsage(this.currentPath, true);
     } catch (err) {
       if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
@@ -451,9 +452,8 @@ export struct StorageUsageSheet {
     if (this.pendingTrashIds.length === 0 || this.actionBusy) return;
     this.getUIContext().showAlertDialog({
       title: tr('storage_reclaim_purge_confirm_title'),
-      message: tr('storage_reclaim_purge_confirm_body')
-        .replace('{count}', String(this.pendingTrashIds.length))
-        .replace('{size}', formatStorageBytes(this.pendingTrashBytes)),
+      message: formatCountWith(tr, 'storage_reclaim_purge_confirm_body_one', 'storage_reclaim_purge_confirm_body_other',
+        this.pendingTrashIds.length, ['size'], [formatStorageBytes(this.pendingTrashBytes)]),
       primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
         value: tr('storage_reclaim_purge_action'),
@@ -851,9 +851,8 @@ export struct StorageUsageSheet {
     Column({ space: Tokens.spaceS }) {
       Row({ space: Tokens.spaceS }) {
         SymbolGlyph($r('sys.symbol.trash')).fontSize('18vp').fontColor([Colors.working])
-        Text(tr('storage_reclaim_trash_pending')
-          .replace('{count}', String(this.pendingTrashIds.length))
-          .replace('{size}', formatStorageBytes(this.pendingTrashBytes)))
+        Text(formatCountWith(tr, 'storage_reclaim_trash_pending_one', 'storage_reclaim_trash_pending_other',
+          this.pendingTrashIds.length, ['size'], [formatStorageBytes(this.pendingTrashBytes)]))
           .fontSize(Tokens.typeSize('caption', this.isCompact))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))

@@ -7,6 +7,7 @@ import type { PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import {
   desktopEntryKind,
@@ -1226,7 +1227,7 @@ export struct MachineNodeDoctorSection {
       if (failedFix) {
         this.toast(failedFix.detail || tr('failed'));
       } else if (next.fixed.length > 0) {
-        this.toast(tr('doctor_fixed_count').replace('{count}', String(next.fixed.length)));
+        this.toast(formatCount(tr, 'doctor_fixed_count_one', 'doctor_fixed_count', next.fixed.length));
       } else {
         this.toast(tr('doctor_fixed_none'));
       }
@@ -1335,7 +1336,7 @@ export struct MachineNodeDoctorSection {
       this.reportSummary(report)
       if (fixableDoctorChecks(report).length > 0) {
         Row({ space: Tokens.spaceS }) {
-          Text(tr('doctor_fixable_banner').replace('{count}', String(fixableDoctorChecks(report).length)))
+          Text(formatCount(tr, 'doctor_fixable_banner_one', 'doctor_fixable_banner', fixableDoctorChecks(report).length))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1454,7 +1455,7 @@ export struct MachineNodeDoctorSection {
           : Colors.working])
       Text(attention === 0
         ? tr('doctor_all_good')
-        : tr('doctor_attention_count').replace('{count}', String(attention)))
+        : formatCount(tr, 'doctor_attention_count_one', 'doctor_attention_count', attention))
         .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('bodyUi'))
             .maxFontScale(Tokens.typeMaxScale('bodyUi'))

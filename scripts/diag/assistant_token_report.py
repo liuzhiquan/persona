@@ -497,6 +497,9 @@ def main(argv=None):
     ap.add_argument("--request-breakdown", action="store_true",
                     help="include local source byte inventories and explicit request exports; unknowns are not zero")
     args = ap.parse_args(argv)
+    for position, path in enumerate(args.paths, start=1):
+        if not (os.path.isfile(path) or os.path.isdir(path)):
+            ap.error(f"input {position} must be an existing transcript file or directory")
     try:
         r = Report(args.since, request_breakdown=args.request_breakdown)
     except ValueError as error:

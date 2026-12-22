@@ -41,6 +41,14 @@ data class UsageWindow(
     @SerialName("protect_percent") val protectPercent: Double? = null,
 )
 
+/** How an Antigravity account the computers sign in to themselves is used now (docs/server/usage-windows.md). */
+@Serializable
+data class UsageAccountUse(
+    @SerialName("state") val state: String = "",
+    @SerialName("active_on") val activeOn: List<String> = emptyList(),
+    @SerialName("cooling_until") val coolingUntil: String? = null,
+)
+
 /** An account the machines' agents are signed in to, from `GET /api/v1/usage/windows`. */
 @Serializable
 data class UsageAccount(
@@ -65,6 +73,8 @@ data class UsageAccount(
     @SerialName("problem") val problem: String? = null,
     /** Optional readable account metadata, separate from the product/plan title and opaque account identity. */
     @SerialName("account_label") val accountLabel: String? = null,
+    /** How an Antigravity account is used now (docs/server/usage-windows.md); absent for other providers and older hubs. */
+    @SerialName("use") val use: UsageAccountUse? = null,
 )
 
 /** `GET /api/v1/usage/windows`. */

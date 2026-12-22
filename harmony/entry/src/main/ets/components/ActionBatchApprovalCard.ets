@@ -3,6 +3,7 @@ import { formatActionBatchExpiresLabel } from '../core/OutboundSenders';
 import { Colors } from '../design/Colors';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -17,7 +18,7 @@ export struct ActionBatchApprovalCard {
     if (this.view.expired) {
       return tr('action_batch_expired_badge');
     }
-    return tr('action_batch_count_badge').replace('{count}', String(this.view.itemCount));
+    return formatCount(tr, 'action_batch_count_badge_one', 'action_batch_count_badge', this.view.itemCount);
   }
 
   private expirySummary(): string {

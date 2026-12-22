@@ -119,6 +119,14 @@ async function drawer(legacyRelayPreference: boolean | undefined, main = SID) {
 }
 
 describe("Background activity and the unified routine-relay fold", () => {
+  // The relay's only words are progress: a formal reply would keep it on the main timeline (#38608).
+  beforeEach(() => { transcript.items = items.map((it) => it.id === "a1#0" ? { ...it, narration: true } : it); });
+
+  it("leaves a relay with a formal reply to the main timeline (#38608)", async () => {
+    transcript.items = items;
+    expect(await drawer(undefined)).toHaveLength(0);
+  });
+
   it("holds the relay round the chat folds by default", async () => {
     const rounds = await drawer(undefined);
     expect(rounds).toHaveLength(1);

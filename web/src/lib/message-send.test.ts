@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Session } from "./types";
+import type { Item, Session } from "./types";
 const fake = vi.hoisted(() => ({
   cursor: undefined as number | undefined, row: undefined as Session | undefined, owner: "first", manager: "assistant", receipts: true,
   events: new Map<string, (event: Record<string, unknown>) => void>(),
@@ -10,7 +10,7 @@ vi.mock("./api", () => ({ credentialOwner: () => fake.owner, getToken: () => "sy
 vi.mock("./format", () => ({ activityOf: (s: Session) => s.state ?? s.status }));
 vi.mock("./manager-choice", () => ({ MANAGER_HEADER: "X-Persona-Manager", managerHeaderFor: () => fake.manager, shownManager: () => fake.manager, onManagerChoice: (f: () => void) => fake.managers.push(f) }));
 vi.mock("./store", () => ({ getSession: () => fake.row, onHubEvent: (name: string, f: (event: Record<string, unknown>) => void) => fake.events.set(name, f), send: fake.send, subscribe: (f: () => void) => fake.changes.push(f) }));
-import { beginMessageSend, configureMessageFeedback, markMessageQueued, messageFeedback, observeMessageItems, receiveMessageSend, resetMessageFeedback, resumeMessageHandoff, settleMessageEcho, stopMessageFeedback } from "./message-send";
+import { beginMessageSend, configureMessageFeedback, markMessageQueued, messageFeedback, messageWentIn, observeMessageItems, receiveMessageSend, resetMessageFeedback, resumeMessageHandoff, settleMessageEcho, stopMessageFeedback } from "./message-send";
 configureMessageFeedback({ getSession: () => fake.row, onHubEvent: (name, f) => fake.events.set(name, f), send: fake.send, subscribe: f => fake.changes.push(f), receiptsAllowed: () => fake.receipts, watchCursor: (mid, sid) => mid === "example" && sid === "chat" ? fake.cursor : undefined });
 const event = (state: string, at = "2026-11-12T10:00:00.000000001Z", extra = {}) => ({ type: "message_send_state", machine_id: "example", session_id: "chat", client_msg_id: "message", state, at, ...extra });
 const feedback = () => messageFeedback("example", "chat", "message");
@@ -21,6 +21,22 @@ beforeEach(() => {
 });
 afterEach(() => { resetMessageFeedback(); vi.useRealTimers(); });
 describe("per-message hub feedback", () => {
+  it("remembers that a queued interjection went in when a later page no longer holds its line (#38608)", () => {
+    const wentIn = () => messageWentIn("example", "chat", "message");
+    const queued = { id: "m1#0", seq: 5, role: "user", kind: "text", text: "Also list the changes.", queued: true, client_msg_id: "message" } as Item;
+    const work = { id: "t1#0", seq: 6, role: "assistant", kind: "tool_use", tool_name: "Read" } as Item;
+    observeMessageItems("example", "chat", [queued]);
+    expect(wentIn()).toBe(false); // only queued so far
+    observeMessageItems("example", "chat", [work]);
+    expect(wentIn()).toBe(true);
+    observeMessageItems("example", "chat", [{ ...work, id: "t2#0", seq: 7 }]);
+    expect(wentIn()).toBe(true);
+    observeMessageItems("example", "chat", [{ ...queued, withdrawn: true }, work]);
+    expect(wentIn()).toBe(false); // taken back
+    fake.owner = "second";
+    expect(wentIn()).toBe(false);
+  });
+
   it("uses the active watch on send and hello, reconciles an unknown receipt from its cursor, and watches other targets before POST", () => {
     fake.cursor = 27;
     beginMessageSend("example", "chat", "message");

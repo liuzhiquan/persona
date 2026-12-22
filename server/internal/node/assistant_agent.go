@@ -25,6 +25,10 @@ func (n *Node) assistantAgent(ctx context.Context, launcher string) (string, err
 	switch launcher {
 	case "claude", traexAgent:
 		return launcher, nil
+	case cursorAgent:
+		if n.cursorAssistantCapable() {
+			return cursorAgent, nil
+		}
 	}
 	if n.assistantRuntime(launcher) != nil {
 		return assistantOnRuntime, nil
@@ -67,6 +71,12 @@ func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string,
 		return launcher, false, nil // explicit adapter picks must be refused, not silently replaced
 	}
 	if n.runtimeAssistant(id) {
+		if n.isCursorACPSession(id) || st.Launcher == cursorAgent {
+			if !n.cursorAssistantLauncher(launcher) {
+				return "", true, nil
+			}
+			return launcher, false, nil
+		}
 		if n.assistantRuntime(launcher) == nil {
 			return "", true, nil
 		}
@@ -102,6 +112,9 @@ func (n *Node) conversationAgent(id string) string {
 	n.mu.Unlock()
 	if p != nil {
 		return p.agent
+	}
+	if n.isCursorACPSession(id) {
+		return cursorAgent
 	}
 	path := n.transcriptPath(id)
 	rollout := strings.HasPrefix(filepath.Base(path), "rollout-")

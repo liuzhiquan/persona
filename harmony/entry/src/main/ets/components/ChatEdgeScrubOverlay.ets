@@ -3,6 +3,7 @@ import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import {
@@ -373,7 +374,7 @@ export struct ChatEdgeScrubOverlay {
           if (changedFiles > 0) {
             PersonaStatusPill({
               tone: 'neutral',
-              label: tr('important_turns_changed_files').replace('{count}', String(changedFiles))
+              label: formatCount(tr, 'important_turns_changed_files_one', 'important_turns_changed_files', changedFiles)
             })
           }
         }

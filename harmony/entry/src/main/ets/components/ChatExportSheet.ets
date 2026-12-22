@@ -27,6 +27,7 @@ import { ButtonStyles } from '../design/Controls';
 import { IconActions } from '../design/IconActions';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -701,7 +702,7 @@ export struct ChatExportSheet {
           })
 
           if (this.cardModel.omittedMessagesCount > 0) {
-            Text(tr('export_card_omitted_notice').replace('{count}', String(this.cardModel.messages.length)))
+            Text(formatCount(tr, 'export_card_omitted_notice_one', 'export_card_omitted_notice', this.cardModel.messages.length))
               .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('label'))
               .maxFontScale(Tokens.typeMaxScale('label'))
@@ -775,7 +776,7 @@ export struct ChatExportSheet {
 
           if (this.traceCaptureEnabled && this.traceCurrent()) {
             Row({ space: Tokens.spaceS }) {
-              Text(tr('wave44d_trace_entries').replace('{count}', String(this.traceEntryCount)))
+              Text(formatCount(tr, 'wave44d_trace_entries_one', 'wave44d_trace_entries', this.traceEntryCount))
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -806,7 +807,7 @@ export struct ChatExportSheet {
           }
 
           Row({ space: Tokens.spaceS }) {
-            Text(tr('export_preview_count').replace('{count}', String(this.exported.messageCount)))
+            Text(formatCount(tr, 'export_preview_count_one', 'export_preview_count', this.exported.messageCount))
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))

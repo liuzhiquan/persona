@@ -37,9 +37,12 @@ class UIPlacementOverallRecommendationPlanTest {
     private val global = UIPlacementScope("global")
     private val form = UIPlacementScope("compact")
     private val client = UIPlacementScope("android:compact")
+    private val regularForm = UIPlacementScope("regular")
+    private val regularClient = UIPlacementScope("android:regular")
 
     private val headerRegion = UIPlacementRegionID("core/conversation.header")
     private val composerRegion = UIPlacementRegionID("core/composer.actions")
+    private val processRegion = UIPlacementRegionID("core/message.process-blocks")
     private val webRegion = UIPlacementRegionID("core/web.sidebar")
 
     private val first = UIPlacementID("core/conversation.first")
@@ -48,6 +51,7 @@ class UIPlacementOverallRecommendationPlanTest {
     private val varianted = UIPlacementID("core/conversation.variant")
     private val fresh = UIPlacementID("core/conversation.fresh")
     private val composerAction = UIPlacementID("core/composer.model")
+    private val backgroundActivity = UIPlacementID("core/message.background-activity")
 
     private fun entry(
         id: UIPlacementID,
@@ -111,6 +115,25 @@ class UIPlacementOverallRecommendationPlanTest {
         defaultRowUnits = 1,
         anchors = UIPlacementIndentAnchor.ALL,
         defaultAnchor = UIPlacementIndentAnchor.Disclosure,
+    )
+
+    private fun backgroundSnapshot(
+        overrides: List<UIPlacementBucket> = emptyList(),
+        baselineVisibility: UIPlacementVisibility = UIPlacementVisibility.Pinned,
+    ) = snapshot(
+        recommendation = listOf(
+            bucket(
+                global, processRegion,
+                entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden)),
+            ),
+        ),
+        baseline = listOf(
+            bucket(
+                global, processRegion,
+                entries = listOf(entry(backgroundActivity, baselineVisibility)),
+            ),
+        ),
+        overrides = overrides,
     )
 
     @Test fun aggregatesEveryApplicableLeafAndMarksOnlyExactScopeOverrides() {
@@ -354,6 +377,77 @@ class UIPlacementOverallRecommendationPlanTest {
         assertEquals(listOf(slotted), adoption.confirmed.map { it.target.id })
         assertEquals(UIPlacementLeaf.Order, adoption.confirmed.single().leaf)
         assertEquals(UIPlacementLeaf.Order, (patch.operations[1] as UIPlacementClearOverride).leaf)
+    }
+
+    @Test fun backgroundActivityAdoptsAtGlobalForEitherAndroidFormFactor() {
+        val snapshot = backgroundSnapshot()
+
+        for (scope in listOf(client, regularClient)) {
+            val plan = planOverallLayoutAdoption(snapshot, scope)
+            val change = plan.changes.single()
+            assertEquals(backgroundActivity, change.entryId)
+            assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+            assertEquals(global, change.target.scope)
+            assertFalse(change.overwritesUserOverride)
+            assertTrue(change.defaultSelected)
+
+            val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+            val adoption = patch.operations.single() as UIPlacementAdoptRecommendation
+            assertEquals(listOf(global), adoption.confirmed.map { it.target.scope })
+            assertEquals(backgroundActivity, adoption.confirmed.single().target.id)
+        }
+    }
+
+    @Test fun backgroundActivityGlobalOverrideIsAnOptInReplacementAndClearedInTheSameBatch() {
+        val snapshot = backgroundSnapshot(
+            overrides = listOf(
+                bucket(
+                    global, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+                ),
+            ),
+        )
+        val plan = planOverallLayoutAdoption(snapshot, client)
+        val change = plan.changes.single()
+
+        assertEquals(global, change.target.scope)
+        assertTrue(change.overwritesUserOverride)
+        assertFalse(change.defaultSelected)
+
+        val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+        assertEquals(2, patch.operations.size)
+        val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+        assertEquals(global, adoption.confirmed.single().target.scope)
+        val clear = patch.operations[1] as UIPlacementClearOverride
+        assertEquals(global, clear.target.scope)
+        assertEquals(backgroundActivity, clear.target.id)
+        assertEquals(UIPlacementLeaf.Visibility, clear.leaf)
+    }
+
+    @Test fun backgroundActivityNarrowShadowsAreClearedForBothFormFactorsInOneAtomicBatch() {
+        val overrides = listOf(form, regularForm, client, regularClient).map { scope ->
+            bucket(
+                scope, processRegion,
+                entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+            )
+        }
+        val snapshot = backgroundSnapshot(overrides = overrides)
+        val expectedClearScopes = listOf(form, regularForm, client, regularClient)
+
+        for (scope in listOf(client, regularClient)) {
+            val plan = planOverallLayoutAdoption(snapshot, scope)
+            val change = plan.changes.single()
+            assertEquals(global, change.target.scope)
+            assertTrue(change.overwritesUserOverride)
+
+            val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+            assertEquals(1 + expectedClearScopes.size, patch.operations.size)
+            val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+            assertEquals(global, adoption.confirmed.single().target.scope)
+            val clears = patch.operations.drop(1).filterIsInstance<UIPlacementClearOverride>()
+            assertEquals(expectedClearScopes, clears.map { it.target.scope })
+            assertTrue(clears.all { it.target.id == backgroundActivity })
+        }
     }
 
     @Test fun legacyHubUnknownScopeAndMissingSnapshotFailClosed() {

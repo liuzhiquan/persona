@@ -454,7 +454,7 @@ func (c publicContracts) productionCall(f *ast.File, id string) bool {
 	return false
 }
 
-func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, businesses []string) []string {
+func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, businesses []string, replacementLists ...[]string) []string {
 	var rows, problems []string
 	for id, file := range current.decl {
 		rows = append(rows, file+" "+id)
@@ -485,11 +485,44 @@ func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, 
 			problems = append(problems, "duplicate evidence for two independent domains: "+line)
 		}
 	}
+	// A domain-twin rename does not create a new capability: its exact public
+	// predecessor must already be a frozen released contract. This is a closed,
+	// reviewed mapping, not a wildcard or a way to register new behavior.
+	var replaced []string
+	seenReplacement := map[string]bool{}
+	for _, replacements := range replacementLists {
+		for _, line := range replacements {
+			fields := strings.Fields(line)
+			if len(fields) != 4 {
+				problems = append(problems, "expected new declaration/capability and frozen predecessor: "+line)
+				continue
+			}
+			row := fields[0] + " " + fields[1]
+			oldRow := fields[2] + " " + fields[3]
+			if seenReplacement[row] {
+				problems = append(problems, "duplicate contract replacement: "+row)
+			}
+			seenReplacement[row] = true
+			replaced = append(replaced, row)
+			if !slices.Contains(legacy, oldRow) {
+				problems = append(problems, "replacement predecessor is not frozen in public_contract.txt: "+oldRow)
+			}
+			if slices.Contains(listed, row) {
+				problems = append(problems, "contract replacement also claims two-domain consumers: "+row)
+			}
+		}
+	}
 	for _, row := range missing(listed, newRows) {
 		problems = append(problems, "stale or duplicate two_domain.txt entry: "+row)
 	}
-	for _, row := range missing(newRows, listed) {
-		problems = append(problems, "missing two_domain.txt entry: "+row)
+	for _, row := range replaced {
+		if !slices.Contains(rows, row) {
+			problems = append(problems, "stale contract replacement entry: "+row)
+		}
+	}
+	accounted := append(slices.Clone(listed), replaced...)
+	for _, row := range missing(newRows, accounted) {
+		problems = append(problems, "missing two_domain.txt or contract_replacements.txt entry: "+row)
 	}
 	for _, row := range newRows {
 		_, id, _ := strings.Cut(row, " ")
@@ -502,10 +535,25 @@ func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, 
 
 func TestPublicContractTwoDomains(t *testing.T) {
 	root := os.DirFS(filepath.Join(serverDir, ".."))
-	for _, problem := range twoDomainProblems(root, scanPublicContracts(t, root), frozenContracts(t, "public_contract.txt"),
-		readList(t, "two_domain.txt"), businessIDs(t)) {
-		t.Error(guardDiagnostic(t.Name(), problem, "Keep single-domain behavior in its extension. Register shared capabilities in testdata/two_domain.txt and delete stale entries"))
+	replacements := readList(t, "contract_replacements.txt")
+	frozen := frozenContracts(t, "public_contract.txt", replacementSuccessorRows(replacements))
+	for _, problem := range twoDomainProblems(root, scanPublicContracts(t, root), frozen,
+		readList(t, "two_domain.txt"), businessIDs(t), replacements) {
+		t.Error(guardDiagnostic(t.Name(), problem, "Keep single-domain behavior in its extension. Register shared capabilities in testdata/two_domain.txt or an exact frozen-predecessor rename in testdata/contract_replacements.txt and delete stale entries"))
 	}
+}
+
+// replacementSuccessorRows are the only rows public_contract.txt may add to
+// its frozen baseline: one half of an exact old/new domain-twin pair.
+func replacementSuccessorRows(lines []string) []string {
+	var rows []string
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 4 {
+			rows = append(rows, fields[0]+" "+fields[1])
+		}
+	}
+	return rows
 }
 
 func TestPublicContractHostDeclarations(t *testing.T) {
@@ -558,9 +606,37 @@ func (Value) Valid() bool { return true }`))
 		t.Fatalf("unregistered contracts: %v", problems)
 	}
 	for _, id := range want {
-		if !slices.Contains(problems, "missing two_domain.txt entry: "+c.decl[id]+" "+id) {
+		if !slices.Contains(problems, "missing two_domain.txt or contract_replacements.txt entry: "+c.decl[id]+" "+id) {
 			t.Errorf("missed %s in %v", id, problems)
 		}
+	}
+}
+
+func TestContractReplacementRequiresFrozenPredecessor(t *testing.T) {
+	const (
+		newFile = "sdk/go/ext/tasks.go"
+		newID   = "sdk:ext.HubHTTPClient.GetTask"
+		oldFile = "sdk/go/ext/hub_http.go"
+		oldID   = "sdk:ext.HubHTTPClient.GetTodo"
+	)
+	oldRow := oldFile + " " + oldID
+	replacement := []string{newFile + " " + newID + " " + oldFile + " " + oldID}
+	current := publicContracts{decl: map[string]string{newID: newFile, oldID: oldFile}}
+
+	if got := twoDomainProblems(nil, current, []string{oldRow}, nil, nil, replacement); len(got) != 0 {
+		t.Fatalf("frozen domain rename rejected: %q", got)
+	}
+	if got := twoDomainProblems(nil, current, []string{oldRow, newFile + " " + newID}, nil, nil, replacement); len(got) != 0 {
+		t.Fatalf("promoted domain rename rejected: %q", got)
+	}
+	if got := twoDomainProblems(nil, current, nil, nil, nil, replacement); !slices.Contains(got,
+		"replacement predecessor is not frozen in public_contract.txt: "+oldRow) {
+		t.Fatalf("unfrozen predecessor accepted: %q", got)
+	}
+
+	retired := publicContracts{decl: map[string]string{oldID: oldFile}}
+	if got := twoDomainProblems(nil, retired, []string{oldRow}, nil, nil, replacement); len(got) != 1 || !strings.Contains(got[0], "stale contract replacement") {
+		t.Fatalf("stale replacement not reported: %q", got)
 	}
 }
 

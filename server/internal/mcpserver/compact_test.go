@@ -34,7 +34,7 @@ func TestSOTAProxyHarness(t *testing.T) {
 		t.Fatal("fixture requires a scene")
 	}
 	names := append(slices.DeleteFunc(toolfold.SOTACoreForScene(scene), func(name string) bool { return name == toolfold.DispatchTool }),
-		"task_plan", "schedule_routine", "conversation_new", "ask_escalate")
+		"task_plan", "schedule_routine", "conversation_new")
 	base := prompts.LocalizeWireTools(prompts.WireTools(names, true), lang)
 	var tools []foldNodeTool
 	for _, tool := range foldadapt.Surface(scene, base, lang) {
@@ -193,7 +193,7 @@ func testSOTAThroughAntigravityProxy(t *testing.T, scene toolfold.Scene, lang st
 			t.Fatalf("proxy lost core declaration %q", name)
 		}
 	}
-	for _, name := range []string{"conversation_new", "ask_escalate"} {
+	for _, name := range []string{"conversation_new"} {
 		if slices.Contains(names, name) {
 			t.Fatalf("default list eagerly loaded %q", name)
 		}
@@ -231,8 +231,8 @@ func testSOTAThroughAntigravityProxy(t *testing.T, scene toolfold.Scene, lang st
 	fields := len(taskFields) + len(typed["properties"].(map[string]any))
 	// Count both agent_notes in each task and preview_parents at the top level, plus role_pipeline, read_scopes
 	// and runtime (#35061) in each task (the role-dispatch schema renders with collaboration roles on and execution pools off).
-	if !reflect.DeepEqual(typed, expected) || fields != 53 {
-		t.Fatalf("the proxy did not preserve the 53-field typed schema (got %d fields)", fields)
+	if !reflect.DeepEqual(typed, expected) || fields != 54 {
+		t.Fatalf("the proxy did not preserve the 54-field typed schema (got %d fields)", fields)
 	}
 	// No tools/list_changed follows the search: the next line is this call's reply (#36669).
 	send(`{"jsonrpc":"2.0","method":"tools/call","id":8,"params":{"name":"task_plan","arguments":{"wait_seconds":0}}}`)

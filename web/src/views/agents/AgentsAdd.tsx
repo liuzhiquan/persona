@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { navigate } from "../../lib/router";
+import { useStagedNewAgentLab } from "../../lib/staged-new-agent-lab";
 import { useHomeShells } from "../../lib/shell-entry";
 import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -16,16 +17,22 @@ import {
 } from "./agents-directory-placements";
 const NewTerminal = lazyDialog(() => import("../terminal/NewTerminalDialog").then(m => m.NewTerminalDialog));
 
-/** Agent and shell creation share the section's +; the terminal inventory is an explicit destination. `className`: the
+/** The staged composer owns + directly. The classic launcher keeps its projected menu. `className`: the
  *  section's + (SectionAdd's), not the header's. */
 export function AgentsAdd({ onNewAgent, onNavigate, header = false, className, placementId }: { onNewAgent: () => void; onNavigate?: () => void; header?: boolean; className?: string; placementId?: string }) {
-  const menu = useMenu();
+  const staged = useStagedNewAgentLab();
+  const classicMenu = useMenu();
+  const menu = staged ? { open: onNewAgent, anchor: null, close: classicMenu.close } : classicMenu;
   const [terminal, setTerminal] = useState(false);
   const panes = useStore(s => s.features.includes("terminal_panes"));
   const home = useHomeShells();
   const publicPlacements = usePublicUIPlacements();
   const formFactor = useMedia(PHONE) ? "compact" : "regular";
-  const projected = useMemo(() => projectAgentsDirectory(publicPlacements, formFactor), [publicPlacements, formFactor]);
+  const projected = useMemo(() => {
+    const directory = projectAgentsDirectory(publicPlacements, formFactor);
+    if (!staged) return directory;
+    return { ...directory, addMenuOrder: directory.addMenuOrder.filter((id) => id === AGENTS_DIR_NEW_AGENT) };
+  }, [publicPlacements, formFactor, staged]);
 
   const items = useMemo<MenuItem[]>(() => {
     const out: MenuItem[] = [];

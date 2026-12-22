@@ -10,7 +10,7 @@ import (
 func TestFinalizePageTimelineNegotiationAndReadScopes(t *testing.T) {
 	items := []proto.Item{
 		bgSourceUser(10, "patrol", proto.SourcePatrol),
-		bgText(11, "patrol answer"),
+		bgProgress(11, "patrol progress"),
 		bgClose(12),
 	}
 	raw := Page{Items: items}
@@ -64,7 +64,7 @@ func TestFinalizePageTimelineNegotiationAndReadScopes(t *testing.T) {
 func TestFinalizePageTimelinePageBoundariesWithholdIncompleteRounds(t *testing.T) {
 	round := []proto.Item{
 		bgSourceUser(10, "patrol", proto.SourcePatrol),
-		bgText(11, "patrol answer"),
+		bgProgress(11, "patrol progress"),
 		bgClose(12),
 	}
 	before, after, through := 11, 10, 12

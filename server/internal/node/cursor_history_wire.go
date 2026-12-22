@@ -24,12 +24,7 @@ func (n *Node) setCursorHistory(on bool) {
 		return
 	}
 	if !on {
-		c.mu.Lock()
-		c.root, c.at, c.titles, c.order, c.byID = "", time.Time{}, nil, nil, nil
-		c.mu.Unlock()
-		c.smu.Lock()
-		c.snaps, c.lru = nil, nil
-		c.smu.Unlock()
+		c.history.Clear()
 		c.wmu.Lock()
 		for id, w := range c.watches {
 			if w.stored { // a pane's watch is the pane's, even when its session id is cursor-cli-<uuid> (cursor_pane.go)
@@ -45,38 +40,17 @@ func (n *Node) setCursorHistory(on bool) {
 }
 
 func (n *Node) cursorChats() []cursor.ECursorChat {
-	c := &n.cursor
-	if !c.on.Load() {
+	if !n.cursor.on.Load() {
 		return nil
 	}
-	root := cursor.ECursorRoot(n.home)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.root == root && time.Since(c.at) < cursor.ECursorScanEvery {
-		return c.order
-	}
-	if c.root != root {
-		c.titles = nil
-	}
-	c.order, c.titles = cursor.EScanCursor(root, c.titles)
-	c.byID = make(map[string]cursor.ECursorChat, len(c.order))
-	for _, ch := range c.order {
-		c.byID[ch.ID] = ch
-	}
-	c.root, c.at = root, time.Now()
-	return c.order
+	return n.cursor.history.Chats(n.home)
 }
 
 func (n *Node) cursorChat(id string) (cursor.ECursorChat, bool) {
-	if !strings.HasPrefix(id, cursor.ECursorIDPrefix) || !n.cursor.on.Load() {
+	if !n.cursor.on.Load() {
 		return cursor.ECursorChat{}, false
 	}
-	n.cursorChats()
-	c := &n.cursor
-	c.mu.Lock()
-	ch, ok := c.byID[id]
-	c.mu.Unlock()
-	return ch, ok
+	return n.cursor.history.Chat(n.home, id)
 }
 
 func (n *Node) cursorSnapshot(id string) (*cursor.ECursorSnapshot, error) {
@@ -88,35 +62,7 @@ func (n *Node) cursorSnapshot(id string) (*cursor.ECursorSnapshot, error) {
 }
 
 func (n *Node) cursorSnapshotAt(key, native, path string) (*cursor.ECursorSnapshot, error) {
-	id := key
-	c := &n.cursor
-	c.smu.Lock()
-	prev := c.snaps[id]
-	c.smu.Unlock()
-	s, err := cursor.EReadCursorSnapshot(native, path, prev)
-	if err != nil {
-		return nil, err
-	}
-	c.smu.Lock()
-	defer c.smu.Unlock()
-	if c.snaps == nil {
-		c.snaps = map[string]*cursor.ECursorSnapshot{}
-	}
-	if _, had := c.snaps[id]; had {
-		for i, k := range c.lru {
-			if k == id {
-				c.lru = append(c.lru[:i], c.lru[i+1:]...)
-				break
-			}
-		}
-	}
-	c.snaps[id] = s
-	c.lru = append(c.lru, id)
-	for len(c.lru) > cursor.ECursorSnapshotsMax {
-		delete(c.snaps, c.lru[0])
-		c.lru = c.lru[1:]
-	}
-	return s, nil
+	return n.cursor.history.SnapshotAt(key, native, path)
 }
 
 func (n *Node) cursorOfflineRows(seen map[string]bool) []proto.Session {
@@ -139,7 +85,7 @@ func (n *Node) cursorHistory(q historywire.Query, ownedOnly bool, runtimeIDs map
 		return nil
 	}
 	keep := n.keptSessions()
-	linked := n.cursorPanes.linkedIDs()
+	linked := n.cursorPanes.LinkedIDs()
 	var out []sessionhistory.Item[historywire.Row]
 	for _, ch := range n.cursorChats() {
 		if runtimeIDs[ch.ID] || linked[ch.ID] || !q.In(ch.Modified) || !n.sessionScopeAllows(ch.Cwd) || n.restBlocked(ch.ID, ch.Cwd, keep) {
@@ -265,6 +211,7 @@ func (n *Node) cursorWatchWith(parent context.Context, id string, snap func() (*
 	c.watches[id] = handle
 	c.wmu.Unlock()
 	before, _ := snap()
+	every := cursor.WatchInterval()
 	go func() {
 		defer func() {
 			c.wmu.Lock()
@@ -274,7 +221,7 @@ func (n *Node) cursorWatchWith(parent context.Context, id string, snap func() (*
 			c.wmu.Unlock()
 			cancel()
 		}()
-		t := time.NewTicker(cursor.WatchInterval())
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {

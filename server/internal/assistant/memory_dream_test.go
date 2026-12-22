@@ -18,7 +18,7 @@ import (
 )
 
 func memoryDreamMessages(items []proto.Item, after int) ([]string, int) {
-	messages, _, seq := memorydream.Messages(items, after, memoryDreamUserText)
+	messages, _, seq := memorydream.Messages(items, after, memorydream.UserText)
 	return messages, seq
 }
 
@@ -268,8 +268,8 @@ func TestMemoryDreamSettingHTTP(t *testing.T) {
 		}
 		w, view := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full",
 			map[bool]string{false: `{"memory_dreaming":false}`, true: `{"memory_dreaming":true}`}[want])
-		if w.Code != http.StatusOK || view.MemoryDreaming != want || get().MemoryDreaming != want || s.memoryDreaming(ctx) != want {
-			t.Fatalf("PUT %v: code=%d view=%v get=%v effective=%v", want, w.Code, view.MemoryDreaming, get().MemoryDreaming, s.memoryDreaming(ctx))
+		if w.Code != http.StatusOK || view.MemoryDreaming != want || get().MemoryDreaming != want || s.memoryDreamingOn(ctx, s.settings(ctx)) != want {
+			t.Fatalf("PUT %v: code=%d view=%v get=%v effective=%v", want, w.Code, view.MemoryDreaming, get().MemoryDreaming, s.memoryDreamingOn(ctx, s.settings(ctx)))
 		}
 	}
 

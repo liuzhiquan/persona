@@ -1440,4 +1440,17 @@ func TestRuntimeAssistantLarkPendingAndDenyPropagation(t *testing.T) {
 			t.Fatalf("assistant-attributed deny = %+v, want allow=false reason=gate_rule", res)
 		}
 	})
+
+	t.Run("manager capability deny remains a gate rule", func(t *testing.T) {
+		allow := false
+		hub.mu.Lock()
+		hub.resolve = func(proto.Interaction) proto.Resolution {
+			return proto.Resolution{Allow: &allow, Reason: "readonly_write", Message: "Write blocked in read-only mode."}
+		}
+		hub.mu.Unlock()
+		res := ask("call-readonly-deny", sendCmd)
+		if res.Allow == nil || *res.Allow || res.Reason != "gate_rule" || res.Message != "Write blocked in read-only mode." {
+			t.Fatalf("manager capability deny = %+v", res)
+		}
+	})
 }

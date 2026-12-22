@@ -156,6 +156,20 @@ The assistant's two tools (descriptions in `server/internal/prompts/mcp/computer
     comes 5 minutes or more after that restart with no word from the owner since. That call is taken for an
     idled-out session.
   - The node takes `start_session` only for the call's own label and with no other arguments.
+- **A session name this connection cannot use (`modules/computer-use/nodecua/cua_session.go`, #38687)**: Cua Driver ties a
+  name to the connection that used it. Each `cua-driver mcp` child is one connection; the one-shot calls share another.
+  When the child goes (reaped after 5 idle minutes, crashed, the node restarted), its names end, and in 0.38.0 and later
+  releases without trycua/cua#7083 no other connection may start them again: `start_session` answers "session is not
+  available to this transport" until the daemon restarts. The node keeps a name behind each label for this:
+  | What Cua Driver answers | What the node does |
+  | --- | --- |
+  | `start_session` refused, for the hub's or the node's own label | Starts `<label>-<random>` instead and uses it for every later call under that label |
+  | A call refused because another connection holds the live name | The same, then the call once more: the refused call did nothing, and a session the user stopped answers "session has ended" first |
+  | "session has ended" under a conversation's label | Passes it to the manager, as before: only the manager knows whether that was the user's Stop |
+  - The hub, the screenshot diff and the scrubbing of filled values keep the label; only Cua Driver sees the other name.
+  - The cursor and the element tokens of an ended session are gone whichever name it is started under, so a fresh name
+    costs nothing more: Cua Driver draws the new session's cursor, and the user's Stop works on it the same way.
+  - The suffix is random, not a counter, so a restarted node never picks a name its earlier process used up.
 - **Resident `cua-driver mcp` pool and daemon health cache (`modules/computer-use/nodecua/cua_mcp.go`, `modules/computer-use/nodecua/computer.go`)**:
   - Instead of spawning `cua-driver status` + `cua-driver call` on every step and round-tripping PNGs through temp files, the node caches daemon liveness for a short TTL (invalidated immediately on any failure) and reuses a resident `cua-driver mcp` stdio JSON-RPC client per binary (auto-initializing, recovering on crash, and reaping after idle timeout).
   - Older `cua-driver` binaries that lack `mcp` or fail `initialize` fall back automatically to stateless `cua-driver call --screenshot-out-file`, retaining the old transport. After a disconnect, only read-only tools can be replayed. Secret fills always use the one-shot transport.
@@ -1555,7 +1569,7 @@ Flags used:
     - **keys**: keys aimed at an app (a pid, a window, an element token, a named app, or a step's inherited window) are judged by that app. Keys with no target are refused only while System Settings is the frontmost app (`list_apps` `active`);
     - **scripts** don't run while System Settings is on the screen, because what a script will click can't be checked beforehand. Steps can be used instead;
     - **anything that can't be placed** (a pixel point in no known window, a tool whose target isn't known) is refused. Browser page tools, the clipboard and the agent cursor go.
-  - **Not checked**: windows that can't be read stop the call ("could not be read", nothing done). A script whose apps can't all be read is refused (they were asked about every time before): it could open one under a computed name. The model is told to name them literally.
+  - **Not checked**: windows that can't be read stop the call ("could not be read", nothing done). The node's gate for the Agents' own Cua Driver adds what Cua Driver said to that refusal and to its log. A script whose apps can't all be read is refused (they were asked about every time before): it could open one under a computed name. The model is told to name them literally.
   - Steps naming no app (they act on whatever has the focus) normally run one `run_steps` call at a time, each checked just before it runs, so a prompt that an earlier step brought up stops the rest. The answer lists each step's own answer (`one_by_one`).
   - **Bound observations and actions.** The manager can send a sequence of scroll or cursor movements and an optional final click or text edit together if every action uses a token from the same snapshot. It checks the window list for this request and rechecks after an approval wait. Coordinates, inherited focus, keyboard shortcuts, different snapshots, unreadable windows and a listed protected window disable this shortcut. A token identifies a snapshot, and the driver still resolves it. Screen state can change during a call.
   - **Input checks** (`server/internal/protectedapps/input_guard.go`). The manager checks before asking for approval and before dispatch. The node checks direct driver calls at its existing hook. These checks look for disguised app names, suspicious input assembled across calls, and paste risks when a copy source or content is known. They do not monitor the system clipboard. Approved secret references keep their existing ticket path.

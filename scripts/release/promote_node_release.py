@@ -1,12 +1,14 @@
 """Install one fixed node candidate through the Hub's restricted protocol relay."""
 import base64
 import fcntl
+import gzip
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import stat
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -96,7 +98,28 @@ def busy(snapshot):
     return False
 
 
-def install(root, target, binary, manifest, timeout):
+def _gzip_to_temp(binary):
+    raw_hasher = hashlib.sha256()
+    gz_hasher = hashlib.sha256()
+    fd, tmp_name = tempfile.mkstemp(prefix='persona-node-update-', suffix='.gz')
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, 'wb') as raw_out:
+            with gzip.GzipFile(filename='', mode='wb', compresslevel=6, fileobj=raw_out, mtime=0) as gz_out:
+                with binary.open('rb') as stream:
+                    for chunk in iter(lambda: stream.read(64 * 1024), b''):
+                        raw_hasher.update(chunk)
+                        gz_out.write(chunk)
+        with tmp_path.open('rb') as gz_in:
+            for chunk in iter(lambda: gz_in.read(64 * 1024), b''):
+                gz_hasher.update(chunk)
+        return tmp_path, raw_hasher.hexdigest(), tmp_path.stat().st_size, gz_hasher.hexdigest()
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def install(root, target, binary, manifest, timeout, capabilities=None):
     deadline = time.monotonic() + timeout
     def call(action, params=None, retry=False):
         return request(relay, root, target, action, deadline, params, retry=retry)
@@ -105,59 +128,83 @@ def install(root, target, binary, manifest, timeout):
         if time.monotonic() >= deadline:
             raise TimeoutError('Node remains busy; no update started')
         time.sleep(2)
-    digest = _sha256_file(binary)
-    metadata = dict(size=binary.stat().st_size, sha256=digest, version=manifest['version'])
-    begin = call('begin', metadata)
-    if not isinstance(begin, dict):
-        raise ValueError('Node did not return a transaction')
-    transaction = begin.get('id')
-    offset = begin.get('offset')
-    if not isinstance(transaction, str) or not transaction:
-        raise ValueError('Node did not return a transaction')
-    committed = False
+    use_gzip = isinstance(capabilities, list) and 'node_update_gzip_v1' in capabilities
+    raw_size = binary.stat().st_size
+    transfer_path = binary
+    tmp_gz = None
     try:
-        if type(offset) is not int or not 0 <= offset <= metadata['size']:
-            raise ValueError('Invalid node transfer offset')
-        print(json.dumps(dict(phase='transferring', offset=offset, size=metadata['size'])), flush=True)
-        with binary.open('rb') as stream:
-            stream.seek(offset)
-            while offset < metadata['size']:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('Node transfer timed out')
-                data = stream.read(min(256 * 1024, metadata['size'] - offset))
-                if not data:
-                    raise ValueError('Candidate truncated during transfer')
-                # Retry exactly this transaction, offset and payload. The resident
-                # compares already-written bytes; never issue another begin here.
-                reply = call('chunk', dict(id=transaction, offset=offset,
-                                          data=base64.b64encode(data).decode()), retry=True)
-                offset += len(data)
-                if not isinstance(reply, dict) or type(reply.get('offset')) is not int or reply.get('offset') != offset:
-                    raise ValueError('Node acknowledged another offset')
-                print(json.dumps(dict(phase='transferring', offset=offset, size=metadata['size'])), flush=True)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError('Node deadline exhausted before commit')
-        try:
-            accepted = relay(root, target, 'commit', {'id': transaction}, timeout=min(COMMIT_WAIT, remaining))
-        except (OSError, TimeoutError, http.client.HTTPException) as error:
-            if not transient(error):
-                raise
-            # A lost reply is ambiguous. Only a fresh target handshake and the
-            # original guardian's confirmation can turn it into success.
-            committed = True
+        if use_gzip:
+            tmp_gz, digest, compressed_size, compressed_digest = _gzip_to_temp(binary)
+            transfer_path = tmp_gz
+            transfer_size = compressed_size
+            metadata = dict(
+                size=raw_size,
+                sha256=digest,
+                version=manifest['version'],
+                encoding='gzip',
+                compressed_size=compressed_size,
+                compressed_sha256=compressed_digest,
+            )
         else:
-            if not isinstance(accepted, dict) or accepted.get('accepted') is not True:
-                raise ValueError('Node did not accept installation')
-            committed = True
-    except BaseException as failure:
-        if not committed:
+            digest = _sha256_file(binary)
+            transfer_size = raw_size
+            metadata = dict(size=raw_size, sha256=digest, version=manifest['version'])
+        begin = call('begin', metadata)
+        if not isinstance(begin, dict):
+            raise ValueError('Node did not return a transaction')
+        transaction = begin.get('id')
+        offset = begin.get('offset')
+        if not isinstance(transaction, str) or not transaction:
+            raise ValueError('Node did not return a transaction')
+        committed = False
+        try:
+            if type(offset) is not int or not 0 <= offset <= transfer_size:
+                raise ValueError('Invalid node transfer offset')
+            print(json.dumps(dict(phase='transferring', encoding=metadata.get('encoding', 'raw'),
+                                  offset=offset, size=transfer_size, uncompressed_size=raw_size)), flush=True)
+            with transfer_path.open('rb') as stream:
+                stream.seek(offset)
+                while offset < transfer_size:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Node transfer timed out')
+                    data = stream.read(min(256 * 1024, transfer_size - offset))
+                    if not data:
+                        raise ValueError('Candidate truncated during transfer')
+                    # Retry exactly this transaction, offset and payload. The resident
+                    # compares already-written bytes; never issue another begin here.
+                    reply = call('chunk', dict(id=transaction, offset=offset,
+                                              data=base64.b64encode(data).decode()), retry=True)
+                    offset += len(data)
+                    if not isinstance(reply, dict) or type(reply.get('offset')) is not int or reply.get('offset') != offset:
+                        raise ValueError('Node acknowledged another offset')
+                    print(json.dumps(dict(phase='transferring', encoding=metadata.get('encoding', 'raw'),
+                                          offset=offset, size=transfer_size, uncompressed_size=raw_size)), flush=True)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('Node deadline exhausted before commit')
             try:
-                relay(root, target, 'abort', {'id': transaction},
-                      timeout=min(50, max(1, deadline - time.monotonic())))
-            except Exception as cleanup:
-                raise RuntimeError(f'{failure}; node abort also failed: {cleanup}') from failure
-        raise
+                accepted = relay(root, target, 'commit', {'id': transaction}, timeout=min(COMMIT_WAIT, remaining))
+            except (OSError, TimeoutError, http.client.HTTPException) as error:
+                if not transient(error):
+                    raise
+                # A lost reply is ambiguous. Only a fresh target handshake and the
+                # original guardian's confirmation can turn it into success.
+                committed = True
+            else:
+                if not isinstance(accepted, dict) or accepted.get('accepted') is not True:
+                    raise ValueError('Node did not accept installation')
+                committed = True
+        except BaseException as failure:
+            if not committed:
+                try:
+                    relay(root, target, 'abort', {'id': transaction},
+                          timeout=min(50, max(1, deadline - time.monotonic())))
+                except Exception as cleanup:
+                    raise RuntimeError(f'{failure}; node abort also failed: {cleanup}') from failure
+            raise
+    finally:
+        if tmp_gz is not None:
+            tmp_gz.unlink(missing_ok=True)
     last_failure = 'no target handshake'
     while time.monotonic() < deadline:
         try:
@@ -222,7 +269,7 @@ def promote(payload):
         binary = prepared / f"personad-{target['os']}-{target['arch']}"
         if original.get('version') == manifest['version']:
             raise ValueError('Node already reports the target version; this invocation has no native hash transfer proof')
-        install(root, target, binary, manifest, timeout)
+        install(root, target, binary, manifest, timeout, capabilities=original.get('capabilities'))
         after = machine_inventory(root)
         def others(rows):
             return {row['id']: row.get('node_version') for row in rows if row['id'] != target['machine_id']}

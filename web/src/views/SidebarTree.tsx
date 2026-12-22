@@ -10,7 +10,7 @@ import { activityOf, baseName, sessionTitle } from "../lib/format";
 import { filedSessionRoute } from "../lib/filed-session-route";
 import { holdSidebarScroll } from "../lib/sidebar-api";
 import { sidebarKeepPlace } from "../lib/labs";
-import { openNewAgent } from "../lib/new-agent";
+import { openNewAgent } from "../lib/new-agent-open";
 import { useHeldSeenOrder } from "../lib/seen-rows";
 import type { RepoMachine, RepoTree, RepoWorktree } from "../lib/agent-repos-core";
 import { showsWorktreeLevel } from "../lib/agent-repos-level";

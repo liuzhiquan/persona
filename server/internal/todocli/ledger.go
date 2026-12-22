@@ -112,6 +112,9 @@ func (o options) legacyTodos(ctx context.Context, c *hubclient.Client) ([]todo, 
 	if list.Todos == nil {
 		return nil, hubclient.ErrResponse
 	}
+	for i := range list.Todos {
+		list.Todos[i].Domain = ext.OwnerLedgerDomainLegacy
+	}
 	return list.Todos, nil
 }
 
@@ -127,6 +130,7 @@ func ledgerTodo(row ext.OwnerLedgerRow) todo {
 	}
 	t := todo{
 		ID:          row.ID,
+		Domain:      row.Domain,
 		Manager:     row.Manager,
 		Title:       row.Title,
 		Notes:       row.Notes,
@@ -156,15 +160,32 @@ func routePreHandlerAbsent(err error) bool {
 // to the legacy /todos/{id}/timeline page; any other error is returned. Both
 // endpoints share the {rounds,more} wire shape.
 func roundsPage(ctx context.Context, c *hubclient.Client, id string, q url.Values) (assistantwire.TaskRounds, error) {
+	page, _, err := roundsPageForDomain(ctx, c, id, q, ext.OwnerLedgerDomainTask)
+	return page, err
+}
+
+// roundsPageForDomain reads one timeline page and reports whether it used the
+// N-1 legacy endpoint. Once a show discovers the absence, later pages and the
+// next command's detail go directly to the legacy route.
+func roundsPageForDomain(ctx context.Context, c *hubclient.Client, id string, q url.Values, domain ext.OwnerLedgerDomain) (assistantwire.TaskRounds, bool, error) {
+	if domain == ext.OwnerLedgerDomainLegacy {
+		page, err := legacyRoundsPage(ctx, c, id, q)
+		return page, true, err
+	}
 	var page assistantwire.TaskRounds
 	path := tasksPath + "/" + url.PathEscape(id) + "/rounds"
 	_, err := c.JSON(ctx, http.MethodGet, path, q, maxBytes, &page)
 	if err == nil {
-		return page, nil
+		return page, false, nil
 	}
 	if !routePreHandlerAbsent(err) {
-		return assistantwire.TaskRounds{}, err
+		return assistantwire.TaskRounds{}, false, err
 	}
+	page, err = legacyRoundsPage(ctx, c, id, q)
+	return page, true, err
+}
+
+func legacyRoundsPage(ctx context.Context, c *hubclient.Client, id string, q url.Values) (assistantwire.TaskRounds, error) {
 	var legacy assistantwire.TodoTimeline
 	legacyPath := todosPath + "/" + url.PathEscape(id) + "/timeline"
 	if _, err := c.JSON(ctx, http.MethodGet, legacyPath, q, maxBytes, &legacy); err != nil {

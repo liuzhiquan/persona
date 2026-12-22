@@ -34,6 +34,7 @@ import type {
 import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -407,7 +408,7 @@ export struct WorkflowCallCard {
       }.width('100%')
 
       if (info.unlisted > 0) {
-        Text(tr('workflow_unlisted_earlier').replace('{count}', String(info.unlisted)))
+        Text(formatCount(tr, 'workflow_unlisted_earlier_one', 'workflow_unlisted_earlier', info.unlisted))
           .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
@@ -581,7 +582,7 @@ export struct SubagentCard {
     const parts: string[] = [];
     if (this.subagent.model) parts.push(this.subagent.model);
     if (this.subagent.steps !== undefined && this.subagent.steps > 0) {
-      parts.push(tr('subagent_steps_count').replace('{count}', String(this.subagent.steps)));
+      parts.push(formatCount(tr, 'subagent_steps_count_one', 'subagent_steps_count', this.subagent.steps));
     }
     if (this.subagent.tokens !== undefined && this.subagent.tokens > 0) {
       parts.push(formatCompactTokens(this.subagent.tokens));

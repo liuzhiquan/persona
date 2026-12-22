@@ -7,6 +7,7 @@ import type { SupervisionActivity, SupervisionSection, SupervisionTask } from '.
 import { replyModelName } from '../core/EngineSwitch';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -70,7 +71,7 @@ export struct SupervisionRoleActivity {
   private title(): string {
     if (this.outcome) return this.outcome;
     if (this.tasks.length > 1) {
-      return tr('supervision_activity_tasks').replace('{count}', String(this.tasks.length));
+      return formatCount(tr, 'supervision_activity_tasks_one', 'supervision_activity_tasks', this.tasks.length);
     }
     const task = this.tasks[0];
     if (!task) return tr('supervision_activity_title');

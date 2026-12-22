@@ -17,6 +17,7 @@ import { modelIDProblem } from '../models/ModelID';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
 import { PhoneNavigationIcon, PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 
 @ComponentV2
@@ -347,7 +348,7 @@ export struct AgentStartPicker {
             }
             if (this.filtered.some((o:LaunchChoice) => !!o.id)) ListItem() {
               Column() {
-                PhoneSectionTitle({text:tr('flow_model_count').replace('{count}',String(this.groupItems('models').length))})
+                PhoneSectionTitle({text:formatCount(tr, 'flow_model_count_one', 'flow_model_count', this.groupItems('models').length)})
                 this.optionGroup('models',false)
               }.width('100%')
             }

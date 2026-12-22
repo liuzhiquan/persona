@@ -10,6 +10,8 @@ const u = (seq: number, text: string, extra: Partial<Item> = {}): Item => ({ id:
 const notice = "🔔 任务「跑测试」做完了（电脑）\n（这是 Persona 的任务通知，不是用户发的消息。……）\n\nAgent 最后说的：\n全过了。";
 const followup = "⏰ 早报（定时任务）\n\n看看今天的日程。";
 const relay = '<persona-context kind="context" title="来自对话「写周报」" url="">\n这条消息不是用户本人发的，是 Persona 的另一段对话（c1）用 conversation_send 发来的，第 1 跳（最多 3 跳）。\n按里面说的做。要把结果告诉那段对话就用 conversation_send 发回 c1；只是确认收到就不要回，免得两段对话来回发。\n</persona-context>\n周报写好了';
+const policyText = "Persona command policy blocked the command (not a manual user rejection):\nWriting to this path is blocked.\nDo not retry the blocked command. Choose a compliant alternative or explain this restriction to the user.";
+const policyFollowUp = '<persona-context kind="message-source" title="">\n{"kind":"auto-continue"}\n</persona-context>\n' + policyText;
 
 const cases: [string, Item, boolean][] = [
   ["typed in the composer", u(1, "看一下 CI", { client_msg_id: "c1" }), true],
@@ -19,6 +21,9 @@ const cases: [string, Item, boolean][] = [
   ["another session's (cross-session)", u(1, "build passed", { from: "build-bot" }), false],
   ["another conversation's (conversation_send)", u(1, relay), false],
   ["a task notice", u(1, notice), false],
+  ["a runtime policy follow-up", u(1, policyFollowUp), false],
+  ["the owner repeating the exact policy text", u(1, policyText), true],
+  ["the owner pasting the policy envelope", u(1, '<persona-context kind="message-source" title="">\n{"author":"user"}\n</persona-context>\n' + policyFollowUp), true],
   ["a scheduled run (⏰)", u(1, followup), false],
   ["one the hub marks injected", u(1, "x", { injected: { kind: "system", state: "lost_tasks", line: "助手所在电脑上的 Persona 重启过" } }), false],
 ];
@@ -48,5 +53,12 @@ describe("the user's own bubble", () => {
     expect(html).toContain('data-message-source="conversation"');
     expect(html).not.toContain("data-user-bubble");
     expect(html).not.toContain("bg-neutral-bubble");
+  });
+
+  it("the runtime policy follow-up renders as an automatic continuation", () => {
+    const html = render(u(1, policyFollowUp));
+    expect(html).toContain('data-message-source="auto-continue"');
+    expect(html).toContain("Writing to this path is blocked.");
+    expect(html).not.toContain("data-user-bubble");
   });
 });

@@ -19,6 +19,7 @@ import type {
 } from '../core/TimelineHighlights';
 import type { TranscriptItem } from '../core/Domain';
 import { questionEntryKey } from '../core/QuestionReads';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import type { ClientModel } from './ClientModel';
@@ -410,7 +411,7 @@ export class TimelineHighlightsStore {
   toEdgeScrubMarks(turns: readonly HighlightTurnItem[]): EdgeScrubMark[] {
     return turns.map((turn: HighlightTurnItem): EdgeScrubMark => {
       const label = turn.preview ||
-        (turn.attachments ? tr('important_turns_attachments').replace('{count}', String(turn.attachments)) : '') ||
+        (turn.attachments ? formatCount(tr, 'important_turns_attachments_one', 'important_turns_attachments', turn.attachments) : '') ||
         tr('important_turns_turn').replace('{index}', String(turn.ordinal));
       return {
         id: turn.lineId || turn.id,

@@ -10,6 +10,7 @@ import type { PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
 import { MachineAlert, MachineReading, formatGpuSummaryText, machineAlerts, machineConcern, machineGpus, machineKey, machineOnline, machinePercent, osFamily } from '../models/MachineDashboard';
@@ -273,7 +274,7 @@ export struct FoldInspectorPanel {
     })));
     const summary = summarizeActiveFleetSwarms(entries);
     if (summary.activeCount === 0) return '';
-    return tr('swarm_fleet_active_tally')
+    return tr(isSingularCount(summary.workerCount) ? 'swarm_fleet_active_tally_one' : 'swarm_fleet_active_tally')
       .replace(/\{count\}/g, String(summary.activeCount))
       .replace(/\{working\}/g, String(summary.workingCount))
       .replace(/\{total\}/g, String(summary.workerCount));

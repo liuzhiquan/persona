@@ -100,12 +100,11 @@ func (rh *RuntimeHost) runCursorACPBridge(ctx context.Context) error {
 		logf = rh.logger.Printf
 	}
 	b := cursor.ENewCursorACPBridge(home, bridgeEnd, logf)
-	b.SetNodeInfo(func() (bin, dir string) {
+	cursor.WireAssistantBridge(b, func() cursor.AssistantBridgeHost {
 		if n := rh.current(); n != nil {
-			_, bin, dir := n.runtimePaths()
-			return bin, dir
+			return n.cursorBridgeHost()
 		}
-		return "", ""
+		return nil
 	})
 	rh.cursorACP().mu.Lock()
 	defMode := rh.cursorACP().defaultMode

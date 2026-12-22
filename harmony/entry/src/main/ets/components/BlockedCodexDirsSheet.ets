@@ -19,6 +19,7 @@ import { ButtonStyles } from '../design/Controls';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
@@ -229,7 +230,7 @@ export struct BlockedCodexDirsSheet {
       parts.push(tr('codex_dirs_running').replace('{count}', String(entry.running)));
     }
     if (entry.sessions > 0) {
-      parts.push(tr('codex_dirs_sessions').replace('{count}', String(entry.sessions)));
+      parts.push(formatCount(tr, 'codex_dirs_sessions_one', 'codex_dirs_sessions', entry.sessions));
     }
     return parts.join(' · ');
   }
@@ -498,7 +499,7 @@ export struct BlockedCodexDirsSheet {
                         .maxLines(2)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (rule.matchedCount > 0) {
-                        Text(tr('codex_dirs_rule_matches').replace('{count}', String(rule.matchedCount)))
+                        Text(formatCount(tr, 'codex_dirs_rule_matches_one', 'codex_dirs_rule_matches', rule.matchedCount))
                           .fontSize(Tokens.typeSize('label', this.isCompact))
                           .minFontScale(Tokens.typeMinScale('label'))
                           .maxFontScale(Tokens.typeMaxScale('label'))

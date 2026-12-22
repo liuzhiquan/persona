@@ -21,12 +21,12 @@ var sotaAssistantCore = []string{
 
 // Conversation tools follow the scene-specific defaults in admission order.
 var sotaAssistantConversationTools = []string{
-	"conversation_send", "interaction_answer", "schedule_followup", "list_followups",
+	"conversation_send", "interaction_answer", "ask_escalate", "schedule_followup", "list_followups",
 	"supervision_finish",
 }
 
 var sotaAssistantRequired = []string{
-	"ask_user", "notify_user", "task_list", "task_get", "agent_read", "supervision_finish",
+	"ask_user", "ask_escalate", "notify_user", "task_list", "task_get", "agent_read", "supervision_finish",
 }
 
 // CanonicalTaskTool returns the atomic compact task tool that owns a legacy to-do name. The four

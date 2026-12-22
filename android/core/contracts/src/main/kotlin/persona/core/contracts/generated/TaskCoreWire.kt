@@ -173,6 +173,138 @@ data class CoreTaskIdle(
 )
 
 /**
+ * Why a working task is working (#38669). starting: its Agent is being started; running: an Agent, or Persona itself,
+ * works on it now; background: its Agent waits on its own background work; reviewing: its Agent reported the work
+ * done and the supervisor is checking it. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
+ */
+@Serializable(with = CoreTaskWorkingReasonSerializer::class)
+sealed interface CoreTaskWorkingReason {
+    val raw: String
+
+    data object Starting : CoreTaskWorkingReason { override val raw: String = "starting" }
+    data object Running : CoreTaskWorkingReason { override val raw: String = "running" }
+    data object Background : CoreTaskWorkingReason { override val raw: String = "background" }
+    data object Reviewing : CoreTaskWorkingReason { override val raw: String = "reviewing" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CoreTaskWorkingReason
+
+    companion object {
+        val ALL: List<CoreTaskWorkingReason> = listOf(CoreTaskWorkingReason.Starting, CoreTaskWorkingReason.Running, CoreTaskWorkingReason.Background, CoreTaskWorkingReason.Reviewing)
+
+        fun of(raw: String): CoreTaskWorkingReason = when (raw) {
+            "starting" -> CoreTaskWorkingReason.Starting
+            "running" -> CoreTaskWorkingReason.Running
+            "background" -> CoreTaskWorkingReason.Background
+            "reviewing" -> CoreTaskWorkingReason.Reviewing
+            else -> CoreTaskWorkingReason.Unknown(raw)
+        }
+    }
+}
+
+object CoreTaskWorkingReasonSerializer : KSerializer<CoreTaskWorkingReason> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CoreTaskWorkingReason", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CoreTaskWorkingReason {
+        val raw = decoder.decodeString()
+        val value = CoreTaskWorkingReason.of(raw)
+        if (value is CoreTaskWorkingReason.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("CoreTaskWorkingReason", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CoreTaskWorkingReason) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Why a working task is working, worked out by the manager from the same view as the phase.
+ */
+@Serializable
+data class CoreTaskWorking(
+    val reason: CoreTaskWorkingReason,
+    /**
+     * Since when: when the Agent began starting or went to the background, or when its report came in for review.
+     * Absent while it runs (what it last did is its session's own activity) and when nothing says.
+     */
+    val since: String? = null,
+)
+
+/**
+ * What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json
+ * OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin,
+ * steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret,
+ * form. A kind the manager does not know leaves needs out. A value this app does not know decodes to Unknown with the
+ * raw value, and encodes back as it came.
+ */
+@Serializable(with = CoreTaskNeedsKindSerializer::class)
+sealed interface CoreTaskNeedsKind {
+    val raw: String
+
+    data object Decision : CoreTaskNeedsKind { override val raw: String = "decision" }
+    data object Verify : CoreTaskNeedsKind { override val raw: String = "verify" }
+    data object Retry : CoreTaskNeedsKind { override val raw: String = "retry" }
+    data object Signin : CoreTaskNeedsKind { override val raw: String = "signin" }
+    data object StepsProposed : CoreTaskNeedsKind { override val raw: String = "steps_proposed" }
+    data object Duplicate : CoreTaskNeedsKind { override val raw: String = "duplicate" }
+    data object Question : CoreTaskNeedsKind { override val raw: String = "question" }
+    data object Plan : CoreTaskNeedsKind { override val raw: String = "plan" }
+    data object Tool : CoreTaskNeedsKind { override val raw: String = "tool" }
+    data object Secret : CoreTaskNeedsKind { override val raw: String = "secret" }
+    data object Form : CoreTaskNeedsKind { override val raw: String = "form" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CoreTaskNeedsKind
+
+    companion object {
+        val ALL: List<CoreTaskNeedsKind> = listOf(CoreTaskNeedsKind.Decision, CoreTaskNeedsKind.Verify, CoreTaskNeedsKind.Retry, CoreTaskNeedsKind.Signin, CoreTaskNeedsKind.StepsProposed, CoreTaskNeedsKind.Duplicate, CoreTaskNeedsKind.Question, CoreTaskNeedsKind.Plan, CoreTaskNeedsKind.Tool, CoreTaskNeedsKind.Secret, CoreTaskNeedsKind.Form)
+
+        fun of(raw: String): CoreTaskNeedsKind = when (raw) {
+            "decision" -> CoreTaskNeedsKind.Decision
+            "verify" -> CoreTaskNeedsKind.Verify
+            "retry" -> CoreTaskNeedsKind.Retry
+            "signin" -> CoreTaskNeedsKind.Signin
+            "steps_proposed" -> CoreTaskNeedsKind.StepsProposed
+            "duplicate" -> CoreTaskNeedsKind.Duplicate
+            "question" -> CoreTaskNeedsKind.Question
+            "plan" -> CoreTaskNeedsKind.Plan
+            "tool" -> CoreTaskNeedsKind.Tool
+            "secret" -> CoreTaskNeedsKind.Secret
+            "form" -> CoreTaskNeedsKind.Form
+            else -> CoreTaskNeedsKind.Unknown(raw)
+        }
+    }
+}
+
+object CoreTaskNeedsKindSerializer : KSerializer<CoreTaskNeedsKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CoreTaskNeedsKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CoreTaskNeedsKind {
+        val raw = decoder.decodeString()
+        val value = CoreTaskNeedsKind.of(raw)
+        if (value is CoreTaskNeedsKind.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("CoreTaskNeedsKind", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CoreTaskNeedsKind) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * What a needs_you task asks of the owner: its most urgent ask, the first the To-dos view lists.
+ */
+@Serializable
+data class CoreTaskNeeds(
+    val kind: CoreTaskNeedsKind,
+    /**
+     * When the ask began. Absent when nothing stored says.
+     */
+    val since: String? = null,
+)
+
+/**
  * The task's priority level. The todos.priority column stores only the empty string (the normal default), high or low
  * (constraint todos_priority_known); the write parser also accepts the explicit alias normal and folds it to the
  * empty string. The projection maps the empty stored value to the zero value so the field is omitted, and maps a
@@ -234,6 +366,16 @@ data class TaskSummary(
      * client then shows the phase alone.
      */
     val idle: CoreTaskIdle? = null,
+    /**
+     * Why the task is working, on a working task. Absent on other phases and from older managers: a client then shows
+     * the phase alone.
+     */
+    val working: CoreTaskWorking? = null,
+    /**
+     * What the task asks of the owner, on a needs_you task whose ask is known. Absent on other phases and from older
+     * managers: a client then shows the phase alone.
+     */
+    val needs: CoreTaskNeeds? = null,
     /**
      * The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
      */

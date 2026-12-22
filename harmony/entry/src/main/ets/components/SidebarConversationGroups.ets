@@ -5,6 +5,7 @@ import { conversationPinsOrthogonal, isConversationPinned, isDirectionLeader, pi
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { ChatActionTarget, ConversationGroupActions, GroupEditorTarget, GroupOwner } from '../models/AllChatActions';
 import type { GroupActionSnapshot } from '../models/AllChatActions';
@@ -334,7 +335,8 @@ export struct SidebarConversationGroups {
   }
 
   private heading(section: SidebarGroup<BoundRow<ResourceRow>>): string {
-    return tr('conversation_groups_group_count').replace('{count}', String(section.rows.length)).replace('{name}', section.group.tag);
+    return formatCountWith(tr, 'wave117_conversation_groups_group_count_one', 'conversation_groups_group_count',
+      section.rows.length, ['name'], [section.group.tag]);
   }
 
   @Builder capsule(section: SidebarGroup<BoundRow<ResourceRow>>) {

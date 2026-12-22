@@ -148,7 +148,7 @@ func TestBindingsAndWrites(t *testing.T) {
 			return
 		}
 		if r.Method == "GET" && r.URL.Path == todosPath {
-			io.WriteString(w, rows)
+			io.WriteString(w, `{"todos":[{"id":"todo_new","manager":"assistant","title":"Plant","notes":"Old"},{"id":"todo_ab1","manager":"other","title":"Garden"},{"id":"todo_ab2","title":"Done"}]}`)
 			return
 		}
 		if r.URL.Query().Get("manager") != "assistant" {

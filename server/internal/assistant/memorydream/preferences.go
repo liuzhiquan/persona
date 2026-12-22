@@ -239,6 +239,7 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 	afterRaw, hasAfterRaw := dreamAfterRaw(change)
 	var state WriteState
 	var applyErr error
+	var provenanceErr error
 	blocked := false
 	lockErr := provenance.WithArtifactLock(pStore, dreamArtifactID(machine, change.Cwd), func() error {
 		if hasProv {
@@ -278,13 +279,20 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		if hasProv && state == Applied && hasAfterRaw {
 			provReq := dreamProvenanceRequest(run.ID, machine, session, change, afterRaw)
 			if rerr := recordDreamProvenanceDedupLocked(ctx, pStore, provReq, run.ID, afterRaw); rerr != nil {
-				p.host.Log("memory dreaming: record provenance: %v", rerr)
+				// The file already changed. Leave the active run and its intent in the journal: recovery resumes the
+				// same operation by ID and retries the version append instead of reporting a false terminal success
+				// or running the model again.
+				provenanceErr = rerr
+				p.host.Log("memory dreaming: record provenance for run %s: %v", run.ID, rerr)
 			}
 		}
 		return nil
 	})
 	if lockErr != nil {
 		finish(assistantwire.MemoryDreamStateFailed, assistantwire.MemoryDreamReasonMemory)
+		return
+	}
+	if provenanceErr != nil {
 		return
 	}
 	if blocked {

@@ -68,6 +68,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
 import { ToolGlyph } from '../design/ToolGlyph';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { nativeEnvironment, NativeEnvironment } from '../platform/NativeEnvironment';
 import { nativeSheetInset } from '../platform/NativeInsets';
@@ -1155,7 +1156,7 @@ export struct AgentListPage {
                   }.width('100%').padding(Tokens.spaceM).backgroundColor(Colors.sheetCard).borderRadius(Tokens.radiusCard)
 
                   if (worktreeCleanupLoss(this.wtCleanupStatus, this.wtCleanupDeleteBranch).dirty > 0) {
-                    Text(tr('worktree_dirty_warning').replace('{count}', String(this.wtCleanupStatus.dirty)))
+                    Text(formatCount(tr, 'worktree_dirty_warning_one', 'worktree_dirty_warning', this.wtCleanupStatus.dirty))
                       .fontSize(Tokens.typeSize('caption', this.isCompact))
                       .minFontScale(Tokens.typeMinScale('caption'))
                       .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1163,9 +1164,8 @@ export struct AgentListPage {
                       .width('100%')
                   }
                   if (worktreeCleanupLoss(this.wtCleanupStatus, this.wtCleanupDeleteBranch).unmerged > 0) {
-                    Text(tr('worktree_unmerged_warning')
-                      .replace('{count}', String(this.wtCleanupStatus.unmerged))
-                      .replace('{main}', this.wtCleanupStatus.main_branch || 'main'))
+                    Text(formatCountWith(tr, 'worktree_unmerged_warning_one', 'worktree_unmerged_warning',
+                      this.wtCleanupStatus.unmerged, ['main'], [this.wtCleanupStatus.main_branch || 'main']))
                       .fontSize(Tokens.typeSize('caption', this.isCompact))
                       .minFontScale(Tokens.typeMinScale('caption'))
                       .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1345,7 +1345,7 @@ export struct AgentListPage {
       if (undone.failed.length > 0) {
         toastCenter.error(tr('close_space_undone_partly'));
       } else {
-        toastCenter.success(tr('close_space_undone').replace('{count}', String(undone.restored.length)));
+        toastCenter.success(formatCount(tr, 'close_space_undone_one', 'close_space_undone', undone.restored.length));
       }
     } catch (error) {
       toastCenter.error(trError(error instanceof Error ? error.message : 'failed'));
@@ -1555,7 +1555,7 @@ export struct AgentListPage {
       }
       if (marked > 0) {
         Haptics.success();
-        toastCenter.success(tr('batch_toast_agents_seen').replace('{count}', String(marked)));
+        toastCenter.success(formatCount(tr, 'batch_toast_agents_seen_one', 'batch_toast_agents_seen', marked));
         this.batchSelection = exitBatchSelection();
       }
     } finally {
@@ -1567,7 +1567,7 @@ export struct AgentListPage {
     const targets = this.selectedAgentRows().filter((row: ResourceRow) => this.workspace.canClose(row));
     if (!targets.length || this.batchBusy) return;
     this.getUIContext().showAlertDialog({
-      title: tr('batch_confirm_archive_agents_title').replace('{count}', String(targets.length)),
+      title: formatCount(tr, 'batch_confirm_archive_agents_title_one', 'batch_confirm_archive_agents_title', targets.length),
       message: tr('batch_confirm_archive_agents_message'),
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: {
@@ -1605,7 +1605,7 @@ export struct AgentListPage {
       }
       if (archived > 0) {
         Haptics.success();
-        toastCenter.success(tr('batch_toast_agents_archived').replace('{count}', String(archived)));
+        toastCenter.success(formatCount(tr, 'batch_toast_agents_archived_one', 'batch_toast_agents_archived', archived));
         this.batchSelection = exitBatchSelection();
       }
       if (firstOffer && firstOfferRow) {
@@ -1623,7 +1623,7 @@ export struct AgentListPage {
     const targets = this.selectedAgentRows().filter((row: ResourceRow) => this.workspace.canInterrupt(row));
     if (!targets.length || this.batchBusy) return;
     this.getUIContext().showAlertDialog({
-      title: tr('batch_confirm_interrupt_title').replace('{count}', String(targets.length)),
+      title: formatCount(tr, 'batch_confirm_interrupt_title_one', 'batch_confirm_interrupt_title', targets.length),
       message: tr('batch_confirm_interrupt_message'),
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: {
@@ -1647,7 +1647,7 @@ export struct AgentListPage {
       }
       if (interrupted > 0) {
         Haptics.warning();
-        toastCenter.success(tr('batch_toast_agents_interrupted').replace('{count}', String(interrupted)));
+        toastCenter.success(formatCount(tr, 'batch_toast_agents_interrupted_one', 'batch_toast_agents_interrupted', interrupted));
         this.batchSelection = exitBatchSelection();
       }
     } finally {
@@ -3010,7 +3010,7 @@ export struct AgentListPage {
     Haptics.tap();
     this.getUIContext().showAlertDialog({
       title: tr('agent_mark_all_seen'),
-      message: tr('agent_mark_all_seen_confirm').replace('{count}', String(count)),
+      message: formatCount(tr, 'agent_mark_all_seen_confirm_one', 'agent_mark_all_seen_confirm', count),
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: {
         value: tr('agent_mark_all_seen'),
@@ -3029,10 +3029,14 @@ export struct AgentListPage {
 
   private foldedUnreadLabel(): string {
     const reveal = this.workspace.revealAgentIntroducedUnread;
-    const key = this.model.isSelectiveOnlyUnread()
-      ? (reveal ? 'agents_background_unread_shown' : 'agents_background_unread_hidden')
-      : (reveal ? 'agents_agent_introduced_unread_shown' : 'agents_agent_introduced_unread_hidden');
-    return tr(key).replace('{count}', String(this.workspace.agentIntroducedUnreadCount));
+    const count = this.workspace.agentIntroducedUnreadCount;
+    if (this.model.isSelectiveOnlyUnread()) {
+      return reveal
+        ? formatCount(tr, 'agents_background_unread_shown_one', 'agents_background_unread_shown', count)
+        : formatCount(tr, 'agents_background_unread_hidden_one', 'agents_background_unread_hidden', count);
+    }
+    return tr(reveal ? 'agents_agent_introduced_unread_shown' : 'agents_agent_introduced_unread_hidden')
+      .replace('{count}', String(count));
   }
   @Builder agentIntroducedUnreadRow() {
     if (this.model.hideAgentIntroducedUnread || (this.model.hideAgentIntroducedUnreadSupported && !this.model.agentIntroducedUnreadHintDismissed && !this.model.demo)) {
@@ -3201,7 +3205,7 @@ export struct AgentListPage {
                   .fontColor(Colors.ink)
                   .width('100%')
                 if (this.closeSpacePreview.workspace.action === 'close' && this.closeSpacePreview.workspace.dirty > 0) {
-                  Text(tr('close_space_dirty').replace('{count}', String(this.closeSpacePreview.workspace.dirty)))
+                  Text(formatCount(tr, 'close_space_dirty_one', 'close_space_dirty', this.closeSpacePreview.workspace.dirty))
                     .fontSize(Tokens.typeSize('secondary', this.isCompact))
                     .minFontScale(Tokens.typeMinScale('secondary'))
                     .maxFontScale(Tokens.typeMaxScale('secondary'))

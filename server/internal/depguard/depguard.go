@@ -99,11 +99,30 @@ var HubExceptions = []string{"internal/extension", "internal/extension/egress", 
 // ("internal/hub"). It skips the test without a go tool.
 func Deps(t *testing.T, dir, goos, goarch string) []string {
 	t.Helper()
+	return listDeps(t, dir, []string{"."}, goos, goarch)
+}
+
+// PatternDeps are the module's packages the packages matching patterns link on goos/goarch, relative to the module.
+// The patterns are module-relative import path patterns ("internal/assistant/..."), expanded to module import paths so
+// go list resolves them from dir inside the module; it does not derive a directory from source paths, which are
+// module-relative under -trimpath. It skips the test without a go tool.
+func PatternDeps(t *testing.T, dir string, patterns []string, goos, goarch string) []string {
+	t.Helper()
+	full := make([]string, len(patterns))
+	for i, pattern := range patterns {
+		full[i] = Module + pattern
+	}
+	return listDeps(t, dir, full, goos, goarch)
+}
+
+func listDeps(t *testing.T, dir string, patterns []string, goos, goarch string) []string {
+	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("no go tool:", err)
 	}
-	cmd := exec.Command(goBin, "list", "-deps", "-f", "{{.ImportPath}}", ".")
+	args := append([]string{"list", "-deps", "-f", "{{.ImportPath}}"}, patterns...)
+	cmd := exec.Command(goBin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch)
 	out, err := cmd.Output()
@@ -131,8 +150,8 @@ func IsHubOwn(pkg string) bool {
 // NodeAgentExecRoot is the Wave 10 (#33387) device-plane home of the agentexec
 // execution domain. W10-1 sinks the top-level internal/agentexec tree into
 // internal/node/<domain>; the descriptor table itself stays plane-neutral in
-// Shared internal/agentdesc. This constant is the forward boundary the manager
-// link guard pins before and during that move.
+// Shared internal/agentdesc. This constant is the boundary the manager's
+// control-plane link guard pins.
 const NodeAgentExecRoot = "internal/node/agentexec"
 
 // IsNodeAgentExec reports whether pkg is the re-homed device-execution root or a
@@ -140,17 +159,19 @@ const NodeAgentExecRoot = "internal/node/agentexec"
 // "internal/node/agentexecutive" does not match.
 func IsNodeAgentExec(pkg string) bool { return Under(pkg, NodeAgentExecRoot) }
 
-// ManagerForbiddenDeviceDep reports whether a package the persona-manager binary
-// links is a device-execution dependency the control plane must not reach.
+// ManagerForbiddenDeviceDep reports whether pkg is a device-execution
+// dependency the manager's control plane must not reach.
 //
 // Wave 10 keeps the manager's control/descriptor path on the Shared
-// internal/agentdesc leaf and forbids it from linking the re-homed device
-// execution root internal/node/agentexec directly or transitively. The legacy
-// top-level internal/agentexec contract and its thin builtin forwarding shell
-// remain reachable by the embedded local node (persona-manager node), so only
-// the new node-namespaced execution root is forbidden here. The check is a
-// forward tripwire: the root does not exist until the W10-1 sink, at which point
-// any manager dependency that pulls it is reported.
+// internal/agentdesc leaf and forbids the control-plane package trees
+// (internal/assistant, internal/manager, internal/devices, internal/extmgr)
+// from linking the device-execution root internal/node/agentexec directly or
+// transitively. The persona-manager program itself embeds the local node
+// (persona-manager node: nodecmd -> node -> internal/node/agentexec/...), so
+// the whole-binary guard cannot forbid this root; the guard applies to the
+// control-plane package closures. The legacy top-level internal/agentexec
+// contract and its thin builtin forwarding shell stay reachable by that
+// embedded node, so only the node-namespaced execution root is forbidden here.
 func ManagerForbiddenDeviceDep(pkg string) bool { return IsNodeAgentExec(pkg) }
 
 // DualHostCollectors are device-local collector leaves that run inside BOTH the

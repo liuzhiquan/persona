@@ -3,6 +3,7 @@ package nodecua
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -19,20 +20,20 @@ func fakeCuaLook(t *testing.T, apps string, windows func() string) *int {
 	looks := 0
 	oldRead, oldOS := cuaRead, cuaGateOS
 	cuaGateOS = "darwin"
-	cuaRead = func(_ context.Context, tool string, args map[string]any) (json.RawMessage, bool) {
+	cuaRead = func(_ context.Context, tool string, args map[string]any) (json.RawMessage, error) {
 		looks++
 		switch tool {
 		case "list_apps":
-			return json.RawMessage(apps), true
+			return json.RawMessage(apps), nil
 		case "list_windows":
-			return json.RawMessage(windows()), true
+			return json.RawMessage(windows()), nil
 		case "get_window_state":
 			if args["since"] == "s00000070" {
-				return json.RawMessage(`{"since_status": "no_change"}`), true
+				return json.RawMessage(`{"since_status": "no_change"}`), nil
 			}
-			return json.RawMessage(`{"since_status": "other_window"}`), true
+			return json.RawMessage(`{"since_status": "other_window"}`), nil
 		}
-		return nil, false
+		return nil, errors.New("cua-driver " + tool + ": unknown tool")
 	}
 	t.Cleanup(func() { cuaRead, cuaGateOS = oldRead, oldOS })
 	return &looks
@@ -183,7 +184,7 @@ func TestCuaVerdict(t *testing.T) {
 		t.Errorf("off the screen it is not in the way: %q", v)
 	}
 	onScreen = `{"oops": 1}`
-	if v := verdict("press_key", `{"app": "Calculator", "key": "return"}`); v != protectedapps.Unchecked {
+	if v := verdict("press_key", `{"app": "Calculator", "key": "return"}`); v != protectedapps.UncheckedBecause("cua-driver list_windows: no window list in the answer") {
 		t.Errorf("the windows unreadable: %q", v)
 	}
 

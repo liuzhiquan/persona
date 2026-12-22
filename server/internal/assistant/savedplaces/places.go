@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -58,12 +58,6 @@ type placeInput struct {
 	Latitude     *float64 `json:"latitude"`
 	Longitude    *float64 `json:"longitude"`
 	RadiusMeters int      `json:"radius_meters"`
-}
-
-// Book serializes the changes: each reads the list, changes it and writes it back. The assistant keeps one for as long
-// as it runs and hands it to New.
-type Book struct {
-	mu sync.Mutex
 }
 
 var (
@@ -120,7 +114,7 @@ func sameName(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a),
 
 // places are the saved places, in the order they were added.
 func (c *Component) places(ctx context.Context) ([]place, error) {
-	st := c.host.Store()
+	st := c.store()
 	if st == nil {
 		return nil, errPlacesStore
 	}
@@ -133,8 +127,8 @@ func (c *Component) places(ctx context.Context) ([]place, error) {
 
 // changePlaces runs change on the saved places and keeps what it returns; one change at a time.
 func (c *Component) changePlaces(ctx context.Context, change func([]place) ([]place, error)) error {
-	c.book.mu.Lock()
-	defer c.book.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	places, err := c.places(ctx)
 	if err != nil {
 		return err
@@ -143,7 +137,7 @@ func (c *Component) changePlaces(ctx context.Context, change func([]place) ([]pl
 	if err != nil {
 		return err
 	}
-	return c.host.Store().PutSetting(ctx, placesKey, next)
+	return c.store().PutSetting(ctx, placesKey, next)
 }
 
 // addPlace adds p; a place of the same name is an error.
@@ -222,9 +216,11 @@ func writePlaceError(w http.ResponseWriter, err error) {
 	}
 }
 
-// Routes serves the saved places' routes: the list for every device, and the add, change and delete for a full one.
-func (c *Component) Routes() {
-	c.host.Handle("GET /api/v1/assistant/places", func(w http.ResponseWriter, r *http.Request) {
+// routes serves the saved places' routes through the kernel: the list for every device, and the add, change and
+// delete for a full one.
+func (c *Component) routes(k seam.Kernel) {
+	handle := func(pattern string, serve http.HandlerFunc) { k.Route(seam.NewRoute(pattern, serve)) }
+	handle("GET /api/v1/assistant/places", func(w http.ResponseWriter, r *http.Request) {
 		places, err := c.places(r.Context())
 		if err != nil {
 			writePlaceError(w, err)
@@ -253,7 +249,7 @@ func (c *Component) Routes() {
 		}
 		return p, true
 	}
-	c.host.Handle("POST /api/v1/assistant/places", func(w http.ResponseWriter, r *http.Request) {
+	handle("POST /api/v1/assistant/places", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := readPlace(w, r)
 		if !ok {
 			return
@@ -265,7 +261,7 @@ func (c *Component) Routes() {
 		}
 		apierr.WriteJSON(w, map[string]any{"place": p})
 	})
-	c.host.Handle("PUT /api/v1/assistant/places/{id}", func(w http.ResponseWriter, r *http.Request) {
+	handle("PUT /api/v1/assistant/places/{id}", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := readPlace(w, r)
 		if !ok {
 			return
@@ -277,7 +273,7 @@ func (c *Component) Routes() {
 		}
 		apierr.WriteJSON(w, map[string]any{"place": p})
 	})
-	c.host.Handle("DELETE /api/v1/assistant/places/{id}", func(w http.ResponseWriter, r *http.Request) {
+	handle("DELETE /api/v1/assistant/places/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, errPlaceReadOnly)
 			return

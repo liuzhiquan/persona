@@ -217,8 +217,8 @@ export function legacyPathForTaskPath(taskPath: string, method: string = 'GET'):
     return TODO_PREFIX + query;
   }
   if (pathname.startsWith(PERSONAL_ITEMS_PREFIX + '/')) {
-    const id = pathname.slice(PERSONAL_ITEMS_PREFIX.length + 1).split('/')[0];
-    if (id) return TODO_PREFIX + '/' + id + query;
+    const personalLegacy = legacyPathForPersonalItem(pathname, query, verb);
+    if (personalLegacy !== undefined) return personalLegacy;
   }
   // task-workspace module aliases (Wave 0 S3) reverse to their legacy /todos twins.
   const workspaceLegacy = legacyTodoPathForWorkspaceModule(pathname, query);
@@ -240,11 +240,15 @@ export function legacyPathForTaskPath(taskPath: string, method: string = 'GET'):
   }
 
   if (segments.length < 2) {
-    // Bare /tasks/{id} item route. The response envelope differs ({task} vs the wide {todo}), so
-    // GET detail consumers must not silently fall back. Write-only callers that ignore the ack
-    // (the desktop Widget toggle) share the identical edit handler and may fall back on N-1 Hubs.
-    if (segments.length === 1 && (verb === 'PATCH' || verb === 'PUT' || verb === 'DELETE' || verb === 'POST')) {
-      return TODO_PREFIX + '/' + segments[0] + query;
+    // Bare /tasks/{id} item route. The response envelope differs ({task} vs the wide {todo}), so only callers
+    // that decode both envelopes may use the GET fallback (TaskStartRecovery, HubRepository.resource and the
+    // brief completion read all go through domainDetailRow()). An N-1 Hub or a Manager without the Task Kernel
+    // answer the canonical route with a verifiable pre-handler absence; the identical GET retries the exact
+    // legacy GET /todos/{id} once. Writes share the identical edit/delete handler and ignore the ack shape.
+    if (segments.length === 1) {
+      if (verb === 'GET' || verb === 'HEAD' || verb === 'PATCH' || verb === 'PUT' || verb === 'DELETE' || verb === 'POST') {
+        return TODO_PREFIX + '/' + segments[0] + query;
+      }
     }
     return undefined;
   }
@@ -268,6 +272,46 @@ export function legacyPathForTaskPath(taskPath: string, method: string = 'GET'):
     legacyTail = '/' + segments[0] + '/handoff';
   }
   return TODO_PREFIX + legacyTail + query;
+}
+
+/**
+ * Strict semantic-equivalence table for the personal-todos module item routes (#38498 MA P1).
+ *
+ * The module reuses the same ledger row id and its marks are served by the legacy wide handlers, but only the tails
+ * that have an exact, same-verb legacy `/todos/{id}/...` twin may fold back. Every other sub-resource has no
+ * semantic equivalent on an N-1 Hub: collapsing it to the bare `/todos/{id}` item route would replay a different
+ * intent (for example `DELETE …/items/{id}/someday` would delete the whole to-do instead of clearing Someday), so it
+ * returns `undefined` and the caller fails closed.
+ *
+ * The bare item routes (GET/PATCH/PUT/DELETE) are exactly the legacy item handler; the collection is handled by the
+ * caller above. Query strings (including `?manager=`) are preserved.
+ */
+function legacyPathForPersonalItem(pathname: string, query: string, verb: string): string | undefined {
+  const rest = pathname.slice(PERSONAL_ITEMS_PREFIX.length + 1);
+  const slash = rest.indexOf('/');
+  const id = slash < 0 ? rest : rest.slice(0, slash);
+  if (!id) return undefined;
+  const tail = slash < 0 ? '' : rest.slice(slash + 1);
+  if (tail === '') {
+    // The bare item handler: GET detail, PATCH edit, DELETE remove. PUT is not registered on the legacy item route.
+    if (verb === 'GET' || verb === 'HEAD' || verb === 'PATCH' || verb === 'DELETE') {
+      return TODO_PREFIX + '/' + id + query;
+    }
+    return undefined;
+  }
+  switch (tail) {
+    case 'someday':
+      // PUT sets Someday; DELETE clears it. Both are exact legacy mark twins (todo_marks.go).
+      if (verb === 'PUT' || verb === 'DELETE') return TODO_PREFIX + '/' + id + '/someday' + query;
+      return undefined;
+    case 'restored':
+      if (verb === 'PUT') return TODO_PREFIX + '/' + id + '/restored' + query;
+      return undefined;
+    default:
+      // `delegate`, `handoff`, and any future module-only sub-resource have no same-semantic legacy route and must
+      // never be collapsed to the bare item path.
+      return undefined;
+  }
 }
 
 const TASK_WORKSPACE_PREFIX: string = '/api/v1/modules/task-workspace';
@@ -491,6 +535,59 @@ export function domainDetailRow(result: Record<string, Object> | undefined | nul
     if (row) return row;
   }
   return undefined;
+}
+
+/**
+ * Maximum number of cursor pages a single full-list read follows. Core `/tasks` defaults to 50 rows/page, so 20 pages
+ * covers 1000 rows; the bound turns a malformed or looping cursor into a bounded read instead of an infinite loop.
+ */
+export const DEFAULT_MAX_CURSOR_PAGES: number = 20;
+
+export interface CursorPageReadResult {
+  /** Every raw page envelope in request order (the first page carries `counts`/revision metadata). */
+  readonly pages: Record<string, Object>[];
+  /** Rows decoded from every page via {@link domainListRows} (`tasks`/`items`/`todos`). */
+  readonly rows: Record<string, Object>[];
+  readonly pageCount: number;
+  /** True when the page cap stopped while the server still advertised a cursor. */
+  readonly capped: boolean;
+}
+
+function appendCursor(path: string, cursor: string): string {
+  return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor);
+}
+
+/**
+ * Follow `next_cursor` with the same base query until the collection is exhausted. The reader owns the transport
+ * (and its strict N-1 legacy fallback); this helper only handles cursor wiring and loop safety. A repeated cursor is
+ * treated as exhaustion, and {@link DEFAULT_MAX_CURSOR_PAGES} caps the number of round trips.
+ */
+export async function readAllCursorPages(
+  basePath: string,
+  readPage: (path: string) => Promise<Record<string, Object>>,
+  maxPages: number = DEFAULT_MAX_CURSOR_PAGES
+): Promise<CursorPageReadResult> {
+  const cap = Math.max(1, Math.min(100, Math.trunc(maxPages) || DEFAULT_MAX_CURSOR_PAGES));
+  const pages: Record<string, Object>[] = [];
+  const rows: Record<string, Object>[] = [];
+  const seenCursors = new Set<string>();
+  let cursor = '';
+  let capped = false;
+  for (let pageIndex = 0; pageIndex < cap; pageIndex += 1) {
+    const path = cursor ? appendCursor(basePath, cursor) : basePath;
+    const raw = await readPage(path);
+    pages.push(raw);
+    for (const row of domainListRows(raw)) rows.push(row);
+    const next = cleanText(raw['next_cursor']);
+    if (!next || next === cursor || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+    if (pageIndex === cap - 1) {
+      capped = true;
+      break;
+    }
+  }
+  return { pages, rows, pageCount: pages.length, capped };
 }
 
 /**

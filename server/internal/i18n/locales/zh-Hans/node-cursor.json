@@ -5,5 +5,8 @@
   "approval_no_option": "这个审批没有对应的选项。",
   "approval_still_open": "按了「{option}」，审批还在电脑上：在电脑上看看。",
   "pane_unlinked": "Persona 还没找到这个 Cursor 对话。Cursor 开始第一轮后就会显示在这里；在那之前，手机上能发消息、看终端。",
-  "pane_unread": "Persona 还不读 {agent} 的对话：手机上能发消息、看终端。"
+  "pane_unread": "Persona 还不读 {agent} 的对话：手机上能发消息、看终端。",
+  "context_early_warning": "当前会话上下文估算已使用约 {percent}%（约 {used} / {window} tokens）。约 90% 时 Cursor 会自动摘要压缩上下文，建议提前整理关键结论或适时开启新会话。",
+  "precompact_observed_auto": "Cursor 正在自动摘要压缩上下文（压缩前约 {percent}%，{used} / {window} tokens）。",
+  "precompact_observed_manual": "Cursor 正在手动摘要压缩上下文（压缩前约 {percent}%，{used} / {window} tokens）。"
 }

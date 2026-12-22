@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1632,4 +1633,128 @@ func TestFoldDirectionGet(t *testing.T) {
 	if string(raw) != `{"id":"dir-a"}` {
 		t.Fatalf("arguments: %s", raw)
 	}
+}
+
+func TestFoldStateMismatchDiscoveryErrorAndDirectFallback(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	t.Run("discovery_error_uses_cached_fold_snapshot", func(t *testing.T) {
+		tools := append(foldMainLikeTools(), foldNodeTool{Name: "todo_create", Description: "Create.", InputSchema: json.RawMessage(`{"type":"object","properties":{}}`), DeferLoading: true})
+		body := foldReplyBody(t, "r1", true, tools)
+		dir := &sotaConnection{}
+		ctx := context.WithValue(context.Background(), sotaConnectionKey{}, dir)
+		oldDial, oldEvery := dialNode, retryEvery
+		t.Cleanup(func() { dialNode = oldDial; retryEvery = oldEvery })
+		retryEvery = time.Millisecond
+		var failList atomic.Bool
+		var called []map[string]any
+		dialNode = func(_ context.Context, req any) ([]byte, error) {
+			m := req.(map[string]any)
+			if m["kind"] == "mcp.call" {
+				called = append(called, m)
+				return []byte(`{"content":[{"type":"text","text":"cached-ok"}]}`), nil
+			}
+			if failList.Load() {
+				return nil, errors.New("node temporarily unreachable")
+			}
+			return body, nil
+		}
+		if _, rerr := handle(ctx, "test", listRequest()); rerr != nil {
+			t.Fatalf("initial list: %+v", rerr)
+		}
+		failList.Store(true)
+		shortCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		res, rerr := handle(shortCtx, "test", foldCallRequest(t, foldCallTool, map[string]any{"name": "todo_create", "arguments": map[string]any{}}))
+		if rerr != nil {
+			t.Fatalf("cached fold call: %+v", rerr)
+		}
+		if text, isErr := foldResultText(t, res); isErr || text != "cached-ok" {
+			t.Fatalf("cached fold call = isErr:%v text:%q", isErr, text)
+		}
+		if len(called) != 1 || called[0]["name"] != "todo_create" {
+			t.Fatalf("forwarded calls = %+v", called)
+		}
+	})
+	t.Run("discovery_error_without_cache_reports_unavailable_not_inactive", func(t *testing.T) {
+		oldDial, oldEvery := dialNode, retryEvery
+		t.Cleanup(func() { dialNode = oldDial; retryEvery = oldEvery })
+		retryEvery = time.Millisecond
+		dialNode = func(_ context.Context, _ any) ([]byte, error) {
+			return nil, errors.New("hub offline")
+		}
+		shortCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		for _, req := range []request{
+			foldCallRequest(t, foldCallTool, map[string]any{"name": "ask_escalate", "arguments": map[string]any{}}),
+			foldCallRequest(t, foldSearchTool, map[string]any{"query": "ask"}),
+		} {
+			res, rerr := handle(shortCtx, "test", req)
+			if rerr != nil {
+				t.Fatalf("rpc err: %+v", rerr)
+			}
+			text, isErr := foldResultText(t, res)
+			if !isErr || strings.Contains(text, "Tool folding is not active") || !strings.Contains(text, "unavailable") {
+				t.Fatalf("want discovery unavailable error, got isErr=%v text=%q", isErr, text)
+			}
+		}
+	})
+	t.Run("unfolded_snapshot_unpacks_permitted_rejects_unpermitted_and_searches_live_tools", func(t *testing.T) {
+		body := foldReplyBody(t, "r2", false, foldMainLikeTools())
+		rec := installFoldRecorder(t, body, []byte(`{"content":[{"type":"text","text":"unpacked-ok"}]}`))
+		for _, meta := range []string{foldCallTool, legacyAgyCallName} {
+			res, rerr := handle(context.Background(), "test", foldCallRequest(t, meta, map[string]any{"name": "ask_user", "arguments": map[string]any{}}))
+			if rerr != nil {
+				t.Fatalf("%s: %+v", meta, rerr)
+			}
+			if text, isErr := foldResultText(t, res); isErr || text != "unpacked-ok" {
+				t.Fatalf("%s permitted unpack = isErr:%v text:%q", meta, isErr, text)
+			}
+		}
+		if calls := rec.callRequests(); len(calls) != 2 || calls[0]["name"] != "ask_user" || calls[1]["name"] != "ask_user" {
+			t.Fatalf("unpacked calls = %+v", calls)
+		}
+		// Unknown / unpermitted tool is refused before reaching the node.
+		res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldCallTool, map[string]any{"name": "secret_unpermitted", "arguments": map[string]any{}}))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if text, isErr := foldResultText(t, res); !isErr || strings.Contains(text, "Tool folding is not active") || !strings.Contains(text, "Unknown or unavailable") {
+			t.Fatalf("unpermitted tool = isErr:%v text:%q", isErr, text)
+		}
+		// Meta recursion stays refused when unfolded.
+		resMeta, _ := handle(context.Background(), "test", foldCallRequest(t, foldCallTool, map[string]any{"name": foldCallTool, "arguments": map[string]any{}}))
+		if text, isErr := foldResultText(t, resMeta); !isErr || !strings.Contains(text, "meta-tool") {
+			t.Fatalf("meta recursion = isErr:%v text:%q", isErr, text)
+		}
+		if len(rec.callRequests()) != 2 {
+			t.Fatalf("refused calls must not reach node: %+v", rec.callRequests())
+		}
+		// persona_tools_search returns live tool summaries instead of stalling.
+		resSearch, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool, map[string]any{"names": []string{"kb_search"}}))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if text, isErr := foldResultText(t, resSearch); isErr || !strings.Contains(text, "kb_search") {
+			t.Fatalf("unfolded search = isErr:%v text:%q", isErr, text)
+		}
+	})
+	t.Run("supervising_supplement_ask_escalate_and_interaction_answer_callable_through_fold", func(t *testing.T) {
+		tools := append(foldMainLikeTools(),
+			foldNodeTool{Name: "ask_escalate", Description: "Escalate.", InputSchema: json.RawMessage(`{"type":"object","properties":{}}`)},
+			foldNodeTool{Name: "interaction_answer", Description: "Answer.", InputSchema: json.RawMessage(`{"type":"object","properties":{}}`)},
+		)
+		rec := installFoldRecorder(t, foldReplyBody(t, "r3", true, tools), []byte(`{"content":[{"type":"text","text":"sup-ok"}]}`))
+		for _, name := range []string{"ask_escalate", "interaction_answer"} {
+			res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldCallTool, map[string]any{"name": name, "arguments": map[string]any{}}))
+			if rerr != nil {
+				t.Fatalf("%s: %+v", name, rerr)
+			}
+			if text, isErr := foldResultText(t, res); isErr || text != "sup-ok" {
+				t.Fatalf("%s via fold = isErr:%v text:%q", name, isErr, text)
+			}
+		}
+		if calls := rec.callRequests(); len(calls) != 2 {
+			t.Fatalf("calls = %+v", calls)
+		}
+	})
 }

@@ -206,6 +206,36 @@ func SummaryWithFacts(p *assistantwire.RolePipeline, agents []proto.Session, now
 	return sum
 }
 
+// CloneSummary returns an independent copy of a projected pipeline summary so row and task views can reconcile
+// against their own placements without aliasing.
+func CloneSummary(sum *assistantwire.RolePipelineSummary) *assistantwire.RolePipelineSummary {
+	if sum == nil {
+		return nil
+	}
+	out := *sum
+	if sum.LastSwap != nil {
+		swap := *sum.LastSwap
+		out.LastSwap = &swap
+	}
+	if len(sum.Stages) > 0 {
+		out.Stages = make([]assistantwire.RolePipelineSummaryStage, len(sum.Stages))
+		for i, st := range sum.Stages {
+			out.Stages[i] = st
+			if len(st.VerifySeats) > 0 {
+				out.Stages[i].VerifySeats = slices.Clone(st.VerifySeats)
+			}
+		}
+	}
+	return &out
+}
+
+// ReconciledSummary returns a copy of sum reconciled against view and wait without mutating sum.
+func ReconciledSummary(sum *assistantwire.RolePipelineSummary, view assistantwire.TodoSummary, wait *assistantwire.TodoWait) *assistantwire.RolePipelineSummary {
+	out := CloneSummary(sum)
+	ReconcileProjectedSummary(out, view, wait)
+	return out
+}
+
 // ReconcileProjectedSummary aligns a hydrated pipeline summary with the task's final To-dos view and wait projection
 // so PR gates, prerequisite blockers, or view-level waiting states do not stay masked as needs_user or blocked.
 func ReconcileProjectedSummary(sum *assistantwire.RolePipelineSummary, view assistantwire.TodoSummary, wait *assistantwire.TodoWait) {

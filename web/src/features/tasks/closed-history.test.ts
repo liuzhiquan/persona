@@ -34,9 +34,11 @@ describe("closed to-do history (strict /tasks domain)", () => {
     await loadOlderClosed("b");
     expect(closedHistoryError(getState(), "a")).toBe("First manager unavailable");
     expect(closedHistoryError(getState(), "b")).toBeNull();
-    // Every non-session page now reads the Core closed domain with the manager header.
+    // Every non-session page now reads the Core closed domain with the manager header and the same owner_rows
+    // projection the backbone seeded the cursor from.
     const paths = api.mock.calls.map(([path]) => path);
     expect(paths.every((p) => p.startsWith("/tasks?filter=closed&"))).toBe(true);
+    expect(paths.every((p) => p.includes("include=owner_rows"))).toBe(true);
     expect(api.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Persona-Manager"))).toEqual(["a", "b", "b"]);
   });
 
@@ -71,5 +73,21 @@ describe("closed to-do history (strict /tasks domain)", () => {
     expect(getState().olderClosedTodos.map((t) => t.id)).toContain("todo_done");
     expect(getState().olderClosedTodos.map((t) => t.id)).not.toContain("todo_open");
     expect(getState().closedCursors.a).toEqual({ has_more: true, next_cursor: "a-2" });
+  });
+
+  it("routes a legacy base64 cursor to /todos even when the strict contract is advertised", async () => {
+    const legacyCursor = Buffer.from(JSON.stringify({ created_at: "2026-10-01T00:00:00Z", id: "todo_boundary" })).toString("base64url");
+    updateTodoCache(() => ({ closedCursors: { assistant: { has_more: true, next_cursor: legacyCursor } } }));
+    api.mockResolvedValueOnce({
+      todos: [{ id: "todo_legacy_older", title: "Older", done_at: "2026-10-01T00:00:00Z", created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" }],
+      has_more: false,
+    });
+
+    await loadOlderClosed("assistant");
+
+    expect(api.mock.calls[0]![0]).toContain("/todos?");
+    expect(api.mock.calls[0]![0]).toContain(`cursor=${legacyCursor}`);
+    expect(api.mock.calls[0]![0]).not.toContain("/tasks");
+    expect(getState().todos.map((t) => t.id)).toContain("todo_legacy_older");
   });
 });

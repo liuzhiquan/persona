@@ -1,5 +1,5 @@
 import type { Todo, TodoCreateOptions } from "./todos";
-import { confirmTodoCreate } from "./todos";
+import { confirmCoreTaskCreate } from "./todos";
 import { api, ApiError, credentialOwner, getToken, pastHub } from "./api";
 import { safeWebURL } from "./format";
 import { MANAGER_HEADER } from "./manager-choice";
@@ -559,5 +559,7 @@ export async function createTodoWithRepositories(context: RepositoryRequestConte
   });
   const reply = normalizeTaskWriteReply(raw);
   const result: { todo?: Todo; state?: string } = { todo: reply.todo as Todo | undefined };
-  return confirmTodoCreate(result, creation?.images, request, "task");
+  // The Core POST receipt is the narrow scalar without images: read the authoritative detail once so a genuinely
+  // saved image set is not mistaken for a missing one and rolled back by the compensation DELETE.
+  return confirmCoreTaskCreate(result, creation?.images, request);
 }

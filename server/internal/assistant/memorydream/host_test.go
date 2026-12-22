@@ -43,7 +43,22 @@ func (h fakeHost) Store() platform.Store {
 	return h.FakeBase.Store()
 }
 
-func (h fakeHost) Binding(context.Context) Binding { return h.binding }
+func (h fakeHost) Binding(ctx context.Context) Binding {
+	b := h.binding
+	if b.manager == "" {
+		b.manager = "manager"
+	}
+	if b.sameMachine == nil {
+		b.sameMachine = h.SameMachine
+	}
+	if b.sessionBusy == nil {
+		b.sessionBusy = h.SessionBusy
+	}
+	if b.spaceCwd == nil {
+		b.spaceCwd = h.SpaceCwd
+	}
+	return b
+}
 
 func (fakeHost) ConversationAvailable(context.Context, string, string) error { return errNoFake }
 

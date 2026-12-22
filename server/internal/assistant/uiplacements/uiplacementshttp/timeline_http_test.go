@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -119,6 +120,9 @@ func TestTimelineNegotiationOmitsLegacyBodiesAndRejectsPrivateQuery(t *testing.T
 	raw := f.request(t, http.MethodGet, assistantwire.UIPlacementsPath, nil).Body.String()
 	if json.Valid([]byte(raw)) && containsJSONMember(raw, "timeline") {
 		t.Fatalf("legacy GET exposed timeline: %s", raw)
+	}
+	if json.Valid([]byte(raw)) && containsJSONMember(raw, "effective_timeline") {
+		t.Fatalf("legacy GET exposed effective_timeline: %s", raw)
 	}
 	presentation := f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1)
 	if presentation.Layout.Timeline != nil || presentation.Recommendation.Timeline != nil {
@@ -576,5 +580,314 @@ func TestTimelineCheckedProfileTransactionNeverWritesProfile(t *testing.T) {
 	response[assistantwire.UIPlacementReceipt](t, patch(undo), http.StatusOK)
 	if f.profileChanges != 0 || string(f.raw(t, backgroundActivityProfileKey)) != string(beforeProfile) {
 		t.Fatalf("undo touched profile: changes=%d raw=%s", f.profileChanges, f.raw(t, backgroundActivityProfileKey))
+	}
+}
+
+func effectiveTimelineBucket(t *testing.T, state assistantwire.UIPlacementState, scope assistantwire.UIPlacementScope) assistantwire.UIPlacementTimelineBucket {
+	t.Helper()
+	for _, bucket := range state.EffectiveTimeline {
+		if bucket.Scope == scope {
+			return bucket
+		}
+	}
+	t.Fatalf("effective_timeline has no %q scope: %+v", scope, state.EffectiveTimeline)
+	return assistantwire.UIPlacementTimelineBucket{}
+}
+
+func requireEffectiveTimelineLeaf(t *testing.T, bucket assistantwire.UIPlacementTimelineBucket, class assistantwire.UIPlacementTimelineClassID, position assistantwire.UIPlacementTimelinePosition, disclosure assistantwire.UIPlacementTimelineDisclosure, grouping assistantwire.UIPlacementTimelineGrouping, style assistantwire.UIPlacementTimelineStyle) {
+	t.Helper()
+	var gotPosition assistantwire.UIPlacementTimelinePosition
+	for _, entry := range bucket.Entries {
+		if entry.ClassID == class {
+			gotPosition = entry.Position
+			break
+		}
+	}
+	if gotPosition != position || bucket.InitialDisclosure != disclosure || bucket.Grouping != grouping || bucket.Style != style {
+		t.Fatalf("%s leaf mismatch for %s: position=%q disclosure=%q grouping=%q style=%q, want %q/%q/%q/%q",
+			bucket.Scope, class, gotPosition, bucket.InitialDisclosure, bucket.Grouping, bucket.Style, position, disclosure, grouping, style)
+	}
+}
+
+func TestTimelineEffectiveProjectionBeforeAndAfterPerLeafOverrides(t *testing.T) {
+	f := newTimelineFixture(t)
+	first := f.get(t, "?timeline=1")
+	if len(first.EffectiveTimeline) < 3 {
+		t.Fatalf("first read effective_timeline scopes=%+v", first.EffectiveTimeline)
+	}
+	for _, scope := range []assistantwire.UIPlacementScope{"global", "compact", "regular"} {
+		bucket := effectiveTimelineBucket(t, first, scope)
+		if len(bucket.Entries) != len(assistantwire.UIPlacementTimelineClassIDs) {
+			t.Fatalf("%s has %d class entries, want %d", scope, len(bucket.Entries), len(assistantwire.UIPlacementTimelineClassIDs))
+		}
+		for _, entry := range bucket.Entries {
+			if !entry.Position.Valid() {
+				t.Fatalf("%s/%s has no valid catalog position: %q", scope, entry.ClassID, entry.Position)
+			}
+		}
+		if bucket.InitialDisclosure != "collapsed" || bucket.Grouping != "adjacent" || bucket.Style != "compact" {
+			t.Fatalf("%s recommendation scene=%q/%q/%q", scope, bucket.InitialDisclosure, bucket.Grouping, bucket.Style)
+		}
+	}
+
+	adopted := response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", timelinePatch(first, timelineAdoptionOp(first))), http.StatusOK)
+	current := f.get(t, "?timeline=1")
+	edit := timelinePatch(current,
+		timelinePositionOp("global", "mode_change", "inside"),
+		timelineSceneOp("global", "expanded", "single", "card"),
+		timelinePositionOp("regular", "device_handoff", "inside"),
+		timelineSceneOp("regular", "collapsed", "same_class", ""),
+		timelinePositionOp("web:regular", "mode_change", "outside"),
+	)
+	edit.Revision = adopted.Layout.Revision
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", edit), http.StatusOK)
+	current = f.get(t, "?timeline=1")
+
+	global := effectiveTimelineBucket(t, current, "global")
+	requireEffectiveTimelineLeaf(t, global, "mode_change", "inside", "expanded", "single", "card")
+	regular := effectiveTimelineBucket(t, current, "regular")
+	requireEffectiveTimelineLeaf(t, regular, "mode_change", "inside", "collapsed", "same_class", "card")
+	requireEffectiveTimelineLeaf(t, regular, "device_handoff", "inside", "collapsed", "same_class", "card")
+	web := effectiveTimelineBucket(t, current, "web:regular")
+	requireEffectiveTimelineLeaf(t, web, "mode_change", "outside", "collapsed", "same_class", "card")
+	requireEffectiveTimelineLeaf(t, web, "device_handoff", "inside", "collapsed", "same_class", "card")
+
+	clearGrouping := assistantwire.UIPlacementOp{
+		Op: assistantwire.UIPlacementOpClearTimelineOverride, Scope: "regular", TimelineLeaf: timelineLeafPtr("grouping"),
+	}
+	clearPosition := assistantwire.UIPlacementOp{
+		Op: assistantwire.UIPlacementOpClearTimelineOverride, Scope: "web:regular",
+		TimelineLeaf: timelineLeafPtr("position"), ClassID: "mode_change",
+	}
+	cleared := timelinePatch(current, clearGrouping, clearPosition)
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", cleared), http.StatusOK)
+	current = f.get(t, "?timeline=1")
+	regular = effectiveTimelineBucket(t, current, "regular")
+	requireEffectiveTimelineLeaf(t, regular, "mode_change", "inside", "collapsed", "single", "card")
+	web = effectiveTimelineBucket(t, current, "web:regular")
+	requireEffectiveTimelineLeaf(t, web, "mode_change", "inside", "collapsed", "single", "card")
+	requireEffectiveTimelineLeaf(t, web, "device_handoff", "inside", "collapsed", "single", "card")
+}
+
+func TestTimelineEffectiveProjectionAfterProtectedUndoFallsBackToRecommendation(t *testing.T) {
+	f := newTimelineFixture(t)
+	before := f.get(t, "?timeline=1")
+	adopted := response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", timelinePatch(before, timelineAdoptionOp(before))), http.StatusOK)
+	undo := assistantwire.UIPlacementPatch{Owner: before.Layout.Owner, Revision: adopted.Layout.Revision,
+		Operations: []assistantwire.UIPlacementOp{{Op: assistantwire.UIPlacementOpUndoGroupedAdoption, Revision: adopted.Layout.Revision}}}
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", undo), http.StatusOK)
+	after := f.get(t, "?timeline=1")
+	if after.Layout.Timeline == nil || after.Layout.Timeline.Adopted {
+		t.Fatalf("undo left adopted timeline=%+v", after.Layout.Timeline)
+	}
+	if !reflect.DeepEqual(after.EffectiveTimeline, before.EffectiveTimeline) {
+		t.Fatalf("effective timeline after undo differs:\nbefore %+v\nafter  %+v", before.EffectiveTimeline, after.EffectiveTimeline)
+	}
+}
+
+func mixedHTTPMove() assistantwire.UIPlacementOp {
+	target := assistantwire.UIPlacementTarget{Scope: "web:regular", RegionID: actionsRegion, ID: modelID}
+	return assistantwire.UIPlacementOp{Op: assistantwire.UIPlacementOpMoveBefore, Target: &target, BeforeID: meterID}
+}
+
+func mixedHTTPTransition(scope assistantwire.UIPlacementScope, class assistantwire.UIPlacementTimelineClassID, position assistantwire.UIPlacementTimelinePosition) assistantwire.UIPlacementOp {
+	return timelinePositionOp(scope, class, position)
+}
+
+func seedMixedHTTPTimeline(t *testing.T, f *timelineFixture) assistantwire.UIPlacementState {
+	t.Helper()
+	initial := f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+	binding := &assistantwire.UIPlacementBinding{Hosts: []string{"web"}}
+	entry := func(id assistantwire.UIPlacementID) assistantwire.UIPlacementEntry {
+		return assistantwire.UIPlacementEntry{ID: id, Binding: binding, Visibility: "pinned"}
+	}
+	position := func(class assistantwire.UIPlacementTimelineClassID, value assistantwire.UIPlacementTimelinePosition) assistantwire.UIPlacementTimelineEntry {
+		return assistantwire.UIPlacementTimelineEntry{ClassID: class, Position: value}
+	}
+	row := assistantwire.UIPlacementLayout{
+		Owner: initial.Layout.Owner, Revision: "mixed-timeline-r1",
+		Baseline: []assistantwire.UIPlacementBucket{{
+			Scope: "global", RegionID: actionsRegion,
+			Entries: []assistantwire.UIPlacementEntry{entry(modelID), entry(sourceID), entry(meterID), entry(quotaID), entry(workspaceID)},
+		}},
+		Overrides: []assistantwire.UIPlacementBucket{},
+		Timeline: &assistantwire.UIPlacementTimelineSection{
+			Adopted: true,
+			Baseline: []assistantwire.UIPlacementTimelineBucket{
+				{Scope: "global", Entries: []assistantwire.UIPlacementTimelineEntry{position("mode_change", "outside")}, InitialDisclosure: "collapsed", Grouping: "adjacent", Style: "compact"},
+				{Scope: "regular", Entries: []assistantwire.UIPlacementTimelineEntry{position("device_handoff", "outside")}, InitialDisclosure: "expanded", Grouping: "same_class"},
+			},
+			Overrides: []assistantwire.UIPlacementTimelineBucket{
+				{Scope: "global", Entries: []assistantwire.UIPlacementTimelineEntry{position("mode_change", "inside")}, InitialDisclosure: "expanded", Grouping: "single", Style: "card"},
+				{Scope: "regular", Entries: []assistantwire.UIPlacementTimelineEntry{position("device_handoff", "inside")}, InitialDisclosure: "collapsed", Grouping: "same_class"},
+				{Scope: "web:regular", Entries: []assistantwire.UIPlacementTimelineEntry{position("today_briefing", "outside")}, InitialDisclosure: "expanded", Style: "card"},
+			},
+		},
+	}
+	f.store.SetRaw(settingKey(f.owner), encode(t, row))
+	return f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+}
+
+func requireTimelineBucketsPreserved(t *testing.T, before, after *assistantwire.UIPlacementTimelineSection) {
+	t.Helper()
+	if after == nil || !after.Adopted || len(after.Baseline) != len(before.Baseline) || len(after.Overrides) != len(before.Overrides) {
+		t.Fatalf("timeline sheet shape changed: before=%+v after=%+v", before, after)
+	}
+	for _, sheet := range []struct {
+		name   string
+		before []assistantwire.UIPlacementTimelineBucket
+		after  []assistantwire.UIPlacementTimelineBucket
+	}{
+		{"baseline", before.Baseline, after.Baseline},
+		{"overrides", before.Overrides, after.Overrides},
+	} {
+		for index, oldBucket := range sheet.before {
+			newBucket := sheet.after[index]
+			if oldBucket.Scope != newBucket.Scope || oldBucket.InitialDisclosure != newBucket.InitialDisclosure ||
+				oldBucket.Grouping != newBucket.Grouping || oldBucket.Style != newBucket.Style {
+				t.Fatalf("%s/%s scene changed: before=%+v after=%+v", sheet.name, oldBucket.Scope, oldBucket, newBucket)
+			}
+			positions := make(map[assistantwire.UIPlacementTimelineClassID]assistantwire.UIPlacementTimelinePosition, len(newBucket.Entries))
+			for _, entry := range newBucket.Entries {
+				positions[entry.ClassID] = entry.Position
+			}
+			for _, oldEntry := range oldBucket.Entries {
+				if positions[oldEntry.ClassID] != oldEntry.Position {
+					t.Fatalf("%s/%s entry %s changed: before=%s after=%s", sheet.name, oldBucket.Scope, oldEntry.ClassID, oldEntry.Position, positions[oldEntry.ClassID])
+				}
+			}
+		}
+	}
+}
+
+// A mixed composer move must not rebuild the domain layout without its timeline. The no-op clear is enough to make
+// the loss visible: before the fix it replaces the stored multi-scope section with an empty unadopted one.
+func TestTimelineMixedComposerMovePreservesAdoptedSectionAndProfile(t *testing.T) {
+	f := newTimelineFixture(t)
+	state := seedMixedHTTPTimeline(t, f)
+	f.bridge.reads.Store(0)
+	f.bridge.writes.Store(0)
+	before := state.Layout.Timeline
+	clear := assistantwire.UIPlacementOp{
+		Op: assistantwire.UIPlacementOpClearTimelineOverride, Scope: "web:regular",
+		TimelineLeaf: timelineLeafPtr("position"), ClassID: "draft_suggestion",
+	}
+	patch := timelinePatch(state, mixedHTTPMove(), clear)
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1", patch), http.StatusOK)
+	if f.bridge.reads.Load() != 0 || f.bridge.writes.Load() != 0 {
+		t.Fatalf("mixed no-op patch read/wrote profile: reads=%d writes=%d", f.bridge.reads.Load(), f.bridge.writes.Load())
+	}
+	state = f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+	if !reflect.DeepEqual(state.Layout.Timeline, before) {
+		t.Fatalf("timeline changed under a no-op clear:\nbefore %s\nafter  %s", encode(t, before), encode(t, state.Layout.Timeline))
+	}
+
+	// A real position write in another mixed batch preserves every prior leaf and adds only the requested entry.
+	before = state.Layout.Timeline
+	f.bridge.reads.Store(0)
+	f.bridge.writes.Store(0)
+	patch = timelinePatch(state, mixedHTTPMove(), clear, mixedHTTPTransition("web:regular", "draft_suggestion", "inside"))
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1", patch), http.StatusOK)
+	if f.bridge.reads.Load() != 0 || f.bridge.writes.Load() != 0 {
+		t.Fatalf("mixed position patch read/wrote profile: reads=%d writes=%d", f.bridge.reads.Load(), f.bridge.writes.Load())
+	}
+	state = f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+	requireTimelineBucketsPreserved(t, before, state.Layout.Timeline)
+	found := false
+	for _, bucket := range state.Layout.Timeline.Overrides {
+		if bucket.Scope != "web:regular" {
+			continue
+		}
+		for _, entry := range bucket.Entries {
+			found = found || entry.ClassID == "draft_suggestion" && entry.Position == "inside"
+		}
+	}
+	if !found {
+		t.Fatalf("mixed position write missing: %+v", state.Layout.Timeline)
+	}
+
+	// Re-adoption after the rebuild sees adopted=true and must not apply the false legacy fold seed again.
+	f.bridge.folded.Store(false)
+	f.bridge.reads.Store(0)
+	f.bridge.writes.Store(0)
+	patch = timelinePatch(state, mixedHTTPMove(), timelineAdoptionOp(state))
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1", patch), http.StatusOK)
+	if f.bridge.reads.Load() != 0 || f.bridge.writes.Load() != 0 {
+		t.Fatalf("re-adoption read/wrote profile: reads=%d writes=%d", f.bridge.reads.Load(), f.bridge.writes.Load())
+	}
+	state = f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+	if state.Layout.Timeline == nil || !state.Layout.Timeline.Adopted {
+		t.Fatalf("re-adoption lost adoption: %+v", state.Layout.Timeline)
+	}
+	for _, bucket := range state.Layout.Timeline.Baseline {
+		for _, entry := range bucket.Entries {
+			if entry.ClassID == "supervision" && entry.Position != "inside" {
+				t.Fatalf("legacy fold seeded again after re-adoption: %+v", entry)
+			}
+		}
+	}
+
+	// A semantic failure later in the same batch leaves both the layout and the timeline row byte-for-byte unchanged.
+	state = f.get(t, "?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1")
+	beforeRaw := string(f.raw(t))
+	patch = timelinePatch(state, mixedHTTPMove(), mixedHTTPTransition("not-a-scope", "mode_change", "inside"))
+	w := f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&timeline=1", patch)
+	response[assistantwire.UIPlacementRejection](t, w, http.StatusBadRequest)
+	if afterRaw := string(f.raw(t)); afterRaw != beforeRaw {
+		t.Fatalf("failed mixed batch changed the stored row:\nbefore %s\nafter  %s", beforeRaw, afterRaw)
+	}
+}
+
+func TestTimelineUnknownStoredVocabulariesRoundTripButCannotBeWritten(t *testing.T) {
+	f := newTimelineFixture(t)
+	state := f.get(t, "?timeline=1")
+	response[assistantwire.UIPlacementReceipt](t,
+		f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", timelinePatch(state, timelineAdoptionOp(state))), http.StatusOK)
+	_, err := f.store.UpdateSetting(t.Context(), settingKey(f.owner), func(raw json.RawMessage) (json.RawMessage, error) {
+		row := decodeJSONMap(t, raw)
+		section := row["timeline"].(map[string]any)
+		bucket := section["baseline"].([]any)[0].(map[string]any)
+		bucket["initial_disclosure"] = "future_disclosure"
+		bucket["grouping"] = "future_grouping"
+		bucket["style"] = "future_style"
+		entries := bucket["entries"].([]any)
+		bucket["entries"] = append(entries, map[string]any{"class_id": "future_class", "position": "future_position"})
+		return json.Marshal(row)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	state = f.get(t, "?timeline=1")
+	if len(state.Layout.Timeline.Baseline) == 0 {
+		t.Fatal("stored unknown values made the timeline unreadable")
+	}
+	bucket := state.Layout.Timeline.Baseline[0]
+	if bucket.InitialDisclosure != "future_disclosure" || bucket.Grouping != "future_grouping" || bucket.Style != "future_style" {
+		t.Fatalf("unknown scene spellings not preserved: %+v", bucket)
+	}
+	var found bool
+	for _, entry := range bucket.Entries {
+		found = found || entry.ClassID == "future_class" && entry.Position == "future_position"
+	}
+	if !found {
+		t.Fatalf("unknown class/position not preserved: %+v", bucket.Entries)
+	}
+
+	for _, op := range []assistantwire.UIPlacementOp{
+		timelinePositionOp("global", "future_class", "inside"),
+		timelinePositionOp("global", "mode_change", "future_position"),
+	} {
+		patch := timelinePatch(state, op)
+		w := f.request(t, http.MethodPatch, assistantwire.UIPlacementsPath+"?timeline=1", patch)
+		response[assistantwire.UIPlacementRejection](t, w, http.StatusBadRequest)
 	}
 }

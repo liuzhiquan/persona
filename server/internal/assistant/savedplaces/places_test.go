@@ -6,20 +6,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/defect"
 )
+
+// kernelPorts serves the registered routes on its mux and ignores the other ports, which these tests do not use.
+type kernelPorts struct{ mux *http.ServeMux }
+
+func (p kernelPorts) Install(r seam.Route)                           { r.Accept(p) }
+func (p kernelPorts) VisitRoute(pattern string, fn http.HandlerFunc) { p.mux.HandleFunc(pattern, fn) }
+func (kernelPorts) Full(*http.Request) bool                          { return true }
+func (kernelPorts) Write(http.ResponseWriter, error, error)          {}
+func (kernelPorts) Report(*http.Request, defect.Defect)              {}
+
+// serve registers c through a seam registry, as assistant.New does, and serves its routes.
+func serve(c *Component) http.Handler {
+	mux := http.NewServeMux()
+	p := kernelPorts{mux: mux}
+	reg := seam.NewRegistry(p, p, p, p)
+	reg.Register(c)
+	reg.Seal()
+	return mux
+}
 
 // served is the saved places' routes on b, behind a mux as the assistant serves them (the path's id included).
 func served(b *platformtest.FakeBase) http.Handler {
-	New(b, &Book{}).Routes()
-	mux := http.NewServeMux()
-	for _, p := range b.Patterns() {
-		mux.HandleFunc(p, b.Route(p))
-	}
-	return mux
+	return serve(New(b.Store))
 }
 
 // placeDo sends one request to s, the routes, with role as its device's role ("" for full).
@@ -146,49 +163,50 @@ func TestPlacesAreLimited(t *testing.T) {
 	}
 }
 
-// heldStore is the fake's store, counting the reads of the places and those made while book was free.
+// heldStore is the fake's store, counting the reads of the places and those made while the component's lock was free.
 type heldStore struct {
 	*platformtest.MemStore
-	book          *Book
+	mu            *sync.Mutex
 	reads, unheld int
 }
 
 func (s *heldStore) Setting(ctx context.Context, key string, out any) (bool, error) {
 	if key == placesKey {
 		s.reads++
-		if s.book.mu.TryLock() {
+		if s.mu.TryLock() {
 			s.unheld++
-			s.book.mu.Unlock()
+			s.mu.Unlock()
 		}
 	}
 	return s.MemStore.Setting(ctx, key, out)
 }
 
-// The root makes the component on each use and hands each one the Service's book, so changes made through different
-// uses never overlap: each change reads, changes and writes the places holding the book it was handed.
-func TestChangesHoldTheBook(t *testing.T) {
+// One component serializes every change through its own lock: each change reads, changes and writes the places while
+// holding it, whether the caller is a route or a tool.
+func TestChangesHoldTheLock(t *testing.T) {
 	b := platformtest.NewBase(t)
-	book := &Book{}
-	st := &heldStore{MemStore: b.MemStore(), book: book}
+	st := &heldStore{MemStore: b.MemStore()}
 	b.SetStore(st)
+	c := New(b.Store)
+	st.mu = &c.mu
 	ctx := t.Context()
-	home, err := New(b, book).addPlace(ctx, place{Name: "home", Latitude: 1, Longitude: 1, RadiusMeters: placeRadiusDefault})
+	home, err := c.addPlace(ctx, place{Name: "home", Latitude: 1, Longitude: 1, RadiusMeters: placeRadiusDefault})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(b, book).updatePlace(ctx, home.ID, place{Name: "home", Latitude: 2, Longitude: 2, RadiusMeters: placeRadiusMin}); err != nil {
+	if _, err := c.updatePlace(ctx, home.ID, place{Name: "home", Latitude: 2, Longitude: 2, RadiusMeters: placeRadiusMin}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(b, book).SaveTool(ctx, json.RawMessage(`{"name":"office","latitude":3,"longitude":3}`)); err != nil {
+	if _, err := c.SaveTool(ctx, json.RawMessage(`{"name":"office","latitude":3,"longitude":3}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(b, book).deletePlace(ctx, home.ID); err != nil {
+	if err := c.deletePlace(ctx, home.ID); err != nil {
 		t.Fatal(err)
 	}
 	if st.reads != 4 || st.unheld != 0 {
-		t.Fatalf("%d of %d changes read the places without holding the book, want 0 of 4", st.unheld, st.reads)
+		t.Fatalf("%d of %d changes read the places without holding the lock, want 0 of 4", st.unheld, st.reads)
 	}
-	if got := listedPlaces(t, served(b)); len(got) != 1 || got[0].Name != "office" {
+	if got := listedPlaces(t, serve(c)); len(got) != 1 || got[0].Name != "office" {
 		t.Fatalf("after the four changes: %+v", got)
 	}
 }

@@ -119,3 +119,13 @@ func TestLauncherPurposes(t *testing.T) {
 		})
 	}
 }
+
+func TestCursorAssistantPurpose(t *testing.T) {
+	allowed := []string{"assistant", PurposeMain}
+	for _, p := range []string{"assistant", PurposeMain, PurposeSupervise, PurposeAgent, "lark.agent", "meeting.room", "schedule", "task.edit"} {
+		want := slices.Contains(allowed, p)
+		if got := CursorAssistantPurpose(p); got != want {
+			t.Errorf("CursorAssistantPurpose(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

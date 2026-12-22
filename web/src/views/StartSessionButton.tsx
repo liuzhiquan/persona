@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { openNewAgent } from "../lib/new-agent";
+import { openNewAgent } from "../lib/new-agent-open";
 import { Button, IconButton } from "../ui/atoms";
 
 export function StartSessionButton({ compact, className }: { compact?: boolean; className?: string }) {

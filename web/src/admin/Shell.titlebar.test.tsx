@@ -42,6 +42,8 @@ function desktop(chrome: DesktopWindowChrome) {
   });
 }
 
+/** The same mode on <html>, for the overlays outside the shell (styles.css). */
+const onRoot = () => document.documentElement.hasAttribute("data-mac-windowed");
 const shell = () => host.querySelector<HTMLElement>("[data-admin-shell]");
 
 beforeEach(() => {
@@ -61,6 +63,7 @@ describe("Hub Admin under the desktop's macOS titlebar", () => {
     act(() => root.render(<Shell hubName="Example hub" onLogout={() => {}} />));
     expect(shell()).not.toBeNull();
     expect(shell()!.dataset.macChrome).toBeUndefined();
+    expect(onRoot()).toBe(false);
     expect(shell()!.querySelector("aside[data-admin-sidebar]")).not.toBeNull();
   });
 
@@ -68,10 +71,15 @@ describe("Hub Admin under the desktop's macOS titlebar", () => {
     desktop({ unifiedTitlebar: true, fullScreen: false, focused: true });
     act(() => root.render(<Shell hubName="Example hub" onLogout={() => {}} />));
     expect(shell()!.dataset.macChrome).toBe("windowed");
+    expect(onRoot()).toBe(true);
     act(() => emit?.({ unifiedTitlebar: true, fullScreen: true, focused: true }));
     expect(shell()!.dataset.macChrome).toBe("fullscreen");
+    expect(onRoot()).toBe(false);
     act(() => emit?.({ unifiedTitlebar: true, fullScreen: false, focused: false }));
     expect(shell()!.dataset.macChrome).toBe("windowed");
+    expect(onRoot()).toBe(true);
+    act(() => root.render(null)); // the shell gone (signed out): the overlays' inset goes with it
+    expect(onRoot()).toBe(false);
   });
 
   it("takes the expanded sidebar's own inset and drag strip from styles.css", () => {

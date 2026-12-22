@@ -2,7 +2,7 @@ import { parseUIPlacementVisibility, UIPLACEMENT_VISIBILITIES } from '../models/
 import type { UIPlacementAdoptRecommendation, UIPlacementBucket, UIPlacementConfirmation, UIPlacementEntry, UIPlacementEntryChoices,
   UIPlacementID, UIPlacementIndent, UIPlacementIndentChoices, UIPlacementLayout, UIPlacementLeaf, UIPlacementOp,
   UIPlacementOwnerRef, UIPlacementPatch, UIPlacementPreset, UIPlacementPresetID, UIPlacementRecommendation, UIPlacementRegionID,
-  UIPlacementRevision, UIPlacementScope, UIPlacementTarget, UIPlacementUndoGroupedAdoption, UIPlacementVariantChoices,
+  UIPlacementRevision, UIPlacementScope, UIPlacementTarget, UIPlacementUndoGroupedAdoption,
   UIPlacementVariantID, UIPlacementVisibility } from '../models/UIPlacementsWire';
 import type { UIPlacementEditorStatus } from './UIPlacementReads';
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
@@ -1160,15 +1160,13 @@ export function planOverallLayoutAdoption(read: UIPlacementRead | undefined, for
       });
     }
 
-    if (recommended.variant !== undefined && effective.variant !== recommended.variant &&
-      (region.variants.includes(recommended.variant) ||
-        (read.recommendation.variant_choices ?? []).some((choice: UIPlacementVariantChoices) =>
-          choice.region_id === regionId && scopes.includes(choice.scope) && choice.variants.includes(recommended.variant!))) &&
+    const choice = recommended.variant;
+    if (choice !== undefined && effective.variant !== choice &&
       !ancestorOverrides.some((bucket: UIPlacementBucket) => bucket.variant !== undefined)) {
       push({
         key: regionId + '::variant', regionId, leaf: 'variant',
         confirmations: [{ target: { scope, region_id: regionId }, leaf: 'variant' }],
-        currentValue: effective.variant, recommendedValue: recommended.variant,
+        currentValue: effective.variant, recommendedValue: choice,
         overwritesUserOverride: exactOverrides.some((bucket: UIPlacementBucket) => bucket.variant !== undefined),
       });
     }

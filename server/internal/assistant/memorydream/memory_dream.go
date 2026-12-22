@@ -3,6 +3,7 @@ package memorydream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -55,6 +56,13 @@ type Binding struct {
 	// leaderMachine resolves a seat whose projection machine_id is empty through the root's authoritative
 	// conversation-machine lookup (the same directionMachine chain the root mapping used before sinking).
 	leaderMachine func(context.Context, string) string
+	// manager is this manager's id in conversation deep links.
+	manager string
+	// sameMachine, sessionBusy and spaceCwd are the execution topology a pass reads. They travel with the
+	// Binding so the component's Host stays a small data and review surface.
+	sameMachine func(string, string) bool
+	sessionBusy func(context.Context, string, string) bool
+	spaceCwd    func(context.Context, assistantwire.Device, string) string
 }
 
 // NewBinding is the binding of settings that name machine and main, with memory dreaming on or off; confirm
@@ -73,40 +81,49 @@ func (b Binding) WithLeaderSources(dir supervisionstore.Directory, resolveMachin
 	return b
 }
 
+// WithManagerID names this manager in the conversation links the passes build.
+func (b Binding) WithManagerID(id string) Binding {
+	b.manager = id
+	return b
+}
+
+// WithExecution attaches the machine identity, busy check and space directory of the assistant installation.
+func (b Binding) WithExecution(
+	sameMachine func(string, string) bool,
+	sessionBusy func(context.Context, string, string) bool,
+	spaceCwd func(context.Context, assistantwire.Device, string) string,
+) Binding {
+	b.sameMachine, b.sessionBusy, b.spaceCwd = sameMachine, sessionBusy, spaceCwd
+	return b
+}
+
+func (b Binding) same(a, c string) bool {
+	if b.sameMachine != nil {
+		return b.sameMachine(a, c)
+	}
+	return a != "" && a == c
+}
+
+func (b Binding) busy(ctx context.Context, machine, session string) bool {
+	if b.sessionBusy == nil {
+		return true // no authoritative busy state: do not write
+	}
+	return b.sessionBusy(ctx, machine, session)
+}
+
+func (b Binding) cwd(ctx context.Context, d assistantwire.Device, space string) string {
+	if b.spaceCwd == nil {
+		return ""
+	}
+	return b.spaceCwd(ctx, d, space)
+}
+
 // mainMachine is the computer confirmed to hold the main conversation; "" when none is.
 func (b Binding) mainMachine(ctx context.Context) string {
 	if b.confirm == nil {
 		return ""
 	}
 	return b.confirm(ctx)
-}
-
-// Loop runs the memory dreaming until ctx ends: it settles the runs a restart or a lost reply left open, then every
-// five minutes settles them again and runs the preferences and the style passes.
-func (c *Component) Loop(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-	c.recoverMemoryDreamRuns(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			c.memoryDreamTick(ctx)
-		}
-	}
-}
-
-func (c *Component) memoryDreamTick(ctx context.Context) {
-	c.recoverMemoryDreamRuns(ctx)
-	run, cancel := context.WithTimeout(ctx, 90*time.Second)
-	c.memoryDream(run)
-	cancel()
-	if ctx.Err() == nil {
-		styleRun, styleCancel := context.WithTimeout(ctx, memoryDreamStyleTimeout)
-		defer styleCancel()
-		c.memoryDreamStyle(styleRun)
-	}
 }
 
 // recoveryResumeOnly decides whether a recovered preference intent may only resume an existing node receipt. The
@@ -122,14 +139,14 @@ func recoveryResumeOnly(agedOut, mainDrift, cannotCommit, busy, leaderScope bool
 
 func (c *Component) memoryDreamCanCommit(ctx context.Context, b Binding, machine string) bool {
 	current := c.host.Binding(ctx)
-	return ctx.Err() == nil && current.main == b.main && c.host.SameMachine(current.machine, machine) &&
-		c.host.SameMachine(current.mainMachine(ctx), machine) &&
+	return ctx.Err() == nil && current.main == b.main && current.same(current.machine, machine) &&
+		current.same(current.mainMachine(ctx), machine) &&
 		!c.host.Hello(ctx).Assistant.Standby && current.dreaming
 }
 
 func (c *Component) dreamTarget(ctx context.Context, b Binding) (string, string, memoryDreamReason) {
 	machine := b.mainMachine(ctx)
-	if b.main == "" || machine == "" || !c.host.SameMachine(machine, b.machine) {
+	if b.main == "" || machine == "" || !b.same(machine, b.machine) {
 		return "", "", assistantwire.MemoryDreamReasonNoConversation
 	}
 	d, ok := c.host.Device(ctx, machine)
@@ -144,7 +161,7 @@ func (c *Component) dreamTarget(ctx context.Context, b Binding) (string, string,
 		chat.State == proto.StateNeedsYou || chat.PendingInteractions > 0 {
 		return "", "", assistantwire.MemoryDreamReasonConversationBusy
 	}
-	cwd := c.host.SpaceCwd(ctx, d, "")
+	cwd := b.cwd(ctx, d, "")
 	if cwd == "" {
 		return "", "", assistantwire.MemoryDreamReasonComputerOffline
 	}
@@ -164,7 +181,7 @@ func (c *Component) memoryDream(ctx context.Context) {
 		}
 		return
 	}
-	preferencesWithEvidenceGate(st, dreamHost{c, b}).Run(ctx, machine, b.main, cwd, c.host.ManagerID())
+	preferencesWithEvidenceGate(st, dreamHost{c, b}).Run(ctx, machine, b.main, cwd, b.manager)
 	// The leader source is opt-in via the component store key and only runs when the root attached the shared
 	// supervised directory. The switch is read here so no root Settings field is needed.
 	if leadersEnabled(ctx, st) && b.hasSupervision {
@@ -194,14 +211,14 @@ func (c *Component) memoryDreamLeaders(ctx context.Context, b Binding, machine, 
 		}
 	}
 	dh := dreamHost{c, b}
-	busy := func(session string) bool { return c.host.SessionBusy(ctx, machine, session) }
+	busy := func(session string) bool { return b.busy(ctx, machine, session) }
 	now := time.Now().UTC()
 	eligible := make([]dreamLeaderTarget, 0, len(targets))
 	for _, leader := range targets {
 		if ctx.Err() != nil {
 			return
 		}
-		if !dreamLeaderBasicEligible(leader, b.main, machine, c.host.SameMachine, busy) {
+		if !dreamLeaderBasicEligible(leader, b.main, machine, b.same, busy) {
 			continue
 		}
 		// Validate the live session row before reading its transcript: a space conversation (Health included) must
@@ -225,7 +242,7 @@ func (c *Component) memoryDreamLeaders(ctx context.Context, b Binding, machine, 
 		p := preferencesWithEvidenceGate(st, dh).
 			WithProgressKey(LeaderProgressKey(leader.session)).
 			WithScope(progressScopeLeader)
-		p.Run(ctx, machine, leader.session, cwd, c.host.ManagerID())
+		p.Run(ctx, machine, leader.session, cwd, b.manager)
 	}
 }
 
@@ -409,14 +426,14 @@ func generatePreferenceEvidence(ctx context.Context, model memoryDreamJSONModel,
 }
 
 func (h dreamHost) CanWrite(ctx context.Context, machine, session string) bool {
-	return h.c.memoryDreamCanCommit(ctx, h.b, machine) && !h.c.host.SessionBusy(ctx, machine, session)
+	return h.c.memoryDreamCanCommit(ctx, h.b, machine) && !h.b.busy(ctx, machine, session)
 }
 
 func (h dreamHost) Apply(ctx context.Context, run Run, change Change, resumeOnly bool) (WriteState, error) {
 	return h.c.applyMemoryDream(ctx, run, change, resumeOnly)
 }
 
-func (h dreamHost) Message(it proto.Item) (string, bool) { return h.c.host.UserText(it) }
+func (h dreamHost) Message(it proto.Item) (string, bool) { return UserText(it) }
 func (h dreamHost) Log(line string, args ...any)         { h.c.host.Logf(line, args...) }
 func (h dreamHost) Nonce() string                        { return randomHex(12) }
 
@@ -498,7 +515,7 @@ func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDrea
 		time.Since(run.StartedAt) >= 5*time.Minute,
 		mainDrift,
 		!c.memoryDreamCanCommit(ctx, b, progressMachine),
-		c.host.SessionBusy(ctx, progressMachine, progressSession),
+		b.busy(ctx, progressMachine, progressSession),
 		isLeaderScope,
 	)
 	pStore, hasProv := provenance.StoreOf(c.host.Store())
@@ -537,7 +554,9 @@ func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDrea
 		if applyErr == nil && hasProv && state == Applied && hasAfterRaw {
 			provReq := dreamProvenanceRequest(run.ID, progress.Machine, progress.Session, change, afterRaw)
 			if rerr := recordDreamProvenanceDedupLocked(ctx, pStore, provReq, run.ID, afterRaw); rerr != nil {
-				c.host.Logf("memory dreaming: record provenance on recovery: %v", rerr)
+				// Keep the run active: the node's operation receipt makes the retry idempotent, and the next
+				// recovery reconciles the missing provenance version before the run becomes history.
+				return fmt.Errorf("run %s record provenance: %w", run.ID, rerr)
 			}
 		}
 		return nil
@@ -596,14 +615,14 @@ func (c *Component) writeMemoryDreamStatus(w http.ResponseWriter, r *http.Reques
 		WriteStatus(w, code, status, err)
 		return
 	}
-	references := c.filterMemoryDreamSources(ctx, &status)
+	references := c.filterMemoryDreamSources(ctx, &status, b.manager)
 	// A deletion can commit while visibility is being checked. Serialize the final
 	// tombstone check and response with deletion without holding the lock over node reads.
 	release := c.host.HoldDeletes()
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	err = ProtectDeletedSources(&status, c.host.ManagerID(), references, func(id string) (bool, error) {
+	err = ProtectDeletedSources(&status, b.manager, references, func(id string) (bool, error) {
 		err := c.host.ConversationIDAvailable(ctx, id)
 		if durablehistory.IsConversationDeleted(err) {
 			return true, nil
@@ -614,7 +633,7 @@ func (c *Component) writeMemoryDreamStatus(w http.ResponseWriter, r *http.Reques
 }
 
 // A link from personal memory must still reach a conversation visible in that space.
-func (c *Component) filterMemoryDreamSources(ctx context.Context, status *assistantwire.MemoryDreamStatus) [][]string {
+func (c *Component) filterMemoryDreamSources(ctx context.Context, status *assistantwire.MemoryDreamStatus, manager string) [][]string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	visibility := sync.OnceValues(func() (*assistantwire.InboxVisibilityConfig, error) {
@@ -622,7 +641,7 @@ func (c *Component) filterMemoryDreamSources(ctx context.Context, status *assist
 		return inbox.Visibility, err
 	})
 	devices := sync.OnceValue(func() []assistantwire.Device { return c.host.DeviceList(ctx) })
-	return FilterSources(status, c.host.ManagerID(), func(kind memoryDreamKind, machine, id string) bool {
+	return FilterSources(status, manager, func(kind memoryDreamKind, machine, id string) bool {
 		if ctx.Err() != nil || !validSessionID(id) || c.host.ConversationIDAvailable(ctx, id) != nil ||
 			c.host.ConversationAvailable(ctx, machine, id) != nil || c.host.ShadowedAssistant(ctx, machine, id) ||
 			c.host.JustMeNow(machine, id) {

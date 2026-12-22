@@ -147,11 +147,15 @@ func oracleRow(e legacyLedgerEntry) ext.OwnerLedgerRow {
 	personalSide := e.placement == 1 || e.placement == 2
 	row := ext.OwnerLedgerRow{
 		ID:        e.id,
+		Domain:    ext.OwnerLedgerDomainPersonal,
 		Title:     e.title,
 		CreatedAt: e.created,
 		UpdatedAt: e.updated,
 		DoneAt:    e.done,
 		DueAt:     e.due,
+	}
+	if core {
+		row.Domain = ext.OwnerLedgerDomainTask
 	}
 	// AskPending comes from the task flag on the Core side or the ask ID
 	// convention on either side; a personal-only row has no ask flag field.

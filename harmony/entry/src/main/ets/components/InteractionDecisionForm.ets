@@ -98,6 +98,7 @@ import { Colors } from '../design/Colors';
 import { Motion } from '../design/Motion';
 import { MotionTokens } from '../core/MotionTokens';
 import { ButtonStyles } from '../design/Controls';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 
@@ -1572,7 +1573,7 @@ export struct InteractionDecisionForm {
       reviewerLauncher: interactionReviewerLauncher(this.request),
       reviewerModel: interactionReviewerModel(this.request),
       kindLabel: this.sessionReviewKindLabel(kind),
-      findingsText: count !== undefined ? tr('session_review_findings').replace('{count}', String(count)) : '',
+      findingsText: count !== undefined ? formatCount(tr, 'session_review_findings_one', 'session_review_findings', count) : '',
       blockingText: blocking !== undefined && blocking > 0 ? tr('session_review_blocking').replace('{count}', String(blocking)) : '',
       question,
       header,

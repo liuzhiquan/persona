@@ -6,6 +6,7 @@ import { workspaceHorizontalPadding } from '../core/WorkspaceGrid';
 import { XIAOYI_INTENT_CATALOG } from '../core/XiaoYiIntentCatalog';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -301,7 +302,7 @@ export struct XiaoYiSettingsPage {
               Column() {
                 XiaoYiInfoRow({
                   label: tr('xiaoyi_agent_card_label'),
-                  value: tr('xiaoyi_agent_card_ready').replace('{count}', '6')
+                  value: formatCount(tr, 'xiaoyi_agent_card_ready_one', 'xiaoyi_agent_card_ready', 6)
                 })
                 Divider().color(Colors.divider).margin({ left: Tokens.page, right: Tokens.page })
                 XiaoYiInfoRow({

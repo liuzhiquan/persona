@@ -15,9 +15,11 @@ import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } 
 import {
   backgroundFoldCategory,
   backgroundNewsNotice,
+  continuesOwnerTurn,
   foldHasOwnerAlert,
   foldHasUnrecoveredError,
   foldsMainChatBackground,
+  hasVisibleFormalReply,
   isActiveAskUserCall,
   isClippedObj,
   isIncompleteTool,
@@ -1674,9 +1676,10 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
   return out;
 }
 
-/** The unanswered owner segment a queued supervision/background round continues, walking back past notices, recaps,
- *  folded supervision rounds and other queued segments absorbed into the same run. */
-function absorbedOwnerSegment(out: ChatLine[], strictDetach = false, unansweredOwner?: WeakSet<Segment>): Segment | undefined {
+/** The unanswered owner segment a supervision/background round taken in mid-turn continues, walking back past notices,
+ *  recaps, folded supervision rounds and other queued segments absorbed into the same run. `running`: that turn is known
+ *  to have no final answer, so what a segment holds as its answer is progress text written between its tools. */
+function absorbedOwnerSegment(out: ChatLine[], strictDetach = false, unansweredOwner?: WeakSet<Segment>, running = false): Segment | undefined {
   for (let i = out.length - 1; i >= 0; i--) {
     const line = out[i];
     if (line.kind === "notice" || line.kind === "recaps" || line.kind === "compact" || line.kind === "supervision" || line.kind === "background_fold") continue;
@@ -1691,7 +1694,7 @@ function absorbedOwnerSegment(out: ChatLine[], strictDetach = false, unansweredO
       if (isOwnMessage(seg.user) || unansweredOwner?.has(seg)) return unanswered && !seg.cut ? seg : undefined;
     }
     if (seg.user?.queued) continue;
-    if (seg.user && isOwnMessage(seg.user) && !seg.answer && !seg.cut) return seg;
+    if (seg.user && isOwnMessage(seg.user) && (running || !seg.answer) && !seg.cut) return seg;
     return undefined;
   }
   return undefined;
@@ -1823,12 +1826,13 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
     const roundAnswered = hasBackgroundReply(round.ordered, false);
     const roundCut = round.lines.some((line) => line.kind === "apiError" || line.kind === "segment" && line.seg.cut);
     // An absorbed round's final reply is the owner's answer, and in non-detach full-fold a running live tail stays fail-visible until settled.
-    const answersOwner = (!detachMain && round.live && fullFold) || (round.absorbed && !round.live && roundAnswered);
+    // A formal reply is for the owner whoever started the round, so its end never takes the reply away (#38608).
+    const answersOwner = (!detachMain && round.live && fullFold) || (round.absorbed && !round.live && roundAnswered) ||
+      !detachMain && !round.live && hasVisibleFormalReply(round.ordered, roundResults, roundAmbiguous);
     const needsAttention = (attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply)) ||
       (detachMain && opts.latestReplyNeedsAttention === true && (round.latest === true || Boolean(tailItem && round.ordered.some((i) => i.id === tailItem.id))));
     // Direction rounds keep their terminal errors visible under the unified default fold; detachMain adds its own
-    // fail-visible error protection. Phase 3B retires the substantive-relay-reply carve-out: routine conversation
-    // relays now collapse into the fold group by default and stay replayable inside it.
+    // fail-visible error protection.
     const terminalError = leaderFold && round.lines.some((line) => lineError(line)?.rest) ||
       detachMain && (
         round.lines.some((line) => line.kind === "apiError" || lineError(line) !== null) ||
@@ -1910,8 +1914,12 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
     if (waiting) round.waiting = true;
     if (latest) round.latest = true;
   };
+  // The owner's turn as far as it went, across the automated inputs it took in; undefined once an input starts a round
+  // of its own or a row closes it.
+  let ownerTurn: Item[] | undefined;
   for (const b of blocks) {
     let turnHasOwner = false;
+    const continuesOwner = b.kind === "turn" && ownerTurn !== undefined && continuesOwnerTurn(ownerTurn, b.turn.ordered, pairedByUseId, ambiguousUseIds);
     if (b.kind === "turn" && b.turn.users.length) {
       flush(b.turn.users[0]?.ts);
       turnHasOwner = detachMain && b.turn.users.some((it) => {
@@ -1926,9 +1934,10 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
         : undefined;
       // Taken in mid-turn after the owner's unanswered message: that exchange went on in this round, so it is
       // not the turn's end and never "No response returned" (a queued message of the owner's is treated the same).
-      const queuedInput = Boolean(b.turn.users[0].queued);
+      // A system notice or relay that reached the running turn without the queued mark is no different (#38608).
+      const queuedInput = Boolean(b.turn.users[0].queued) || continuesOwner && (supervision || source !== undefined);
       if (detachMain && !queuedInput && !turnHasOwner) pendingOwnerExchange = false;
-      const owner = queuedInput && (supervision || source) ? absorbedOwnerSegment(out, detachMain, unansweredOwnerSegs) : undefined;
+      const owner = queuedInput && (supervision || source) ? absorbedOwnerSegment(out, detachMain, unansweredOwnerSegs, continuesOwner) : undefined;
       if (owner) delete owner.emptyResponse;
       const prevLine = out[out.length - 1];
       const leadingOrNonBgQueued = detachMain && queuedInput && (pendingOwnerExchange || prevLine?.kind !== "supervision");
@@ -1937,9 +1946,16 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
         const ownerVisible = ownerVisibleBackgroundRound({ items: b.turn.users, source }, detachMain);
         round = { lines: [], ordered: [], live: false, source, absorbed, ownerVisible };
       }
-    } else if (b.kind === "turn" && detachMain && b.turn.ordered.some((i) => i.wake)) {
-      flush(b.turn.ordered[0]?.ts);
+      if (!supervision && !source) ownerTurn = [];
+      else if (!queuedInput) ownerTurn = undefined;
+    } else if (b.kind === "turn" && b.turn.ordered.some((i) => i.wake)) {
+      if (detachMain) flush(b.turn.ordered[0]?.ts);
+      // A wake inside the owner's running turn: its reply is that turn's, which was not left without one.
+      const owner = continuesOwner ? absorbedOwnerSegment(out, detachMain, unansweredOwnerSegs, true) : undefined;
+      if (owner) delete owner.emptyResponse;
     }
+    if (b.kind === "turn") ownerTurn?.push(...b.turn.ordered, ...b.turn.trailing);
+    else ownerTurn = undefined;
     if (b.kind === "row") {
       const item = b.item;
       if (isBackgroundFoldItem(item)) {

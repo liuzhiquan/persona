@@ -40,6 +40,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
 import { HubRepository } from '../models/HubRepository';
@@ -1301,7 +1302,7 @@ export struct PhoneAgentSettingsPage {
           }
 
           Row({ space: Tokens.spaceS }) {
-            Text(tr('inbox_automation_pending_changes').replace('{count}', String(computeInboxAutomationDiffs(this.inboxAutomation.committed, this.inboxAutomation.draft).length)))
+            Text(formatCount(tr, 'inbox_automation_pending_changes_one', 'inbox_automation_pending_changes_other', computeInboxAutomationDiffs(this.inboxAutomation.committed, this.inboxAutomation.draft).length))
               .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))

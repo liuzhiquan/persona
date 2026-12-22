@@ -149,6 +149,71 @@ func TestIdleSaysWhy(t *testing.T) {
 	}
 }
 
+// A working task says why it works and a needs_you task what it asks, so the Tasks page can tell a starting Agent from
+// a running one and a plan to approve from a question (#38669); a running Agent's moment stays off the row.
+func TestWorkingAndNeedsSayWhy(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	linked := []todoview.Agent{{MachineID: "box", SessionID: "s1"}}
+	working := func(reason assistantwire.TodoReason) assistantwire.TodoSummary {
+		return assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking, Reason: reason, Since: at}
+	}
+	reported := &todoview.Supervision{State: "pending_review", PendingSince: &at}
+	for _, tc := range []struct {
+		name    string
+		facts   todoview.Facts
+		view    assistantwire.TodoSummary
+		working *assistantwire.CoreTaskWorking
+		needs   *assistantwire.CoreTaskNeeds
+	}{
+		{name: "starting", facts: todoview.Facts{Agents: linked}, view: working(assistantwire.TodoReasonStarting),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonStarting, Since: at.UTC()}},
+		{name: "background", facts: todoview.Facts{Agents: linked}, view: working(assistantwire.TodoReasonBackground),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonBackground, Since: at.UTC()}},
+		{name: "running, no moment", facts: todoview.Facts{Agents: linked}, view: working(assistantwire.TodoReasonAgentRunning),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonRunning}},
+		{name: "Persona works on it", view: working(assistantwire.TodoReasonPersonaWorking),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonRunning}},
+		{name: "report under review", facts: todoview.Facts{Agents: linked, Supervision: reported}, view: working(assistantwire.TodoReasonPersonaWorking),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonReviewing, Since: at.UTC()}},
+		{name: "reviewed task sent more work", facts: todoview.Facts{Agents: linked, Supervision: reported}, view: working(assistantwire.TodoReasonAgentRunning),
+			working: &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonRunning}},
+		{name: "a plan to approve", facts: todoview.Facts{Agents: linked},
+			view: assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonAgentAsks, Since: at,
+				Asks: []assistantwire.OwnerAsk{{ID: "a1", Kind: assistantwire.OwnerAskKindPlan}, {ID: "a2", Kind: assistantwire.OwnerAskKindQuestion}}},
+			needs: &assistantwire.CoreTaskNeeds{Kind: assistantwire.CoreTaskNeedsKindPlan, Since: at.UTC()}},
+		{name: "needs you, no ask listed", facts: todoview.Facts{Agents: linked},
+			view: assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonAgentAsks}},
+		{name: "an ask kind the Core contract does not know", facts: todoview.Facts{Agents: linked},
+			view: assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseNeedsYou, Reason: assistantwire.TodoReasonAgentAsks,
+				Asks: []assistantwire.OwnerAsk{{ID: "a1", Kind: "newer_kind"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Summary("assistant", &tc.facts, tc.view, nil, false)
+			if !reflect.DeepEqual(got.Working, tc.working) || !reflect.DeepEqual(got.Needs, tc.needs) || got.Idle != nil || got.Wait != nil {
+				t.Fatalf("phase %s working %+v needs %+v idle %+v wait %+v, want working %+v needs %+v",
+					got.Phase, got.Working, got.Needs, got.Idle, got.Wait, tc.working, tc.needs)
+			}
+		})
+	}
+	idle := Summary("assistant", &todoview.Facts{}, assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo, Reason: assistantwire.TodoReasonRest}, nil, false)
+	if idle.Working != nil || idle.Needs != nil {
+		t.Fatalf("idle task says it works or asks: working %+v needs %+v", idle.Working, idle.Needs)
+	}
+}
+
+// Every ask kind the To-dos view lists is one the Core contract can name, so a new kind is added to both schemas.
+func TestEveryOwnerAskKindIsACoreNeedsKind(t *testing.T) {
+	if len(assistantwire.OwnerAskKinds) != len(assistantwire.CoreTaskNeedsKinds) {
+		t.Fatalf("todo-view has %d ask kinds, task-core %d: add the new kind to CoreTaskNeedsKind in schema/wire/task-core.schema.json",
+			len(assistantwire.OwnerAskKinds), len(assistantwire.CoreTaskNeedsKinds))
+	}
+	for _, kind := range assistantwire.OwnerAskKinds {
+		if !assistantwire.CoreTaskNeedsKind(kind).Valid() {
+			t.Errorf("ask kind %q is not a CoreTaskNeedsKind: add it in schema/wire/task-core.schema.json", kind)
+		}
+	}
+}
+
 func TestSummaryShowsFailedSupervisedStartAsIdle(t *testing.T) {
 	failedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -455,6 +520,8 @@ func TestFingerprintCoversAdditiveFields(t *testing.T) {
 	withQuiet.Quiet = true
 	withPriority := base
 	withPriority.Priority = "high"
+	withWorking := base
+	withWorking.Working = &assistantwire.CoreTaskWorking{Reason: assistantwire.CoreTaskWorkingReasonStarting}
 	if Fingerprint(base) == Fingerprint(withProject) {
 		t.Error("fingerprint unchanged when project changes")
 	}
@@ -466,6 +533,9 @@ func TestFingerprintCoversAdditiveFields(t *testing.T) {
 	}
 	if Fingerprint(base) == Fingerprint(withPriority) {
 		t.Error("fingerprint unchanged when priority changes")
+	}
+	if Fingerprint(base) == Fingerprint(withWorking) {
+		t.Error("fingerprint unchanged when working changes")
 	}
 	if Fingerprint(base) != Fingerprint(base) {
 		t.Error("fingerprint is not deterministic")

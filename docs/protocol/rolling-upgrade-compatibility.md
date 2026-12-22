@@ -495,6 +495,21 @@ when the manager first saw the orphan, reset by a restart.
 | Older manager, new client | No `idle` arrives: the phase alone, as before. |
 | Manager restart | `idle.since` and `orphaned.since` are read from stored facts, so a restart does not move them; what nothing stored says stays absent. |
 
+### Why a working task works and what a needs-you task asks (#38669)
+
+Core Task summaries add two optional objects beside `idle`: `working: {reason, since?}` on a working task (`starting`,
+`running`, `background`, `reviewing`) and `needs: {kind, since?}` on a needs_you task (the kind of its most urgent ask)
+(`schema/wire/task-core.schema.json`, `CoreTaskWorking`, `CoreTaskNeeds`). No phase value is added: a task whose
+Agent is starting is still `working`.
+
+| Pair | Behavior |
+| --- | --- |
+| New manager, new client | The Tasks page can say "Starting the Agent", "Checking the result" or "Approve its plan" instead of the phase alone. |
+| New manager, older client | `working` and `needs` are unknown optional keys and are ignored: the phase alone, as before. A reason or kind this build does not know decodes to its unknown and shows the phase alone. |
+| Older manager, new client | Neither arrives: the phase alone, as before. |
+| Older hub, new manager | The hub's merged list (`internal/hub/federation`) decodes each manager's rows into its own type, so it drops `working` and `needs` until it is updated: the phase alone, as before. |
+| A new ask kind in the To-dos view | The manager leaves `needs` out until `CoreTaskNeedsKind` lists the kind; a test holds the two lists equal. |
+
 ### Searching the Tasks list (#24893)
 
 `GET /api/v1/tasks` takes `q`: each manager keeps the tasks whose title or notes contain the words before it pages,

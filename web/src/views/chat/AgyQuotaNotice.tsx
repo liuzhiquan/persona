@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { conversationSwitchState } from "../../lib/conversation-switch";
 import { requestModelPicker, type ModelPickerIntent } from "../../lib/model-switch";
 import { resolveAgyEffortVariant } from "../../lib/model-variant-groups";
-import { openNewAgent } from "../../lib/new-agent";
+import { openNewAgent } from "../../lib/new-agent-open";
 import { executionMachineId } from "../../lib/mesh";
 import type { Session } from "../../lib/types";
 import { Button } from "../../ui/atoms";

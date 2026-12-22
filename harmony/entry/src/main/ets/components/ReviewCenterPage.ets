@@ -30,6 +30,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneIconButton, PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -375,7 +376,7 @@ export struct ReviewCenterPage {
     if (!this.alive) return;
     if (res) {
       Haptics.success();
-      toastCenter.success(tr('review_share_digest_sent').replace('{count}', String(res.digested_count)));
+      toastCenter.success(formatCount(tr, 'review_share_digest_sent_one', 'review_share_digest_sent', res.digested_count).replace('(s)', 's'));
     }
   }
 
@@ -514,7 +515,7 @@ export struct ReviewCenterPage {
           .fontColor(Colors.secondary)
           .margin({ right: Tokens.spaceS, bottom: Tokens.spaceXs })
         if (item.asset_count > 0) {
-          Text(tr('review_center_assets_count').replace('{count}', String(item.asset_count)))
+          Text(formatCount(tr, 'review_center_assets_count_one', 'review_center_assets_count', item.asset_count))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))

@@ -439,7 +439,7 @@ export class ShellWorkstation {
   }
   handleBatchHandoffPrompt(snippet: string, count: number): void {
     if (!snippet.trim()) return;
-    const notice = tr('batch_toast_handoff_ready').replace('{count}', String(count));
+    const notice = toastCenter.batchHandoffNotice(tr, count);
     const viewingChatNow = this.detailModel.isChat() && !this.detailModel.draftLoading && this.detailModel.canCompose() &&
       this.wide() && this.host.shownName() !== 'resources';
     if (viewingChatNow) {

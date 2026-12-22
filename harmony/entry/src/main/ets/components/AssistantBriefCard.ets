@@ -16,6 +16,7 @@ import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { AssistantFeedModel } from '../models/AssistantFeed';
 import { BriefOpenButton, BriefRowActions } from './BriefRowActions';
@@ -903,7 +904,7 @@ export struct AssistantBriefCard {
                 Colors.working,
                 undefined,
                 Colors.working,
-                tr('card_action_today_tasks_in_progress').replace('{count}', String(Wire.number(this.body, 'working', 0))),
+                formatCount(tr, 'card_action_today_tasks_in_progress_one', 'card_action_today_tasks_in_progress', Wire.number(this.body, 'working', 0)),
                 '',
                 '',
                 true,
@@ -966,10 +967,9 @@ export struct AssistantBriefCard {
               Column({ space: 2 }) {
                 Text(
                   Wire.number(this.body, 'unread', 0) > 0
-                    ? tr('card_action_today_at_me_unread')
-                        .replace('{count}', String(this.rows('at_me').length))
-                        .replace('{unread}', String(Wire.number(this.body, 'unread', 0)))
-                    : tr('card_action_today_at_me').replace('{count}', String(this.rows('at_me').length))
+                    ? formatCountWith(tr, 'card_action_today_at_me_unread_one', 'card_action_today_at_me_unread',
+                      this.rows('at_me').length, ['unread'], [String(Wire.number(this.body, 'unread', 0))])
+                    : formatCount(tr, 'card_action_today_at_me_one', 'card_action_today_at_me', this.rows('at_me').length)
                 )
                   .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('secondary'))

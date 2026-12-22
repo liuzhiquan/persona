@@ -43,21 +43,29 @@ data class AssistantConversation(
             val rounds = mutableMapOf<String, Pair<MessageSource, MutableList<Item>>>()
             // A supervision round absorbed into an unanswered owner exchange must not hide that exchange's final reply.
             val answeredAbsorbedRounds = mutableSetOf<String>()
-            val absorbedOwnerByRound = mutableMapOf<String, String>()
+            val absorbedOwnerIdsByRound = mutableMapOf<String, Set<String>>()
             var ownerAwaitingReply = false
             var ownerReplyCandidate = false
             var inOwnerExchange = false
-            var ownerMessageId: String? = null
+            val ownerInputIds = mutableSetOf<String>()
+            var ownerExchange: String? = null
             var absorbedRound: String? = null
             var round: String? = null
             items.sortedBy { it.seq }.forEach { item ->
                 val ownInput = !item.withdrawn && (item.kind == "text" || item.kind == "image") &&
                     item.toolUseId == null && isOwnMessage(item)
                 if (ownInput) {
+                    // A composer message's text and images share its client id, or its entry prefix on older hubs.
+                    // A different owner message starts a new exchange and must keep the earlier one's fallback intact.
+                    val exchange = item.clientMsgId?.takeIf { it.isNotEmpty() } ?: item.id.substringBefore('#')
+                    if (exchange != ownerExchange) {
+                        ownerInputIds.clear()
+                        ownerExchange = exchange
+                    }
+                    ownerInputIds += item.id
                     ownerAwaitingReply = true
                     ownerReplyCandidate = false
                     inOwnerExchange = true
-                    ownerMessageId = item.id
                     absorbedRound = null
                 }
                 if (item.kind == "text" && item.role == "user") {
@@ -92,7 +100,7 @@ data class AssistantConversation(
                         if (absorbed) {
                             inOwnerExchange = true
                             absorbedRound = item.id
-                            ownerMessageId?.let { absorbedOwnerByRound[item.id] = it }
+                            if (ownerInputIds.isNotEmpty()) absorbedOwnerIdsByRound[item.id] = ownerInputIds.toSet()
                         }
                         val quietCandidate = !ownerVisible && !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
                         // A round lasts until the next genuine input, a queued one included; a folded one is drawn, not moved.
@@ -133,8 +141,8 @@ data class AssistantConversation(
                 if (ownerAwaitingReply && inOwnerExchange && item.role == "assistant") {
                     val isReply = when (item.kind) {
                         "text" -> item.narration != true && item.codexHeartbeatQuiet != true && !item.text.isNullOrBlank()
-                        "image" -> item.image != null
-                        "visualization" -> true
+                        "image" -> item.image != null && item.toolUseId == null
+                        "visualization" -> item.toolUseId == null
                         else -> false
                     }
                     if (isReply) ownerReplyCandidate = true
@@ -148,7 +156,9 @@ data class AssistantConversation(
             }
             // ChatLines closes a tool-only owner turn at a non-queued supervision input and may emit EmptyResponse.
             // An absorbed final reply resolves that owner's fallback only; unrelated unanswered owners keep theirs.
-            val resolvedEmptyResponseOwners = answeredAbsorbedRounds.mapNotNullTo(mutableSetOf()) { absorbedOwnerByRound[it] }
+            val resolvedEmptyResponseOwners = answeredAbsorbedRounds.flatMapTo(mutableSetOf()) {
+                absorbedOwnerIdsByRound[it].orEmpty()
+            }
             if (quietRounds.isNotEmpty()) {
                 val results = items.filter { it.kind == "tool_result" && it.toolUseId != null }.associateBy { it.toolUseId!! }
                 for ((id, ordered) in quietRounds) {

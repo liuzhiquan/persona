@@ -5,7 +5,7 @@ import { sourceSubtitle, sessionTitle } from "../../../lib/format";
 import { forwardURL } from "../../../lib/forward-block";
 import { newContext } from "../../../lib/links";
 import { defaultManager } from "../../../lib/manager-choice";
-import { openNewAgent } from "../../../lib/new-agent";
+import { openNewAgent } from "../../../lib/new-agent-open";
 import { getState, useStore } from "../../../lib/store";
 import type { Session } from "../../../lib/types";
 import { Button } from "../../../ui/atoms";

@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -634,7 +635,98 @@ type sessionHostCommitOutcome struct {
 	preVersion string
 }
 
-// uploadNodeUpdateBinary hashes bin and transfers it to the node over node.update.begin/chunk.
+type nodeUpdatePayload struct {
+	params       proto.NodeUpdateBeginParams
+	transferSize int64
+	file         *os.File
+	cleanup      func()
+}
+
+type countWriter struct {
+	n int64
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.n += int64(len(p))
+	return len(p), nil
+}
+
+// prepareNodeUpdatePayload hashes bin and, when useGzip is true, streams it into a
+// temporary gzip file (level 6) in one pass so large binaries are never buffered in RAM.
+func prepareNodeUpdatePayload(bin, version string, useGzip bool) (*nodeUpdatePayload, error) {
+	f, err := os.Open(bin)
+	if err != nil {
+		return nil, explain(i18n.Err("devices-deploy.open_package_failed", i18n.Args{"err": err.Error()}), err)
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	rawSize := stat.Size()
+	rawHash := sha256.New()
+	if !useGzip {
+		if _, err := io.Copy(rawHash, f); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		return &nodeUpdatePayload{
+			params: proto.NodeUpdateBeginParams{
+				Size:    rawSize,
+				SHA256:  hex.EncodeToString(rawHash.Sum(nil)),
+				Version: version,
+			},
+			transferSize: rawSize,
+			file:         f,
+			cleanup:      func() { _ = f.Close() },
+		}, nil
+	}
+	tmp, err := os.CreateTemp("", "persona-node-update-*.gz")
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	gzHash := sha256.New()
+	var gzCount countWriter
+	zw, err := gzip.NewWriterLevel(io.MultiWriter(tmp, gzHash, &gzCount), 6)
+	if err != nil {
+		_ = f.Close()
+		cleanupTmp()
+		return nil, err
+	}
+	_, copyErr := io.Copy(zw, io.TeeReader(f, rawHash))
+	closeErr := zw.Close()
+	_ = f.Close()
+	if copyErr != nil {
+		cleanupTmp()
+		return nil, copyErr
+	}
+	if closeErr != nil {
+		cleanupTmp()
+		return nil, closeErr
+	}
+	return &nodeUpdatePayload{
+		params: proto.NodeUpdateBeginParams{
+			Size:             rawSize,
+			SHA256:           hex.EncodeToString(rawHash.Sum(nil)),
+			Version:          version,
+			Encoding:         proto.NodeUpdateEncodingGzip,
+			CompressedSize:   gzCount.n,
+			CompressedSHA256: hex.EncodeToString(gzHash.Sum(nil)),
+		},
+		transferSize: gzCount.n,
+		file:         tmp,
+		cleanup:      cleanupTmp,
+	}, nil
+}
+
+// uploadNodeUpdateBinary hashes bin (and gzip-compresses it when the target node
+// advertises node_update_gzip_v1) and transfers it over node.update.begin/chunk.
 // On success the returned abort function cancels the transaction unless the caller commits it.
 func (m *Machine) uploadNodeUpdateBinary(
 	ctx context.Context,
@@ -642,19 +734,14 @@ func (m *Machine) uploadNodeUpdateBinary(
 	record *nodeDeployRecord,
 	prepareLocked func(),
 ) (*rpc.Peer, string, string, func(), error) {
-	f, err := os.Open(bin)
-	if err != nil {
-		return nil, "", "", nil, explain(i18n.Err("devices-deploy.open_package_failed", i18n.Args{"err": err.Error()}), err)
-	}
-	defer f.Close()
-	stat, err := f.Stat()
+	m.mu.Lock()
+	useGzip := nodeHas(m.info, nodeproto.NodeUpdateGzip)
+	m.mu.Unlock()
+	payload, err := prepareNodeUpdatePayload(bin, record.Target, useGzip)
 	if err != nil {
 		return nil, "", "", nil, err
 	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
-		return nil, "", "", nil, err
-	}
+	defer payload.cleanup()
 	m.mu.Lock()
 	peer := m.peer
 	preVersion := m.info.Version
@@ -672,13 +759,17 @@ func (m *Machine) uploadNodeUpdateBinary(
 	if peer == nil {
 		return nil, "", "", nil, errOffline
 	}
+	if useGzip {
+		pct := float64(payload.transferSize) * 100 / float64(max(payload.params.Size, 1))
+		m.d.logf("[%s] node update transfer %s: encoding=gzip compressed=%d uncompressed=%d (%.1f%%)",
+			m.cfg.ID, record.Target, payload.transferSize, payload.params.Size, pct)
+	} else {
+		m.d.logf("[%s] node update transfer %s: encoding=raw size=%d",
+			m.cfg.ID, record.Target, payload.transferSize)
+	}
 	stepTimeout := nodeUpdateTransferStep()
 	beginCtx, cancelBegin := context.WithTimeout(ctx, stepTimeout)
-	begin, err := buswire.Call(beginCtx, peer, devicewire.NodeUpdateBeginMethod, proto.NodeUpdateBeginParams{
-		Size:    stat.Size(),
-		SHA256:  hex.EncodeToString(hash.Sum(nil)),
-		Version: record.Target,
-	})
+	begin, err := buswire.Call(beginCtx, peer, devicewire.NodeUpdateBeginMethod, payload.params)
 	cancelBegin()
 	if err != nil {
 		return nil, "", "", nil, explain(i18n.Err("devices-deploy.prepare_failed", i18n.Args{"err": err.Error()}), err)
@@ -699,10 +790,10 @@ func (m *Machine) uploadNodeUpdateBinary(
 			abort()
 		}
 	}()
-	if begin.Offset < 0 || begin.Offset > stat.Size() {
+	if begin.Offset < 0 || begin.Offset > payload.transferSize {
 		return nil, "", "", nil, i18n.Err("devices-deploy.bad_offset")
 	}
-	if _, err := f.Seek(begin.Offset, io.SeekStart); err != nil {
+	if _, err := payload.file.Seek(begin.Offset, io.SeekStart); err != nil {
 		return nil, "", "", nil, err
 	}
 	pingTimeout := link.PingTimeout
@@ -711,9 +802,9 @@ func (m *Machine) uploadNodeUpdateBinary(
 	}
 	sizer := newNodeUpdateChunkSizer(pingTimeout)
 	buf := make([]byte, sizer.max)
-	for offset := begin.Offset; offset < stat.Size(); {
-		want := min(int64(sizer.next()), stat.Size()-offset)
-		n, err := io.ReadFull(f, buf[:want])
+	for offset := begin.Offset; offset < payload.transferSize; {
+		want := min(int64(sizer.next()), payload.transferSize-offset)
+		n, err := io.ReadFull(payload.file, buf[:want])
 		if err != nil {
 			return nil, "", "", nil, explain(i18n.Err("devices-deploy.read_package_failed", i18n.Args{"err": err.Error()}), err)
 		}
@@ -730,7 +821,7 @@ func (m *Machine) uploadNodeUpdateBinary(
 		if chunk.Offset != offset {
 			return nil, "", "", nil, i18n.Err("devices-deploy.wrong_offset")
 		}
-		if offset < stat.Size() {
+		if offset < payload.transferSize {
 			sizer.observe(n, time.Since(began), peer.LaneStats())
 		}
 	}

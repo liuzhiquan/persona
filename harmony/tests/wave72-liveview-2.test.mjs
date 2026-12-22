@@ -2,6 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 import { fileURLToPath } from 'node:url';
 
 const liveState = {
@@ -36,14 +37,8 @@ registerHooks({
     if (specifier === '@kit.AbilityKit') return { url: 'w72-lv:ability', shortCircuit: true };
     if (specifier === '@ohos.wantAgent') return { url: 'w72-lv:want', shortCircuit: true };
     if (specifier.endsWith('/design/Strings')) return { url: 'w72-lv:strings', shortCircuit: true };
-    if (specifier.endsWith('/core/FleetLiveState')) {
-      return { url: new URL('../core/FleetLiveState.ts', context.parentURL).href, shortCircuit: true };
-    }
-    if (specifier.endsWith('/core/HubModules')) {
-      return { url: new URL('../core/HubModules.ts', context.parentURL).href, shortCircuit: true };
-    }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
-      return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     }
     if (
       context.parentURL?.startsWith('file://') &&

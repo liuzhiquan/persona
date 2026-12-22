@@ -1549,6 +1549,13 @@ Six parallel lanes (chat rendering, message actions, Agents list / Machines, Ter
   shape (`src/lib/has-selectors.ts`). A hand-written `[data-chat-call]:has(> [data-chat-stage-cover]:not(:empty))`
   anchored on an ancestor of the chat did it in every selector shape tried; it now keys on an attribute set while the
   cover holds anything (`ui/chat-stage-cover.ts`).
+- Never anchor `:has()` on the root, the body or the app shell, and never give it a descendant that is any element
+  (`:has(…) > :first-child`) (#38721). Every change that some `:has()` argument could match checks the changed element's
+  ancestors, and a hit restyles what any `:has()` rule names under them. With `:root:has(…)` and the task bar's
+  `> :first-child`, each node added or removed anywhere restyled the whole page several times over (4,500 elements,
+  about 50 ms). A style sheet the app cannot see, as a browser extension's `:has([style*="…"])` is, made each inline
+  style write do the same, on some page loads only; `document.styleSheets` does not list it. The state goes on the
+  anchor as an attribute (`data-mac-windowed` on `<html>`, `data-main-covered` on the shell).
 - To find one: a trace with `disabled-by-default-devtools.timeline.invalidationTracking` shows "Affected by :has()" and
   `UpdateLayoutTree` events with thousands of elements; delete every `:has()` rule from the page's style sheets
   (CSSOM) to confirm, then put them back by halves while one DOM change repeats. Probe single mutations too: setting a

@@ -71,7 +71,7 @@ const enabledInput = (el: HTMLElement) => !el.matches(":disabled,[aria-disabled=
 
 /** ⌘I: the conversation's input box, else the terminal that is showing. */
 function focusInput(route: Route): boolean {
-  const chat = ["session", "tab", "persona", "persona-new", "agents", "split"].includes(route.name);
+  const chat = ["session", "tab", "persona", "persona-new", "agent-new", "agents", "split"].includes(route.name);
   let box: HTMLElement | undefined;
   if (chat) {
     const scopeRoot: ParentNode =

@@ -48,6 +48,7 @@ function permissionAnswers(record) {
 }
 
 const cancelled = { outcome: { outcome: 'cancelled' } }
+const autoContinue = '<persona-context kind="message-source" title="">\n{"kind":"auto-continue"}\n</persona-context>\n'
 
 test('Assistant write boundary reviews native writes before bypass and leaves MCP tools alone', async (t) => {
   const { n, record, start } = await agyRuntime(t, {
@@ -214,7 +215,9 @@ test('Assistant write denial reaches the model with the blocked path and delegat
   const prompts = () => received(record).filter(message => message.method === 'session/prompt')
   await until('delegation guidance delivered after a blocked edit', () => prompts().length === 2 && status(session_id) !== 'working', SLOW)
   assert.deepEqual(permissionAnswers(record).map(answer => answer.result), [cancelled])
-  assert.ok(prompts()[1].params.prompt[0].text.includes(reason))
+  const followUpText = prompts()[1].params.prompt[0].text
+  assert.ok(followUpText.startsWith(autoContinue))
+  assert.ok(followUpText.includes(reason))
 })
 
 test('Assistant sandbox command prefixes the scoped ACP worker', { skip: process.platform === 'win32' }, async (t) => {
@@ -1279,6 +1282,7 @@ test('permission cards forward always_label, honor always responses, and never s
     assert.deepEqual(permissionAnswers(record)[0].result, cancelled)
     await until('policy follow-up delivered and settled', () => prompts().length === 2 && replied(pid, 'Process environment reads are blocked by policy.'), SLOW)
     const followUpText = prompts()[1].params.prompt[0].text
+    assert.ok(followUpText.startsWith(autoContinue))
     assert.match(followUpText, /Persona command policy blocked the command \(not a manual user rejection\)/)
     assert.ok(followUpText.includes(reason), 'follow-up must include the verbatim gate_rule reason')
     const row = n.last('runtime.sessions')?.sessions.find((s) => s.session_id === pid)
@@ -1286,9 +1290,60 @@ test('permission cards forward always_label, honor always responses, and never s
     assert.equal(row?.turn_error, undefined)
     assert.equal(row?.last_text, 'Process environment reads are blocked by policy.')
     const items = await n.peer.call('session.items', { session_id: pid })
+    assert.equal(items.items.filter((it) => it.role === 'user' && it.text === followUpText && !it.client_msg_id).length, 1)
     assert.equal(items.items.some((it) => it.kind === 'notice' && it.text === '已中断'), false)
     assert.equal(items.items.some((it) => it.kind === 'notice' && it.text.includes('Command blocked by Persona policy')), false)
   })
+
+  await t.test('an owner note and gate_rule denial share one tagged follow-up', async (t) => {
+    const { n, record, start, replied } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
+    const note = 'Use the saved report instead.'
+    const reason = 'Reading process environment variables is blocked.'
+    const askSpec = {
+      toolCall: { name: 'run_command', rawInput: { CommandLine: 'cat report.txt' } },
+      options: fullOptions,
+      nextAsk: {
+        toolCall: { name: 'run_command', rawInput: { CommandLine: 'printenv' } },
+        options: fullOptions,
+      },
+      endOnAnswer: true,
+      endStopReason: 'cancelled',
+      followUps: [{ reply: 'I will use the saved report.' }],
+    }
+    let calls = 0
+    n.resolve = () => (++calls === 1 ? { allow: false, message: note } : { allow: false, message: reason, reason: 'gate_rule' })
+    const pid = await start(`ask-full ${JSON.stringify(askSpec)}`, { assistant: true, permission_mode: 'bypassPermissions' })
+    await until('mixed refusal follow-up settled', () => replied(pid, 'I will use the saved report.'), SLOW)
+    assert.deepEqual(permissionAnswers(record).map(a => a.result), [{ outcome: { outcome: 'selected', optionId: 'reject' } }, cancelled])
+    const prompts = received(record).filter(m => m.method === 'session/prompt')
+    assert.equal(prompts.length, 2)
+    const text = prompts[1].params.prompt[0].text
+    assert.ok(text.startsWith(autoContinue + `（没有执行）${note}\n\nPersona command policy blocked the command`))
+    assert.ok(text.includes(reason))
+  })
+
+  for (const [name, answer, prefix] of [
+    ['owner plan feedback stays bare', { approve: false, feedback: 'Revise the second step.' }, ''],
+    ['supervisor plan feedback carries provenance', { approve: false, feedback: 'Revise the second step.', answered_by: 'assistant' }, autoContinue],
+    ['manager read-only denial carries provenance', { approve: false, feedback: 'Stay in read-only mode.', reason: 'readonly_plan_exit' }, autoContinue],
+  ]) {
+    await t.test(name, async (t) => {
+      const { n, record, start, replied } = await agyRuntime(t)
+      n.resolve = () => answer
+      const askSpec = {
+        toolCall: { name: 'exit_plan_mode', rawInput: { plan: '# Plan\nInspect the report.' } },
+        options: fullOptions,
+        endOnAnswer: true,
+        followUps: [{ reply: 'I will revise the plan.' }],
+      }
+      const pid = await start(`ask-full ${JSON.stringify(askSpec)}`, { permission_mode: 'plan' })
+      await until('plan feedback follow-up settled', () => replied(pid, 'I will revise the plan.'), SLOW)
+      assert.equal(n.asked[0].kind, 'plan')
+      const prompts = received(record).filter(m => m.method === 'session/prompt')
+      assert.equal(prompts.length, 2)
+      assert.deepEqual(prompts[1].params.prompt, [{ type: 'text', text: prefix + '（没有执行）' + answer.feedback }])
+    })
+  }
 
   await t.test('Assistant gate_rule denial caps automatic follow-ups at one per user turn chain and shows a system notice when blocked again with no reply', async (t) => {
     const { n, record, start, status, replied } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })

@@ -2726,5 +2726,55 @@
         "協業"
       ]
     }
+  },
+  "briefing": {
+    "en": {
+      "name": "Daily briefing",
+      "description": "Summarize what needs your attention in your morning and evening routines."
+    },
+    "ja": {
+      "name": "毎日のまとめ",
+      "description": "朝と夜に、確認が必要なことをまとめてお知らせします。"
+    }
+  },
+  "cache-monitor": {
+    "en": {
+      "name": "Cache monitor",
+      "description": "See prompt cache hits and cold wakes on the computer running the Persona server."
+    },
+    "ja": {
+      "name": "キャッシュモニター",
+      "description": "Persona サーバーを動かしているコンピューターでプロンプトキャッシュのヒット率とコールドウェイクを確認します。"
+    }
+  },
+  "web-publishing": {
+    "en": {
+      "name": "Web publishing",
+      "description": "Publish a page and read feedback on shared reviews."
+    },
+    "ja": {
+      "name": "ウェブ公開",
+      "description": "ページを公開し、共有したレビューへのフィードバックを確認します。"
+    }
+  },
+  "deploy-health-check": {
+    "en": {
+      "name": "HTTP Health Deployment Verifier",
+      "description": "Reference read-only deployment verifier that checks an HTTPS service health endpoint for running commit or release version."
+    },
+    "ja": {
+      "name": "HTTP ヘルス デプロイ検証",
+      "description": "HTTPS サービスのヘルスエンドポイントを確認し、実行中のコミットまたはリリースバージョンを照合する、読み取り専用の参照用デプロイ検証ツールです。"
+    }
+  },
+  "deploy-release-file": {
+    "en": {
+      "name": "Release Manifest Deployment Verifier",
+      "description": "Reference read-only deployment verifier that reads a local JSON release ledger file to check deployed commits."
+    },
+    "ja": {
+      "name": "リリース台帳デプロイ検証",
+      "description": "ローカルの JSON リリース台帳ファイルを読み取り、デプロイ済みコミットを確認する、読み取り専用の参照用デプロイ検証ツールです。"
+    }
   }
 }

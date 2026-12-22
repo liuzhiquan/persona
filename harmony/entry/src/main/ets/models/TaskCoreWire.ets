@@ -110,6 +110,82 @@ export interface CoreTaskIdle {
 }
 
 /**
+ * Why a working task is working (#38669). starting: its Agent is being started; running: an Agent, or Persona itself,
+ * works on it now; background: its Agent waits on its own background work; reviewing: its Agent reported the work
+ * done and the supervisor is checking it.
+ */
+export type CoreTaskWorkingReason = "starting" | "running" | "background" | "reviewing";
+export const CORE_TASK_WORKING_REASONS: readonly CoreTaskWorkingReason[] = ["starting", "running", "background", "reviewing"];
+
+/** A CoreTaskWorkingReason this app does not know, kept as it came. */
+export interface UnknownCoreTaskWorkingReason {
+  unknown: string;
+}
+
+/** A raw CoreTaskWorkingReason: one this app knows, or UnknownCoreTaskWorkingReason with the raw value. */
+export function parseCoreTaskWorkingReason(raw: string): CoreTaskWorkingReason | UnknownCoreTaskWorkingReason {
+  const known = CORE_TASK_WORKING_REASONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const hook = TaskCoreWireDefects.unknownEnum;
+  if (hook !== null) {
+    hook("CoreTaskWorkingReason", raw);
+  }
+  const unknown: UnknownCoreTaskWorkingReason = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Why a working task is working, worked out by the manager from the same view as the phase.
+ */
+export interface CoreTaskWorking {
+  reason: CoreTaskWorkingReason;
+  /**
+   * Since when: when the Agent began starting or went to the background, or when its report came in for review.
+   * Absent while it runs (what it last did is its session's own activity) and when nothing says.
+   */
+  since?: string;
+}
+
+/**
+ * What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json
+ * OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin,
+ * steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret,
+ * form. A kind the manager does not know leaves needs out.
+ */
+export type CoreTaskNeedsKind = "decision" | "verify" | "retry" | "signin" | "steps_proposed" | "duplicate" | "question" | "plan" | "tool" | "secret" | "form";
+export const CORE_TASK_NEEDS_KINDS: readonly CoreTaskNeedsKind[] = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"];
+
+/** A CoreTaskNeedsKind this app does not know, kept as it came. */
+export interface UnknownCoreTaskNeedsKind {
+  unknown: string;
+}
+
+/** A raw CoreTaskNeedsKind: one this app knows, or UnknownCoreTaskNeedsKind with the raw value. */
+export function parseCoreTaskNeedsKind(raw: string): CoreTaskNeedsKind | UnknownCoreTaskNeedsKind {
+  const known = CORE_TASK_NEEDS_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const hook = TaskCoreWireDefects.unknownEnum;
+  if (hook !== null) {
+    hook("CoreTaskNeedsKind", raw);
+  }
+  const unknown: UnknownCoreTaskNeedsKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * What a needs_you task asks of the owner: its most urgent ask, the first the To-dos view lists.
+ */
+export interface CoreTaskNeeds {
+  kind: CoreTaskNeedsKind;
+  /** When the ask began. Absent when nothing stored says. */
+  since?: string;
+}
+
+/**
  * The task's priority level. The todos.priority column stores only the empty string (the normal default), high or low
  * (constraint todos_priority_known); the write parser also accepts the explicit alias normal and folds it to the
  * empty string. The projection maps the empty stored value to the zero value so the field is omitted, and maps a
@@ -151,6 +227,16 @@ export interface TaskSummary {
    * client then shows the phase alone.
    */
   idle?: CoreTaskIdle;
+  /**
+   * Why the task is working, on a working task. Absent on other phases and from older managers: a client then shows
+   * the phase alone.
+   */
+  working?: CoreTaskWorking;
+  /**
+   * What the task asks of the owner, on a needs_you task whose ask is known. Absent on other phases and from older
+   * managers: a client then shows the phase alone.
+   */
+  needs?: CoreTaskNeeds;
   /** The collaboration-role pipeline projection while that Labs switch is on; absent while it is off. */
   role_pipeline?: RolePipelineSummary;
   /** When the task was created. Absent when the stored row does not carry a creation time. */

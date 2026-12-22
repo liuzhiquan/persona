@@ -2313,11 +2313,26 @@ explicit user-facing actions still follow the usual visibility rules.
   visible outside folded work and calls for no owner action. A later silent finish is refused for the promoted turn.
   Existing daily-briefing totals keep their meaning; a separate exact silently-handled daily total is out of scope
   because round metrics do not record visibility.
-- **Unified background boundary (Plan A, #36137)**: with folding on, every non-user round without an active
-  owner-action demand is background activity, and consecutive such rounds merge into one fold group
-  (`transcript.FoldBackground` / `roundHasHardBoundary`). A prose conclusion, a substantive acceptance closeout or a
-  dispatch summary no longer splits a run: a routine `task_review` with `verdict:"accepted"` folds even without
-  `user_check`, without a `background:true` marker and with the Chinese closing prose. A dispatched or settled
+- **A formal reply is never folded (#38608)**: a round that ends with the assistant's written answer stays on the main
+  timeline while it streams and after it ends, whoever started it: a relay, supervision, a notice, a schedule or a
+  patrol. Only two explicit receipts fold it: a successful `supervision_finish` whose result says
+  `visibility:"silent"` (a refused, no-op or downgraded one does not count), and `schedule_run_quiet` in a scheduled
+  run. Progress text is not a formal reply: narration, a heartbeat, a runtime placeholder, a cut-off error, or words
+  followed by another work call. An automated input that arrives while the owner's turn is still working (tools called,
+  no closing record, no answer yet) belongs to that turn, so the answer after it is the owner's; a stretch that closes
+  quietly (either receipt) and writes nothing more is still its own round. The rule is `server/internal/transcript/formal_reply.go`, and
+  `web/src/lib/main-chat-fold.ts` mirrors it for live items. Moving background activity to Notifications
+  (`assistant.main_background_to_notifications`) keeps its own rule.
+- **Reply mark for older apps (#38608)**: iOS 1.0.1 folds automated rounds itself and keeps one open only for an item
+  with `supervision_user`. Pages read with `fold_background=1` and live pushes of the folding conversations therefore
+  carry that field on each formal reply (`transcript.MarkFormalReplies`, `logicalhistory/reply_marks.go`). A push marks
+  it once the round has settled, by sending the same item again in a zero-width span at the last `to_seq`. A page leaves
+  its last round unmarked while that round runs or is cut off by the page's end: it may still finish silently. Only the copy bound for the apps has it: stored items,
+  attention, badges and notifications never see it, since there the field means an explicit promotion.
+- **Unified background boundary (Plan A, #36137, narrowed by #38608)**: with folding on, every other non-user round
+  without an active owner-action demand is background activity, and consecutive such rounds merge into one fold group
+  (`transcript.FoldBackground` / `roundHasHardBoundary`). A routine `task_review` with `verdict:"accepted"` and no
+  formal reply after it folds even without `user_check` or a `background:true` marker. A dispatched or settled
   `task_plan` strip stays visible only while its Start approval card is in the active plan set (`activePlanIDs`); once
   auto-dispatched or settled it joins the adjacent background group. Scheduled follow-ups, cross-conversation relays
   and patrol inspections follow the same boundary. The fail-visible hard boundaries are only: a real user
@@ -2333,13 +2348,13 @@ explicit user-facing actions still follow the usual visibility rules.
 - **Not folded / supervision visibility** (the rule supervision rounds use, `supervisionVisible` / `fold.supervision_user`
   from `server/internal/transcript/fold_supervision.go`): a round that used `ask_user` or `notify_user` successfully, a pending
   `ask_user` while it runs, a `task_review` that needs the owner (`needs_user`, `user_check:true`, or an escalation receipt),
-  or a `supervision_finish` with user visibility. Under the unified Plan A boundary above, an autonomous accepted
-  review with a prose conclusion folds; a failed or interrupted delivery remains a terminal-error hard boundary. The full reply uses the ordinary reply bubble when the round stays open so its
+  or a `supervision_finish` with user visibility. An autonomous accepted review folds unless
+  a formal reply follows it; a failed or interrupted delivery remains a terminal-error hard boundary. The full reply uses the ordinary reply bubble when the round stays open so its
   formatting and links remain available. Its work keeps the usual collapsed summary. Intermediate narration,
   generated quiet-heartbeat acknowledgements and empty turns stay folded. A successful silent finish keeps its round
   folded unless an explicit user-visible action promoted it. The owner can also enable **Fold routine relay replies**
-  in Assistant settings. With both folding switches on, a routine `conversation_send` reply in the main chat stays
-  inside its expandable round and skips the ordinary finished notification. A direct answer or an explicitly promoted
+  in Assistant settings. With both folding switches on, a routine `conversation_send` reply in the main chat skips
+  the ordinary finished notification; the reply itself stays on the timeline (#38608). A direct answer or an explicitly promoted
   report still gets its ordinary treatment even if another conversation has already sent its next input. The manager
   checks the completed turn for Claude, Codex and runtime chats. Errors, interrupted turns and work waiting on the
   owner keep their alerts. Leaders and scheduled rounds keep their usual reply display. Delivery and hop/answer

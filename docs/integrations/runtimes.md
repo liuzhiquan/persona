@@ -710,6 +710,19 @@ to use terminal panes, hooks, and the disk history reader below.
     replying `accepted` (with post-plan mode switching) or `rejected` with the user's feedback.
   - `_cursor/ask_question` (and `cursor/ask_question`) renders a `proto.IxQuestion` card; the bridge
     also handles Cursor's `session/request_permission` fallback carrying `__ask_question_skip__`.
+- **Context observation (`preCompact`) and ~75% early warning.** Cursor ACP exposes no compact RPC and
+  reports no per-turn token usage; Cursor auto-summarizes server-side around **90%** of the context
+  window within the same `sessionId`. Persona therefore adds `preCompact` to its report-only entries in
+  `~/.cursor/hooks.json` (`server/internal/node/agentexec/cursor/cursorhooks.go`, `server/internal/nodeclient/cursorhook.go`;
+  the same `cursor-hooks.off` opt-out and `personad node cursor-hooks [status|install|uninstall]` CLI
+  apply). Unlike pane events, `preCompact` accepts pane-less ACP workers and routes directly by
+  `conversation_id`, persisting the latest per-conversation snapshot under
+  `<node-dir>/run/cursor-precompact-snapshots.json` (`server/internal/node/agentexec/cursor/cursor_precompact_store.go`). Between
+  compactions, the bridge (`server/internal/node/agentexec/cursor/cursor_context.go`) estimates context usage
+  from session items, calibrates the estimator against `PreCompact` ground truth (`context_tokens`,
+  `context_window_size`), publishes `context_tokens` / `context_window` on the session row, and emits a
+  one-shot system notice at **75%** (independent of Claude/Codex's 85% `ContextNearlyFullShare`) noting
+  that Cursor will auto-summarize around 90%. The warning gate resets after compaction or in a new session.
 
 ### Cursor CLI history
 
@@ -748,7 +761,7 @@ the live pane uses `cursor-cli-<uuid>` directly (and excludes it from `sessions.
 
 - **Hooks.** The node keeps report-only entries in Cursor's user hooks file, `~/.cursor/hooks.json`
   (`server/internal/node/agentexec/cursor/cursorhooks.go`): `<binary> hook --cursor <event>` for sessionStart, beforeSubmitPrompt,
-  beforeShellExecution, beforeMCPExecution, postToolUse, stop and sessionEnd, each with a 5-second timeout. It writes
+  beforeShellExecution, beforeMCPExecution, postToolUse, stop, sessionEnd and preCompact, each with a 5-second timeout. It writes
   them asynchronously when Cursor is enabled for this computer (Cursor CLI history is switched on or a Cursor launcher
   is configured) and Cursor is installed, or right before each Persona Cursor start, merging with the person's entries
   (kept as they are, in order; Persona's are told apart by their command). `cursor-hooks.off` in the node's directory

@@ -13,7 +13,7 @@ import { groupCloseSpaceTarget } from "../../lib/close-space";
 import { shortPath } from "../../lib/format";
 import { useFullDeviceAccess } from "../../lib/full-device-access";
 import { filterQuery, PAGE_SIZE, SessionList, type ListChangeHint, type ListFilters } from "../../lib/session-list";
-import { openNewAgent } from "../../lib/new-agent";
+import { openNewAgent } from "../../lib/new-agent-open";
 import { getState, onHubEvent, useStore } from "../../lib/store";
 import { SectionList } from "../../lib/section-list";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";

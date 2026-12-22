@@ -6,7 +6,7 @@ import type { Session } from "../../lib/types";
 import { AgyQuotaNotice } from "./AgyQuotaNotice";
 
 const { read, open, start } = vi.hoisted(() => ({ read: vi.fn(), open: vi.fn(), start: vi.fn() }));
-vi.mock("../../lib/new-agent", () => ({ openNewAgent: start }));
+vi.mock("../../lib/new-agent-open", () => ({ openNewAgent: start }));
 vi.mock("../../lib/conversation-switch", () => ({ conversationSwitchState: read }));
 vi.mock("../../lib/model-switch", () => ({ requestModelPicker: open }));
 vi.mock("./ModelPill", () => ({ assistantPickerKey: (machine: string, id: string) => `assistant:${machine}/${id}` }));

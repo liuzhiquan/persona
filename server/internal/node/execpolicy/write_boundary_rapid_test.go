@@ -122,13 +122,13 @@ func TestRapidUnknownBoundaryAlwaysDeniesProtectedWrites(t *testing.T) {
 		if d.Action() != writeboundary.Deny || d.Reason() != "policy unknown" {
 			t.Fatalf("unknown protected write decision = action %d reason %q, want Deny/unknown", d.Action(), d.Reason())
 		}
-		// A read-like command is not denied by the unknown write boundary.
-		read := unknown.Check(true, false, home, func(proto.AssistantWriteBoundary) []string { return nil },
+		// Without verified policy and OS confinement, shell tools fail closed as unknown.
+		shell := unknown.Check(true, false, home, func(proto.AssistantWriteBoundary) []string { return nil },
 			"policy unknown", func(b writeboundary.Boundary) writeboundary.Decision {
-				return b.CheckCommand(home, "ls")
+				return b.CheckTool("Bash", home, []byte(`{"command":"ls"}`))
 			})
-		if read.Action() == writeboundary.Deny {
-			t.Fatal("unknown boundary denied a read-only command")
+		if shell.Action() != writeboundary.Deny || shell.Reason() != "policy unknown" {
+			t.Fatalf("unknown boundary shell decision = action %d reason %q, want Deny/unknown", shell.Action(), shell.Reason())
 		}
 	})
 }

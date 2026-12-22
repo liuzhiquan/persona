@@ -37,6 +37,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles, ScrollStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -1223,7 +1224,7 @@ export struct WebPublishPage {
                   }
                   Text(tr(item.fileCount === 1 ? 'web_publish_file_meta' : 'web_publish_files_meta')
                     .replace('{count}', String(item.fileCount))
-                    .replace('{size}', formatWebPublishBytes(item.totalBytes)) + ' · ' + tr('web_publish_views_count').replace('{count}', String(item.views)))
+                    .replace('{size}', formatWebPublishBytes(item.totalBytes)) + ' · ' + formatCount(tr, 'web_publish_views_count_one', 'web_publish_views_count', item.views))
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('caption'))
                     .maxFontScale(Tokens.typeMaxScale('caption'))

@@ -1,6 +1,7 @@
 import { FrameCallback } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { SessionSpace, SessionSpaceTab } from '../models/SessionSpace';
@@ -120,7 +121,7 @@ export struct SessionSpaceTabs {
   @Builder picker() {
     Column() {
       Row() {
-        Text(tr('project_agent_count').replace('{count}',String(this.space.tabs.length)))
+        Text(formatCount(tr, 'wave117_project_agent_count_one', 'project_agent_count', this.space.tabs.length))
           .fontSize(Tokens.typeSize('pageTitle',this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('pageTitle'))
           .maxFontScale(Tokens.typeMaxScale('pageTitle'))
@@ -220,7 +221,9 @@ export struct SessionSpaceTabs {
             }
           }
         }.constraintSize({minWidth:44,minHeight:44}).padding(0).backgroundColor(Color.Transparent).flexShrink(0)
-          .accessibilityText(tr(this.waiting ? 'header_space_needs' : this.space.tabs.length===1 ? 'header_space_one' : 'header_space_count').replace('{count}',String(this.space.tabs.length)))
+          .accessibilityText(this.waiting
+            ? formatCount(tr, 'header_space_needs_one', 'header_space_needs', this.space.tabs.length)
+            : formatCount(tr, 'header_space_one', 'header_space_count', this.space.tabs.length))
           .onClick(()=>{this.pickerOwner=this.stamp();this.pickerShown=true;}).id('session.siblings.all')
           .bindSheet($$this.pickerShown,this.picker(),{height:SheetSize.MEDIUM,detents:[SheetSize.MEDIUM,SheetSize.LARGE],dragBar:true,showClose:false})
       } else {

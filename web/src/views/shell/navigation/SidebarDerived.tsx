@@ -814,7 +814,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         {(chats || showWorkTabs) && (
           <div data-sidebar-workspace className="mt-2 border-t border-line pt-2">
             {chats && (
-              <div className="mb-1.5 flex items-start gap-0.5">
+              <div data-conv-variant={convPlacement.variant} className="mb-1.5 flex items-start gap-0.5">
                 <div className="min-w-0 flex-1">
                   {narrow ? (
                     <PersonaRow {...mainChat} row />
@@ -848,7 +848,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
             )}
 
             {chats && primaryTab === "chats" && (
-              <div data-sidebar-chats-panel className="flex flex-col gap-1.5">
+              <div data-sidebar-chats-panel data-conv-variant={convPlacement.variant} className="flex flex-col gap-1.5">
                 <SidebarFilterSegments
                   label={t("sidebar.camp_chats")}
                   value={effectiveChatSubTab}

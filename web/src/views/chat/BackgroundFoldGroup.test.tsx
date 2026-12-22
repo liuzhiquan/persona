@@ -41,6 +41,8 @@ const relayInput = (id: string, seq: number, ts: string, title = "Release desk")
 const answer = (id: string, seq: number, ts: string, text: string): Item => ({
   id, seq, ts, role: "assistant", kind: "text", text,
 });
+/** The last words of a round that folds: with a formal reply it would stay on the main timeline (#38608). */
+const folded = (...args: Parameters<typeof answer>): Item => ({ ...answer(...args), narration: true });
 const ownerMsg = (id: string, seq: number, ts: string, text: string): Item => ({
   id, seq, ts, role: "user", kind: "text", text, client_msg_id: `owner-${seq}`,
 });
@@ -110,11 +112,11 @@ describe("BackgroundFoldGroup", () => {
     supervisionInput("s1-u#0", 1, at("2026-12-08T09:10:00Z")),
     { id: "s1-tu#0", seq: 2, ts: at("2026-12-08T09:10:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: "Read", tool_input: { file_path: "/tmp/fictional.txt" } },
     { id: "s1-tr#0", seq: 3, ts: at("2026-12-08T09:10:03Z"), role: "user", kind: "tool_result", tool_use_id: "c1", text: "ok" },
-    answer("s1-a#0", 4, at("2026-12-08T09:10:10Z"), "First supervision conclusion."),
+    folded("s1-a#0", 4, at("2026-12-08T09:10:10Z"), "First supervision conclusion."),
     supervisionInput("s2-u#0", 5, at("2026-12-08T09:20:00Z")),
-    answer("s2-a#0", 6, at("2026-12-08T09:20:05Z"), "Second supervision conclusion."),
+    folded("s2-a#0", 6, at("2026-12-08T09:20:05Z"), "Second supervision conclusion."),
     relayInput("r1-u#0", 7, at("2026-12-08T09:30:00Z")),
-    answer("r1-a#0", 8, at("2026-12-08T09:30:12Z"), "Relay sync archived."),
+    folded("r1-a#0", 8, at("2026-12-08T09:30:12Z"), "Relay sync archived."),
   ];
 
   it("stays collapsed by default with zero expanded DOM nodes and restrained single-line summary", async () => {
@@ -139,7 +141,7 @@ describe("BackgroundFoldGroup", () => {
     expect(host.textContent).not.toContain("Routed internal note");
 
     // Single round and running round summaries + en/ja localization
-    const single = buildFoldLines([relayInput("only-u#0", 1, at("2026-12-08T09:40:00Z")), answer("only-a#0", 2, at("2026-12-08T09:40:05Z"), "Done")]);
+    const single = buildFoldLines([relayInput("only-u#0", 1, at("2026-12-08T09:40:00Z")), folded("only-a#0", 2, at("2026-12-08T09:40:05Z"), "Done")]);
     expect(summarizeBackgroundGroup(single)).toBe("后台汇报 · 对话同步");
     const running: BackgroundFoldLine[] = [...foldLines, { ...single[0]!, id: "live-round", live: true }];
     expect(summarizeBackgroundGroup(running)).toBe("后台处理中 · 4 条汇报");
@@ -222,7 +224,7 @@ describe("BackgroundFoldGroup", () => {
       { id: "s2-tu#0", seq: 5, role: "assistant", kind: "tool_use", tool_use_id: "c2", tool_name: "task_review", tool_input: { verdict: "accepted" } },
       { id: "s2-tr#0", seq: 6, role: "user", kind: "tool_result", tool_use_id: "c2", text: '{"background":true,"task_title":"Release notes"}' },
       { id: "n-u#0", seq: 7, role: "user", kind: "text", text: "Internal notice", source: { kind: "notice", title: "Persona" } },
-      answer("n-a#0", 8, time, "**Update published.**"),
+      folded("n-a#0", 8, time, "**Update published.**"),
     ]);
     expect(lines).toHaveLength(3);
     renderGroup(lines);
@@ -355,9 +357,9 @@ describe("groupAssistantLines background coalescing across empty day dividers", 
       ownerMsg("u1#0", 1, at("2026-11-01T10:00:00Z"), "Day 1 request"),
       answer("a1#0", 2, at("2026-11-01T10:00:10Z"), "Day 1 reply"),
       supervisionInput("bg1#0", 3, at("2026-11-01T15:00:00Z")),
-      answer("bg1-a#0", 4, at("2026-11-01T15:00:10Z"), "Bg 1"),
+      folded("bg1-a#0", 4, at("2026-11-01T15:00:10Z"), "Bg 1"),
       relayInput("bg2#0", 5, at("2026-11-02T10:00:00Z")),
-      answer("bg2-a#0", 6, at("2026-11-02T10:00:10Z"), "Bg 2"),
+      folded("bg2-a#0", 6, at("2026-11-02T10:00:10Z"), "Bg 2"),
       ownerMsg("u2#0", 7, at("2026-11-03T10:00:00Z"), "Day 3 request"),
       answer("a2#0", 8, at("2026-11-03T10:00:10Z"), "Day 3 reply"),
     ];
@@ -378,9 +380,9 @@ describe("groupAssistantLines background coalescing across empty day dividers", 
       ownerMsg("u1#0", 1, at("2026-11-01T10:00:00Z"), "Day 1 request"),
       answer("a1#0", 2, at("2026-11-01T10:00:10Z"), "Day 1 reply"),
       supervisionInput("bg1#0", 3, at("2026-11-01T15:00:00Z")),
-      answer("bg1-a#0", 4, at("2026-11-01T15:00:10Z"), "Bg 1"),
+      folded("bg1-a#0", 4, at("2026-11-01T15:00:10Z"), "Bg 1"),
       relayInput("bg2#0", 5, at("2026-11-02T08:00:00Z")),
-      answer("bg2-a#0", 6, at("2026-11-02T08:00:10Z"), "Bg 2"),
+      folded("bg2-a#0", 6, at("2026-11-02T08:00:10Z"), "Bg 2"),
       ownerMsg("u2#0", 7, at("2026-11-02T10:00:00Z"), "Day 2 request"),
       answer("a2#0", 8, at("2026-11-02T10:00:10Z"), "Day 2 reply"),
     ];
@@ -398,9 +400,9 @@ describe("groupAssistantLines background coalescing across empty day dividers", 
   it("drops a trailing empty day divider after coalesced tail background rounds and splits on visible cards", () => {
     const items: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-11-01T15:00:00Z")),
-      answer("bg1-a#0", 2, at("2026-11-01T15:00:10Z"), "Bg 1"),
+      folded("bg1-a#0", 2, at("2026-11-01T15:00:10Z"), "Bg 1"),
       relayInput("bg2#0", 3, at("2026-11-02T09:00:00Z")),
-      answer("bg2-a#0", 4, at("2026-11-02T09:00:10Z"), "Bg 2"),
+      folded("bg2-a#0", 4, at("2026-11-02T09:00:10Z"), "Bg 2"),
     ];
     const lines = chatLines(items, { background: true, main: true, pushGrading: true });
     const grouped = groupAssistantLines(displayLines(lines, []));
@@ -415,7 +417,7 @@ describe("groupAssistantLines background coalescing across empty day dividers", 
     expect(splitByCard.filter((g) => g.kind === "background_group")).toHaveLength(2);
 
     // Legacy supervision lines without foldCategory stay ordinary chat rows
-    const legacy = chatLines([supervisionInput("leg#0", 1, at("2026-11-01T15:00:00Z")), answer("leg-a#0", 2, at("2026-11-01T15:00:10Z"), "Ok")], { main: false });
+    const legacy = chatLines([supervisionInput("leg#0", 1, at("2026-11-01T15:00:00Z")), folded("leg-a#0", 2, at("2026-11-01T15:00:10Z"), "Ok")], { main: false });
     const legacyDisp: DisplayLine[] = [{ kind: "chat", id: legacy[0]!.id, line: legacy[0]! }];
     expect(groupAssistantLines(legacyDisp)).toEqual(legacyDisp);
   });
@@ -523,9 +525,9 @@ describe("groupAssistantLines coalescing automated feed notices and auto-section
       ownerMsg("u1#0", 1, at("2026-12-10T09:00:00Z"), "Keep an eye on the release PR."),
       answer("a1#0", 2, at("2026-12-10T09:00:05Z"), "Watching the release PR."),
       supervisionInput("bg1#0", 3, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 4, at("2026-12-10T09:10:10Z"), "First background check clear."),
+      folded("bg1-a#0", 4, at("2026-12-10T09:10:10Z"), "First background check clear."),
       relayInput("bg2#0", 5, at("2026-12-10T09:30:00Z")),
-      answer("bg2-a#0", 6, at("2026-12-10T09:30:10Z"), "Second background check clear."),
+      folded("bg2-a#0", 6, at("2026-12-10T09:30:10Z"), "Second background check clear."),
       ownerMsg("u2#0", 7, at("2026-12-10T10:00:00Z"), "What is the current status?"),
       answer("a2#0", 8, at("2026-12-10T10:00:05Z"), "Everything is green."),
     ];
@@ -610,9 +612,9 @@ describe("groupAssistantLines coalescing automated feed notices and auto-section
   it("keeps a failed Inbox forward receipt out of background groups and splits the run around it", () => {
     const items: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
       supervisionInput("bg2#0", 3, at("2026-12-10T09:20:00Z")),
-      answer("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
     ];
     const lines = chatLines(items, { background: true, main: true, pushGrading: true });
     const ok1 = inboxForward("f-ok-1", at("2026-12-10T09:11:00Z"), "forwarded");
@@ -634,9 +636,9 @@ describe("groupAssistantLines coalescing automated feed notices and auto-section
   it("never folds manual section dividers, owner answer relays, user-authored routed messages, decision cards, or standalone auto-sections", () => {
     const items: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
       supervisionInput("bg2#0", 3, at("2026-12-10T09:20:00Z")),
-      answer("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
     ];
     const [bg1, bg2] = buildFoldLines(items);
     const dBg1: DisplayLine = { kind: "chat", id: bg1!.id, line: bg1! };
@@ -709,9 +711,9 @@ describe("groupAssistantLines coalescing automated feed notices and auto-section
     // Failed outbox anchor on a later background round breaks the coalesced run before that round
     const [bg1, bg2] = buildFoldLines([
       supervisionInput("a1#0", 1, at("2026-12-10T09:10:00Z")),
-      answer("a1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("a1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
       supervisionInput("a2#0", 3, at("2026-12-10T09:20:00Z")),
-      answer("a2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("a2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
     ]);
     const anchored = groupAssistantLines([
       { kind: "chat", id: bg1!.id, line: bg1! },
@@ -861,9 +863,9 @@ describe("groupAssistantLines Plan A settled dispatched task/plan coalescing (#3
       ownerMsg("u1#0", 1, at("2026-12-10T09:00:00Z"), "Kick off work."),
       answer("a1#0", 2, at("2026-12-10T09:00:05Z"), "Started."),
       supervisionInput("bg1#0", 3, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 4, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("bg1-a#0", 4, at("2026-12-10T09:10:05Z"), "Bg 1"),
       relayInput("bg2#0", 5, at("2026-12-10T09:20:00Z")),
-      answer("bg2-a#0", 6, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("bg2-a#0", 6, at("2026-12-10T09:20:05Z"), "Bg 2"),
       ownerMsg("u2#0", 7, at("2026-12-10T10:00:00Z"), "Status?"),
       answer("a2#0", 8, at("2026-12-10T10:00:05Z"), "All done."),
     ];
@@ -1006,9 +1008,9 @@ describe("groupAssistantLines Plan A settled dispatched task/plan coalescing (#3
     // a closed covering to-do lets all three coalesce into one group.
     const bgItems: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
       relayInput("bg2#0", 3, at("2026-12-10T09:20:00Z")),
-      answer("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
     ];
     const bgLines = chatLines(bgItems, { background: true, main: true, pushGrading: true });
     const midPlan: FeedItem = {
@@ -1029,9 +1031,9 @@ describe("groupAssistantLines Plan A settled dispatched task/plan coalescing (#3
   it("splits adjacent background folds around an active/failed task but absorbs a terminal one (#36137)", () => {
     const bgItems: Item[] = [
       supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
-      answer("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
       relayInput("bg2#0", 3, at("2026-12-10T09:20:00Z")),
-      answer("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
+      folded("bg2-a#0", 4, at("2026-12-10T09:20:05Z"), "Bg 2"),
     ];
     const bgLines = chatLines(bgItems, { background: true, main: true, pushGrading: true });
     const midFeed = dispatchedTaskFeed("t-mid", at("2026-12-10T09:15:00Z"));

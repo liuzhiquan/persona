@@ -38,6 +38,7 @@ import type {
 } from '../core/AssistantChartV17';
 import { resolveV35Palette } from '../core/ViewV14Render';
 import { Colors } from '../design/Colors';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
@@ -682,8 +683,8 @@ export struct AssistantChartV17View {
       kindLine: tr('chart_v17_kind_line'),
       kindArea: tr('chart_v17_kind_area'),
       titledTemplate: tr('chart_v17_titled'),
-      summaryTemplate: tr('chart_v17_summary'),
-      summarySeriesTemplate: tr('chart_v17_summary_series'),
+      summaryTemplate: tr(isSingularCount(chart.labels.length) ? 'chart_v17_summary_one' : 'chart_v17_summary'),
+      summarySeriesTemplate: tr(isSingularCount(chart.labels.length) ? 'chart_v17_summary_series_one' : 'chart_v17_summary_series'),
       seriesSep: tr('chart_v17_series_sep'),
       referencesTemplate: tr('chart_v17_references'),
       referenceLineTemplate: tr('chart_v17_reference_line'),

@@ -1193,7 +1193,8 @@
     flex-wrap: wrap;
     padding-block: 10px;
   }
-  .task-tabbed-bar:has(.tasks-core-breadcrumb) > :first-child { flex-basis: 100%; }
+  /* the row that holds it, named by its own :has(): "> :first-child" after a :has() is any element (#38721) */
+  .task-tabbed-bar > div:has(> .tasks-core-breadcrumb) { flex-basis: 100%; }
   .task-tabbed-bar > :last-child { flex-wrap: wrap; max-width: 100%; }
   .task-overview-side .task-detail-repo-item > div { max-width: 100%; flex-wrap: wrap; }
   .task-detail-tabs .task-detail-spec, .task-overview-panel,

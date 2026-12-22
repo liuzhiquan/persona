@@ -291,6 +291,7 @@ func newTodoServer(t *testing.T) *todoServer {
 		defer ts.mu.Unlock()
 		if strings.Contains(r.URL.Path, "/todo_missing/") {
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"task_not_found","error":"task is gone"}`))
 			return
 		}
 		var body OutcomeDecisionPayload
