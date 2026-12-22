@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota/opencodeusage"
 	"github.com/nwverse/persona/server/internal/sqlitecli"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/usagemeter/opencodeusage"
 )
 
 // OpencodeDB locates the local OpenCode database.

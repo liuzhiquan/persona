@@ -1,6 +1,10 @@
 package prompts
 
-import "slices"
+import (
+	"crypto/sha256"
+	"slices"
+	"strings"
+)
 
 // The supervision digest (RenderSupervise) groups a task's signals and shares their context; its types stay in
 // assistant.go.
@@ -74,4 +78,62 @@ func shareSuperviseContext(task []SuperviseEntry) {
 			task[i].Last, task[i].Closeout = "", nil
 		}
 	}
+}
+
+// SupervisionDecisions records only the exact rendered prefix a live supervisor has received.
+// The digest covers the task identity, title, instructions, numbering and decision details.
+type SupervisionDecisions struct {
+	size   int
+	digest [sha256.Size]byte
+}
+
+// SupervisionDecisionDelta shortens only the decision rows. The manager puts the task marker
+// immediately after the trusted heading and only for a single continuing task with decisions.
+// Old, spilled and ambiguous messages pass through unchanged, including all card text.
+func SupervisionDecisionDelta(text string, seen SupervisionDecisions) (string, SupervisionDecisions) {
+	const (
+		marker = "\n<persona-decision-history task=\""
+		open   = "\n   <persona-context kind=\"context\" title=\""
+		end    = "\n   </persona-context>"
+		rows   = "\n   \n   "
+	)
+	if strings.Count(text, marker) != 1 {
+		return text, SupervisionDecisions{}
+	}
+	header := SupervisionEventHeader(text)
+	rest, ok := strings.CutPrefix(text, header+marker)
+	if !ok || strings.Count(header, "\n<persona-supervision level=") != 1 {
+		return text, SupervisionDecisions{}
+	}
+	if strings.Count(text, open) != 1 || strings.Count(text, end) != 1 {
+		return text, SupervisionDecisions{}
+	}
+	task, _, ok := strings.Cut(rest, "\" />\n")
+	if !ok || task == "" || strings.Contains(task, "\n") {
+		return text, SupervisionDecisions{}
+	}
+	start := strings.Index(text, open)
+	stop := strings.Index(text, end)
+	if start < len(header)+len(marker) || start >= stop {
+		return text, SupervisionDecisions{}
+	}
+	block := text[start:stop]
+	// todo/decisions separates numbered rows with a blank line. Continuations
+	// in decision text are indented further and cannot start another row.
+	first := strings.Index(block, rows+"1. ")
+	if first < 0 {
+		return text, SupervisionDecisions{}
+	}
+	fingerprint := func(prefix string) SupervisionDecisions {
+		return SupervisionDecisions{size: len(prefix), digest: sha256.Sum256([]byte(task + "\x00" + prefix))}
+	}
+	next := fingerprint(block)
+	if seen.size <= first || seen.size > len(block) || fingerprint(block[:seen.size]) != seen {
+		return text, next
+	}
+	tail := block[seen.size:]
+	if tail != "" && !strings.HasPrefix(tail, rows) {
+		return text, next
+	}
+	return text[:start+first] + render("assistant/supervise_decision_delta", tail) + text[stop:], next
 }

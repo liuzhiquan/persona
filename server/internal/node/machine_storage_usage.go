@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 
-	machineops "github.com/nwverse/persona/server/internal/machineops"
+	machineops "github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )

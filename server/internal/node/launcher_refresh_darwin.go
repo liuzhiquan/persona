@@ -3,7 +3,7 @@ package node
 import (
 	"golang.org/x/sys/unix"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
 func managedLauncherProcessEnv(pid int) map[string]string {

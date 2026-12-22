@@ -11,6 +11,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onUIPlacementMessage: () => () => {},
   onAppSocket: () => () => {},
   getState: () => ({ features: ["terminal_stream", "terminal_control"], conn: hub.conn, machines: hub.machines }),
   isOpen: () => hub.open,

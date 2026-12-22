@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -180,8 +181,8 @@ func TestChannelRoutingModes(t *testing.T) {
 			t.Fatalf("PUT per_group_and_topic: %d %s", rec.Code, rec.Body.String())
 		}
 
-		topicA, topicB := channelTopicRouteKey("oc_gA", "omt_1"), channelTopicRouteKey("oc_gB", "omt_1")
-		groupA, groupB := channelGroupRouteKey("oc_gA"), channelGroupRouteKey("oc_gB")
+		topicA, topicB := channelroute.TopicKey("oc_gA", "omt_1"), channelroute.TopicKey("oc_gB", "omt_1")
+		groupA, groupB := channelroute.GroupKey("oc_gA"), channelroute.GroupKey("oc_gB")
 		legacy := "legacy_chat:root_1"
 		sessions := map[string]string{"": "m1"}
 		used := map[string]bool{"m1": true}
@@ -222,7 +223,7 @@ func TestChannelRoutingModes(t *testing.T) {
 		s.channelReceive("examplechat", channel.Message{
 			ID: "m_gA_new", Text: "/new", ChatID: "oc_gA", ChatKind: channel.ChatKindGroup,
 		}, "")
-		if boundThread(s, channelGroupRouteKey("oc_gA")) != "" {
+		if boundThread(s, channelroute.GroupKey("oc_gA")) != "" {
 			t.Fatal("/new in group did not unbind group conversation")
 		}
 		if rt, err := s.channelTarget(ctx, "examplechat"); err != nil || !rt.main {
@@ -270,7 +271,7 @@ func TestChannelRoutingModes(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		topicSess := boundThread(s, channelTopicRouteKey("oc_g1", "omt_1"))
+		topicSess := boundThread(s, channelroute.TopicKey("oc_g1", "omt_1"))
 		if f.sent() != 1 || topicSess == "" {
 			t.Fatalf("per_topic topic: starts=%d sess=%q", f.sent(), topicSess)
 		}
@@ -304,7 +305,7 @@ func TestChannelThreadIdleHoursRotationAndPruning(t *testing.T) {
 	groupMsg := func(id string) channel.Message {
 		return channel.Message{ID: id, Text: id, ChatID: "oc_g1", ChatKind: channel.ChatKindGroup}
 	}
-	groupKey := channelGroupRouteKey("oc_g1")
+	groupKey := channelroute.GroupKey("oc_g1")
 
 	// t=0: starts s1.
 	if err := s.channelForward(ctx, "examplechat", groupMsg("m1")); err != nil {
@@ -379,7 +380,7 @@ func TestChannelThreadIdleHoursRotationAndPruning(t *testing.T) {
 		t.Fatalf("PUT 1000: %d %s", rec.Code, rec.Body.String())
 	}
 	clock.advance(35 * 24 * time.Hour) // 840h: > 30d (720h), < 1000h
-	s.seedThreadBinding("examplechat", channelGroupRouteKey("oc_other"), "server", "s_other")
+	s.seedThreadBinding("examplechat", channelroute.GroupKey("oc_other"), "server", "s_other")
 	if got := boundThread(s, groupKey); got != s3 {
 		t.Fatalf("binding with 1000h timeout was pruned at 35d: got %q want %q", got, s3)
 	}

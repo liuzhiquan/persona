@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"os"
 	"path/filepath"
 	"strings"

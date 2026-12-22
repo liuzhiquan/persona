@@ -337,6 +337,7 @@ function buildVisibilityContext(model: ClientModel): SettingsV2VisibilityContext
   });
   return {
     pairedHub: !!model.profile.id && !model.demo,
+    connected: model.connected && !!model.profile.id && !model.demo,
     features: model.features,
     hasScreenSharing: screenSharing,
     hasAlarms: canIUse('SystemCapability.Notification.ReminderAgent')

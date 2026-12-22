@@ -5,7 +5,7 @@ import (
 
 	"pgregory.net/rapid"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/turnfsm"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/turnfsm"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

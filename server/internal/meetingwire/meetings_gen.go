@@ -119,11 +119,14 @@ type MeetingsUpcoming struct {
 	Until     time.Time               `json:"until"`
 }
 
-// MeetingCalendarGrantRequest: POST /api/v1/meetings/calendar-grant: start (or join) the one-tap authorization that
-// lets the hub read the owner's calendar at provider. Send it only when the owner taps Allow while that provider's
-// calendar is needs_grant without grant_pending.
+// MeetingCalendarGrantRequest: POST /api/v1/meetings/calendar-grant: start (or join) the authorization that lets the
+// hub read the owner's calendar at provider (device flow, or browser OAuth when tokens come from an extension). Send
+// it only when the owner taps Allow while that provider's calendar is needs_grant without grant_pending. redirect_uri
+// is optional: the web client's OAuth return URL when browser authorization runs (omitted by native clients; the hub
+// derives public_url + return path).
 type MeetingCalendarGrantRequest struct {
-	Provider MeetingProviderID `json:"provider"`
+	Provider    MeetingProviderID `json:"provider"`
+	RedirectUri string            `json:"redirect_uri,omitempty"`
 }
 
 // MeetingCalendarGrant: the authorization's page: the client renders it as a link the owner taps (a page opened after

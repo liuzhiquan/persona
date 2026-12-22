@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/assistantskills"
@@ -34,10 +33,9 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
-	"github.com/nwverse/persona/server/internal/machineops"
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
@@ -47,6 +45,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookreceipt"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
+	"github.com/nwverse/persona/server/internal/node/machineops"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -55,6 +55,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -67,8 +69,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/sessionexec"
-	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/stoploss"
 	"github.com/nwverse/persona/server/internal/streams"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -1193,7 +1193,7 @@ func (n *Node) recoverAssistantTasksAfterConfig(ctx context.Context, send func(i
 // Inbox session would be indistinguishable from an ordinary one and could recover with ordinary built-in tools.
 // Keep its lost tasks for the next connection instead. A known ordinary record retains the older-hub fallback.
 func (n *Node) recoverAssistantSend(ctx context.Context, id, text string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second) // covers the Persona tools wait (65s) and one reload (45s)
 	defer cancel()
 	if err := n.stopLoss.WaitReady(ctx); err != nil {
 		return err

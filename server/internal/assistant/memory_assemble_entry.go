@@ -76,36 +76,9 @@ func (s *Service) memoryEntryUses(ctx context.Context, entries []proto.Assistant
 		}
 	}
 	return func(e proto.AssistantEntry) infoUse {
-		sid := e.Source.Session
-		track, trackKnown := e.OriginSpace, true
-		if sid != "" {
-			told := spaces[sid]
-			switch {
-			case told.known && told.space != track:
-				track, trackKnown = told.space, track == ""
-			case !told.known && track == "":
-				track, trackKnown = entryTrackUnknown, false
-			}
-		}
-		cats, ok := normalCategories(e.Category)
-		f := floorOf(track)
-		known := ok && f.ok && trackKnown
-		if len(cats) == 0 {
-			tagged := false
-			for _, r := range rows[sid] {
-				tagged = true
-				if !r.RemovedByUser {
-					cats = append(cats, r.Category)
-				}
-			}
-			if tagging {
-				known = known && readOK && tagged && !s.infoTagWaiting.Has(sid)
-			} else {
-				known = known && (sid == "" || readOK)
-			}
-		}
-		cats, _ = normalCategories(append(cats, f.cats...))
-		return infoUse{Categories: cats, Known: known, SourceTrack: track}
+		told := spaces[e.Source.Session]
+		return memoryapp.ClassifyEntry(e, told.space, told.known, tagging, readOK, s.infoTagWaiting.Has(e.Source.Session), rows[e.Source.Session],
+			func(space string) ([]string, bool) { f := floorOf(space); return f.cats, f.ok }, normalCategories)
 	}
 }
 

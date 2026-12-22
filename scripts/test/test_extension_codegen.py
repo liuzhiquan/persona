@@ -206,6 +206,16 @@ class ExtensionCodegenTests(unittest.TestCase):
             r"actions: \[ExtensionNotifyAction\]\? = nil, category: ExtensionNotificationCategoryID\? = nil\)",
         )
 
+    def test_swift_union_splits_equality_and_hashing_into_never_inlined_helpers(self):
+        # #38731: compiler-synthesized Equatable / Hashable on large tagged unions allocates stack slots for every
+        # variant simultaneously in -Onone builds. Generated Swift unions must dispatch == and hash(into:) through
+        # one indirect function value into @inline(never) per-variant helpers.
+        swift = GEN.gen_swift(GEN.for_apps(GEN.load()))
+        self.assertIn("public static func == (lhs: Self, rhs: Self) -> Bool {", swift)
+        self.assertIn("private static func equalText(_ lhs: Self, _ rhs: Self) -> Bool {", swift)
+        self.assertIn("public func hash(into hasher: inout Hasher) {", swift)
+        self.assertIn("private static func hashText(_ value: Self, into hasher: inout Hasher) {", swift)
+
 
 if __name__ == "__main__":
     unittest.main()

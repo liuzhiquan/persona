@@ -3,7 +3,7 @@ package node
 import (
 	"slices"
 
-	agytext "github.com/nwverse/persona/server/internal/agentexec/agy/agyfulltext"
+	agytext "github.com/nwverse/persona/server/internal/node/agentexec/agy/agyfulltext"
 )
 
 func agyTruncatedText(s *agyStep, field string) (string, bool) {

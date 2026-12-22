@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
 // Windows platform files classify PowerShell 7 separately from refused legacy shells.

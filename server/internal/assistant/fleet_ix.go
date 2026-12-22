@@ -2902,14 +2902,7 @@ func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
 		// Detaching ended the earlier instance of this dialog. The first
 		// explicit escalation after reconnect must still be able to post it.
 		s.chans.mu.Lock()
-		if endedAt, ok := s.chans.endedOccurrence[ix.ID]; ok {
-			if !endedAt.Equal(ix.CreatedAt) {
-				delete(s.chans.ended, ix.ID)
-				delete(s.chans.endedOccurrence, ix.ID)
-			}
-		} else if ended, ok := s.chans.ended[ix.ID]; ok && ended.Before(ix.CreatedAt) {
-			delete(s.chans.ended, ix.ID)
-		}
+		s.chans.mem.ReopenScreenEnd(ix)
 		s.chans.mu.Unlock()
 	}
 	s.show(shown)

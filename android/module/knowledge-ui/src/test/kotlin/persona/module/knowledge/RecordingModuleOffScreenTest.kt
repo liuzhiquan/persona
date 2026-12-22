@@ -158,13 +158,18 @@ class RecordingModuleOffScreenTest {
                 }
             }
         }
-        // No hello yet: on.
-        rule.waitUntilExactlyOneExists(hasTestTag("minutes-make"), 10_000)
+        // No hello yet (default-off opt-in): off, keeping stored transcript readable.
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("minutes-make").assertCountEquals(0)
+        rule.onNodeWithText(transcriptLine).assertExists()
         for ((hello, on) in listOf(
-            setOf("extensions") to true,
+            setOf("extensions") to false, // older hub without `modules` marker cannot opt in
             setOf("modules", "module.knowledge-ui") to false,
             setOf("modules", "module.knowledge-ui", "module.recording") to true,
-            setOf("module.knowledge-ui") to true,
+            emptySet<String>() to false, // disconnected / switching -> fail-closed
+            setOf("module.knowledge-ui") to false,
+            setOf("module.recording") to false, // missing `modules` marker -> fail-closed
+            setOf("modules", "module.knowledge-ui", "module.recording") to true,
         )) {
             rule.runOnIdle { features = hello }
             rule.waitForIdle()

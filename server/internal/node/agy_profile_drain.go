@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	archiveops "github.com/nwverse/persona/server/internal/machineops/local/archive"
+	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

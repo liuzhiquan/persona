@@ -325,7 +325,7 @@ func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPrev
 		return
 	}
 
-	body, err := h.readArtifactBlob(matched.SHA256)
+	body, err := h.artifacts.blobs.Read(h.artifactDataDir(), matched.SHA256)
 	if err != nil {
 		artifactNotFound(w, r)
 		return
@@ -368,7 +368,7 @@ func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPrev
 	}
 
 	if !isPreview && r.Method == http.MethodGet && cleaned == entryPath {
-		h.recordArtifactView(artifactID, now)
+		h.artifacts.views.Record(artifactID, now)
 	}
 
 	w.WriteHeader(http.StatusOK)

@@ -1,5 +1,5 @@
 // Inline Region Quick-Edit Popover portal anchored next to a clicked PreviewZone on the canvas.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
@@ -66,6 +66,10 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
 
   const [dragSubject, setDragSubject] = useState<DragSubject | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: "before" | "after" } | null>(null);
+  const [navOrderLock, setNavOrderLock] = useState<{
+    session: typeof regionPopover;
+    keys: readonly string[];
+  } | null>(null);
 
   const dismiss = useCallback(() => setRegionPopover(null), [setRegionPopover]);
   const regionPopoverCoords = useRegionPopoverPosition({
@@ -80,6 +84,53 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const popoverIsPrivate = regionPopover?.regionId === COMPOSER_SAVED_PROMPTS_REGION;
   const popoverResolved = !popoverIsPrivate && regionPopover ? regionsById.get(regionPopover.regionId) : undefined;
   const popoverCanRender = Boolean(regionPopover && (popoverIsPrivate || popoverResolved) && typeof document !== "undefined");
+  const isGroupedNavPopover = Boolean(
+    popoverCanRender && !popoverIsPrivate && popoverResolved?.region.containerKind === "grouped_nav",
+  );
+
+  const currentNavPages = useMemo(
+    () => [
+      ...navArrangement.top,
+      ...navArrangement.groups.flatMap((g) => g.pages),
+      ...navArrangement.more,
+    ],
+    [navArrangement],
+  );
+
+  // Lock sidebar page row order for the lifetime of an open quick-edit popover so changing
+  // a page's group select never causes rows to jump up or down mid-edit.
+  const navOrderedPages = useMemo(() => {
+    if (!isGroupedNavPopover) return currentNavPages;
+    const byKey = new Map(currentNavPages.map((p) => [p.k, p]));
+    const lockedKeys = navOrderLock && navOrderLock.session === regionPopover ? navOrderLock.keys : null;
+    if (!lockedKeys) return currentNavPages;
+    const kept = lockedKeys.flatMap((key) => {
+      const page = byKey.get(key);
+      return page ? [page] : [];
+    });
+    const seen = new Set(kept.map((p) => p.k));
+    const added = currentNavPages.filter((page) => !seen.has(page.k));
+    return [...kept, ...added];
+  }, [currentNavPages, isGroupedNavPopover, navOrderLock, regionPopover]);
+
+  useEffect(() => {
+    if (!isGroupedNavPopover || !regionPopover) {
+      setNavOrderLock((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const nextKeys = navOrderedPages.map((p) => p.k);
+    setNavOrderLock((prev) => {
+      if (
+        prev &&
+        prev.session === regionPopover &&
+        prev.keys.length === nextKeys.length &&
+        prev.keys.every((k, idx) => k === nextKeys[idx])
+      ) {
+        return prev;
+      }
+      return { session: regionPopover, keys: nextKeys };
+    });
+  }, [isGroupedNavPopover, navOrderedPages, regionPopover]);
 
   if (!popoverCanRender || !regionPopover) return null;
 
@@ -94,12 +145,6 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const showIndentControl = Boolean(!popoverIsPrivate && popoverResolved?.indentChoices && popoverResolved?.indent);
 
   const variants = popoverResolved ? visibleRegionVariants(popoverResolved) : [];
-
-  const navOrderedPages = [
-    ...navArrangement.top,
-    ...navArrangement.groups.flatMap((g) => g.pages),
-    ...navArrangement.more,
-  ];
 
   return createPortal(
     <div

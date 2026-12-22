@@ -5,14 +5,14 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // Managed Antigravity profile registry constants and the thin node-side adapter.
 // The registry format, validation, home preparation, login/status and remove
-// state machine live in agentexec/agy/profile; the node root keeps the
+// state machine live in node/agentexec/agy/profile; the node root keeps the
 // *Node launch wiring and injects the local socket drain and CLI finder.
 
 const (

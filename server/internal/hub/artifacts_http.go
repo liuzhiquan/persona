@@ -14,16 +14,10 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
-)
-
-const (
-	artifactPreviewTTL      = 5 * time.Minute
-	artifactDraftPreviewTTL = 30 * time.Minute
-	artifactDraftTTL        = 7 * 24 * time.Hour
 )
 
 func (h *Hub) artifactRoutes(api *http.ServeMux) {
@@ -148,29 +142,6 @@ func (h *Hub) artifactPreviewURL(rawToken string) string {
 	return origin + "/p/" + rawToken + "/"
 }
 
-func (h *Hub) mintPreviewURL(ctx context.Context, s *db.DB, issuer, ownerSubject, targetKind, targetID string, targetRev int64, ttl time.Duration, now time.Time) (string, error) {
-	if h.artifactsOrigin() == "" {
-		return "", errors.New("publishing origin is not configured")
-	}
-	rawTok, tokHash, err := newArtifactToken()
-	if err != nil {
-		return "", err
-	}
-	if err := s.CreateArtifactPreview(ctx, db.PublishedArtifactPreview{
-		TokenHash:      tokHash,
-		Issuer:         issuer,
-		OwnerSubject:   ownerSubject,
-		TargetKind:     targetKind,
-		TargetID:       targetID,
-		TargetRevision: targetRev,
-		ExpiresAt:      now.Add(ttl),
-		CreatedAt:      now,
-	}); err != nil {
-		return "", err
-	}
-	return h.artifactPreviewURL(rawTok), nil
-}
-
 func (h *Hub) resolveArtifactOriginDisplay(machineID, sessionID, storedMachineName, storedSessionTitle string) (string, string) {
 	machineName := strings.TrimSpace(storedMachineName)
 	sessionTitle := strings.TrimSpace(storedSessionTitle)
@@ -192,205 +163,13 @@ func (h *Hub) resolveArtifactOriginDisplay(machineID, sessionID, storedMachineNa
 	return machineName, sessionTitle
 }
 
-type artifactDTO struct {
-	ArtifactID             string                            `json:"artifact_id"`
-	Title                  string                            `json:"title"`
-	Summary                string                            `json:"summary,omitempty"`
-	Status                 string                            `json:"status"`
-	Expired                bool                              `json:"expired"`
-	CurrentVersion         int                               `json:"current_version"`
-	Revision               int64                             `json:"revision"`
-	NetworkLevel           string                            `json:"network_level"`
-	AllowDownloads         bool                              `json:"allow_downloads"`
-	EntryPath              string                            `json:"entry_path"`
-	ContentSHA256          string                            `json:"content_sha256"`
-	TotalBytes             int64                             `json:"total_bytes"`
-	FileCount              int                               `json:"file_count"`
-	SourceKind             assistantwire.ArtifactSourceKind  `json:"source_kind"`
-	SourceMachineID        wireids.MachineID                 `json:"source_machine_id,omitempty"`
-	SourceMachineName      string                            `json:"source_machine_name,omitempty"`
-	SourceSessionID        wireids.SessionID                 `json:"source_session_id,omitempty"`
-	SourceSessionTitle     string                            `json:"source_session_title,omitempty"`
-	SourceTodoID           wireids.TodoID                    `json:"source_todo_id,omitempty"`
-	SourceTodoTitle        string                            `json:"source_todo_title,omitempty"`
-	AutoUpdateEnabled      bool                              `json:"auto_update_enabled"`
-	AutoUpdateSourceKind   assistantwire.ArtifactSourceKind  `json:"auto_update_source_kind,omitempty"`
-	AutoUpdateMachineID    wireids.MachineID                 `json:"auto_update_machine_id,omitempty"`
-	AutoUpdateConversation string                            `json:"auto_update_conversation,omitempty"`
-	CanToggleAutoUpdate    bool                              `json:"can_toggle_auto_update"`
-	ExpiresAt              *time.Time                        `json:"expires_at,omitempty"`
-	ExpiryReminderMuted    bool                              `json:"expiry_reminder_muted,omitempty"`
-	ViewCount              int64                             `json:"view_count"`
-	LastViewedAt           *time.Time                        `json:"last_viewed_at,omitempty"`
-	RevokedAt              *time.Time                        `json:"revoked_at,omitempty"`
-	RevokedByKind          string                            `json:"revoked_by_kind,omitempty"`
-	RevokedReason          string                            `json:"revoked_reason,omitempty"`
-	URL                    string                            `json:"url,omitempty"`
-	LinkUnavailable        bool                              `json:"link_unavailable,omitempty"`
-	Files                  []assistantwire.ArtifactFileEntry `json:"files,omitempty"`
-	CreatedAt              time.Time                         `json:"created_at"`
-	UpdatedAt              time.Time                         `json:"updated_at"`
-	// The page's stored data (#26565): totals across every scope, and whether the owner made it read-only.
-	StateBytes       int64 `json:"state_bytes"`
-	StateKeyCount    int   `json:"state_key_count"`
-	OwnerStateLocked bool  `json:"owner_state_locked"`
-	// Whether visitors may add entries to the page's guest-append scope (#27556).
-	GuestAppendEnabled bool `json:"guest_append_enabled"`
+func (h *Hub) artifactPresenter() *artifactapp.Presenter {
+	return artifactapp.NewPresenter(h.resolveArtifactOriginDisplay, h.openArtifactLinkToken, h.artifactPublicURL)
 }
 
-func (h *Hub) toArtifactDTO(a db.PublishedArtifact, includeFiles bool, now time.Time) artifactDTO {
-	expired := a.Status == "active" && a.ExpiresAt != nil && !a.ExpiresAt.After(now)
-	sourceKind := artifactrules.SourceKindOf(a.SourceKind, a.AutoUpdateConversation)
-	sourceMachine := a.SourceMachine
-	sourceSession := a.SourceSession
-	if sourceMachine == "" && a.AutoUpdateMachine != "" {
-		sourceMachine = a.AutoUpdateMachine
-	}
-	if sourceSession == "" && a.AutoUpdateConversation != "" {
-		sourceSession = a.AutoUpdateConversation
-	}
-	machineName, sessionTitle := h.resolveArtifactOriginDisplay(sourceMachine, sourceSession, a.SourceMachineName, a.SourceSessionTitle)
-	var autoKind assistantwire.ArtifactSourceKind
-	if a.AutoUpdateSourceKind != "" {
-		autoKind = assistantwire.ArtifactSourceKind(a.AutoUpdateSourceKind)
-	} else if a.AutoUpdateConversation != "" {
-		autoKind = assistantwire.ArtifactSourceAssistantTool
-	}
-	dto := artifactDTO{
-		ArtifactID:             a.ArtifactID,
-		Title:                  a.Title,
-		Summary:                a.Summary,
-		Status:                 a.Status,
-		Expired:                expired,
-		CurrentVersion:         a.CurrentVersion,
-		Revision:               a.Revision,
-		NetworkLevel:           a.NetworkLevel,
-		AllowDownloads:         a.AllowDownloads,
-		EntryPath:              a.EntryPath,
-		ContentSHA256:          a.ContentSHA256,
-		TotalBytes:             a.TotalBytes,
-		FileCount:              a.FileCount,
-		SourceKind:             sourceKind,
-		SourceMachineID:        wireids.MachineID(sourceMachine),
-		SourceMachineName:      machineName,
-		SourceSessionID:        wireids.SessionID(sourceSession),
-		SourceSessionTitle:     sessionTitle,
-		SourceTodoID:           wireids.TodoID(a.SourceTodoID),
-		SourceTodoTitle:        a.SourceTodoTitle,
-		AutoUpdateEnabled:      a.AutoUpdateEnabled,
-		AutoUpdateSourceKind:   autoKind,
-		AutoUpdateMachineID:    wireids.MachineID(a.AutoUpdateMachine),
-		AutoUpdateConversation: a.AutoUpdateConversation,
-		CanToggleAutoUpdate:    a.AutoUpdateManager != "" && a.AutoUpdateConversation != "",
-		ExpiresAt:              a.ExpiresAt,
-		ExpiryReminderMuted:    a.ExpiryReminderMuted,
-		ViewCount:              a.ViewCount,
-		LastViewedAt:           a.LastViewedAt,
-		RevokedAt:              a.RevokedAt,
-		RevokedByKind:          a.RevokedByKind,
-		RevokedReason:          a.RevokedReason,
-		CreatedAt:              a.CreatedAt,
-		UpdatedAt:              a.UpdatedAt,
-		OwnerStateLocked:       a.OwnerStateLocked,
-		GuestAppendEnabled:     a.GuestAppendEnabled,
-	}
-	if a.Status == "active" && !expired {
-		if rawTok, err := h.openArtifactLinkToken(a.TokenSealed); err == nil {
-			dto.URL = h.artifactPublicURL(rawTok)
-		} else {
-			dto.LinkUnavailable = true
-		}
-	}
-	if includeFiles {
-		var files []assistantwire.ArtifactFileEntry
-		_ = json.Unmarshal(a.ManifestJSON, &files)
-		dto.Files = files
-	}
-	return dto
-}
+type artifactDTO = artifactapp.ArtifactDTO
 
-type artifactDraftDTO struct {
-	DraftID               string                            `json:"draft_id"`
-	SourceKind            string                            `json:"source_kind"`
-	SourceConversation    string                            `json:"source_conversation,omitempty"`
-	SourceMachineID       wireids.MachineID                 `json:"source_machine_id,omitempty"`
-	SourceMachineName     string                            `json:"source_machine_name,omitempty"`
-	SourceSessionID       wireids.SessionID                 `json:"source_session_id,omitempty"`
-	SourceSessionTitle    string                            `json:"source_session_title,omitempty"`
-	SourceTodoID          wireids.TodoID                    `json:"source_todo_id,omitempty"`
-	SourceTodoTitle       string                            `json:"source_todo_title,omitempty"`
-	AllowAutoUpdateOptIn  bool                              `json:"allow_auto_update_opt_in"`
-	TargetArtifactID      string                            `json:"target_artifact_id,omitempty"`
-	Status                string                            `json:"status"`
-	Title                 string                            `json:"title"`
-	Summary               string                            `json:"summary,omitempty"`
-	NetworkLevel          string                            `json:"network_level"`
-	AllowDownloads        bool                              `json:"allow_downloads"`
-	EntryPath             string                            `json:"entry_path"`
-	ContentSHA256         string                            `json:"content_sha256"`
-	TotalBytes            int64                             `json:"total_bytes"`
-	FileCount             int                               `json:"file_count"`
-	Warnings              []assistantwire.ArtifactWarning   `json:"warnings"`
-	SuggestedExpiryDays   int                               `json:"suggested_expiry_days"`
-	CurrentExpiresAt      time.Time                         `json:"current_expires_at,omitzero"`
-	CurrentExpiryLongTerm bool                              `json:"current_expiry_long_term,omitempty"`
-	FallbackReason        string                            `json:"fallback_reason,omitempty"`
-	Revision              int64                             `json:"revision"`
-	PublishedArtifactID   string                            `json:"published_artifact_id,omitempty"`
-	PublishedVersion      int                               `json:"published_version,omitempty"`
-	InteractionID         string                            `json:"interaction_id,omitempty"`
-	Files                 []assistantwire.ArtifactFileEntry `json:"files,omitempty"`
-	ExpiresAt             time.Time                         `json:"expires_at"`
-	CreatedAt             time.Time                         `json:"created_at"`
-	UpdatedAt             time.Time                         `json:"updated_at"`
-}
-
-func (h *Hub) toArtifactDraftDTO(d db.PublishedArtifactDraft, includeFiles bool) artifactDraftDTO {
-	var warnings []assistantwire.ArtifactWarning
-	_ = json.Unmarshal(d.WarningsJSON, &warnings)
-	if warnings == nil {
-		warnings = []assistantwire.ArtifactWarning{}
-	}
-	machineName, sessionTitle := h.resolveArtifactOriginDisplay(d.SourceMachine, d.SourceConversation, d.SourceMachineName, d.SourceSessionTitle)
-	dto := artifactDraftDTO{
-		DraftID:              d.DraftID,
-		SourceKind:           d.SourceKind,
-		SourceConversation:   d.SourceConversation,
-		SourceMachineID:      wireids.MachineID(d.SourceMachine),
-		SourceMachineName:    machineName,
-		SourceSessionID:      wireids.SessionID(d.SourceConversation),
-		SourceSessionTitle:   sessionTitle,
-		SourceTodoID:         wireids.TodoID(d.SourceTodoID),
-		SourceTodoTitle:      d.SourceTodoTitle,
-		AllowAutoUpdateOptIn: d.AllowAutoUpdateOptIn,
-		TargetArtifactID:     d.TargetArtifactID,
-		Status:               d.Status,
-		Title:                d.Title,
-		Summary:              d.Summary,
-		NetworkLevel:         d.NetworkLevel,
-		AllowDownloads:       d.AllowDownloads,
-		EntryPath:            d.EntryPath,
-		ContentSHA256:        d.ContentSHA256,
-		TotalBytes:           d.TotalBytes,
-		FileCount:            d.FileCount,
-		Warnings:             warnings,
-		SuggestedExpiryDays:  d.SuggestedExpiryDays,
-		FallbackReason:       d.FallbackReason,
-		Revision:             d.Revision,
-		PublishedArtifactID:  d.PublishedArtifactID,
-		PublishedVersion:     d.PublishedVersion,
-		InteractionID:        d.InteractionID,
-		ExpiresAt:            d.ExpiresAt,
-		CreatedAt:            d.CreatedAt,
-		UpdatedAt:            d.UpdatedAt,
-	}
-	if includeFiles {
-		var files []assistantwire.ArtifactFileEntry
-		_ = json.Unmarshal(d.ManifestJSON, &files)
-		dto.Files = files
-	}
-	return dto
-}
+type artifactDraftDTO = artifactapp.DraftDTO
 
 type artifactConfigResponse struct {
 	Enabled               bool                  `json:"enabled"`
@@ -422,19 +201,7 @@ type artifactLinkResponse struct {
 	URL string `json:"url"`
 }
 
-type artifactVersionDTO struct {
-	Version        int       `json:"version"`
-	Title          string    `json:"title"`
-	NetworkLevel   string    `json:"network_level"`
-	AllowDownloads bool      `json:"allow_downloads"`
-	ContentSHA256  string    `json:"content_sha256"`
-	TotalBytes     int64     `json:"total_bytes"`
-	FileCount      int       `json:"file_count"`
-	ByKind         string    `json:"by_kind"`
-	ByActor        string    `json:"by_actor,omitempty"`
-	Note           string    `json:"note,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-}
+type artifactVersionDTO = artifactapp.VersionDTO
 
 type artifactVersionsResponse struct {
 	Versions []artifactVersionDTO `json:"versions"`
@@ -513,7 +280,7 @@ func (h *Hub) listArtifacts(w http.ResponseWriter, r *http.Request) {
 	usages, _ := s.ArtifactStateUsagesForOwner(ctx, caller.Issuer, caller.OwnerSubject)
 	out := make([]artifactDTO, 0, len(rows))
 	for _, a := range rows {
-		dto := h.toArtifactDTO(a, false, now)
+		dto := h.artifactPresenter().Artifact(a, false, now)
 		if u, ok := usages[a.ArtifactID]; ok {
 			dto.StateBytes, dto.StateKeyCount = u.TotalBytes(), u.TotalKeys()
 		}
@@ -543,7 +310,7 @@ func (h *Hub) getArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, true, time.Now().UTC()))})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, true, time.Now().UTC()))})
 }
 
 func (h *Hub) getArtifactLink(w http.ResponseWriter, r *http.Request) {
@@ -583,7 +350,7 @@ func (h *Hub) listArtifactVersions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	vers, err := s.ListArtifactVersionsForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"))
+	out, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).ListVersions(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"))
 	if errors.Is(err, db.ErrArtifactNotFound) {
 		h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
 		return
@@ -591,22 +358,6 @@ func (h *Hub) listArtifactVersions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
 		return
-	}
-	out := make([]artifactVersionDTO, 0, len(vers))
-	for _, v := range vers {
-		out = append(out, artifactVersionDTO{
-			Version:        v.Version,
-			Title:          v.Title,
-			NetworkLevel:   v.NetworkLevel,
-			AllowDownloads: v.AllowDownloads,
-			ContentSHA256:  v.ContentSHA256,
-			TotalBytes:     v.TotalBytes,
-			FileCount:      v.FileCount,
-			ByKind:         v.ByKind,
-			ByActor:        v.ByActor,
-			Note:           v.Note,
-			CreatedAt:      v.CreatedAt,
-		})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactVersionsResponse{Versions: out})
@@ -628,14 +379,14 @@ func (h *Hub) restoreArtifactVersion(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-	art, err := s.RestoreArtifactVersionForOwnerCred(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"),
-		in.Version, in.ExpectedRevision, caller.CredentialID, caller.CredentialID, h.artifactLimits().MaxVersionsPerSite, now)
+	art, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).Restore(ctx,
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("id"), in.Version, in.ExpectedRevision, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, false, now))})
 }
 
 func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
@@ -643,66 +394,22 @@ func (h *Hub) updateArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in struct {
-		ExpectedRevision    int64   `json:"expected_revision"`
-		Title               *string `json:"title,omitempty"`
-		ExpiresInDays       *int    `json:"expires_in_days,omitempty"`
-		AutoUpdateEnabled   *bool   `json:"auto_update_enabled,omitempty"`
-		NetworkLevel        *string `json:"network_level,omitempty"`
-		AllowDownloads      *bool   `json:"allow_downloads,omitempty"`
-		ExpiryReminderMuted *bool   `json:"expiry_reminder_muted,omitempty"`
-		OwnerStateLocked    *bool   `json:"owner_state_locked,omitempty"`
-		GuestAppendEnabled  *bool   `json:"guest_append_enabled,omitempty"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil || in.ExpectedRevision <= 0 {
+	var in artifactapp.UpdateInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
 		return
 	}
 	now := time.Now().UTC()
-	patch := db.ArtifactUpdatePatch{
-		ExpectedRevision:    in.ExpectedRevision,
-		AutoUpdateEnabled:   in.AutoUpdateEnabled,
-		AllowDownloads:      in.AllowDownloads,
-		ExpiryReminderMuted: in.ExpiryReminderMuted,
-		OwnerStateLocked:    in.OwnerStateLocked,
-		GuestAppendEnabled:  in.GuestAppendEnabled,
-		ByCredentialID:      caller.CredentialID,
-		Now:                 now,
-	}
-	if in.Title != nil {
-		t := strings.TrimSpace(*in.Title)
-		if t == "" || len(t) > 200 {
-			h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
-			return
-		}
-		patch.Title = &t
-	}
-	if in.ExpiresInDays != nil {
-		exp, valid := artifactrules.ParseExpiryDays(*in.ExpiresInDays, now)
-		if !valid {
-			h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-			return
-		}
-		patch.ExpiresAtSet = true
-		patch.ExpiresAt = exp
-	}
-	if in.NetworkLevel != nil {
-		nl := strings.ToLower(strings.TrimSpace(*in.NetworkLevel))
-		if !validArtifactNetworkLevel(nl) {
-			h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
-			return
-		}
-		patch.NetworkLevel = &nl
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	art, err := s.UpdateArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"), patch)
+	art, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).Update(ctx,
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("id"), in, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, false, now))})
 }
 
 func (h *Hub) revokeArtifact(w http.ResponseWriter, r *http.Request) {
@@ -738,13 +445,14 @@ func (h *Hub) revokeArtifact(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-	art, err := s.RevokeArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"), in.ExpectedRevision, caller.CredentialID, now)
+	art, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).Revoke(ctx,
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("id"), in.ExpectedRevision, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))})
+	writeJSON(w, artifactSingleResponse{Artifact: h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, false, now))})
 }
 
 func (h *Hub) permanentDeleteArtifact(w http.ResponseWriter, r *http.Request) {
@@ -762,12 +470,13 @@ func (h *Hub) permanentDeleteArtifact(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-	res, err := s.PermanentDeleteArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"), in.ExpectedRevision, caller.CredentialID, now)
+	res, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).PermanentDelete(ctx,
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("id"), in.ExpectedRevision, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-	h.clearArtifactViews(res.ArtifactID)
+	h.artifacts.views.Clear(res.ArtifactID)
 	for _, draft := range res.RevokedDrafts {
 		h.notifyArtifactDraftSettled(draft, "withdrawn", "", 0, false, "", nil)
 	}
@@ -800,32 +509,17 @@ func (h *Hub) republishArtifact(w http.ResponseWriter, r *http.Request) {
 	if in.ExpiresInDays != nil {
 		days = *in.ExpiresInDays
 	}
-	now := time.Now().UTC()
-	expiresAt, valid := artifactrules.ParseExpiryDays(days, now)
-	if !valid {
-		h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-		return
-	}
-	rawTok, tokHash, err := newArtifactToken()
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
-	sealed, err := h.sealArtifactLinkToken(rawTok)
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	art, err := s.RepublishArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"),
-		in.ExpectedRevision, tokHash, sealed, expiresAt, caller.CredentialID, h.artifactLimits().MaxActivePerOwner, now)
+	now := time.Now().UTC()
+	art, publicURL, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).Republish(ctx,
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("id"), in.ExpectedRevision, days, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-	dto := h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))
-	dto.URL = h.artifactPublicURL(rawTok)
+	dto := h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, false, now))
+	dto.URL = publicURL
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactSingleResponse{Artifact: dto})
 }
@@ -841,23 +535,14 @@ func (h *Hub) mintArtifactPreviewToken(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	art, err := s.GetArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"))
-	if errors.Is(err, db.ErrArtifactNotFound) {
-		h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
-		return
-	}
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
 	now := time.Now().UTC()
-	previewURL, err := h.mintPreviewURL(ctx, s, caller.Issuer, caller.OwnerSubject, "artifact", art.ArtifactID, art.Revision, artifactPreviewTTL, now)
+	previewURL, err := artifactapp.NewOwnerPages(s, h.artifactDraftOptions()).Preview(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("id"), now)
 	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
+		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactPreviewTokenResponse{PreviewURL: previewURL, ExpiresAt: now.Add(artifactPreviewTTL)})
+	writeJSON(w, artifactPreviewTokenResponse{PreviewURL: previewURL, ExpiresAt: now.Add(artifactapp.ArtifactPreviewTTL)})
 }
 
 func (h *Hub) listArtifactDrafts(w http.ResponseWriter, r *http.Request) {
@@ -867,32 +552,10 @@ func (h *Hub) listArtifactDrafts(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	now := time.Now().UTC()
-	drafts, err := s.ListArtifactDraftsForOwner(ctx, caller.Issuer, caller.OwnerSubject, now)
+	out, err := artifactapp.ListOwnerDrafts(ctx, s, h.artifactPresenter(), caller.Issuer, caller.OwnerSubject, time.Now().UTC())
 	if err != nil {
 		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
 		return
-	}
-	out := make([]artifactDraftDTO, 0, len(drafts))
-	targetCache := map[string]*db.PublishedArtifact{}
-	for _, d := range drafts {
-		dto := h.toArtifactDraftDTO(d, false)
-		if d.TargetArtifactID != "" {
-			t, seen := targetCache[d.TargetArtifactID]
-			if !seen {
-				if found, err := s.GetArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, d.TargetArtifactID); err == nil {
-					t = &found
-				}
-				targetCache[d.TargetArtifactID] = t
-			}
-			if t != nil {
-				if t.ExpiresAt != nil {
-					dto.CurrentExpiresAt = *t.ExpiresAt
-				}
-				dto.CurrentExpiryLongTerm = t.ExpiresAt == nil
-			}
-		}
-		out = append(out, dto)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactDraftListResponse{Drafts: out})
@@ -905,7 +568,8 @@ func (h *Hub) getArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	draft, err := s.GetArtifactDraftForOwner(ctx, caller.Issuer, caller.OwnerSubject, r.PathValue("draft_id"))
+	dto, previewURL, err := artifactapp.GetOwnerDraft(ctx, s, h.artifactPresenter(), h.artifactDraftOptions(),
+		caller.Issuer, caller.OwnerSubject, r.PathValue("draft_id"), time.Now().UTC())
 	if errors.Is(err, db.ErrArtifactNotFound) {
 		h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
 		return
@@ -914,25 +578,8 @@ func (h *Hub) getArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
 		return
 	}
-	now := time.Now().UTC()
-	var previewURL string
-	if draft.Status == "pending" && draft.ExpiresAt.After(now) && h.artifactsOrigin() != "" {
-		previewURL, _ = h.mintPreviewURL(ctx, s, caller.Issuer, caller.OwnerSubject, "draft", draft.DraftID, draft.Revision, artifactPreviewTTL, now)
-	}
-	dto := h.toArtifactDraftDTO(draft, true)
-	if draft.TargetArtifactID != "" {
-		if target, err := s.GetArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, draft.TargetArtifactID); err == nil {
-			if target.ExpiresAt != nil {
-				dto.CurrentExpiresAt = *target.ExpiresAt
-			}
-			dto.CurrentExpiryLongTerm = target.ExpiresAt == nil
-		}
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactDraftDetailResponse{
-		Draft:      dto,
-		PreviewURL: previewURL,
-	})
+	writeJSON(w, artifactDraftDetailResponse{Draft: dto, PreviewURL: previewURL})
 }
 
 func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
@@ -1062,137 +709,41 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-
-	var target *db.PublishedArtifact
-	if targetID != "" {
-		found, err := s.GetArtifactForOwner(ctx, caller.Issuer, caller.OwnerSubject, targetID)
-		if errors.Is(err, db.ErrArtifactNotFound) {
-			h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
-			return
-		}
-		if err != nil {
-			h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-			return
-		}
-		if found.Status != "active" || (found.ExpiresAt != nil && !found.ExpiresAt.After(now)) {
-			h.artifactErr(w, r, http.StatusConflict, "not_active", "artifacts.not_active")
-			return
-		}
-		target = &found
-		if title == "" {
-			title = target.Title
-		}
-		if !hasSummary {
-			summary = target.Summary
-		}
-		if netLevel == "" {
-			netLevel = target.NetworkLevel
-		}
-		if !hasAllowDL {
-			allowDL = target.AllowDownloads
-		}
-		if !hasExpiry {
-			suggestedDays = assistantwire.ArtifactExpiryKeepCurrent
-		}
-	}
-
-	if title == "" {
-		title = "Untitled page"
-	}
-	title = textfmt.CutBytes(title, 200)
-	if netLevel == "" {
-		netLevel = h.cfg.Artifacts.effectiveDefaultNetwork()
-	}
-	if !validArtifactNetworkLevel(netLevel) {
-		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
-		return
-	}
-	if !(targetID != "" && suggestedDays == assistantwire.ArtifactExpiryKeepCurrent) {
-		if _, valid := artifactrules.ParseExpiryDays(suggestedDays, now); !valid {
-			h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-			return
-		}
-	}
-
-	mode := h.cfg.Artifacts.effectiveMode()
-	entries, warnings, err := artifactrules.ValidateFiles(files, artifactBundleLimits(limits), mode)
-	if err != nil {
-		writeErrCode(w, http.StatusBadRequest, "invalid_bundle", err)
-		return
-	}
-	if h.cfg.Artifacts.secretScanEnabled() {
-		warnings = append(warnings, artifactrules.ScanSecrets(files)...)
-	}
-
-	// Persist content-addressed blobs with hub-wide quota enforcement.
-	for _, f := range files {
-		if _, err := h.putArtifactBlobBytes(ctx, f.Bytes(), limits.MaxTotalHubBytes, now); err != nil {
-			h.writeArtifactMutationErr(w, r, err)
-			return
-		}
-	}
-
-	var totalBytes int64
-	for _, e := range entries {
-		totalBytes += e.SizeBytes
-	}
-	manifestJSON, _ := json.Marshal(entries)
-	warningsJSON, _ := json.Marshal(warnings)
-	contentSHA := artifactrules.ComputeContentSHA256(entries, netLevel, allowDL)
-
-	draftIn := db.ArtifactDraftInput{
-		DraftID:             reuseDraftID,
-		Issuer:              caller.Issuer,
-		OwnerSubject:        caller.OwnerSubject,
-		SourceKind:          "owner_upload",
-		AllowAutoUpdateOpt:  false,
-		TargetArtifactID:    targetID,
-		Title:               title,
-		Summary:             summary,
-		NetworkLevel:        netLevel,
-		AllowDownloads:      allowDL,
-		EntryPath:           "index.html",
-		ManifestJSON:        manifestJSON,
-		ContentSHA256:       contentSHA,
-		TotalBytes:          totalBytes,
-		FileCount:           len(entries),
-		WarningsJSON:        warningsJSON,
-		SuggestedExpiryDays: suggestedDays,
-		ExpiresAt:           now.Add(artifactDraftTTL),
-		Now:                 now,
-	}
-	var draft db.PublishedArtifactDraft
-	statusCode := http.StatusCreated
-	if reuseDraftID != "" {
-		draft, err = s.UpdateOwnerArtifactDraft(ctx, draftIn, caller.CredentialID)
-		statusCode = http.StatusOK
-	} else {
-		draft, err = s.CreateArtifactDraft(ctx, draftIn, limits.MaxPendingDraftsPerOwner)
-	}
+	draft, target, previewURL, updated, err := artifactapp.CreateOwnerDraft(
+		ctx, s, s, &h.artifacts.blobs, h.artifactPresenter(), h.artifactDraftOptions(),
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID,
+		artifactapp.OwnerDraftInput{
+			DraftID:             reuseDraftID,
+			TargetArtifactID:    targetID,
+			Title:               title,
+			Summary:             summary,
+			NetworkLevel:        netLevel,
+			AllowDownloads:      allowDL,
+			SuggestedExpiryDays: suggestedDays,
+			HasSummary:          hasSummary,
+			HasAllowDownloads:   hasAllowDL,
+			HasExpiry:           hasExpiry,
+			Files:               files,
+		}, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-
-	previewURL, err := h.mintPreviewURL(ctx, s, caller.Issuer, caller.OwnerSubject, "draft", draft.DraftID, draft.Revision, artifactDraftPreviewTTL, now)
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
-	dto := h.toArtifactDraftDTO(draft, true)
+	dto := h.artifactPresenter().Draft(draft, true)
 	if target != nil {
 		if target.ExpiresAt != nil {
 			dto.CurrentExpiresAt = *target.ExpiresAt
 		}
 		dto.CurrentExpiryLongTerm = target.ExpiresAt == nil
 	}
+	statusCode := http.StatusCreated
+	if updated {
+		statusCode = http.StatusOK
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(artifactDraftDetailResponse{
-		Draft:      dto,
-		PreviewURL: previewURL,
-	})
+	_ = json.NewEncoder(w).Encode(artifactDraftDetailResponse{Draft: dto, PreviewURL: previewURL})
 }
 
 func (h *Hub) publishArtifactDraft(w http.ResponseWriter, r *http.Request) {
@@ -1218,76 +769,19 @@ func (h *Hub) publishArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	draftID := r.PathValue("draft_id")
-	draftBefore, err := s.GetArtifactDraftForOwner(ctx, caller.Issuer, caller.OwnerSubject, draftID)
-	if err != nil {
-		h.writeArtifactMutationErr(w, r, err)
-		return
-	}
 	now := time.Now().UTC()
-	var expiresAt *time.Time
-	var expiresAtSet bool
-	if in.ExpiresInDays != nil {
-		if *in.ExpiresInDays == assistantwire.ArtifactExpiryKeepCurrent && draftBefore.TargetArtifactID != "" {
-			// Explicitly preserve the target page's current expiry.
-		} else {
-			exp, valid := artifactrules.ParseExpiryDays(*in.ExpiresInDays, now)
-			if !valid {
-				h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-				return
-			}
-			expiresAt = exp
-			expiresAtSet = true
-		}
-	} else if draftBefore.TargetArtifactID == "" {
-		exp, valid := artifactrules.ParseExpiryDays(draftBefore.SuggestedExpiryDays, now)
-		if !valid {
-			h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
-			return
-		}
-		expiresAt = exp
-		expiresAtSet = true
-	}
-
-	rawTok, tokHash, err := newArtifactToken()
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
-	sealed, err := h.sealArtifactLinkToken(rawTok)
-	if err != nil {
-		h.artifactErr(w, r, http.StatusInternalServerError, "unavailable", "artifacts.unavailable")
-		return
-	}
-	limits := h.artifactLimits()
-	art, err := s.PublishArtifactDraft(ctx, db.ArtifactPublishInput{
-		DraftID:          draftID,
-		Issuer:           caller.Issuer,
-		OwnerSubject:     caller.OwnerSubject,
-		ExpectedRevision: in.ExpectedRevision,
-		ContentSHA256:    in.ContentSHA256,
-		TokenHash:        tokHash,
-		TokenSealed:      sealed,
-		ExpiresAt:        expiresAt,
-		ExpiresAtSet:     expiresAtSet,
-		AutoUpdate:       in.AutoUpdate,
-		ByActor:          caller.CredentialID,
-		ByCredentialID:   caller.CredentialID,
-		MaxActivePerUser: limits.MaxActivePerOwner,
-		MaxVersions:      limits.MaxVersionsPerSite,
-		Now:              now,
-	})
+	draftBefore, art, publicURL, err := artifactapp.PublishOwnerDraft(ctx, s, h.artifactDraftOptions(),
+		caller.Issuer, caller.OwnerSubject, caller.CredentialID, r.PathValue("draft_id"),
+		in.ExpectedRevision, in.ContentSHA256, in.ExpiresInDays, in.AutoUpdate, now)
 	if err != nil {
 		h.writeArtifactMutationErr(w, r, err)
 		return
 	}
-
-	dto := h.withArtifactStateUsage(ctx, s, art, h.toArtifactDTO(art, false, now))
-	if draftBefore.TargetArtifactID == "" {
-		dto.URL = h.artifactPublicURL(rawTok)
+	dto := h.withArtifactStateUsage(ctx, s, art, h.artifactPresenter().Artifact(art, false, now))
+	if publicURL != "" {
+		dto.URL = publicURL
 	}
 	h.notifyArtifactDraftSettled(draftBefore, "published", art.ArtifactID, art.CurrentVersion, art.AutoUpdateEnabled, dto.URL, art.ExpiresAt)
-
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactSingleResponse{Artifact: dto})
 }
@@ -1317,7 +811,7 @@ func (h *Hub) declineArtifactDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	h.notifyArtifactDraftSettled(draft, "declined", "", 0, false, "", nil)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactDraftSingleResponse{Draft: h.toArtifactDraftDTO(draft, false)})
+	writeJSON(w, artifactDraftSingleResponse{Draft: h.artifactPresenter().Draft(draft, false)})
 }
 
 func (h *Hub) notifyArtifactDraftSettled(draft db.PublishedArtifactDraft, status, artifactID string, version int, autoUpdate bool, url string, expiresAt *time.Time) {
@@ -1357,7 +851,15 @@ func (h *Hub) notifyArtifactDraftSettled(draft db.PublishedArtifactDraft, status
 }
 
 func (h *Hub) writeArtifactMutationErr(w http.ResponseWriter, r *http.Request, err error) {
+	if bundleErr, ok := artifactapp.BundleValidation(err); ok {
+		writeErrCode(w, http.StatusBadRequest, "invalid_bundle", bundleErr)
+		return
+	}
 	switch {
+	case errors.Is(err, artifactapp.ErrInvalidRequest):
+		h.artifactErr(w, r, http.StatusBadRequest, "invalid_request", "artifacts.invalid_request")
+	case errors.Is(err, artifactapp.ErrInvalidExpiry):
+		h.artifactErr(w, r, http.StatusBadRequest, "invalid_expiry", "artifacts.invalid_expiry")
 	case errors.Is(err, db.ErrOwnerAdmission):
 		h.artifactErr(w, r, http.StatusForbidden, "human_owner_required", "artifacts.human_owner_required")
 	case errors.Is(err, db.ErrArtifactNotFound):

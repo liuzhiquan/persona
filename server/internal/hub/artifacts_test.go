@@ -1433,12 +1433,12 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 		t.Fatalf("SweepArtifactGarbage: %v", err)
 	}
 	for _, sha := range swept {
-		h.removeArtifactBlob(sha)
+		h.artifacts.blobs.Remove(h.cfg.dir, sha)
 	}
-	if h.artifactBlobExistsOnDisk(shaExcl) || h.artifactBlobExistsOnDisk(shaDraft) {
+	if h.artifacts.blobs.Exists(h.cfg.dir, shaExcl) || h.artifacts.blobs.Exists(h.cfg.dir, shaDraft) {
 		t.Fatalf("exclusive blobs were not removed from disk after sweep")
 	}
-	if !h.artifactBlobExistsOnDisk(shaShared) {
+	if !h.artifacts.blobs.Exists(h.cfg.dir, shaShared) {
 		t.Fatalf("shared blob was removed from disk while art2 still references it")
 	}
 	// Surviving art2 continues serving normally.

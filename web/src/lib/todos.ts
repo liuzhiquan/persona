@@ -20,6 +20,7 @@ import { getState, acceptTodoWrite } from "./store";
 import { normalizeTaskWriteReply } from "./task-write-ack";
 import { apiTaskTwin, taskOwnerHeaders } from "./task-twin";
 import { taskDomainBackboneEnabled, personalItemToTodo, type PersonalItemLike, splitTodoPatchByDomain, isPersonalDomainRow } from "./todo-domain-wire";
+import { invalidateDomainDetailCache } from "./domain-detail-cache";
 import { parseAPIError, retryable, unrecoverableError } from "./api-errors";
 import { activityOf, stateOf } from "./format";
 import { foldedState } from "./child-sessions";
@@ -1439,6 +1440,8 @@ export async function updateTodoReply(id: string, patch: TodoPatch, manager?: st
   const r = normalizeTaskWriteReply(raw, known, corePatch.done === undefined ? undefined : { done: corePatch.done });
   // A successful PATCH always commits a row: the scalar receipt folds one and the legacy reply carries `todo`.
   const todo = confirmedTodoWrite(r, owner, manager);
+  // The write may change projections that do not move `updated_at`; drop the enriched detail before the next read.
+  invalidateDomainDetailCache(id);
   return { todo: todo as Todo, stillRunning: r?.still_running };
 }
 
@@ -1447,7 +1450,9 @@ export async function unseeTodo(id: string, manager?: string): Promise<Todo | un
   const owner = credentialOwner();
   const raw = await taskWriteTwin<unknown>(id, manager, "/seen", "DELETE");
   const r = normalizeTaskWriteReply(raw, currentTodoForAck(id, manager));
-  return confirmedTodoWrite(r, owner, manager);
+  const todo = confirmedTodoWrite(r, owner, manager);
+  invalidateDomainDetailCache(id);
+  return todo;
 }
 
 export async function deleteTodo(id: string, manager?: string): Promise<void> {
@@ -1455,6 +1460,7 @@ export async function deleteTodo(id: string, manager?: string): Promise<void> {
   const reply = await taskWriteTwin<TodoWriteDelta & { ok: boolean }>(id, manager, "", "DELETE");
   if (owner !== credentialOwner()) return;
   if (reply) acceptTodoWrite(reply, manager);
+  invalidateDomainDetailCache(id);
   noteItemManager(`/todos/${encodeURIComponent(id)}`, undefined);
 }
 

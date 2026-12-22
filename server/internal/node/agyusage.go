@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agyinput"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
-	agytranscript "github.com/nwverse/persona/server/internal/agentexec/agy/transcript"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/promptnotice"
+	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"

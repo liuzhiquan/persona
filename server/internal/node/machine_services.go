@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"runtime"
 
-	machineops "github.com/nwverse/persona/server/internal/machineops"
-	machinelocal "github.com/nwverse/persona/server/internal/machineops/local"
+	machineops "github.com/nwverse/persona/server/internal/node/machineops"
+	machinelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

@@ -736,8 +736,8 @@ func (s *Service) remind(ctx context.Context, id string, at, now time.Time) {
 // todoReminderPrivate is whether a reminder of t saying text leaves as only a notice (exitPolicy: the text's own
 // categories and its origin track's), whether its origin could be told, and its track.
 func (s *Service) todoReminderPrivate(ctx context.Context, t Todo, text string) (private, known bool, space string) {
-	space, known = s.selfSpace(ctx, t.Origin)
-	return s.exitPolicy(ctx, text, t.Origin, space).Redact, known, space
+	space, known = s.todoSourceSpace(ctx, t)
+	return s.todoPolicy(ctx, t).Redact || s.exitPolicy(ctx, text, t.Origin, space).Redact, known, space
 }
 
 // reminderChannelText applies the outbound rule to the phone and channel copies of t's reminder saying title and

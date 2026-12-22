@@ -28,6 +28,7 @@ export struct TranscriptImage {
   @Param sourceMachine: string = '';
   @Param imageVersion: string = '';
   @Param fillTile: boolean = false;
+  @Param containInTile: boolean = false;
   @Param tileRadius: number = -1;
   @Param moreOverlayCount: number = 0;
   @Param hideCornerBadge: boolean = false;
@@ -302,7 +303,7 @@ export struct TranscriptImage {
             .width(this.fillTile ? '100%' : (this.maximumThumbnailWidth > 0 ? this.thumbnailSize[0] : '100%'))
             .height(this.fillTile ? '100%' : undefined)
             .aspectRatio(this.fillTile ? undefined : this.ratio)
-            .objectFit(this.fillTile ? ImageFit.Cover : ImageFit.Contain)
+            .objectFit(this.fillTile && !this.containInTile ? ImageFit.Cover : ImageFit.Contain)
             .borderRadius(this.tileRadius >= 0 ? this.tileRadius : (this.maximumThumbnailWidth > 0 ? Tokens.gap : 0))
           if (this.moreOverlayCount > 0) {
             Stack({ alignContent: Alignment.Center }) {
@@ -346,7 +347,8 @@ export struct TranscriptImage {
     }.width(this.fillTile && this.maximumThumbnailWidth > 0 ? this.maximumThumbnailWidth : (this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailWidth), this.thumbnailSize[0]) : '100%'))
       .height(this.fillTile && this.maximumThumbnailHeight > 0 ? this.maximumThumbnailHeight : (this.maximumThumbnailWidth > 0 ? Math.max(Math.min(Tokens.touch, this.maximumThumbnailHeight), this.thumbnailSize[1]) : undefined))
       .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
-      .backgroundColor((this.fillTile || this.maximumThumbnailWidth > 0) && !this.pixels ? Colors.grouped : Color.Transparent)
+      .backgroundColor((this.fillTile && this.containInTile) || ((this.fillTile || this.maximumThumbnailWidth > 0) && !this.pixels)
+        ? Colors.grouped : Color.Transparent)
       .borderRadius(this.tileRadius >= 0 ? this.tileRadius : (this.maximumThumbnailWidth > 0 ? Tokens.gap : 0))
       .border({ width: !this.fillTile && this.maximumThumbnailWidth > 0 ? Tokens.hairline : 0, color:Colors.divider, radius: this.tileRadius >= 0 ? this.tileRadius : Tokens.gap })
       .clip(this.fillTile || this.maximumThumbnailWidth > 0)

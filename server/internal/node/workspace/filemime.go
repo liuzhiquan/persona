@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/nwverse/persona/server/internal/filemime"
-	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 )
 
 // SniffBytes is how much of a file's start decides its type (what http.DetectContentType looks at).

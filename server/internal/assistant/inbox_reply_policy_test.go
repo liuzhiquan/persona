@@ -3696,7 +3696,7 @@ func TestInboxReplyPolicyOrdinaryAgentCreateConfirm(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
-	h.in.model = model
+	h.in.setModel(model)
 	const instruction = "Synthetic ordinary Agent instruction requiring owner-draft authorization"
 	if _, err := suggestTool(t, h, `{"kind":"agent","text":"`+instruction+`"}`); err != nil {
 		t.Fatalf("ordinary Agent publication failed: %v", err)
@@ -3721,7 +3721,11 @@ func TestInboxReplyPolicyOrdinaryAgentCreateConfirm(t *testing.T) {
 	if prompt, _ := starts[before]["prompt"].(string); !strings.HasPrefix(prompt, instruction) {
 		t.Fatalf("ordinary Agent confirmation started the wrong instruction: prompt=%q want_prefix=%q", prompt, instruction)
 	}
-	if publishedCalls != 1 || publishedSnap == nil || publishedSnap.Route != ReplyRouteOwnerDraft || publishedSnap.ContentVersion != replyPolicyContentVersion(it) {
+	// Confirmation can already be delivering notes and updating the item's timing.
+	h.Service.inbox.mu.Lock()
+	contentVersion := replyPolicyContentVersion(it)
+	h.Service.inbox.mu.Unlock()
+	if publishedCalls != 1 || publishedSnap == nil || publishedSnap.Route != ReplyRouteOwnerDraft || publishedSnap.ContentVersion != contentVersion {
 		t.Fatalf("ordinary Agent publication lacked exact owner-draft authorization: snapshot=%+v classifier_calls=%d", publishedSnap, publishedCalls)
 	}
 }

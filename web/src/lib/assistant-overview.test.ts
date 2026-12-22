@@ -283,6 +283,53 @@ describe("assistant-overview", () => {
       expect(rowSteps.get("goal-parent")!.steps.map((step) => step.todoId)).toEqual(["goal-child-1"]);
       expect(rowSteps.get("goal-parent")!.planItems).toBeUndefined();
     });
+
+    it("marks an interrupted or failed subtask as stopped, never working, even with leftover background work", () => {
+      const root = makeTodo({ id: "stop-root", title: "Prepare a report" });
+      const interrupted = makeTodo({ id: "stop-int", title: "Collect numbers", part_of: root.id,
+        agents: [{ machine_id: "m1", session_id: "s-int", linked_at: root.created_at }] });
+      const failed = makeTodo({ id: "stop-fail", title: "Draw charts", part_of: root.id, start_error: "no computer available" });
+      const working = makeTodo({ id: "stop-work", title: "Write summary", part_of: root.id,
+        agents: [{ machine_id: "m1", session_id: "s-work", linked_at: root.created_at }] });
+      const leftover = { tasks: 1, subagents: 0, workflows: 0 };
+
+      const rowSteps = buildRowSteps({
+        running: [
+          makeRunningTask(root),
+          makeRunningTask(interrupted, { status: "interrupted", activity: leftover }),
+          makeRunningTask(failed, { status: "failed", activity: leftover }),
+          makeRunningTask(working, { status: "working" }),
+        ],
+        todos: [root, interrupted, failed, working],
+        sessions: [makeSession({ machine_id: "m1", session_id: "s-int", state: "idle" }), makeSession({ machine_id: "m1", session_id: "s-work", state: "working" })],
+      });
+
+      expect(rowSteps.get(root.id)!.steps.map((step) => [step.todoId, step.state])).toEqual([
+        [working.id, "working"], [failed.id, "failed"], [interrupted.id, "interrupted"],
+      ]);
+      expect(rowSteps.get(root.id)!.stopped).toBeUndefined();
+    });
+
+    it("marks an interrupted or failed task's checklist as stopped, and a working one's not", () => {
+      const plan = { done: 1, total: 2, current: "Run checks", items: [{ text: "Inspect logs", status: "done" as const }, { text: "Run checks", status: "in_progress" as const }] };
+      const stopped = makeTodo({ id: "plan-int", title: "Check the build", agents: [{ machine_id: "m1", session_id: "s-int", linked_at: "2026-11-29T01:00:00Z" }] });
+      const failed = makeTodo({ id: "plan-fail", title: "Check the docs", agents: [{ machine_id: "m1", session_id: "s-fail", linked_at: "2026-11-29T01:00:00Z" }] });
+      const live = makeTodo({ id: "plan-live", title: "Check the site", agents: [{ machine_id: "m1", session_id: "s-live", linked_at: "2026-11-29T01:00:00Z" }] });
+
+      const rowSteps = buildRowSteps({
+        running: [makeRunningTask(stopped, { status: "interrupted" }), makeRunningTask(failed, { status: "failed" }), makeRunningTask(live)],
+        todos: [stopped, failed, live],
+        sessions: [
+          makeSession({ machine_id: "m1", session_id: "s-int", state: "idle", plan }),
+          makeSession({ machine_id: "m1", session_id: "s-fail", state: "idle", plan }),
+          makeSession({ machine_id: "m1", session_id: "s-live", state: "working", plan }),
+        ],
+      });
+
+      expect(rowSteps.get(stopped.id)).toMatchObject({ stopped: "interrupted", planItems: plan.items });
+      expect(rowSteps.get(failed.id)).toMatchObject({ stopped: "failed", planItems: plan.items });
+      expect(rowSteps.get(live.id)!.stopped).toBeUndefined();
+    });
   });
 
   describe("sanitizeOneLine", () => {

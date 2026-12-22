@@ -77,29 +77,8 @@ type channelsBook struct {
 	live       map[string]*chanLive    // run id -> its live progress (not persisted)
 	// A topic tool can arrive before the node acknowledges the message that prompted it.
 	topicStarting map[string]chan struct{}
-	// answered: conversation -> when its last run was answered (no "finished" push, no mirror for it)
-	answered map[[2]string]time.Time
-	// notified: channel + conversation (machine, session) -> when its notify_user copy arrived
-	notified map[[3]string]time.Time
-	// answering: the runs whose answer is going out now (finishChannelRun): a later message is not folded into them
-	answering map[string]bool
-	// follows: how many runs follow each conversation (session.follow)
-	follows map[[2]string]int
-	// followRetry: the followed conversations whose session.follow failed -> when a run's watcher asks again
-	followRetry map[[2]string]time.Time
-	// announced: the cards this process heard of (interaction.announced, or pending when it first connected); one
-	// that came while it was not connected is taken when it is back (channelsCatchUp). announcedOccurrence
-	// distinguishes a same-ID replacement. A missing timestamp is legacy/held ID-only bookkeeping.
-	announced           map[string]bool
-	announcedOccurrence map[string]time.Time
-	connected           bool
-	// ended: the cards that ended lately (interaction.ended), by when: one still being sent to a channel then is closed
-	// (or not asked) as soon as it is out. endedOccurrence distinguishes a same-ID replacement.
-	ended           map[string]time.Time
-	endedOccurrence map[string]time.Time
-	// lastEnded: channel -> the latest text ask there that ended without being answered there (answered in the app,
-	// in a terminal, withdrawn), by when: a late reply to it is told so instead of going into the conversation.
-	lastEnded map[string]endedAsk
+	// mem owns the in-memory answer/push/follow/occurrence marks and their Class-C handover snapshot.
+	mem channelpace.Ledger
 	// list is the hub's list of the channels, kept a moment (the runs look at it every second).
 	list   []channel.View
 	listAt time.Time
@@ -355,66 +334,11 @@ func (s *Service) channelsReport() *ChannelsReport {
 	if !c.loaded || !c.stLoaded {
 		return nil
 	}
-	out := &ChannelsReport{Marks: []ChannelMark{}, Turns: []ChannelTurn{}}
-	type mark struct {
-		id string
-		at time.Time
-	}
-	marks := map[[2]string][]mark{}
+	recent := make(map[string][]channel.Conversation, len(c.prefs))
 	for id, p := range c.prefs {
-		for _, r := range p.Recent {
-			k := [2]string{r.MachineID, r.SessionID}
-			marks[k] = append(marks[k], mark{id, r.At})
-		}
+		recent[id] = p.Recent
 	}
-	for k, ms := range marks {
-		slices.SortFunc(ms, func(a, b mark) int {
-			if n := b.at.Compare(a.at); n != 0 {
-				return n
-			}
-			return compareStrings(a.id, b.id)
-		})
-		m := ChannelMark{MachineID: k[0], SessionID: k[1]}
-		for _, x := range ms {
-			m.Channels = append(m.Channels, x.id)
-		}
-		out.Marks = append(out.Marks, m)
-	}
-	busy := map[[2]string]bool{}
-	for _, r := range c.st.Runs {
-		k := [2]string{r.MachineID, r.SessionID}
-		if !r.ReceiptPending && !busy[k] {
-			busy[k] = true
-			out.Turns = append(out.Turns, ChannelTurn{MachineID: k[0], SessionID: k[1]})
-		}
-	}
-	now := c.clock()
-	for k, at := range c.answered {
-		if now.Sub(at) > time.Hour {
-			delete(c.answered, k)
-			continue
-		}
-		if !busy[k] {
-			out.Turns = append(out.Turns, ChannelTurn{MachineID: k[0], SessionID: k[1], Answered: at.UTC()})
-		}
-	}
-	slices.SortFunc(out.Marks, func(a, b ChannelMark) int {
-		return compareStrings(a.MachineID+"/"+a.SessionID, b.MachineID+"/"+b.SessionID)
-	})
-	slices.SortFunc(out.Turns, func(a, b ChannelTurn) int {
-		return compareStrings(a.MachineID+"/"+a.SessionID, b.MachineID+"/"+b.SessionID)
-	})
-	return out
-}
-
-func compareStrings(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
+	return channelpace.BuildChannelsReport(recent, c.st.Runs, c.mem.AnsweredRecent(c.clock()))
 }
 
 // channelsChanged reports the snapshot again: the hub shows the channels' marks and turns from it.

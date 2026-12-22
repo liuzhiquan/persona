@@ -232,6 +232,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 		b.mu.Unlock()
 		return out, nil
 	}
+	generation := it.ExternalReviewGen
 	title, todoID, selfSid := clip(oneLine(it.Title), 80), "", ""
 	if it.Agent != nil {
 		todoID, selfSid = it.Agent.TodoID, it.Agent.SessionID
@@ -283,7 +284,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	}
 	b.mu.Lock()
 	b.chainAdd(it, confirmedEntry(b.userLang(), text, edited, now))
-	b.noteHandoffTarget(it, target, op, now)
+	b.noteHandoffTarget(it, target, op, now, generation)
 	if linkedTodoID != "" && b.items[it.ID] == it && !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) {
 		b.applyHandoffTaskFollowLocked(it, linkedTodoID, linkedTitle, now, false)
 	}

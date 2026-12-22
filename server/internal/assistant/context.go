@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -751,9 +751,12 @@ func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) 
 	if !found {
 		return ContextResult{}, false
 	}
-	space, _ := s.conversationSpace(ctx, p.SessionID)
+	space, _, known := s.contextSpace(ctx, p, false)
+	if !known || s.spaceProfile(ctx, space).ContextMode == "none" {
+		return s.contextResult(ctx, p, "", "", true), true
+	}
 	ctx = memoryapp.WithTurn(ctx, space, p.Query)
-	text := taskconversation.Context(answerLanguage(s.hello(ctx).Locale), task.ID, task.Title, task.Notes, task.DoneAt != nil || task.CancelledAt != nil)
+	text := taskapp.ConversationContext(answerLanguage(s.hello(ctx).Locale), task.ID, task.Title, task.Notes, task.DoneAt != nil || task.CancelledAt != nil)
 	dedup := memrecall.NewTurnDedup()
 	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
 	text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))

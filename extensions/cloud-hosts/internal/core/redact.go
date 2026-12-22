@@ -90,6 +90,24 @@ func (r *Redactor) Redact(s string) string {
 	return s
 }
 
+// carriesSecret reports whether s holds a registered credential as a whole or any part of it, whatever its letter
+// case: the same rule Redact follows for text, asked of a value that names something (an id or an account) and
+// cannot have [redacted] put in its place.
+func (r *Redactor) carriesSecret(s string) bool {
+	if r == nil || s == "" {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	low := strings.ToLower(s)
+	for _, secret := range r.secrets {
+		if strings.Contains(low, strings.ToLower(secret)) {
+			return true
+		}
+	}
+	return false
+}
+
 // OneLine is s on one line without control characters, clipped to max runes (an ellipsis marks the cut).
 func OneLine(s string, max int) string {
 	var b strings.Builder

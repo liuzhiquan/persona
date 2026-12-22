@@ -15,7 +15,7 @@ func crossFoldRoots(t *testing.T, h *Hub, box *Machine) map[string]string {
 	for _, s := range box.keptSessions() {
 		ids = append(ids, sessionlist.ListID("box", s.SessionID))
 	}
-	items := h.listCache.index.Items(ids)
+	items := h.listCache.TransportIndex().Items(ids)
 	out := make(map[string]string, len(items))
 	for i, it := range items {
 		if it.ID != ids[i] {

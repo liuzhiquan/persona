@@ -112,8 +112,10 @@ afterEach(() => {
 });
 
 describe("the recording module", () => {
-  it("is on by default: a recording's page draws its facts and transcript, its chunk loaded when a recording opens", async () => {
+  it("is off before handshake, and when enabled by hello draws its facts and transcript with chunk loaded on open", async () => {
     registerModule(counted());
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "online" });
     expect(moduleKBKindAt("recordings")).toMatchObject({ id: "recording" });
     expect(parse(`/kb/recordings/${id}`)).toEqual({ name: "kb", kind: "recordings", id });
     // another entry's page needs none of it
@@ -231,16 +233,45 @@ describe("the recording module", () => {
     expect(catalog).not.toHaveBeenCalled();
   });
 
-  it("is off on a hub that publishes module flags without module.recording, and on with it", () => {
+  it("handles unconnected -> disabled -> disconnected -> reconnected enabled -> switched off -> older hub -> stale manager cache", () => {
     registerModule(counted());
-    Object.assign(getState(), { features: ["modules"], loaded: true });
+    // 1. Not yet handshaked -> off
+    Object.assign(getState(), { features: [], loaded: false, conn: "connecting" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    // 2. Publishing hub without module.recording -> off
+    Object.assign(getState(), { features: ["modules"], loaded: true, conn: "online" });
     expect(moduleKBKindAt("recordings")).toBe("absent");
     expect(parse(`/kb/recordings/${id}`)).toEqual({ name: "kb", kind: "recordings", id });
-    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true });
+    // 3. Disconnected -> stays off
+    Object.assign(getState(), { features: ["modules"], loaded: true, conn: "offline" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    // 4. Reconnected publishing hub WITH module.recording -> on
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "online" });
     expect(moduleKBKindAt("recordings")).toMatchObject({ id: "recording" });
-    // a hub that publishes no module flags (an older one) keeps it on
-    Object.assign(getState(), { features: ["managers"], loaded: true });
+    // 5. Disconnect while enabled -> off
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "offline" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    // 6. Reconnect with recording switched off -> off
+    Object.assign(getState(), { features: ["modules"], loaded: true, conn: "online" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    // 7. Older hub without "modules" marker -> stays off (history still readable via Core)
+    Object.assign(getState(), { features: ["managers"], loaded: true, conn: "online" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    // 8. Stale managerServes cache MUST NOT bypass offline, switching/unshaken, or older-hub checks
+    let cachedManager: readonly string[] | undefined = ["modules", "module.recording"];
+    connectModuleHub(getState, subscribe, { read: () => cachedManager, subscribe: () => () => {} });
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "offline" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "connecting" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    Object.assign(getState(), { features: [], loaded: false, conn: "connecting" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    Object.assign(getState(), { features: ["managers"], loaded: true, conn: "online" });
+    expect(moduleKBKindAt("recordings")).toBe("absent");
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "online" });
     expect(moduleKBKindAt("recordings")).toMatchObject({ id: "recording" });
+    cachedManager = ["modules"];
+    expect(moduleKBKindAt("recordings")).toBe("absent");
   });
 
   it("refuses a second module that claims the same knowledge kind", () => {
@@ -249,6 +280,7 @@ describe("the recording module", () => {
   });
 
   it("shows Delete on a finished recording detail and hides it when a live meeting room is active", async () => {
+    Object.assign(getState(), { features: ["modules", "module.recording"], loaded: true, conn: "online" });
     registerModule(counted());
     await open("recordings", id);
     expect(host.querySelector('[data-testid="recording-delete"]')).not.toBeNull();

@@ -129,7 +129,8 @@ type groupPlan struct {
 
 // plannedEvent is one event a batch touches: an existing one or a new one (which may continue a done one).
 type plannedEvent struct {
-	existing     string // the event's id; "" a new one
+	unpublished  map[string]*InboxItem // local to one group write, independent of a concurrent source round
+	existing     string                // the event's id; "" a new one
 	messages     []string
 	continues    string
 	reopen       *bool // nil means true for a done event; ignored for open and new events
@@ -473,7 +474,9 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	b.foldNoise(c.ID, t.Thread, plan)
 	b.mu.Unlock()
 	var saved []*InboxItem
+	pending := map[string]*InboxItem{}
 	for _, e := range plan.events {
+		e.unpublished = pending
 		a := connector.GroupAppend{Thread: t.Thread, Messages: e.messages, Continues: e.continues}
 		if e.existing != "" {
 			b.mu.Lock()
@@ -537,6 +540,13 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	}
 	b.mu.Unlock()
 	s.prepareExternalInbox(ctx, saved)
+	b.mu.Lock()
+	for id, it := range pending {
+		if !b.has(id) {
+			b.publishItem(id, it)
+		}
+	}
+	b.mu.Unlock()
 	for id := range s.saveInbox(ctx, saved) {
 		s.logf("inbox: %s: event %s could not be saved; it stays in memory until its next save", c.ID, id)
 	}
@@ -601,6 +611,9 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	it := b.items[thing.ID]
+	if it == nil {
+		it = e.unpublished[thing.ID]
+	}
 	if it != nil && it.holdsLast(thing.Last) {
 		return nil
 	}
@@ -751,7 +764,11 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	if it.GroupSummaryPending {
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
 	}
-	b.publishItem(it.ID, it) // listed before the batch finishes saving
+	if e.unpublished != nil && it.externalChecking && !it.Urgent && b.items[it.ID] == nil {
+		e.unpublished[it.ID] = it
+	} else {
+		b.publishItem(it.ID, it)
+	}
 	return it
 }
 
@@ -826,3 +843,29 @@ func (b *inboxBook) fallbackEventTier(thing connector.InboxThing, it *InboxItem)
 
 func higherTier(a, b string) string { return inboxreconcile.HigherTier(a, b, tierRank) }
 func jsonText(v any) string         { return inboxreconcile.JSONText(v) }
+
+// Events of a connector that groups but keeps no meta (capability group without meta): the inbox writes them itself,
+// from the batch, with no call to the connector and no meta.
+
+// composeEvent is one event of the plan as the hub writes it. A new one gets an id of its own, stable for it (the
+// connector, the conversation, its first message), and the text of its messages; an existing one keeps its id and
+// title and takes its new messages' text after what it had. Thread, kind, label, sender, preview, last, rules and
+// extra come from the batch; title, summary and tier are set by putEvent (the model's, or the rules').
+func (s *Service) composeEvent(connectorID string, t connector.InboxThing, a connector.GroupAppend) connector.InboxThing {
+	thing := t
+	thing.Group, thing.Meta = nil, nil
+	thing.LastText, thing.Mentioned = "", false // the batch's newest message may be another event's (group.new has no order): match the preview
+	if a.Event == "" {
+		thing.ID = connectorID + ":" + t.Thread + "#" + a.Messages[0]
+		thing.Context = inboxview.EventText(t.Context, t.Group.New, a.Messages, true)
+	} else {
+		b := &s.inbox
+		b.mu.Lock()
+		if cur := b.items[a.Event]; cur != nil {
+			thing.ID, thing.Title = cur.ID, cur.Title
+			thing.Context = strings.TrimSpace(cur.Context + "\n" + inboxview.EventText(t.Context, t.Group.New, a.Messages, false))
+		}
+		b.mu.Unlock()
+	}
+	return thing
+}

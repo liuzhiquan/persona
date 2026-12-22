@@ -184,13 +184,23 @@ var (
 	// executionDomains recognizes BOTH the legacy top-level paths and the new node
 	// namespace during the W10-1/W10-2 hybrid window.
 	executionDomains = slices.Concat(legacyExecutionDomains, nodeExecutionDomainRoots)
+	// strictExecutionDomains is the standalone Agent-execution family whose code must
+	// stay free of node-root and manager imports and typed in its payloads. machineops
+	// is a device-plane domain home in nodeExecutionDomainRoots, but its pre-W10-2
+	// scope was not this strict whole-domain check (machineops/local was only an
+	// import-graph local executor); relocating it must not newly reject its CLI,
+	// MCP and sibling node-domain adapters.
+	strictExecutionDomains = slices.Concat(legacyExecutionDomains, []string{
+		"internal/node/agentexec", "internal/node/sessionexec", "internal/node/hooks", "internal/node/execpolicy",
+	})
 	// localExecutors keeps the W10-1a0 taskworkspace and preview paths recognized
 	// alongside their W10-2 node homes during the hybrid window; the shared contract
-	// roots stay neutral.
+	// roots stay neutral. machineops/local retains the same dual recognition after
+	// W10-2e.
 	localExecutors = []string{
 		"internal/taskworkspace/local", "internal/node/taskworkspace/local",
 		"internal/preview/local", "internal/node/preview/local",
-		"internal/machineops/local",
+		"internal/machineops/local", "internal/node/machineops/local",
 	}
 	nodePart = slices.Concat([]string{"internal/node"}, executionDomains, localExecutors)
 	// dualHostCollectors are device-local collector leaves linked by both the standalone node

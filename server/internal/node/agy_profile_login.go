@@ -4,11 +4,11 @@ import (
 	"context"
 	"io"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
 )
 
 // Login/status rendering for managed profiles. The token inspection, OAuth URL
-// validation and line-filtering writer live in agentexec/agy/profile; the node
+// validation and line-filtering writer live in node/agentexec/agy/profile; the node
 // root supplies the platform CLI finder through the leaf's injected port.
 
 const agyProfileToken = profile.TokenFile

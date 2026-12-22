@@ -3,6 +3,7 @@
   "id": "health",
   "api": 1,
   "origin": "builtin",
+  "default": "off",
   "title": "Health",
   "categories": ["apps"],
   "tier": "featured",

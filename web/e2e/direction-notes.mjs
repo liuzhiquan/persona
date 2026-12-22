@@ -1,4 +1,4 @@
-// Settings › Persona › Direction notes (#10086) against the mock hub's directions (synthetic data only, never a live
+// Settings › Memory › Direction notes (#10086) against the mock hub's directions (synthetic data only, never a live
 // hub): each current direction lists its notes, an edit saves through PUT …/directions/{id}/notes and reads back from the
 // hub; screenshots at desktop and phone width, light and dark.
 //   PORT=<mock port> MOCK_LEADERS=1 python3 scripts/mock/mock_hub.py; PERSONA_HUB_URL=http://127.0.0.1:<mock port> npx vite
@@ -32,7 +32,7 @@ async function run(theme, narrow, edit) {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(new URL("/settings?tab=persona", base).href);
+  await page.goto(new URL("/settings?tab=memory", base).href);
   const group = page.locator('[data-settings-group="direction-notes"]');
   await group.waitFor();
   const rows = group.locator("[data-direction]");
@@ -58,9 +58,11 @@ async function run(theme, narrow, edit) {
   const permissionHint = permission.getByText(s.permissions_hint, { exact: true });
   assert.ok(await permissionHint.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "the direction permission hint is not clipped");
   await permission.click();
-  const defaultMode = page.locator('[data-settings-row="default-permissions"] select');
-  await defaultMode.waitFor();
-  assert.equal(await defaultMode.evaluate((el) => document.activeElement === el), true, "the direction link focuses the shared permission control");
+  const approvals = page.locator('[data-settings-group="safety-approvals"]');
+  await approvals.waitFor();
+  assert.equal(new URL(page.url()).hash, "#safety-approvals", "the direction link opens shared permissions");
+  await page.goto(new URL("/settings?tab=memory#direction-notes", base).href);
+  await group.waitFor();
   // The group from its title down, in the page as it is (the top bar and the settings around it), not cut out.
   await group.evaluate((el) => {
     el.scrollIntoView({ block: "start" });

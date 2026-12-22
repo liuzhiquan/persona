@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/files/archivehttp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -103,12 +103,17 @@ func (h *Hub) archiveEntry(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return &out, nil
 	}
 
+	if r.Method == http.MethodHead || r.Header.Get("Range") != "" {
+		req.Length = 0
+	}
 	first, err := fetch(req)
 	if err != nil {
 		h.archiveCallErr(w, r, err)
 		return
 	}
-	if first.Revision == "" || first.Offset != 0 || int64(len(first.Data)) > proto.ArchiveMaxEntryBytes {
+	n := int64(len(first.Data))
+	if first.Revision == "" || first.Offset != 0 || len(first.Data) > req.Length ||
+		first.SizeKnown && (first.Size < n || first.Size > proto.ArchiveMaxEntryBytes || first.EOF && n != first.Size) {
 		writeErr(w, http.StatusBadGateway, errors.New("invalid archive entry metadata"))
 		return
 	}
@@ -132,69 +137,7 @@ func (h *Hub) archiveEntry(w http.ResponseWriter, r *http.Request, m *Machine) {
 	if !first.Modified.IsZero() {
 		w.Header().Set("Last-Modified", first.Modified.UTC().Format(http.TimeFormat))
 	}
-	if first.EOF {
-		w.Header().Set("Content-Length", strconv.Itoa(len(first.Data)))
-	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return
-	}
-
-	rc := http.NewResponseController(w)
-	if len(first.Data) > 0 {
-		if _, err := w.Write(first.Data); err != nil {
-			return
-		}
-		_ = rc.Flush()
-	}
-	if first.EOF {
-		return
-	}
-
-	written := int64(len(first.Data))
-	streamID := first.StreamID
-	pathResolved := first.Path
-	if pathResolved == "" {
-		pathResolved = req.Path
-	}
-
-	for {
-		nextReq := proto.ArchiveEntryRequest{
-			Path:     pathResolved,
-			Cwd:      req.Cwd,
-			Entry:    req.Entry,
-			Revision: first.Revision,
-			StreamID: streamID,
-			Offset:   written,
-			Length:   proto.ArchiveEntryChunkBytes,
-		}
-		chunk, err := fetch(nextReq)
-		if err != nil {
-			if r.Context().Err() == nil {
-				h.logf("[%s] archive entry stream from %s aborted at byte %d: %v", w.Header().Get("X-Request-Id"), m.cfg.ID, written, err)
-			}
-			panic(http.ErrAbortHandler)
-		}
-		if chunk.Offset != written || chunk.Revision != first.Revision ||
-			written+int64(len(chunk.Data)) > proto.ArchiveMaxEntryBytes ||
-			(!chunk.EOF && len(chunk.Data) == 0) {
-			if r.Context().Err() == nil {
-				h.logf("[%s] archive entry stream from %s failed consistency check at byte %d", w.Header().Get("X-Request-Id"), m.cfg.ID, written)
-			}
-			panic(http.ErrAbortHandler)
-		}
-		if len(chunk.Data) > 0 {
-			if _, err := w.Write(chunk.Data); err != nil {
-				return
-			}
-			_ = rc.Flush()
-			written += int64(len(chunk.Data))
-		}
-		streamID = chunk.StreamID
-		if chunk.EOF {
-			return
-		}
-	}
+	archivehttp.Serve(w, r, req, first, fetch, m.cfg.ID, h.logf)
 }
 
 func archiveEntryETag(revision, entry string) string {

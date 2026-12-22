@@ -6,6 +6,8 @@
  * geometry clamping, and lock-screen redaction deterministically.
  */
 
+import type { WorkstationPaneId } from './KeyboardShortcuts.ts';
+
 export type DetachedWindowKind = 'code' | 'terminal' | 'screen';
 
 export type FloatViewRunState = 'idle' | 'running' | 'hidden' | 'unsupported';
@@ -23,6 +25,7 @@ export interface DetachedWindowDescriptor {
   readonly manager: string;
   readonly scope: string;
   readonly primaryScope?: string;
+  readonly primaryHubId?: string;
   readonly machineId: string;
   readonly sessionId: string;
   readonly title: string;
@@ -80,7 +83,24 @@ export interface DesktopStatusBarMenuSpec {
   readonly title: string;
 }
 
+export interface WindowPaneFocus {
+  readonly pane: WorkstationPaneId;
+  readonly ringVisible: boolean;
+}
+
+export type SecondaryKind = DetachedWindowKind | 'pulse';
+
+export interface SecondaryOwner {
+  readonly kind: SecondaryKind;
+  readonly hubId: string;
+  readonly scope: string;
+  readonly openedAtMs: number;
+}
+
 export interface MultiWindowSnapshot {
+  // Optional for snapshots projected by the native adapter before its first event.
+  readonly generations?: Record<string, number>;
+  readonly focusByWindow?: Record<string, WindowPaneFocus>;
   readonly activeSubwindows: Record<string, DetachedWindowDescriptor>;
   readonly floatViewState: FloatViewRunState;
   readonly floatViewScope: string;
@@ -144,7 +164,7 @@ export function canShowPopOutControls(
   isPCOrTablet: boolean,
   windowWidthVp: number
 ): boolean {
-  if (Number.isFinite(windowWidthVp) && windowWidthVp > 0 && windowWidthVp < 560) {
+  if (!Number.isFinite(windowWidthVp) || windowWidthVp < 560) {
     return false;
   }
   return isWide || isPCOrTablet || (Number.isFinite(windowWidthVp) && windowWidthVp >= 600);
@@ -343,6 +363,7 @@ export function canOpenDetachedSubwindow(
   kind: DetachedWindowKind,
   input: DetachedSubwindowOpenInput
 ): boolean {
+  if (!isDetachedWindowKind(kind)) return false;
   const hasOwner = !!(input.hubId || '').trim() || input.demo;
   if (!hasOwner) return false;
   if (!input.connected && !input.demo) return false;
@@ -357,43 +378,109 @@ export function canOpenDetachedSubwindow(
   return true;
 }
 
-function cloneSubwindows(
-  source: Record<string, DetachedWindowDescriptor>
-): Record<string, DetachedWindowDescriptor> {
-  const out: Record<string, DetachedWindowDescriptor> = {};
-  for (const key of Object.keys(source)) {
-    out[key] = source[key];
+function liveOwner(snapshot: MultiWindowSnapshot, expected: SecondaryOwner): boolean {
+  if (!Number.isSafeInteger(expected.openedAtMs) || expected.openedAtMs <= 0) return false;
+  if (expected.kind === 'pulse') {
+    return (snapshot.floatViewState === 'running' || snapshot.floatViewState === 'hidden') &&
+      snapshot.floatViewHubId === expected.hubId && snapshot.floatViewScope === expected.scope &&
+      snapshot.generations?.['pulse'] === expected.openedAtMs;
+  }
+  const live = snapshot.activeSubwindows[expected.kind];
+  return isDetachedWindowKind(expected.kind) && !!live && live.hubId === expected.hubId &&
+    live.scope === expected.scope && live.openedAtMs === expected.openedAtMs;
+}
+
+function copyFocus(snapshot: MultiWindowSnapshot, except: SecondaryKind): Record<string, WindowPaneFocus> {
+  const out: Record<string, WindowPaneFocus> = {};
+  const source = snapshot.focusByWindow;
+  if (source) {
+    for (const key of Object.keys(source)) {
+      if (key !== '__proto__' && key !== except) out[key] = source[key];
+    }
   }
   return out;
+}
+
+/** Keep per-kind high water marks after redock so late open callbacks cannot
+ * resurrect a closed window. Pulse is a float view, not a fourth native kind. */
+function replaceSecondary(
+  snapshot: MultiWindowSnapshot, owner: SecondaryOwner, descriptor?: DetachedWindowDescriptor,
+  pulseState?: FloatViewRunState
+): MultiWindowSnapshot {
+  const windows: Record<string, DetachedWindowDescriptor> = {};
+  const generations: Record<string, number> = {};
+  for (const kind of SUBWINDOW_KINDS) {
+    const existing = snapshot.activeSubwindows[kind];
+    if (kind !== owner.kind && existing) windows[kind] = existing;
+    generations[kind] = snapshot.generations?.[kind] || existing?.openedAtMs || 0;
+  }
+  if (descriptor) windows[descriptor.kind] = descriptor;
+  generations['pulse'] = snapshot.generations?.['pulse'] || 0;
+  generations[owner.kind] = owner.openedAtMs;
+  const activePulse = pulseState === 'running' || pulseState === 'hidden';
+  return {
+    generations,
+    activeSubwindows: windows,
+    focusByWindow: copyFocus(snapshot, owner.kind),
+    floatViewState: pulseState || snapshot.floatViewState,
+    floatViewScope: pulseState ? (activePulse ? owner.scope : '') : snapshot.floatViewScope,
+    floatViewHubId: pulseState ? (activePulse ? owner.hubId : '') : snapshot.floatViewHubId,
+    statusBar: snapshot.statusBar
+  };
 }
 
 export function registerDetachedSubwindow(
   snapshot: MultiWindowSnapshot,
   descriptor: DetachedWindowDescriptor
 ): MultiWindowSnapshot {
-  const nextMap = cloneSubwindows(snapshot.activeSubwindows);
-  nextMap[descriptor.kind] = descriptor;
-  return {
-    activeSubwindows: nextMap,
-    floatViewState: snapshot.floatViewState,
-    floatViewScope: snapshot.floatViewScope,
-    floatViewHubId: snapshot.floatViewHubId,
-    statusBar: snapshot.statusBar
-  };
+  const kind = descriptor.kind;
+  if (!isDetachedWindowKind(kind) || !descriptor.scope.trim() || !descriptor.hubId.trim() ||
+    !descriptor.machineId.trim() || (kind !== 'screen' && !descriptor.sessionId.trim()) ||
+    !Number.isSafeInteger(descriptor.openedAtMs) || descriptor.openedAtMs <= 0) return snapshot;
+  const current = snapshot.activeSubwindows[kind];
+  const last = snapshot.generations?.[kind] || current?.openedAtMs || 0;
+  if (descriptor.openedAtMs <= last) return snapshot;
+  // Retargeting must explicitly close the old owner first, as NativeFloatWindow does.
+  if (current && (current.hubId !== descriptor.hubId || current.scope !== descriptor.scope ||
+    current.primaryScope !== descriptor.primaryScope || current.primaryHubId !== descriptor.primaryHubId)) return snapshot;
+  return replaceSecondary(snapshot, descriptor, descriptor);
 }
 
 export function unregisterDetachedSubwindow(
   snapshot: MultiWindowSnapshot,
-  kind: DetachedWindowKind
+  kind: DetachedWindowKind,
+  expected: DetachedWindowDescriptor
 ): MultiWindowSnapshot {
-  const nextMap = cloneSubwindows(snapshot.activeSubwindows);
-  delete nextMap[kind];
+  const live = snapshot.activeSubwindows[kind];
+  if (!isDetachedWindowKind(kind) || !live || !expected || expected.kind !== kind || !liveOwner(snapshot, expected) ||
+    live.machineId !== expected.machineId || live.sessionId !== expected.sessionId ||
+    live.primaryScope !== expected.primaryScope || live.primaryHubId !== expected.primaryHubId) return snapshot;
+  return replaceSecondary(snapshot, live);
+}
+
+export function reconcilePulseWindow(
+  snapshot: MultiWindowSnapshot, owner: SecondaryOwner, state: FloatViewRunState
+): MultiWindowSnapshot {
+  if (owner.kind !== 'pulse' || !owner.scope.trim() || !owner.hubId.trim() ||
+    !Number.isSafeInteger(owner.openedAtMs) || owner.openedAtMs <= 0) return snapshot;
+  const active = snapshot.floatViewState === 'running' || snapshot.floatViewState === 'hidden';
+  if (active) {
+    if (!liveOwner(snapshot, owner) || snapshot.floatViewState === state) return snapshot;
+  } else if (state !== 'running' || owner.openedAtMs <= (snapshot.generations?.['pulse'] || 0)) return snapshot;
+  return replaceSecondary(snapshot, owner, undefined, state);
+}
+
+export function focusSecondaryPane(
+  snapshot: MultiWindowSnapshot, owner: SecondaryOwner, pane: WorkstationPaneId, keyboard: boolean
+): MultiWindowSnapshot {
+  if (!liveOwner(snapshot, owner) || (owner.kind === 'pulse' && snapshot.floatViewState !== 'running')) return snapshot;
+  const focus = copyFocus(snapshot, owner.kind);
+  const next: WindowPaneFocus = { pane, ringVisible: keyboard };
+  focus[owner.kind] = next;
   return {
-    activeSubwindows: nextMap,
-    floatViewState: snapshot.floatViewState,
-    floatViewScope: snapshot.floatViewScope,
-    floatViewHubId: snapshot.floatViewHubId,
-    statusBar: snapshot.statusBar
+    activeSubwindows: snapshot.activeSubwindows, generations: snapshot.generations, focusByWindow: focus,
+    floatViewScope: snapshot.floatViewScope, floatViewHubId: snapshot.floatViewHubId,
+    floatViewState: snapshot.floatViewState, statusBar: snapshot.statusBar
   };
 }
 
@@ -406,6 +493,15 @@ export function listActiveSubwindows(snapshot: MultiWindowSnapshot): DetachedWin
   return out;
 }
 
+// A directory session can be owned by a different hub than the shell.
+export function matchesPrimaryWindowOwner(
+  desc: DetachedWindowDescriptor, scope: string, hubId: string
+): boolean {
+  const primaryScope = (desc.primaryScope || desc.scope).trim();
+  const primaryHub = desc.primaryHubId || (primaryScope === desc.scope ? desc.hubId : '');
+  return !!scope && !!hubId && primaryScope === scope && (!primaryHub || primaryHub === hubId);
+}
+
 export function subwindowsToCloseOnScopeChange(
   snapshot: MultiWindowSnapshot,
   nextPrimaryScope: string,
@@ -413,14 +509,8 @@ export function subwindowsToCloseOnScopeChange(
 ): DetachedWindowDescriptor[] {
   const cleanScope = (nextPrimaryScope || '').trim();
   const cleanHub = (nextHubId || '').trim();
-  const toClose: DetachedWindowDescriptor[] = [];
-  for (const desc of listActiveSubwindows(snapshot)) {
-    const ownerPrimaryScope = (desc.primaryScope || desc.scope || '').trim();
-    if (!cleanScope || !cleanHub || ownerPrimaryScope !== cleanScope) {
-      toClose.push(desc);
-    }
-  }
-  return toClose;
+  return listActiveSubwindows(snapshot).filter((desc: DetachedWindowDescriptor): boolean =>
+    !matchesPrimaryWindowOwner(desc, cleanScope, cleanHub));
 }
 
 export function subwindowsToCloseOnForgetHub(
@@ -431,7 +521,7 @@ export function subwindowsToCloseOnForgetHub(
   if (!cleanHub) return [];
   const toClose: DetachedWindowDescriptor[] = [];
   for (const desc of listActiveSubwindows(snapshot)) {
-    if (desc.hubId === cleanHub) {
+    if (desc.hubId === cleanHub || desc.primaryHubId === cleanHub) {
       toClose.push(desc);
     }
   }
@@ -450,7 +540,7 @@ export function subwindowsToCloseOnDisconnect(
   const toClose: DetachedWindowDescriptor[] = [];
   for (const desc of listActiveSubwindows(snapshot)) {
     if (cleanScope) {
-      if (desc.scope === cleanScope) {
+      if (desc.scope === cleanScope && (!cleanHub || desc.hubId === cleanHub)) {
         toClose.push(desc);
       }
     } else if (cleanHub && desc.hubId === cleanHub) {
@@ -576,6 +666,6 @@ export function isDetachedOwnerStillValid(
   if (!cleanExpectedScope) return false;
   if (!liveConnected && !liveDemo) return false;
   if (cleanExpectedScope !== (liveScope || '').trim()) return false;
-  if (cleanExpectedHub && cleanExpectedHub !== (liveHubId || '').trim()) return false;
-  return true;
+  const liveHub = (liveHubId || '').trim() || (liveDemo ? 'demo' : '');
+  return !!cleanExpectedHub && cleanExpectedHub === liveHub;
 }

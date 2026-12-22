@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
-	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,7 +47,7 @@ func fileSignInValues(env []string) []string {
 	return out
 }
 
-// TestAgyKeepsFileSignIn moved to agentexec/agy/signin_files_test.go (W6-5 #33387).
+// TestAgyKeepsFileSignIn moved to node/agentexec/agy/signin_files_test.go (W6-5 #33387).
 
 // agyTokenIso is a model.run folder whose data directory links a token file when token is true.
 func agyTokenIso(t *testing.T, token, byFlag bool) agygeminidir.Isolation {

@@ -34,6 +34,7 @@ type fakeProvider struct {
 	onCalendar  func(p *fakeProvider) // runs inside a calendar read (p.mu held)
 	blockCal    chan struct{}         // a calendar read waits for it when set
 	inCal       chan struct{}         // closed when a blocked calendar read has begun
+	calAccess   meetingwire.MeetingCalendarAccess
 	joinState   meetingwire.MeetingJoinState
 	joinErr     error // what a join answers instead (after it was taken, when joinTaken)
 	joinTaken   bool
@@ -121,7 +122,14 @@ func (p *fakeProvider) Calendar(_ context.Context, account string, from, to time
 	if p.viewErr != nil {
 		return meetingwire.CalendarRead{}, p.viewErr
 	}
-	out := meetingwire.CalendarRead{Access: meetingwire.MeetingCalendarAccessReady}
+	access := p.calAccess
+	if access == "" {
+		access = meetingwire.MeetingCalendarAccessReady
+	}
+	out := meetingwire.CalendarRead{Access: access}
+	if access != meetingwire.MeetingCalendarAccessReady {
+		return out, nil
+	}
 	for _, o := range p.calendar {
 		if o.End.After(from) && o.Start.Before(to) {
 			out.Occurrences = append(out.Occurrences, o)
@@ -1272,5 +1280,39 @@ func TestExtensionBusyOnlyReadDoesNotShrinkOwnerCalendarCache(t *testing.T) {
 	ownerAfter, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 30, false)
 	if err != nil || len(ownerAfter.Events) != 3 || !ownerAfter.Until.Equal(ownerBefore.Until) {
 		t.Fatalf("owner UpcomingDetailed after = %+v, %v; want 3 events until %v", ownerAfter, err, ownerBefore.Until)
+	}
+}
+
+func TestSweepLogsCalendarAccessTransition(t *testing.T) {
+	r := newRig(t)
+	start := base.Add(26 * time.Hour)
+	r.setCalendar(occ("ev-1_0", "", "Weekly", start, time.Hour, "123456789"))
+	_, _ = r.svc.Upcoming(context.Background(), time.Time{}, 14)
+	_ = r.book(t, meetingwire.MeetingBookingRequest{
+		Provider: r.p.ID(),
+		EventID:  "ev-1_0",
+		Repeat:   meetingwire.MeetingBookingRepeatOnce,
+	})
+
+	// Calendar becomes unavailable -> sweep logs once and backs off.
+	r.p.set(func(p *fakeProvider) { p.calAccess = meetingwire.MeetingCalendarAccessUnavailable })
+	r.at(base.Add(refresh + time.Minute))
+	wantUnavail := "meetings: calendar unavailable for fake: backing off 15m0s"
+	if count := strings.Count(r.host.logText(), wantUnavail); count != 1 {
+		t.Fatalf("unavailable sweep log count = %d, want 1; logs:\n%s", count, r.host.logText())
+	}
+
+	// After backoff elapses, still unavailable -> no duplicate log.
+	r.at(base.Add(refresh + time.Minute + grantBackoff + time.Minute))
+	if count := strings.Count(r.host.logText(), wantUnavail); count != 1 {
+		t.Fatalf("repeat unavailable sweep log count = %d, want 1; logs:\n%s", count, r.host.logText())
+	}
+
+	// Transitions to needs_grant -> logs once.
+	r.p.set(func(p *fakeProvider) { p.calAccess = meetingwire.MeetingCalendarAccessNeedsGrant })
+	r.at(base.Add(refresh + time.Minute + 2*grantBackoff + 2*time.Minute))
+	wantNeeds := "meetings: calendar needs_grant for fake: backing off 15m0s"
+	if count := strings.Count(r.host.logText(), wantNeeds); count != 1 {
+		t.Fatalf("needs_grant sweep log count = %d, want 1; logs:\n%s", count, r.host.logText())
 	}
 }

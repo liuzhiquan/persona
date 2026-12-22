@@ -33,6 +33,7 @@ var (
 // (nil: not said, every source kept). It also holds the round's writes of the items it changes, by id (roundWrite).
 type inboxBatch struct {
 	items      map[string]*InboxItem
+	ordered    []*InboxItem
 	from       map[string]string
 	read       map[string]string
 	registered map[string]string
@@ -49,6 +50,11 @@ func newInboxBatch() *inboxBatch {
 		writes: map[string]*inboxWrite{}}
 }
 
+func (batch *inboxBatch) stage(it *InboxItem) {
+	batch.items[it.ID] = it
+	batch.ordered = append(batch.ordered, it)
+}
+
 // sortBatch files a round's new plugin items, under b.mu: muted ones (done at once) and ones with nothing to triage (a
 // connector's rule decided, or no text to read) enter the list now; the others, newest first, wait for the model
 // (todo) and leave changed.
@@ -58,11 +64,12 @@ func (b *inboxBook) sortBatch(batch *inboxBatch, changed []*InboxItem, now time.
 			kept = append(kept, it)
 		}
 	}
-	for _, it := range batch.items {
+	// Keep collection order when a provider and its mirror share a receipt.
+	for _, it := range batch.ordered {
 		if m := b.mutedBy(it); m != nil {
 			b.roundWrite(it)
 			b.fileMuted(it, now, m.Name)
-		} else if it.TriagedAt != it.Last && it.Context != "" {
+		} else if batch.from[it.ID] != "" && it.TriagedAt != it.Last && it.Context != "" {
 			todo = append(todo, it)
 			continue
 		}

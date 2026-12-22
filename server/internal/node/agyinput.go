@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -116,7 +116,7 @@ type agyInputPane struct {
 
 // agyWaitingTask is a task stopped at a prompt. The root shape keeps the
 // white-box tests on the lowercase fields; the card-id rule itself lives in
-// agentexec/agy/agyinput (CommandID).
+// node/agentexec/agy/agyinput (CommandID).
 type agyWaitingTask struct {
 	conversation, task string
 	path               string // the task's log
@@ -470,7 +470,7 @@ func (n *Node) agyLanguageServer(ctx context.Context, pane string) (agyLS, error
 }
 
 // agyScanPane reads the processes under pane, breadth first from what the pane runs, up to the first of agy's commands.
-// The traversal and language-server rule live in agentexec/agy/agyinput; the node supplies process discovery.
+// The traversal and language-server rule live in node/agentexec/agy/agyinput; the node supplies process discovery.
 func (n *Node) agyScanPane(ctx context.Context, pane string, now time.Time) (agyPaneScan, error) {
 	roots, err := n.paneProcesses(ctx, pane)
 	if err != nil {

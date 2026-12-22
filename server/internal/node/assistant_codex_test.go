@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"io"
 	"log"
 	"maps"
@@ -179,7 +179,7 @@ func newFakeCodex(t *testing.T, n *Node, cwd string) (*assistantProc, *codexConn
 	c := &codexConn{n: n, p: p, key: "proc-test", pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{},
 		files: map[string][]string{}}
 	p.cx = c
-	f := &fakeAppServer{t: t, out: outW, replies: map[string]codexMessage{}, results: map[string]any{},
+	f := &fakeAppServer{t: t, out: outW, replies: map[string]codexMessage{}, results: map[string]any{"mcpServerStatus/list": json.RawMessage(`{"data":[{"name":"persona","tools":{"kb_search":1,"kb_get":1,"decisions_query":1}}]}`)},
 		waiting: map[string]chan codexMessage{}, ended: make(chan struct{})}
 	go f.serve(inR)
 	go c.read(outR)

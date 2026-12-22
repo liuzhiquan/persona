@@ -20,11 +20,11 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/quota"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/usagedir"
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/quota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/usagedir"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

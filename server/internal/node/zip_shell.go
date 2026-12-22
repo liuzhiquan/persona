@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 // zipPaths delegates archive construction to machineops/local ZipEngine; the

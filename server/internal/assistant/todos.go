@@ -2686,6 +2686,16 @@ func (s *Service) writeTodoAgentLink(ctx context.Context, todoID, mid, sid, titl
 }
 
 func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
+	bound, isolated, err := s.taskConversationOf(ctx, mid, sid)
+	if err != nil {
+		return err
+	}
+	if isolated && bound.ID != todoID {
+		return i18n.Err("assistant-task_conversation.different_binding")
+	}
+	if isolated && bound.ID == taskapp.ConversationID(proto.Session{MachineID: mid, SessionID: sid}) {
+		via = taskapp.ConversationVia
+	}
 	now := time.Now().UTC()
 	linkedAt := managerhost.EffectiveLinkTime(ctx, now)
 	if mode.recovered != nil {

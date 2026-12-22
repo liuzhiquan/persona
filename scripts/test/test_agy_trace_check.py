@@ -155,12 +155,12 @@ class TraceRuleTests(unittest.TestCase):
 class PathTriggerTests(unittest.TestCase):
     def test_trigger_paths(self):
         should, hit = checker.should_run([
-            "server/internal/agentexec/agy/turnfsm/queue.go",
+            "server/internal/node/agentexec/agy/turnfsm/queue.go",
             "server/internal/node/agy_stop.go",
             "server/internal/node/steerrest/agy_stop.go",
             "integrations/antigravity/src/turn-machine.ts",
             "integrations/antigravity/src/work-progress.ts",
-            "server/internal/agentexec/agy/turnfsm/tla/AgyTurnRecon.tla",
+            "server/internal/node/agentexec/agy/turnfsm/tla/AgyTurnRecon.tla",
         ])
         self.assertTrue(should)
         self.assertEqual(len(hit), 6)

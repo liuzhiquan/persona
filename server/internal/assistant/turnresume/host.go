@@ -65,6 +65,7 @@ type edges struct {
 	MainRoute                   func(ctx context.Context) (string, string)
 	DefaultLauncher             func(ctx context.Context) string
 	LauncherAgent               func(ctx context.Context, machine, launcher string) string
+	ConversationDisabled        func(ctx context.Context, machine, session string) bool
 }
 
 // Option sets one injected root edge.
@@ -95,6 +96,17 @@ func WithDefaultLauncher(f func(ctx context.Context) string) Option {
 }
 func WithLauncherAgent(f func(ctx context.Context, machine, launcher string) string) Option {
 	return func(e *edges) { e.LauncherAgent = f }
+}
+func WithConversationDisabled(f func(ctx context.Context, machine, session string) bool) Option {
+	return func(e *edges) { e.ConversationDisabled = f }
+}
+
+type conversationDisabledHost interface {
+	ConversationDisabled(ctx context.Context, machine, session string) bool
+}
+
+func (h funcHost) ConversationDisabled(ctx context.Context, machine, session string) bool {
+	return h.e.ConversationDisabled != nil && h.e.ConversationDisabled(ctx, machine, session)
 }
 
 type funcHost struct {

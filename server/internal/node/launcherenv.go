@@ -3,11 +3,11 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 )
 
-// Provider-environment rule core moved to agentexec/modelswitch; these root
+// Provider-environment rule core moved to node/agentexec/modelswitch; these root
 // aliases preserve the node call sites and white-box tests.
 
 var addNoProxy = modelswitch.AddNoProxy

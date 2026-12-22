@@ -80,6 +80,19 @@ func globalAgentBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/agents.board-reorder", more, "web", "android"),
 			},
 		},
+		{
+			Scope: "global", RegionID: "core/agents.launch-bar",
+			Entries: []assistantwire.UIPlacementEntry{
+				web("core/agents.launch-machine", pinned),
+				web("core/agents.launch-workspace", pinned),
+				web("core/agents.launch-empty-start", pinned),
+				web("core/agents.launch-recent-setups", pinned),
+				web("core/agents.launch-worktree", more),
+				web("core/agents.launch-compare-runs", more),
+				web("core/agents.launch-project-document", more),
+				web("core/agents.launch-engine-host", more),
+			},
+		},
 	}
 }
 

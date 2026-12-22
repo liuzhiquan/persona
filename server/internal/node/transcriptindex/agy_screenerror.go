@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	agytranscript "github.com/nwverse/persona/server/internal/agentexec/agy/transcript"
+	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 )
 
 // AgyScreenErrorEntry holds errors observed on an Antigravity pane screen for one conversation.

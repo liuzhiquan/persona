@@ -30,7 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -399,7 +399,10 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 	if !ok || !d.Online || d.Home == "" {
 		return
 	}
-	spaces := []string{"", SpaceHealth}
+	spaces := []string{""}
+	if s.healthOn() {
+		spaces = append(spaces, SpaceHealth)
+	}
 	if s.trackSpaceNode(machine) {
 		spaces = append(spaces, s.spaceTracks(ctx)...) // a node that keeps no track directory gets none (prepareSpaceIf)
 	}
@@ -787,6 +790,9 @@ func (s *Service) start(ctx context.Context, p StartParams) (proto.Session, erro
 	if p.GuestTools != nil && (p.Main || p.Space != "") {
 		return proto.Session{}, badRequest(errors.New("a guest conversation is neither the main one nor in a space"))
 	}
+	if p.Space == SpaceHealth && !s.healthOn() {
+		return proto.Session{}, badRequest(errHealthDisabled)
+	}
 	if p.Main {
 		return s.startMain(ctx, p)
 	}
@@ -794,6 +800,9 @@ func (s *Service) start(ctx context.Context, p StartParams) (proto.Session, erro
 }
 
 func (s *Service) startConversationOn(ctx context.Context, p StartParams, main bool) (sess proto.Session, err error) {
+	if p.Space == SpaceHealth && !s.healthOn() {
+		return proto.Session{}, badRequest(errHealthDisabled)
+	}
 	machine := p.MachineID
 	if machine == "" {
 		machine = s.settings(ctx).MachineID
@@ -914,7 +923,7 @@ func (s *Service) Start(ctx context.Context, p StartParams) (proto.Session, erro
 
 func (s *Service) startUserWith(ctx context.Context, p StartParams, start func(context.Context, StartParams) (proto.Session, error)) (proto.Session, error) {
 	if p.Task {
-		return taskconversation.Start(ctx, taskConversationHost{s}, p, start)
+		return taskapp.StartConversation(ctx, taskConversationHost{s}, p, start)
 	}
 	if p.Origin == "" || p.Origin == OriginUser {
 		p.Text = prompts.ProtectUserMessage(p.Text)
@@ -1477,7 +1486,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	sess, err := s.Start(ctx, p)
 	if err != nil {
 		if p.Task && sess.SessionID != "" {
-			return appConversationStarted{Session: sess, TaskID: taskconversation.ID(sess)}, err
+			return appConversationStarted{Session: sess, TaskID: taskapp.ConversationID(sess)}, err
 		}
 		return appConversationStarted{}, err
 	}
@@ -1486,7 +1495,9 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 		// The node runs the first message with the start, and no owner message is seen for it (AvailOwnerSpoke): without
 		// this its round would be RoundOther, and a usage limit or gateway failure on it would wait instead of falling back.
 		s.availStartedBy(sess.MachineID, sess.SessionID, availability.RoundOwner, time.Now())
-		s.healthTell().KeepManualMainChat(ctx, p, sess)
+		if s.healthOn() {
+			s.healthTell().KeepManualMainChat(ctx, p, sess)
+		}
 	}
 	if !app.Guest && app.Via == "" && (app.HumanStart || app.ReplyInput) && (p.Origin == "" || p.Origin == OriginUser) {
 		sharedelegation.RecordAssistantOwnerText(ctx, s.store(), sess.MachineID, sess.SessionID, p.ClientMsgID, ownerText)
@@ -1514,7 +1525,7 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	}
 	result := appConversationStarted{Session: sess, LauncherNote: *note}
 	if p.Task {
-		result.TaskID = taskconversation.ID(sess)
+		result.TaskID = taskapp.ConversationID(sess)
 	}
 	return result, nil
 }
@@ -1532,11 +1543,13 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			s.setConversationOriginDevice(sess.SessionID, string(app.Device))
 			if app.Start.Task {
 				taskSession = sess
-				taskErr = taskconversation.Ensure(cctx, taskConversationHost{s}, app.Start, sess)
+				taskErr = taskapp.EnsureConversation(cctx, taskConversationHost{s}, app.Start, sess)
 			}
 			if app.ownerStart() {
 				s.availStartedBy(sess.MachineID, sess.SessionID, availability.RoundOwner, time.Now())
-				s.healthTell().KeepManualMainChat(cctx, app.Start, sess)
+				if s.healthOn() {
+					s.healthTell().KeepManualMainChat(cctx, app.Start, sess)
+				}
 			}
 			if !app.Start.Untitled {
 				s.titleNew(sess.MachineID, sess.SessionID, time.Now())
@@ -1558,12 +1571,12 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 		}, func(sess proto.Session) any {
 			result := appConversationStarted{Session: sess}
 			if app.Start.Task {
-				result.TaskID = taskconversation.ID(sess)
+				result.TaskID = taskapp.ConversationID(sess)
 			}
 			return result
 		})
 	if taskErr != nil {
-		return taskconversation.Failure(lang, taskSession, taskErr), true
+		return taskapp.ConversationFailure(lang, taskSession, taskErr), true
 	}
 	return outcome, found
 }
@@ -1658,7 +1671,7 @@ func (s *Service) startRoutes() {
 			execCtx, attempt := startops.Track(execCtx, store)
 			result, err := s.launchAppConversation(execCtx, launch)
 			if launch.Start.Task && result.Session.SessionID != "" && err != nil {
-				return taskconversation.Failure(lang, result.Session, err)
+				return taskapp.ConversationFailure(lang, result.Session, err)
 			}
 			if refused, ok := errors.AsType[*models.PickError](err); ok {
 				return attempt.EncodeResult(lang, nil, refused.Status, refused.Err)
@@ -1756,6 +1769,9 @@ func (s *Service) SendParams(ctx context.Context, p SendParams) (map[string]any,
 // place (a channel's "answer again"), which preempts nothing.
 func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (map[string]any, error) {
 	received := time.Now()
+	if s.healthWriteDisabled(ctx, p.MachineID, p.SessionID) {
+		return nil, badRequest(errHealthDisabled)
+	}
 	available := func() error { return s.conversationAvailable(ctx, p.MachineID, p.SessionID) }
 	if text, _ := p.Params["text"].(string); sharedelegation.HasOwnerMessageContent(text, p.Params["images"]) {
 		leave, err := s.admitConversationWrite(ctx, map[string]any{"session_id": p.SessionID}, available)

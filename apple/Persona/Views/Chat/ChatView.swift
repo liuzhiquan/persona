@@ -1194,6 +1194,7 @@ struct ChatView: View {
                                        supervision: openSupervision, active: branchView?.viewingHistory == true ? false : shownRoundActive, background: foldsBackground,
                                        compactBackgroundSources: style == .assistant && shownKey == model.assistantMain && !backgroundActivity,
                                        foldRoutineRelayReplies: foldRoutineRelayReplies, latestReplyNeedsAttention: latestReplyNeedsAttention,
+                                       detachBackground: detachBackground,
                                        closeout: branchView?.viewingHistory == true ? false : (shownCloseout != nil), children: childStamp, modes: modes.map { "\($0.kind)@\($0.at.timeIntervalSince1970)" },
                                        turnChanges: showsTurnChanges, cwd: showsTurnChanges ? (session?.cwd ?? "") : "",
                                        processLayout: messageProcessLayout,
@@ -1341,6 +1342,10 @@ struct ChatView: View {
         style == .assistant && shownKey == model.assistantMain && model.assistantConfig?.foldRoutineRelayReplies == true
     }
 
+    private var detachBackground: Bool {
+        style == .assistant && shownKey == model.assistantMain && model.assistantConfig?.mainBackgroundToNotifications == true
+    }
+
     /// A later turn must not make a frozen historical question look like a live one.
     private var shownRoundActive: Bool { frozen.map { $0.live != nil } ?? status.isActive }
 
@@ -1381,7 +1386,8 @@ struct ChatView: View {
                   turnChangesCwd: showsTurnChanges ? session?.cwd : nil,
                   foldSupervision: style == .assistant, foldBackground: foldsBackground,
                   main: shownKey.sessionID == model.assistantMain?.sessionID,
-                  foldRoutineRelayReplies: foldRoutineRelayReplies, latestReplyNeedsAttention: latestReplyNeedsAttention,
+                  foldRoutineRelayReplies: foldRoutineRelayReplies, detachBackground: detachBackground,
+                  latestReplyNeedsAttention: latestReplyNeedsAttention,
                   openSupervision: openSupervision, openAllSupervision: Self.debugOpenSupervision, active: shownRoundActive,
                   minimalReplies: minimalReplies, activePending: pendingBackgroundFold, backgroundFoldStates: store.backgroundFoldStates)
     }
@@ -2545,7 +2551,7 @@ struct ChatView: View {
         guard newestOrPendingDrawn else { return }
         if let list = pin.list, list.isTracking || list.isDecelerating || jumpRun.running { return }
         // A list that keeps reporting a misplaced start is left alone after one try a second: never a loop of builds.
-        guard Date.now.timeIntervalSince(scratch.startMendedAt) > 1 else { return }
+        guard Date.now.timeIntervalSince(scratch.startMendedAt) > 1, spendListMend() else { return }
         scratch.startMendedAt = .now
         let start = Int(scratch.startY), placed = Int(scratch.newestLineSpan?.minY ?? 0)
         #if DEBUG
@@ -2573,7 +2579,7 @@ struct ChatView: View {
         guard !scratch.userDragging, entry == nil, landing == nil, !pin.holding,
               let missingID = missingVisibleRowID() else { return }
         if let list = pin.list, list.isTracking || list.isDecelerating || jumpRun.running { return }
-        guard Date.now.timeIntervalSince(scratch.startMendedAt) > 1 else { return }
+        guard Date.now.timeIntervalSince(scratch.startMendedAt) > 1, spendListMend() else { return }
         scratch.startMendedAt = .now
         let drawnCount = scratch.drawnLines.count
         let rowCount = scratch.stackRows.count
@@ -2584,6 +2590,12 @@ struct ChatView: View {
             anchorID: missingID,
             reason: "missing visible row in flipped stack (drawn \(drawnCount)/\(rowCount))"
         )
+    }
+
+    /// One of the builds these rows have left (`ListMendBudget`): the two mends above share them.
+    private func spendListMend() -> Bool {
+        scratch.mendBudget.spend(.init(conversation: shownKey, width: Int(scratch.listFrame.width.rounded()),
+                                       rows: scratch.stackRows.map(\.id)))
     }
 
     /// Rebuilds the flipped `LazyVStack` (`listBuild += 1`) to clear corrupted lazy layout/eviction state, then restores
@@ -11286,6 +11298,7 @@ final class ChatScratch {
         var compactBackgroundSources = false
         var foldRoutineRelayReplies = false
         var latestReplyNeedsAttention = false
+        var detachBackground = false
         /// The header shows the session's closeout card: its raw block is left out of the last reply.
         var closeout = false
         /// Folded children placed in this chat. A change of row rebuilds the lines.
@@ -11375,6 +11388,7 @@ final class ChatScratch {
     /// ID of the pending/undelivered row directly before `lines.last`, if any.
     var beforeNewestID: String?
     var startMendedAt = Date.distantPast
+    var mendBudget = ListMendBudget()
     var startMendTask: Task<Void, Never>?
     var missingRowTask: Task<Void, Never>?
     #if DEBUG

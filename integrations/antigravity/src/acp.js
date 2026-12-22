@@ -3,7 +3,7 @@ import { acpErrorLog, acpModelId, acpResourceError, isAuthenticationRequired, na
 import { NativeOAuthRecovery, isNativeOAuthChannel, profileIdOf } from "./pool.js";
 import { fileSignInEnv } from "./sign-in.js";
 import{RpcError}from"../../runtime-sdk/index.js";
-import{assistantSearchPaths}from"./compat.js";import{nativeMethodMissing,nativePortOf}from"./probe.js";import{spawn}from"node:child_process";import{EventEmitter}from"node:events";import{createInterface}from"node:readline";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{tmpdir}from"node:os";import{join,dirname,delimiter,isAbsolute,sep}from"node:path";import{request}from"node:http";const launchPath=(value,cwd)=>value.split(delimiter).map(entry=>isAbsolute(entry)?entry:cwd+sep+entry).join(delimiter),mergeNoProxyList=(...lists)=>{const out=[],seen=new Set;for(const raw of lists){if(typeof raw!="string")continue;for(const part of raw.split(",")){const item=part.trim();if(!item)continue;const key=item.toLowerCase();seen.has(key)||(seen.add(key),out.push(item))}}return out.join(",")},sessionPath=(value,cwd)=>value&&!isAbsolute(value)?cwd+sep+value:value,MCP_PRELOAD_TIMEOUT_MARKER="Failed to preload the session's MCP servers",GOOGLE_UNREACHABLE_MARKER="failed to get load code assist response",GOOGLE_REACHED_MARKER="loadCodeAssist Trace",DEFAULT_MCP_PRELOAD_RETRY_LIMIT=2,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS=15e3,
+import{assistantSearchPaths}from"./compat.js";import{nativeMethodMissing,nativePortOf}from"./probe.js";import{spawn}from"node:child_process";import{EventEmitter}from"node:events";import{createInterface}from"node:readline";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{tmpdir}from"node:os";import{join,dirname,delimiter,isAbsolute,sep}from"node:path";import{request}from"node:http";const launchPath=(value,cwd)=>value.split(delimiter).map(entry=>isAbsolute(entry)?entry:cwd+sep+entry).join(delimiter),mergeNoProxyList=(...lists)=>{const out=[],seen=new Set;for(const raw of lists){if(typeof raw!="string")continue;for(const part of raw.split(",")){const item=part.trim();if(!item)continue;const key=item.toLowerCase();seen.has(key)||(seen.add(key),out.push(item))}}return out.join(",")},sessionPath=(value,cwd)=>value&&!isAbsolute(value)?cwd+sep+value:value,MCP_PRELOAD_TIMEOUT_MARKER="Failed to preload the session's MCP servers",GOOGLE_UNREACHABLE_MARKER="failed to get load code assist response",GOOGLE_REACHED_MARKER="loadCodeAssist Trace",DEFAULT_MCP_PRELOAD_RETRY_LIMIT=2,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS=45e3,
 // A cold or heavily loaded mcp-proxy can finish tools/list and write its pid well after the ACP resume returns.
 // Before treating discovery as unconfirmed and deleting the receipt on retry, poll the current receipt for this
 // window; a confirmation there means discovery actually completed and no reconnect is needed. On a loaded box after
@@ -788,7 +788,7 @@ async replaceStaleBeforeReuse(signal) {
   }
   return replaced;
 }
-async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeoutMs = 3e4, signal, onLateSession } = {}) {
+async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeoutMs = 45e3, signal, onLateSession } = {}) {
   if (signal?.aborted) throw abortError(signal);
   const servers = Array.isArray(mcpServers) ? mcpServers : [];
   if ((this.inbox || this.guest) && servers.length > 0) {
@@ -943,7 +943,8 @@ async _ensureSessionLoadedAttempt(sessionId, cwd, mcpServers = [], additionalDir
       mcpServers: servers,
       ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
     };
-    const timeoutMs = 3e4;
+    // Not shorter than the 45s a cold Persona MCP server may take to list its tools.
+    const timeoutMs = 45e3;
     const { _coldRetryBudgetMs: _coldBudget, ...callOpts } = opts || {};
     let res = await this.call("session/resume", params, timeoutMs, {
       ...callOpts, opSeq: seq,

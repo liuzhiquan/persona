@@ -1,4 +1,5 @@
 // Fullscreen right 340px Inspector panel for the Interface Layout workbench.
+import { useState } from "react";
 import { t } from "../../../i18n";
 import { Icon } from "../../../ui/icons";
 import { COMPOSER_SAVED_PROMPTS_REGION } from "../../chat/composer-saved-prompt-placements";
@@ -8,6 +9,8 @@ import { RegionEditorBody } from "./RegionEditorBody";
 import { isRegionSelected } from "./selection";
 import type { WorkbenchController } from "./useWorkbenchController";
 import { formatClients } from "./workbenchFormatters";
+
+const EMPTY_RETAINED_IDS: ReadonlySet<string> = new Set();
 
 export interface WorkbenchInspectorProps {
   controller: WorkbenchController;
@@ -19,17 +22,50 @@ export function WorkbenchInspector({ controller }: WorkbenchInspectorProps) {
     selection,
     deckTab,
     setDeckTab,
+    deckFilter,
     openInfoRegionId,
     setOpenInfoRegionId,
     activeRegionId,
     focusRegion,
     selectControl,
   } = navigation;
-  const { assistantName, visibleRegions, activeResolved, activeRegion } = layout;
+  const { assistantName, effectiveScope, visibleRegions, activeResolved, activeRegion, privateResolved } = layout;
   const { canResetRegion, canResetPrivate } = status;
-  const { handleResetRegion, handleResetPrivateSavedPrompts } = edits;
+  const {
+    handleResetRegion: commitResetRegion,
+    handleResetPrivateSavedPrompts: commitResetPrivateSavedPrompts,
+  } = edits;
 
   const isPrivateActive = isRegionSelected(selection, COMPOSER_SAVED_PROMPTS_REGION);
+  const resetSessionKey = `${deckFilter}\0${activeRegionId}\0${effectiveScope}`;
+  const [resetRetained, setResetRetained] = useState<{ key: string; ids: ReadonlySet<string> }>({
+    key: resetSessionKey,
+    ids: EMPTY_RETAINED_IDS,
+  });
+  if (resetRetained.key !== resetSessionKey) {
+    setResetRetained({ key: resetSessionKey, ids: EMPTY_RETAINED_IDS });
+  }
+  const externalRetainedItemIds = resetRetained.key === resetSessionKey ? resetRetained.ids : undefined;
+
+  const retainHiddenBeforeReset = (hiddenIds: readonly string[]) => {
+    if (deckFilter !== "hidden" || hiddenIds.length === 0) return;
+    setResetRetained((prev) => {
+      const base = prev.key === resetSessionKey ? prev.ids : EMPTY_RETAINED_IDS;
+      const next = new Set(base);
+      for (const id of hiddenIds) next.add(id);
+      return { key: resetSessionKey, ids: next };
+    });
+  };
+
+  const handleResetRegion: typeof commitResetRegion = (resolved) => {
+    retainHiddenBeforeReset(resolved.items.filter((entry) => entry.visibility === "hidden").map((entry) => entry.item.id));
+    commitResetRegion(resolved);
+  };
+
+  const handleResetPrivateSavedPrompts: typeof commitResetPrivateSavedPrompts = () => {
+    retainHiddenBeforeReset(privateResolved.items.filter((entry) => entry.visibility === "hidden").map((entry) => entry.id));
+    commitResetPrivateSavedPrompts();
+  };
   const selectedItemDef = selection.itemId ? getWorkbenchItem(selection.itemId) : undefined;
   const activePlatformHint = isPrivateActive
     ? t("settings-ui-layout.slot_composer_saved_prompts_hint", { assistant: assistantName })
@@ -127,9 +163,18 @@ export function WorkbenchInspector({ controller }: WorkbenchInspectorProps) {
         )}
         {deckTab === "current" ? (
           isPrivateActive ? (
-            <PrivateSavedPromptsEditor compact controller={controller} />
+            <PrivateSavedPromptsEditor
+              compact
+              controller={controller}
+              externalRetainedItemIds={externalRetainedItemIds}
+            />
           ) : (
-            <RegionEditorBody resolved={activeResolved} compact controller={controller} />
+            <RegionEditorBody
+              resolved={activeResolved}
+              compact
+              controller={controller}
+              externalRetainedItemIds={externalRetainedItemIds}
+            />
           )
         ) : (
           <div className="uil-all-list" data-testid="uil-all-regions-grid">

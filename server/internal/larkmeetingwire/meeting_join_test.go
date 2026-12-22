@@ -1,6 +1,48 @@
 package larkmeetingwire
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestLarkCalendarGrantRequestRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want LarkCalendarGrantRequest
+	}{
+		{
+			name: "with_redirect_uri",
+			raw:  `{"redirect_uri":"https://hub.example.com/lark-oauth"}`,
+			want: LarkCalendarGrantRequest{RedirectUri: "https://hub.example.com/lark-oauth"},
+		},
+		{
+			name: "empty",
+			raw:  `{}`,
+			want: LarkCalendarGrantRequest{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got LarkCalendarGrantRequest
+			if err := json.Unmarshal([]byte(tc.raw), &got); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("decoded = %+v, want %+v", got, tc.want)
+			}
+			encoded, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if string(encoded) != tc.raw {
+				t.Fatalf("reencoded = %s, want %s", encoded, tc.raw)
+			}
+		})
+	}
+	if !LarkMeetingJoinErrorCodeInvalidRequest.Valid() {
+		t.Fatal("LarkMeetingJoinErrorCodeInvalidRequest should be valid")
+	}
+}
 
 func TestParseMeetingNo(t *testing.T) {
 	ok := map[string]string{

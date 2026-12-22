@@ -278,6 +278,15 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(newChat.getAttribute("aria-label")).toBe(t("sidebar.new_chat"));
     expect(newChat.className).toContain("[@media(pointer:coarse)]:size-11");
 
+    // Trailing actions beside Main Chat sit in a row-height centered slot rather than sticking to the top edge.
+    const actionsSlot = host.querySelector<HTMLElement>("[data-conv-actions]")!;
+    expect(actionsSlot).not.toBeNull();
+    expect(actionsSlot.className).toContain("sidebar-row");
+    expect(actionsSlot.className).toContain("items-center");
+    expect(actionsSlot.className).toContain("[@media(pointer:coarse)]:h-11");
+    expect(actionsSlot.contains(newChat)).toBe(true);
+    expect(actionsSlot.querySelector("[data-sidebar-row-display-btn]")).not.toBeNull();
+
     const refBox = document.createElement("div");
     const refRoot = createRoot(refBox);
     act(() => refRoot.render(<Icon name="plus" size={12} stroke={2} />));

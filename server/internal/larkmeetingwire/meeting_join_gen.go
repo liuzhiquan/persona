@@ -175,10 +175,18 @@ type LarkUpcomingMeetings struct {
 	GrantLink    string                `json:"grant_link,omitempty"`
 }
 
+// LarkCalendarGrantRequest: POST /api/v1/meetings/lark/calendar-grant request body (optional; empty body is valid).
+// redirect_uri is the web client's /lark-oauth return URL when the primary bot's tokens come from an extension and
+// browser OAuth is used; when omitted, the hub derives public_url + /lark-oauth.
+type LarkCalendarGrantRequest struct {
+	RedirectUri string `json:"redirect_uri,omitempty"`
+}
+
 // LarkCalendarGrant: POST /api/v1/meetings/lark/calendar-grant: the Feishu page that lets the bot's app read the
-// owner's calendar in one tap. A client sends it only when the owner taps Allow while GET
-// /api/v1/meetings/lark/upcoming says needs_grant without grant_pending (while one is open its page is grant_link
-// there), opens the page, and reads upcoming again until calendar is no longer needs_grant.
+// owner's calendar (one-tap device flow, or browser OAuth when tokens come from an extension). A client sends it only
+// when the owner taps Allow while GET /api/v1/meetings/lark/upcoming says needs_grant without grant_pending (while
+// one is open its page is grant_link there), opens the page, and reads upcoming again until calendar is no longer
+// needs_grant.
 type LarkCalendarGrant struct {
 	Link string `json:"link"`
 }
@@ -209,18 +217,20 @@ func (v LarkMeetingJoinAction) Valid() bool {
 	return false
 }
 
-// LarkMeetingJoinErrorCode: the code of a refusal of the four routes (LarkMeetingJoinError). invalid_meeting_no
-// (400): meeting_no is not a meeting number or link, the password is too long, or the body is not JSON; forbidden
-// (403): not one of the owner's own signed-in devices; lark_meeting_join_off (409): the bot cannot join meetings on
-// this hub now; join_not_found (404, GET …/join/{id} only): the hub does not follow that join; lark_calendar_failed
-// (502, upcoming only): Feishu's calendar could not be read; lark_calendar_grant_unavailable (503, calendar-grant
-// only): the authorization is not offered here. A client hides the Feishu meeting option on forbidden and
-// lark_meeting_join_off. An unknown code reads as a failure of the request.
+// LarkMeetingJoinErrorCode: the code of a refusal of the four routes (LarkMeetingJoinError). invalid_meeting_no (400,
+// join): meeting_no is not a meeting number or link, the password is too long, or the body is not JSON;
+// invalid_request (400, calendar-grant): the request body is not JSON or redirect_uri is not a valid /lark-oauth URL;
+// forbidden (403): not one of the owner's own signed-in devices; lark_meeting_join_off (409): the bot cannot join
+// meetings on this hub now; join_not_found (404, GET …/join/{id} only): the hub does not follow that join;
+// lark_calendar_failed (502, upcoming only): Feishu's calendar could not be read; lark_calendar_grant_unavailable
+// (503, calendar-grant only): the authorization is not offered here. A client hides the Feishu meeting option on
+// forbidden and lark_meeting_join_off. An unknown code reads as a failure of the request.
 // A value this side does not know keeps its raw string and is not Valid.
 type LarkMeetingJoinErrorCode string
 
 const (
 	LarkMeetingJoinErrorCodeInvalidMeetingNo             LarkMeetingJoinErrorCode = "invalid_meeting_no"
+	LarkMeetingJoinErrorCodeInvalidRequest               LarkMeetingJoinErrorCode = "invalid_request"
 	LarkMeetingJoinErrorCodeForbidden                    LarkMeetingJoinErrorCode = "forbidden"
 	LarkMeetingJoinErrorCodeLarkMeetingJoinOff           LarkMeetingJoinErrorCode = "lark_meeting_join_off"
 	LarkMeetingJoinErrorCodeJoinNotFound                 LarkMeetingJoinErrorCode = "join_not_found"
@@ -229,12 +239,12 @@ const (
 )
 
 // LarkMeetingJoinErrorCodes are the values of LarkMeetingJoinErrorCode, in order.
-var LarkMeetingJoinErrorCodes = []LarkMeetingJoinErrorCode{LarkMeetingJoinErrorCodeInvalidMeetingNo, LarkMeetingJoinErrorCodeForbidden, LarkMeetingJoinErrorCodeLarkMeetingJoinOff, LarkMeetingJoinErrorCodeJoinNotFound, LarkMeetingJoinErrorCodeLarkCalendarFailed, LarkMeetingJoinErrorCodeLarkCalendarGrantUnavailable}
+var LarkMeetingJoinErrorCodes = []LarkMeetingJoinErrorCode{LarkMeetingJoinErrorCodeInvalidMeetingNo, LarkMeetingJoinErrorCodeInvalidRequest, LarkMeetingJoinErrorCodeForbidden, LarkMeetingJoinErrorCodeLarkMeetingJoinOff, LarkMeetingJoinErrorCodeJoinNotFound, LarkMeetingJoinErrorCodeLarkCalendarFailed, LarkMeetingJoinErrorCodeLarkCalendarGrantUnavailable}
 
 // Valid reports whether v is one of LarkMeetingJoinErrorCodes.
 func (v LarkMeetingJoinErrorCode) Valid() bool {
 	switch v {
-	case LarkMeetingJoinErrorCodeInvalidMeetingNo, LarkMeetingJoinErrorCodeForbidden, LarkMeetingJoinErrorCodeLarkMeetingJoinOff, LarkMeetingJoinErrorCodeJoinNotFound, LarkMeetingJoinErrorCodeLarkCalendarFailed, LarkMeetingJoinErrorCodeLarkCalendarGrantUnavailable:
+	case LarkMeetingJoinErrorCodeInvalidMeetingNo, LarkMeetingJoinErrorCodeInvalidRequest, LarkMeetingJoinErrorCodeForbidden, LarkMeetingJoinErrorCodeLarkMeetingJoinOff, LarkMeetingJoinErrorCodeJoinNotFound, LarkMeetingJoinErrorCodeLarkCalendarFailed, LarkMeetingJoinErrorCodeLarkCalendarGrantUnavailable:
 		return true
 	}
 	return false
@@ -249,10 +259,11 @@ type LarkMeetingJoinError struct {
 
 // larkMeetingJoinDefs makes a value of each definition, for tests that read examples by definition name.
 var larkMeetingJoinDefs = map[string]func() any{
-	"LarkMeetingJoinRequest": func() any { return new(LarkMeetingJoinRequest) },
-	"LarkMeetingJoin":        func() any { return new(LarkMeetingJoin) },
-	"LarkUpcomingMeeting":    func() any { return new(LarkUpcomingMeeting) },
-	"LarkUpcomingMeetings":   func() any { return new(LarkUpcomingMeetings) },
-	"LarkCalendarGrant":      func() any { return new(LarkCalendarGrant) },
-	"LarkMeetingJoinError":   func() any { return new(LarkMeetingJoinError) },
+	"LarkMeetingJoinRequest":   func() any { return new(LarkMeetingJoinRequest) },
+	"LarkMeetingJoin":          func() any { return new(LarkMeetingJoin) },
+	"LarkUpcomingMeeting":      func() any { return new(LarkUpcomingMeeting) },
+	"LarkUpcomingMeetings":     func() any { return new(LarkUpcomingMeetings) },
+	"LarkCalendarGrantRequest": func() any { return new(LarkCalendarGrantRequest) },
+	"LarkCalendarGrant":        func() any { return new(LarkCalendarGrant) },
+	"LarkMeetingJoinError":     func() any { return new(LarkMeetingJoinError) },
 }

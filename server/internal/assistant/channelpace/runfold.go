@@ -14,9 +14,9 @@ import (
 // answering/recalled/receipt-pending, they share a reply destination, neither
 // is a clarify exchange, and neither is a /read answered under its own
 // message alone.
-func Foldable(r, o *channel.Run, answering map[string]bool) bool {
+func Foldable(r, o *channel.Run, answering func(string) bool) bool {
 	return o.Channel == r.Channel && o.MachineID == r.MachineID && o.SessionID == r.SessionID &&
-		!answering[o.ID] && !o.Recalled && !o.ReceiptPending &&
+		!(answering != nil && answering(o.ID)) && !o.Recalled && !o.ReceiptPending &&
 		r.SharesReplyDestination(o) && o.Ext["clarify"] == "" && r.Ext["clarify"] == "" &&
 		o.Ext[assistantwire.FeishuReadChatKey] == "" && r.Ext[assistantwire.FeishuReadChatKey] == ""
 }
@@ -24,7 +24,7 @@ func Foldable(r, o *channel.Run, answering map[string]bool) bool {
 // FoldRuns stages r into runs, folding every eligible earlier run into r via
 // channel.Run.Fold. It returns the retained runs (r appended last) and the
 // folded runs, without touching live watcher state.
-func FoldRuns(r *channel.Run, runs []*channel.Run, answering map[string]bool) (keep []*channel.Run, folded []*channel.Run) {
+func FoldRuns(r *channel.Run, runs []*channel.Run, answering func(string) bool) (keep []*channel.Run, folded []*channel.Run) {
 	keep = make([]*channel.Run, 0, len(runs)+1)
 	for _, o := range runs {
 		if Foldable(r, o, answering) {

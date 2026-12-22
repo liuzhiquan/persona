@@ -28,12 +28,21 @@ type toolSnapshot struct {
 	Fold     *foldState
 	SOTA     *sotaCatalogState
 	Promoted []string
+	// Space marks a Space conversation's list for the runtimes that check its tools (persona/space).
+	Space bool
 }
 
 func (s toolSnapshot) listResult() map[string]any {
 	out := map[string]any{"tools": s.Tools}
+	meta := map[string]bool{}
 	if s.SOTA != nil {
-		out["_meta"] = map[string]bool{"persona/toolBudgetApplied": true}
+		meta["persona/toolBudgetApplied"] = true
+	}
+	if s.Space {
+		meta["persona/space"] = true
+	}
+	if len(meta) > 0 {
+		out["_meta"] = meta
 	}
 	return out
 }

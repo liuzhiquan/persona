@@ -464,3 +464,147 @@ func TestBugMappedAddressIsKept(t *testing.T) {
 		t.Errorf("PlainIPs = %v", got)
 	}
 }
+
+// TestCredentialsInIdentifiersAreRejected holds the provider to one rule: a field that names a thing (an instance or
+// snapshot id, an account name) is never answered when it carries a registered credential. Such an entry is dropped
+// from a list and refused with a safe error when read on its own; it is never answered with a placeholder id, which
+// would name nothing the vendor knows. The full key, a key inside a longer id and a key spelled in another letter
+// case are all caught, like the text redactor does; short values are not credentials.
+func TestCredentialsInIdentifiersAreRejected(t *testing.T) {
+	secret := "test-secret-key-0001"
+	ctx := context.Background()
+
+	t.Run("instance list drops secret ids and keeps the cache clean", func(t *testing.T) {
+		good := inst(refA, "192.0.2.10")
+		bad := inst(refB, "192.0.2.11")
+		bad.ID = wire.CloudInstanceID("i-" + secret)
+		embedded := inst(wire.CloudInstanceRef{Account: "prod", ID: "i-0003"}, "192.0.2.12")
+		embedded.ID = wire.CloudInstanceID("vm-" + secret + "-backup")
+		upper := inst(wire.CloudInstanceRef{Account: "prod", ID: "i-0004"}, "192.0.2.13")
+		upper.ID = wire.CloudInstanceID("i-" + strings.ToUpper(secret))
+		accountBad := inst(wire.CloudInstanceRef{Account: "prod", ID: "i-0005"}, "192.0.2.14")
+		accountBad.Account = wire.CloudAccountID(secret)
+		f := &fake{list: []wire.CloudInstance{good, bad, embedded, upper, accountBad}}
+		c := newClock()
+		p := newProvider(f, c, customs, secret)
+
+		l, err := p.Instances(ctx, wire.CloudInstancesParams{Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := valid(t, "cloud.instances", l)
+		noLeak(t, string(raw), secret, strings.ToUpper(secret))
+		if len(l.Instances) != 1 || l.Instances[0].ID != refA.ID {
+			t.Fatalf("want only the ordinary instance, got %+v", l.Instances)
+		}
+		// The cache holds the same list: no credential may come back on the next read either.
+		second, err := p.Instances(ctx, wire.CloudInstancesParams{Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		noLeak(t, string(valid(t, "cloud.instances", second)), secret, strings.ToUpper(secret))
+		if len(second.Instances) != 1 || second.Instances[0].ID != refA.ID {
+			t.Fatalf("the cache kept a credential: %+v", second.Instances)
+		}
+		if n, _, _, _ := f.counts(); n != 1 {
+			t.Fatalf("the second read asked the vendor %d times, want the cache", n)
+		}
+	})
+
+	t.Run("single instance read fails safely", func(t *testing.T) {
+		badRef := wire.CloudInstanceRef{Account: "prod", ID: wire.CloudInstanceID(secret)}
+		f := &fake{list: []wire.CloudInstance{inst(badRef, "192.0.2.10")}}
+		p := newProvider(f, newClock(), customs, secret)
+		in, err := p.Instance(ctx, wire.CloudInstanceParams{Instance: badRef})
+		if err == nil {
+			t.Fatalf("a secret id was answered: %+v", in)
+		}
+		wantCode(t, err, wire.CloudErrorCodeNotFound)
+		noLeak(t, err.Error(), secret)
+		// The same through the sync_ip read, which answers an instance the same way.
+		res, err := p.Action(ctx, actParams(badRef, wire.CloudActionKindSyncIp, "sync-bad"))
+		if err == nil {
+			t.Fatalf("a secret id was answered by sync_ip: %+v", res)
+		}
+		wantCode(t, err, wire.CloudErrorCodeNotFound)
+		noLeak(t, err.Error(), secret)
+		// An instance whose vendor answer echoes the credential in its id is refused the same way.
+		echo := refA
+		echo.ID = wire.CloudInstanceID("i-" + strings.ToUpper(secret))
+		g := &fake{list: []wire.CloudInstance{inst(refA, "192.0.2.10")}, instance: func(wire.CloudInstanceRef) (wire.CloudInstance, error) {
+			return inst(echo, "192.0.2.10"), nil
+		}}
+		q := newProvider(g, newClock(), customs, secret)
+		got, err := q.Instance(ctx, wire.CloudInstanceParams{Instance: refA})
+		if err == nil {
+			t.Fatalf("a secret id in the vendor answer passed: %+v", got)
+		}
+		wantCode(t, err, wire.CloudErrorCodeNotFound)
+		noLeak(t, err.Error(), secret, strings.ToUpper(secret))
+	})
+
+	t.Run("snapshot list drops secret ids", func(t *testing.T) {
+		f := &fake{snaps: []wire.CloudSnapshot{
+			{ID: "snap-1", Name: "good", State: wire.CloudSnapshotStateReady, CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+			{ID: wire.CloudSnapshotID("snap-" + secret), Name: "bad", State: wire.CloudSnapshotStateReady, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+			{ID: wire.CloudSnapshotID(secret + "-tail"), Name: "embedded", State: wire.CloudSnapshotStateReady, CreatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
+		}}
+		p := newProvider(f, newClock(), customs, secret)
+		l, err := p.Snapshots(ctx, wire.CloudSnapshotsParams{Instance: refA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := valid(t, "cloud.snapshots", l)
+		noLeak(t, string(raw), secret)
+		if len(l.Snapshots) != 1 || l.Snapshots[0].ID != "snap-1" {
+			t.Fatalf("want only the ordinary snapshot, got %+v", l.Snapshots)
+		}
+	})
+
+	t.Run("snapshot create action never answers a secret id", func(t *testing.T) {
+		f := &fake{}
+		f.action = func(a Action) (wire.CloudActionResult, error) {
+			return wire.CloudActionResult{Status: wire.CloudActionStatusAccepted,
+				Snapshot: &wire.CloudSnapshot{ID: wire.CloudSnapshotID("snap-" + secret), Name: "nightly", State: wire.CloudSnapshotStateCreating}}, nil
+		}
+		p := newProvider(f, newClock(), customs, secret)
+		res, err := p.Action(ctx, actParams(refA, wire.CloudActionKindSnapshotCreate, "snap-bad"))
+		if err != nil {
+			wantCode(t, err, wire.CloudErrorCodeFailed)
+			noLeak(t, err.Error(), secret)
+			return
+		}
+		raw := valid(t, "cloud.action", res)
+		noLeak(t, string(raw), secret)
+		if res.Snapshot != nil {
+			t.Fatalf("a snapshot carrying a credential was answered: %+v", res.Snapshot)
+		}
+		if res.Status != wire.CloudActionStatusAccepted {
+			t.Fatalf("status %q", res.Status)
+		}
+	})
+
+	t.Run("secret matching is case-insensitive and ignores short values", func(t *testing.T) {
+		// The same value in another letter case is still the credential.
+		good := inst(refA, "192.0.2.10")
+		upper := inst(refB, "192.0.2.11")
+		upper.ID = wire.CloudInstanceID(strings.ToUpper(secret))
+		p := newProvider(&fake{list: []wire.CloudInstance{good, upper}}, newClock(), customs, secret)
+		l, err := p.Instances(ctx, wire.CloudInstancesParams{Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l.Instances) != 1 || l.Instances[0].ID != refA.ID {
+			t.Fatalf("an upper-case credential survived: %+v", l.Instances)
+		}
+		// A value shorter than a credential (or blank) is not treated as one, so ordinary ids still pass.
+		p2 := newProvider(&fake{list: []wire.CloudInstance{good}}, newClock(), customs, "short", "", "   ")
+		l2, err := p2.Instances(ctx, wire.CloudInstancesParams{Locale: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l2.Instances) != 1 || l2.Instances[0].ID != refA.ID {
+			t.Fatalf("a short value redacted an ordinary id: %+v", l2.Instances)
+		}
+	})
+}

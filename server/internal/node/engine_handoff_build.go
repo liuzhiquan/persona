@@ -1,10 +1,10 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 )
 
-// The handoff-builder pure core moved to agentexec/modelswitch/handoff.go.
+// The handoff-builder pure core moved to node/agentexec/modelswitch/handoff.go.
 // These aliases and wrappers keep the node orchestration (engine_handoff.go,
 // fork_side.go) and the white-box tests unchanged.
 

@@ -256,6 +256,21 @@ func (e *Engine) putCompressed(c *Chat, set func(cur *Chat)) (bool, error) {
 	return true, nil
 }
 
+// timelineAt dates the timeline lines a compression of c adds (#38893): when the messages it read were written, not
+// when it ran. That is the newest minute its window read, else the chat's last message (a first compression reads its
+// newest history, up to that message), and never later than now; a chat with neither gets now. A backlog compressed
+// late (a model that failed for hours, a knowledge base switched on over old history) keeps each update on its own day.
+func timelineAt(c *Chat, w compressWindow, now time.Time) time.Time {
+	at := w.newest
+	if at.IsZero() {
+		at = c.LastAt
+	}
+	if at.IsZero() || at.After(now) {
+		return now
+	}
+	return at
+}
+
 // Compress folds a chat's new messages into its summary and tags, then evolves the projects and people it mentions.
 func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 	current, ok := e.Store.Chat(c.ID)
@@ -331,7 +346,7 @@ func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 	applyTags(&c.Tagging, imp, rel, d.Tags, now)
 	if HasPeople(c) {
 		for _, p := range d.Projects {
-			slug := e.evolveProject(p.Name, p.Kind, p.Aliases, p.MyRole, c, link, p.Update, now)
+			slug := e.evolveProject(p.Name, p.Kind, p.Aliases, p.MyRole, c, link, p.Update, timelineAt(c, w, now), now)
 			c.Projects = addUnique(c.Projects, slug)
 		}
 	}

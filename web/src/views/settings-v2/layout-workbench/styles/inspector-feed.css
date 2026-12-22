@@ -249,6 +249,18 @@
   background: var(--accent-tint);
 }
 
+.uil-adopt-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.uil-adopt-dismiss-btn {
+  height: 26px;
+  padding: 0 7px;
+}
+
 .uil-inspector-side .uil-adopt-banner {
   padding: 8px 10px;
 }
@@ -277,6 +289,18 @@
 .uil-nav-omit-btn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.uil-nav-omit-btn-restore {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
+
+.uil-nav-omit-btn-restore:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: var(--accent-tint);
+  color: var(--accent-ink);
 }
 
 .uil-nav-protected-pill {
@@ -318,6 +342,12 @@
   border-color: color-mix(in srgb, var(--orange) 38%, var(--line));
   background: color-mix(in srgb, var(--orange) 12%, var(--surface));
   color: var(--ink);
+}
+
+.uil-nav-scope-pill-hidden {
+  border-color: var(--line);
+  background: var(--inset);
+  color: var(--ink-3);
 }
 
 .uil-local-masks-card {
@@ -424,7 +454,11 @@
 }
 
 .uil-omitted-icon {
-  opacity: 0.6;
+  opacity: 0.55;
+}
+
+.uil-omitted-nav-row {
+  background: color-mix(in srgb, var(--inset) 45%, transparent);
 }
 
 .uil-omitted-nav-row .uil-linear-name {

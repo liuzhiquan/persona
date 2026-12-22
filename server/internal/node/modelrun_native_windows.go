@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 )
 
 // nativeModelRunCodexCommand uses argv, a working directory and file stdin, with no PowerShell or Bash prerequisite.

@@ -2,11 +2,8 @@ package hub
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -15,10 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/textfmt"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -330,7 +326,7 @@ func (h *Hub) meshHandleArtifactsCardRaise(ctx context.Context, from string, par
 	storedMgr := artifactPeerManagerKey(from, req.ManagerID)
 	draft, err := s.GetPendingArtifactDraftByInteraction(ctx, h.hubID(), req.Interaction.ID)
 	boundDraft := err == nil && draft.SourceManager == storedMgr
-	boundState := !boundDraft && h.hasPendingArtifactStateInteraction(h.hubID(), storedMgr, req.Interaction.ID)
+	boundState := !boundDraft && h.artifacts.pending.HasInteraction(time.Now().UTC(), h.hubID(), storedMgr, req.Interaction.ID)
 	if !boundDraft && !boundState {
 		return nil, &rpc.Error{Code: "not_found", Message: "bound confirmation not found for confirmation card"}
 	}
@@ -456,7 +452,7 @@ func (h *Hub) handleArtifactsBlobsHas(ctx context.Context, p assistantwire.Artif
 	}
 	valid := make([]string, 0, len(p.Hashes))
 	for _, hash := range p.Hashes {
-		if isValidArtifactSHA256(hash) {
+		if artifactrules.ValidSHA256Hex(hash) {
 			valid = append(valid, hash)
 		}
 	}
@@ -470,7 +466,7 @@ func (h *Hub) handleArtifactsBlobsHas(ctx context.Context, p assistantwire.Artif
 	}
 	present := make([]string, 0, len(dbHas))
 	for _, hash := range valid {
-		if dbHas[hash] && h.artifactBlobExistsOnDisk(hash) {
+		if dbHas[hash] && h.artifacts.blobs.Exists(h.artifactDataDir(), hash) {
 			present = append(present, hash)
 		}
 	}
@@ -495,68 +491,18 @@ func (h *Hub) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCall
 	if h.artifactsOrigin() == "" {
 		return assistantwire.ArtifactBlobPutResult{}, errArtifactBusDisabled()
 	}
-	if !isValidArtifactSHA256(p.SHA256) {
-		return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid sha256"}
-	}
 	limits := h.artifactLimits()
-	if p.TotalBytes < 0 || p.TotalBytes > limits.MaxFileBytes {
-		return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "file_too_large", Message: "blob exceeds max_file_bytes"}
-	}
-	if p.Offset < 0 || p.Offset+int64(len(p.Data)) > p.TotalBytes {
-		return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "invalid_request", Message: "chunk exceeds declared total_bytes"}
-	}
-
-	key := caller.uploadScope() + ":" + p.SHA256
-	now := time.Now().UTC()
-
-	h.artifacts.uploadsMu.Lock()
-	if h.artifacts.uploads == nil {
-		h.artifacts.uploads = map[string]*artifactChunkUpload{}
-	}
-	u := h.artifacts.uploads[key]
-	if p.Offset == 0 {
-		u = &artifactChunkUpload{
-			sha256:     p.SHA256,
-			totalBytes: p.TotalBytes,
-			buf:        make([]byte, 0, p.TotalBytes),
-			updatedAt:  now,
-		}
-		h.artifacts.uploads[key] = u
-	}
-	if u == nil || u.totalBytes != p.TotalBytes || u.received != p.Offset {
-		h.artifacts.uploadsMu.Unlock()
-		return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "invalid_request", Message: "out-of-order chunk upload"}
-	}
-	u.buf = append(u.buf, p.Data...)
-	u.received += int64(len(p.Data))
-	u.updatedAt = now
-	received := u.received
-	done := p.Done || received == u.totalBytes
-	var full []byte
-	if done {
-		if received != u.totalBytes {
-			h.artifacts.uploadsMu.Unlock()
-			return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "invalid_request", Message: "incomplete blob upload"}
-		}
-		full = u.buf
-		delete(h.artifacts.uploads, key)
-	}
-	h.artifacts.uploadsMu.Unlock()
-
-	if !done {
-		return assistantwire.ArtifactBlobPutResult{SHA256: p.SHA256, SizeBytes: received, Complete: false}, nil
-	}
-	sum := sha256.Sum256(full)
-	if hex.EncodeToString(sum[:]) != p.SHA256 {
-		return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "checksum_mismatch", Message: "uploaded blob sha256 mismatch"}
-	}
-	if _, err := h.putArtifactBlobBytes(ctx, full, limits.MaxTotalHubBytes, now); err != nil {
-		if errors.Is(err, db.ErrArtifactQuotaExceeded) {
-			return assistantwire.ArtifactBlobPutResult{}, &rpc.Error{Code: "quota_exceeded", Message: "published pages storage quota exceeded"}
-		}
-		return assistantwire.ArtifactBlobPutResult{}, err
-	}
-	return assistantwire.ArtifactBlobPutResult{SHA256: p.SHA256, SizeBytes: int64(len(full)), Complete: true}, nil
+	return h.artifacts.uploads.PutChunk(
+		ctx,
+		&h.artifacts.blobs,
+		h.artifactDataDir(),
+		h.artifactBlobQuota(),
+		caller.uploadScope(),
+		p,
+		limits.MaxFileBytes,
+		limits.MaxTotalHubBytes,
+		time.Now().UTC(),
+	)
 }
 
 func errArtifactManagerOwnerUnbound() error {
@@ -602,306 +548,8 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		}
 		return assistantwire.ArtifactDraftSubmitResult{}, err
 	}
-	storedMgr := caller.storedManagerID()
-
-	limits := h.artifactLimits()
-	entries, totalBytes, err := artifactrules.ValidateManifestEntries(p.Files, artifactBundleLimits(limits))
-	if err != nil {
-		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_bundle", Message: err.Error()}
-	}
-
-	// Verify every referenced blob exists and matches size, and load text files for scanning.
-	scanInputs := make([]artifactrules.File, 0, len(entries))
-	for i := range entries {
-		data, err := h.readArtifactBlob(entries[i].SHA256)
-		if err != nil {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "missing_blob", Message: fmt.Sprintf("missing blob %s for %s", entries[i].SHA256, entries[i].Path)}
-		}
-		if int64(len(data)) != entries[i].SizeBytes {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_bundle", Message: fmt.Sprintf("size mismatch for %s", entries[i].Path)}
-		}
-		if artifactrules.IsTextFile(entries[i].Path, string(entries[i].ContentType)) {
-			scanInputs = append(scanInputs, artifactrules.NewFile(
-				entries[i].Path,
-				string(entries[i].ContentType),
-				data,
-			))
-		}
-	}
-
-	mode := h.cfg.Artifacts.effectiveMode()
-	var warnings []assistantwire.ArtifactWarning
-	if mode == "" || mode == artifactModePath {
-		warnings = append(warnings, artifactrules.DetectAbsoluteAssetWarnings(scanInputs)...)
-	}
-	hasSecretWarning := false
-	if h.cfg.Artifacts.secretScanEnabled() {
-		secFindings := artifactrules.ScanSecrets(scanInputs)
-		if len(secFindings) > 0 {
-			hasSecretWarning = true
-			warnings = append(warnings, secFindings...)
-		}
-	}
-
-	sourceKind := p.SourceKind
-	if sourceKind == "" {
-		sourceKind = assistantwire.ArtifactSourceAssistantTool
-	}
-	if sourceKind != assistantwire.ArtifactSourceAssistantTool && sourceKind != assistantwire.ArtifactSourceAgentSession {
-		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid source_kind"}
-	}
-
-	now := time.Now().UTC()
-
-	targetID := string(p.TargetArtifactID)
-	var target *db.PublishedArtifact
-	if targetID != "" {
-		found, err := s.GetArtifactForOwner(ctx, issuer, ownerSubject, targetID)
-		if err != nil {
-			if errors.Is(err, db.ErrArtifactNotFound) {
-				return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "not_found", Message: "target artifact not found"}
-			}
-			return assistantwire.ArtifactDraftSubmitResult{}, err
-		}
-		target = &found
-	}
-
-	title := strings.TrimSpace(p.Title)
-	if title == "" && target != nil {
-		title = target.Title
-	}
-	if title == "" {
-		title = "Untitled page"
-	}
-	title = textfmt.CutBytes(title, 200)
-	summary := strings.TrimSpace(p.Summary)
-	if summary == "" && target != nil {
-		summary = target.Summary
-	}
-	summary = textfmt.CutBytes(summary, 1000)
-	machineID := strings.TrimSpace(string(p.MachineID))
-	convID := strings.TrimSpace(string(p.ConversationID))
-	sourceMachineName := proto.BoundedListText(strings.TrimSpace(p.SourceMachineName), 128)
-	sourceSessionTitle := proto.BoundedListText(strings.TrimSpace(p.SourceSessionTitle), 200)
-	sourceMachineName, sourceSessionTitle = h.resolveArtifactOriginDisplay(machineID, convID, sourceMachineName, sourceSessionTitle)
-	sourceTodoID := proto.BoundedListText(strings.TrimSpace(string(p.SourceTodoID)), 128)
-	sourceTodoTitle := proto.BoundedListText(strings.TrimSpace(p.SourceTodoTitle), 200)
-
-	netLevel := strings.ToLower(strings.TrimSpace(p.NetworkLevel))
-	if netLevel == "" {
-		if target != nil {
-			netLevel = target.NetworkLevel
-		} else {
-			netLevel = h.cfg.Artifacts.effectiveDefaultNetwork()
-		}
-	}
-	if !validArtifactNetworkLevel(netLevel) {
-		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid network_level"}
-	}
-	if !p.DownloadsPolicy.Valid() {
-		return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_request", Message: "invalid downloads_policy"}
-	}
-	allowDL := h.cfg.Artifacts.DefaultAllowDownloads
-	switch p.DownloadsPolicy {
-	case assistantwire.ArtifactDownloadsAllow:
-		allowDL = true
-	case assistantwire.ArtifactDownloadsDeny:
-		allowDL = false
-	default:
-		if target != nil {
-			allowDL = target.AllowDownloads
-		}
-	}
-	suggestedDays := 7
-	if target != nil {
-		suggestedDays = assistantwire.ArtifactExpiryKeepCurrent
-	}
-	if p.SuggestedExpiryDays != nil {
-		if _, valid := artifactrules.ParseExpiryDays(*p.SuggestedExpiryDays, now); !valid {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_expiry", Message: "invalid suggested_expiry_days"}
-		}
-		suggestedDays = *p.SuggestedExpiryDays
-	}
-
-	var currentExpiresAt time.Time
-	var currentExpiryLongTerm bool
-	if target != nil {
-		if target.ExpiresAt != nil {
-			currentExpiresAt = *target.ExpiresAt
-		}
-		currentExpiryLongTerm = target.ExpiresAt == nil
-	}
-
-	manifestJSON, _ := json.Marshal(entries)
-	warningsJSON, _ := json.Marshal(warnings)
-	contentSHA := artifactrules.ComputeContentSHA256(entries, netLevel, allowDL)
-
-	// Check whether updating an existing artifact is eligible for direct auto-update.
-	var fallbackReason string
-	if target != nil {
-		switch {
-		case h.artifacts.paused.Load():
-			fallbackReason = "globally_paused"
-		case !p.Interactive:
-			fallbackReason = "unattended_caller"
-		case target.Status != "active" || (target.ExpiresAt != nil && !target.ExpiresAt.After(now)):
-			fallbackReason = "artifact_inactive"
-		case !target.AutoUpdateEnabled:
-			fallbackReason = "auto_update_disabled"
-		case !db.ArtifactAutoUpdateSourceKindMatches(target.AutoUpdateSourceKind, string(sourceKind)) ||
-			target.AutoUpdateManager != storedMgr ||
-			target.AutoUpdateMachine != machineID ||
-			target.AutoUpdateConversation != convID ||
-			convID == "":
-			fallbackReason = "conversation_changed"
-		case artifactNetworkRankForHub(netLevel) > artifactNetworkRankForHub(target.NetworkLevel):
-			fallbackReason = "network_escalated"
-		case !target.AllowDownloads && allowDL:
-			fallbackReason = "downloads_escalated"
-		case hasSecretWarning:
-			fallbackReason = "secret_warning"
-		default:
-			updated, err := s.AutoUpdateArtifact(ctx, db.ArtifactAutoUpdateInput{
-				ArtifactID:     target.ArtifactID,
-				Issuer:         issuer,
-				OwnerSubject:   ownerSubject,
-				SourceKind:     string(sourceKind),
-				Manager:        storedMgr,
-				Machine:        machineID,
-				MachineName:    sourceMachineName,
-				Conversation:   convID,
-				SessionTitle:   sourceSessionTitle,
-				TodoID:         sourceTodoID,
-				TodoTitle:      sourceTodoTitle,
-				Title:          title,
-				Summary:        summary,
-				NetworkLevel:   netLevel,
-				AllowDownloads: allowDL,
-				EntryPath:      "index.html",
-				ManifestJSON:   manifestJSON,
-				ContentSHA256:  contentSHA,
-				TotalBytes:     totalBytes,
-				FileCount:      len(entries),
-				Note:           strings.TrimSpace(p.Note),
-				MaxVersions:    limits.MaxVersionsPerSite,
-				Now:            now,
-			})
-			if err == nil {
-				var pubURL string
-				if rawTok, err := h.openArtifactLinkToken(updated.TokenSealed); err == nil {
-					pubURL = h.artifactPublicURL(rawTok)
-				}
-				var expTime time.Time
-				if updated.ExpiresAt != nil {
-					expTime = *updated.ExpiresAt
-				}
-				return assistantwire.ArtifactDraftSubmitResult{
-					Status:                assistantwire.ArtifactSubmitAutoUpdated,
-					ContentSHA256:         updated.ContentSHA256,
-					Title:                 updated.Title,
-					Summary:               updated.Summary,
-					Warnings:              warnings,
-					NetworkLevel:          updated.NetworkLevel,
-					AllowDownloads:        updated.AllowDownloads,
-					SuggestedExpiryDays:   suggestedDays,
-					CurrentExpiresAt:      expTime,
-					CurrentExpiryLongTerm: updated.ExpiresAt == nil,
-					FileCount:             updated.FileCount,
-					TotalBytes:            updated.TotalBytes,
-					ArtifactID:            assistantwire.ArtifactID(updated.ArtifactID),
-					Version:               updated.CurrentVersion,
-					URL:                   pubURL,
-					ExpiresAt:             expTime,
-				}, nil
-			}
-			if !errors.Is(err, db.ErrArtifactAutoUpdateBlocked) {
-				return assistantwire.ArtifactDraftSubmitResult{}, err
-			}
-			fallbackReason = "auto_update_blocked"
-		}
-	}
-
-	// Never allow auto-update opt-in for non-interactive callers or missing conversation IDs.
-	allowAutoOptIn := p.Interactive && p.AllowAutoUpdateOptIn && convID != ""
-
-	draft, err := s.CreateArtifactDraft(ctx, db.ArtifactDraftInput{
-		Issuer:              issuer,
-		OwnerSubject:        ownerSubject,
-		SourceKind:          string(sourceKind),
-		SourceManager:       storedMgr,
-		SourceMachine:       machineID,
-		SourceMachineName:   sourceMachineName,
-		SourceConversation:  convID,
-		SourceSessionTitle:  sourceSessionTitle,
-		SourceTodoID:        sourceTodoID,
-		SourceTodoTitle:     sourceTodoTitle,
-		AllowAutoUpdateOpt:  allowAutoOptIn,
-		TargetArtifactID:    targetID,
-		Title:               title,
-		Summary:             summary,
-		NetworkLevel:        netLevel,
-		AllowDownloads:      allowDL,
-		EntryPath:           "index.html",
-		ManifestJSON:        manifestJSON,
-		ContentSHA256:       contentSHA,
-		TotalBytes:          totalBytes,
-		FileCount:           len(entries),
-		WarningsJSON:        warningsJSON,
-		SuggestedExpiryDays: suggestedDays,
-		FallbackReason:      fallbackReason,
-		ExpiresAt:           now.Add(artifactDraftTTL),
-		Now:                 now,
-	}, limits.MaxPendingDraftsPerOwner)
-	if err != nil {
-		if errors.Is(err, db.ErrArtifactQuotaExceeded) {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "quota_exceeded", Message: "too many pending drafts"}
-		}
-		if errors.Is(err, db.ErrArtifactNotActive) {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "not_active", Message: "target published page is not active"}
-		}
-		if errors.Is(err, db.ErrArtifactNotFound) {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "not_found", Message: "target artifact not found"}
-		}
-		return assistantwire.ArtifactDraftSubmitResult{}, err
-	}
-
-	previewURL, err := h.mintPreviewURL(ctx, s, issuer, ownerSubject, "draft", draft.DraftID, draft.Revision, artifactDraftPreviewTTL, now)
-	if err != nil {
-		return assistantwire.ArtifactDraftSubmitResult{}, err
-	}
-
-	return assistantwire.ArtifactDraftSubmitResult{
-		Status:                assistantwire.ArtifactSubmitPendingConfirmation,
-		DraftID:               assistantwire.ArtifactDraftID(draft.DraftID),
-		Revision:              draft.Revision,
-		ContentSHA256:         draft.ContentSHA256,
-		PreviewURL:            previewURL,
-		Title:                 draft.Title,
-		Summary:               draft.Summary,
-		FallbackReason:        fallbackReason,
-		Warnings:              warnings,
-		NetworkLevel:          draft.NetworkLevel,
-		AllowDownloads:        draft.AllowDownloads,
-		SuggestedExpiryDays:   draft.SuggestedExpiryDays,
-		CurrentExpiresAt:      currentExpiresAt,
-		CurrentExpiryLongTerm: currentExpiryLongTerm,
-		AllowAutoUpdateOptIn:  draft.AllowAutoUpdateOptIn,
-		FileCount:             draft.FileCount,
-		TotalBytes:            draft.TotalBytes,
-	}, nil
-}
-
-func artifactNetworkRankForHub(level string) int {
-	switch level {
-	case artifactNetOffline:
-		return 0
-	case artifactNetStandard:
-		return 1
-	case artifactNetOpen:
-		return 2
-	default:
-		return 99
-	}
+	return artifactapp.SubmitDraft(ctx, s, &h.artifacts.blobs, h.artifactDraftOptions(),
+		issuer, ownerSubject, caller.storedManagerID(), time.Now().UTC(), p)
 }
 
 func (h *Hub) busArtifactsDraftBindCard(ctx context.Context, c *busConn, p assistantwire.ArtifactDraftBindCardParams) (buswire.None, error) {
@@ -1078,93 +726,6 @@ func (h *Hub) handleArtifactsConversationList(ctx context.Context, caller artifa
 		}
 		return assistantwire.ArtifactConversationListResult{}, err
 	}
-	storedMgr := caller.storedManagerID()
-	now := time.Now().UTC()
-	arts, err := s.ListArtifactsForOwner(ctx, issuer, ownerSubject)
-	if err != nil {
-		return assistantwire.ArtifactConversationListResult{}, err
-	}
-	origins, err := s.ListArtifactOriginConversationsForOwner(ctx, issuer, ownerSubject)
-	if err != nil {
-		return assistantwire.ArtifactConversationListResult{}, err
-	}
-	drafts, err := s.ListArtifactDraftsForOwner(ctx, issuer, ownerSubject, now)
-	if err != nil {
-		return assistantwire.ArtifactConversationListResult{}, err
-	}
-	listSourceKind := p.SourceKind
-	if listSourceKind == "" {
-		listSourceKind = assistantwire.ArtifactSourceAssistantTool
-	}
-	artOut := make([]assistantwire.ArtifactSummaryItem, 0, len(arts))
-	for _, a := range arts {
-		orig, hasOrig := origins[a.ArtifactID]
-		sameConv := artifactMatchesCallerSession(a, orig, hasOrig, listSourceKind, storedMgr, string(p.MachineID), string(p.ConversationID))
-		if listSourceKind == assistantwire.ArtifactSourceAgentSession && !sameConv {
-			continue
-		}
-		var expTime time.Time
-		if a.ExpiresAt != nil {
-			expTime = *a.ExpiresAt
-		}
-		machineName, sessionTitle := h.resolveArtifactOriginDisplay(a.SourceMachine, a.SourceSession, a.SourceMachineName, a.SourceSessionTitle)
-		artOut = append(artOut, assistantwire.ArtifactSummaryItem{
-			ArtifactID:         assistantwire.ArtifactID(a.ArtifactID),
-			Title:              a.Title,
-			Status:             assistantwire.ArtifactStatus(a.Status),
-			CurrentVersion:     a.CurrentVersion,
-			NetworkLevel:       a.NetworkLevel,
-			AllowDownloads:     a.AllowDownloads,
-			FileCount:          a.FileCount,
-			TotalBytes:         a.TotalBytes,
-			AutoUpdateEnabled:  a.AutoUpdateEnabled,
-			SameConversation:   sameConv,
-			SourceKind:         artifactrules.SourceKindOf(a.SourceKind, a.AutoUpdateConversation),
-			SourceMachineID:    wireids.MachineID(a.SourceMachine),
-			SourceMachineName:  machineName,
-			SourceSessionID:    wireids.SessionID(a.SourceSession),
-			SourceSessionTitle: sessionTitle,
-			SourceTodoID:       wireids.TodoID(a.SourceTodoID),
-			SourceTodoTitle:    a.SourceTodoTitle,
-			ExpiresAt:          expTime,
-			GuestAppend:        a.GuestAppendEnabled,
-			UpdatedAt:          a.UpdatedAt,
-		})
-	}
-	draftOut := make([]assistantwire.ArtifactDraftSummaryItem, 0, len(drafts))
-	for _, d := range drafts {
-		if listSourceKind == assistantwire.ArtifactSourceAgentSession {
-			if d.SourceKind != string(assistantwire.ArtifactSourceAgentSession) ||
-				d.SourceManager != storedMgr ||
-				d.SourceMachine != string(p.MachineID) ||
-				d.SourceConversation != string(p.ConversationID) {
-				continue
-			}
-		}
-		machineName, sessionTitle := h.resolveArtifactOriginDisplay(d.SourceMachine, d.SourceConversation, d.SourceMachineName, d.SourceSessionTitle)
-		draftOut = append(draftOut, assistantwire.ArtifactDraftSummaryItem{
-			DraftID:            assistantwire.ArtifactDraftID(d.DraftID),
-			Title:              d.Title,
-			Status:             assistantwire.ArtifactDraftStatus(d.Status),
-			Revision:           d.Revision,
-			TargetArtifact:     assistantwire.ArtifactID(d.TargetArtifactID),
-			NetworkLevel:       d.NetworkLevel,
-			AllowDownloads:     d.AllowDownloads,
-			FileCount:          d.FileCount,
-			TotalBytes:         d.TotalBytes,
-			SourceKind:         assistantwire.ArtifactSourceKind(d.SourceKind),
-			SourceMachineID:    wireids.MachineID(d.SourceMachine),
-			SourceMachineName:  machineName,
-			SourceSessionID:    wireids.SessionID(d.SourceConversation),
-			SourceSessionTitle: sessionTitle,
-			SourceTodoID:       wireids.TodoID(d.SourceTodoID),
-			SourceTodoTitle:    d.SourceTodoTitle,
-			ExpiresAt:          d.ExpiresAt,
-			UpdatedAt:          d.UpdatedAt,
-		})
-	}
-	return assistantwire.ArtifactConversationListResult{
-		Artifacts: artOut,
-		Drafts:    draftOut,
-	}, nil
+	return artifactapp.ListConversations(ctx, s, h.resolveArtifactOriginDisplay,
+		issuer, ownerSubject, caller.storedManagerID(), time.Now().UTC(), p)
 }

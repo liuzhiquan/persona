@@ -123,3 +123,65 @@ func TestReadOnlyClientReadsBotsButNeverAnswers(t *testing.T) {
 		t.Fatal("a read-only client wrote to Orca")
 	}
 }
+
+func TestBotChatTitlesAndChatTabsWithTitles(t *testing.T) {
+	f := orcarttest.New(t)
+	f.Handle("bots.chats", func(map[string]any) any {
+		return map[string]any{"bot": "mybot", "chats": []any{
+			map[string]any{"id": "chat-closed", "title": "Home", "lastActivityAt": 100, "home": true, "closed": true},
+			map[string]any{"id": "chat-home", "title": "  Home  ", "lastActivityAt": 200, "home": true, "closed": false},
+			map[string]any{"id": "chat-side", "title": "  Fix login bug  ", "lastActivityAt": 250, "home": false, "closed": false},
+			map[string]any{"id": "chat-blank", "title": "   ", "lastActivityAt": 260, "home": false, "closed": false},
+		}}
+	})
+	f.Handle("session.tabs.listAll", func(map[string]any) any {
+		return map[string]any{"snapshots": []any{
+			map[string]any{"worktree": "wt-1", "tabs": []any{
+				map[string]any{"type": "agent-session", "sessionId": "chat-home", "agent": "claude", "title": "  Home  "},
+				map[string]any{"type": "agent-session", "sessionId": "chat-side", "agent": "claude", "title": "Fix login bug", "customTitle": "  Renamed task  "},
+				map[string]any{"type": "agent-session", "sessionId": "chat-blank", "agent": "claude", "title": "Refactor parser", "customTitle": "   "},
+				map[string]any{"type": "terminal", "sessionId": "term-1", "agent": "claude", "title": "Ignored"},
+			}},
+		}}
+	})
+	c := &orcart.Client{MetaPath: f.MetaPath}
+	ctx := context.Background()
+
+	bot := proto.OrcaBot{BotID: "bot-1", Name: "mybot"}
+	open, titles, err := c.BotChatTitles(ctx, &bot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 3 || open[0] != "chat-home" || open[1] != "chat-side" || open[2] != "chat-blank" {
+		t.Fatalf("open %v", open)
+	}
+	if titles["chat-home"] != "Home" || titles["chat-side"] != "Fix login bug" {
+		t.Fatalf("titles %v", titles)
+	}
+	if _, ok := titles["chat-closed"]; ok {
+		t.Fatalf("closed chat leaked into titles: %v", titles)
+	}
+	if _, ok := titles["chat-blank"]; ok {
+		t.Fatalf("blank title stored: %v", titles)
+	}
+
+	trees, tabTitles, customTitles, err := c.ChatTabsWithTitles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trees) != 1 || len(trees[0].Agents) != 3 {
+		t.Fatalf("trees %+v", trees)
+	}
+	if tabTitles["chat-home"] != "Home" || tabTitles["chat-side"] != "Fix login bug" || tabTitles["chat-blank"] != "Refactor parser" {
+		t.Fatalf("tabTitles %v", tabTitles)
+	}
+	if customTitles["chat-side"] != "Renamed task" {
+		t.Fatalf("customTitles %v", customTitles)
+	}
+	if _, ok := customTitles["chat-blank"]; ok {
+		t.Fatalf("blank customTitle stored: %v", customTitles)
+	}
+	if trees[0].Agents[0].ConversationName != "Home" || trees[0].Agents[1].ConversationName != "Renamed task" || trees[0].Agents[2].ConversationName != "Refactor parser" {
+		t.Fatalf("agents %+v", trees[0].Agents)
+	}
+}

@@ -1932,7 +1932,7 @@ func (s *Service) profileRoutes() {
 			out.BackgroundSeen = s.notifyLog().BackgroundSeen(ctx)
 		}
 		out.ConversationPinCapabilities = caps
-		if !isExt && fullRole(r) && space == SpaceHealth && featurechanneladapt.FromSettings(out.Channel(), out.Settings.UILabs, out.Record, featurechannel.ModuleHealth()).On(featurechannel.FeatureHealthMainChat()) {
+		if !isExt && fullRole(r) && space == SpaceHealth && s.healthOn() && featurechanneladapt.FromSettings(out.Channel(), out.Settings.UILabs, out.Record, featurechannel.ModuleHealth()).On(featurechannel.FeatureHealthMainChat()) {
 			out.Conversations, out.MainSessionID = s.healthTell().ProjectMainChat(ctx, out.Conversations, s.Session)
 		}
 		membership.Apply(out.Conversations, out.Manager, s.sameMachine)

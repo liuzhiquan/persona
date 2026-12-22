@@ -1,5 +1,20 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Codex starts MCP servers after `thread/start` returns (#38637)
+
+A `turn/start` sent right away runs with none of that server's tools. Wait with `mcpServerStatus/list`, which answers
+once the server has finished starting. A failed `tools/list` makes Codex drop the server and report it only through
+`mcpServer/startupStatus/updated`; `config/mcpServer/reload` brings it back. A fake app-server must answer the list,
+or a send in a test waits for the timeout.
+
+Classify the list's errors: only `-32601` means an old app-server that reports by notification (give it a short grace,
+then go ahead and log it); an exited process or any other error ends the wait at once. Clear the old failure before
+`config/mcpServer/reload` so its answer is not lost, give the reload its own budget, and return a refusal coded
+`delivered: none` when the turn was not sent, so the Hub offers the message again. Space checks must tolerate the
+compact leader surface, which folds all three required tools behind `persona_tools_search` and `persona_tool_call`.
+The node tells `personad mcp` that a conversation is in a Space (`_meta` `persona/space` on `tools/list`), so the
+Antigravity proxy never infers it from a track-only tool.
+
 ## Check a returned Claude prompt under the send's input lock (#38633)
 
 Escape before the first text or tool call can return the prompt to the terminal, even after thinking.
@@ -1978,7 +1993,7 @@ through a queue that nothing reset, so one orphan call shifted every later resul
 newest calls ended with no result, which the hub does not fold and the web draws as running tools. A step whose index
 no retained step has is a late arrival: insert it in step order, keep the branch (item IDs) and change the content
 revision so watchers re-read. A planner step, a prompt or an error closes the calls before it. `integrations/antigravity/lib/map.js`
-and `server/internal/agentexec/agy/transcript/transcript.go` must stay in step. Test with a real export's shape (the swapped lines,
+and `server/internal/node/agentexec/agy/transcript/transcript.go` must stay in step. Test with a real export's shape (the swapped lines,
 an interrupted call, a system message between results) and compare each result with its own call, not only the counts.
 
 ## A send is not a history rewrite, even for steps the export has not caught up with (#12014)

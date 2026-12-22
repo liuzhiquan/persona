@@ -202,7 +202,7 @@ func main() {
 		err = chatexport.Run(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "recordings":
 		err = recordingcli.Run(ctx, os.Args[2:], os.Stdout)
-	case "kb": // `personad kb put-doc`: credential-free owner KB write through the local node (internal/kbcli)
+	case "kb": // `personad kb`: credential-free reads and owner writes through the local node (internal/kbcli)
 		os.Exit(kbcli.Main(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "settings":
 		err = settingscli.Settings(ctx, os.Args[2:], os.Stdout)

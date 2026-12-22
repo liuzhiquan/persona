@@ -11,6 +11,8 @@
 import { api, ApiError } from "../../../lib/api";
 import { formatDate, t } from "../../../i18n";
 import { safeWebURL } from "../../../lib/format";
+import { calendarGrantRedirect, readKeptJoin, refusalWords, writeKeptJoin } from "./meeting-parts";
+export { refusalWords };
 import {
   parseMeetingCalendarAccess, parseMeetingJoinAction, parseMeetingJoinState, parseMeetingsErrorCode,
   type MeetingBooking, type MeetingBookingID, type MeetingBookingRepeat, type MeetingBookingRequest, type MeetingBookings, type MeetingCalendarAccess,
@@ -140,30 +142,22 @@ export const grantKey = (provider: string) => `grant:${provider}`;
 
 /** A waiting join outlives a reload: until its meeting starts the hub lists no recording for it. */
 function keep(join: JoinView | null) {
-  try {
-    if (join?.phase === "waiting" && join.joinId) {
-      const { passcode: _passcode, ...request } = join.request;
-      localStorage.setItem(KEPT_KEY, JSON.stringify({ request, title: join.title, provider: join.provider, join_id: join.joinId, give_up_at: join.giveUpAt }));
-    } else {
-      localStorage.removeItem(KEPT_KEY);
-    }
-  } catch {
-    // no storage: the wait shows in this page only
+  if (join?.phase === "waiting" && join.joinId) {
+    const { passcode: _passcode, ...request } = join.request;
+    writeKeptJoin(KEPT_KEY, { request, title: join.title, provider: join.provider, join_id: join.joinId, give_up_at: join.giveUpAt });
+  } else {
+    writeKeptJoin(KEPT_KEY, null);
   }
 }
 
 function restore(): JoinView | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null") as Record<string, unknown> | null;
-    if (!raw || typeof raw.join_id !== "string" || !raw.join_id || typeof raw.request !== "object" || !raw.request) return null;
-    return {
-      phase: "waiting", request: raw.request as MeetingJoinRequest, title: typeof raw.title === "string" ? raw.title : "",
-      provider: typeof raw.provider === "string" ? raw.provider : "", joinId: raw.join_id, message: "", retryable: false, offer: "none",
-      giveUpAt: typeof raw.give_up_at === "string" ? raw.give_up_at : undefined, readAt: 0,
-    };
-  } catch {
-    return null;
-  }
+  const raw = readKeptJoin(KEPT_KEY);
+  if (!raw || typeof raw.join_id !== "string" || !raw.join_id || typeof raw.request !== "object" || !raw.request) return null;
+  return {
+    phase: "waiting", request: raw.request as MeetingJoinRequest, title: typeof raw.title === "string" ? raw.title : "",
+    provider: typeof raw.provider === "string" ? raw.provider : "", joinId: raw.join_id, message: "", retryable: false, offer: "none",
+    giveUpAt: typeof raw.give_up_at === "string" ? raw.give_up_at : undefined, readAt: 0,
+  };
 }
 
 /** A refusal's code (MeetingsError), when the hub gave one this app knows. */
@@ -171,11 +165,6 @@ export function refusal(e: unknown): MeetingsErrorCode | null {
   if (!(e instanceof ApiError) || typeof e.body?.code !== "string") return null;
   const code = parseMeetingsErrorCode(e.body.code);
   return typeof code === "string" ? code : null;
-}
-
-/** A refusal's words, as the hub put them (its error, in the request's language). */
-export function refusalWords(e: unknown): string {
-  return e instanceof ApiError && typeof e.body?.error === "string" ? e.body.error.trim() : "";
 }
 
 /** The refusals after which the section goes: no provider can join meetings here now, or not for this device. */
@@ -283,7 +272,8 @@ export async function readMore(): Promise<void> {
 export function askCalendarGrant(provider: string): Promise<string | "unavailable" | null> {
   return once(grantKey(provider), async (): Promise<string | "unavailable" | null> => {
     try {
-      const r = await api<MeetingCalendarGrant>("/meetings/calendar-grant", { method: "POST", json: { provider } });
+      const redirect_uri = calendarGrantRedirect(provider);
+      const r = await api<MeetingCalendarGrant>("/meetings/calendar-grant", { method: "POST", json: redirect_uri ? { provider, redirect_uri } : { provider } });
       const link = safeWebURL(r?.link, true);
       if (!link) throw new Error("no link");
       // the hub has one open now; its next read says so too, with the same page

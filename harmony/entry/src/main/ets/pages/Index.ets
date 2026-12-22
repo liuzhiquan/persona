@@ -14,6 +14,8 @@ import { AgentStartPicker } from '../components/AgentStartPicker';
 import { LaunchChoice, RecentAgentSetup } from '../models/AgentLaunchChoices';
 import { WorktreeSheet } from '../components/WorktreeSheet';
 import { phonePlaceAtRoot } from '../models/PhoneNavigation';
+import { drawerPanTravel } from '../core/AssistantStripSwipe';
+import { KeyboardDockFilter, projectSwipeCommit } from '../core/GestureKeyboardPhysics';
 import { PhoneMoreOverlay } from '../components/PhoneMoreOverlay';
 import { computeMoreOverlayTranslateX } from '../core/AssistantStripSwipe';
 import { PhoneConversationSearch } from '../components/PhoneConversationSearch';
@@ -697,6 +699,30 @@ struct Index {
     menuTime: (): number => this.assistantMenuScope ? this.assistantMenuNow : Date.now()
   });
   @Computed get drawerFraction(): number { return this.phone.drawerFraction; }
+  private drawerDrag: boolean = false;
+  private drawerWasOpen: boolean = false;
+  private startShellPan(event: GestureEvent): void {
+    const before = this.phone.drawerFraction;
+    this.drawerWasOpen = this.spacesShown;
+    this.phone.startPhonePan(event);
+    // Probe with bounded travel. Only a drawer changes its fraction; peers need the raw offset.
+    const travel = drawerPanTravel(event.offsetX, this.phone.drawerWidth(), this.drawerWasOpen) || event.offsetX;
+    this.phone.movePhonePan(travel);
+    this.drawerDrag = this.phone.drawerFraction !== before;
+    if (!this.drawerDrag && travel !== event.offsetX) this.phone.movePhonePan(event.offsetX);
+  }
+  private finishShellPan(event: GestureEvent): void {
+    if (!this.drawerDrag) { this.phone.endPhonePan(event.offsetX,event.velocityX); return; }
+    this.drawerDrag = false;
+    const width = this.phone.drawerWidth(), open = this.drawerWasOpen;
+    const distance = (open ? -1 : 1) * event.offsetX;
+    if (open !== this.spacesShown || !(distance > 0)) { this.phone.endPhonePan(0,0); return; }
+    const decision = projectSwipeCommit((open ? width : 0) + event.offsetX, event.velocityX, width, open);
+    // Send an endpoint, not a second partially projected drag. The owner retains
+    // scope checks, tap blocking, haptics and Motion.drawer's critically damped spring.
+    const travel = decision.open === open ? 0 : (open ? -width : width);
+    this.phone.endPhonePan(travel, decision.velocity * width);
+  }
   @Monitor('routes.spacesShown') drawerStateChanged(): void {
     if (!this.spacesShown && !this.wide()) this.assistantMenuScope = '';
     this.phone.drawerStateChanged();
@@ -1231,7 +1257,36 @@ struct Index {
       }
     }
   }
-  private phoneBottomBarRoom(): number { return !this.wide() ? computePhoneBottomBarRoomVp(this.look.phoneNavigation, this.environment.keyboardHeightPx, false) : 0; }
+  private readonly dockFilter: KeyboardDockFilter = new KeyboardDockFilter();
+  private dockTimer: number = -1;
+  private dockHidden: boolean = false;
+  @Local private dockHeightPx: number = 0;
+  @Local private heldViewportVp: number = 0;
+  @Monitor('environment.windowWidthPx', 'environment.windowHeightPx', 'environment.foldStatus', 'environment.foldDisplayMode', 'environment.foreground')
+  private resetDockViewport(): void {
+    this.dockFilter.reset(this.environment.windowHeightPx);
+    this.sampleDockHeight();
+  }
+  @Monitor('environment.keyboardHeightPx', 'environment.activeTextInputCount')
+  private sampleDockHeight(): void {
+    if (this.dockTimer !== -1) clearTimeout(this.dockTimer);
+    this.dockTimer = -1;
+    const env = this.environment, now = Date.now();
+    this.dockHeightPx = this.dockHidden || !env.foreground ? this.dockFilter.update(0, now, true) :
+      this.dockFilter.observe(env.keyboardHeightPx, now, env.activeTextInputCount > 0, this.getUIContext().px2vp(env.keyboardHeightPx));
+    this.heldViewportVp = this.dockFilter.heldViewportVp;
+    if (!this.dockFilter.pending) return;
+    this.dockTimer = setTimeout((): void => this.sampleDockHeight(), this.dockFilter.remainingMs(now));
+  }
+  private phoneBottomBarRoom(): number {
+    if (this.wide()) return 0;
+    const room = computePhoneBottomBarRoomVp(this.look.phoneNavigation, this.dockHeightPx, false);
+    // RESIZE already owns the IME inset. Hold only space actually returned by
+    // the window on either side of IME zero, never a second keyboard-height inset.
+    if (!this.heldViewportVp) return room;
+    const expansion = Math.max(0, this.phone.phoneHeight - this.heldViewportVp);
+    return room + Math.min(expansion, this.getUIContext().px2vp(this.dockHeightPx));
+  }
   private dismissTopOverlay(): boolean {
     if (this.extensionConversation.visible) { this.extensionConversation.dismiss(); return true; }
     if (this.routes.directionPermissionsVisible) { this.routes.directionPermissionsVisible = false; return true; }
@@ -1387,6 +1442,7 @@ struct Index {
   @Computed get rootTheme(): CustomTheme { return nativeLookTheme(this.look, this.model.style, this.environment.dark); }
   @Monitor('rootTheme') rootThemeChanged(): void { ThemeControl.setDefaultTheme(this.rootTheme); }
   aboutToAppear(): void {
+    this.resetDockViewport();
     ThemeControl.setDefaultTheme(this.rootTheme);
     this.sidebarMounted = true;
     this.derivedSidebar = isSidebarDerivedNavEnabled();
@@ -1415,6 +1471,7 @@ struct Index {
     this.syncCompactSwarm();
   }
   aboutToDisappear(): void {
+    this.dockHidden = true; this.sampleDockHeight();
     this.compactSwarm.dispose();
     this.workstation.dispose();
     this.attachedUI = undefined;
@@ -1585,7 +1642,9 @@ struct Index {
     this.pairAccessID = ''; this.pairAccessSecret = ''; this.pairAccessExpanded = false;
   }
 
+  onPageShow(): void { this.dockHidden = false; this.resetDockViewport(); }
   onPageHide(): void {
+    this.dockHidden = true; this.sampleDockHeight();
     if (this.showSheet && this.sheetKind === 'connect') {
       this.pairSsh.cancelAttempt();
       if (!this.scanning && !this.passwordAuthorizing) {
@@ -3823,13 +3882,16 @@ struct Index {
       .blur(this.liftedBlur())
       .accessibilityLevel(this.messageLift.current ? 'no-hide-descendants' : 'auto')
       .onAreaChange((_old:Area,now:Area) => {
+        this.dockFilter.noteViewport(Number(now.height), Date.now(), this.environment.windowHeightPx);
+        this.sampleDockHeight();
         if (this.phone.updateSize(now)) this.workstation.updateBreakpoint();
       })
       .parallelGesture(PanGesture({fingers:1,direction:PanDirection.Horizontal,distance:12}).tag('phone.shell.pan')
-        .onActionStart((event:GestureEvent) => this.phone.startPhonePan(event))
-        .onActionUpdate((event:GestureEvent) => this.phone.movePhonePan(event.offsetX))
-        .onActionEnd((event:GestureEvent) => this.phone.endPhonePan(event.offsetX,event.velocityX))
-        .onActionCancel(() => this.phone.endPhonePan(0,0)))
+        .onActionStart((event:GestureEvent) => this.startShellPan(event))
+        .onActionUpdate((event:GestureEvent) => this.phone.movePhonePan(this.drawerDrag ?
+          drawerPanTravel(event.offsetX, this.phone.drawerWidth(), this.drawerWasOpen) : event.offsetX))
+        .onActionEnd((event:GestureEvent) => this.finishShellPan(event))
+        .onActionCancel(() => { this.drawerDrag = false; this.phone.endPhonePan(0,0); }))
       .onGestureRecognizerJudgeBegin((event: BaseGestureEvent, current: GestureRecognizer, peers: GestureRecognizer[]) =>
         this.phone.judgePhonePan(event, current, peers), true)
       .bindSheet(this.wide() && this.spacesShown, this.spacesSheetContentSystem(), { title: { title: tr('conversation_spaces') }, height: SheetSize.LARGE, showClose: true,

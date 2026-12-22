@@ -83,6 +83,20 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   "agents.launch-and-worktree-actions": [
     { ...surface("core/agents.launch-surface"), entries: ["module/execution-pools/advanced.options"] },
     {
+      ...items(
+        "core/agents.launch-bar",
+        "core/agents.launch-machine",
+        "core/agents.launch-workspace",
+        "core/agents.launch-empty-start",
+        "core/agents.launch-recent-setups",
+        "core/agents.launch-worktree",
+        "core/agents.launch-compare-runs",
+        "core/agents.launch-project-document",
+        "core/agents.launch-engine-host",
+      ),
+      migratedHosts: ["web/src/pages/staged-new-agent/StagedNewAgentPage.tsx"],
+    },
+    {
       ...items("core/agents.worktree-actions", "core/agents.worktree-open", "core/agents.worktree-new-agent",
         "core/agents.worktree-new-child", "core/agents.worktree-rename", "core/agents.worktree-copy-name",
         "core/agents.worktree-copy-path", "core/agents.worktree-parent", "core/agents.worktree-close",

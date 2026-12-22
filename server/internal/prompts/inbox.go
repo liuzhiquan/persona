@@ -705,10 +705,12 @@ func RenderExternalInboxTriage(language string) string {
 
 // ExternalInboxUpdate is one source update routed to its existing owner.
 type ExternalInboxUpdate struct {
-	Language string
-	Event    string
-	Summary  string
-	URL      string
+	Item           string
+	ProcessingTurn string
+	Language       string
+	Event          string
+	Summary        string
+	URL            string
 }
 
 func RenderExternalInboxUpdate(in ExternalInboxUpdate) string {

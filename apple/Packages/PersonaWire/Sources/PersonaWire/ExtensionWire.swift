@@ -8616,6 +8616,479 @@ public nonisolated enum ExtensionComponent: Codable, Hashable, Sendable {
         (try? ExtensionControlBarComponent(from: decoder)).map { .controlBar($0) } ?? .unknown(type: tag)
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.type
+        guard tag == rhs.type else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "text": equal = Self.equalText
+        case "metric": equal = Self.equalMetric
+        case "progress": equal = Self.equalProgress
+        case "row": equal = Self.equalRow
+        case "button": equal = Self.equalButton
+        case "link": equal = Self.equalLink
+        case "field": equal = Self.equalField
+        case "divider": equal = Self.equalDivider
+        case "chart": equal = Self.equalChart
+        case "stat_grid": equal = Self.equalStatGrid
+        case "segmented": equal = Self.equalSegmented
+        case "markdown": equal = Self.equalMarkdown
+        case "table": equal = Self.equalTable
+        case "empty": equal = Self.equalEmpty
+        case "loading": equal = Self.equalLoading
+        case "html": equal = Self.equalHtml
+        case "header": equal = Self.equalHeader
+        case "breadcrumb": equal = Self.equalBreadcrumb
+        case "file_tree": equal = Self.equalFileTree
+        case "code": equal = Self.equalCode
+        case "diff": equal = Self.equalDiff
+        case "comment_thread": equal = Self.equalCommentThread
+        case "composer": equal = Self.equalComposer
+        case "image": equal = Self.equalImage
+        case "grid": equal = Self.equalGrid
+        case "carousel": equal = Self.equalCarousel
+        case "graph": equal = Self.equalGraph
+        case "scene": equal = Self.equalScene
+        case "map": equal = Self.equalMap
+        case "cell_strip": equal = Self.equalCellStrip
+        case "matrix_grid": equal = Self.equalMatrixGrid
+        case "diagram": equal = Self.equalDiagram
+        case "formula": equal = Self.equalFormula
+        case "control_bar": equal = Self.equalControlBar
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalText(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .text(let a) = lhs, case .text(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMetric(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .metric(let a) = lhs, case .metric(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalProgress(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .progress(let a) = lhs, case .progress(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalRow(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .row(let a) = lhs, case .row(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalButton(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .button(let a) = lhs, case .button(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalLink(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .link(let a) = lhs, case .link(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalField(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .field(let a) = lhs, case .field(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalDivider(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .divider(let a) = lhs, case .divider(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalChart(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .chart(let a) = lhs, case .chart(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalStatGrid(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .statGrid(let a) = lhs, case .statGrid(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSegmented(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .segmented(let a) = lhs, case .segmented(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMarkdown(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .markdown(let a) = lhs, case .markdown(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalTable(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .table(let a) = lhs, case .table(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalEmpty(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .empty(let a) = lhs, case .empty(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalLoading(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .loading(let a) = lhs, case .loading(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalHtml(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .html(let a) = lhs, case .html(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalHeader(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .header(let a) = lhs, case .header(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalBreadcrumb(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .breadcrumb(let a) = lhs, case .breadcrumb(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalFileTree(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .fileTree(let a) = lhs, case .fileTree(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCode(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .code(let a) = lhs, case .code(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalDiff(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .diff(let a) = lhs, case .diff(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCommentThread(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .commentThread(let a) = lhs, case .commentThread(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalComposer(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .composer(let a) = lhs, case .composer(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalImage(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .image(let a) = lhs, case .image(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalGrid(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .grid(let a) = lhs, case .grid(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCarousel(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .carousel(let a) = lhs, case .carousel(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalGraph(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .graph(let a) = lhs, case .graph(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalScene(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .scene(let a) = lhs, case .scene(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMap(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .map(let a) = lhs, case .map(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCellStrip(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .cellStrip(let a) = lhs, case .cellStrip(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMatrixGrid(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .matrixGrid(let a) = lhs, case .matrixGrid(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalDiagram(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .diagram(let a) = lhs, case .diagram(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalFormula(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .formula(let a) = lhs, case .formula(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalControlBar(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .controlBar(let a) = lhs, case .controlBar(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.type
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "text": hashPayload = Self.hashText
+        case "metric": hashPayload = Self.hashMetric
+        case "progress": hashPayload = Self.hashProgress
+        case "row": hashPayload = Self.hashRow
+        case "button": hashPayload = Self.hashButton
+        case "link": hashPayload = Self.hashLink
+        case "field": hashPayload = Self.hashField
+        case "divider": hashPayload = Self.hashDivider
+        case "chart": hashPayload = Self.hashChart
+        case "stat_grid": hashPayload = Self.hashStatGrid
+        case "segmented": hashPayload = Self.hashSegmented
+        case "markdown": hashPayload = Self.hashMarkdown
+        case "table": hashPayload = Self.hashTable
+        case "empty": hashPayload = Self.hashEmpty
+        case "loading": hashPayload = Self.hashLoading
+        case "html": hashPayload = Self.hashHtml
+        case "header": hashPayload = Self.hashHeader
+        case "breadcrumb": hashPayload = Self.hashBreadcrumb
+        case "file_tree": hashPayload = Self.hashFileTree
+        case "code": hashPayload = Self.hashCode
+        case "diff": hashPayload = Self.hashDiff
+        case "comment_thread": hashPayload = Self.hashCommentThread
+        case "composer": hashPayload = Self.hashComposer
+        case "image": hashPayload = Self.hashImage
+        case "grid": hashPayload = Self.hashGrid
+        case "carousel": hashPayload = Self.hashCarousel
+        case "graph": hashPayload = Self.hashGraph
+        case "scene": hashPayload = Self.hashScene
+        case "map": hashPayload = Self.hashMap
+        case "cell_strip": hashPayload = Self.hashCellStrip
+        case "matrix_grid": hashPayload = Self.hashMatrixGrid
+        case "diagram": hashPayload = Self.hashDiagram
+        case "formula": hashPayload = Self.hashFormula
+        case "control_bar": hashPayload = Self.hashControlBar
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashText(_ value: Self, into hasher: inout Hasher) {
+        if case .text(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMetric(_ value: Self, into hasher: inout Hasher) {
+        if case .metric(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashProgress(_ value: Self, into hasher: inout Hasher) {
+        if case .progress(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashRow(_ value: Self, into hasher: inout Hasher) {
+        if case .row(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashButton(_ value: Self, into hasher: inout Hasher) {
+        if case .button(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashLink(_ value: Self, into hasher: inout Hasher) {
+        if case .link(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashField(_ value: Self, into hasher: inout Hasher) {
+        if case .field(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashDivider(_ value: Self, into hasher: inout Hasher) {
+        if case .divider(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashChart(_ value: Self, into hasher: inout Hasher) {
+        if case .chart(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashStatGrid(_ value: Self, into hasher: inout Hasher) {
+        if case .statGrid(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSegmented(_ value: Self, into hasher: inout Hasher) {
+        if case .segmented(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMarkdown(_ value: Self, into hasher: inout Hasher) {
+        if case .markdown(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashTable(_ value: Self, into hasher: inout Hasher) {
+        if case .table(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashEmpty(_ value: Self, into hasher: inout Hasher) {
+        if case .empty(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashLoading(_ value: Self, into hasher: inout Hasher) {
+        if case .loading(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashHtml(_ value: Self, into hasher: inout Hasher) {
+        if case .html(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashHeader(_ value: Self, into hasher: inout Hasher) {
+        if case .header(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashBreadcrumb(_ value: Self, into hasher: inout Hasher) {
+        if case .breadcrumb(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashFileTree(_ value: Self, into hasher: inout Hasher) {
+        if case .fileTree(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCode(_ value: Self, into hasher: inout Hasher) {
+        if case .code(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashDiff(_ value: Self, into hasher: inout Hasher) {
+        if case .diff(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCommentThread(_ value: Self, into hasher: inout Hasher) {
+        if case .commentThread(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashComposer(_ value: Self, into hasher: inout Hasher) {
+        if case .composer(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashImage(_ value: Self, into hasher: inout Hasher) {
+        if case .image(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashGrid(_ value: Self, into hasher: inout Hasher) {
+        if case .grid(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCarousel(_ value: Self, into hasher: inout Hasher) {
+        if case .carousel(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashGraph(_ value: Self, into hasher: inout Hasher) {
+        if case .graph(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashScene(_ value: Self, into hasher: inout Hasher) {
+        if case .scene(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMap(_ value: Self, into hasher: inout Hasher) {
+        if case .map(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCellStrip(_ value: Self, into hasher: inout Hasher) {
+        if case .cellStrip(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMatrixGrid(_ value: Self, into hasher: inout Hasher) {
+        if case .matrixGrid(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashDiagram(_ value: Self, into hasher: inout Hasher) {
+        if case .diagram(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashFormula(_ value: Self, into hasher: inout Hasher) {
+        if case .formula(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashControlBar(_ value: Self, into hasher: inout Hasher) {
+        if case .controlBar(let v) = value { hasher.combine(v) }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .text(let v): try v.encode(to: encoder)
@@ -10389,6 +10862,76 @@ public nonisolated enum ExtensionSceneShape: Codable, Hashable, Sendable {
     @inline(never)
     private static func decodePrism(_ decoder: Decoder, _ tag: String) -> Self {
         (try? ExtensionScenePrism(from: decoder)).map { .prism($0) } ?? .unknown(kind: tag)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.kind
+        guard tag == rhs.kind else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "box": equal = Self.equalBox
+        case "cylinder": equal = Self.equalCylinder
+        case "prism": equal = Self.equalPrism
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalBox(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .box(let a) = lhs, case .box(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCylinder(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .cylinder(let a) = lhs, case .cylinder(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalPrism(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .prism(let a) = lhs, case .prism(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.kind
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "box": hashPayload = Self.hashBox
+        case "cylinder": hashPayload = Self.hashCylinder
+        case "prism": hashPayload = Self.hashPrism
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashBox(_ value: Self, into hasher: inout Hasher) {
+        if case .box(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCylinder(_ value: Self, into hasher: inout Hasher) {
+        if case .cylinder(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashPrism(_ value: Self, into hasher: inout Hasher) {
+        if case .prism(let v) = value { hasher.combine(v) }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -14680,6 +15223,232 @@ public nonisolated enum ExtensionMessagingPart: Codable, Hashable, Sendable {
         (try? ExtensionMessagingSystemPart(from: decoder)).map { .system($0) } ?? .unknown(kind: tag)
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.kind
+        guard tag == rhs.kind else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "text": equal = Self.equalText
+        case "mention": equal = Self.equalMention
+        case "link": equal = Self.equalLink
+        case "emoji": equal = Self.equalEmoji
+        case "sticker": equal = Self.equalSticker
+        case "image": equal = Self.equalImage
+        case "file": equal = Self.equalFile
+        case "video": equal = Self.equalVideo
+        case "audio": equal = Self.equalAudio
+        case "code": equal = Self.equalCode
+        case "divider": equal = Self.equalDivider
+        case "card": equal = Self.equalCard
+        case "forward": equal = Self.equalForward
+        case "share": equal = Self.equalShare
+        case "system": equal = Self.equalSystem
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalText(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .text(let a) = lhs, case .text(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMention(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .mention(let a) = lhs, case .mention(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalLink(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .link(let a) = lhs, case .link(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalEmoji(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .emoji(let a) = lhs, case .emoji(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSticker(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .sticker(let a) = lhs, case .sticker(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalImage(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .image(let a) = lhs, case .image(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalFile(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .file(let a) = lhs, case .file(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalVideo(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .video(let a) = lhs, case .video(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalAudio(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .audio(let a) = lhs, case .audio(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCode(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .code(let a) = lhs, case .code(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalDivider(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .divider(let a) = lhs, case .divider(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalCard(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .card(let a) = lhs, case .card(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalForward(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .forward(let a) = lhs, case .forward(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalShare(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .share(let a) = lhs, case .share(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSystem(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .system(let a) = lhs, case .system(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.kind
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "text": hashPayload = Self.hashText
+        case "mention": hashPayload = Self.hashMention
+        case "link": hashPayload = Self.hashLink
+        case "emoji": hashPayload = Self.hashEmoji
+        case "sticker": hashPayload = Self.hashSticker
+        case "image": hashPayload = Self.hashImage
+        case "file": hashPayload = Self.hashFile
+        case "video": hashPayload = Self.hashVideo
+        case "audio": hashPayload = Self.hashAudio
+        case "code": hashPayload = Self.hashCode
+        case "divider": hashPayload = Self.hashDivider
+        case "card": hashPayload = Self.hashCard
+        case "forward": hashPayload = Self.hashForward
+        case "share": hashPayload = Self.hashShare
+        case "system": hashPayload = Self.hashSystem
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashText(_ value: Self, into hasher: inout Hasher) {
+        if case .text(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMention(_ value: Self, into hasher: inout Hasher) {
+        if case .mention(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashLink(_ value: Self, into hasher: inout Hasher) {
+        if case .link(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashEmoji(_ value: Self, into hasher: inout Hasher) {
+        if case .emoji(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSticker(_ value: Self, into hasher: inout Hasher) {
+        if case .sticker(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashImage(_ value: Self, into hasher: inout Hasher) {
+        if case .image(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashFile(_ value: Self, into hasher: inout Hasher) {
+        if case .file(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashVideo(_ value: Self, into hasher: inout Hasher) {
+        if case .video(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashAudio(_ value: Self, into hasher: inout Hasher) {
+        if case .audio(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCode(_ value: Self, into hasher: inout Hasher) {
+        if case .code(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashDivider(_ value: Self, into hasher: inout Hasher) {
+        if case .divider(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashCard(_ value: Self, into hasher: inout Hasher) {
+        if case .card(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashForward(_ value: Self, into hasher: inout Hasher) {
+        if case .forward(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashShare(_ value: Self, into hasher: inout Hasher) {
+        if case .share(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSystem(_ value: Self, into hasher: inout Hasher) {
+        if case .system(let v) = value { hasher.combine(v) }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .text(let v): try v.encode(to: encoder)
@@ -16682,6 +17451,89 @@ public nonisolated enum ExtensionUIStreamOperation: Codable, Hashable, Sendable 
         (try? ExtensionUIStreamMove(from: decoder)).map { .move($0) } ?? .unknown(op: tag)
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.op
+        guard tag == rhs.op else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "replace": equal = Self.equalReplace
+        case "insert": equal = Self.equalInsert
+        case "remove": equal = Self.equalRemove
+        case "move": equal = Self.equalMove
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalReplace(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .replace(let a) = lhs, case .replace(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalInsert(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .insert(let a) = lhs, case .insert(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalRemove(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .remove(let a) = lhs, case .remove(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMove(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .move(let a) = lhs, case .move(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.op
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "replace": hashPayload = Self.hashReplace
+        case "insert": hashPayload = Self.hashInsert
+        case "remove": hashPayload = Self.hashRemove
+        case "move": hashPayload = Self.hashMove
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashReplace(_ value: Self, into hasher: inout Hasher) {
+        if case .replace(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashInsert(_ value: Self, into hasher: inout Hasher) {
+        if case .insert(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashRemove(_ value: Self, into hasher: inout Hasher) {
+        if case .remove(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMove(_ value: Self, into hasher: inout Hasher) {
+        if case .move(let v) = value { hasher.combine(v) }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .replace(let v): try v.encode(to: encoder)
@@ -16873,6 +17725,115 @@ public nonisolated enum ExtensionUIStreamRequest: Codable, Hashable, Sendable {
     @inline(never)
     private static func decodeSnapshot(_ decoder: Decoder, _ tag: String) -> Self {
         (try? ExtensionUIStreamSnapshotRequest(from: decoder)).map { .snapshot($0) } ?? .unknown(request: tag)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.request
+        guard tag == rhs.request else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "open": equal = Self.equalOpen
+        case "close": equal = Self.equalClose
+        case "suspend": equal = Self.equalSuspend
+        case "resume": equal = Self.equalResume
+        case "event": equal = Self.equalEvent
+        case "snapshot": equal = Self.equalSnapshot
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalOpen(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .open(let a) = lhs, case .open(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalClose(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .close(let a) = lhs, case .close(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSuspend(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .suspend(let a) = lhs, case .suspend(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalResume(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .resume(let a) = lhs, case .resume(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalEvent(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .event(let a) = lhs, case .event(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSnapshot(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .snapshot(let a) = lhs, case .snapshot(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.request
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "open": hashPayload = Self.hashOpen
+        case "close": hashPayload = Self.hashClose
+        case "suspend": hashPayload = Self.hashSuspend
+        case "resume": hashPayload = Self.hashResume
+        case "event": hashPayload = Self.hashEvent
+        case "snapshot": hashPayload = Self.hashSnapshot
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashOpen(_ value: Self, into hasher: inout Hasher) {
+        if case .open(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashClose(_ value: Self, into hasher: inout Hasher) {
+        if case .close(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSuspend(_ value: Self, into hasher: inout Hasher) {
+        if case .suspend(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashResume(_ value: Self, into hasher: inout Hasher) {
+        if case .resume(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashEvent(_ value: Self, into hasher: inout Hasher) {
+        if case .event(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSnapshot(_ value: Self, into hasher: inout Hasher) {
+        if case .snapshot(let v) = value { hasher.combine(v) }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -17493,6 +18454,115 @@ public nonisolated enum ExtensionUIStreamServerEnvelope: Codable, Hashable, Send
         (try? ExtensionUIStreamSuspendedEnvelope(from: decoder)).map { .suspended($0) } ?? .unknown(kind: tag)
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.kind
+        guard tag == rhs.kind else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "snapshot": equal = Self.equalSnapshot
+        case "delta": equal = Self.equalDelta
+        case "receipt": equal = Self.equalReceipt
+        case "error": equal = Self.equalError
+        case "closed": equal = Self.equalClosed
+        case "suspended": equal = Self.equalSuspended
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalSnapshot(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .snapshot(let a) = lhs, case .snapshot(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalDelta(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .delta(let a) = lhs, case .delta(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalReceipt(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .receipt(let a) = lhs, case .receipt(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalError(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .error(let a) = lhs, case .error(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalClosed(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .closed(let a) = lhs, case .closed(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSuspended(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .suspended(let a) = lhs, case .suspended(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.kind
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "snapshot": hashPayload = Self.hashSnapshot
+        case "delta": hashPayload = Self.hashDelta
+        case "receipt": hashPayload = Self.hashReceipt
+        case "error": hashPayload = Self.hashError
+        case "closed": hashPayload = Self.hashClosed
+        case "suspended": hashPayload = Self.hashSuspended
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashSnapshot(_ value: Self, into hasher: inout Hasher) {
+        if case .snapshot(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashDelta(_ value: Self, into hasher: inout Hasher) {
+        if case .delta(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashReceipt(_ value: Self, into hasher: inout Hasher) {
+        if case .receipt(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashError(_ value: Self, into hasher: inout Hasher) {
+        if case .error(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashClosed(_ value: Self, into hasher: inout Hasher) {
+        if case .closed(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSuspended(_ value: Self, into hasher: inout Hasher) {
+        if case .suspended(let v) = value { hasher.combine(v) }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .snapshot(let v): try v.encode(to: encoder)
@@ -17913,6 +18983,115 @@ public nonisolated enum ExtensionSurfaceStreamFrame: Codable, Hashable, Sendable
     @inline(never)
     private static func decodeSurfaceAbort(_ decoder: Decoder, _ tag: String) -> Self {
         (try? ExtensionSurfaceAbortFrame(from: decoder)).map { .surfaceAbort($0) } ?? .unknown(op: tag)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.op
+        guard tag == rhs.op else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "surface_begin": equal = Self.equalSurfaceBegin
+        case "patch_model": equal = Self.equalPatchModel
+        case "patch_section": equal = Self.equalPatchSection
+        case "patch_item": equal = Self.equalPatchItem
+        case "surface_commit": equal = Self.equalSurfaceCommit
+        case "surface_abort": equal = Self.equalSurfaceAbort
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalSurfaceBegin(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .surfaceBegin(let a) = lhs, case .surfaceBegin(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalPatchModel(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .patchModel(let a) = lhs, case .patchModel(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalPatchSection(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .patchSection(let a) = lhs, case .patchSection(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalPatchItem(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .patchItem(let a) = lhs, case .patchItem(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSurfaceCommit(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .surfaceCommit(let a) = lhs, case .surfaceCommit(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSurfaceAbort(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .surfaceAbort(let a) = lhs, case .surfaceAbort(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.op
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "surface_begin": hashPayload = Self.hashSurfaceBegin
+        case "patch_model": hashPayload = Self.hashPatchModel
+        case "patch_section": hashPayload = Self.hashPatchSection
+        case "patch_item": hashPayload = Self.hashPatchItem
+        case "surface_commit": hashPayload = Self.hashSurfaceCommit
+        case "surface_abort": hashPayload = Self.hashSurfaceAbort
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashSurfaceBegin(_ value: Self, into hasher: inout Hasher) {
+        if case .surfaceBegin(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashPatchModel(_ value: Self, into hasher: inout Hasher) {
+        if case .patchModel(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashPatchSection(_ value: Self, into hasher: inout Hasher) {
+        if case .patchSection(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashPatchItem(_ value: Self, into hasher: inout Hasher) {
+        if case .patchItem(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSurfaceCommit(_ value: Self, into hasher: inout Hasher) {
+        if case .surfaceCommit(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSurfaceAbort(_ value: Self, into hasher: inout Hasher) {
+        if case .surfaceAbort(let v) = value { hasher.combine(v) }
     }
 
     public func encode(to encoder: Encoder) throws {

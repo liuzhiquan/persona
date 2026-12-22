@@ -4,6 +4,7 @@
 // on the complete and paged lists, even when an older hub sends show_filter: false. A choice the hub's paged read cannot
 // express is answered by the complete list. The ⋯ menu carries activity sort directly (#14398).
 import { act } from "react";
+import { loadPages } from "../lib/lazy-page";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +52,7 @@ const openFilter = async () => {
 };
 const display = (patch: { sort_by_activity?: boolean; show_filter?: boolean }) => seedAgentsDisplay({ show_botmux: true, configured: true, ...patch });
 
+beforeAll(loadPages); // the paged list is a chunk of its own (views/agents/paged-list.ts)
 beforeEach(() => {
   localStorage.clear();
   writeSidebarDerivedNav(false);

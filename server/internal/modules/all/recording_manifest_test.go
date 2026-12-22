@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -50,11 +49,11 @@ type recordingManifestContract struct {
 
 func loadRecordingManifestContract(t *testing.T) recordingManifestContract {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
+	dir, err := os.Getwd()
+	if err != nil {
 		t.Fatal("locate recording manifest test source")
 	}
-	path := filepath.Join(filepath.Dir(file), "../../../extensions/recording/manifest.json")
+	path := filepath.Join(dir, "../../../extensions/recording/manifest.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read recording manifest: %v", err)

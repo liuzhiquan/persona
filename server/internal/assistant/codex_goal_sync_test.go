@@ -67,19 +67,20 @@ func newGoalSyncService() (*Service, *goalSyncDevices) {
 
 func TestCodexGoalSyncTaskParkAndWake(t *testing.T) {
 	s, d := newGoalSyncService()
-	ctx := context.Background()
 	parked := goalSyncTodo(true)
-	s.syncCodexGoalsForTask(ctx, parked)
-	s.syncCodexGoalsForTask(ctx, parked) // an unrelated task write in the same park
-	calls := d.Calls()
-	if len(calls) != 1 || !calls[0].Waiting || calls[0].Generation == "" {
+	s.syncCodexGoalsForTask(t.Context(), parked)
+	s.syncCodexGoalsForTask(t.Context(), parked) // an unrelated task write in the same park
+	parked.DoneAt = new(time.Time)               // Closing a task must not wake its still-linked session.
+	s.syncCodexGoalsForTask(t.Context(), parked)
+	s.syncCodexGoalsForTask(t.Context(), parked, true)
+	if calls := d.Calls(); len(calls) != 1 || !calls[0].Waiting || calls[0].Generation == "" {
 		t.Fatalf("park calls = %+v, want one pause with a generation", calls)
 	}
 	wake := goalSyncTodo(false)
-	s.syncCodexGoalsForTask(ctx, wake)
-	s.syncCodexGoalsForTask(ctx, wake)
-	calls = d.Calls()
-	if len(calls) != 2 || calls[1].Waiting || !strings.HasPrefix(calls[1].Generation, "wake:park:") || !calls[1].WakeCheck {
+	wake.ID = "other" // An open task can still wake the shared session.
+	s.syncCodexGoalsForTask(t.Context(), wake)
+	s.syncCodexGoalsForTask(t.Context(), wake)
+	if calls := d.Calls(); len(calls) != 2 || calls[1].Waiting || !strings.HasPrefix(calls[1].Generation, "wake:park:") || !calls[1].WakeCheck {
 		t.Fatalf("wake calls = %+v, want one checked resume after the pause", calls)
 	}
 }
@@ -106,38 +107,37 @@ func TestCodexGoalWakeRetriesTransientFailureAndStopsAtThree(t *testing.T) {
 	oldDelay := goalResumeRetryDelay
 	goalResumeRetryDelay = time.Millisecond
 	t.Cleanup(func() { goalResumeRetryDelay = oldDelay })
-
-	s, d := newGoalSyncService()
-	task := goalSyncTodo(true)
 	ref := SessionRef{MachineID: "box", SessionID: "thread-1"}
-	params := assistantwire.GoalSyncParams{SessionID: "thread-1", Waiting: false, Generation: "wake:park-1", WakeCheck: true}
-	d.FailNext = 1
-	if _, err := s.resumeCodexGoalForWake(context.Background(), task, ref, params); err != nil {
-		t.Fatalf("second attempt should recover: %v", err)
-	}
-	calls := d.Calls()
-	if len(calls) != 2 || !calls[1].Retry {
-		t.Fatalf("transient recovery calls = %+v", calls)
-	}
-
-	s2, d2 := newGoalSyncService()
-	d2.Fail = true
-	reports := 0
-	s2.goalSyncReportFailure = func(Todo, SessionRef, string) { reports++ }
-	if _, err := s2.resumeCodexGoalForWake(context.Background(), task, ref, params); err == nil || !strings.Contains(err.Error(), "after 3 attempts") {
-		t.Fatalf("persistent failure err = %v", err)
-	}
-	if _, err := s2.resumeCodexGoalForWake(context.Background(), task, ref, params); err == nil {
-		t.Fatal("completed recovery failure was forgotten")
-	}
-	if got := len(d2.Calls()); got != 3 || reports != 1 {
-		t.Fatalf("attempts=%d reports=%d, want 3 and 1", got, reports)
-	}
-	// A session its to-do let go of after the first attempt (an engine switch moved the link, #34362; here at the failure's log line) is not asked again, and nothing is reported.
-	s3, d3 := newGoalSyncService()
-	d3.Fail, s3.todos.todos, s3.goalSyncReportFailure, s3.logf = true, map[string]*Todo{task.ID: &task}, s2.goalSyncReportFailure, func(string, ...any) { task.Agents[0].ReleasedAt = new(time.Time) }
-	if _, err := s3.resumeCodexGoalForWake(context.Background(), task, ref, params); err != nil || len(d3.Calls()) != 1 || reports != 1 {
-		t.Fatalf("released link: err=%v attempts=%d reports=%d, want one quiet attempt", err, len(d3.Calls()), reports)
+	params := assistantwire.GoalSyncParams{SessionID: "thread-1", Generation: "wake:park-1", WakeCheck: true}
+	for _, scenario := range []string{"transient", "persistent", "released", "closed"} {
+		s, d := newGoalSyncService()
+		task, reports := goalSyncTodo(true), 0
+		s.todos.todos = map[string]*Todo{task.ID: &task}
+		s.goalSyncReportFailure = func(Todo, SessionRef, string) { reports++ }
+		d.Fail, d.FailNext = scenario != "transient", 1
+		switch scenario { // Change the task when the first failed attempt is logged.
+		case "released":
+			s.logf = func(string, ...any) { task.Agents[0].ReleasedAt = new(time.Time) }
+		case "closed":
+			s.logf = func(string, ...any) { task.DoneAt = new(time.Time) }
+		}
+		_, err := s.resumeCodexGoalForWake(t.Context(), task, ref, params)
+		calls := d.Calls()
+		switch scenario {
+		case "persistent":
+			_, again := s.resumeCodexGoalForWake(t.Context(), task, ref, params)
+			if err == nil || !strings.Contains(err.Error(), "after 3 attempts") || again == nil || len(d.Calls()) != 3 || reports != 1 {
+				t.Fatalf("errors=%v, %v calls=%+v reports=%d", err, again, d.Calls(), reports)
+			}
+		case "transient":
+			if err != nil || len(calls) != 2 || !calls[1].Retry || reports != 0 {
+				t.Fatalf("recovery err=%v calls=%+v reports=%d", err, calls, reports)
+			}
+		default:
+			if err != nil || len(calls) != 1 || reports != 0 {
+				t.Fatalf("%s: want one quiet attempt, got err=%v calls=%+v reports=%d", scenario, err, calls, reports)
+			}
+		}
 	}
 }
 

@@ -17,6 +17,8 @@ import (
 // inboxWrite is one item's change on its way to the database.
 type inboxWrite struct {
 	it         *InboxItem
+	review     *InboxExternalReview
+	superseded bool
 	open, held bool
 	prev       []byte // the item's stored form before the change; nil for an item the change created
 	told       int    // the agent's in-memory note count before the change
@@ -36,7 +38,7 @@ func itemState(it *InboxItem) []byte {
 
 // beginWrite snapshots an item before a change; newWrite stands for an item the change creates. Under b.mu.
 func beginWrite(it *InboxItem) *inboxWrite {
-	w := &inboxWrite{it: it, prev: itemState(it), open: it.open(), held: inboxConversationRunning(it)}
+	w := &inboxWrite{it: it, review: it.ExternalReview, prev: itemState(it), open: it.open(), held: inboxConversationRunning(it)}
 	if it.Agent != nil {
 		w.told = it.Agent.told
 	}
@@ -200,6 +202,9 @@ func (b *inboxBook) roundSaved(changed []*InboxItem) []*inboxWrite {
 func (s *Service) saveWrites(ctx context.Context, ws []*inboxWrite, what string) map[string]bool {
 	if len(ws) == 0 {
 		return nil
+	}
+	if len(ws) == 1 && ws[0].review != nil {
+		return s.saveInboxRows(ctx, itemsOf(ws), nil, nil, s.undoWrites(ws, what), nil, false, nil, ws[0])
 	}
 	return s.saveInboxUndo(ctx, itemsOf(ws), s.undoWrites(ws, what))
 }

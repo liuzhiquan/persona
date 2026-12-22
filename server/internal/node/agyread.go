@@ -10,19 +10,19 @@ import (
 	"sync"
 	"time"
 
-	agytext "github.com/nwverse/persona/server/internal/agentexec/agy/agyfulltext"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agyinput"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/filelinks"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
-	agytranscript "github.com/nwverse/persona/server/internal/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/localpath"
+	agytext "github.com/nwverse/persona/server/internal/node/agentexec/agy/agyfulltext"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/filelinks"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/promptnotice"
+	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Antigravity transcript reading. The incremental export/append engine,
-// checkpoint codec and file-identity rules live in agentexec/agy/transcript
+// checkpoint codec and file-identity rules live in node/agentexec/agy/transcript
 // (export.go); this file keeps the Node-owned striped read lock, snapshot LRU,
 // revision cache and the screen-error/language projection orchestration, plus
 // the same names the root call sites and white-box tests use.
@@ -37,7 +37,7 @@ var errAgyExportChanged = agytranscript.ErrExportChanged
 
 // The AGY transcript read model lives in the execution-domain package. These
 // aliases keep the node kernel and its tests on the same names while the
-// substantive parse/project/summarize logic is owned by agentexec/agy/transcript.
+// substantive parse/project/summarize logic is owned by node/agentexec/agy/transcript.
 type (
 	agyStep            = agytranscript.AgyStep
 	agyToolCall        = agytranscript.AgyToolCall

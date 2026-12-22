@@ -54,7 +54,7 @@ echo "agy trace gate: exporting JSONL from turnfsm (AGY_TRACE_OUT=$trace_file)"
 # The export test is deterministic and also asserts the kernel invariants; the
 # recorder is a no-op unless AGY_TRACE_OUT is set.
 AGY_TRACE_OUT="$trace_file" go -C "$ROOT/server" test -count=1 \
-  -run '^TestTraceExport$' ./internal/agentexec/agy/turnfsm/
+  -run '^TestTraceExport$' ./internal/node/agentexec/agy/turnfsm/
 
 if [[ ! -s "$trace_file" ]]; then
   echo "agy trace gate: export produced no events" >&2

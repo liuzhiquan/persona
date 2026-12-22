@@ -19,7 +19,6 @@ internal/agentdesc
 internal/agentexec
 internal/agentexec/builtin
 internal/agentexec/codex/focusbox/outboxwire
-internal/agentexec/termhost/orcahost/orcawire
 internal/agentviewwire
 internal/aiwire
 internal/assistant/askround/askroundwire
@@ -54,6 +53,7 @@ internal/mailwire
 internal/meetingsessionwire
 internal/meetingwire
 internal/modapi
+internal/node/agentexec/termhost/orcahost/orcawire
 internal/nodegraphwire
 internal/nodeproto
 internal/noderunner/runnerproto

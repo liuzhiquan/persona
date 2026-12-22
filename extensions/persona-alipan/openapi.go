@@ -70,8 +70,14 @@ type openClient struct {
 
 func newOpenClient(creds openCredentials, store *tokenStore) *openClient {
 	return &openClient{
-		base:  openAPIBase,
-		http:  &http.Client{Timeout: 60 * time.Second},
+		base: openAPIBase,
+		// The Open Platform API never legitimately redirects. Following a 3xx
+		// would resend the bearer token to another listener on the same host,
+		// so return the redirect response to the caller as a non-2xx error.
+		http: &http.Client{
+			Timeout:       60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		creds: creds,
 		store: store,
 		now:   time.Now,

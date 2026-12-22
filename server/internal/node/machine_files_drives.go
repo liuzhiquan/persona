@@ -1,6 +1,6 @@
 package node
 
-import "github.com/nwverse/persona/server/internal/machineops/local/machinefile"
+import "github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 
 // logicalDriveRoots is the platform drive-root enumerator; tests substitute it. The implementation
 // lives in the standalone machine-file policy package.

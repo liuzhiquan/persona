@@ -57,7 +57,9 @@ export function ControlFloatBar({ controller, effectiveScale }: ControlFloatBarP
   const floatManagement = floatNavKey ? SIDEBAR_PAGE_MANAGEMENT[floatNavKey] : floatCatalogItem?.item.management;
   const reanchorKey = floatResolvedItem
     ? `${floatResolvedItem.visibility}:${floatResolvedItem.slot ?? ""}:${floatResolvedItem.variant ?? ""}`
-    : "";
+    : floatNavKey
+      ? `nav:${navPageGroupOf(floatNavKey)}`
+      : "";
 
   const floatCoords = useFloatBarPosition({
     floatBar,

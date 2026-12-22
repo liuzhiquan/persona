@@ -109,7 +109,7 @@ func TestAuthorizeWithTokenSourceSkipsTheDeviceFlow(t *testing.T) {
 func TestTokenSourceRefusesWhatNeedsTheSecret(t *testing.T) {
 	w := newServiceWorld(t)
 	w.host.primaryApp = larksyncwire.App{AppID: "cli_primary", Domain: "feishu", Tokens: &primaryTokens{}}
-	if link, err := w.svc.AskOwner(t.Context(), "ou_owner", MeetingScope, nil); !errors.Is(err, errTokensFromExtension) || link != "" {
+	if link, err := w.svc.AskOwner(t.Context(), "ou_owner", [][]string{{MeetingScope}}, nil); !errors.Is(err, errTokensFromExtension) || link != "" {
 		t.Fatalf("AskOwner = %q, %v; want errTokensFromExtension", link, err)
 	}
 	code, out := w.do(t, "POST", "/api/v1/bots/feishu/sync/bots/primary/scopes", `{"tier":"docs_standard"}`)

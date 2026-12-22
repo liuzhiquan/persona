@@ -74,7 +74,7 @@ func CodexAssistantConfig(config map[string]any, servers []string, binary string
 		}
 		config[prefix+"env"] = serverEnv
 		config[prefix+"tool_timeout_sec"] = timeout
-		config[prefix+"startup_timeout_sec"] = 30
+		config[prefix+"startup_timeout_sec"] = 60
 	}
 	return config
 }

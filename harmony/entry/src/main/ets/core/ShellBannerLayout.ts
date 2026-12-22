@@ -20,7 +20,8 @@ export interface RecordingBannerOffsetInput {
 }
 
 export const BANNER_STACK_GAP_VP: number = 8;
-export const FALLBACK_CALL_PILL_HEIGHT_VP: number = 44;
+// CallReturnPill has a 48vp touch target plus 2vp padding on both sides.
+export const FALLBACK_CALL_PILL_HEIGHT_VP: number = 52;
 export const FALLBACK_WIDE_DEMO_HEIGHT_VP: number = 46;
 export const FALLBACK_COMPACT_DEMO_HEIGHT_VP: number = 48;
 
@@ -47,7 +48,7 @@ export function computeCallReturnPillTopPadding(
 }
 
 export function computeActiveRecordingBannerTopPadding(input: RecordingBannerOffsetInput): number {
-  const defaultTop = input.defaultTopVp !== undefined && Number.isFinite(input.defaultTopVp) ? input.defaultTopVp : 4;
+  const defaultTop = input.defaultTopVp !== undefined && Number.isFinite(input.defaultTopVp) ? Math.max(0, input.defaultTopVp) : 4;
   if (!input.callPillVisible) return defaultTop;
   const requiredGap = input.requiredGapVp !== undefined && Number.isFinite(input.requiredGapVp) && input.requiredGapVp >= 0
     ? input.requiredGapVp

@@ -1,7 +1,7 @@
 /**
  * Pure layout engine for grouped message picture blocks (`f1eec2101f`, iOS `MessagePictures.swift`).
  * Computes tidy rectangular grids before thumbnails finish loading:
- * - 1 image: aspect-preserving up to 240vp max side (clamped [0.5, 2.0]) or 200vp square when unknown.
+ * - 1 image: aspect-preserving up to 240vp max side (clamped [0.5, 2.0]) or 200vp square without dimensions.
  * - 2..9 images: fuller rows first (2->[2], 3->[3], 4->[2,2], 5->[3,2], 6->[3,3], 7->[3,2,2], 8->[3,3,2], 9->[3,3,3])
  *   with 3vp seams and 3vp inner radius.
  * - >9 images: caps rendered tiles at 9 and marks 9th tile with `more = count - 9 + 1` (`+N`).
@@ -53,12 +53,17 @@ export function pictureGridRows(count: number): number[] {
   return out;
 }
 
+export function clampedPictureAspect(aspect: number): number | undefined {
+  if (!Number.isFinite(aspect) || aspect <= 0) return undefined;
+  return Math.min(2, Math.max(0.5, aspect));
+}
+
 export function lonePictureSize(aspect: number | undefined): PictureSize {
   const box = MESSAGE_PICTURE_BOX;
-  if (aspect === undefined || !Number.isFinite(aspect) || aspect <= 0) {
+  const clamped = aspect === undefined ? undefined : clampedPictureAspect(aspect);
+  if (clamped === undefined) {
     return { width: MESSAGE_PICTURE_SQUARE, height: MESSAGE_PICTURE_SQUARE };
   }
-  const clamped = Math.min(2, Math.max(0.5, aspect));
   if (clamped >= 1) {
     return { width: box, height: Math.round(box / clamped) };
   }
@@ -76,13 +81,13 @@ export function computeMessagePictureBlock(
     return { size: { width: 0, height: 0 }, rows: [], tiles: [], more: 0 };
   }
   const availableColumn = columnWidth !== undefined && Number.isFinite(columnWidth) && columnWidth > 0
-    ? columnWidth
+    ? Math.max(1, Math.floor(columnWidth))
     : undefined;
 
   if (safeCount === 1) {
     const full = lonePictureSize(aspect);
     const width = Math.min(full.width, Math.max(1, availableColumn ?? full.width));
-    const height = full.height * width / full.width;
+    const height = Math.max(1, Math.round(full.height * width / full.width));
     return {
       size: { width, height },
       rows: [1],
@@ -91,30 +96,38 @@ export function computeMessagePictureBlock(
     };
   }
 
-  const columns = rows[0];
   const seam = MESSAGE_PICTURE_SEAM;
+  // A transient narrow column must not overflow even at the minimum one-vp tile size.
+  if (availableColumn !== undefined && availableColumn < rows[0] + (rows[0] - 1) * seam) {
+    rows.length = 0;
+    for (let i = 0; i < Math.min(safeCount, MESSAGE_PICTURE_MOST_SHOWN); i++) rows.push(1);
+  }
+  const columns = rows[0];
   const side = columns === 2 ? MESSAGE_PICTURE_HALF : MESSAGE_PICTURE_THIRD;
   const seams = (columns - 1) * seam;
   const full = columns * side + seams;
-  const width = Math.max(seams + columns, Math.min(full, availableColumn ?? full));
-  const rowHeight = side * width / full;
+  const width = Math.min(full, availableColumn ?? full);
+  const rowHeight = Math.max(1, Math.round(side * width / full));
 
   const tiles: PictureTileRect[] = [];
   let y = 0;
   let tileIndex = 0;
   for (let r = 0; r < rows.length; r++) {
     const k = rows[r];
-    const tileWidth = (width - (k - 1) * seam) / k;
+    const usable = width - (k - 1) * seam;
     for (let c = 0; c < k; c++) {
-      tiles.push({
+      // Round shared edges, not individual widths: all rows end at exactly the same column edge.
+      const left = Math.round(c * usable / k);
+      const tile: PictureTileRect = {
         index: tileIndex++,
         row: r,
         column: c,
-        x: c * (tileWidth + seam),
+        x: left + c * seam,
         y,
-        width: tileWidth,
+        width: Math.round((c + 1) * usable / k) - left,
         height: rowHeight
-      });
+      };
+      tiles.push(tile);
     }
     y += rowHeight + seam;
   }

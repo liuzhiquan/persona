@@ -11,7 +11,8 @@ vi.mock("../../lib/lark-sync", async (original) => ({
   finishSyncOAuth: (...a: unknown[]) => finish(...a),
 }));
 import { t } from "../../i18n";
-import { readReturn, rememberReturn } from "../../lib/lark-sync";
+import { forgetReturn, readReturn, rememberReturn } from "../../lib/lark-sync";
+import { calendarGrantRedirect } from "../../modules/recording/meetings/meeting-parts";
 import { LarkOAuthReturn } from "./LarkOAuthReturn";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,7 +29,9 @@ const goBack = () => act(async () => {
 
 beforeEach(() => {
   finish.mockReset();
+  forgetReturn();
   sessionStorage.clear();
+  localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -94,5 +97,77 @@ describe("Lark authorization return page", () => {
     await draw();
     expect(finish).not.toHaveBeenCalled();
     expect(text()).toContain(t("settings-larksync.return_missing_title"));
+  });
+
+  it("shows calendar-specific copy and returns to Meetings when oauth_purpose is calendar", async () => {
+    at("/lark-oauth?code=c-cal&state=s-cal");
+    finish.mockResolvedValue({ available: true, schedule_hour: 3, accounts: [], bots: [], bindings: [], oauth_purpose: "calendar" });
+    await draw();
+    expect(text()).toContain(t("settings-larksync.return_calendar_done_title"));
+    expect(text()).toContain(t("settings-larksync.return_calendar_done_detail"));
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent === t("settings-larksync.return_back_meetings"));
+    expect(btn).toBeTruthy();
+    await act(async () => {
+      btn!.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(location.pathname).toBe("/meetings");
+  });
+
+  it("shows calendar-specific declined copy and returns to Meetings when declined from a calendar grant", async () => {
+    rememberReturn("/meetings", undefined, "calendar");
+    at("/lark-oauth?error=access_denied&state=s-cal-deny");
+    await draw();
+    expect(finish).not.toHaveBeenCalled();
+    expect(text()).toContain(t("settings-larksync.return_calendar_declined_title"));
+    expect(text()).toContain(t("settings-larksync.return_calendar_declined_detail"));
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent === t("settings-larksync.return_back_meetings"));
+    expect(btn).toBeTruthy();
+    await act(async () => {
+      btn!.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(location.pathname).toBe("/meetings");
+  });
+
+  it("keeps calendar copy and Meetings return across a new tab (empty sessionStorage) on decline and failure", async () => {
+    at("/meetings");
+    calendarGrantRedirect("feishu");
+    sessionStorage.clear(); // simulates target="_blank" rel="noopener"
+    at("/lark-oauth?error=access_denied&state=s-cal-tab-deny");
+    await draw();
+    expect(text()).toContain(t("settings-larksync.return_calendar_declined_title"));
+    expect(text()).toContain(t("settings-larksync.return_back_meetings"));
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    at("/meetings");
+    calendarGrantRedirect("feishu");
+    sessionStorage.clear();
+    at("/lark-oauth?code=c-cal-tab-fail&state=s-cal-tab-fail");
+    finish.mockRejectedValue(new Error("expired"));
+    await draw();
+    expect(text()).toContain(t("settings-larksync.return_calendar_failed_title"));
+    expect(text()).toContain(t("settings-larksync.return_back_meetings"));
+  });
+
+  it("trusts only the hub's oauth_purpose on success, ignoring a leftover local calendar marker", async () => {
+    rememberReturn("/meetings", undefined, "calendar");
+    finish.mockResolvedValue({ available: true, schedule_hour: 3, accounts: [], bots: [], bindings: [] });
+    at("/lark-oauth?code=c-sync-leftover&state=s-sync-leftover");
+    await draw();
+    expect(text()).toContain(t("settings-larksync.return_done_title"));
+    expect(text()).not.toContain(t("settings-larksync.return_calendar_done_title"));
+    expect(text()).toContain(t("settings-larksync.return_back"));
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    rememberReturn("/meetings", undefined, "calendar");
+    sessionStorage.clear(); // leftover localStorage marker in a new tab
+    finish.mockResolvedValue({ available: true, schedule_hour: 3, accounts: [], bots: [], bindings: [] });
+    at("/lark-oauth?code=c-sync-leftover-ls&state=s-sync-leftover-ls");
+    await draw();
+    expect(text()).toContain(t("settings-larksync.return_done_title"));
+    expect(text()).not.toContain(t("settings-larksync.return_calendar_done_title"));
   });
 });

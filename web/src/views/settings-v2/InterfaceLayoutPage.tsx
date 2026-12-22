@@ -334,6 +334,7 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
             busy={status.busy}
             onConfirm={(plan, selectedKeys) => void adoption.confirmAdoption(plan, selectedKeys)}
             onCancel={adoption.closePreview}
+            onDismiss={overallAdoption.dismiss}
           />
         </Suspense>
       )}

@@ -105,6 +105,27 @@ export struct ConversationTranscriptList {
   @BuilderParam workBody: (entry: RepeatItem<ConversationLine>) => void;
   @BuilderParam processHeader: (entry: RepeatItem<ConversationLine>) => void;
 
+  aboutToAppear(): void { this.reading.attachViewport(); }
+  aboutToDisappear(): void { this.pullFingerId = -1; this.reading.detachViewport(); }
+  @Monitor('environment.windowWidthPx', 'environment.foldStatus', 'environment.foldDisplayMode')
+  private postureChanged(): void { this.reading.keyboardHeightChanged(true); }
+  @Monitor('environment.activeTextInputCount', 'environment.foreground')
+  private focusChanged(): void { this.reading.keyboardHeightChanged(); }
+
+  private pullFingerId: number = -1;
+  private historyTouch(event: TouchEvent): void {
+    const finger = event.changedTouches[0];
+    if (event.type === TouchType.Cancel || event.touches.length > 1) {
+      this.pullFingerId = -1;
+      this.reading.releaseHistoryPull(true);
+    } else if (event.type === TouchType.Down) {
+      this.pullFingerId = finger ? finger.id : -1;
+    } else if (event.type === TouchType.Up && this.pullFingerId !== -1) {
+      this.reading.releaseHistoryPull(!finger || finger.id !== this.pullFingerId);
+      this.pullFingerId = -1;
+    }
+  }
+
   private modelChangeReasonLabel(point: ModelChangePoint): string {
     return refusalDividerReason(
       point.hasRefusal === true,
@@ -390,7 +411,11 @@ export struct ConversationTranscriptList {
       .onAreaChange((_old: Area, area: Area): void => this.reading.transcriptViewportChanged(Number(area.height)))
       .maintainVisibleContentPosition(!this.reading.atEnd || this.photoOpen)
       .onScrollStart((): void => this.reading.startScroll())
-      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => { this.reading.userScroll(offset, source); this.reading.pullHistory(offset); })
+      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
+        this.reading.userScroll(offset, source);
+        if (this.pullFingerId !== -1) this.reading.trackHistoryPull(offset, source);
+      })
+      .onTouch((event: TouchEvent): void => this.historyTouch(event))
       .onReachStart((): void => this.reading.reachedEarliest())
       .onScrollIndex((start: number, end: number): void => this.reading.visibleRangeChanged(start, end))
       .onDidScroll((): void => this.reading.sampleDragAnchor())

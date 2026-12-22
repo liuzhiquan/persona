@@ -25,6 +25,7 @@ export interface RegionAdoptionDialogProps {
   busy: boolean;
   onConfirm: (plan: RegionAdoptionPlan, selectedKeys: ReadonlySet<string>) => void;
   onCancel: () => void;
+  onDismiss?: () => void;
 }
 
 function defaultSelectionFor(plan: RegionAdoptionPlan): Set<string> {
@@ -38,6 +39,7 @@ export function RegionAdoptionDialog({
   busy,
   onConfirm,
   onCancel,
+  onDismiss,
 }: RegionAdoptionDialogProps) {
   const [selected, setSelected] = useState<Set<string>>(() => defaultSelectionFor(plan));
   const dialog = useRef<HTMLDivElement>(null);
@@ -214,6 +216,17 @@ export function RegionAdoptionDialog({
             })}
           </span>
           <div className="uil-copy-dialog-actions">
+            {onDismiss && (
+              <button
+                type="button"
+                className="uil-subtle-btn"
+                data-testid="uil-adopt-dismiss"
+                disabled={busy}
+                onClick={onDismiss}
+              >
+                {t("settings-ui-layout.overall_adopt_dismiss_btn")}
+              </button>
+            )}
             <button
               type="button"
               className="uil-subtle-btn"

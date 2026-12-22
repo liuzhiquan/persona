@@ -3,6 +3,8 @@ package persona.platform.phonetools
 import android.content.Context
 import persona.core.contracts.HubScope
 import persona.core.contracts.api.*
+import persona.core.moduleapi.HubModule
+import persona.core.moduleapi.ModuleRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Semaphore
@@ -77,7 +79,15 @@ class PhoneToolsRuntime(
     private val outbox = PhoneToolResultOutbox()
     private val inFlight = Semaphore(MAX_IN_FLIGHT)
     private fun available() = !automation && connection.currentHello.value != null
-    val registry = PhoneToolRegistry({ settings.enabled.value }, ::available, ::interactiveForeground, permissions::allowed,
+    private fun isHealthAllowed(hello: SocketHello?): Boolean =
+        ModuleRegistry.isOptInActive(HubModule.Health, hello?.hello?.features?.toSet().orEmpty(), connected = hello != null)
+    /** Whether a confirmed connected hub allows the Health module (`module.health`); fail-closed before handshake and while disconnected. */
+    val healthModuleActive: StateFlow<Boolean> = connection.currentHello
+        .map(::isHealthAllowed)
+        .stateIn(scope, SharingStarted.Eagerly, isHealthAllowed(connection.currentHello.value))
+    private fun effectiveEnabled(sources: Set<PhoneSource>, hello: SocketHello? = connection.currentHello.value): Set<PhoneSource> =
+        if (isHealthAllowed(hello)) sources else sources - PhoneSource.Health
+    val registry = PhoneToolRegistry({ effectiveEnabled(settings.enabled.value) }, ::available, ::interactiveForeground, permissions::allowed,
         confirmations::confirm, executeOverride ?: backend::execute, prepareConfirmationOverride ?: backend::prepareConfirmation)
 
     init {
@@ -102,7 +112,7 @@ class PhoneToolsRuntime(
                                 _, _, _, _, _ -> Unit
                         }
                         // settings.stored emits only after DataStore read the file: no empty list before that.
-                        combine(settings.stored, triggers) { sources, _ -> registry.enabledSpecs(sources) }
+                        combine(settings.stored, triggers) { sources, _ -> registry.enabledSpecs(effectiveEnabled(sources, hello)) }
                             .collectLatest { specs ->
                                 if (specs == confirmed) return@collectLatest
                                 if (registerWithRetry(specs)) confirmed = specs
@@ -131,7 +141,7 @@ class PhoneToolsRuntime(
                                             if (call.callId in writes) return@collect
                                             val tool = PhoneToolCatalog.all.firstOrNull { it.spec.name == call.name }
                                             if (!available() || tool != null &&
-                                                (tool.source !in settings.enabled.value || !permissions.allowed(call.name, tool.source) || tool.foregroundOnly && !visible)) {
+                                                (tool.source !in effectiveEnabled(settings.enabled.value) || !permissions.allowed(call.name, tool.source) || tool.foregroundOnly && !visible)) {
                                                 execution.cancel()
                                             }
                                         }

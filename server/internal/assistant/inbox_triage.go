@@ -343,6 +343,31 @@ func (b *inboxBook) ruleTier(it *InboxItem) string {
 		it.Kind, it.Lark != nil && it.Lark.AtMe, docNotice, momentNotice, it.Mail != nil && it.Mail.Direct)
 }
 
+// A routing decision names a recipient. The source rules still decide the
+// provisional tier while that recipient checks whether the owner needs to act.
+func (b *inboxBook) screenExternalInbox(it *InboxItem, now time.Time) {
+	tier := b.ruleTier(it)
+	switch {
+	case it.Urgent || it.ownerOK():
+		tier = TierAction
+	case tier == "" || tier == TierNoise:
+		tier = TierFYI
+	}
+	it.Tier = tier
+	if tier == TierAction {
+		b.explainExternalAction(it)
+	}
+	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking, Since: &now}
+}
+
+func (b *inboxBook) explainExternalAction(it *InboxItem) {
+	if strings.TrimSpace(it.Reason) == "" {
+		it.Reason = clip(oneLine(firstNonEmpty(strings.TrimSpace(it.Summary), strings.TrimSpace(it.Preview),
+			strings.TrimSpace(it.Title), inboxcontext.TierWord(b.userLang(), TierAction))), 160)
+	}
+	b.sanitizeExternalCommandTitle(it, it.Reason)
+}
+
 // triagePromptItem separates the newest message from the older conversation
 // context the triage model sees. The larkcli DM path keeps its established
 // bare-preview boundary (#9124, pinned by goldens); other connector chat items
@@ -1407,4 +1432,58 @@ func (s *Service) replyMail(ctx context.Context, r inboxReplyReq) (bool, error) 
 // inboxPromptOwner keeps the legacy default while naming the owner in new prompt languages.
 func inboxPromptOwner(hello Hello) string {
 	return inboxcontext.PromptOwner(hello.Owner, answerLanguage(hello.Locale))
+}
+
+// Trying triage on a subscription's dry run (#5278, docs/extensions/subscriptions.md "Pages"): the user asks on the
+// pages how the triage model would sort what a pull brought; each thing is made an item only to write its prompt, as a
+// round's would be, and asked about once. Nothing is kept: no item, no triage state, no log of what it says.
+
+// triagePreviewMost is the most things one try asks about; triagePreviewWait how long each may take.
+const (
+	triagePreviewMost = 3
+	triagePreviewWait = 45 * time.Second
+)
+
+// InboxTriagePreview is inbox.triage_preview: one verdict a thing, in order.
+func (s *Service) InboxTriagePreview(ctx context.Context, p assistantwire.InboxTriagePreview) []assistantwire.InboxTriageVerdict {
+	things := p.Things
+	if len(things) > triagePreviewMost {
+		things = things[:triagePreviewMost]
+	}
+	source := p.Source
+	if source == "" {
+		source = "-preview" // no source has it: its kinds come with the request
+	}
+	hello := s.hello(ctx)
+	language := answerLanguage(hello.Locale)
+	b := &s.inbox
+	out := make([]assistantwire.InboxTriageVerdict, len(things))
+	var wg sync.WaitGroup
+	for i, t := range things {
+		it := &InboxItem{ID: "preview", Source: source}
+		fillConnectorItem(it, t)
+		allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
+		if err != nil || !allowed {
+			why := "This chat is excluded from AI reads."
+			if err != nil {
+				why = "Chat visibility could not be verified."
+			}
+			out[i] = assistantwire.InboxTriageVerdict{State: "error", Why: why}
+			continue
+		}
+		b.mu.Lock()
+		item := b.triagePromptItem(it, language)
+		b.mu.Unlock()
+		if item.Described == "" {
+			item.Described = p.Kinds[it.Kind]
+		}
+		input := prompts.RenderInboxItem(item)
+		wg.Go(func() {
+			v := s.triageModelIn(ctx, input, it.Rules, triagePreviewWait, hello)
+			out[i] = assistantwire.InboxTriageVerdict{Tier: v.tier, Summary: v.summary, Reason: v.reason, Urgent: v.urgent,
+				State: v.state, Why: v.why}
+		})
+	}
+	wg.Wait()
+	return out
 }

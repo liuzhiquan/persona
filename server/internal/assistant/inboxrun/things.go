@@ -1,7 +1,10 @@
 package inboxrun
 
 import (
+	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
@@ -111,4 +114,21 @@ func CollectedFromThings(things []connectorwire.InboxThing, existed map[string]b
 		out = append(out, ci)
 	}
 	return out
+}
+
+// DisplayTitle replaces a bare command handle with the configured source name.
+func DisplayTitle(title string, source *assistantwire.InboxConnector, names ...string) string {
+	handle := strings.TrimPrefix(strings.TrimSpace(title), "command:")
+	if strings.Trim(handle, "0123456789#@ ") != "" {
+		return title
+	}
+	if source != nil && strings.TrimSpace(source.Label) != "" {
+		return source.Label
+	}
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			return name
+		}
+	}
+	return title
 }

@@ -45,7 +45,7 @@ func TestInboxMutedChain(t *testing.T) {
 						}
 					case "sortBatch":
 						batch := newInboxBatch()
-						batch.items[it.ID] = it
+						batch.stage(it)
 						b.mu.Lock()
 						kept, todo := b.sortBatch(batch, nil, now)
 						b.mu.Unlock()

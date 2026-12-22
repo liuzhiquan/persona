@@ -345,7 +345,8 @@ test('isWssIpLiteralUrl, computeReconnectDelayMs, parseCliArgs, isHubRecordingAl
   });
   assert.equal(isHubRecordingAllowed(['modules', 'module.recording']), true);
   assert.equal(isHubRecordingAllowed(['modules', 'module.voice']), false);
-  assert.equal(isHubRecordingAllowed(['file_upload']), true);
+  assert.equal(isHubRecordingAllowed(['file_upload']), false);
+  assert.equal(isHubRecordingAllowed([]), false);
 
   assert.throws(() => loadBridgeConfig({}), /Missing required configuration/);
   const defaultCfg = loadBridgeConfig({

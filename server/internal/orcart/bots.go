@@ -67,22 +67,32 @@ func (c *Client) BotHome(ctx context.Context, botID proto.OrcaRef) (session prot
 // left empty while it has none), and answers the Orca sessions of all its open chats, the Home Chat and the side chats
 // its owner started. Closed chats (earlier Home Chats) are neither.
 func (c *Client) BotChats(ctx context.Context, bot *proto.OrcaBot) ([]proto.OrcaRef, error) {
+	open, _, err := c.BotChatTitles(ctx, bot)
+	return open, err
+}
+
+func (c *Client) BotChatTitles(ctx context.Context, bot *proto.OrcaBot) ([]proto.OrcaRef, map[proto.OrcaRef]string, error) {
 	chats, err := c.botChats(ctx, bot.BotID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	bot.HomeSessionID, bot.HomeTitle, bot.LastActiveMs = "", "", 0
 	open := []proto.OrcaRef{}
+	titles := map[proto.OrcaRef]string{}
 	for _, ch := range chats {
 		if ch.Closed || ch.ID == "" {
 			continue
 		}
-		open = append(open, proto.OrcaRef(ch.ID))
+		ref := proto.OrcaRef(ch.ID)
+		open = append(open, ref)
+		if title := strings.TrimSpace(ch.Title); title != "" {
+			titles[ref] = title
+		}
 		if ch.Home && bot.HomeSessionID == "" {
-			bot.HomeSessionID, bot.HomeTitle, bot.LastActiveMs = proto.OrcaRef(ch.ID), ch.Title, ch.LastActivityAt
+			bot.HomeSessionID, bot.HomeTitle, bot.LastActiveMs = ref, ch.Title, ch.LastActivityAt
 		}
 	}
-	return open, nil
+	return open, titles, nil
 }
 
 func (c *Client) botChats(ctx context.Context, botID proto.OrcaRef) ([]botChat, error) {

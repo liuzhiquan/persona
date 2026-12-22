@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	mcpDiscoverFlightTimeout = 15 * time.Second
+	mcpDiscoverFlightTimeout = 45 * time.Second
 	mcpPrewarmTimeout        = 10 * time.Second
 	mcpPrewarmMaxFlights     = 16
 )

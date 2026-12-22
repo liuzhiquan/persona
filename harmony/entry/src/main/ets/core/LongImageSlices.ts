@@ -2,8 +2,8 @@
 // #35106 / #35218 / #35244; docs/protocol/protocol.md "Pictures in a message").
 // Pure TypeScript — zero @kit.* or ArkUI imports so Node host tests execute the exact production arithmetic.
 
-/** A picture is long when its long side is strictly more than this multiple of its short side. */
-export const LONG_IMAGE_RATIO: number = 2;
+/** Tall aspect threshold; wide diagrams have a stricter 3:1 threshold (#36170). */
+export const LONG_IMAGE_RATIO: number = 2.5;
 /** Output pixels two neighbouring slices share so a line cut by one edge stays intact in the next. */
 export const LONG_IMAGE_SLICE_OVERLAP: number = 48;
 /** The narrowest short side the budget fallback may scale slices down to. */
@@ -58,45 +58,68 @@ export interface LongImageSliceNoteSpec {
   readonly total: number;
 }
 
-/**
- * Whether a `width` × `height` picture is cut into slices: long (> 2:1) AND still past `maxSide`
- * once its short side is capped to `maxSide`. Ordinary photos take the legacy path unchanged.
- */
-export function shouldSliceLongImage(width: number, height: number, maxSide: number): boolean {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(maxSide) || maxSide <= 0) {
-    return false;
-  }
-  const short = Math.min(width, height);
-  const longSide = Math.max(width, height);
-  if (short <= 0 || longSide <= LONG_IMAGE_RATIO * short) return false;
-  const s0 = Math.min(short, maxSide);
-  return Math.round((longSide * s0) / short) > maxSide;
+function validSide(side: number): boolean {
+  return Number.isSafeInteger(side) && side > 0;
 }
 
-/**
- * Ranges along the long side in source pixels for output short side `targetShort`:
- * each `ls = floor(maxSide * shortSide / targetShort)`, overlapping by `ceil(48 * shortSide / targetShort)`.
- * The final range aligns to the far edge (`longSide - ls`).
- */
+/** #36170: orientation, readability of the whole image, then rounded gain at the initial slice size. */
+export function shouldSliceLongImage(width: number, height: number, maxSide: number): boolean {
+  if (!validSide(width) || !validSide(height) || !validSide(maxSide)) return false;
+  const short = Math.min(width, height);
+  const longSide = Math.max(width, height);
+  if (height >= width ? 2 * longSide <= 5 * short : longSide <= 3 * short) return false;
+  if (short * maxSide >= 600 * longSide) return false;
+  const s0 = Math.min(short, maxSide);
+  const scaledLong = Math.floor((2 * longSide * s0 + short) / (2 * short));
+  return 2 * scaledLong >= 3 * maxSide;
+}
+
+interface SliceGeometry {
+  readonly length: number;
+  readonly step: number;
+  readonly count: number;
+}
+
+// Keep the badge and send paths independent of the number of off-budget regions in a huge capture.
+function sliceGeometry(longSide: number, shortSide: number, targetShort: number, maxSide: number): SliceGeometry | undefined {
+  if (!validSide(longSide) || !validSide(shortSide) || !validSide(targetShort) || !validSide(maxSide) ||
+    targetShort > shortSide || targetShort > maxSide) return undefined;
+  const length = Math.min(longSide, Math.floor(maxSide * shortSide / targetShort));
+  const overlap = Math.ceil(LONG_IMAGE_SLICE_OVERLAP * shortSide / targetShort);
+  const step = Math.max(1, length - overlap);
+  const count = Math.ceil((longSide - length) / step) + 1;
+  return { length, step, count };
+}
+
+function rangeAt(plan: SliceGeometry, longSide: number, index: number): LongImageSliceRange {
+  const start = index === plan.count - 1 ? longSide - plan.length : index * plan.step;
+  return { start, length: plan.length };
+}
+
+/** Source ranges overlap by at least 48 output pixels; the last one ends at the far edge. */
 export function sliceLongImageRanges(
   longSide: number,
   shortSide: number,
   targetShort: number,
   maxSide: number
 ): LongImageSliceRange[] {
-  if (longSide <= 0 || shortSide <= 0 || targetShort <= 0 || maxSide <= 0) return [];
-  const ls = Math.floor((maxSide * shortSide) / targetShort);
-  if (ls <= 0) return [];
-  if (longSide <= ls) return [{ start: 0, length: longSide }];
-  const os = Math.ceil((LONG_IMAGE_SLICE_OVERLAP * shortSide) / targetShort);
-  const step = Math.max(1, ls - os);
-  const count = Math.ceil((longSide - ls) / step) + 1;
+  const plan = sliceGeometry(longSide, shortSide, targetShort, maxSide);
   const ranges: LongImageSliceRange[] = [];
-  for (let i = 0; i < count - 1; i++) {
-    ranges.push({ start: i * step, length: ls });
+  if (plan) {
+    for (let i = 0; i < plan.count; i++) ranges.push(rangeAt(plan, longSide, i));
   }
-  ranges.push({ start: longSide - ls, length: ls });
   return ranges;
+}
+
+function rectAt(plan: SliceGeometry, index: number, width: number, height: number,
+  targetShort: number, maxSide: number): LongImageSliceRect {
+  const r = rangeAt(plan, Math.max(width, height), index);
+  const short = Math.min(width, height);
+  const out = Math.min(maxSide, Math.floor((2 * r.length * targetShort + short) / (2 * short)));
+  if (height >= width) {
+    return { sx: 0, sy: r.start, sw: width, sh: r.length, width: targetShort, height: out };
+  }
+  return { sx: r.start, sy: 0, sw: r.length, sh: height, width: out, height: targetShort };
 }
 
 /** Source rectangles and output dimensions in reading order (top-to-bottom for tall, left-to-right for wide). */
@@ -106,19 +129,10 @@ export function planLongImageSlices(
   targetShort: number,
   maxSide: number
 ): LongImageSliceRect[] {
-  const tall = height >= width;
-  const shortSide = tall ? width : height;
-  const longSide = tall ? height : width;
-  const ranges = sliceLongImageRanges(longSide, shortSide, targetShort, maxSide);
+  const plan = sliceGeometry(Math.max(width, height), Math.min(width, height), targetShort, maxSide);
   const rects: LongImageSliceRect[] = [];
-  for (let i = 0; i < ranges.length; i++) {
-    const r = ranges[i];
-    const out = Math.min(maxSide, Math.round((r.length * targetShort) / shortSide));
-    if (tall) {
-      rects.push({ sx: 0, sy: r.start, sw: width, sh: r.length, width: targetShort, height: out });
-    } else {
-      rects.push({ sx: r.start, sy: 0, sw: r.length, sh: height, width: out, height: targetShort });
-    }
+  if (plan) {
+    for (let i = 0; i < plan.count; i++) rects.push(rectAt(plan, i, width, height, targetShort, maxSide));
   }
   return rects;
 }
@@ -126,9 +140,9 @@ export function planLongImageSlices(
 /** Short sides to attempt, widest first: `s0`, then `max(720, round(0.8 * s0))`, then `720`. */
 export function longImageShortSides(s0: number): number[] {
   const safe = Math.floor(s0);
-  if (safe <= 0) return [];
+  if (!validSide(safe)) return [];
   const sides: number[] = [safe];
-  const candidates: number[] = [Math.max(LONG_IMAGE_MIN_SHORT_SIDE, Math.round(safe * 0.8)), LONG_IMAGE_MIN_SHORT_SIDE];
+  const candidates: number[] = [Math.max(LONG_IMAGE_MIN_SHORT_SIDE, Math.floor((4 * safe + 2) / 5)), LONG_IMAGE_MIN_SHORT_SIDE];
   for (let i = 0; i < candidates.length; i++) {
     const s = candidates[i];
     if (s < sides[sides.length - 1] && s >= LONG_IMAGE_MIN_SHORT_SIDE) {
@@ -169,27 +183,28 @@ export async function chooseLongImageSlices(
   if (steps.length === 0) return undefined;
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    const rects = planLongImageSlices(width, height, step.short, limits.maxSide);
+    const plan = sliceGeometry(Math.max(width, height), Math.min(width, height), step.short, limits.maxSide);
+    if (!plan) return undefined;
     const isLast = i === steps.length - 1;
-    if (!isLast && rects.length > room.count) continue;
+    if (!isLast && plan.count > room.count) continue;
     const slices: EncodedLongImageSlice[] = [];
     let used = 0;
-    for (let j = 0; j < rects.length; j++) {
+    for (let j = 0; j < plan.count; j++) {
       if (slices.length >= room.count) break;
-      const encoded = await encode(rects[j], step.quality);
+      const encoded = await encode(rectAt(plan, j, width, height, step.short, limits.maxSide), step.quality);
       if (!encoded) return undefined;
       if (encoded.bytes > limits.imageBytes || used + encoded.data.length > room.bytes) break;
       slices.push(encoded);
       used += encoded.data.length;
     }
-    if (slices.length === rects.length) {
-      return { kind: 'all', slices: slices, total: rects.length };
+    if (slices.length === plan.count) {
+      return { kind: 'all', slices: slices, total: plan.count };
     }
     if (!isLast) continue;
     if (slices.length > 0) {
-      return { kind: 'prefix', slices: slices, total: rects.length };
+      return { kind: 'prefix', slices: slices, total: plan.count };
     }
-    return { kind: 'none', slices: [], total: rects.length, why: room.count < 1 ? 'count' : 'bytes' };
+    return { kind: 'none', slices: [], total: plan.count, why: room.count < 1 ? 'count' : 'bytes' };
   }
   return undefined;
 }
@@ -198,7 +213,7 @@ export async function chooseLongImageSlices(
 export function estimateLongImageSliceCount(width: number, height: number, maxSide: number): number {
   if (!shouldSliceLongImage(width, height, maxSide)) return 0;
   const s0 = Math.min(width, height, maxSide);
-  return planLongImageSlices(width, height, s0, maxSide).length;
+  return sliceGeometry(Math.max(width, height), Math.min(width, height), s0, maxSide)?.count ?? 0;
 }
 
 /** Appends a localized slice note cleanly after the user's trimmed text. */
@@ -209,7 +224,7 @@ export function appendLongImageSliceNote(
   fullTemplate: string,
   partialTemplate: string
 ): string {
-  if (attached <= 0 || total <= 0) return text;
+  if (attached <= 0 || total <= 1) return text;
   const template = attached < total ? partialTemplate : fullTemplate;
   const note = template
     .replace('{total}', String(total))

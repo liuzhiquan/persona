@@ -205,7 +205,7 @@ func TestGoldenExternalInboxRouting(t *testing.T) {
 			h.f.hello.Locale = locale
 			target := externalTarget{ID: "todo_sample", Kind: "todo"}
 			input := externalTriageInput{Candidates: []externalCandidateBrief{{
-				externalTarget: target, Title: "Deploy", Scope: "Release the example", Status: "open",
+				ExternalInboxTarget: target, Title: "Deploy", Scope: "Release the example", Status: "open",
 			}}, Summaries: []string{"New review"}}
 			if _, err := h.Service.askExternalInboxTriage(t.Context(), input); err != nil {
 				t.Fatal(err)

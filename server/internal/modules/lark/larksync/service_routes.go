@@ -31,6 +31,7 @@ type syncView struct {
 	Accounts     []accountView `json:"accounts"`
 	Bots         []botView     `json:"bots"`
 	Bindings     []bindingView `json:"bindings"`
+	OAuthPurpose string        `json:"oauth_purpose,omitempty"`
 }
 
 type accountView struct {
@@ -107,9 +108,13 @@ func bindingMissingScopes(tier string, b syncBinding, health string) []string {
 	if len(missingSet) == 0 {
 		return nil
 	}
+	return orderedSet(larksyncwire.ScopesFor(tier), missingSet)
+}
+
+func orderedSet(order []string, set map[string]bool) []string {
 	var out []string
-	for _, s := range larksyncwire.ScopesFor(tier) {
-		if missingSet[s] {
+	for _, s := range order {
+		if set[s] {
 			out = append(out, s)
 		}
 	}
@@ -155,20 +160,13 @@ func (s *Service) view(ctx context.Context) (syncView, error) {
 		case health == "":
 			health = larksyncwire.HealthOK
 		}
-		if health == larksyncwire.HealthOK {
-			if approval := st.prefs.PrimaryApproval; b.BotID == larksyncwire.PrimaryBot && approval == larksyncwire.ApprovalAwaiting {
-				health = larksyncwire.HealthAwaiting
-			} else if bot := st.bot(b.BotID); bot != nil && bot.Approval == larksyncwire.ApprovalAwaiting {
-				health = larksyncwire.HealthAwaiting
-			}
+		if health == larksyncwire.HealthOK && st.approvalOf(b.BotID) == larksyncwire.ApprovalAwaiting {
+			health = larksyncwire.HealthAwaiting
 		}
-		bv := bindingView{Key: b.Key, BotID: b.BotID, AccountID: b.AccountID, Label: label, Tier: b.Tier,
+		bv := bindingView{Key: b.Key, BotID: b.BotID, AccountID: b.AccountID, Label: label, Tier: st.effectiveTier(b),
 			Enabled: b.Enabled, Health: health, Error: b.LastError, GrantedScopes: b.GrantedScopes, AuthorizedAt: b.AuthorizedAt,
 			LastRunAt: b.LastRunAt, NextRunAt: b.NextRunAt, LastMessages: b.LastMessages, LastDocs: b.LastDocs,
 			Running: s.runtime(b.Key).running.Load(), UnreadableChats: b.UnreadableChats}
-		if bv.Tier == "" {
-			bv.Tier = st.tierOf(b.BotID)
-		}
 		bv.MissingScopes = bindingMissingScopes(bv.Tier, b, health)
 		if len(bv.MissingScopes) > 0 {
 			if botMissing[b.BotID] == nil {
@@ -193,13 +191,7 @@ func (s *Service) view(ctx context.Context) (syncView, error) {
 		if len(set) == 0 {
 			continue
 		}
-		var out []string
-		for _, scope := range allScopes {
-			if set[scope] {
-				out = append(out, scope)
-			}
-		}
-		v.Bots[i].MissingScopes = out
+		v.Bots[i].MissingScopes = orderedSet(allScopes, set)
 	}
 	return v, nil
 }
@@ -256,9 +248,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// writeView answers the view.
-func (s *Service) writeView(w http.ResponseWriter, r *http.Request) {
-	v, err := s.view(r.Context())
+func writeJSONOrErr(w http.ResponseWriter, r *http.Request, v any, err error) {
 	if err != nil {
 		writeSyncErr(w, r, err)
 		return
@@ -266,14 +256,35 @@ func (s *Service) writeView(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteJSON(w, v)
 }
 
+// writeView answers the view.
+func (s *Service) writeView(w http.ResponseWriter, r *http.Request) { s.writeViewWithPurpose(w, r, "") }
+
+func (s *Service) writeViewWithPurpose(w http.ResponseWriter, r *http.Request, purpose string) {
+	v, err := s.view(r.Context())
+	v.OAuthPurpose = purpose
+	writeJSONOrErr(w, r, v, err)
+}
+
+func (s *Service) writeViewOrErr(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil {
+		writeSyncErr(w, r, err)
+		return
+	}
+	s.writeView(w, r)
+}
+
 // Routes registers the Lark user sync HTTP routes on api.
 func (s *Service) Routes(api *http.ServeMux) {
 	const base = "/api/v1/bots/feishu/sync"
-	api.HandleFunc("GET "+base, s.writeView)
-	api.HandleFunc("PUT "+base, func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
+	writer := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.checkWriter(w, r) {
+				h(w, r)
+			}
 		}
+	}
+	api.HandleFunc("GET "+base, s.writeView)
+	api.HandleFunc("PUT "+base, writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			ScheduleHour *int  `json:"schedule_hour"`
 			IMPoll       *bool `json:"im_poll"`
@@ -287,7 +298,7 @@ func (s *Service) Routes(api *http.ServeMux) {
 		}
 		if in.ScheduleHour != nil || in.IMPoll != nil {
 			now := s.clock()
-			if _, err := s.change(r.Context(), func(st *syncState) error {
+			_, err := s.change(r.Context(), func(st *syncState) error {
 				if in.ScheduleHour != nil {
 					v := *in.ScheduleHour
 					st.prefs.ScheduleHour = &v
@@ -302,17 +313,13 @@ func (s *Service) Routes(api *http.ServeMux) {
 					st.prefs.IMPoll = &v
 				}
 				return nil
-			}); err != nil {
-				writeSyncErr(w, r, err)
-				return
-			}
-		}
-		s.writeView(w, r)
-	})
-	api.HandleFunc("POST "+base+"/bots", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
+			})
+			s.writeViewOrErr(w, r, err)
 			return
 		}
+		s.writeView(w, r)
+	}))
+	api.HandleFunc("POST "+base+"/bots", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Label  string `json:"label"`
 			Tier   string `json:"tier"`
@@ -349,11 +356,8 @@ func (s *Service) Routes(api *http.ServeMux) {
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"bot_id": id, "prompt": p})
-	})
-	api.HandleFunc("POST "+base+"/bots/{bot}/register", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+	}))
+	api.HandleFunc("POST "+base+"/bots/{bot}/register", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Step string `json:"step"`
 		}
@@ -361,16 +365,9 @@ func (s *Service) Routes(api *http.ServeMux) {
 			return
 		}
 		p, err := s.pollRegistration(r.Context(), r.PathValue("bot"))
-		if err != nil {
-			writeSyncErr(w, r, err)
-			return
-		}
-		apierr.WriteJSON(w, p)
-	})
-	api.HandleFunc("POST "+base+"/bots/{bot}/scopes", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		writeJSONOrErr(w, r, p, err)
+	}))
+	api.HandleFunc("POST "+base+"/bots/{bot}/scopes", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Tier string `json:"tier"`
 		}
@@ -399,18 +396,10 @@ func (s *Service) Routes(api *http.ServeMux) {
 			writeSyncErr(w, r, errTokensFromExtension)
 			return
 		}
-		region := brand(app.Domain)
-		p, err := s.beginRegistration(r.Context(), bot, tier, region, app.AppID)
-		if err != nil {
-			writeSyncErr(w, r, err)
-			return
-		}
-		apierr.WriteJSON(w, p)
-	})
-	api.HandleFunc("DELETE "+base+"/bots/{bot}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		p, err := s.beginRegistration(r.Context(), bot, tier, brand(app.Domain), app.AppID)
+		writeJSONOrErr(w, r, p, err)
+	}))
+	api.HandleFunc("DELETE "+base+"/bots/{bot}", writer(func(w http.ResponseWriter, r *http.Request) {
 		bot := r.PathValue("bot")
 		if bot == larksyncwire.PrimaryBot {
 			apierr.WriteCode(w, http.StatusConflict, "primary", errors.New("the chat bot is removed in its own settings"))
@@ -437,17 +426,9 @@ func (s *Service) Routes(api *http.ServeMux) {
 			writeSyncErr(w, r, err)
 			return
 		}
-		for _, cancel := range cancels {
-			cancel()
-		}
-		s.forget(r.Context(), dropped...)
-		s.host.Audit(r.Context(), auditRevoke, map[string]any{"bot_id": bot})
-		s.writeView(w, r)
-	})
-	api.HandleFunc("POST "+base+"/bots/{bot}/authorize", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		s.finishRevoke(w, r, cancels, map[string]any{"bot_id": bot}, dropped...)
+	}))
+	api.HandleFunc("POST "+base+"/bots/{bot}/authorize", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			RedirectURI string `json:"redirect_uri"`
 			Tier        string `json:"tier"`
@@ -456,27 +437,13 @@ func (s *Service) Routes(api *http.ServeMux) {
 			return
 		}
 		out, err := s.authorize(r.Context(), r.PathValue("bot"), in.RedirectURI, in.Tier)
-		if err != nil {
-			writeSyncErr(w, r, err)
-			return
-		}
-		apierr.WriteJSON(w, out)
-	})
-	api.HandleFunc("POST "+base+"/bots/{bot}/authorize/poll", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		writeJSONOrErr(w, r, out, err)
+	}))
+	api.HandleFunc("POST "+base+"/bots/{bot}/authorize/poll", writer(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.pollDevice(r.Context(), r.PathValue("bot"))
-		if err != nil {
-			writeSyncErr(w, r, err)
-			return
-		}
-		apierr.WriteJSON(w, p)
-	})
-	api.HandleFunc("POST "+base+"/oauth", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		writeJSONOrErr(w, r, p, err)
+	}))
+	api.HandleFunc("POST "+base+"/oauth", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			State string `json:"state"`
 			Code  string `json:"code"`
@@ -484,16 +451,14 @@ func (s *Service) Routes(api *http.ServeMux) {
 		if !decodeBody(w, r, &in) {
 			return
 		}
-		if err := s.callback(r.Context(), in.State, in.Code); err != nil {
+		purpose, err := s.callbackWithPurpose(r.Context(), in.State, in.Code)
+		if err != nil {
 			writeSyncErr(w, r, err)
 			return
 		}
-		s.writeView(w, r)
-	})
-	api.HandleFunc("PUT "+base+"/bindings/{key}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		s.writeViewWithPurpose(w, r, purpose)
+	}))
+	api.HandleFunc("PUT "+base+"/bindings/{key}", writer(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Enabled *bool   `json:"enabled"`
 			Label   *string `json:"label"`
@@ -508,7 +473,7 @@ func (s *Service) Routes(api *http.ServeMux) {
 		}
 		key := r.PathValue("key")
 		now := s.clock()
-		if _, err := s.change(r.Context(), func(st *syncState) error {
+		_, err := s.change(r.Context(), func(st *syncState) error {
 			b := st.binding(key)
 			if b == nil || b.pending() {
 				return errNoBinding
@@ -526,23 +491,17 @@ func (s *Service) Routes(api *http.ServeMux) {
 				b.Tier = *in.Tier
 			}
 			return nil
-		}); err != nil {
-			writeSyncErr(w, r, err)
-			return
-		}
-		s.writeView(w, r)
-	})
-	api.HandleFunc("DELETE "+base+"/bindings/{key}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		})
+		s.writeViewOrErr(w, r, err)
+	}))
+	api.HandleFunc("DELETE "+base+"/bindings/{key}", writer(func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")
 		var cancels []context.CancelFunc
 		if _, err := s.changeAnd(r.Context(), func(st *syncState) error {
 			if b := st.binding(key); b == nil || b.pending() {
 				return errNoBinding
 			}
-			st.bindings = slices.DeleteFunc(st.bindings, func(b syncBinding) bool { return b.Key == key })
+			st.deleteBinding(key)
 			return nil
 		}, func() {
 			cancels = s.markRevokedLocked(key)
@@ -550,17 +509,9 @@ func (s *Service) Routes(api *http.ServeMux) {
 			writeSyncErr(w, r, err)
 			return
 		}
-		for _, cancel := range cancels {
-			cancel()
-		}
-		s.forget(r.Context(), key)
-		s.host.Audit(r.Context(), auditRevoke, map[string]any{"binding": key})
-		s.writeView(w, r)
-	})
-	api.HandleFunc("POST "+base+"/bindings/{key}/run", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkWriter(w, r) {
-			return
-		}
+		s.finishRevoke(w, r, cancels, map[string]any{"binding": key}, key)
+	}))
+	api.HandleFunc("POST "+base+"/bindings/{key}/run", writer(func(w http.ResponseWriter, r *http.Request) {
 		if !s.available() {
 			writeSyncErr(w, r, errUnavailable)
 			return
@@ -581,7 +532,16 @@ func (s *Service) Routes(api *http.ServeMux) {
 		}
 		s.startRun(base, key) // a run under way already is the run asked for
 		s.writeView(w, r)
-	})
+	}))
+}
+
+func (s *Service) finishRevoke(w http.ResponseWriter, r *http.Request, cancels []context.CancelFunc, audit map[string]any, keys ...string) {
+	for _, cancel := range cancels {
+		cancel()
+	}
+	s.forget(r.Context(), keys...)
+	s.host.Audit(r.Context(), auditRevoke, audit)
+	s.writeView(w, r)
 }
 
 // forget drops what the sync kept for removed bindings: their pending cursor deletion and, once idle, their runtimes.

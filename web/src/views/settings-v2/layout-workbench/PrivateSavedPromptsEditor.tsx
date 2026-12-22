@@ -3,6 +3,7 @@ import { useState } from "react";
 import { t } from "../../../i18n";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 import { Icon } from "../../../ui/icons";
+import { COMPOSER_SAVED_PROMPTS_REGION } from "../../chat/composer-saved-prompt-placements";
 import type { ResolvedSavedPromptPlacement } from "../interface-layout-model";
 import type { WorkbenchController } from "./useWorkbenchController";
 import {
@@ -11,30 +12,71 @@ import {
 } from "./workbenchFormatters";
 
 const PRIVATE_MODES: readonly UIPlacementVisibility[] = ["pinned", "more", "hidden"];
+const EMPTY_RETAINED_IDS: ReadonlySet<string> = new Set();
 
 export interface PrivateSavedPromptsEditorProps {
   compact: boolean;
   onlyHidden?: boolean;
   controller: WorkbenchController;
+  externalRetainedItemIds?: ReadonlySet<string>;
+  onFilterInteraction?: (regionId: string) => void;
 }
 
 export function PrivateSavedPromptsEditor({
   compact,
   onlyHidden = false,
   controller,
+  externalRetainedItemIds,
+  onFilterInteraction,
 }: PrivateSavedPromptsEditorProps) {
   const { navigation, layout, status, edits } = controller;
   const { deckFilter, jumpToManagement } = navigation;
   const { assistantName, privateReadOnlyReason, privateResolved } = layout;
   const { canWritePrivate, privateConflictNotice, dismissPrivateConflict } = status;
-  const { handlePrivateVisibilityChange, handlePrivateReorder, handlePrivateMoveItem } = edits;
+  const {
+    handlePrivateVisibilityChange: commitPrivateVisibilityChange,
+    handlePrivateReorder,
+    handlePrivateMoveItem,
+  } = edits;
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: "before" | "after" } | null>(null);
 
   const showOnlyHidden = onlyHidden || (compact && deckFilter === "hidden");
+  const filterSessionKey = `${showOnlyHidden ? "hidden" : "all"}\0${layout.effectiveScope ?? ""}`;
+  const [retainedState, setRetainedState] = useState<{ key: string; ids: ReadonlySet<string> }>({
+    key: filterSessionKey,
+    ids: EMPTY_RETAINED_IDS,
+  });
+  if (retainedState.key !== filterSessionKey) {
+    setRetainedState({ key: filterSessionKey, ids: EMPTY_RETAINED_IDS });
+  }
+  const retainedInFilterIds = retainedState.key === filterSessionKey ? retainedState.ids : EMPTY_RETAINED_IDS;
+
+  const recordPromptInteraction = (entryId: string) => {
+    onFilterInteraction?.(COMPOSER_SAVED_PROMPTS_REGION);
+    if (!showOnlyHidden) return;
+    setRetainedState((prev) => {
+      const base = prev.key === filterSessionKey ? prev.ids : EMPTY_RETAINED_IDS;
+      if (base.has(entryId)) return prev.key === filterSessionKey ? prev : { key: filterSessionKey, ids: base };
+      const next = new Set(base);
+      next.add(entryId);
+      return { key: filterSessionKey, ids: next };
+    });
+  };
+
+  const handlePrivateVisibilityChange: typeof commitPrivateVisibilityChange = (entry, mode) => {
+    recordPromptInteraction(entry.id);
+    commitPrivateVisibilityChange(entry, mode);
+  };
+
   const visibleItems = showOnlyHidden
-    ? privateResolved.items.filter((entry) => entry.visibility === "hidden")
+    ? privateResolved.items.filter(
+        (entry) =>
+          entry.visibility === "hidden" ||
+          retainedInFilterIds.has(entry.id) ||
+          Boolean(externalRetainedItemIds?.has(entry.id)),
+      )
     : privateResolved.items;
 
   const renderPromptRow = (entry: ResolvedSavedPromptPlacement) => {
@@ -137,20 +179,6 @@ export function PrivateSavedPromptsEditor({
     );
   };
 
-  const pinnedList: ResolvedSavedPromptPlacement[] = [];
-  const moreList: ResolvedSavedPromptPlacement[] = [];
-  const hiddenList: ResolvedSavedPromptPlacement[] = [];
-  for (const entry of visibleItems) {
-    if (entry.visibility === "pinned") pinnedList.push(entry);
-    else if (entry.visibility === "more") moreList.push(entry);
-    else hiddenList.push(entry);
-  }
-  const sections = [
-    { key: "pinned", label: t("settings-ui-layout.section_exposed"), items: pinnedList },
-    { key: "more", label: t("settings-ui-layout.section_in_more"), items: moreList },
-    { key: "hidden", label: t("settings-ui-layout.section_hidden"), items: hiddenList },
-  ].filter((sec) => sec.items.length > 0);
-
   return (
     <>
       <p className="uil-private-desc">
@@ -202,18 +230,8 @@ export function PrivateSavedPromptsEditor({
             )}
           </div>
         ) : (
-          <div className="uil-nav-groups" data-testid="uil-private-action-sections">
-            {sections.map((sec) => (
-              <div key={sec.key} className="uil-nav-group-sec" data-action-section={sec.key}>
-                <div className="uil-nav-group-head">
-                  <span className="uil-nav-group-name">{sec.label}</span>
-                  <span className="uil-nav-group-count">{sec.items.length}</span>
-                </div>
-                <div className="uil-linear-list" role="list">
-                  {sec.items.map(renderPromptRow)}
-                </div>
-              </div>
-            ))}
+          <div className="uil-linear-list" role="list">
+            {visibleItems.map(renderPromptRow)}
           </div>
         )}
       </div>

@@ -2,7 +2,6 @@ package hub
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/files/archivehttp/archivetest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -25,6 +26,8 @@ type archiveNode struct {
 	listResp     *proto.ArchiveListResponse
 	listErr      error
 	entryData    []byte
+	sizeUnknown  bool
+	prematureAt  int64
 	entryMime    string
 	entryName    string
 	entryErr     error
@@ -87,11 +90,11 @@ func (a *archiveNode) handle(_ context.Context, method string, params json.RawMe
 			return nil, &rpc.Error{Code: proto.CodeArchiveTooLarge, Message: "limit exceeded"}
 		}
 		step := req.Length
-		if a.chunkLimit > 0 && (step == 0 || step > a.chunkLimit) {
+		if a.chunkLimit > 0 && step > a.chunkLimit {
 			step = a.chunkLimit
 		}
 		end := min(int64(len(a.entryData)), req.Offset+int64(step))
-		eof := end >= int64(len(a.entryData))
+		eof := end >= int64(len(a.entryData)) || (a.prematureAt > 0 && req.Offset >= a.prematureAt)
 		var streamID proto.ArchiveStreamID
 		if !eof {
 			streamID = "st-1"
@@ -109,7 +112,7 @@ func (a *archiveNode) handle(_ context.Context, method string, params json.RawMe
 			Entry:     req.Entry,
 			Name:      name,
 			Size:      int64(len(a.entryData)),
-			SizeKnown: true,
+			SizeKnown: !a.sizeUnknown,
 			Mime:      mimeType,
 			Modified:  time.Unix(1700000000, 0).UTC(),
 			Revision:  "rev-1",
@@ -317,85 +320,65 @@ func TestArchiveEntryStreamingAndHeaders(t *testing.T) {
 	}
 }
 
+func archiveResponseHandler(t *testing.T, payload []byte, limit int, hook func(proto.ArchiveEntryRequest)) (http.Handler, func() []proto.ArchiveEntryRequest) {
+	node := &archiveNode{entryData: payload, chunkLimit: limit, entryMime: "text/plain", onEntry: hook}
+	h, mux := archiveTestHub(t, node)
+	return h.outerLayers(jsonRouteErrors(mux)), func() []proto.ArchiveEntryRequest {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		return slices.Clone(node.entryReqs)
+	}
+}
+
 func TestArchiveEntryFlushesChunksThroughOuterLayers(t *testing.T) {
-	payload := bytes.Repeat([]byte("line-of-archive-text-for-stream\n"), 4) // 128 bytes (2x 64B chunks)
-	for _, enc := range []string{"identity", "gzip"} {
-		t.Run(enc, func(t *testing.T) {
-			secondRequested := make(chan struct{})
-			releaseSecond := make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(releaseSecond) }) }
-			t.Cleanup(unblock)
+	archivetest.Flush(t, archiveResponseHandler)
+}
+func TestArchiveEntryRanges(t *testing.T) {
+	archivetest.Ranges(t, archiveResponseHandler, strconv.Quote(archiveEntryETag("rev-1", "data")))
+}
+func TestArchiveEntryRangeChunkBoundary(t *testing.T) {
+	archivetest.ChunkBoundary(t, archiveResponseHandler)
+}
 
-			node := &archiveNode{
-				entryData:  payload,
-				entryMime:  "text/plain; charset=utf-8",
-				entryName:  "log.txt",
-				chunkLimit: 64,
-				onEntry: func(req proto.ArchiveEntryRequest) {
-					if req.Offset == 64 {
-						close(secondRequested)
-						<-releaseSecond
+func TestArchiveEntryUnknownSize(t *testing.T) {
+	for _, method := range []string{"GET", "HEAD"} {
+		node := &archiveNode{sizeUnknown: true, entryData: []byte("abcdef"), chunkLimit: 2}
+		_, mux := archiveTestHub(t, node)
+		req := httptest.NewRequest(method, archivetest.EntryURL, nil)
+		req.Header.Set("Range", "bytes=2-3")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		want := "abcdef"
+		if method == "HEAD" {
+			want = ""
+		}
+		if rec.Code != 200 || rec.Body.String() != want || rec.Header().Get("Content-Length") != "" || rec.Header().Get("Accept-Ranges") != "" || node.entryReqs[0].Length != 0 || (method == "GET" && node.entryReqs[1].StreamID == "") {
+			t.Fatalf("%s: %d %v %q %+v", method, rec.Code, rec.Header(), rec.Body.String(), node.entryReqs)
+		}
+	}
+}
+
+func TestArchiveEntryShortStream(t *testing.T) {
+	for _, span := range []string{"", "bytes=1-8"} {
+		for _, fail := range []bool{true, false} {
+			node := &archiveNode{entryData: []byte("0123456789"), chunkLimit: 2}
+			if fail {
+				node.failAtOffset = 3
+			} else {
+				node.prematureAt = 3
+			}
+			_, mux := archiveTestHub(t, node)
+			req := httptest.NewRequest("GET", archivetest.EntryURL, nil)
+			req.Header.Set("Range", span)
+			rec := httptest.NewRecorder()
+			func() {
+				defer func() {
+					if v := recover(); v != http.ErrAbortHandler || (span != "" && rec.Code != 206) {
+						t.Fatalf("range %q fail %t: status %d panic %v", span, fail, rec.Code, v)
 					}
-				},
-			}
-			h, mux := archiveTestHub(t, node)
-			srv := httptest.NewServer(h.outerLayers(jsonRouteErrors(mux)))
-			t.Cleanup(srv.Close)
-
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/v1/machines/m1/file/archive/entry?path=demo.zip&entry=log.txt", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Accept-Encoding", enc)
-
-			client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
-			resp, err := client.Do(req)
-			if err != nil {
-				t.Fatalf("first chunk headers were not flushed before chunk 2 arrived: %v", err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, want 200", resp.StatusCode)
-			}
-
-			var reader io.Reader = resp.Body
-			if enc == "gzip" {
-				if got := resp.Header.Get("Content-Encoding"); got != "gzip" {
-					t.Fatalf("Content-Encoding = %q, want gzip", got)
-				}
-				gz, err := gzip.NewReader(resp.Body)
-				if err != nil {
-					t.Fatalf("gzip header not flushed with first chunk: %v", err)
-				}
-				defer gz.Close()
-				reader = gz
-			}
-
-			// First 64-byte chunk must arrive BEFORE chunk 2 is released on the node.
-			first := make([]byte, 64)
-			if _, err := io.ReadFull(reader, first); err != nil {
-				t.Fatalf("first chunk body was not flushed before chunk 2 arrived: %v", err)
-			}
-			if !bytes.Equal(first, payload[:64]) {
-				t.Fatalf("first chunk = %q, want %q", first, payload[:64])
-			}
-			select {
-			case <-secondRequested:
-			case <-ctx.Done():
-				t.Fatal("timed out waiting for second chunk request")
-			}
-
-			unblock()
-			rest, err := io.ReadAll(reader)
-			if err != nil {
-				t.Fatalf("reading remaining chunks: %v", err)
-			}
-			if !bytes.Equal(rest, payload[64:]) {
-				t.Fatalf("remaining bytes = %q, want %q", rest, payload[64:])
-			}
-		})
+				}()
+				mux.ServeHTTP(rec, req)
+			}()
+		}
 	}
 }

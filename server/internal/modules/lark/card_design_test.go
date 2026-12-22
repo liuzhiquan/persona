@@ -3,6 +3,8 @@ package lark
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -418,6 +420,45 @@ func TestTaskDigest230028Fallback(t *testing.T) {
 	}
 	if err := botcard.ValidateCardNesting(safeCard); err != nil {
 		t.Fatalf("fallback card nesting invalid: %v\n%s", err, safeCard)
+	}
+}
+
+// notStartedSend is a send the core's fence refused before anything went out (roundbind.ErrSendNotStarted's shape).
+type notStartedSend struct{ error }
+
+func (notStartedSend) SendNotStarted() bool { return true }
+
+// postScriptHost answers each Post with the next of errs.
+type postScriptHost struct {
+	Host
+	errs []error
+}
+
+func (h *postScriptHost) Post(context.Context, feishuTarget, string, *botcard.Card, string, string) (string, error) {
+	err := h.errs[0]
+	h.errs = h.errs[1:]
+	return "", err
+}
+
+// TestSensitiveFallbackError: a fallback card refused before it was sent is told as such, so that the caller sends it
+// later; one that failed otherwise leaves the original rejection.
+func TestSensitiveFallbackError(t *testing.T) {
+	audit := &botcard.APIError{Op: "send", Code: 230028, Msg: "The messages do NOT pass the audit"}
+	refused, timeout := notStartedSend{errors.New("the writer lease is lost")}, errors.New("gateway timeout")
+	for _, c := range []struct {
+		name            string
+		fallback, wants error
+	}{{"refused before send", fmt.Errorf("post: %w", refused), refused}, {"failed in flight", timeout, audit}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := &postScriptHost{Host: newTestService(t, newFakeHub()), errs: []error{audit, c.fallback}}
+			_, err := core{h: h, t: &turns{h: h}}.botPostTo(t.Context(), feishuTarget{}, "", botcard.NewCard("t", botcard.Red, "t"), "t", "")
+			if !errors.Is(err, c.wants) {
+				t.Fatalf("botPostTo error = %v, want %v", err, c.wants)
+			}
+			if len(h.errs) != 0 {
+				t.Fatalf("%d posts left, want the card and its fallback sent", len(h.errs))
+			}
+		})
 	}
 }
 

@@ -7,13 +7,13 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	classicherdr "github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Classic-Herdr start/probe/environment mechanics live in agentexec/termhost/herdr (launcher*.go, server_start.go); this file keeps Node orchestration, test seams and historical aliases/delegates.
+// Classic-Herdr start/probe/environment mechanics live in node/agentexec/termhost/herdr (launcher*.go, server_start.go); this file keeps Node orchestration, test seams and historical aliases/delegates.
 // Node owns the host registry, start lock and self-started socket; the core owns probing, waiting, env/argv and the starter FSM.
 
 type herdrRecycleFlight = herdr.RecycleFlight
@@ -157,7 +157,7 @@ func (n *Node) StopUnusedHerdr(ctx context.Context) {
 }
 
 // herdr host wiring for the extracted execution-domain cores in
-// agentexec/termhost/herdr. The Herdr package must not import internal/node, so
+// node/agentexec/termhost/herdr. The Herdr package must not import internal/node, so
 // the node supplies its PATH/shell/quoting resolvers through package hooks and
 // the small launcher Deps port. This file is the single adapter seam.
 

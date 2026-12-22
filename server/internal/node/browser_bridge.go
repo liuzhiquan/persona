@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/machineops/displays"
 	"github.com/nwverse/persona/server/internal/node/computerport"
+	"github.com/nwverse/persona/server/internal/node/machineops/displays"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

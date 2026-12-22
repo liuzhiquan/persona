@@ -63,7 +63,12 @@ const ANCHORED_CATEGORIES = {
   notifications: ["messages-entry", "messages-sources", "messages-collab", "messages-collab-lark", "messages-collab-lark-template", "messages-agents", "system", "notify-system", "notify-quiet", "done", "attention-decay", "extension-alerts"],
   shortcuts: ["shortcuts-all", "shortcuts-terminal"],
   assistant: ["avatar", "managers"],
-  memory: ["knows", "memory-dreaming", "standing-memory", "direction-notes", "task-lessons"],
+  memory: [
+    "knows", "memory-files", "memory-dreaming", "memory-dreaming-switch", "standing-memory", "direction-notes", "task-lessons",
+    "memory-quality", "memory-quality-repeat-memory-cooldown", "memory-quality-preference-source-evidence",
+    "memory-quality-task-outcome-evidence", "memory-quality-style-regression-gate", "memory-quality-weighted-lexical-ranking",
+    "memory-quality-unique-project-alias", "memory-quality-budget-fairness", "memory-quality-quality-report",
+  ],
   knowledge: ["knowledge-topics", "knowledge-items", "knowledge-messages", "knowledge-docs", "knowledge-source-overrides"],
   automation: [
     "proactive", "routines", "watches", "park-watch-auto-approve", "watch-stall-guard", "inbox-twin", "quiet-tasks", "background-folded", "follow-up-behavior",

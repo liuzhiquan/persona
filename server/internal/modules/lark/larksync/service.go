@@ -264,31 +264,25 @@ type syncState struct {
 	accounts []syncAccount
 }
 
-func (st *syncState) bot(id string) *syncBot {
-	for i := range st.bots {
-		if st.bots[i].BotID == id {
-			return &st.bots[i]
+func findPtr[T any](items []T, match func(*T) bool) *T {
+	for i := range items {
+		if match(&items[i]) {
+			return &items[i]
 		}
 	}
 	return nil
+}
+
+func (st *syncState) bot(id string) *syncBot {
+	return findPtr(st.bots, func(b *syncBot) bool { return b.BotID == id })
 }
 
 func (st *syncState) binding(key string) *syncBinding {
-	for i := range st.bindings {
-		if st.bindings[i].Key == key {
-			return &st.bindings[i]
-		}
-	}
-	return nil
+	return findPtr(st.bindings, func(b *syncBinding) bool { return b.Key == key })
 }
 
 func (st *syncState) account(id string) *syncAccount {
-	for i := range st.accounts {
-		if st.accounts[i].AccountID == id {
-			return &st.accounts[i]
-		}
-	}
-	return nil
+	return findPtr(st.accounts, func(a *syncAccount) bool { return a.AccountID == id })
 }
 
 // primaryTier is the tier of the primary app.
@@ -326,31 +320,51 @@ func (st *syncState) botScopesVerified(botID string) bool {
 		if len(b.GrantedScopes) == 0 || b.Health == larksyncwire.HealthScopeMissing || len(b.SkippedScopes) > 0 {
 			return false
 		}
-		tier := b.Tier
-		if !larksyncwire.ValidTier(tier) {
-			tier = st.tierOf(botID)
-		}
-		if len(larksyncwire.MissingScopes(tier, b.GrantedScopes)) > 0 {
+		if len(larksyncwire.MissingScopes(st.effectiveTier(b), b.GrantedScopes)) > 0 {
 			return false
 		}
 	}
 	return hasAuthorized
 }
 
+func (st *syncState) deleteBinding(key string) {
+	st.bindings = slices.DeleteFunc(st.bindings, func(b syncBinding) bool { return b.Key == key })
+}
+
+func (st *syncState) approvalOf(botID string) string {
+	if botID == larksyncwire.PrimaryBot {
+		return st.prefs.PrimaryApproval
+	}
+	if b := st.bot(botID); b != nil {
+		return b.Approval
+	}
+	return ""
+}
+
+func (st *syncState) setApproval(botID, redir, approval string) error {
+	if botID == larksyncwire.PrimaryBot {
+		if redir != "" {
+			st.prefs.PrimaryRedirect = redir
+		}
+		st.prefs.PrimaryApproval = approval
+		return nil
+	}
+	b := st.bot(botID)
+	if b == nil {
+		return errNoBot
+	}
+	if redir != "" {
+		b.Redirect = redir
+	}
+	b.Approval = approval
+	return nil
+}
+
 // clearDegradedIfVerified promotes a bot's persisted ApprovalDegraded to ApprovalReady when its authorized
 // bindings prove complete scopes for their tiers. ApprovalAwaiting is left untouched until admin approval.
 func (st *syncState) clearDegradedIfVerified(botID string) {
-	if !st.botScopesVerified(botID) {
-		return
-	}
-	if botID == larksyncwire.PrimaryBot {
-		if st.prefs.PrimaryApproval == larksyncwire.ApprovalDegraded {
-			st.prefs.PrimaryApproval = larksyncwire.ApprovalReady
-		}
-		return
-	}
-	if bot := st.bot(botID); bot != nil && bot.Approval == larksyncwire.ApprovalDegraded {
-		bot.Approval = larksyncwire.ApprovalReady
+	if st.botScopesVerified(botID) && st.approvalOf(botID) == larksyncwire.ApprovalDegraded {
+		_ = st.setApproval(botID, "", larksyncwire.ApprovalReady)
 	}
 }
 
@@ -384,6 +398,7 @@ type Service struct {
 
 	// ownerBegin is held while AskOwner joins or starts the owner's authorization, so two asked at once (the meeting's
 	// and the calendar's) never both start one without the other's scopes: the second joins the first, or covers it.
+	// Browser asks take it across the pending lookup and write so concurrent taps can share one page.
 	ownerBegin sync.Mutex
 	// ownerAsk is the meetings' authorization of the owner this hub polls (meeting_grant.go), nil when none.
 	ownerMu  sync.Mutex
@@ -555,10 +570,7 @@ func (st syncState) clone() syncState {
 	out := st
 	out.bots = slices.Clone(st.bots)
 	for i := range out.bots {
-		if r := out.bots[i].Registration; r != nil {
-			c := *r
-			out.bots[i].Registration = &c
-		}
+		out.bots[i].Registration = clonePtr(out.bots[i].Registration)
 	}
 	out.bindings = slices.Clone(st.bindings)
 	for i := range out.bindings {
@@ -569,19 +581,18 @@ func (st syncState) clone() syncState {
 		out.bindings[i].IncrementalFailed = slices.Clone(st.bindings[i].IncrementalFailed)
 	}
 	out.accounts = slices.Clone(st.accounts)
-	if r := st.prefs.PrimaryRegistration; r != nil {
-		c := *r
-		out.prefs.PrimaryRegistration = &c
-	}
-	if h := st.prefs.ScheduleHour; h != nil {
-		v := *h
-		out.prefs.ScheduleHour = &v
-	}
-	if p := st.prefs.IMPoll; p != nil {
-		v := *p
-		out.prefs.IMPoll = &v
-	}
+	out.prefs.PrimaryRegistration = clonePtr(st.prefs.PrimaryRegistration)
+	out.prefs.ScheduleHour = clonePtr(st.prefs.ScheduleHour)
+	out.prefs.IMPoll = clonePtr(st.prefs.IMPoll)
 	return out
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	return &c
 }
 
 // app is bot's app as the readers need it: the primary's from bots.feishu (its hub.json fallback included).

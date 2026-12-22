@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
 // SameTmuxForeground confirms writerPID is running in the foreground of the

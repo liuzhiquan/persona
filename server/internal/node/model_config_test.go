@@ -47,7 +47,7 @@ func TestCodexExactModelIsSentOnStartResumeAndTurn(t *testing.T) {
 }
 
 // The managed-provider fingerprint rules (credential/model/field tracking) moved
-// to agentexec/modelswitch/fingerprint_rules_test.go (W10-1b3). The node-coupled
+// to node/agentexec/modelswitch/fingerprint_rules_test.go (W10-1b3). The node-coupled
 // busy-switch and codex start/resume suites stay here.
 
 // A conversation answering or running background tasks takes a message whose model changed on what it runs: a new

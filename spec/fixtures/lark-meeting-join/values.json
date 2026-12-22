@@ -202,6 +202,17 @@
           "code": "invalid_meeting_no"
         }
       }
+    },
+    {
+      "name": "error_invalid_request",
+      "description": "Invalid calendar-grant request body or redirect_uri.",
+      "expected": {
+        "definition": "LarkMeetingJoinError",
+        "value": {
+          "error": "The request isn't valid. Refresh the page and try again.",
+          "code": "invalid_request"
+        }
+      }
     }
   ]
 }

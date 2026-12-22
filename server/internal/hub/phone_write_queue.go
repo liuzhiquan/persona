@@ -174,9 +174,13 @@ func (h *Hub) deliverPhoneWrites(ctx context.Context) {
 			h.logf("read phone write queue: %v", err)
 			return
 		}
+		healthOff := h.healthModuleDisabled()
 		var next *db.PhoneWrite
 		var phone *client
 		for i := range writes {
+			if healthOff && isPhoneHealthTool(writes[i].Tool) {
+				continue
+			}
 			if phone = h.queuedWriteClient(writes[i].Tool); phone != nil { // the primary device only, when it offers the tool
 				next = &writes[i]
 				break

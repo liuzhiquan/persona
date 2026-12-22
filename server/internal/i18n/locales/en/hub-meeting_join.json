@@ -2,6 +2,7 @@
   "forbidden": "Only your own signed-in devices can send Persona into a meeting.",
   "err_off": "Persona can't join Feishu meetings on this server now. Turn on Join online meetings in the Feishu bot's settings.",
   "err_meeting_no": "Enter the 9-digit meeting number, or paste the meeting link.",
+  "err_invalid_request": "The request isn't valid. Refresh the page and try again.",
   "err_calendar": "Couldn't read your Feishu calendar. Try again in a moment, or enter the meeting number.",
   "err_grant_unavailable": "Reading your Feishu calendar can't be set up on this server. Enter the meeting number instead.",
   "err_not_found": "This server isn't following that meeting join.",

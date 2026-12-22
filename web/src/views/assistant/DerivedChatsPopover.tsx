@@ -201,8 +201,15 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
     return { primaryWorkers: nextPrimary, olderWorkers: nextOlder, shownTodos: nextTodos, entries: list, indexByKey: idxMap };
   }, [query, filter, olderOpen, derivedRecentAndActive, derivedOlder, derivedTodos, showTodosSection]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useLayoutEffect(() => {
     if (!open || !anchor) return;
+    if (!anchor.isConnected) {
+      setPlace(null);
+      onCloseRef.current();
+      return;
+    }
     const side = anchor.closest("[data-sidebar-root]")?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
     const row = anchor.getBoundingClientRect();
     // its top stays below the macOS titlebar strip, where clicks would drag the window
@@ -216,6 +223,10 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
     setOlderOpen(false);
     setAt(0);
   }, [open, anchor, targetKey]);
+
+  useLayoutEffect(() => {
+    if (open && anchor && !anchor.isConnected) onCloseRef.current();
+  });
 
   const loadHistory = useCallback(() => {
     if (!targetManager) return;

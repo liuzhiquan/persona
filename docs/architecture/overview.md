@@ -565,7 +565,7 @@ because history is replayed. Sources:
 [native/history listing](../../server/internal/sessionhistory/sessionhistory.go),
 [manager history](../../server/internal/assistant/durablehistory/conversation_history.go),
 [history persistence](../../server/internal/db/conversation_history.go),
-[hub history merge](../../server/internal/hub/sessions_history.go),
+[hub history merge](../../server/internal/hub/sessions_read.go),
 [relay retries](../../server/internal/assistant/relay_once.go) and
 [backup scope](../operations/runtime-layout.md).
 

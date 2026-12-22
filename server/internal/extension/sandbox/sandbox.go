@@ -34,6 +34,12 @@ const RunCommand = "__sandbox-run"
 // ProxyPort is that port inside the sandbox (its network namespace is its own, so it is the same in every one).
 const ProxyPort = 3128
 
+// ExtensionEnv is set to 1 in every extension process started in the extension sandbox (Linux, including strict
+// source runtimes, and macOS). Extensions must test it instead of inferring the sandbox from proxy variables: an
+// unsandboxed process can inherit the hub's proxies too. The process host reserves the name against the hub's
+// environment and extension configuration; only the sandbox wrapper can set it.
+const ExtensionEnv = "PERSONA_EXTENSION_SANDBOXED"
+
 // SelfPath is where personad is inside a Linux sandbox.
 const SelfPath = "/run/persona/personad"
 
@@ -448,12 +454,13 @@ func linuxSetup(plan Plan) []string {
 	return args
 }
 
-// ProxyEnv points every common HTTP client at proxy, and nothing past it. Node's own fetch and WebSocket ignore these
-// variables unless NODE_USE_ENV_PROXY is set (Node 24.0 / 22.21 and later; older versions ignore it), so a sandboxed
-// Node program would otherwise dial straight out and fail with ENETUNREACH before the proxy ever sees it (#15707).
-// With no proxy (strict sandboxes, which address their broker explicitly) Node is not told to use one.
+// ProxyEnv points every common HTTP client at proxy, and nothing past it. It also sets ExtensionEnv, even when proxy
+// is empty (strict sandboxes address their broker explicitly), so the program has one authoritative sandbox signal.
+// Node's own fetch and WebSocket ignore these variables unless NODE_USE_ENV_PROXY is set (Node 24.0 / 22.21 and
+// later; older versions ignore it), so a sandboxed Node program would otherwise dial straight out and fail with
+// ENETUNREACH before the proxy ever sees it (#15707). With no proxy Node is not told to use one.
 func ProxyEnv(proxy string) []string {
-	env := []string{"HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "http_proxy=" + proxy, "https_proxy=" + proxy,
+	env := []string{ExtensionEnv + "=1", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "http_proxy=" + proxy, "https_proxy=" + proxy,
 		"ALL_PROXY=" + proxy, "all_proxy=" + proxy, "NO_PROXY=", "no_proxy="}
 	if proxy != "" {
 		env = append(env, "NODE_USE_ENV_PROXY=1")

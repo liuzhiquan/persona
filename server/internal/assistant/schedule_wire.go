@@ -254,6 +254,10 @@ func (h scheduleHost) RetargetFormerMainTask(ctx context.Context, t *schedule.Ta
 
 func (h scheduleHost) RunRetry() time.Duration { return h.s.runRetry }
 
+func (h scheduleHost) SpaceDisabled(space string) bool {
+	return space == SpaceHealth && !h.s.healthOn()
+}
+
 func (h scheduleHost) ScheduleConclusionRelay(ctx context.Context) (string, *bool) {
 	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes after every run
 	return v.OrchestrationPolicy, v.ScheduleConclusionRelay

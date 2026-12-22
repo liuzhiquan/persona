@@ -49,7 +49,8 @@ export interface OverviewStep {
   todoId: string;
   manager?: string;
   title: string;
-  state: "done" | "working" | "queued" | "waiting" | "needs_you" | "not_started" | "shelved" | "open";
+  /** `interrupted` / `failed`: its Agent stopped before the step was done and nothing moves it on; never drawn turning. */
+  state: "done" | "working" | "interrupted" | "failed" | "queued" | "waiting" | "needs_you" | "not_started" | "shelved" | "open";
   statusText?: string;
   waitingOnTitles: string[];
 }
@@ -126,6 +127,8 @@ function liveLeadSession(todo: Todo, lookup: SessionLookup): Session | undefined
 function todoHasActiveAgent(todo: Todo, runningItem: Extract<RunningItem, { kind: "task" }> | undefined, lookup: SessionLookup): boolean {
   if (isTodoDone(todo) || isCancelled(todo)) return false;
   if (todo.view?.reason === "queued") return false;
+  // a stopped task's leftover activity (a background command still listed) does not make it work again
+  if (todo.start_error || stoppedState(runningItem?.status)) return false;
   if (runningItem?.activity) return true;
   if (runningItem?.status === "working") return true;
   for (const agent of todo.agents ?? []) {
@@ -363,6 +366,8 @@ function stepOrder(state: OverviewStep["state"]): number {
       return 1;
     case "queued":
       return 2;
+    case "interrupted":
+    case "failed":
     case "waiting":
     case "needs_you":
       return 3;
@@ -426,6 +431,15 @@ export interface RowSteps {
   steps: OverviewStep[];
   /** The live checklist of the row's own Agent, when the task has no `part_of` subtasks. */
   planItems?: PlanStep[];
+  /** The row's own Agent was interrupted or failed: its checklist's step under way no longer moves. */
+  stopped?: StoppedState;
+}
+
+/** A task whose Agent stopped before it was done: interrupted, or failed (to start or while running). */
+export type StoppedState = "interrupted" | "failed";
+
+function stoppedState(status: string | undefined): StoppedState | undefined {
+  return status === "interrupted" || status === "failed" ? status : undefined;
 }
 
 interface StepContext {
@@ -441,13 +455,15 @@ interface StepContext {
 function subtaskStep(child: Todo, { byId, runningByTodoId, lookup, plans, shelvedIds, now }: StepContext): OverviewStep {
   const childRunning = runningByTodoId.get(child.id);
   const done = isTodoDone(child);
-  const working = !done && todoHasActiveAgent(child, childRunning, lookup);
-  const waitingOnTitles = done ? [] : unmetPrerequisiteTitles(child, byId);
-  const stepExternal = !done && !working && isExternallyWaitingTodo(child, byId, lookup, now);
-  const stepQueued = !done && !working && !stepExternal && isQueuedTodo(child, { runningItem: childRunning, byId, lookup, plans, shelvedIds, now });
   const status = childRunning?.status ?? todoStatus(child, lookup);
+  const stopped = done || isCancelled(child) ? undefined : stoppedState(status);
+  const working = !done && !stopped && todoHasActiveAgent(child, childRunning, lookup);
+  const waitingOnTitles = done ? [] : unmetPrerequisiteTitles(child, byId);
+  const stepExternal = !done && !working && !stopped && isExternallyWaitingTodo(child, byId, lookup, now);
+  const stepQueued = !done && !working && !stopped && !stepExternal && isQueuedTodo(child, { runningItem: childRunning, byId, lookup, plans, shelvedIds, now });
   let state: OverviewStep["state"] = "open";
   if (done) state = "done";
+  else if (stopped) state = stopped;
   else if (working) state = "working";
   else if (shelvedIds.has(child.id)) state = "shelved";
   else if (status === "needs_you" || child.view?.section === "needs_you" || taskAwaitsDecision(child)) state = "needs_you";
@@ -521,7 +537,9 @@ export function buildRowSteps({ running, shelved = [], todos, sessions, plans, n
       return timeDiff || a.todoId.localeCompare(b.todoId);
     });
     const planItems = steps.length ? [] : extractPlanItems(liveLeadSession(todo, lookup)?.plan);
-    out.set(id, { steps, ...(planItems.length ? { planItems } : {}) });
+    const stopped = planItems.length && !isTodoDone(todo) && !isCancelled(todo)
+      ? stoppedState(runningByTodoId.get(id)?.status ?? todoStatus(todo, lookup)) : undefined;
+    out.set(id, { steps, ...(planItems.length ? { planItems } : {}), ...(stopped ? { stopped } : {}) });
   }
   return out;
 }

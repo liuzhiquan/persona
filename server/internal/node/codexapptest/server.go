@@ -110,6 +110,9 @@ func Serve[E any](t *testing.T, openThread func() *E, writeHeader func(path, thr
 		if m.Method == "turn/start" && os.Getenv("PERSONA_FAKE_CODEX_COMPLETE") == "1" {
 			result = map[string]any{"turn": map[string]any{"id": "turn-1"}}
 		}
+		if m.Method == "mcpServerStatus/list" {
+			result = map[string]any{"data": []any{map[string]any{"name": "persona", "tools": map[string]any{"kb_search": 1, "kb_get": 1, "decisions_query": 1}}}}
+		}
 		if m.Method == "thread/backgroundTerminals/list" {
 			result = map[string]any{"data": []any{}}
 		}

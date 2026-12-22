@@ -192,8 +192,7 @@ func (s core) boardPut(ctx context.Context, ref *botBoardRef, quiet bool) (edite
 			// The content was refused, not the edit target. Replacing the board would
 			// push a fresh notice every time unrelated rows change.
 			safe, _ := sensitiveFallbackCard(s.botLang(ctx), s.sensitiveAppLink(ctx))
-			err = s.botUpdateCard(ctx, ref.MessageID, safe)
-			if err != nil {
+			if err = s.botUpdateCard(ctx, ref.MessageID, safe); err != nil {
 				return false, err
 			}
 		}

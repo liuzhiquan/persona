@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 )
 
 // A runtime that runs Claude Code's command line itself (Paseo) writes

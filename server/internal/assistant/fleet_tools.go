@@ -176,9 +176,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			session = parent
 		}
 	}
-	defer func() {
-		result = localizedMCPTools(foldadapt.FilterVisible(result, toolSetOf(ctx), visibility), language)
-	}()
+	defer func(audit bool) {
+		result = exttools.AuditSpaceCatalog(s.logf, audit && resultErr == nil, func() string { return s.agentCallerSpace(ctx, machine, session) }, localizedMCPTools(foldadapt.FilterVisible(result, toolSetOf(ctx), visibility), language))
+	}(assistant && toolSetOf(ctx) == "")
 	if assistant && !s.assistantDiscovery(ctx, machine, session) {
 		s.logf("mcp tools: assistant discovery denied for machine %s session %s (tool_set=%q); falling back to agent tools", machine, short(session), toolSetOf(ctx))
 		s.noteAssistantDenied(ctx, machine, session, "mcp.tools")

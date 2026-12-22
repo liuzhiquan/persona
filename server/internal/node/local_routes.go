@@ -210,12 +210,12 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				break
 			}
 			resp = n.handleDecision(ctx, req) // personad decision: non-blocking, never spooled
-		case nodeclient.KBPutDocKind: // personad kb put-doc (kb_cli.go): owner write forwarded to the manager's knowledge module
+		case assistantwire.MethodKBSearch, assistantwire.MethodKBList, assistantwire.MethodKBGet, nodeclient.KBPutDocKind: // personad kb read commands and put-doc
 			if !n.localOwner(ctx, c) {
-				resp = kbPutDocSockReply{OK: false, Code: "unavailable", Error: asideScriptRefusal}
+				resp = kbCLISockReply{OK: false, Code: "unavailable", Error: asideScriptRefusal}
 				break
 			}
-			resp = n.handleKBPutDocCLI(ctx, req)
+			resp = n.handleKBCLI(ctx, req)
 		case "launcher.env": // personad launch <name>
 			if n.guestOrUnloadedAssistantSockCaller(ctx, c) {
 				p, ok := n.localGuestLauncherBootstrap(ctx, c, req.Name)
@@ -374,7 +374,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				}
 				res.ToolVisibility = nil // decision metadata stays between the manager and node
 				resp = assistantwire.MCPLocalToolsReply{
-					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool),
+					MCPToolsReply: res, Session: wireids.SessionID(session), HideWorkSearch: !visibility.Allows(assistantwire.MCPWorkSearchTool), Space: assistant && !guest && assistantSpace(callerCwd) != spaceMain,
 				}
 			}
 		case nodeclient.ReportSubmit:

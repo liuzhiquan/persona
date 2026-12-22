@@ -90,7 +90,7 @@ func TestEarlierOccurrenceEndKeepsReplacementAnnouncement(t *testing.T) {
 	ft.s.chans.mu.Unlock()
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
 	ft.s.chans.mu.Lock()
-	announced := ft.s.chans.announced[replacement.ID]
+	announced := ft.s.chans.mem.Announced(replacement.ID)
 	asks := len(ft.s.chans.st.Asks)
 	ft.s.chans.mu.Unlock()
 	if !announced {
@@ -109,7 +109,7 @@ func TestFeishuReplacementPostsAfterEarlierOccurrenceEnds(t *testing.T) {
 	replacement := first
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
 	e.s.chans.mu.Lock()
-	e.s.chans.announced = map[string]bool{replacement.ID: true}
+	e.s.chans.mem.HoldAnnounced(replacement.ID)
 	e.s.chans.mu.Unlock()
 	e.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
 	e.s.postInteractionCard(context.Background(), replacement)
@@ -173,7 +173,7 @@ func TestChannelsCatchUpAnnouncesReplacementOccurrence(t *testing.T) {
 		return false
 	})
 	s.chans.mu.Lock()
-	s.chans.connected = true
+	s.chans.mem.CatchUp(nil, nil)
 	s.chans.mu.Unlock()
 	f.hubCards = []proto.Interaction{replacement}
 	s.channelsCatchUp(context.Background())
@@ -212,12 +212,12 @@ func TestCatchUpCannotDowngradeNewerAnnouncement(t *testing.T) {
 		return false
 	})
 	s.chans.mu.Lock()
-	s.chans.connected = true
+	s.chans.mem.CatchUp(nil, nil)
 	s.chans.mu.Unlock()
 	f.hubCards = []proto.Interaction{first} // a delayed reconnect snapshot
 	s.channelsCatchUp(context.Background())
 	s.chans.mu.Lock()
-	announcedAt := s.chans.announcedOccurrence[first.ID]
+	announcedAt := s.chans.mem.AnnouncedAt(first.ID)
 	s.chans.mu.Unlock()
 	if !announcedAt.Equal(replacement.CreatedAt) {
 		t.Fatalf("stale catch-up downgraded the live announcement: got %s want %s", announcedAt, replacement.CreatedAt)
@@ -246,8 +246,7 @@ func TestOlderInFlightPostCannotReplaceNewerLedger(t *testing.T) {
 	}()
 	<-entered
 	e.s.chans.mu.Lock()
-	e.s.chans.announced = map[string]bool{replacement.ID: true}
-	e.s.chans.announcedOccurrence = map[string]time.Time{replacement.ID: replacement.CreatedAt}
+	e.s.chans.mem.AcceptAnnouncement(replacement)
 	e.s.chans.mu.Unlock()
 	e.s.postInteractionCard(context.Background(), replacement)
 	postedReplacement, _ := chatCard(e.s, replacement.ID)
@@ -274,7 +273,7 @@ func TestEarlierAnnouncementCannotReplaceCurrentOccurrence(t *testing.T) {
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: replacement})
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: first})
 	ft.s.chans.mu.Lock()
-	announcedAt := ft.s.chans.announcedOccurrence[first.ID]
+	announcedAt := ft.s.chans.mem.AnnouncedAt(first.ID)
 	ft.s.chans.mu.Unlock()
 	if !announcedAt.Equal(replacement.CreatedAt) {
 		t.Fatalf("the older announcement replaced the current occurrence: got %s want %s", announcedAt, replacement.CreatedAt)
@@ -294,7 +293,7 @@ func TestEarlierTerminalCannotDowngradeCurrentEndMarker(t *testing.T) {
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: replacement})
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
 	ft.s.chans.mu.Lock()
-	endedAt := ft.s.chans.endedOccurrence[first.ID]
+	endedAt := ft.s.chans.mem.EndedAt(first.ID)
 	ft.s.chans.mu.Unlock()
 	if !endedAt.Equal(replacement.CreatedAt) {
 		t.Fatalf("the older terminal event downgraded the end marker: got %s want %s", endedAt, replacement.CreatedAt)

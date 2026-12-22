@@ -46,7 +46,7 @@ func (e *routeEnv) feishuCards() func() int {
 func (e *routeEnv) announced(id string) bool {
 	e.s.chans.mu.Lock()
 	defer e.s.chans.mu.Unlock()
-	return e.s.chans.announced[id]
+	return e.s.chans.mem.Announced(id)
 }
 
 // With the switch on, a tool permission card of a supervised task stays off the owner's phone: it climbs leader → main

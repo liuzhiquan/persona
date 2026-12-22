@@ -200,11 +200,7 @@ func (s *Service) sceneBatch(ctx context.Context, scene memoryapp.Scene, auto bo
 	b.Entries = memoryapp.Combine(b.Entries, pool.Entries)
 	b.StandingBytes = max(b.StandingBytes, pool.StandingBytes)
 	b.Drops = memoryapp.MergeDrops(b.Drops, pool.Drops)
-	for _, name := range pool.Names {
-		if !slices.Contains(b.Names, name) {
-			b.Names = append(b.Names, name)
-		}
-	}
+	b.Names = memoryapp.MergeIDs(b.Names, pool.Names)
 	return b
 }
 

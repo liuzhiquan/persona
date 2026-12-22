@@ -109,6 +109,114 @@ func TestExtensionIdentityStableCiphertextAndCAS(t *testing.T) {
 	}
 }
 
+func TestExtensionPlanOriginCASAndPreviousDigestRoundTrip(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "extension-origin-cas"
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	if err := d.PutExtension(ctx, extension.Record{
+		ID: id, Source: extension.SourceInstalled, Origin: "", Version: "1.0.0",
+		Manifest: json.RawMessage(`{"id":"extension-origin-cas"}`), Config: json.RawMessage(`{}`),
+		Enabled: true, InstalledAt: at, UpdatedAt: at, PackageDigest: "package-v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() extension.Record {
+		t.Helper()
+		rows, err := d.Extensions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(rows, func(row extension.Record) bool { return row.StorageKey() == id })
+		if i < 0 {
+			t.Fatal("missing extension row")
+		}
+		return rows[i]
+	}
+	raw := func() string {
+		t.Helper()
+		var row string
+		if err := d.pool.QueryRow(ctx, `SELECT to_jsonb(p)::text FROM plugins p WHERE id=$1`, id).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	baseline := read()
+	origin := baseline.Origin // deliberately empty: the pointer must distinguish this from "do not compare"
+	next := baseline
+	next.Version, next.PreviousVersion = "2.0.0", baseline.Version
+	next.PackageDigest, next.PreviousPackageDigest = "package-v2", baseline.PackageDigest
+	next.UpdatedAt = at.Add(time.Minute)
+	next.ExpectedID, next.ExpectedVersion = baseline.ID, baseline.Version
+	next.ExpectedSource, next.ExpectedUpdatedAt = baseline.Source, baseline.UpdatedAt
+	next.ExpectedOrigin = &origin
+	if err := d.PutExtensionPlan(ctx, []extension.Record{next}); err != nil {
+		t.Fatalf("upgrade from the matching empty-origin baseline: %v", err)
+	}
+	got := read()
+	if got.Version != "2.0.0" || got.PreviousVersion != "1.0.0" || got.PackageDigest != "package-v2" ||
+		got.PreviousPackageDigest != "package-v1" || got.Origin != "" {
+		t.Fatalf("previous digest/provenance did not round-trip: %+v", got)
+	}
+
+	// Another manager changes provenance without advancing the revision. The stale plan's expected empty origin
+	// must reject the write even though id, version, source and updated_at still match.
+	if _, err := d.pool.Exec(ctx, `UPDATE plugins SET origin='dir:/changed' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	before := raw()
+	stale := got
+	stale.Version, stale.PreviousVersion = "3.0.0", got.Version
+	stale.ExpectedID, stale.ExpectedVersion = got.ID, got.Version
+	stale.ExpectedSource, stale.ExpectedUpdatedAt = got.Source, got.UpdatedAt
+	empty := ""
+	stale.ExpectedOrigin = &empty
+	if err := d.PutExtensionPlan(ctx, []extension.Record{stale}); !errors.Is(err, extension.ErrIdentity) {
+		t.Fatalf("origin CAS rejection = %v", err)
+	}
+	if raw() != before {
+		t.Fatal("rejected origin CAS changed the row")
+	}
+
+	// Restore the expected origin and advance only the revision: the same stale plan now loses on UpdatedAt.
+	if _, err := d.pool.Exec(ctx, `UPDATE plugins SET origin='', updated_at=updated_at + interval '1 microsecond' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	before = raw()
+	if err := d.PutExtensionPlan(ctx, []extension.Record{stale}); !errors.Is(err, extension.ErrSettingsMoved) {
+		t.Fatalf("updated-at CAS rejection = %v", err)
+	}
+	if raw() != before {
+		t.Fatal("rejected revision CAS changed the row")
+	}
+
+	// Two upgrades prepared from the same current snapshot race: exactly one wins.
+	current := read()
+	results := make(chan error, 2)
+	for range 2 {
+		candidate := current
+		candidate.Version, candidate.PreviousVersion = "3.0.0", current.Version
+		candidate.ExpectedID, candidate.ExpectedVersion = current.ID, current.Version
+		candidate.ExpectedSource, candidate.ExpectedUpdatedAt = current.Source, current.UpdatedAt
+		currentOrigin := current.Origin
+		candidate.ExpectedOrigin = &currentOrigin
+		go func() { results <- d.PutExtensionPlan(ctx, []extension.Record{candidate}) }()
+	}
+	var won, lost int
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			won++
+		case errors.Is(err, extension.ErrIdentity), errors.Is(err, extension.ErrSettingsMoved):
+			lost++
+		default:
+			t.Fatalf("unexpected concurrent CAS error: %v", err)
+		}
+	}
+	if won != 1 || lost != 1 {
+		t.Fatalf("concurrent plan writes: won=%d lost=%d", won, lost)
+	}
+}
+
 func TestExtensionConfigDeleteSecretsTransaction(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	const id = "entry-list-transaction"
