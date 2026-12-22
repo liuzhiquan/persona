@@ -1060,8 +1060,10 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 	if alphaTasks[foldedHeldID].State != treeWorking {
 		t.Errorf("folded held task state = %q, want %q", alphaTasks[foldedHeldID].State, treeWorking)
 	}
-	if got := alphaTasks[foldedHeldID].Agents[0].State; got != proto.StateWorking {
-		t.Errorf("folded held parent agent state = %q, want %q", got, proto.StateWorking)
+	for _, a := range alphaTasks[foldedHeldID].Agents { // the parent and the task Agent the sub-agent passes on its way up
+		if a.State != proto.StateWorking {
+			t.Errorf("folded held task's agent %+v, want %q", a, proto.StateWorking)
+		}
 	}
 	// The task Agent the sub-agent passes on its way up sees its held card in the task views alone: no push, no answer.
 	_, mid := e.s.routedTo("ix-alpha-sub-ro", "s-alpha-mid", false)

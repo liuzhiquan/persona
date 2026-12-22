@@ -2035,12 +2035,15 @@ func (s *Service) pendingOf(want map[string]map[string]bool) map[[2]string][]pro
 		}
 	}
 	s.fleet.mu.Unlock()
-	return fleetinventory.FileCards(snap, want, s.canonical, func(machine, sid string) (string, string, string, string, []string) {
-		s.fleet.foldMu.Lock()
-		defer s.fleet.foldMu.Unlock()
-		underMachine, under, as, side := s.fleet.folds[machine].Placement(sid)
-		return underMachine, under, as, side, s.fleet.folds[machine].Via(sid)
-	})
+	return fleetinventory.FileCards(snap, want, s.canonical, s.foldPlace)
+}
+
+// foldPlace is sid's Fold.Placement and Fold.Via in machine's last complete list (FileCards, HeldOnlySessions).
+func (s *Service) foldPlace(machine, sid string) (underMachine, under, as, side string, via []string) {
+	s.fleet.foldMu.Lock()
+	defer s.fleet.foldMu.Unlock()
+	underMachine, under, as, side = s.fleet.folds[machine].Placement(sid)
+	return underMachine, under, as, side, s.fleet.folds[machine].Via(sid)
 }
 
 // heldOnlySessions snapshots unclaimed cards before projecting the sessions held only by a supervisor or assistant.
@@ -2053,10 +2056,7 @@ func (s *Service) heldOnlySessions() map[[2]string]bool {
 		}
 	}
 	s.fleet.mu.Unlock()
-	return fleetinventory.HeldOnlySessions(snap, s.canonical, func(mid, sid string) (string, string, string) {
-		underMid, under, _, side := s.foldedUnderWithMachine(mid, sid)
-		return underMid, under, side
-	})
+	return fleetinventory.HeldOnlySessions(snap, s.canonical, s.foldPlace)
 }
 
 // cardStateChanged refreshes todo views and the direction tree when a card is routed, escalated, or resolved, even if

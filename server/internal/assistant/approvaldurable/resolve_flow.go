@@ -362,7 +362,14 @@ func (f ResolveFlow) EndPreparedByID(p ResolvePort, id, status, text, by string)
 	if !prepared {
 		return false
 	}
-	return f.EndPreparedIfBy(p, card, status, "", text, nil, by)
+	// A live prepared card exists even when an owner claim or another terminal
+	// callback wins the arbitration. Returning false here would send the root's
+	// lifecycle caller down its non-prepared fallback, which records a second
+	// cancellation and can remove the card while the owner apply is still in
+	// flight. The winner owns publication; losing the claim only means this
+	// caller has nothing further to finish.
+	f.EndPreparedIfBy(p, card, status, "", text, nil, by)
+	return true
 }
 
 // FinishPrepared publishes one terminal state and hands the original caller its

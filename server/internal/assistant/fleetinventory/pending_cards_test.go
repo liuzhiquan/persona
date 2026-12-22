@@ -39,6 +39,10 @@ func TestFileCardsUnderTheRowsOnTheWayUp(t *testing.T) {
 			t.Errorf("filed under %s: %+v, want the card once, folded under %s", sid, l, folded)
 		}
 	}
+	// the same rows wait only on a supervisor while that card is all they have (the direction tree's Agent rows)
+	if held := HeldOnlySessions([]proto.Interaction{card}, same, place); !held[[2]string{"mac", "s-agent"}] || !held[[2]string{"mac", "s-root"}] || !held[[2]string{"mac", "s-sub"}] {
+		t.Errorf("held-only sessions %v, want s-sub, s-agent and s-root", held)
+	}
 	got = FileCards([]proto.Interaction{card}, map[string]map[string]bool{"mac": {"s-root": true}}, same, place)
 	if len(got) != 1 || len(got[[2]string{"mac", "s-root"}]) != 1 {
 		t.Errorf("want only s-root: filed %v", got)

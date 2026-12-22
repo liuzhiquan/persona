@@ -2915,6 +2915,16 @@
       "description": "選んだ過去の会話をナレッジベースに読み込みます。"
     }
   },
+  "captures": {
+    "en": {
+      "name": "Quick capture",
+      "description": "Save a note or link immediately, without starting a conversation."
+    },
+    "ja": {
+      "name": "クイックメモ",
+      "description": "会話を開始せずに、メモやリンクをすぐに保存できます。"
+    }
+  },
   "health": {
     "en": {
       "name": "Health",

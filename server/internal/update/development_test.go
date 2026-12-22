@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +15,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/operations/backup"
 )
 
@@ -586,5 +589,20 @@ func TestDevelopmentResolveFloorPreview(t *testing.T) {
 				t.Fatalf("DevelopmentResolveFloorPreview() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// ValidBuildNumberMatchesDevicewire keeps this package's build-number rule and devicewire's validBuild in step.
+// The comparison lives here, not in devicewire: a contract package imports no business package, and update
+// imports assistantwire (which imports devicewire), so devicewire's test cannot import update without a cycle.
+func TestValidBuildNumberMatchesDevicewire(t *testing.T) {
+	commit := strings.Repeat("b", 40)
+	for _, n := range []int64{0, 42, -1, 202611230942, 202611239942, 202602290000, 202402290000, 202612312359, 202612312360,
+		999999999999, 100000000000, 99999999999, 1000000000000, -20261123094} {
+		_, err := ParseNumber(strconv.FormatInt(n, 10))
+		target := devicewire.DevelopmentBuild(commit, fmt.Sprintf("web-dev-%s-%d", commit[:12], n), n)
+		if got := target.Valid(); got != (err == nil) {
+			t.Errorf("ParseNumber(%d) = %v, devicewire says %v", n, err, got)
+		}
 	}
 }
