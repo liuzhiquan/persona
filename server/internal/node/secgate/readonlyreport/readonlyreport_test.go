@@ -177,6 +177,104 @@ func TestAllowedToolCoversEightToolAllowlist(t *testing.T) {
 	}
 }
 
+func TestReadonlyReportToolApprovals(t *testing.T) {
+	const approvalPrefix = "mcp_servers.persona_reports.tools."
+	checkApprovals := func(t *testing.T, enabled []string, approvals map[string]string, wantValue string) {
+		t.Helper()
+		if len(enabled) != 8 || len(approvals) != len(enabled) {
+			t.Fatalf("enabled tools = %v, approvals = %v", enabled, approvals)
+		}
+		for _, name := range enabled {
+			if !assistantwire.IsReadonlyReportTool(name) {
+				t.Fatalf("enabled tool %q is not allowlisted", name)
+			}
+			if approvals[name] != wantValue {
+				t.Fatalf("tool %q approval_mode = %q, want %q", name, approvals[name], wantValue)
+			}
+		}
+		for _, name := range assistantwire.ReadonlyReportToolNames {
+			if _, ok := approvals[name]; !ok {
+				t.Fatalf("allowlisted tool %q missing approval_mode", name)
+			}
+		}
+		for _, name := range []string{"task_plan", "a2a_send", "persona_settings"} {
+			if _, ok := approvals[name]; ok {
+				t.Fatalf("non-allowlisted tool %q received approval_mode", name)
+			}
+		}
+	}
+
+	args := Args(peerBinary)
+	if raw := strings.Join(args, " "); strings.Contains(raw, "default_tools_approval_mode") {
+		t.Fatalf("Args set a default tool approval mode: %s", raw)
+	}
+	overrides := map[string]string{}
+	for i := 0; i < len(args); i += 2 {
+		if args[i] != "-c" {
+			t.Fatalf("Args[%d] = %q, want -c", i, args[i])
+		}
+		key, value, ok := strings.Cut(args[i+1], "=")
+		if !ok {
+			t.Fatalf("Args[%d] = %q, want key=value", i+1, args[i+1])
+		}
+		if _, duplicate := overrides[key]; duplicate {
+			t.Fatalf("Args repeated override %q", key)
+		}
+		overrides[key] = value
+	}
+	var enabledArgs []string
+	if err := json.Unmarshal([]byte(overrides["mcp_servers.persona_reports.enabled_tools"]), &enabledArgs); err != nil {
+		t.Fatalf("Args enabled_tools: %v", err)
+	}
+	cliApprovals := map[string]string{}
+	for key, value := range overrides {
+		name, ok := strings.CutPrefix(key, approvalPrefix)
+		if !ok {
+			continue
+		}
+		name, ok = strings.CutSuffix(name, ".approval_mode")
+		if !ok || value != `"approve"` {
+			t.Fatalf("unexpected CLI tool override %q=%q", key, value)
+		}
+		cliApprovals[name] = value
+	}
+	checkApprovals(t, enabledArgs, cliApprovals, `"approve"`)
+
+	params := map[string]any{}
+	AddThreadConfig(params, peerBinary, "/custom/home", "token123")
+	config := params["config"].(map[string]any)
+	if raw, _ := json.Marshal(config); strings.Contains(string(raw), "default_tools_approval_mode") {
+		t.Fatalf("AddThreadConfig set a default tool approval mode: %s", raw)
+	}
+	enabledConfig, ok := config["mcp_servers.persona_reports.enabled_tools"].([]string)
+	if !ok {
+		t.Fatalf("thread enabled_tools = %T", config["mcp_servers.persona_reports.enabled_tools"])
+	}
+	threadApprovals := map[string]string{}
+	for key, value := range config {
+		name, ok := strings.CutPrefix(key, approvalPrefix)
+		if !ok {
+			continue
+		}
+		name, ok = strings.CutSuffix(name, ".approval_mode")
+		if !ok {
+			t.Fatalf("unexpected thread tool override %q", key)
+		}
+		approval, ok := value.(string)
+		if !ok {
+			t.Fatalf("thread tool approval %q = %T, want string", key, value)
+		}
+		threadApprovals[name] = approval
+	}
+	checkApprovals(t, enabledConfig, threadApprovals, "approve")
+
+	empty := map[string]any{}
+	AddThreadConfig(empty, peerBinary, "/custom/home", "")
+	if len(empty) != 0 {
+		t.Fatalf("empty token wrote params: %v", empty)
+	}
+}
+
 func TestGrantLifecycleDiscoveryAndLiveness(t *testing.T) {
 	reg := New()
 	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})

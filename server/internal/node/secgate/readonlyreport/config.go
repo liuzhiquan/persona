@@ -55,25 +55,30 @@ func UnavailableReason(goos string, readOnly bool, binary string, directRemote, 
 // Args returns the Codex config overrides for a directly launched read-only
 // thread. The token reaches only the reporting helper through env_vars; model
 // shell commands receive an empty value through shell_environment_policy.
+// Codex rejects unannotated MCP calls under read-only with approval policy
+// never, so each allowlisted reporting tool is approved individually.
 func Args(binary string) []string {
 	command, _ := json.Marshal(binary)
 	enabledTools, _ := json.Marshal(assistantwire.ReadonlyReportToolNames)
-	return []string{
+	args := []string{
 		"-c", "mcp_servers.persona_reports.command=" + string(command),
 		"-c", `mcp_servers.persona_reports.args=["mcp"]`,
 		"-c", `mcp_servers.persona_reports.env={PERSONA_TOOL_SET="readonly_reports",PERSONA_ASSISTANT="0",PERSONA_SESSION_ID="",PERSONA_A2A_TOKEN="",PERSONA_MCP_EXCLUDE_A2A="0"}`,
 		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","` + nodeclient.ReadonlyReportTokenEnv + `"]`,
 		"-c", `mcp_servers.persona_reports.enabled_tools=` + string(enabledTools),
-		"-c", `shell_environment_policy.set.` + nodeclient.ReadonlyReportTokenEnv + `=""`,
 	}
+	for _, name := range assistantwire.ReadonlyReportToolNames {
+		args = append(args, "-c", "mcp_servers.persona_reports.tools."+name+`.approval_mode="approve"`)
+	}
+	return append(args, "-c", `shell_environment_policy.set.`+nodeclient.ReadonlyReportTokenEnv+`=""`)
 }
 
-// AddThreadConfig adds the same scoped reporting MCP server and shell token
-// clearing to a prepared shared-daemon thread/start config. The
-// session-lifetime, reusable token rides in the reporting server's own
-// environment because the shared app-server does not share the pane's process
-// environment; model shell commands still receive an empty token through
-// shell_environment_policy.
+// AddThreadConfig adds the same scoped reporting MCP server, per-tool
+// approvals, and shell token clearing to a prepared shared-daemon thread/start
+// config. The session-lifetime, reusable token rides in the reporting server's
+// own environment because the shared app-server does not share the pane's
+// process environment; model shell commands still receive an empty token
+// through shell_environment_policy.
 func AddThreadConfig(params map[string]any, binary, home, token string) {
 	if params == nil || token == "" {
 		return
@@ -98,6 +103,9 @@ func AddThreadConfig(params map[string]any, binary, home, token string) {
 	config["mcp_servers.persona_reports.args"] = []string{"mcp"}
 	config["mcp_servers.persona_reports.env"] = env
 	config["mcp_servers.persona_reports.enabled_tools"] = slices.Clone(assistantwire.ReadonlyReportToolNames)
+	for _, name := range assistantwire.ReadonlyReportToolNames {
+		config["mcp_servers.persona_reports.tools."+name+".approval_mode"] = "approve"
+	}
 	config["shell_environment_policy.set."+nodeclient.ReadonlyReportTokenEnv] = ""
 }
 

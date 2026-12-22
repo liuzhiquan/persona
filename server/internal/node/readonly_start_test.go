@@ -120,13 +120,14 @@ func wantReadonlyReports(argv []string, binary string) []string {
 		return argv
 	}
 	enabledTools, _ := json.Marshal(assistantwire.ReadonlyReportToolNames)
-	return append(argv,
-		"-c", fmt.Sprintf("mcp_servers.persona_reports.command=%q", binary),
-		"-c", `mcp_servers.persona_reports.args=["mcp"]`,
+	argv = append(argv,
+		"-c", fmt.Sprintf("mcp_servers.persona_reports.command=%q", binary), "-c", `mcp_servers.persona_reports.args=["mcp"]`,
 		"-c", `mcp_servers.persona_reports.env={PERSONA_TOOL_SET="readonly_reports",PERSONA_ASSISTANT="0",PERSONA_SESSION_ID="",PERSONA_A2A_TOKEN="",PERSONA_MCP_EXCLUDE_A2A="0"}`,
-		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","PERSONA_READONLY_REPORT_TOKEN"]`,
-		"-c", `mcp_servers.persona_reports.enabled_tools=`+string(enabledTools),
-		"-c", `shell_environment_policy.set.PERSONA_READONLY_REPORT_TOKEN=""`)
+		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","PERSONA_READONLY_REPORT_TOKEN"]`, "-c", `mcp_servers.persona_reports.enabled_tools=`+string(enabledTools))
+	for _, name := range assistantwire.ReadonlyReportToolNames {
+		argv = append(argv, "-c", `mcp_servers.persona_reports.tools.`+name+`.approval_mode="approve"`)
+	}
+	return append(argv, "-c", `shell_environment_policy.set.PERSONA_READONLY_REPORT_TOKEN=""`)
 }
 
 func requireReadonlyReportGrant(t *testing.T, n *Node, token, session, mode string) {
