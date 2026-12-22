@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/github/internal/archive"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/connector"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/proto"
 )
@@ -19,6 +19,9 @@ import (
 var actionTools = []string{"github_comment", "github_review"}
 
 func (c *Connector) Actions() []proto.Tool {
+	if !c.canWrite() {
+		return nil
+	}
 	out := make([]proto.Tool, 0, len(actionTools))
 	for _, n := range actionTools {
 		t := toolPrompt(n)
@@ -37,20 +40,28 @@ type writeArgs struct {
 	Text string `json:"text"`
 }
 
-func atoi(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
-}
-
 func (a writeArgs) ref() string { return fmt.Sprintf("%s#%d", a.Repo, a.Number) }
 
 func parseWrite(name string, args json.RawMessage) (writeArgs, error) {
 	var a writeArgs
+	if name != "github_comment" && name != "github_review" {
+		return a, fmt.Errorf("unknown tool %s", name)
+	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return a, fmt.Errorf("invalid arguments: %v", err)
 	}
-	if m := threadRef.FindStringSubmatch(a.Chat); m != nil && a.Repo == "" && a.Number == 0 {
-		a.Repo, a.Number = m[1], atoi(m[2])
+	a.Repo = strings.TrimSpace(a.Repo)
+	a.Event = strings.TrimSpace(a.Event)
+	a.Chat = strings.TrimSpace(a.Chat)
+	if a.Chat != "" {
+		repo, number, ok := archive.CanonicalThread(a.Chat, ValidRepo)
+		if !ok {
+			return a, fmt.Errorf("chat must be owner/name#<number>")
+		}
+		if (a.Repo != "" && a.Repo != repo) || (a.Number != 0 && a.Number != number) {
+			return a, fmt.Errorf("chat and repo/number disagree")
+		}
+		a.Repo, a.Number = repo, number
 	}
 	if a.Body == "" {
 		a.Body = a.Text

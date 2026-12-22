@@ -389,13 +389,14 @@ test('2. BotMux visibility (show_botmux) and transcript format live in Agents se
 
   const model = createClient();
   let hubShowBotmux = true;
+  const recentUpdate = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
   const botmuxRaw = {
     session_id: 'bmx-1', machine_id: 'm1', manager: 'work', host: 'botmux',
-    pane_id: 'botmux:1', cwd: '/repo', repo_root: '/repo', state: 'idle', status: 'idle', updated_at: '2026-12-01T10:00:00Z'
+    pane_id: 'botmux:1', cwd: '/repo', repo_root: '/repo', state: 'idle', status: 'idle', updated_at: recentUpdate
   };
   const cliRaw = {
     session_id: 'cli-1', machine_id: 'm1', manager: 'work',
-    pane_id: 'herdr:1', cwd: '/repo', repo_root: '/repo', state: 'idle', status: 'idle', updated_at: '2026-12-01T10:00:00Z'
+    pane_id: 'herdr:1', cwd: '/repo', repo_root: '/repo', state: 'idle', status: 'idle', updated_at: recentUpdate
   };
   const repo = makeRepo(async (path, method, body) => {
     if (path === '/api/v1/agents/display-settings') {

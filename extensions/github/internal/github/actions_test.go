@@ -82,6 +82,7 @@ func TestBadWritesPostNothing(t *testing.T) {
 	for _, tc := range []struct{ name, args string }{
 		{"github_comment", `{"repo":"example-org/example-repo","number":12,"body":"  "}`},
 		{"github_comment", `{"repo":"../x","number":12,"body":"x"}`},
+		{"github_comment", `{"chat":"example-org/example-repo#12","repo":"example-org/other","number":12,"body":"x"}`},
 		{"github_review", `{"repo":"example-org/example-repo","number":12,"event":"MERGE"}`},
 		{"github_review", `{"repo":"example-org/example-repo","number":12,"event":"REQUEST_CHANGES"}`},
 	} {
@@ -98,6 +99,7 @@ func TestBadWritesPostNothing(t *testing.T) {
 func TestDescribeRefusesBadWrites(t *testing.T) {
 	for _, tc := range []struct{ name, args string }{
 		{"github_comment", `{"repo":"../x","number":12,"body":"x"}`},
+		{"github_comment", `{"chat":"example-org/example-repo#12","repo":"example-org/other","number":12,"body":"x"}`},
 		{"github_comment", `{"repo":"example-org/example-repo","number":12,"body":"  "}`},
 		{"github_review", `{"repo":"example-org/example-repo","number":12,"event":"MAYBE"}`},
 	} {

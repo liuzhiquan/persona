@@ -8,9 +8,13 @@
 //    does not have, and takes resource timing for its request spans' times only, and those only for a request
 //    without a query; for one with a query the times come from here too;
 //  - two of a response's headers: how it was encoded, and the Persona server's request id (the same id as its own log
-//    lines for that request).
+//    lines for that request);
+//  - how much of a request the page was hidden or frozen and the computer asleep (lib/rum/page-life.ts, #38414), so a
+//    request of a background tab is told from one held up on the network.
 //
 // Numbers and closed sets only; never a host, an address, a header's other values or a body. Never throws.
+
+import { pageLife, type PageLife } from "../rum/page-life";
 
 /** Response headers a request span carries, as `http.response.header.<name>`. */
 export const SPAN_RESPONSE_HEADERS = ["content-encoding", "x-request-id"];
@@ -242,4 +246,15 @@ function protocol(p: string | undefined): [string, string] | null {
   const m = /^(\D*)(\d.*)$/.exec(p);
   if (m) return [m[1] === "h" ? "http" : m[1], m[2]];
   return [p, "unknown"];
+}
+
+/** How much of a request, from start to end on the page's clock (performance.now()), the page was hidden or frozen and
+ *  the computer asleep, as `persona.page.hidden_ms`, `persona.page.frozen_ms` and `persona.page.slept_ms`; nothing
+ *  outside a browser or for a request whose start is not known. The page's clock, not the SDK's Unix times: the SDK
+ *  moves its time origin when it finds the clocks drifted (after a sleep), and a span's times then no longer say when
+ *  on the page's clock it ran. */
+export function awayAttributes(start: number | undefined, end: number, life: PageLife | null = pageLife()): Attrs {
+  if (!life || typeof start !== "number" || !Number.isFinite(start) || !Number.isFinite(end)) return {};
+  const away = life.away(start, end);
+  return { "persona.page.hidden_ms": away.hidden_ms, "persona.page.frozen_ms": away.frozen_ms, "persona.page.slept_ms": away.slept_ms };
 }

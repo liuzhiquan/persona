@@ -159,7 +159,8 @@ test('Wave 16 UI wiring: bottom-docked toasts, Inbox /retry, keep_seen_unread, C
   assert.match(toastSrc, /@Param dockedBottom:\s*boolean\s*=\s*false/);
   assert.match(indexSrc, /isWide:\s*this\.wide\(\)/);
   assert.match(overlayHostSrc, /dockedBottom:\s*!this\.isWide/);
-  assert.match(indexSrc, /toastBottomOffset:\s*toastBottomOffset\(this\.getUIContext\(\), this\.environment, this\.phoneBottomBarRoom\(\)\)/);
+  assert.match(indexSrc, /toastBottomOffset:\s*this\.overlayToastBottom\(\)/);
+  assert.match(indexSrc, /private overlayToastBottom\(\): number \{\s*try \{ return toastBottomOffset\(this\.getUIContext\(\), this\.environment, this\.phoneBottomBarRoom\(\)\)/);
   assert.match(overlayHostSrc, /bottomOffset:\s*this\.toastBottomOffset/);
   assert.match(routeStateSrc, /if \(keyboardVp > 0\) return 16;/);
   assert.match(readFileSync(new URL('../entry/src/main/ets/components/ShellBannerOverlayHost.ets', import.meta.url), 'utf8'), /windowHeightPx - environment\.safeBottomPx/);

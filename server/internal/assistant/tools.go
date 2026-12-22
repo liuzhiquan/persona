@@ -50,6 +50,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/assistant/task/recovery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/views"
@@ -3090,11 +3091,7 @@ func questionSummary(ix proto.Interaction) string {
 
 // sendParams are an agent_send's session.send parameters.
 func sendParams(session, text string, dismissNotice bool) map[string]any {
-	p := map[string]any{"session_id": session, "text": text}
-	if dismissNotice {
-		p["dismiss_notice"] = true
-	}
-	return p
+	return recovery.AgentSendParams(session, text, dismissNotice)
 }
 
 func silentRow(c proto.Session) bool          { return todoruntime.SilentRow(c) }

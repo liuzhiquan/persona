@@ -31,10 +31,15 @@ const index = 'pages/Index.ets';
 const nav = 'components/ShellNavigationHost.ets';
 const banner = 'components/ShellBannerOverlayHost.ets';
 const sheets = 'components/ShellTransientSheets.ets';
+const fold = 'components/ShellFoldWorkbenchHost.ets';
+const modals = 'components/ShellModalSheetsHost.ets';
+const routes = 'models/ShellRoutes.ets';
+const launch = 'models/ShellAgentLaunch.ets';
 const models = {
   'models/ShellNavigationCommands.ets': 'executeShellQuickCommand',
   'models/ShellPhoneNavigation.ets': 'ShellPhoneNavigation',
-  'models/ShellWorkstation.ets': 'ShellWorkstation'
+  'models/ShellWorkstation.ets': 'ShellWorkstation',
+  [routes]: 'ShellRoutes', [launch]: 'ShellAgentLaunch'
 };
 const components = {
   [nav]: {
@@ -42,6 +47,8 @@ const components = {
     ShellPeerSegment: 'compactPlaces', ShellDrawerLabel: 'spaceRowLabel', ShellAssistantLabel: 'assistantHeading',
     ShellTopScrim: 'phoneTopScrollScrim', ShellDrawerBackdrop: 'build'
   },
+  [fold]: { ShellFoldWorkbenchHost: 'build', ShellFoldTopPane: 'build', ShellFoldScreenPane: 'build' },
+  [modals]: { ShellModalSheetsHost: 'build' },
   [banner]: { ShellBannerOverlayHost: 'build' }, [sheets]: { ShellTransientSheets: 'build' }
 };
 const slots = {
@@ -52,6 +59,12 @@ const slots = {
   },
   ShellPeerTitle: { build: ['shellMenu'] }, ShellPhonePlaces: { build: ['compactPlaces', 'compactPlaces'] },
   ShellPeerSegment: { build: ['persona', 'agents'] }, ShellBannerOverlayHost: { build: ['demo', 'activeRecording'] },
+  ShellFoldWorkbenchHost: { build: ['panes'] }, ShellFoldTopPane: { build: ['navigation'] },
+  ShellFoldScreenPane: { build: ['screen'] },
+  ShellModalSheetsHost: {
+    quickPaletteSheet: ['palette'], groupEditorSheet: ['editor'], topicsSheetContent: ['topics'],
+    phoneSettings: ['settings'], directionPermissionsSheet: ['permissions'], inChatScreenSheetSystem: ['screen'], build: []
+  },
   ShellTransientSheets: { autoChatsSheetContent: ['autoChats'], build: [] }, TransientSheetTheme: { build: ['content'] }
 };
 function leaf(name) {
@@ -64,6 +77,10 @@ function leaf(name) {
 const leaves = Object.fromEntries(Object.entries(components).map(([path, entries]) =>
   [path, Object.keys(entries).map(name => `export ${leaf(name)}`).join('\n')]));
 leaves[sheets] += leaf('TransientSheetTheme');
+const anchors = ['quickPaletteSheet', 'groupEditorSheet', 'topicsSheetContent', 'phoneSettings',
+  'directionPermissionsSheet', 'backgroundActivitySheet', 'forwardPickerContent', 'inChatScreenSheetSystem'];
+leaves[modals] = leaves[modals].replace('build() {}',
+  `build() { ${anchors.map(name => `Column().bindSheet(true, this.${name}(), {})`).join('; ')} }`);
 for (const path of Object.keys(models)) leaves[path] = '';
 
 function wireIndex(source) {
@@ -598,6 +615,12 @@ test('imported ArkUI controls retain their original mount budget; types do not g
 
 test('builder slots keep exact per-builder counts, even when the fragment is already in HEAD', () => {
   for (const [path, from, to, error] of [
+    [modals, 'this.quickPaletteSheet()', 'this.phoneSettings()', /sheet phoneSettings: expected 1 anchors, got 2/],
+    [fold, 'this.panes()', 'this.panes(); Row().bindSheet(true, this.screen(), {})', /sheet screen: expected 0 anchors/],
+    [fold, 'this.panes()', 'this.panes(); this.panes()', /panes in build: expected 1 calls, got 2/],
+    [fold, 'this.navigation()', 'this.screen()', /navigation in ShellFoldTopPane.build/],
+    [modals, 'this.settings()', 'this.editor()', /settings in phoneSettings/],
+    [modals, 'this.palette()', 'const show = this.palette; show()', /invoke builder slot palette directly/],
     [nav, 'this.expandButton()', 'this.expandButton(); this.expandButton()', /expandButton in railShell: expected 1 calls, got 2/],
     [banner, 'this.activeRecording()', '/* this.activeRecording() */', /activeRecording in build: expected 1 calls, got 0/],
     [nav, 'this.compactPlaces()', '', /compactPlaces in ShellPhonePlaces.build: expected 2/],
@@ -618,6 +641,7 @@ test('non-UI model fragments cannot take UI dependencies or mount native or loca
       ["import { sidebarGroupColor } from '../components/SidebarConversationGroups';", /cannot import components\/SidebarConversationGroups/],
       ["import type { Page } from '../pages/Page';", /non-UI fragment cannot import pages\/Page/],
       ["import { CapsuleSegmentButtonV2 } from '@kit.ArkUI';", /non-UI fragment cannot import runtime symbols from package:@kit\.ArkUI/],
+      ["import { Button as Item } from '@ohos.arkui.component';", /non-UI fragment cannot import runtime symbols/],
       ["function render() { Text('extra') }", /non-UI fragment cannot mount Text/],
       ['function render() { ExistingSheet({}) }', /non-UI fragment cannot mount ExistingSheet/]
     ]) {
@@ -642,7 +666,7 @@ test('model imports come from Index only at extraction, then ratchet against eac
 test('not even a shared helper permits a new component or a fragment to import a host', () => {
   const shared = "import { sidebarGroupColor } from './SidebarConversationGroups';";
   const fromHost = "export { Conversation } from './Conversation';";
-  for (const path of [nav, banner, sheets, 'components/New.ets']) {
+  for (const path of [nav, banner, sheets, fold, modals, 'components/New.ets']) {
     for (const dep of [shared, fromHost]) {
       assert.match(checkTrees({ ...extractedIndex, [path]: (extractedIndex[path] ?? '') + dep }, { [index]: legacy }).join(),
         /cannot acquire a shell host dependency/);
@@ -653,7 +677,7 @@ test('not even a shared helper permits a new component or a fragment to import a
   }
 });
 
-test('all ten fragment mounts are required exactly once in their own Index builders', () => {
+test('all fragment mounts are required exactly once in their own Index builders', () => {
   const edit = fn => checkTrees({ ...extractedIndex, [index]: fn(extractedIndex[index]) }, extractedIndex).join('\n');
   for (const entries of Object.values(components)) {
     for (const name of Object.keys(entries)) {
@@ -686,4 +710,165 @@ test('landed fragments ratchet independently and cannot publish new actions anyw
     [nav, 'struct Extra { build() { ShellDrawerLabel({}) } }', /only Index can mount/],
     [banner, "import { ShellTopScrim } from './ShellNavigationHost';", /private Index fragment/]
   ]) assert.match(checkTrees({ ...extractedIndex, [path]: extractedIndex[path] + delta }, extractedIndex).join(), reason);
+});
+
+const dock = 'components/ConversationDecisionDock.ets';
+const dockModel = 'models/ConversationDecisionDockModel.ets';
+const pending = "import { AgentPendingCards } from './AgentPendingCards';";
+const dockWire = "import { ConversationDecisionDock, ConversationInteractionDock } from './ConversationDecisionDock';";
+const dockInput = "import { ConversationDecisionDockModel } from '../models/ConversationDecisionDockModel';";
+const priorDock = { ...extracted, [host]: pending + "import { UIContext } from '@kit.ArkUI';" + newHost.replace('struct Conversation {', `struct Conversation {
+    @Builder blockingContent() { AgentPendingCards() Button('More').onClick(() => this.more()) }
+    @Builder interactionContent() { Button('Retry').onClick(() => this.retry()) }`) };
+const dockSplit = {
+  ...extracted,
+  [host]: dockWire + dockInput + newHost.replace('struct Conversation {', `struct Conversation {
+    @Builder decisionDock() { ConversationDecisionDock({ dock: this.dock, history: this.branchReadOnlyComposer, editor: this.composer, tasks: this.taskDock, fallback: this.blockingContent }) }
+    @Builder interactionPane() { ConversationInteractionDock({ dock: this.dock, controls: this.interactionContent }) }
+    @LocalBuilder blockingContent() { Button('More').onClick(() => this.more()) }
+    @LocalBuilder interactionContent() { Button('Retry').onClick(() => this.retry()) }`),
+  [dock]: pending + dockInput + `
+    @ComponentV2 export struct ConversationDecisionDock {
+      @BuilderParam history: () => void;
+      @BuilderParam editor: () => void;
+      @BuilderParam tasks: () => void;
+      @BuilderParam fallback: () => void;
+      build() { Column() {
+        if (this.pendingHost === 'agent') { AgentPendingCards() this.history() this.editor() }
+        else { this.tasks() } this.fallback()
+      } }
+    }
+    @ComponentV2 export struct ConversationInteractionDock {
+      @BuilderParam controls: () => void;
+      build() { Column() { this.controls() } }
+    }`,
+  [dockModel]: `import type { UIContext } from '@kit.ArkUI';
+    @ObservedV2 export class ConversationDecisionDockModel {
+      @Trace height: number = 0;
+      measure(ui: UIContext): number { return ui.px2vp(this.height); }
+    }`
+};
+
+test('the decision dock inherits only the pending card; both action containers stay in Conversation', () => {
+  assert.deepEqual(checkTrees(dockSplit, priorDock), []);
+  assert.deepEqual(checkTrees(dockSplit, dockSplit), []);
+  const withoutModel = { ...dockSplit };
+  delete withoutModel[dockModel];
+  for (const before of [priorDock, dockSplit]) {
+    assert.match(checkTrees(withoutModel, before).join('\n'), /missing governed model/);
+  }
+  const cases = [];
+  for (const [file, from, to, error] of [
+    [dock, 'AgentPendingCards()', '', /split loses .*AgentPendingCards/],
+    [dock, 'AgentPendingCards()', 'AgentPendingCards() AgentPendingCards()', /new .*AgentPendingCards in build/],
+    [host, `Button('Retry').onClick(() => this.retry())`, '', /migration loses Button/],
+    [host, 'ConversationDecisionDock({', 'ConversationDecisionDock() ConversationDecisionDock({', /expected one direct ConversationDecisionDock/],
+    [host, 'interactionPane()', 'otherPane()', /expected one direct ConversationDecisionDock/],
+    [host, 'decisionDock() {', `decisionDock() { Button('More').onClick(() => this.more())`, /decisionDock wires the fragment/],
+    [host, 'editor: this.composer', 'editor: this.taskDock', /bind ConversationDecisionDock.editor directly/],
+    [host, 'controls: this.interactionContent', 'controls: this.blockingContent', /bind ConversationInteractionDock.controls directly/],
+    [host, 'dock: this.dock, history:', 'dock: this.other, history:', /bind ConversationDecisionDock.dock directly/],
+    [host, 'dock: this.dock, controls:', 'controls:', /bind ConversationInteractionDock.dock directly/],
+    [dock, dockInput, '', /expected one direct dock model input/],
+    [dock, dockInput, dockInput.replace('Model }', 'Model as Other }'), /do not alias imported UI/],
+    [dock, 'this.tasks() } this.fallback()', 'this.fallback() } this.tasks()', /tasks only in the non-agent branch/],
+    [dock, 'this.tasks() } this.fallback()', 'this.tasks() this.fallback() }', /fallback after the branch/],
+    [dock, "=== 'agent'", "=== 'assistant'", /tasks only in the non-agent branch/],
+    [dock, 'this.editor()', 'this.editor(this.dock)', /dock slot editor must be parameterless/],
+    [dock, 'this.editor()', 'this.editor() this.editor()', /expected 1 calls to slot editor in build, found 2/],
+    [dock, 'this.controls()', '', /expected 1 calls to slot controls in ConversationInteractionDock.build/],
+    [dock, 'this.tasks()', 'const extra = this.tasks;', /invoke slot tasks directly/],
+    [dock, 'this.history()', 'this.history() this.controls()', /expected 0 calls to slot controls in build/],
+    [dock, '@BuilderParam fallback', '@BuilderParam unexpected', /unexpected or missing @BuilderParam/],
+    [dock, pending, "import { AgentPendingCards as Cards } from './AgentPendingCards';", /do not alias imported UI/],
+    [dock, 'this.controls()', 'this.controls() const indirect = AgentPendingCards;', /do not alias imported control/],
+    [dock, 'this.controls()', 'this.controls() ConversationDecisionDock()', /only Conversation can mount/],
+  ]) {
+    const after = { ...dockSplit, [file]: dockSplit[file].replace(from, to) };
+    cases.push([after, priorDock, error, to || from]);
+  }
+  for (const code of [dockWire, dockInput, dockInput.replace('import', 'export')]) {
+    cases.push([{ ...dockSplit, 'components/Other.ets': code }, dockSplit, /only Conversation/, code]);
+  }
+  assertRejected(cases);
+});
+
+test('a landed dock and model reject UI aliases, new inputs, controls and presentation leaks even at HEAD', () => {
+  const cases = [];
+  for (const file of [dock, dockModel]) {
+    for (const [code, error] of [
+      ['this.ui.bindContentCover(true, this.body)', /keep bindContentCover in Conversation/],
+      ['AlertDialog.show({})', /keep AlertDialog\.show in Conversation/],
+      ['new CustomDialogController({})', /keep CustomDialogController in Conversation/],
+      ...['AlertDialog', 'ActionSheet', 'TextPickerDialog', 'DatePickerDialog', 'TimePickerDialog', 'CalendarPickerDialog']
+        .map(name => [`${name}?.show?.({})`, new RegExp(`keep ${name}\\.show in Conversation`)]),
+      ...['bindSheet', 'bindContextMenu', 'bindMenu', 'bindPopup', 'bindSelectionMenu', 'showAlertDialog', 'bindTips',
+        'openCustomDialog', 'openCustomDialogWithOptions', 'updateCustomDialog', 'closeCustomDialog', 'showDialog', 'showActionMenu']
+        .map(name => [`this.ui?.${name}?.()`, new RegExp(`keep ${name} in Conversation`)]),
+      ["import { Button as B } from '@kit.ArkUI'; B()", /no runtime ArkUI/],
+      ["import { ComposeListItem } from '@ohos.arkui.advanced.ComposeListItem';", /no runtime ArkUI/],
+      ['Button().onClick(() => this.more())', /keep page action/],
+      ['MenuItem({ action: () => this.onDismiss() })', /keep MenuItem/],
+      ["this.actionIds.push('extra')", /keep shell display rule/]
+    ]) {
+      const after = { ...dockSplit, [file]: dockSplit[file] + code };
+      cases.push([after, after, error, code]);
+    }
+    cases.push([{ ...dockSplit, [file]: dockSplit[file] + "import { other } from '../core/Other';" }, dockSplit, /new import core\/Other/, file]);
+  }
+  for (const [code, error] of [
+    ...['components/Other', 'pages/Index', 'features/Chat', 'modules/Other', 'components/ConversationControllers']
+      .map(name => [`import type { View } from '../${name}';`, /cannot import UI/]),
+    ["import { LengthMetrics } from '@kit.ArkUI';", /no runtime ArkUI/],
+    ["import type { Button } from '@kit.ArkUI';", /unapproved ArkUI types/],
+    ['@Builder function extra() {}', /cannot declare @Builder/],
+    ['@ComponentV2 struct Extra { build() {} }', /cannot declare @ComponentV2/],
+    ['Column() { Text(1) }', /cannot mount Column/],
+    ['Repeat<Item>(rows)', /cannot mount Repeat/]
+  ]) {
+    const after = { ...dockSplit, [dockModel]: dockSplit[dockModel] + code };
+    cases.push([after, after, error, code]);
+  }
+  assertRejected(cases);
+});
+
+test('governed fragments reject content covers, dialogs and action menus before and after extraction', () => {
+  const cases = [];
+  for (const path of [fold, modals, routes, launch]) {
+    for (const api of ['bindContentCover', 'openCustomDialog', 'showDialog', 'showActionMenu']) {
+      const receiver = api === 'bindContentCover' ? 'Row()' : 'promptAction';
+      const files = { ...extractedIndex, [path]: extractedIndex[path] + ` function extra() { ${receiver}.${api}({}) }` };
+      // Even a landed copy containing the call must not grandfather it.
+      for (const before of [{ [index]: legacy }, extractedIndex, files]) {
+        cases.push([files, before, new RegExp(`unexpected presentation ${api}`), `${path}: ${api}`]);
+      }
+    }
+  }
+  assertRejected(cases);
+});
+
+test('workbench and modal inputs are private and new model budgets are independent', () => {
+  const dep = "import { ResourceRow } from './Wire';";
+  const base = { [index]: dep.replace('./Wire', '../models/Wire') + legacy };
+  const tree = { ...extractedIndex, [launch]: dep,
+    [fold]: "import { ShellWorkstation } from '../models/ShellWorkstation';" + leaves[fold],
+    [modals]: "import { ShellRoutes } from '../models/ShellRoutes';" + leaves[modals] };
+  assert.deepEqual(checkTrees(tree, base), []);
+  assert.deepEqual(checkTrees(tree, tree), []);
+  assert.match(checkTrees({ ...tree, [launch]: '', [routes]: dep }, tree).join(), /ShellRoutes.*new import models\/Wire.ResourceRow/);
+  for (const [path, code, failure] of [
+    [fold, "import { ShellRoutes } from '../models/ShellRoutes';", /private Index fragment/],
+    [modals, "import { ShellWorkstation } from '../models/ShellWorkstation';", /private Index fragment/],
+    [fold, "function add() { Button('extra').onClick(() => this.openNew()) }", /fragment cannot publish/],
+    [modals, 'function add() { Menu() {} }', /new action/],
+    [modals, 'function extra() { Row().bindPopup(true, {}) }', /unexpected presentation bindPopup/],
+    [modals, 'function extra() { Row().bindSheet?.(true, content) }', /unexpected optional presentation bindSheet/],
+    [fold, "function extra() { Button('Close') }", /fragment cannot publish Button/],
+    [fold, "function extra() { Button('Close').onClick(() => this.dismiss()) }", /keep Button in Index/],
+    [fold, "import { Panel } from './Panel'; const Alt = enabled ? other() : Panel;", /indirect mounts/],
+    [modals, "import { Sheet } from '@kit.ArkUI'; const Alt = enabled ? other() : Sheet;", /indirect mounts/]
+  ]) {
+    const changed = { ...tree, [path]: code + tree[path] };
+    for (const before of [base, changed]) assert.match(checkTrees(changed, before).join(), failure);
+  }
 });

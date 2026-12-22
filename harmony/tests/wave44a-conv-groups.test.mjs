@@ -513,12 +513,12 @@ test('grouped headers alone own activation, menus and visibility; branch tasks a
 
   let selected = binding.value;
   client.target = (row = selected) => row.key();
-  Object.assign(page, { routeRow: () => selected, detailModel: client, visibilityEpoch: 0, rowVisibility: new Map(), mainRowVisible: 0,
+  Object.assign(page, { routeRow: () => selected, detailModel: client, visibilityEpoch: 0, routes: { rowVisibility: new Map() }, mainRowVisible: 0,
     peer: () => 0, wide: () => true, rail: () => false });
   for (const row of [selected, main]) row.raw = JSON.stringify({ ...row.data(), navigation_root: true });
   page.sidebarRowVisible(selected, 0.5); assert.equal(page.hideChatTitle('conversation', ''), false);
   page.sidebarRowVisible(selected, 1); assert.equal(page.hideChatTitle('conversation', ''), true);
-  page.sidebarRowVisible(selected, -1); assert.equal(page.hideChatTitle('conversation', ''), false); assert.equal(page.rowVisibility.size, 0);
+  page.sidebarRowVisible(selected, -1); assert.equal(page.hideChatTitle('conversation', ''), false); assert.equal(page.routes.rowVisibility.size, 0);
   selected = main; page.sidebarRowVisible(main, 1); assert.equal(page.hideChatTitle('conversation', ''), false);
   page.mainRowVisible = 1; assert.equal(page.hideChatTitle('conversation', ''), true);
 
@@ -534,7 +534,7 @@ test('grouped headers alone own activation, menus and visibility; branch tasks a
   assert.match(branch, /\.onVisibleAreaChange\([^\n]*onHeaderVisibility[^\n]*\n\s*\.onDisAppear\([^\n]*onHeaderVisibility\(false, 0\)\)\s*if [^\n]*\{\s*DirectionBranchContents\(/);
   assert.match(pageSource, /content: \(\) => \{ this\.wideSidebarMainLabel\(\); \}/, 'startup requires a receiver-bound builder');
   assert.doesNotMatch(pageSource, /content: this\.wideSidebarMainLabel\b/);
-  assert.match(pageSource, /home: 'main', selected: this\.isMainChatSelected\(\)[\s\S]*?onHeaderVisibility:[^\n]*this\.mainRowVisible = visible \? ratio : 0/);
+  assert.match(pageSource, /home: 'main', selected: this\.routes\.isMainChatSelected\(\)[\s\S]*?onHeaderVisibility:[^\n]*this\.mainRowVisible = visible \? ratio : 0/);
 });
 
 test('wide sidebar uses the ordinary conversation icon until direction icons are enabled', () => {

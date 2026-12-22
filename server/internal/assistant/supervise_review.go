@@ -287,7 +287,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 			if r := parkMisrouteRefusal(a); r != "" {
 				return taskReviewCall{}, errors.New(r)
 			}
-			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true)
+			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true, parkDeploymentAdmission{})
 			if err != nil {
 				return taskReviewCall{}, err
 			}
@@ -576,9 +576,6 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", ferr
 		}
 		if err := s.acceptedGapError(ctx, t, a.Checks, note, a.Reason, gapDisposition); err != nil {
-			return "", err
-		}
-		if err := s.acceptLandingGuards(ctx, t, a, a.Checks, readonly); err != nil {
 			return "", err
 		}
 	}

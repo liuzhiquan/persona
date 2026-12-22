@@ -100,7 +100,7 @@ export interface ShareHandoffEnvelope {
   token: string;
   createdAtMs: number;
   expiresAtMs: number;
-  mode: ShareDraftMode;
+  mode: 'draft';
   autoSend: false;
   targetProfileId: string;
   targetManagerId: string;
@@ -118,6 +118,14 @@ export interface ShareHandoffEnvelope {
   todoLocation: string;
   urls: string[];
   emails: string[];
+}
+
+/** A process-local handle. Only the envelope and lease identity live in the WAL. */
+export interface ShareHandoffClaim {
+  envelope: ShareHandoffEnvelope;
+  until: number;
+  acknowledge: () => Promise<boolean>;
+  release: () => Promise<boolean>;
 }
 
 export interface ConsumedHandoffToken {
@@ -138,16 +146,19 @@ const AUTHORITY_AT_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*@/i;
 const FORBIDDEN_SYSTEM_PATH_RE = /(?:^|\/)(?:etc|proc|sys|dev|root|system|vendor)(?:\/|$)|\/data\/(?:local|system)(?:\/|$)/i;
 
 function cleanBoundedText(raw: string, maxChars: number): string {
-  const stripped = (raw || '')
+  if (typeof raw !== 'string') return '';
+  const stripped = raw
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .trim();
   if (!stripped) return '';
-  const chars = Array.from(stripped);
-  return chars.length > maxChars ? chars.slice(0, maxChars).join('') : stripped;
+  // A full prefix of surrogate pairs can fill both budgets with more input still to come.
+  const bounded = stripped.length <= maxChars ? stripped :
+    Array.from(stripped.slice(0, maxChars * 2)).slice(0, maxChars).join('');
+  return bounded.replace(/[\ud800-\udbff]$/, '');
 }
 
 function cleanSingleLineId(raw: string): string {
-  const trimmed = (raw || '').trim();
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed || trimmed.length > MAX_SHARE_EXT_ID || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return '';
   }
@@ -190,10 +201,12 @@ function isValidShareHttpAuthority(authority: string): boolean {
 
 /** Validate an HTTP(S) share URL, rejecting control characters, whitespace, backslashes, authority `@`, and invalid hosts/ports. */
 export function isSafeShareHttpUrl(raw: string): boolean {
-  const trimmed = (raw || '').trim();
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed || trimmed.length > MAX_SHARE_EXT_URL) return false;
   if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
   if (AUTHORITY_AT_RE.test(trimmed)) return false;
+  const decoded = decodeUriRepeatedly(trimmed);
+  if (!decoded || /[\u0000-\u001f\u007f\\]/.test(decoded)) return false;
   const lower = trimmed.toLowerCase();
   const prefixLen = lower.startsWith('https://') ? 8 : (lower.startsWith('http://') ? 7 : 0);
   if (!prefixLen) return false;
@@ -211,7 +224,7 @@ export function isSafeShareHttpUrl(raw: string): boolean {
 }
 
 export function sanitizeShareHttpUrl(raw: string): string {
-  const trimmed = (raw || '').trim();
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   return isSafeShareHttpUrl(trimmed) ? trimmed : '';
 }
 
@@ -265,12 +278,13 @@ function canonicalizeUriPathForSystemCheck(lowerUri: string): string {
 
 /**
  * Validate a shared local media/file/fd URI.
- * Allows HarmonyOS media library, DataShare, sandbox storage, content, and fd URIs while rejecting
+ * Allows HarmonyOS media library, DataShare, sandbox storage and legacy fd metadata while rejecting
  * traversal (including double-encoded `%252e%252e`), authority `@`, host-based `file://<host>/...`,
  * script schemes, and sensitive system paths such as `file:///etc/`.
  */
 export function isSafeSharedMediaUri(raw: string): boolean {
-  const uri = (raw || '').trim();
+  if (typeof raw !== 'string' || raw !== raw.trim()) return false;
+  const uri = raw;
   if (!uri || uri.length > MAX_SHARE_EXT_URI) return false;
   if (/[\u0000-\u001f\u007f]/.test(uri)) return false;
   if (uri.includes('..') || uri.includes('\\')) return false;
@@ -291,18 +305,23 @@ export function isSafeSharedMediaUri(raw: string): boolean {
     return false;
   }
 
-  if (/^fd:\/\/\d+$/i.test(lower)) return true;
-  if (lower.startsWith('file://media/')) return true;
-  if (lower.startsWith('datashare:///media/')) return true;
-  if (lower.startsWith('file://docs/')) return true;
-  if (lower.startsWith('content://')) return true;
-  if (/^file:\/\/\/data\/storage\/el[1-5](?:\/|$)/i.test(lower)) return true;
-  if (/^file:\/\/[a-z0-9][a-z0-9._-]{1,127}\/data\/storage\/el[1-5](?:\/|$)/i.test(decoded)) return true;
+  // Match the original authority, not a decoded lookalike. Only provider URIs may
+  // cross the external Want boundary; fd metadata is never opened or persisted.
+  if (/^fd:\/\/\d+$/i.test(uri)) return true;
+  if (/%(?:25)*(?:2f|5c)/i.test(uri) || /\/\.(?:\/|$)/.test(decoded)) return false;
+  if (/^file:\/\/(media|docs)\/[^/?#]/i.test(uri) || /^datashare:\/\/\/media\/[^/?#]/i.test(uri)) return true;
+  if (/^file:\/\/(?:[a-z0-9][a-z0-9._-]{1,127})?\/data\/storage\/el[1-5]\/(base|distributedfiles)\/[^/?#]/i.test(uri)) {
+    return !/[?#]/.test(uri);
+  }
   return false;
 }
 
+export function isSharedProviderUri(uri: string): boolean {
+  return /^(?:file:\/\/(?:media|docs)\/|datashare:\/\/\/media\/)/i.test(uri) && isSafeSharedMediaUri(uri);
+}
+
 export function sanitizeSharedMediaUri(raw: string): string {
-  const trimmed = (raw || '').trim();
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   return isSafeSharedMediaUri(trimmed) ? trimmed : '';
 }
 
@@ -321,7 +340,7 @@ function decodeUriOnce(raw: string): string | undefined {
  * (`FILE://...`, `?width=100`, single-encoded filename chars) collapse cleanly.
  */
 export function canonicalSharedMediaKey(raw: string): string {
-  const trimmed = (raw || '').trim();
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) return '';
   const sepIdx = trimmed.indexOf('://');
   if (sepIdx < 0) {
@@ -359,22 +378,29 @@ export function extractUriFileName(uri: string): string {
   }
 }
 
+const IMAGE_UTDS: readonly string[] = ['general.image', 'general.png', 'general.jpeg', 'general.heic',
+  'general.heif', 'com.google.webp', 'general.gif', 'general.tiff', 'com.microsoft.bmp'];
+
+/** Normalize the SDK identifiers and the MIME aliases supplied by older senders. */
+export function normalizeShareUtd(raw: string): string {
+  if (typeof raw !== 'string' || raw.length > 128) return '';
+  const type = raw.trim().toLowerCase();
+  if (type === 'image/*') return 'general.image';
+  if (type === 'image/jpg' || type === 'general.jpg') return 'general.jpeg';
+  if (type === 'image/webp' || type === 'general.webp') return 'com.google.webp';
+  if (type === 'image/bmp') return 'com.microsoft.bmp';
+  if (type === 'application/pdf' || type === 'general.pdf' || type === 'com.adobe.pdf') return 'com.adobe.pdf';
+  if (type === 'general.text' || type === 'general.plain-text' || /^text\/plain(?:;\s*charset=utf-8)?$/.test(type)) return 'general.plain-text';
+  if (type === 'general.hyperlink' || type === 'general.url' || type === 'text/uri-list') return 'general.hyperlink';
+  if (type === 'general.file' || type === 'general.file-uri' || type === 'application/octet-stream') return 'general.file';
+  const image = type.replace(/^image\//, 'general.');
+  return IMAGE_UTDS.includes(image) ? image : '';
+}
+
 export function isImageMediaHint(uri: string, utd: string = ''): boolean {
-  const normUtd = (utd || '').trim().toLowerCase();
-  if (
-    normUtd.includes('image') ||
-    normUtd === 'general.png' ||
-    normUtd === 'general.jpeg' ||
-    normUtd === 'general.heic' ||
-    normUtd === 'general.webp'
-  ) {
-    return true;
-  }
-  const lowerUri = (uri || '').trim().toLowerCase();
-  if (lowerUri.startsWith('file://media/photo/') || lowerUri.startsWith('datashare:///media/photo/')) {
-    return true;
-  }
-  return IMAGE_EXT_RE.test(lowerUri);
+  const type = normalizeShareUtd(utd);
+  if (type && type !== 'general.file') return IMAGE_UTDS.includes(type);
+  return !utd || type === 'general.file' ? IMAGE_EXT_RE.test(uri) || /^(?:file:\/\/media|datashare:\/\/\/media)\/photo\//i.test(uri) : false;
 }
 
 function formatBaseDraft(title: string, text: string, url: string): string {
@@ -409,7 +435,8 @@ function readStringParam(params: Record<string, Object> | undefined, keys: reado
 export function normalizeShareExtensionPayload(
   records: readonly ShareRecordInput[],
   fallbackUri: string = '',
-  fallbackParams?: Record<string, Object>
+  fallbackParams?: Record<string, Object>,
+  providerOnly: boolean = false
 ): ShareExtensionPayload {
   let title = '';
   let url = '';
@@ -424,20 +451,24 @@ export function normalizeShareExtensionPayload(
   let scannedCount = 0;
 
   const recordRejectedUri = (raw: string): void => {
-    const clipped = cleanBoundedText(raw, MAX_SHARE_EXT_URI);
+    const clipped = providerOnly ? 'unsupported:' + String(rejectedUris.length) : cleanBoundedText(raw, MAX_SHARE_EXT_URI);
     if (clipped && !rejectedUris.includes(clipped) && rejectedUris.length < MAX_SHARE_EXT_RECORDS) {
       rejectedUris.push(clipped);
     }
   };
 
   const considerUri = (rawUri: string, rawUtd: string, rawTitle: string): void => {
-    const trimmed = (rawUri || '').trim();
-    if (!trimmed) return;
+    if (typeof rawUri !== 'string' || !rawUri) return;
+    const trimmed = rawUri;
     if (isSafeShareHttpUrl(trimmed)) {
       if (!url) url = trimmed;
       return;
     }
-    if (isSafeSharedMediaUri(trimmed)) {
+    if (providerOnly && !isSharedProviderUri(trimmed)) {
+      recordRejectedUri(trimmed);
+      return;
+    }
+    if (isSafeSharedMediaUri(trimmed) && rawUtd !== 'general.hyperlink') {
       const mediaKey = canonicalSharedMediaKey(trimmed);
       if (!mediaKey) {
         recordRejectedUri(trimmed);
@@ -483,16 +514,22 @@ export function normalizeShareExtensionPayload(
     const recTitle = cleanBoundedText(rec.title || '', MAX_SHARE_EXT_TITLE);
     const recContent = cleanBoundedText(rec.content || '', MAX_SHARE_EXT_TEXT);
     const recDesc = cleanBoundedText(rec.description || '', MAX_SHARE_EXT_TEXT);
-    const recUtd = cleanBoundedText(rec.utd || '', 128);
+    const recUtd = normalizeShareUtd(rec.utd || '');
+    if (rec.utd && !recUtd) {
+      if (rec.uri) recordRejectedUri(rec.uri);
+      continue;
+    }
 
     if (!title && recTitle) title = recTitle;
     if (rec.uri) {
       considerUri(rec.uri, recUtd, recTitle);
     }
     if (recContent) {
-      if (isSafeShareHttpUrl(recContent)) {
+      if (recUtd === 'general.hyperlink' && !isSafeShareHttpUrl(recContent)) {
+        recordRejectedUri(recContent);
+      } else if (isSafeShareHttpUrl(recContent)) {
         if (!url) url = recContent;
-      } else if (/^(javascript|data|vbscript):/i.test(recContent)) {
+      } else if (/^(javascript|data|vbscript|file|fd|content|datashare|https?):/i.test(recContent)) {
         recordRejectedUri(recContent);
       } else if (!textParts.includes(recContent)) {
         textParts.push(recContent);
@@ -522,7 +559,7 @@ export function normalizeShareExtensionPayload(
     if (paramText && !textParts.includes(paramText)) {
       if (isSafeShareHttpUrl(paramText)) {
         if (!url) url = paramText;
-      } else if (/^(javascript|data|vbscript):/i.test(paramText)) {
+      } else if (/^(javascript|data|vbscript|file|fd|content|datashare|https?):/i.test(paramText)) {
         recordRejectedUri(paramText);
       } else {
         textParts.push(paramText);
@@ -569,6 +606,18 @@ export function normalizeShareExtensionPayload(
     scanTruncated: scanTruncated,
     draftText: draftText
   };
+}
+
+/** Only OS-granted provider URIs may enter from another application. In particular,
+ * a sender cannot ask the receiver to read its own fd or private sandbox path. */
+export function normalizeIncomingShare(records: readonly ShareRecordInput[], fallbackUri: string = '',
+  params?: Record<string, Object>): ShareExtensionPayload {
+  if (!Array.isArray(records) || records.length > MAX_SHARE_EXT_RECORDS) return normalizeShareExtensionPayload([]);
+  const payload = normalizeShareExtensionPayload(records, fallbackUri, params, true);
+  if (payload.scanTruncated || payload.overflowMediaCount) {
+    return normalizeShareExtensionPayload([]);
+  }
+  return payload;
 }
 
 export function formatMediaFallbackSummary(mediaItems: readonly ShareMediaItem[], overflowCount: number = 0): string {
@@ -621,7 +670,7 @@ export function formatSharedMediaUrisSummary(mediaUris: readonly string[]): stri
  * merged with recomputed overflow via `Math.max`.
  */
 export function hydrateSharePayloadFromSerializedJson(rawJson: string): ShareExtensionPayload {
-  if (!rawJson || !rawJson.trim()) {
+  if (!rawJson || rawJson.length > 262144 || !rawJson.trim()) {
     return normalizeShareExtensionPayload([]);
   }
   let parsed: Record<string, Object> | undefined;
@@ -1016,9 +1065,9 @@ export function buildShareHandoffEnvelope(
   nowMs: number = Date.now()
 ): ShareHandoffEnvelope {
   const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
-  const safeToken = cleanSingleLineId(token) || 'handoff-' + String(safeNow);
+  const safeToken = state.payload.scanTruncated || state.payload.overflowMediaCount > 0 ||
+    state.payload.mediaUris.length > MAX_SHARE_EXT_MEDIA_URIS ? '' : cleanSingleLineId(token);
   const target = findSelectedShareTarget(state);
-  const safeMode: ShareDraftMode = state.mode === 'todo' ? 'todo' : state.mode === 'send' ? 'send' : 'draft';
   const safeDraft = cleanBoundedText(state.draftText, MAX_SHARE_EXT_DRAFT_TEXT);
   const safeTodoTitle = cleanBoundedText(state.todoTitle || safeDraft, MAX_SHARE_EXT_TODO_TITLE);
 
@@ -1027,7 +1076,7 @@ export function buildShareHandoffEnvelope(
     token: safeToken,
     createdAtMs: safeNow,
     expiresAtMs: safeNow + SHARE_HANDOFF_TTL_MS,
-    mode: safeMode,
+    mode: 'draft',
     autoSend: false,
     targetProfileId: cleanSingleLineId(target.profileId),
     targetManagerId: cleanSingleLineId(target.managerId),
@@ -1036,7 +1085,7 @@ export function buildShareHandoffEnvelope(
     title: cleanBoundedText(state.payload.title, MAX_SHARE_EXT_TITLE),
     text: cleanBoundedText(state.payload.text, MAX_SHARE_EXT_TEXT),
     url: sanitizeShareHttpUrl(state.payload.url),
-    mediaUris: dedupeSafeMediaUris(state.payload.mediaUris),
+    mediaUris: state.payload.mediaUris.slice(),
     ocrText: cleanBoundedText(state.ocrText, MAX_SHARE_EXT_OCR_TEXT),
     draftText: safeDraft,
     todoTitle: safeTodoTitle,
@@ -1058,14 +1107,24 @@ export function serializeShareHandoffEnvelope(envelope: ShareHandoffEnvelope): s
   return JSON.stringify(envelope);
 }
 
-export function parseShareHandoffEnvelope(raw: string, nowMs: number = Date.now()): ShareHandoffEnvelope | undefined {
+export function parseShareHandoffEnvelope(
+  raw: string,
+  nowMs: number = Date.now(),
+  allowExpired: boolean = false
+): ShareHandoffEnvelope | undefined {
   if (!raw || raw.length > 65536) return undefined;
   try {
     const parsed = JSON.parse(raw) as Record<string, Object>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
     if (parsed['version'] !== 1) return undefined;
     const token = cleanSingleLineId(typeof parsed['token'] === 'string' ? (parsed['token'] as string) : '');
-    if (!token) return undefined;
+    if (!token || token !== parsed['token']) return undefined;
+    for (const key of ['targetProfileId', 'targetManagerId', 'targetMachineId', 'targetSessionId']) {
+      const value = parsed[key];
+      if (typeof value !== 'string' || value !== cleanSingleLineId(value)) return undefined;
+    }
+    if ((!parsed['targetProfileId'] && (parsed['targetManagerId'] || parsed['targetMachineId'])) ||
+      !!parsed['targetMachineId'] !== !!parsed['targetSessionId']) return undefined;
 
     const createdAtMs = typeof parsed['createdAtMs'] === 'number' && Number.isFinite(parsed['createdAtMs'])
       ? Math.floor(parsed['createdAtMs'] as number)
@@ -1074,10 +1133,11 @@ export function parseShareHandoffEnvelope(raw: string, nowMs: number = Date.now(
       ? Math.floor(parsed['expiresAtMs'] as number)
       : 0;
     const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
-    if (createdAtMs <= 0 || expiresAtMs <= 0 || expiresAtMs <= safeNow) return undefined;
+    if (createdAtMs !== parsed['createdAtMs'] || expiresAtMs !== parsed['expiresAtMs'] ||
+      createdAtMs <= 0 || createdAtMs > safeNow || expiresAtMs <= createdAtMs ||
+      (!allowExpired && expiresAtMs <= safeNow) ||
+      expiresAtMs - createdAtMs > SHARE_HANDOFF_TTL_MS) return undefined;
 
-    const rawMode = parsed['mode'];
-    const mode: ShareDraftMode = rawMode === 'todo' ? 'todo' : rawMode === 'send' ? 'send' : 'draft';
 
     const readStr = (key: string, maxLen: number): string => {
       const val = parsed[key];
@@ -1093,7 +1153,10 @@ export function parseShareHandoffEnvelope(raw: string, nowMs: number = Date.now(
       return out;
     };
 
+    const media = parsed['mediaUris'];
+    if (!Array.isArray(media) || media.length > MAX_SHARE_EXT_MEDIA_URIS) return undefined;
     const mediaUris = dedupeSafeMediaUris(readStrArr('mediaUris'));
+    if (mediaUris.length !== media.length || mediaUris.some((uri: string, i: number): boolean => uri !== media[i])) return undefined;
     const urls = readStrArr('urls')
       .map((u: string): string => sanitizeShareHttpUrl(u))
       .filter((u: string): boolean => u.length > 0)
@@ -1119,7 +1182,7 @@ export function parseShareHandoffEnvelope(raw: string, nowMs: number = Date.now(
       token: token,
       createdAtMs: createdAtMs,
       expiresAtMs: expiresAtMs,
-      mode: mode,
+      mode: 'draft',
       // Always force autoSend=false on deserialize/replay so cold opens never auto-send.
       autoSend: false,
       targetProfileId: cleanSingleLineId(readStr('targetProfileId', MAX_SHARE_EXT_ID)),
@@ -1161,7 +1224,7 @@ export function parseConsumedHandoffTokens(raw: string, nowMs: number = Date.now
         ? Math.floor(row['consumedAtMs'] as number)
         : 0;
       if (!token || consumedAtMs <= 0) continue;
-      if (safeNow - consumedAtMs > SHARE_HANDOFF_CONSUMED_TTL_MS) continue;
+      if (safeNow - consumedAtMs >= SHARE_HANDOFF_CONSUMED_TTL_MS) continue;
       if (seen.has(token)) continue;
       seen.add(token);
       out.push({ token: token, consumedAtMs: consumedAtMs });
@@ -1218,7 +1281,7 @@ export function consumeShareHandoffFromStoreState(
     };
   }
 
-  if (cleanExpected && envelope.token !== cleanExpected) {
+  if (expectedToken !== cleanExpected || (cleanExpected && envelope.token !== cleanExpected)) {
     return {
       envelope: undefined,
       duplicate: consumedSet.has(cleanExpected),

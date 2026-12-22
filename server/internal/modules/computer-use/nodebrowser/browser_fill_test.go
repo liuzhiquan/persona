@@ -67,6 +67,7 @@ type fakeEgo struct {
 
 func newFakeEgo(t *testing.T, p1 string) *fakeEgo {
 	t.Helper()
+	withDarwinBrowser(t)
 	nodeBin, err := osexec.LookPath("node")
 	if err != nil {
 		t.Skip("node is needed for the fake ego")

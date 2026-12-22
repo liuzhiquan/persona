@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -116,7 +117,7 @@ func unconfirmedStartFailure(err error) bool {
 }
 
 func definiteRecordedStartFailure(err error) bool {
-	return startfailure.AutoRetryClearsRecordedAttempt(true, startfailure.RecordedStartFailure(err), unconfirmedStartFailure(err))
+	return permconfirm.IsUnstartable(err) || startfailure.AutoRetryClearsRecordedAttempt(true, startfailure.RecordedStartFailure(err), unconfirmedStartFailure(err))
 }
 
 func (s *Service) parkReconnectStart(ctx context.Context, t PlanTask, retry bool) bool {

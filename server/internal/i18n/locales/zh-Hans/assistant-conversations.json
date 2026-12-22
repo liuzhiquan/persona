@@ -26,6 +26,8 @@
   "speed_not_applied": "预设的 {speed} 速度没有生效：只有新开的 Codex 对话能以更快的速度启动。",
   "pin_requested": "首轮结束后，Persona 会请你确认是否将这段对话设为方向。",
   "pin_save_failed": "未能保存将这段对话设为方向的请求。",
+  "input_unconfirmed": "「{conversation}」里排队的一条消息可能没送到。请看一下对话：没有的话，重发或把它从队列里删掉。",
+  "input_unconfirmed_title": "一条消息可能没送到",
   "main_chat": "主对话",
   "relay_setup_held_title": "消息已暂停：启动器不可用",
   "relay_setup_held_launcher": "发往「{conversation}」的消息已暂停，因为启动器「{launcher}」缺失或不可用。请修复该启动器或为这段对话更换其他启动器以恢复投递。",

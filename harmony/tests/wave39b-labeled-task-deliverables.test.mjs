@@ -552,10 +552,10 @@ test('UI components wire CardLinksView and DelegateNotes across escalated permis
   assert.match(devicePageSrc, /InteractionDecisionForm\(\{[\s\S]*onScopedLink:/);
 
   const indexSrc = readEts('pages/Index.ets');
-  assert.match(indexSrc, /assistantCardResource\(address,\s*this\.model\.profile\.id,\s*manager \|\|/);
-  assert.match(indexSrc, /this\.model\.pendingXiaoYiRoute = JSON\.stringify\(xiaoYiRoute\)/);
+  assert.match(readEts('models/ShellRoutes.ets'), /assistantCardResource\(address,\s*this\.model\.profile\.id,\s*manager \|\|/);
+  assert.match(readEts('models/ShellRoutes.ets'), /this\.model\.pendingXiaoYiRoute = JSON\.stringify\(xiaoYiRoute\)/);
   assert.match(indexSrc, /onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\)\s*=>\s*this\.openReader\(address,\s*manager\)/);
-  assert.match(indexSrc, /PhoneBackgroundActivity\(\{[\s\S]*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\)\s*=>\s*this\.openReader\(address,\s*manager\)/);
+  assert.match(readEts('components/ShellModalSheetsHost.ets'), /PhoneBackgroundActivity\(\{[\s\S]*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\): void => this\.routes\.openReader\(address,\s*manager\)/);
   assert.match(indexSrc, /DevicePage\(\{[\s\S]*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\)\s*=>\s*this\.openReader\(address,\s*manager\)/);
   assert.ok(indexSrc.split('\n').length < 7450, `Index.ets expected < 7450 lines, got ${indexSrc.split('\n').length}`);
 
@@ -564,7 +564,8 @@ test('UI components wire CardLinksView and DelegateNotes across escalated permis
   const transcriptSrc = readEts('components/ConversationTranscriptList.ets');
   assert.match(convSrc, /onLink:\s*\(address: string\): void => this\.onLink\(address\),\s*forwardScopedLink:\s*\(address: string, manager: string\): void => this\.forwardScopedLink\(address, manager\)/);
   assert.match(transcriptSrc, /DelegatedCard\(\{[\s\S]*?onLink:\s*\(address:\s*string\): void\s*=>\s*this\.onLink\(address\),\s*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\): void\s*=>\s*this\.forwardScopedLink\(address,\s*manager\)/);
-  assert.match(convSrc, /AgentPendingCards\([\s\S]*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\)\s*=>\s*this\.forwardScopedLink\(address,\s*manager\)/);
+  assert.match(readEts('components/ConversationDecisionDock.ets'), /AgentPendingCards\([\s\S]*onScopedLink: \(address: string, manager: string\): void => this\.onScopedLink\(address, manager\)/);
+  assert.match(convSrc, /ConversationDecisionDock\([\s\S]*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\): void\s*=>\s*this\.forwardScopedLink\(address,\s*manager\)/);
   assert.match(convSrc, /SideSessionPage\([\s\S]*onLink:\s*\(address:\s*string\)\s*=>\s*this\.onLink\(address\),\s*onScopedLink:\s*\(address:\s*string,\s*manager:\s*string\)\s*=>\s*this\.forwardScopedLink\(address,\s*manager\)/);
 
   const sideSessionsSrc = readEts('components/SideSessionsViews.ets');

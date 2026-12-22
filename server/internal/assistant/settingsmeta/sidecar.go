@@ -71,6 +71,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		settings.PromptRuntimeSlimKey, settings.PromptDirectKey, settings.PromptWorkerSlimKey,
 		modapi.OwnerWordsTriageEnabledKey, settings.PromptContextDedupKey,
 		settings.ScheduleConclusionRelayKey, settings.ScheduleLauncherFallbackKey,
+		settings.ExternalDeployVerifiersKey,
 	)
 	assistant(advanced, high, off, "agent_communication", "agent_cards_to_owner", "inbox_signals")
 	add(account, advanced, high, off,

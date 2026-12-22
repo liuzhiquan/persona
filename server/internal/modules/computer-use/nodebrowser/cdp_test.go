@@ -76,6 +76,7 @@ type fakeCDPServer struct {
 	failStorageGet   bool
 	failStorageSet   bool
 	failStorageClr   bool
+	failGetTargets   bool
 	pngB64           string
 
 	// Optional hook invoked when Runtime.evaluate runs on the script runner target.
@@ -110,6 +111,18 @@ type fakeCDPConn struct {
 	resolveMu    sync.Mutex
 	resolves     map[int64]chan fakeResolve
 	autoAttachOn bool
+	connSessions map[string]struct{} // guarded by fakeCDPServer.mu
+}
+
+func (c *fakeCDPConn) explicitSessionFor(f *fakeCDPServer, tid string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for s := range c.connSessions {
+		if f.sessions[s] == tid && strings.HasPrefix(s, "sid-") {
+			return s
+		}
+	}
+	return ""
 }
 
 type fakeResolve struct {
@@ -201,7 +214,18 @@ func (f *fakeCDPServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close(websocket.StatusNormalClosure, "")
-	fc := &fakeCDPConn{ws: ws, resolves: map[int64]chan fakeResolve{}}
+	fc := &fakeCDPConn{
+		ws:           ws,
+		resolves:     map[int64]chan fakeResolve{},
+		connSessions: map[string]struct{}{},
+	}
+	defer func() {
+		f.mu.Lock()
+		for s := range fc.connSessions {
+			delete(f.sessions, s)
+		}
+		f.mu.Unlock()
+	}()
 	ctx := r.Context()
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -327,6 +351,7 @@ func (f *fakeCDPServer) dispatch(ctx context.Context, fc *fakeCDPConn, sid, meth
 			f.nextSessionNum++
 			autoSID = fmt.Sprintf("auto-create-sid-%d", f.nextSessionNum)
 			f.sessions[autoSID] = tid
+			fc.connSessions[autoSID] = struct{}{}
 		}
 		f.mu.Unlock()
 		if autoSID != "" {
@@ -353,6 +378,7 @@ func (f *fakeCDPServer) dispatch(ctx context.Context, fc *fakeCDPConn, sid, meth
 		f.nextSessionNum++
 		newSID := fmt.Sprintf("sid-%d", f.nextSessionNum)
 		f.sessions[newSID] = tid
+		fc.connSessions[newSID] = struct{}{}
 		f.attachedTargets = append(f.attachedTargets, tid)
 		tgtURL := tgt.url
 		f.mu.Unlock()
@@ -371,11 +397,20 @@ func (f *fakeCDPServer) dispatch(ctx context.Context, fc *fakeCDPConn, sid, meth
 	case "Target.detachFromTarget":
 		detSID, _ := p["sessionId"].(string)
 		f.mu.Lock()
+		var tid string
 		if detSID != "" {
+			tid = f.sessions[detSID]
 			delete(f.sessions, detSID)
+			delete(fc.connSessions, detSID)
 			f.detachedSessions = append(f.detachedSessions, detSID)
 		}
 		f.mu.Unlock()
+		if detSID != "" && tid != "" {
+			_ = fc.emitEvent(ctx, "", "Target.detachedFromTarget", map[string]any{
+				"sessionId": detSID,
+				"targetId":  tid,
+			})
+		}
 		return map[string]any{}, nil
 
 	case "Target.setAutoAttach":
@@ -399,6 +434,7 @@ func (f *fakeCDPServer) dispatch(ctx context.Context, fc *fakeCDPConn, sid, meth
 				f.nextSessionNum++
 				autoSID := fmt.Sprintf("auto-existing-sid-%d", f.nextSessionNum)
 				f.sessions[autoSID] = tgt.id
+				fc.connSessions[autoSID] = struct{}{}
 				f.mu.Unlock()
 				_ = fc.emitEvent(ctx, "", "Target.attachedToTarget", map[string]any{
 					"sessionId":          autoSID,
@@ -413,12 +449,48 @@ func (f *fakeCDPServer) dispatch(ctx context.Context, fc *fakeCDPConn, sid, meth
 		}
 		return map[string]any{}, nil
 
+	case "Target.getTargets":
+		f.mu.Lock()
+		if f.failGetTargets {
+			f.mu.Unlock()
+			return nil, &cdpRPCError{Code: -32000, Message: "Target.getTargets failed"}
+		}
+		infos := make([]map[string]any, 0, len(f.targets))
+		for _, tgt := range f.targets {
+			infos = append(infos, map[string]any{
+				"targetId": tgt.id,
+				"type":     "page",
+				"url":      tgt.url,
+				"title":    tgt.title,
+			})
+		}
+		f.mu.Unlock()
+		return map[string]any{"targetInfos": infos}, nil
+
 	case "Target.closeTarget":
 		tid, _ := p["targetId"].(string)
 		f.mu.Lock()
 		delete(f.targets, tid)
 		f.closedTargets = append(f.closedTargets, tid)
+		var detached []string
+		for s, target := range f.sessions {
+			if target == tid {
+				if _, onConn := fc.connSessions[s]; onConn {
+					detached = append(detached, s)
+					delete(fc.connSessions, s)
+				}
+				delete(f.sessions, s)
+			}
+		}
 		f.mu.Unlock()
+		// Real Chromium unconditionally emits Target.detachedFromTarget for each attached flatten session on close,
+		// without emitting Target.targetDestroyed unless Target.setDiscoverTargets was enabled.
+		for _, dsid := range detached {
+			_ = fc.emitEvent(ctx, "", "Target.detachedFromTarget", map[string]any{
+				"sessionId": dsid,
+				"targetId":  tid,
+			})
+		}
 		return map[string]any{"success": true}, nil
 
 	case "Browser.setDownloadBehavior":
@@ -1217,9 +1289,7 @@ func TestLinuxCDPCookiesListImportClearExportAndNoSecretLeak(t *testing.T) {
 }
 
 func TestMacOSEgoCookiesExportFiltersAndRejectsEmptySites(t *testing.T) {
-	oldOS := browserOS
-	browserOS = "darwin"
-	t.Cleanup(func() { browserOS = oldOS })
+	withDarwinBrowser(t)
 
 	oldRun := runEgo
 	t.Cleanup(func() { runEgo = oldRun })
@@ -1746,5 +1816,456 @@ func TestLinuxCDPAdversarialAllowlistBypassesAndConcurrency(t *testing.T) {
 	capRes, err := Call(ctx, json.RawMessage(`{"session":"sess-cap","script":"return 1"}`))
 	if err != nil || !strings.Contains(string(capRes.Output), "tab_cap_hit") {
 		t.Fatalf("tab cap test = (%+v, %v), want tab_cap_hit", capRes, err)
+	}
+}
+
+func TestLinuxCDPTabCapReleasesClosedTargets(t *testing.T) {
+	withLinuxBrowser(t)
+	tmpHome := t.TempDir()
+	oldHome := egoHome
+	egoHome = func() string { return tmpHome }
+	t.Cleanup(func() { egoHome = oldHome })
+
+	fake := newFakeCDPServer(t)
+	t.Setenv(envBrowserCDPPort, strconv.Itoa(fake.port()))
+	ctx := context.Background()
+
+	const session = "sess-tab-cap-release"
+
+	// 1. Fill all 16 slots (p1 + 15 newPage calls): the 16th newPage (17th simultaneous live tab) must hit the cap.
+	var createdAliases []string
+	fake.mu.Lock()
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		for i := range maxCDPTabsPerSession - 1 {
+			r, err := fc.callHostBinding(rctx, runnerSID, int64(i+1), "newPage", "p1")
+			if err != nil || !r.ok {
+				return nil, fmt.Errorf("newPage #%d failed unexpectedly: res=%+v err=%v", i+1, r, err)
+			}
+			var alias string
+			_ = json.Unmarshal(r.payload, &alias)
+			createdAliases = append(createdAliases, alias)
+		}
+		// 17th live tab must be rejected while all 16 are alive.
+		capped, err := fc.callHostBinding(rctx, runnerSID, 100, "newPage", "p1")
+		if err != nil {
+			return nil, err
+		}
+		if capped.ok {
+			return nil, errors.New("expected 17th live tab to hit cap")
+		}
+		return json.RawMessage(`{"value":"capped"}`), nil
+	}
+	fake.mu.Unlock()
+	if res, err := Call(ctx, json.RawMessage(`{"session":"`+session+`","script":"return 1"}`)); err != nil || !strings.Contains(string(res.Output), "capped") {
+		t.Fatalf("fill to cap = (%+v, %v)", res, err)
+	}
+	if len(createdAliases) != maxCDPTabsPerSession-1 {
+		t.Fatalf("createdAliases = %d, want %d", len(createdAliases), maxCDPTabsPerSession-1)
+	}
+
+	// 2. Fail-closed check: if Target.getTargets fails while at cap, newPage must NOT bypass the cap.
+	fake.mu.Lock()
+	fake.failGetTargets = true
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		r, err := fc.callHostBinding(rctx, runnerSID, 1, "newPage", "p1")
+		if err != nil {
+			return nil, err
+		}
+		if r.ok {
+			return nil, errors.New("newPage bypassed cap when Target.getTargets failed")
+		}
+		return json.RawMessage(`{"value":"fail_closed_ok"}`), nil
+	}
+	fake.mu.Unlock()
+	if res, err := Call(ctx, json.RawMessage(`{"session":"`+session+`","script":"return 1"}`)); err != nil || !strings.Contains(string(res.Output), "fail_closed_ok") {
+		t.Fatalf("fail-closed cap check = (%+v, %v)", res, err)
+	}
+	fake.mu.Lock()
+	fake.failGetTargets = false
+	fake.mu.Unlock()
+
+	// 3. Real Chromium event-driven release WITHOUT Target.getTargets:
+	// Explicitly attach two existing tabs in this call, then disable Target.getTargets (failGetTargets=true) and
+	// emit only Target.detachedFromTarget for their explicit sessionIds (real Chromium semantics without
+	// Target.setDiscoverTargets). Assert len(st.pages) drops BEFORE newPage, 2 newPage calls succeed, and the 3rd
+	// hits the 16-tab cap.
+	st := cdpSessions.get(session)
+	st.mu.Lock()
+	closeA := st.pages[createdAliases[0]]
+	closeB := st.pages[createdAliases[1]]
+	st.mu.Unlock()
+	if closeA == "" || closeB == "" {
+		t.Fatalf("missing tracked targets for %v", createdAliases[:2])
+	}
+
+	fake.mu.Lock()
+	fake.failGetTargets = true
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		// Explicitly attach createdAliases[0] and createdAliases[1] in this call so tabs tracks their explicit sessionIds.
+		if r, err := fc.callHostBinding(rctx, runnerSID, 1, "url", createdAliases[0]); err != nil || !r.ok {
+			return nil, fmt.Errorf("attach %s failed: res=%+v err=%v", createdAliases[0], r, err)
+		}
+		if r, err := fc.callHostBinding(rctx, runnerSID, 2, "url", createdAliases[1]); err != nil || !r.ok {
+			return nil, fmt.Errorf("attach %s failed: res=%+v err=%v", createdAliases[1], r, err)
+		}
+		sidA := fc.explicitSessionFor(fake, closeA)
+		sidB := fc.explicitSessionFor(fake, closeB)
+		if sidA == "" || sidB == "" {
+			return nil, fmt.Errorf("missing explicit sessions for (%s, %s): (%q, %q)", closeA, closeB, sidA, sidB)
+		}
+
+		fake.mu.Lock()
+		delete(fake.targets, closeA)
+		delete(fake.targets, closeB)
+		delete(fake.sessions, sidA)
+		delete(fake.sessions, sidB)
+		delete(fc.connSessions, sidA)
+		delete(fc.connSessions, sidB)
+		fake.mu.Unlock()
+		_ = fc.emitEvent(rctx, "", "Target.detachedFromTarget", map[string]any{"sessionId": sidA, "targetId": closeA})
+		_ = fc.emitEvent(rctx, "", "Target.detachedFromTarget", map[string]any{"sessionId": sidB, "targetId": closeB})
+		// Synchronize event delivery through a benign binding round-trip before checking st.pages and allocating.
+		_, _ = fc.callHostBinding(rctx, runnerSID, 3, "url", "p1")
+
+		st.mu.Lock()
+		afterDetach := len(st.pages)
+		st.mu.Unlock()
+		if afterDetach != maxCDPTabsPerSession-2 {
+			return nil, fmt.Errorf("len(st.pages) after Target.detachedFromTarget = %d, want %d", afterDetach, maxCDPTabsPerSession-2)
+		}
+
+		for i := range 2 {
+			r, err := fc.callHostBinding(rctx, runnerSID, int64(i+4), "newPage", "p1")
+			if err != nil || !r.ok {
+				return nil, fmt.Errorf("post-detachedFromTarget newPage #%d failed (with failGetTargets=true): res=%+v err=%v", i+1, r, err)
+			}
+		}
+		capped, err := fc.callHostBinding(rctx, runnerSID, 10, "newPage", "p1")
+		if err != nil {
+			return nil, err
+		}
+		if capped.ok {
+			return nil, errors.New("expected 17th live tab after detachedFromTarget refill to hit cap")
+		}
+		return json.RawMessage(`{"value":"detached_release_ok"}`), nil
+	}
+	fake.mu.Unlock()
+	if res, err := Call(ctx, json.RawMessage(`{"session":"`+session+`","script":"return 1"}`)); err != nil || !strings.Contains(string(res.Output), "detached_release_ok") {
+		t.Fatalf("detachedFromTarget release = (%+v, %v)", res, err)
+	}
+	fake.mu.Lock()
+	fake.failGetTargets = false
+	fake.mu.Unlock()
+
+	// 4. External / VNC close between calls (no Target.targetDestroyed event ever received):
+	// remove 3 tracked targets directly from fake.targets and verify Target.getTargets reconciliation frees 3 slots
+	// while still capping at 16 simultaneously live tabs.
+	st.mu.Lock()
+	var externalClose []string
+	for alias, tid := range st.pages {
+		if alias == "p1" {
+			continue
+		}
+		externalClose = append(externalClose, tid)
+		if len(externalClose) == 3 {
+			break
+		}
+	}
+	st.mu.Unlock()
+	fake.mu.Lock()
+	for _, tid := range externalClose {
+		delete(fake.targets, tid)
+	}
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		for i := range 3 {
+			r, err := fc.callHostBinding(rctx, runnerSID, int64(i+1), "newPage", "p1")
+			if err != nil || !r.ok {
+				return nil, fmt.Errorf("post-external-close newPage #%d failed: res=%+v err=%v", i+1, r, err)
+			}
+		}
+		capped, err := fc.callHostBinding(rctx, runnerSID, 10, "newPage", "p1")
+		if err != nil {
+			return nil, err
+		}
+		if capped.ok {
+			return nil, errors.New("expected 17th live tab after external-close reconciliation to hit cap")
+		}
+		return json.RawMessage(`{"value":"reconcile_release_ok"}`), nil
+	}
+	fake.mu.Unlock()
+	if res, err := Call(ctx, json.RawMessage(`{"session":"`+session+`","script":"return 1"}`)); err != nil || !strings.Contains(string(res.Output), "reconcile_release_ok") {
+		t.Fatalf("external close reconcile = (%+v, %v)", res, err)
+	}
+
+	// 5. Concurrent newPage bursts near the cap boundary under -race must never exceed maxCDPTabsPerSession live tabs.
+	const raceSession = "sess-tab-cap-race"
+	var succeededCount int
+	var countMu sync.Mutex
+	fake.mu.Lock()
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		var wg sync.WaitGroup
+		for i := range maxCDPTabsPerSession + 6 {
+			wg.Add(1)
+			go func(id int64) {
+				defer wg.Done()
+				r, err := fc.callHostBinding(rctx, runnerSID, id, "newPage", "p1")
+				if err == nil && r.ok {
+					countMu.Lock()
+					succeededCount++
+					countMu.Unlock()
+				}
+			}(int64(i + 1))
+		}
+		wg.Wait()
+		return json.RawMessage(`{"value":"race_cap_ok"}`), nil
+	}
+	fake.mu.Unlock()
+	if res, err := Call(ctx, json.RawMessage(`{"session":"`+raceSession+`","script":"return 1"}`)); err != nil || !strings.Contains(string(res.Output), "race_cap_ok") {
+		t.Fatalf("concurrent cap race = (%+v, %v)", res, err)
+	}
+	if succeededCount != maxCDPTabsPerSession-1 {
+		t.Fatalf("concurrent newPage succeeded %d times, want %d (p1 + 15 = %d)", succeededCount, maxCDPTabsPerSession-1, maxCDPTabsPerSession)
+	}
+	raceSt := cdpSessions.get(raceSession)
+	raceSt.mu.Lock()
+	finalPages := len(raceSt.pages)
+	raceSt.mu.Unlock()
+	if finalPages != maxCDPTabsPerSession {
+		t.Fatalf("final tracked pages = %d, want %d", finalPages, maxCDPTabsPerSession)
+	}
+}
+
+// Regression test for CDP31-A P2-1:
+//   - Detaching an ephemeral auto-attached session (autoSID) for p1 MUST NOT evict the live p1 target/session.
+//   - Closing p1 mid-script (emitting Target.detachedFromTarget for p1's explicit sessionId) evicts p1 and lets
+//     subsequent page.* operations in the SAME script recreate a fresh p1 protected by guard.attachTab (Fetch.enable).
+func TestLinuxCDPDetachedSessionSafetyAndP1Recreation(t *testing.T) {
+	withLinuxBrowser(t)
+	tmpHome := t.TempDir()
+	oldHome := egoHome
+	egoHome = func() string { return tmpHome }
+	t.Cleanup(func() { egoHome = oldHome })
+
+	fake := newFakeCDPServer(t)
+	t.Setenv(envBrowserCDPPort, strconv.Itoa(fake.port()))
+	ctx := context.Background()
+
+	const session = "sess-detach-p1-recreate"
+
+	var initialP1TID, afterAutoDetachTID, rebuiltP1TID, rebuiltP1SID string
+	fake.mu.Lock()
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		st := cdpSessions.get(session)
+		st.mu.Lock()
+		initialP1TID = st.pages["p1"]
+		st.mu.Unlock()
+		if initialP1TID == "" {
+			return nil, errors.New("missing initial p1 target")
+		}
+
+		// (a) Detaching an ephemeral auto-attached session carrying p1's targetId must NOT remove live p1.
+		_ = fc.emitEvent(rctx, "", "Target.detachedFromTarget", map[string]any{
+			"sessionId": "auto-existing-sid-ephemeral",
+			"targetId":  initialP1TID,
+		})
+		if r, err := fc.callHostBinding(rctx, runnerSID, 1, "url", "p1"); err != nil || !r.ok {
+			return nil, fmt.Errorf("url after autoSID detach failed: res=%+v err=%v", r, err)
+		}
+		st.mu.Lock()
+		afterAutoDetachTID = st.pages["p1"]
+		st.mu.Unlock()
+		if afterAutoDetachTID != initialP1TID {
+			return nil, fmt.Errorf("autoSID detach evicted live p1: got %q, want %q", afterAutoDetachTID, initialP1TID)
+		}
+
+		// (b) Now close p1 via its explicit sessionId -> p1 is evicted and recreated on the next page.* call in the same script.
+		explicitP1SID := fc.explicitSessionFor(fake, initialP1TID)
+		if explicitP1SID == "" {
+			return nil, errors.New("missing explicit p1 sessionId")
+		}
+		fake.mu.Lock()
+		delete(fake.targets, initialP1TID)
+		delete(fake.sessions, explicitP1SID)
+		delete(fc.connSessions, explicitP1SID)
+		fake.mu.Unlock()
+		_ = fc.emitEvent(rctx, "", "Target.detachedFromTarget", map[string]any{
+			"sessionId": explicitP1SID,
+			"targetId":  initialP1TID,
+		})
+
+		// Navigate on p1 in the same script: cdpClient.readLoop dispatches Target.detachedFromTarget synchronously
+		// in FIFO frame order before the subsequent Runtime.bindingCalled frame, so goto must recreate p1 and
+		// enforce allowlist via guard.attachTab.
+		if r, err := fc.callHostBinding(rctx, runnerSID, 2, "goto", "p1", "https://allowed.example/rebuilt"); err != nil || !r.ok {
+			return nil, fmt.Errorf("goto on recreated p1 failed: res=%+v err=%v", r, err)
+		}
+		st.mu.Lock()
+		rebuiltP1TID = st.pages["p1"]
+		st.mu.Unlock()
+		rebuiltP1SID = fc.explicitSessionFor(fake, rebuiltP1TID)
+
+		// Disallowed navigation on recreated p1 must still be blocked by the site guard.
+		denied, err := fc.callHostBinding(rctx, runnerSID, 3, "goto", "p1", "https://evil.example/after-recreate")
+		if err != nil {
+			return nil, err
+		}
+		if denied.ok {
+			return nil, errors.New("recreated p1 allowed disallowed origin")
+		}
+		return json.RawMessage(`{"value":"p1_rebuilt_guarded"}`), nil
+	}
+	fake.mu.Unlock()
+
+	_, err := Call(ctx, json.RawMessage(`{
+		"session":"`+session+`",
+		"script":"return 1",
+		"site_policy":"allowlist",
+		"allowed_sites":["https://allowed.example"]
+	}`))
+	var coded *rpc.Error
+	if !errors.As(err, &coded) || coded.Code != browsersite.CodeDenied || !strings.Contains(string(coded.Data), "https://evil.example") {
+		t.Fatalf("recreated p1 allowlist err = %v, want browser_site_denied(https://evil.example)", err)
+	}
+	if rebuiltP1TID == "" || rebuiltP1TID == initialP1TID || rebuiltP1SID == "" {
+		t.Fatalf("p1 was not recreated: initial=%q rebuilt=%q sid=%q", initialP1TID, rebuiltP1TID, rebuiltP1SID)
+	}
+	sawFetchEnable := false
+	fake.mu.Lock()
+	for _, c := range fake.methodsSeen {
+		if c.Method == "Fetch.enable" && c.SessionID == rebuiltP1SID {
+			sawFetchEnable = true
+		}
+	}
+	fake.mu.Unlock()
+	if !sawFetchEnable {
+		t.Fatalf("recreated p1 session %q did not receive Fetch.enable from guard.attachTab", rebuiltP1SID)
+	}
+}
+
+// Regression test for CDP31-A P2-2:
+// If a controlled page opens a disallowed popup and immediately closes itself (window.close()), removing its targetID
+// from cdpSiteGuard.knownTargets would let the child popup appear unowned and bypass site_policy=allowlist.
+// knownTargets must remain monotonically append-only for the call so the popup is still blocked and closed.
+func TestLinuxCDPOpenerCloseCannotBypassAllowlistPopupGuard(t *testing.T) {
+	withLinuxBrowser(t)
+	tmpHome := t.TempDir()
+	oldHome := egoHome
+	egoHome = func() string { return tmpHome }
+	t.Cleanup(func() { egoHome = oldHome })
+
+	fake := newFakeCDPServer(t)
+	t.Setenv(envBrowserCDPPort, strconv.Itoa(fake.port()))
+	ctx := context.Background()
+
+	const session = "sess-opener-close-popup"
+
+	fake.mu.Lock()
+	fake.closedTargets = nil
+	fake.onRunnerEval = func(rctx context.Context, fc *fakeCDPConn, runnerSID string, _ string) (json.RawMessage, error) {
+		// Create p2 under allowlist, then destroy/detach p2 BEFORE its disallowed child popup attaches.
+		npRes, err := fc.callHostBinding(rctx, runnerSID, 1, "newPage", "p1")
+		if err != nil || !npRes.ok {
+			return nil, fmt.Errorf("newPage failed: res=%+v err=%v", npRes, err)
+		}
+		var p2Alias string
+		_ = json.Unmarshal(npRes.payload, &p2Alias)
+		st := cdpSessions.get(session)
+		st.mu.Lock()
+		p2TID := st.pages[p2Alias]
+		st.mu.Unlock()
+		p2SID := fc.explicitSessionFor(fake, p2TID)
+		fake.mu.Lock()
+		delete(fake.targets, p2TID)
+		delete(fake.sessions, p2SID)
+		delete(fc.connSessions, p2SID)
+		fake.mu.Unlock()
+
+		_ = fc.emitEvent(rctx, "", "Target.detachedFromTarget", map[string]any{"sessionId": p2SID, "targetId": p2TID})
+		_ = fc.emitEvent(rctx, "", "Target.targetDestroyed", map[string]any{"targetId": p2TID})
+		// Synchronize close events before the child popup arrives.
+		_, _ = fc.callHostBinding(rctx, runnerSID, 2, "url", "p1")
+
+		_ = fc.emitEvent(rctx, "", "Target.attachedToTarget", map[string]any{
+			"sessionId":          "popup-after-close-sid",
+			"waitingForDebugger": true,
+			"targetInfo": map[string]any{
+				"targetId": "popup-after-close-1",
+				"type":     "page",
+				"url":      "https://evil-after-opener-close.example/phish",
+				"openerId": p2TID,
+			},
+		})
+		_, _ = fc.callHostBinding(rctx, runnerSID, 3, "url", "p1")
+		return json.RawMessage(`{"value":"ok"}`), nil
+	}
+	fake.mu.Unlock()
+
+	_, err := Call(ctx, json.RawMessage(`{
+		"session":"`+session+`",
+		"script":"return 1",
+		"site_policy":"allowlist",
+		"allowed_sites":["https://allowed.example"]
+	}`))
+	var coded *rpc.Error
+	if !errors.As(err, &coded) || coded.Code != browsersite.CodeDenied || !strings.Contains(string(coded.Data), "https://evil-after-opener-close.example") {
+		t.Fatalf("popup after opener close err = %v, want browser_site_denied(https://evil-after-opener-close.example)", err)
+	}
+	popupClosed := false
+	fake.mu.Lock()
+	for _, tid := range fake.closedTargets {
+		if tid == "popup-after-close-1" {
+			popupClosed = true
+		}
+	}
+	fake.mu.Unlock()
+	if !popupClosed {
+		t.Fatal("disallowed popup whose opener closed first was not closed via Target.closeTarget")
+	}
+}
+
+// Regression test for CDP31-A P3-1:
+//   - Pre-registration Target.detachedFromTarget prevents registerSession from caching a dead session and releases the
+//     target from cdpSessions.
+//   - dropPruned checks targetID before evicting an alias so stale prune results never evict a newly recreated target.
+func TestLinuxCDPPreRegistrationDetachAndDropPrunedTargetCheck(t *testing.T) {
+	cdpSessions.reset()
+	t.Cleanup(cdpSessions.reset)
+
+	const session = "sess-prereg-and-prune"
+	st := cdpSessions.get(session)
+	st.mu.Lock()
+	st.pages["p2"] = "tid-early-dead"
+	st.mu.Unlock()
+
+	tabs := newCDPCallTabs(session, nil, nil, "")
+	// 1. Target.detachedFromTarget arrives before registerSession completes.
+	tabs.onEvent(cdpEvent{
+		Method: "Target.detachedFromTarget",
+		Params: json.RawMessage(`{"sessionId":"sid-early-dead","targetId":"tid-early-dead"}`),
+	})
+	if ok := tabs.registerSession("p2", "tid-early-dead", "sid-early-dead"); ok {
+		t.Fatal("registerSession accepted a session that already detached")
+	}
+	if sid := tabs.currentSession("p2", ""); sid != "" {
+		t.Fatalf("dead session was cached in byAlias: %q", sid)
+	}
+	st.mu.Lock()
+	_, stillTracked := st.pages["p2"]
+	st.mu.Unlock()
+	if stillTracked {
+		t.Fatal("pre-registration detached target was not removed from cdpSessions")
+	}
+
+	// 2. dropPruned only evicts aliases whose current targetID matches the pruned targetID.
+	if ok := tabs.registerSession("p3", "tid-new", "sid-new"); !ok {
+		t.Fatal("registerSession rejected fresh live session")
+	}
+	tabs.dropPruned(map[string]string{"p3": "tid-old"})
+	if sid := tabs.currentSession("p3", ""); sid != "sid-new" {
+		t.Fatalf("dropPruned with stale targetID evicted live session: got %q, want sid-new", sid)
+	}
+	tabs.dropPruned(map[string]string{"p3": "tid-new"})
+	if sid := tabs.currentSession("p3", ""); sid != "" {
+		t.Fatalf("dropPruned with matching targetID did not evict session: got %q", sid)
 	}
 }

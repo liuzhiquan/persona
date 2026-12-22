@@ -26,6 +26,8 @@
   "speed_not_applied": "プリセットの {speed} 速度は適用されていません。より速い速度で始められるのは、新しい Codex の会話だけです。",
   "pin_requested": "最初のターンが終わると、この会話を方向にするかどうかを Persona が確認します。",
   "pin_save_failed": "この会話を方向にする申請を保存できませんでした。",
+  "input_unconfirmed": "「{conversation}」で待機中のメッセージが届いていない可能性があります。会話を確認し、見当たらなければ送り直すか、キューから削除してください。",
+  "input_unconfirmed_title": "メッセージが届いていない可能性があります",
   "main_chat": "メインチャット",
   "relay_setup_held_title": "メッセージを一時停止中：ランチャーを利用できません",
   "relay_setup_held_launcher": "「{conversation}」宛てのメッセージは、ランチャー「{launcher}」が見つからないか利用できないため保留中です。ランチャーを修復するか、この会話に別のランチャーを選ぶと配信を再開します。",

@@ -10,6 +10,8 @@ const prefsStore = new Map();
 const state = {
   openCalls: 0,
   prefWrites: [],
+  formUpdates: [],
+  unreadableMarker: false,
   rollbacks: 0,
   commits: 0
 };
@@ -61,6 +63,8 @@ globalThis.__wssTestHooks = {
   reset() {
     state.openCalls = 0;
     state.prefWrites.length = 0;
+    state.formUpdates.length = 0;
+    state.unreadableMarker = false;
     state.rollbacks = 0;
     state.commits = 0;
     prefsStore.clear();
@@ -75,18 +79,24 @@ globalThis.__wssTestHooks = {
   state,
   prefsStore,
   getRdbStore: (...args) => getRdbStoreImpl(...args),
-  getPreferences: async (_ctx, name) => ({
+  getPreferences: (_ctx, name) => ({
     put: async (k, v) => {
       state.prefWrites.push({ name, k, v });
       prefsStore.set(`${name}:${k}`, v);
     },
-    getSync: (k, def) => (prefsStore.has(`${name}:${k}`) ? prefsStore.get(`${name}:${k}`) : def),
+    getSync: (k, def) => {
+      if (state.unreadableMarker && k === 'widget_clear_pending') throw new Error('read failed');
+      return prefsStore.get(`${name}:${k}`) ?? def;
+    },
     flush: async () => {}
   })
 };
 
 const stubs = new Map([
-  ['@kit.AbilityKit', 'export const common = {};'],
+  ['@kit.AbilityKit', 'export const common = {}, Want = {};'],
+  ['@kit.FormKit', `export class FormExtensionAbility {}
+    export const formInfo = {}, formBindingData = { createFormBindingData: data => data },
+      formProvider = { updateForm: async (id, data) => globalThis.__wssTestHooks.state.formUpdates.push({ id, data }) };`],
   ['@kit.ArkData', `export const relationalStore = {
     SecurityLevel: { S2: 2 },
     getRdbStore: (...args) => globalThis.__wssTestHooks.getRdbStore(...args)
@@ -94,8 +104,8 @@ const stubs = new Map([
   export const preferences = {
     removePreferencesFromCache: async () => {},
     removePreferencesFromCacheSync: () => {},
-    getPreferences: (...args) => globalThis.__wssTestHooks.getPreferences(...args),
-    getPreferencesSync: () => ({ getSync: (_k, d) => d })
+    getPreferences: async (...args) => globalThis.__wssTestHooks.getPreferences(...args),
+    getPreferencesSync: (ctx, { name }) => globalThis.__wssTestHooks.getPreferences(ctx, name)
   };`]
 ]);
 
@@ -122,6 +132,63 @@ registerHooks({
 });
 
 const { widgetSharedStore } = await import('../entry/src/main/ets/platform/WidgetSharedStore.ets');
+const { clearWidgetSnapshot, syncWidgetSnapshot } = await import('../entry/src/main/ets/platform/NativeFormSync.ets');
+const { buildWidgetCardsSnapshot, WIDGET_STORE_NAME } = await import('../entry/src/main/ets/core/WidgetCards.ts');
+
+test('a persistent WAL outage still blanks rendered forms from the mirror and last published registry', async () => {
+  const hooks = globalThis.__wssTestHooks;
+  hooks.reset();
+  widgetSharedStore.resetForTests();
+  await widgetSharedStore.putMany({}, { form_ids: '["desktop"]', form_dims: '{"desktop":"4*4"}' });
+  await syncWidgetSnapshot({}, { workingCount: 4 }, buildWidgetCardsSnapshot({ profileId: 'old' }));
+  assert.equal(state.formUpdates.at(-1).data.profileId, 'old');
+  // A separate FormExtension process has since written a different registry.
+  await widgetSharedStore.putMany({}, {
+    form_ids: '["todos","__proto__","todos"]', form_names: '{"todos":"TodosInteractiveWidget"}',
+    form_dims: '{"todos":"2*2"}'
+  });
+  state.formUpdates.length = 0;
+  widgetSharedStore.resetForTests();
+  hooks.setGetRdbStore(async () => { throw new Error('unavailable'); });
+  await clearWidgetSnapshot({}, 'old');
+  assert.equal(prefsStore.get(`${WIDGET_STORE_NAME}:widget_clear_pending`), '1');
+  assert.deepEqual(state.formUpdates.map(row => row.id).sort(), ['desktop', 'todos']);
+  for (const { data } of state.formUpdates) {
+    assert.equal(data.profileId, '');
+    assert.equal(data.managerId, '');
+    assert.equal(data.updatedAt, 0);
+  }
+  const todos = state.formUpdates.find(row => row.id === 'todos').data;
+  assert.equal(todos.dimension, '2*2');
+  assert.equal(todos.todosJson, '[]');
+  const desktop = state.formUpdates.find(row => row.id === 'desktop').data;
+  assert.equal(desktop.dimension, '4*4');
+  assert.equal(desktop.workingCount, 0);
+});
+
+test('an unreadable suppression marker hides snapshots but preserves registry access', async () => {
+  globalThis.__wssTestHooks.reset();
+  widgetSharedStore.resetForTests();
+  await widgetSharedStore.putMany({}, { snapshot: 'old', cards_snapshot: 'old', form_ids: '["desktop"]' });
+  state.unreadableMarker = true;
+  assert.equal(await widgetSharedStore.get({}, 'snapshot'), '');
+  assert.equal(widgetSharedStore.readSyncMirror({}, 'cards_snapshot'), '');
+  const keys = ['snapshot', 'cards_snapshot', 'form_ids'];
+  const safe = { snapshot: '', cards_snapshot: '', form_ids: '["desktop"]' };
+  assert.deepEqual(await widgetSharedStore.getMany({}, keys), safe);
+  assert.deepEqual(await widgetSharedStore.update({}, keys, current => ({ writes: {}, result: current })), safe);
+  state.unreadableMarker = false;
+  assert.equal(await widgetSharedStore.get({}, 'snapshot'), 'old');
+});
+
+test('a queued clear cannot suppress a replacement store after reset', async () => {
+  globalThis.__wssTestHooks.reset();
+  widgetSharedStore.resetForTests();
+  const stale = widgetSharedStore.suppressSnapshots({}, () => true);
+  widgetSharedStore.resetForTests();
+  await stale;
+  assert.deepEqual(state.prefWrites, []);
+});
 
 test('concurrent cold reads and writes coalesce into a single relationalStore.getRdbStore() call', async () => {
   globalThis.__wssTestHooks.reset();

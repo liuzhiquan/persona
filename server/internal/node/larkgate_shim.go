@@ -1,8 +1,8 @@
 package node
 
-import larkgate "github.com/nwverse/persona/server/internal/larkgate"
+import larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 
-// Thin delegation shims: the Lark gate engine lives in internal/larkgate (#33387 Wave 4-Lark).
+// Thin delegation shims: the Lark gate engine lives in internal/node/larkgate (#33387 Wave 4-Lark).
 
 type larkCall = larkgate.LarkCall
 type larkVerdict = larkgate.LarkVerdict

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -1787,14 +1788,7 @@ func declaredValues(ix proto.Interaction, values map[string]string) map[string]s
 }
 
 // hasSecretField: ix asks for something the history redacts (a password).
-func hasSecretField(ix proto.Interaction) bool {
-	for _, f := range ix.Fields {
-		if f.Secret {
-			return true
-		}
-	}
-	return false
-}
+func hasSecretField(ix proto.Interaction) bool { return cardpolicy.HasSecretField(ix) }
 
 // takePending atomically removes only the exact occurrence the caller finished.
 // A stale waiter, orphan timer or prepared finalizer must not delete a same-ID

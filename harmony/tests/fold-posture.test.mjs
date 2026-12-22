@@ -301,7 +301,7 @@ test('64vp icon rail, 3-dot header, 3-tab Live Workbench, relay wiring, and bord
     ['Persona', 'persona'], ['Agents', 'agents'], ['Expand', 'expand']
   ]);
   // Clean 3-dot menu button replaces ohos_ic_public_more in destinationMenus.
-  const destMenus = index.slice(index.indexOf('  @Builder destinationMenus('), index.indexOf('  private openSettingsRoot('));
+  const destMenus = index.slice(index.indexOf('  @Builder destinationMenus('), index.indexOf('  private spaceSymbol('));
   assert.match(destMenus, /Row\(\{ space: 3 \}\)[\s\S]*Circle\(\)\.width\(3\.5\)\.height\(3\.5\)/);
   // Hardware keyboard shortcuts wired into root Stack, including Ctrl/Cmd+1/2/3 and [/] + trifold_angled label.
   assert.match(index, /\.onKeyEvent\(\(event: KeyEvent\) => this\.workstation\.handleFoldKeyEvent\(event\)\)/);
@@ -309,9 +309,12 @@ test('64vp icon rail, 3-dot header, 3-tab Live Workbench, relay wiring, and bord
   assert.match(indexHelpers, /KEYCODE_1[\s\S]*KEYCODE_2[\s\S]*KEYCODE_3[\s\S]*KEYCODE_LEFT_BRACKET[\s\S]*KEYCODE_RIGHT_BRACKET/);
   assert.match(workstation, /fold_posture_trifold_angled/);
   assert.match(workstation, /pickRelaySessionIndex\(/);
-  // Inspector onOpenToolsTab and onStepRelay wired live.
-  assert.match(index, /onOpenToolsTab:\s*\(tab: number\) =>/);
-  assert.match(index, /onStepRelay:\s*\(direction: 1 \| -1\) =>/);
+  // The inspector and the hover deck both keep live commands.
+  const fold = readFileSync(new URL('../entry/src/main/ets/components/ShellFoldWorkbenchHost.ets', import.meta.url), 'utf8');
+  for (const owner of [index, fold]) {
+    assert.match(owner, /onOpenToolsTab:\s*\(tab: number\): void =>/);
+    assert.match(owner, /onStepRelay:\s*\(direction: 1 \| -1\): void => this\.workstation\.stepFoldRelay\(direction\)/);
+  }
 
   // Rebuilt AgentListPage rail mode: 40x40 avatars with status marks & bindTips, zero repo outline in rail mode.
   assert.match(agents, /@Builder railAvatar\(binding: BoundAgentRow\)[\s\S]*\.width\(40\)[\s\S]*\.height\(40\)[\s\S]*\.bindTips\(/);
@@ -446,7 +449,8 @@ test('wide XiaoYi settings, SettingsDirectory tint, module.json5 window modes, a
   assert.match(index, /if \(!this\.model\.profile\.id\) \{[\s\S]*PhoneFirstRun\(/);
   assert.match(firstRun, /constraintSize\(\{\s*maxWidth:\s*this\.viewportWidth\s*>=\s*600\s*\?\s*380\s*:\s*360\s*\}\)/);
   assert.match(indexHelpers, /dest === 'settings_xiaoyi'[\s\S]*if \(!host\.wide\(\) \|\| !model\.profile\.id\) host\.openPhoneSettingsPage\(page\)/);
-  assert.match(index, /bindSheet\(!this\.model\.profile\.id && this\.phoneSettingsShown/);
+  assert.match(index, /unpaired: !this\.model\.profile\.id/);
+  assert.match(readFileSync(new URL('../entry/src/main/ets/components/ShellModalSheetsHost.ets', import.meta.url), 'utf8'), /bindSheet\(this\.unpaired && this\.routes\.phoneSettingsShown/);
 
   const tintBlock = settingsDir.slice(settingsDir.indexOf('function settingTint('), settingsDir.indexOf('function settingArtwork('));
   assert.match(tintBlock, /case 'phone_xiaoyi':[\s\S]*return Colors\.ai;/);
@@ -493,7 +497,7 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
 
   assert.match(indexHelpers, /KEYCODE_0/);
   assert.match(workstation, /action === 'open_xiaoyi'[\s\S]*?this\.host\.openXiaoYiQuick\(\)/);
-  assert.match(index, /openXiaoYiQuick: \(\): void => this\.openXiaoYiQuick\(\)/);
+  assert.match(index, /openXiaoYiQuick: \(\): void => this\.routes\.openXiaoYiQuick\(\)/);
   assert.match(workstation, /resolveHoverFlexLayout\(/);
   const hoverContinuity = readFileSync(new URL('../entry/src/main/ets/core/HoverFlexContinuity.ts', import.meta.url), 'utf8');
   assert.match(hoverContinuity, /resolveHoverSplitGeometry\(/);
@@ -501,7 +505,7 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
   assert.match(index, /ShellHoverDeck\(/);
   assert.match(hoverDeck, /id\('fold\.hover\.deck'\)/);
   assert.match(index, /id\('fold\.hover\.tabletop'\)/);
-  assert.match(index, /onInterruptSession:/);
+  assert.match(readFileSync(new URL('../entry/src/main/ets/components/ShellFoldWorkbenchHost.ets', import.meta.url), 'utf8'), /onInterruptSession:/);
   assert.match(index, /onOpenXiaoYi:/);
 
   assert.match(inspector, /id\('fold\.inspector\.urgent'\)/);
@@ -533,7 +537,7 @@ test('MatePad Pro 13 (1440x960vp, isFoldable: false) enables 3-pane wide workben
   const moduleJson = JSON.parse(readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8'));
   assert.deepEqual(moduleJson.module.deviceTypes, ['phone', 'tablet', '2in1']);
 
-  const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const index = readFileSync(new URL('../entry/src/main/ets/components/ShellFoldWorkbenchHost.ets', import.meta.url), 'utf8');
   const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
   assert.match(index, /postureLabel: this\.workstation\.foldPostureLabel\(\)/);
   assert.match(workstation, /fold_posture_wide_workbench/);

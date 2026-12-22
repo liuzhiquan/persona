@@ -226,7 +226,7 @@ func TestStartContinuingEmptyTurnKeepsEmptyInstruction(t *testing.T) {
 	prompt := h.starts[0]
 	for _, want := range []string{
 		"Continuing this visitor conversation",
-		"访客没有提问：用一句话问想了解什么，不透露资料",
+		"The visitor asked nothing: ask in one short sentence what they want (default Simplified Chinese); reveal no material.",
 		"访客只 @ 了主人或发送了触发词，没有提出问题。",
 		"larkx_guest_reply", "om_1",
 	} {

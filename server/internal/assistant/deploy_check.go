@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/deployverify"
 	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -93,6 +94,7 @@ type deployProbe struct {
 	listPaths  []string
 	files      update.DeploymentFiles
 	authStatus githubdiag.StatusCache
+	external   deployverify.Checker
 }
 
 // prSeen is sweepPRs' last look at a to-do's PR: against which hub commit, what it said, when.
@@ -443,11 +445,11 @@ func (s *Service) sweepDeploys(now time.Time) {
 	// second timer (#12371).
 	defer s.sweepPRFollowupsBounded(now)
 	hub, err := s.runningHubCommit(ctx)
+	defer s.sweepParkDeployments(now, hub)
 	if err != nil {
 		s.logf("deploys: the hub's health: %v", err)
 		return
 	}
-	defer s.sweepParkDeployments(now, hub)
 	s.sweepPRs(ctx, now, hub, watches)
 	for id, stage := range watches {
 		if stage.Deploy == nil {

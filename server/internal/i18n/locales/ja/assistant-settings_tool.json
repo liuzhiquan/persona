@@ -167,6 +167,8 @@
   "title_task_lessons": "完了したタスクから学ぶ",
   "change_task_lessons": "「完了したタスクから学ぶ」：{before} → {after}",
   "title_accept_goal_landing_check": "受け入れ時にゴールの着地を照合する",
+  "title_external_deploy_verifiers": "外部デプロイ検証を使う",
+  "change_external_deploy_verifiers": "「外部デプロイ検証を使う」：{before} → {after}",
   "change_accept_goal_landing_check": "「受け入れ時にゴールの着地を照合する」：{before} → {after}",
   "title_accept_unlanded_followup_required": "未着地の成果物にフォローアップを必須化",
   "change_accept_unlanded_followup_required": "「未着地の成果物にフォローアップを必須化」：{before} → {after}",

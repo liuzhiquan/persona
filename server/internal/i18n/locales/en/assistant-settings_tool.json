@@ -167,6 +167,8 @@
   "title_task_lessons": "Learn from finished tasks",
   "change_task_lessons": "“Learn from finished tasks”: {before} → {after}",
   "title_accept_goal_landing_check": "Check accepted work against its landing goal",
+  "title_external_deploy_verifiers": "Use external deployment verifiers",
+  "change_external_deploy_verifiers": "\"Use external deployment verifiers\": {before} → {after}",
   "change_accept_goal_landing_check": "\"Check accepted work against its landing goal\": {before} → {after}",
   "title_accept_unlanded_followup_required": "Require a follow-up for unlanded deliveries",
   "change_accept_unlanded_followup_required": "\"Require a follow-up for unlanded deliveries\": {before} → {after}",

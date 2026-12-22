@@ -369,7 +369,16 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 				Channel: cmp.Or(target.channel, rec.Channel), ChannelKind: cmp.Or(target.channelKind, rec.ChannelKind),
 				State: HealthOK, Model: r.Model, QuotaScope: r.Scope, CheckedAt: at,
 			}, machine, now, false, pruneOpt)
-			return keep(shrunk || recorded || pruned)
+			didRecover := shrunk || recorded || pruned
+			out := keep(didRecover)
+			if didRecover {
+				successAt := at
+				if !r.At.IsZero() {
+					successAt = r.At.UTC()
+				}
+				c.purposeHealth.RecordObservedProviderSuccess(LauncherProvider(launcher), r.Model, successAt, c.hostLogf())
+			}
+			return out
 		}
 	}
 	if rec == nil {
@@ -540,6 +549,17 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		}
 		rec.Error = textfmt.Clip(textfmt.OneLine(cleanErr), 400)
 		rec.Kind = kind
+		if rec.Kind == ErrKindUpstream {
+			if old.Kind == ErrKindUpstream && old.Failing() {
+				if r.Model == "" || old.Model == "" || !proto.SameLauncherModel(old.Model, r.Model) {
+					rec.Model = ""
+				} else {
+					rec.Model = old.Model
+				}
+			} else {
+				rec.Model = r.Model
+			}
+		}
 		switch {
 		case rec.Kind == ErrKindNotInTerminal:
 			rec.State, rec.BlockedReason = HealthBlocked, terminalBlockedReason // no repair round (repairMachine takes failing ones)
@@ -586,6 +606,13 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		b.wakeForRecovery()
 	}
 	b.Mu.Unlock()
+	if r.Ok && out.State == HealthOK {
+		successAt := at
+		if !r.At.IsZero() {
+			successAt = r.At.UTC()
+		}
+		c.purposeHealth.RecordObservedProviderSuccess(LauncherProvider(launcher), r.Model, successAt, c.hostLogf())
+	}
 	if healthChangeDue(before, old, out) {
 		c.healthChanged(ctx, out, before)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	"github.com/nwverse/persona/server/internal/assistant/deployverify"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -30,6 +31,7 @@ func (s *Service) deliveryGateForMode(ctx context.Context, mode assistantwire.Co
 // reviewDelivery identifies the delivery inputs used outside the closure transaction.
 type reviewDelivery struct {
 	Gate             string                              `json:"gate,omitempty"`
+	ExternalDeploy   bool                                `json:"external_deploy,omitempty"`
 	RepoRevision     *int64                              `json:"repo_revision,omitempty"`
 	Stage            *db.TodoReviewStage                 `json:"stage,omitempty"`
 	CompletionMode   assistantwire.CompletionMode        `json:"completion_mode,omitempty"`
@@ -66,6 +68,9 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 	if mode != p.CompletionMode || !taskapp.DeliveryGateCovers(p.Gate, taskapp.EffectiveDeliveryGate(deliveryGateOf(settings), mode)) {
 		return db.ErrTodoDeliveryChanged
 	}
+	if p.Gate == deliveryGateLive && p.ExternalDeploy != deployverify.Enabled(settings.ExternalDeployVerifiers) {
+		return db.ErrTodoDeliveryChanged
+	}
 	return nil
 }
 
@@ -76,6 +81,7 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 	}
 	return &reviewDelivery{
 		Gate:             taskapp.EffectiveDeliveryGate(deliveryGateOf(profile.Value()), mode),
+		ExternalDeploy:   deployverify.Enabled(profile.Value().ExternalDeployVerifiers),
 		CompletionMode:   mode,
 		RepoRevision:     revision,
 		Stage:            &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)},
@@ -138,7 +144,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 		s.logf("task %s: %s contract without a delivery PR: no sign of code delivery, so it needs none (#36757)", t.ID, mode)
 	}
 	for _, pr := range prs {
-		if err := s.verifyDeliveryPR(ctx, t.ID, pr, gate, mode); err != nil {
+		if err := s.verifyDeliveryPR(ctx, t.ID, pr, gate, mode, proof.ExternalDeploy); err != nil {
 			if err == errReviewUnsupported {
 				proof.uncheckedPRs = append(proof.uncheckedPRs, pr)
 				recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
@@ -256,35 +262,34 @@ func (s *Service) deliveryUnavailable(ctx context.Context, id, url string, cause
 	return &deliveryLookupError{errors.New(i18n.T(lang, "assistant-reports.delivery_verification_unavailable", args)), cause, errAcceptDeliveryQuery}
 }
 
-func (s *Service) verifyDeliveryPR(ctx context.Context, id, pr, gate string, mode assistantwire.CompletionMode) error {
+func (s *Service) verifyDeliveryPR(ctx context.Context, id, pr, gate string, mode assistantwire.CompletionMode, external bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	var verifier deployverify.Verifier
+	if gate == deliveryGateLive && external {
+		verifier, _ = s.ext.(deployverify.Verifier)
+	}
 	if match := ciPRURL.FindStringSubmatch(pr); match != nil && gate != deliveryGateOff {
-		if gate == deliveryGateLive {
+		target := deployverify.ForReview(ctx, verifier, pr, repository.Identity{})
+		if gate == deliveryGateLive && target == nil {
 			result := s.checkPRDeployment(ctx, pr, true)
+			if result.State == deployIn && result.Merge == "" && !result.NotMerged && result.Err == nil {
+				result.Err = errors.New("the deployment receipt has no confirmed upstream merge")
+			}
 			if result.Err != nil {
 				return s.deliveryUnavailable(ctx, id, pr, result.Err)
 			}
-			if result.NotMerged {
-				return taskapp.NotLiveError(id, pr, deployUnmerged, nil)
-			}
-			if result.State == deployIn {
-				if result.Merge == "" {
-					return s.deliveryUnavailable(ctx, id, pr, errors.New("the deployment receipt has no confirmed upstream merge"))
-				}
-				return nil
-			}
-			if result.State != deployUnverified {
-				return taskapp.NotLiveError(id, pr, result.State, nil)
-			}
-			if result.Merge != "" {
-				return taskapp.CheckPRWithoutDeploymentTarget(id, pr, gate, mode, true)
+			if checked, err := taskapp.CheckLocalDeployment(id, pr, gate, mode, result.State, result.Merge, result.NotMerged); checked {
+				return err
 			}
 		}
 		number, _ := strconv.Atoi(match[2])
-		merged, _, err := s.forge().PRMerge(ctx, match[1], number)
+		merged, sha, err := s.forge().PRMerge(ctx, match[1], number)
 		if err != nil {
 			return s.deliveryUnavailable(ctx, id, pr, err)
+		}
+		if merged && target != nil {
+			return taskapp.CheckExternalDeployment(id, pr, gate, mode, s.deploy.external.Review(ctx, target, sha))
 		}
 		return taskapp.CheckPRWithoutDeploymentTarget(id, pr, gate, mode, merged)
 	}
@@ -299,18 +304,22 @@ func (s *Service) verifyDeliveryPR(ctx context.Context, id, pr, gate string, mod
 		}
 	}
 	host, _ := s.codeHostFor(ctx, pr)
-	if host == nil {
-		if err := ctx.Err(); err != nil {
-			return s.deliveryUnavailable(ctx, id, pr, err)
-		}
-		return errReviewUnsupported
+	var status repository.ReviewStatus
+	err := cmp.Or(ctx.Err(), errReviewUnsupported)
+	if host != nil {
+		status, err = host.ReviewStatus(ctx, pr)
 	}
-	status, err := host.ReviewStatus(ctx, pr)
-	if errors.Is(err, errReviewUnsupported) && !ciPRURL.MatchString(pr) {
+	if errors.Is(err, errReviewUnsupported) && !ciPRURL.MatchString(pr) &&
+		deployverify.ForReview(ctx, verifier, cmp.Or(status.CanonicalURL, pr), status.Repository) == nil {
 		return errReviewUnsupported
 	}
 	if err != nil {
 		return s.deliveryUnavailable(ctx, id, pr, err)
+	}
+	if status.Merged() {
+		if target := deployverify.ForReview(ctx, verifier, cmp.Or(status.CanonicalURL, pr), status.Repository); target != nil {
+			return taskapp.CheckExternalDeployment(id, pr, gate, mode, s.deploy.external.Review(ctx, target, status.MergeCommit))
+		}
 	}
 	return taskapp.CheckReviewPR(id, pr, gate, mode, status)
 }

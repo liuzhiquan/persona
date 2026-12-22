@@ -34,7 +34,6 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"maps"
 	"math"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -1350,8 +1349,7 @@ func conversationName(c proto.Session, main string) string {
 	if c.SessionID == main {
 		return "主对话"
 	}
-	// Not named yet: the node's title is then the directory's name ("assistant") or Claude Code's default.
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
+	if t, ok := supervisequeue.ConversationTitle(c); ok { // not named yet: the folder's name or Claude Code's default
 		return t
 	}
 	return "新对话"

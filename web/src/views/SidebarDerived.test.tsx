@@ -46,6 +46,7 @@ import { getState, patchAssistant, refreshAssistant, reset, upsertSession } from
 import { sidebarDerivedNav, writeSidebarDerivedNav } from "../lib/labs";
 import { t } from "../i18n";
 import type { Session } from "../lib/types";
+import { Icon } from "../ui/icons";
 import { POPOVER_POINTER_LEAVE_MS } from "./assistant/usePopoverPointerLeave";
 import { NAV_CONVERSATION_VIEW_ALL, SIDEBAR_CONVERSATIONS_REGION } from "./sidebar-placements";
 import { Sidebar } from "./shell/navigation/Sidebar";
@@ -171,7 +172,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
   });
 
-  it("constrains horizontal overflow on [data-sidebar-scroller] and keeps coarse-pointer compose action within scroller bounds (#32047)", async () => {
+  it("constrains horizontal overflow on [data-sidebar-scroller] and keeps coarse-pointer new-chat action with the default + icon within scroller bounds (#32047)", async () => {
     await refreshAssistant();
     writeSidebarDerivedNav(true);
     await act(async () => {
@@ -183,8 +184,22 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(scroller.className).toMatch(/\boverflow-x-hidden\b/);
     expect(scroller.className).toMatch(/\boverflow-y-auto\b/);
 
-    const compose = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.conversation-create"]')!;
-    expect(compose.className).toContain("[@media(pointer:coarse)]:size-11");
+    const newChat = host.querySelector<HTMLAnchorElement>('[data-ui-placement="core/navigation.conversation-create"]')!;
+    expect(newChat.tagName).toBe("A");
+    expect(newChat.getAttribute("href")).toBe("/persona/new");
+    expect(newChat.getAttribute("aria-label")).toBe(t("sidebar.new_chat"));
+    expect(newChat.className).toContain("[@media(pointer:coarse)]:size-11");
+
+    const refBox = document.createElement("div");
+    const refRoot = createRoot(refBox);
+    act(() => refRoot.render(<Icon name="plus" size={12} stroke={2} />));
+    const expectedSvg = refBox.querySelector("svg")!;
+    const actualSvg = newChat.querySelector("svg")!;
+    expect(actualSvg.innerHTML).toBe(expectedSvg.innerHTML);
+    expect(actualSvg.getAttribute("width")).toBe(expectedSvg.getAttribute("width"));
+    expect(actualSvg.getAttribute("height")).toBe(expectedSvg.getAttribute("height"));
+    expect(actualSvg.getAttribute("stroke-width")).toBe(expectedSvg.getAttribute("stroke-width"));
+    act(() => refRoot.unmount());
   });
 
   it("defers CompleteSessions (summary=0) while primaryTab is chats and enables it on dispatched", async () => {

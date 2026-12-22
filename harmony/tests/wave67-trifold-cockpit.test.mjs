@@ -507,7 +507,8 @@ test('Wave 67 size ratchets, governance, and anchored Index/FoldInspectorPanel c
   assert.match(workstation, /dispose\(\): void \{\s*this\.postureStabilizer\.dispose\(\);/);
   assert.match(workstation, /mergeWorkstationLayoutHydration\(/);
   assert.match(indexSrc, /this\.workstation\.reconcileInspectorRailForProfile\(\);/);
-  assert.match(indexSrc, /if \(kind === 'collapse'\) this\.workstation\.collapseRail\(\);/);
+  assert.match(indexSrc, /collapseRail: \(\): void => this\.workstation\.collapseRail\(\)/);
+  assert.match(readText('entry/src/main/ets/models/ShellRoutes.ets'), /if \(kind === 'collapse'\) this\.host\.collapseRail\(\);/);
   assert.match(workstation, /collapseRail\(\): void \{\s*this\.foldInspectorCollapsedRail = false;\s*this\.collapsed = true;/);
   assert.match(workstation, /const blockedByInspector = withInsp\.collapsedRail && !withoutInsp\.collapsedRail;/);
   assert.match(workstation, /this\.collapsed = false;\s*this\.foldInspectorCollapsedRail = false;\s*if \(blockedByInspector && l\.supportsInspector\)/);
@@ -519,7 +520,7 @@ test('Wave 67 size ratchets, governance, and anchored Index/FoldInspectorPanel c
   assert.match(workstation, /catch \(_\) \{ this\.workstationHydrating = false; return; \}/);
   assert.match(indexSrc, /\.enableDragBar\(!this\.cockpitBudget\.collapsedRail\)/);
   assert.match(workstation, /persistFoldWorkbenchTab\(tab: number\): void/);
-  assert.match(indexSrc, /onTabChanged:[\s\S]*?if \(tab !== this\.workstation\.foldWorkbenchTab\) this\.workstation\.persistFoldWorkbenchTab\(tab\)/);
+  assert.match(readText('entry/src/main/ets/components/ShellFoldWorkbenchHost.ets'), /onTabChanged:[\s\S]*?if \(tab !== this\.workstation\.foldWorkbenchTab\) this\.workstation\.persistFoldWorkbenchTab\(tab\)/);
   assert.match(foldSrc, /@Event onTabChanged:/);
   assert.match(foldSrc, /workbenchTabChanged\(\): void \{\s*this\.onTabChanged\(this\.workbenchTab\);/);
 });

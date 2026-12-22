@@ -32,6 +32,7 @@ import {
 import { turnErrorFix, type TurnFix } from "../../lib/readiness";
 import { launchModelForSession } from "../../lib/new-agent";
 import { speedId, startSpeedTier } from "../../lib/session-speed";
+import { LazyComposerQuotaRing } from "./LazyComposerQuotaRing";
 import { getSession, hubHas, useStore } from "../../lib/store";
 import { CODEX_ULTRA, ultracodeOn } from "../../lib/ultracode-reads";
 import type { AssistantInfo, Session } from "../../lib/types";
@@ -282,6 +283,7 @@ export const AgentModelPill = memo(function AgentModelPill({ session }: { sessio
   const workflow = ultracodeOn(session) ? {} : view.engine === "codex" && session.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
+      {opens && <LazyComposerQuotaRing machineId={mid} selection={pending ?? view} />}
       <ModelPill
         current={{ ...view, launcherName: session.launcher ? launcherTitle(session.launcher, launchers) : undefined }}
         pending={pending}
@@ -509,6 +511,7 @@ export const AssistantModelPill = memo(function AssistantModelPill({
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
+      <LazyComposerQuotaRing machineId={mid} selection={pendingSwitch ?? { ...view, provider: catalogLauncher }} />
       <ModelPill current={view} pending={pendingSwitch} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && (
         <AssistantModelPanel

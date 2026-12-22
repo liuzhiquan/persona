@@ -15,6 +15,12 @@ type SourceChat struct {
 	Kind      string    `json:"kind"` // dm | group | bot
 	Topic     bool      `json:"topic,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	// State is where a non-chat source's conversation stands (GitHub: open, closed, merged).
+	State string `json:"state,omitempty"`
+	// StateAt is when it got to State, when known.
+	StateAt time.Time `json:"state_at,omitempty"`
+	// SourceURL is the conversation's stable link at the source, when available.
+	SourceURL string `json:"source_url,omitempty"`
 }
 
 // SourceMessage is one message as a source returns it.

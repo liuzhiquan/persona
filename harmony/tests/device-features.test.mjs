@@ -51,9 +51,29 @@ test('rebinding phone tools retires the previous subscription and never retarget
  device.bind(first.model,context,()=>{});await device.sync();assert.equal(second.state.deviceEvent,undefined);assert.deepEqual(second.state.transport.sent.at(-1).tools,[]);assert.equal(typeof first.state.deviceEvent,'function');
 });
 
-test('slow old audio release cannot detach or consume a newer playback listener',async()=>{
- native.reset();const bridge=new VoiceAudioBridge();await bridge.start(16000,24000,()=>{});const oldInput=audioHarness.capturers[0],oldOutput=audioHarness.renderers[0];let release;oldInput.stop=async()=>{await new Promise(resolve=>release=resolve);};
- const stopping=bridge.stop();await waitFor(()=>!!release);await bridge.start(16000,24000,()=>{});const listener=bridge.writeListener;bridge.enqueue(pcm(8,0x55));assert.ok(oldOutput.drain(8).data.every(value=>value===0));release();await stopping;assert.equal(bridge.writeListener,listener);assert.ok(audioHarness.renderers[1].drain(8).data.every(value=>value===0x55));await bridge.stop();
+test('a new call waits for slow teardown and stale callbacks cannot consume its playback', async () => {
+  native.reset();
+  const bridge = new VoiceAudioBridge();
+  await bridge.start(16000, 24000, () => {});
+  const oldInput = audioHarness.capturers[0], oldOutput = audioHarness.renderers[0];
+  const write = bridge.writeListener;
+  const gate = Promise.withResolvers();
+  oldInput.stop = () => gate.promise;
+  const stopping = bridge.stop();
+  const starting = bridge.start(16000, 24000, () => {}, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(audioHarness.rendererCalls, 1);
+  assert.equal(oldOutput.released, false);
+  gate.resolve();
+  await Promise.all([stopping, starting]);
+  assert.ok(oldInput.released && oldOutput.released);
+  bridge.enqueue(pcm(8, 0x55));
+  const stale = pcm(8, 0x11);
+  write(stale);
+  assert.ok(new Uint8Array(stale).every(value => value === 0));
+  assert.ok(oldOutput.drain(8).data.every(value => value === 0));
+  assert.ok(audioHarness.renderers[1].drain(8).data.every(value => value === 0x55));
+  await bridge.stop();
 });
 
 test("old background cleanup cannot cancel a foreground owner's new phone approval",async()=>{

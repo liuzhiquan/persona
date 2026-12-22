@@ -7,9 +7,19 @@ cd "$(dirname "$0")/../.."
 id="${1:?usage: scripts/extensions/package.sh <extension id>}"
 id="${id%/}"; id="${id#extensions/}"
 src="extensions/$id"
+# Release bundles build into their own temporary dist directory and select one Manager platform. Unset keeps
+# the standalone market-package behavior (every declared runtime platform, dist/ under the checkout).
+dist="${PERSONA_PACKAGE_DIST:-dist}"
+case "$dist" in /*) ;; *) dist="$PWD/$dist" ;; esac
+target="${PERSONA_PACKAGE_TARGET:-}"
+case "$target" in
+  ""|linux-amd64|linux-arm64|darwin-amd64|darwin-arm64) ;;
+  *) echo "PERSONA_PACKAGE_TARGET must be empty or one of linux-amd64, linux-arm64, darwin-amd64, darwin-arm64" >&2; exit 2 ;;
+esac
+if [ "$dist" = "/" ]; then echo "refusing to use / as the package dist directory" >&2; exit 2; fi
 manifest=$(scripts/extensions/manifest.py path "$id")
 version=$(scripts/extensions/manifest.py version "$id")
-out="dist/$id"
+out="$dist/$id"
 rm -rf "${out:?}" && mkdir -p "$out/bin"
 # The manifest goes in under both names, without source-only tags/replaces/icon (scripts/extensions/manifest.py packaged).
 # Hubs from before the rename to extensions (nwverse/persona#1844) read only persona-plugin.json, newer ones
@@ -18,6 +28,27 @@ rm -rf "${out:?}" && mkdir -p "$out/bin"
 # stop writing persona-plugin.json once the compatibility period ends (docs/reference.md, "Compatibility").
 scripts/extensions/manifest.py packaged "$id" >"$out/persona-extension.json"
 cp "$out/persona-extension.json" "$out/persona-plugin.json"
+if [ -n "$target" ]; then
+  # A Manager bundle carries only its own runtime binary, but keeps every Node and skill program declared for
+  # other computers. Prune the packaged runtime map too, so the manifest and its file closure agree.
+  python3 -I - "$out/persona-extension.json" "$out/persona-plugin.json" "$target" <<'PY'
+import json, sys
+current, legacy, target = sys.argv[1:]
+with open(current, encoding="utf-8") as stream:
+    manifest = json.load(stream)
+runtime = manifest.get("runtime") or {}
+command = runtime.get("command")
+if isinstance(command, dict):
+    if target not in command:
+        raise SystemExit(f"{manifest['id']}: runtime.command has no {target} build")
+    runtime["command"] = {target: command[target]}
+data = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+for path in (current, legacy):
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write(data)
+PY
+fi
+build_manifest="$out/persona-extension.json"
 # Package source-owned assets (icons and their licenses) alongside skills, instructions, looks and translations.
 for extra in skills assistant looks assets l10n; do
   [ -d "$src/$extra" ] && cp -R "$src/$extra" "$out/"
@@ -304,17 +335,33 @@ for top in ("bin", "src", "skills", "assistant"):
 PY
 fi
 # A declarative extension (no runtime: skills, prompts, themes, a pack…) has no program to build. A command that is a
-# string (a Python launcher) has none either: only a platform map is built with Go.
+# string (a Python launcher) has none either: only a platform map is built with Go. Node programs use the same module
+# and are built for every declared platform; when a Node path is also the Manager runtime path, build it only once.
 # -I: with -c, Python would otherwise put the cwd (repo root, an untrusted PR tree in CI) first on sys.path,
 # letting a planted json.py shadow the stdlib module. The snippet uses only stdlib json/sys and an explicit argv path.
-python3 -I -c 'import json,sys;c=json.load(open(sys.argv[1])).get("runtime", {}).get("command", {});[print(k, v) for k, v in (c.items() if isinstance(c, dict) else [])]' "$manifest" |
+python3 -I - "$build_manifest" <<'PY' |
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    manifest = json.load(stream)
+jobs = set()
+runtime = manifest.get("runtime") or {}
+command = runtime.get("command")
+if isinstance(command, dict):
+    jobs.update(command.items())
+node = manifest.get("node") or {}
+command = node.get("command")
+if isinstance(command, dict):
+    jobs.update(command.items())
+for platform, path in sorted(jobs):
+    print(platform, path)
+PY
 while read -r plat path; do
   # In the extension's own module (extensions/<id>/go.mod): there is none at the repository root.
   build_env=(GOOS="${plat%-*}" GOARCH="${plat#*-}" CGO_ENABLED=0)
   case "$id:$plat" in
     agent-bypass-allow:darwin-*|ats:darwin-*) build_env+=(GOTOOLCHAIN=go1.26.11) ;;
   esac
-  env "${build_env[@]}" go -C "$src" build -trimpath -ldflags "-s -w" -o "$PWD/$out/$path" .
+  env "${build_env[@]}" go -C "$src" build -trimpath -buildvcs=false -ldflags "-s -w" -o "$out/$path" .
 done
 # A skill's programs (contributes.skills[].programs, nwverse/persona#16265): one build per platform the manifest names,
 # darwin, linux or windows, at the package path it gives (the hub hands each computer its own platform's at
@@ -327,14 +374,84 @@ for s in json.load(open(sys.argv[1])).get("contributes", {}).get("skills", []):
 while read -r name plat path; do
   pkg=.
   [ -d "$src/cmd/$name" ] && pkg="./cmd/$name"
-  env GOOS="${plat%-*}" GOARCH="${plat#*-}" CGO_ENABLED=0 go -C "$src" build -trimpath -ldflags "-s -w" -o "$PWD/$out/$path" "$pkg"
+  env GOOS="${plat%-*}" GOARCH="${plat#*-}" CGO_ENABLED=0 go -C "$src" build -trimpath -buildvcs=false -ldflags "-s -w" -o "$out/$path" "$pkg"
 done
 rmdir "$out/bin" 2>/dev/null || true # nothing built: no empty bin/ in the package
-# No macOS/editor junk in the archive. COPYFILE_DISABLE/--no-xattrs only suppress AppleDouble ._* entries and
-# xattr records tar synthesizes itself; junk already in the source tree (._* files, .DS_Store, __pycache__/)
-# would be copied verbatim, and a stray ._* at the top level is a second top-level entry, so the hub finds no
-# manifest. Exclude by basename at every depth (manifest.py check rejects the same names under skills/assistant).
-COPYFILE_DISABLE=1 tar --no-xattrs \
-  --exclude='._*' --exclude=.DS_Store --exclude=__pycache__ \
-  -C dist -czf "dist/$id-$version.tar.gz" "$id"
-(cd dist && sha256sum "$id-$version.tar.gz" | tee "$id-$version.tar.gz.sha256")
+# No macOS/editor junk in the archive, and no variable metadata: the same input tree must produce the same bytes.
+# Python's tar/gzip writers give every entry mtime 0, uid/gid 0 and a stable sorted order, and gzip mtime 0, on
+# both GNU and BSD tar systems. File modes keep only the executable bit, normalized across umasks and checkouts.
+python3 -I - "$dist" "$id" "$version" <<'PY'
+import gzip
+import hashlib
+import os
+import pathlib
+import stat
+import sys
+import tarfile
+
+dist, extension_id, version = sys.argv[1:]
+root = pathlib.Path(dist) / extension_id
+archive = pathlib.Path(dist) / f"{extension_id}-{version}.tar.gz"
+
+
+def junk(name):
+    return name in (".DS_Store", "__pycache__") or name.startswith("._")
+
+
+entries = [root]
+for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    dirnames[:] = sorted(name for name in dirnames if not junk(name))
+    for name in dirnames:
+        entries.append(pathlib.Path(dirpath) / name)
+    for name in sorted(filenames):
+        if not junk(name):
+            entries.append(pathlib.Path(dirpath) / name)
+
+entries.sort(key=lambda path: path.relative_to(root).as_posix())
+temporary = archive.with_name(archive.name + ".tmp")
+try:
+    with open(temporary, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT) as bundle:
+                for path in entries:
+                    relative = path.relative_to(root).as_posix()
+                    name = extension_id if relative == "." else f"{extension_id}/{relative}"
+                    info = tarfile.TarInfo(name)
+                    info.mtime = 0
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    info.pax_headers = {}
+                    mode = path.lstat().st_mode
+                    if stat.S_ISLNK(mode):
+                        info.type = tarfile.SYMTYPE
+                        info.linkname = os.readlink(path)
+                        info.mode = 0o777
+                        info.size = 0
+                        bundle.addfile(info)
+                    elif stat.S_ISDIR(mode):
+                        info.type = tarfile.DIRTYPE
+                        info.name += "/"
+                        info.mode = 0o755
+                        info.size = 0
+                        bundle.addfile(info)
+                    elif stat.S_ISREG(mode):
+                        info.type = tarfile.REGTYPE
+                        info.mode = 0o755 if mode & 0o111 else 0o644
+                        info.size = path.stat().st_size
+                        with open(path, "rb") as source:
+                            bundle.addfile(info, source)
+                    else:
+                        raise SystemExit(f"unsupported file type in package: {path}")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, archive)
+finally:
+    temporary.unlink(missing_ok=True)
+
+digest = hashlib.sha256()
+with open(archive, "rb") as stream:
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+sha256 = digest.hexdigest()
+archive.with_name(archive.name + ".sha256").write_text(f"{sha256}  {archive.name}\n", encoding="ascii")
+print(f"{sha256}  {archive.name}")
+PY

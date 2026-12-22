@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	larkgate "github.com/nwverse/persona/server/internal/larkgate"
+	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"

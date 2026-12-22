@@ -164,6 +164,17 @@ func (c *Component) ObserveSessionTurn(ctx context.Context, machine string, sess
 			c.ClearModelCapacityCooldown(ctx, machine, sess.Launcher, sess.QuotaScope(), sess.Model, sess.UpdatedAt)
 		}
 		c.ratePace.RecordSuccess(key, sess.UpdatedAt, cfg.Channel429, now)
+		successAt := sess.UpdatedAt
+		if successAt.IsZero() {
+			successAt = now
+		}
+		observedModel := cmp.Or(sessionObservedModel(&sess), sess.Model)
+		c.purposeHealth.RecordObservedProviderSuccess(LauncherProvider(sess.Launcher), observedModel, successAt, c.hostLogf())
+		if sess.RequestedModel != nil {
+			if reqModel := strings.TrimSpace(*sess.RequestedModel); reqModel != "" && !launcherModelMatches(reqModel, observedModel) {
+				c.purposeHealth.RecordObservedProviderSuccess(LauncherProvider(sess.Launcher), reqModel, successAt, c.hostLogf())
+			}
+		}
 		return
 	}
 	if errText != "" && sess.Model != "" && IsCapacityUnavailableSession(sess, errText) {

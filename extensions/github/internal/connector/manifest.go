@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // Capability is something a connector declares it does (Manifest.Capabilities). The hub's pipes go by the
@@ -31,6 +33,8 @@ const (
 	CapOptions  Capability = "options"  // Options
 	CapThreads  Capability = "threads"  // Threads
 	CapSnapshot Capability = "snapshot" // Snapshot
+	CapCatalog  Capability = "catalog"  // Catalog
+	CapRecall   Capability = "recall"   // Recall
 	CapFallback Capability = "fallback" // (none: every inbox thing carries extra.rule_tier)
 )
 
@@ -57,8 +61,13 @@ var capabilities = []capability{
 	{CapOptions, reflect.TypeFor[Options](), true},
 	{CapThreads, reflect.TypeFor[Threads](), true},
 	{CapSnapshot, reflect.TypeFor[Snapshot](), true},
+	{CapCatalog, reflect.TypeFor[Catalog](), true},
+	{CapRecall, reflect.TypeFor[Recall](), true},
 	{CapFallback, nil, false},
 }
+
+// VisibleWrite is the wire metadata for one externally visible write action.
+type VisibleWrite = wire.ConnectorVisibleWrite
 
 // Manifest is what a connector says it is and does, in one place (the host's connector manifest contract): read whenever the
 // hub needs it, so it answers from memory. A program's (connector/proc) is what the program said when it started.
@@ -93,6 +102,10 @@ type Manifest struct {
 	// writes it to run `personad tool --cli <id>`, which has the connector's <id>_cli tool read each command line and
 	// calls the tool it names, through the gate (docs/extensions/telegram.md#cli-reference). Empty: none.
 	CLI string
+	// VisibleWrites classifies exact external-write actions for the hub's visible-write boundary.
+	VisibleWrites []wire.ConnectorVisibleWrite
+	// Autolinks are destination-platform prefixes (GitHub: #) that turn references into links.
+	Autolinks []string
 	// Proxy: it answers for a program or a machine (connector/proc), so it implements every interface and has only
 	// what it declares. Check holds the others to "declared exactly what it implements".
 	Proxy bool

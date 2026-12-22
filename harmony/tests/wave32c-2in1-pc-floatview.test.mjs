@@ -585,8 +585,8 @@ test('5. ArkUI V2 wiring, >= 44vp touch targets, a11y labels, EntryAbility hooks
   assert.match(indexEts, /IndexInChatScreenPanel\(/);
   assert.match(readMain('ets/models/ShellWorkstation.ets'), /workstation_float_permission_denied/);
   assert.match(readMain('ets/models/ShellWorkstation.ets'), /workstation_float_failed/);
-  assert.match(indexEts, /canPopOutWindow:\s*this\.workstation\.canPopOutWindowNow\(\)/);
-  assert.match(indexEts, /screenWindowMachineId:\s*this\.floatWindow\.screenSubWindowMachineId/);
+  assert.match(readMain('ets/components/ShellFoldWorkbenchHost.ets'), /canPopOutWindow:\s*this\.workstation\.canPopOutWindowNow\(\)/);
+  assert.match(readMain('ets/components/ShellFoldWorkbenchHost.ets'), /screenWindowMachineId:\s*this\.floatWindow\.screenSubWindowMachineId/);
 
   // 4-locale parity & zero collisions with string.json
   const locales = ['base', 'en_US', 'zh_CN', 'ja_JP'];

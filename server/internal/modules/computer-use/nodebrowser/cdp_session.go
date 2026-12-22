@@ -3,6 +3,7 @@ package nodebrowser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -51,17 +52,92 @@ func (s *cdpSessionStore) get(session string) *cdpSessionState {
 	return st
 }
 
+// removeTarget drops any alias mapped to targetID across tracked sessions (e.g. on explicit Target.detachedFromTarget
+// or Target.targetDestroyed). Never acquires st.opMu, so it is safe to call from the CDP event read loop while an
+// operation is in flight.
+func (s *cdpSessionStore) removeTarget(targetID string) {
+	if targetID == "" {
+		return
+	}
+	s.mu.Lock()
+	states := make([]*cdpSessionState, 0, len(s.sessions))
+	for _, st := range s.sessions {
+		states = append(states, st)
+	}
+	s.mu.Unlock()
+	for _, st := range states {
+		st.mu.Lock()
+		for alias, tid := range st.pages {
+			if tid == targetID {
+				delete(st.pages, alias)
+			}
+		}
+		st.mu.Unlock()
+	}
+}
+
+func mergePrunedTargets(dst, src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]string, len(src))
+	}
+	for alias, tid := range src {
+		dst[alias] = tid
+	}
+	return dst
+}
+
+// pruneClosedTargetsLocked reconciles st.pages against Chromium's live target IDs via Target.getTargets,
+// removing aliases whose targets were closed via VNC, user UI, or CDP. It returns alias -> prunedTargetID so callers
+// only evict matching target mappings, only compares against target IDs already owned by this session, and fails
+// closed (pruning nothing) if Target.getTargets errors.
+// Caller must hold st.opMu (and not st.mu).
+func (s *cdpSessionStore) pruneClosedTargetsLocked(ctx context.Context, client *cdpClient, st *cdpSessionState) map[string]string {
+	var resp struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+		} `json:"targetInfos"`
+	}
+	if err := client.call(ctx, "", "Target.getTargets", map[string]any{}, &resp); err != nil {
+		return nil
+	}
+	live := make(map[string]struct{}, len(resp.TargetInfos))
+	for _, info := range resp.TargetInfos {
+		if info.TargetID != "" {
+			live[info.TargetID] = struct{}{}
+		}
+	}
+	var pruned map[string]string
+	st.mu.Lock()
+	for alias, tid := range st.pages {
+		if _, ok := live[tid]; !ok {
+			delete(st.pages, alias)
+			if pruned == nil {
+				pruned = map[string]string{}
+			}
+			pruned[alias] = tid
+		}
+	}
+	st.mu.Unlock()
+	return pruned
+}
+
 // attachOrCreateTarget returns the session's own Chromium target for alias, creating a fresh about:blank tab if none
 // exists yet or if the previous target was closed. It serializes creation per session, cleans up orphan targets if
 // attach fails, and never enumerates or attaches to existing user tabs.
-func (s *cdpSessionStore) attachOrCreateTarget(ctx context.Context, client *cdpClient, guard *cdpSiteGuard, session, alias string) (targetID, cdpSessionID string, err error) {
+func (s *cdpSessionStore) attachOrCreateTarget(ctx context.Context, client *cdpClient, guard *cdpSiteGuard, session, alias string) (targetID, cdpSessionID string, pruned map[string]string, err error) {
 	if alias == "" {
 		alias = "p1"
 	}
 	st := s.get(session)
 	st.opMu.Lock()
 	defer st.opMu.Unlock()
+	return s.attachOrCreateTargetLocked(ctx, client, guard, st, alias)
+}
 
+func (s *cdpSessionStore) attachOrCreateTargetLocked(ctx context.Context, client *cdpClient, guard *cdpSiteGuard, st *cdpSessionState, alias string) (targetID, cdpSessionID string, pruned map[string]string, err error) {
 	st.mu.Lock()
 	existing := st.pages[alias]
 	pageCount := len(st.pages)
@@ -78,10 +154,27 @@ func (s *cdpSessionStore) attachOrCreateTarget(ctx context.Context, client *cdpC
 		}, &attach)
 		guard.endAttachTarget(existing, attach.SessionID)
 		if err == nil && attach.SessionID != "" {
-			return existing, attach.SessionID, nil
+			return existing, attach.SessionID, nil, nil
 		}
+		var rpcErr *cdpRPCError
+		if err != nil && !errors.As(err, &rpcErr) {
+			return "", "", nil, fmt.Errorf("attach browser tab: %w", err)
+		}
+		// Existing target is gone (closed via VNC, user UI, or CDP); clear stale mapping before recreating.
+		st.mu.Lock()
+		if st.pages[alias] == existing {
+			delete(st.pages, alias)
+			pruned = map[string]string{alias: existing}
+		}
+		st.mu.Unlock()
 	} else if pageCount >= maxCDPTabsPerSession {
-		return "", "", fmt.Errorf("browser session reached maximum of %d open tabs", maxCDPTabsPerSession)
+		pruned = s.pruneClosedTargetsLocked(ctx, client, st)
+		st.mu.Lock()
+		pageCount = len(st.pages)
+		st.mu.Unlock()
+		if pageCount >= maxCDPTabsPerSession {
+			return "", "", pruned, fmt.Errorf("browser session reached maximum of %d open tabs", maxCDPTabsPerSession)
+		}
 	}
 
 	var created struct {
@@ -91,10 +184,10 @@ func (s *cdpSessionStore) attachOrCreateTarget(ctx context.Context, client *cdpC
 	err = client.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &created)
 	guard.endCreateTarget()
 	if err != nil {
-		return "", "", fmt.Errorf("create browser tab: %w", err)
+		return "", "", pruned, fmt.Errorf("create browser tab: %w", err)
 	}
 	if created.TargetID == "" {
-		return "", "", fmt.Errorf("create browser tab: empty targetId")
+		return "", "", pruned, fmt.Errorf("create browser tab: empty targetId")
 	}
 	guard.markKnownTarget(created.TargetID)
 	var attach struct {
@@ -111,32 +204,58 @@ func (s *cdpSessionStore) attachOrCreateTarget(ctx context.Context, client *cdpC
 		_ = client.call(cleanCtx, "", "Target.closeTarget", map[string]any{"targetId": created.TargetID}, nil)
 		cleanCancel()
 		if err != nil {
-			return "", "", fmt.Errorf("attach browser tab: %w", err)
+			return "", "", pruned, fmt.Errorf("attach browser tab: %w", err)
 		}
-		return "", "", fmt.Errorf("attach browser tab: empty sessionId")
+		return "", "", pruned, fmt.Errorf("attach browser tab: empty sessionId")
 	}
 	st.mu.Lock()
 	st.pages[alias] = created.TargetID
 	st.mu.Unlock()
-	return created.TargetID, attach.SessionID, nil
+	return created.TargetID, attach.SessionID, pruned, nil
 }
 
 // createNewPage allocates a new isolated about:blank tab inside the session, capped at maxCDPTabsPerSession.
-func (s *cdpSessionStore) createNewPage(ctx context.Context, client *cdpClient, guard *cdpSiteGuard, session string) (alias, targetID, cdpSessionID string, err error) {
+// Before rejecting at the cap, it reconciles st.pages against live Chromium targets so closed tabs immediately free slots.
+func (s *cdpSessionStore) createNewPage(ctx context.Context, client *cdpClient, guard *cdpSiteGuard, session string) (alias, targetID, cdpSessionID string, pruned map[string]string, err error) {
 	st := s.get(session)
 	st.opMu.Lock()
+	defer st.opMu.Unlock()
+
 	st.mu.Lock()
-	if len(st.pages) >= maxCDPTabsPerSession {
-		st.mu.Unlock()
-		st.opMu.Unlock()
-		return "", "", "", fmt.Errorf("browser session reached maximum of %d open tabs", maxCDPTabsPerSession)
-	}
-	st.nextPage++
-	alias = fmt.Sprintf("p%d", st.nextPage)
+	pageCount := len(st.pages)
 	st.mu.Unlock()
-	st.opMu.Unlock()
-	targetID, cdpSessionID, err = s.attachOrCreateTarget(ctx, client, guard, session, alias)
-	return alias, targetID, cdpSessionID, err
+	if pageCount >= maxCDPTabsPerSession {
+		pruned = s.pruneClosedTargetsLocked(ctx, client, st)
+		st.mu.Lock()
+		pageCount = len(st.pages)
+		st.mu.Unlock()
+		if pageCount >= maxCDPTabsPerSession {
+			return "", "", "", pruned, fmt.Errorf("browser session reached maximum of %d open tabs", maxCDPTabsPerSession)
+		}
+	}
+
+	st.mu.Lock()
+	nextPage := st.nextPage
+	for {
+		nextPage++
+		alias = fmt.Sprintf("p%d", nextPage)
+		if _, exists := st.pages[alias]; !exists {
+			break
+		}
+	}
+	st.mu.Unlock()
+
+	targetID, cdpSessionID, morePruned, err := s.attachOrCreateTargetLocked(ctx, client, guard, st, alias)
+	pruned = mergePrunedTargets(pruned, morePruned)
+	if err != nil {
+		return "", "", "", pruned, err
+	}
+	st.mu.Lock()
+	if nextPage > st.nextPage {
+		st.nextPage = nextPage
+	}
+	st.mu.Unlock()
+	return alias, targetID, cdpSessionID, pruned, nil
 }
 
 // cdpResolveAndCheckOrigin resolves rawURL (optionally against baseURL), rejects backslash normalization ambiguity
@@ -232,13 +351,15 @@ type cdpSiteGuard struct {
 	allowed []string
 	client  *cdpClient
 
-	mu               sync.Mutex
-	tabs             map[string]*cdpGuardedTab // cdpSessionID -> main frame & last known URL
-	knownTargets     map[string]bool           // targetIds owned by this call (p1, newPage, runner, allowed popups)
-	ownedSessions    map[string]bool           // cdpSessionIDs explicitly owned by this call
-	attachingTargets map[string]int            // targetId -> in-flight Target.attachToTarget count
-	autoAttached     []string                  // auto-attached popup sessions to detach on cleanup
-	creatingTargets  int                       // in-flight Target.createTarget count by this call
+	mu   sync.Mutex
+	tabs map[string]*cdpGuardedTab // cdpSessionID -> main frame & last known URL
+	// knownTargets is monotonically append-only for this single browser.call so a controlled page that opens a
+	// disallowed popup and immediately closes itself (window.close()) still matches openerId when the child attaches.
+	knownTargets     map[string]bool // targetIds owned by this call (p1, newPage, runner, allowed popups)
+	ownedSessions    map[string]bool // cdpSessionIDs explicitly owned by this call
+	attachingTargets map[string]int  // targetId -> in-flight Target.attachToTarget count
+	autoAttached     []string        // auto-attached popup sessions to detach on cleanup
+	creatingTargets  int             // in-flight Target.createTarget count by this call
 	runnerTargetID   string
 	runnerSessionID  string
 	pendingPopups    []pendingPopup

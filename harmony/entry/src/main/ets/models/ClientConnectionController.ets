@@ -183,6 +183,10 @@ export interface ClientConnectionHost {
 }
 
 export class ClientConnectionController {
+  // A reconnect replaces the transport, not the logical event subscription.
+  // Never use a profile ID, credential or endpoint as the telemetry key.
+  private static nextConnectionKey: number = 0;
+  private connectionKey: number = ++ClientConnectionController.nextConnectionKey;
   private readonly model: ClientModel;
   private readonly host: ClientConnectionHost;
   private readonly sessions: ClientSessionStore;
@@ -813,6 +817,7 @@ export class ClientConnectionController {
     this.model.ssh.stop(); this.host.stopReconnect(); this.host.cancelDraftTimer(); this.host.clearPendingSeen(); const keep = preserve && profile.id === this.model.profile.id && profile.manager === this.model.profile.manager;
     const routeProfileKey = JSON.stringify([profile.id, profile.hubId, profile.pin]);
     if (this.routeProfileKey !== routeProfileKey) {
+      this.connectionKey = ++ClientConnectionController.nextConnectionKey;
       this.routeProfileKey = routeProfileKey;
       this.routePreferences = new HubRoutePreferences();
     }
@@ -1211,7 +1216,7 @@ export class ClientConnectionController {
         if (state === 'offline' || state === 'closed') failed(cause || new Error('offline'));
         else if (state === 'connecting' && owns() && !closed) chatTrace.noteLink(this.host.transcriptKey() || this.model.target(), 'connecting');
         else if (confirmed && (state === 'ready' || state === 'online')) ready();
-      }).catch((error: Error): void => failed(error));
+      }, undefined, this.connectionKey).catch((error: Error): void => failed(error));
     });
   }
   private hubSocketReady(): void {
@@ -1445,6 +1450,40 @@ export class ClientConnectionController {
     if (this.host.cleanupProfiles().size === 0 && this.model.error === 'cleanup_incomplete') this.model.error = '';
     } finally { this.host.forgettingProfiles().delete(id); }
   }
+  private applyInteractionResolved(data: Record<string, Object>): void {
+    const ixObj = Wire.object(data, 'interaction');
+    const resolvedId = Wire.text(data, 'id') || Wire.text(ixObj, 'id');
+    const resInfo = parseResolutionInfo(data);
+    const viaWire = answeredViaToWire(parseAnsweredVia(data['answered_via']));
+    if (resolvedId) {
+      this.host.invalidateInteractionReads();
+      const matched = this.model.pendingDecisions.find((item: Decision): boolean => item.id === resolvedId) ||
+        (this.model.decision?.id === resolvedId ? this.model.decision : undefined) ||
+        (Object.keys(ixObj).length > 0 ? decodeInteractionDecision(data) : undefined);
+      if (matched && viaWire) {
+        const parsedRaw = Wire.parse(matched.raw);
+        parsedRaw['answered_via'] = viaWire;
+        try { matched.raw = JSON.stringify(parsedRaw); } catch (_) { /* Keep the original wire snapshot. */ }
+      }
+      if (matched && resInfo.answered_by === 'assistant') {
+        this.host.keepDelegatedAnswer(matched, resInfo.answered_by, resInfo.reason, resInfo.answers);
+      }
+      if (matched) matched.status = 'resolved';
+      this.model.pendingDecisions = this.model.pendingDecisions.filter((item: Decision): boolean => item.id !== resolvedId);
+      this.model.personaQuestions = this.model.personaQuestions.filter((item: Decision): boolean => item.id !== resolvedId);
+      if (this.model.decision?.id === resolvedId) {
+        this.model.decision = firstBlockingDecision(this.model.pendingDecisions, this.model.selected.kind);
+      }
+      this.rawPendingInteractions = this.rawPendingInteractions.filter((item: Record<string, Object>): boolean => {
+        const nested = Wire.object(item, 'interaction');
+        const itemId = Wire.text(item, 'id') || Wire.text(nested, 'id');
+        return itemId !== resolvedId;
+      });
+      this.model.pendingSignalsRev++;
+      this.host.refreshMainBackgroundProjection();
+    }
+  }
+
   event(payload: string): void {
     try {
       const data = Wire.parse(payload), type = Wire.text(data, 'type');
@@ -1468,6 +1507,24 @@ export class ClientConnectionController {
           this.helloVersion = Wire.text(data, 'server_version'); this.helloFeatures = Wire.strings(data, 'features');
         }
       }
+      if (type === 'interaction_resolved' || type === 'interaction_reanswered') {
+        const nested = Wire.object(data, 'interaction');
+        const manager = Wire.text(data, 'manager') || Wire.text(data, 'manager_id') ||
+          Wire.text(nested, 'manager') || Wire.text(nested, 'manager_id');
+        const primary = this.model.profile.manager || this.model.rosterDefaultId;
+        const owner = manager || primary;
+        const reanswered = parseInteractionReansweredEvent(data);
+        for (const view of this.host.sideViews()) {
+          if (this.host.retired(view) || view.profile.id !== this.model.profile.id ||
+            owner !== (view.profile.manager || view.rosterDefaultId)) continue;
+          if (reanswered) view.noteReanswered(reanswered.id, reanswered.answers);
+          if (type === 'interaction_resolved') {
+            this.host.peerConnection(view).applyInteractionResolved(data);
+            if (view.isChat() && view.selected.kind === 'session') view.refreshDecisions().catch((): void => {});
+          }
+        }
+        if (owner !== primary) return;
+      }
       if (type === 'assistant_settings' && Wire.has(data, 'sidebar')) {
         this.sessions.acceptPushedChatTotal(data);
         // A sidebar broadcast carries inventory only. Settings observers would trigger unrelated reads.
@@ -1487,20 +1544,12 @@ export class ClientConnectionController {
           if (!this.host.retired(sv)) this.host.transcript(sv)?.receive(data);
         });
       }
-      if (type === 'interaction' || type === 'interactions' || type === 'interaction_resolved') {
+      if (type === 'interaction' || type === 'interactions') {
         this.host.sideViews().forEach((sv: ClientModel): void => {
           if (!this.host.retired(sv) && sv.isChat() && sv.selected.kind === 'session') {
             sv.refreshDecisions().catch((): void => {});
           }
         });
-      }
-      if (type === 'interaction_reanswered') {
-        const parsedRe = parseInteractionReansweredEvent(data);
-        if (parsedRe) {
-          this.host.sideViews().forEach((sv: ClientModel): void => {
-            if (!this.host.retired(sv)) sv.noteReanswered(parsedRe.id, parsedRe.answers);
-          });
-        }
       }
       if (type === 'hello') {
         this.publishedImageLimits = Wire.object(data, 'image_limits');
@@ -1670,39 +1719,7 @@ export class ClientConnectionController {
           this.model.pendingSignalsRev++;
           this.host.refreshMainBackgroundProjection();
         }
-        if (type === 'interaction_resolved') {
-          const ixObj = Wire.object(data, 'interaction');
-          const resolvedId = Wire.text(data, 'id') || Wire.text(ixObj, 'id');
-          const resInfo = parseResolutionInfo(data);
-          const viaWire = answeredViaToWire(parseAnsweredVia(data['answered_via']));
-          if (resolvedId) {
-            this.host.invalidateInteractionReads();
-            const matched = this.model.pendingDecisions.find((item: Decision): boolean => item.id === resolvedId) ||
-              (this.model.decision?.id === resolvedId ? this.model.decision : undefined) ||
-              (Object.keys(ixObj).length > 0 ? decodeInteractionDecision(data) : undefined);
-            if (matched && viaWire) {
-              const parsedRaw = Wire.parse(matched.raw);
-              parsedRaw['answered_via'] = viaWire;
-              matched.raw = JSON.stringify(parsedRaw);
-            }
-            if (matched && resInfo.answered_by === 'assistant') {
-              this.host.keepDelegatedAnswer(matched, resInfo.answered_by, resInfo.reason, resInfo.answers);
-            }
-            if (matched) matched.status = 'resolved';
-            this.model.pendingDecisions = this.model.pendingDecisions.filter((item: Decision): boolean => item.id !== resolvedId);
-            this.model.personaQuestions = this.model.personaQuestions.filter((item: Decision): boolean => item.id !== resolvedId);
-            if (this.model.decision?.id === resolvedId) {
-              this.model.decision = firstBlockingDecision(this.model.pendingDecisions, this.model.selected.kind);
-            }
-            this.rawPendingInteractions = this.rawPendingInteractions.filter((item: Record<string, Object>): boolean => {
-              const nested = Wire.object(item, 'interaction');
-              const itemId = Wire.text(item, 'id') || Wire.text(nested, 'id');
-              return itemId !== resolvedId;
-            });
-            this.model.pendingSignalsRev++;
-            this.host.refreshMainBackgroundProjection();
-          }
-        }
+        if (type === 'interaction_resolved') this.applyInteractionResolved(data);
         if (type === 'task_plan') this.sessions.acceptPlanEvent(data);
         if (type === 'inbox') {
           this.host.inboxRead().change++;

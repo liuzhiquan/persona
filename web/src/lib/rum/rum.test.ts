@@ -6,12 +6,13 @@ import type { LongFrameEntry } from "./frames";
 import { FLUSH_MS } from "./sender";
 import type { SendReply, WebSpan } from "./sender";
 import { BISECT_RUNS } from "./sheet-bisect";
-import { NAME_WINDOW_MS, PROBE_MS, startRum, SWITCH_MAX_MS, TYPING_PAUSE_MS, type RumDeps } from "./rum";
+import { CLOCK_DRIFT_MS, NAME_WINDOW_MS, PROBE_MS, startRum, SWITCH_MAX_MS, TYPING_PAUSE_MS, type RumDeps } from "./rum";
 
 type HubMsg = Record<string, unknown>;
 
 function harness(opts: { ratio?: number; reply?: SendReply; build?: string; sdk?: boolean; sdkSpan?: RumDeps["sdkSpan"]; idle?: boolean; link?: RumDeps["link"]; status?: (url: string) => number } = {}) {
   let t = 1_000;
+  let slept = 0; // how far the wall clock got ahead of the page's
   let ids = 0;
   const timers: { at: number; id: number; fn: () => void }[] = [];
   let frames: ((at: number) => void)[] = [];
@@ -97,6 +98,7 @@ function harness(opts: { ratio?: number; reply?: SendReply; build?: string; sdk?
     href: () => location.href,
     now: () => t,
     timeOrigin: 1_700_000_000_000,
+    wall: () => 1_700_000_000_000 + t + slept,
     random: () => 0.5,
     frame: (fn) => frames.push(fn),
     setTimer,
@@ -124,6 +126,7 @@ function harness(opts: { ratio?: number; reply?: SendReply; build?: string; sdk?
     context: () => context?.() ?? null,
     longFrame: (e: LongFrameEntry) => longFrames?.([e]),
     now: () => t,
+    sleep: (ms: number) => (slept += ms),
     spans: () => sent.flat(),
     sentBatches: sent,
     press: async (target: Element) => {
@@ -236,6 +239,27 @@ describe("the page's operations", () => {
     const switches = h.spans().filter((s) => s.name === "chat.switch");
     expect(switches.map((s) => s.status)).toEqual(["cancelled", "ok"]);
     expect(switches[0]!.duration).toBeLessThan(SWITCH_MAX_MS);
+  });
+
+  it("place its spans by the wall clock once the computer slept, so the manager still takes them", async () => {
+    const el = page(`<aside data-sidebar-root><button aria-expanded="false" id="group">Group</button></aside><main><p id="text">Words</p></main>`);
+    const h = harness();
+    const expand = async () => {
+      await h.press(el("group"));
+      await h.advance(NAME_WINDOW_MS + 200);
+      await h.press(el("text"));
+      await h.advance(FLUSH_MS);
+      return h.spans().filter((s) => s.kind === "op").at(-1)!;
+    };
+    await h.advance(0);
+    const before = await expand();
+    expect(before.start).toBeGreaterThan(1_700_000_000_000 + h.now() - 60_000);
+    h.sleep(CLOCK_DRIFT_MS - 1); // the clocks drift a little: nothing moves
+    h.sleep(20 * 60_000 - (CLOCK_DRIFT_MS - 1)); // twenty minutes asleep, the page's clock still
+    const after = await expand();
+    expect(after).not.toBe(before);
+    expect(after.start).toBeGreaterThan(1_700_000_000_000 + 20 * 60_000 + h.now() - 60_000);
+    expect(after.start).toBeLessThan(1_700_000_000_000 + 20 * 60_000 + h.now());
   });
 
   it("name an input nothing else names by its region and action", async () => {

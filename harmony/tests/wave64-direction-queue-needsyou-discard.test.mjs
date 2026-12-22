@@ -529,9 +529,12 @@ test('Pillar 5 (#34432): blocked decision card controls and execution-time mutua
   );
 
   // AssistantFeed checks both busy and sending synchronously before dispatching
-  const feedSrc = readText('entry/src/main/ets/models/AssistantFeed.ets');
-  assert.match(feedSrc, /answerTodoDecision[\s\S]*?decisionReplyState\(key\) === 'sending'/);
-  assert.match(feedSrc, /dismissTodoDecision[\s\S]*?decisionReplyState\(key\) === 'sending'/);
+  const feedSrc = readText('entry/src/main/ets/models/AssistantTodoController.ets');
+  assert.match(feedSrc, /private replyPending\(key: string\)[^}]*state === 'sending' \|\| state === 'unsure'/);
+  for (const method of ['answerTodoDecision', 'sendTodoDecisionWords', 'dismissTodoDecision']) {
+    const body = feedSrc.split(`async ${method}(`)[1].split('\n  }')[0];
+    assert.match(body, /decisionOutcomes\[key\] === 'busy' \|\| this\.replyPending\(key\)/);
+  }
   const cardsSrc = readText('entry/src/main/ets/components/AssistantCards.ets');
   assert.match(cardsSrc, /private dismiss\(entryId: string, todo: Record<string, Object>\): void/);
   assert.match(cardsSrc, /accessibilityText\(tr\('card_action_dismiss'\)/);
@@ -623,9 +626,9 @@ test('Localization parity: 13 new Wave 64 keys and reused UI keys exist across a
 });
 
 test('Index.ets launch discard callbacks preserve unsent content on Close and reject stale snapshots or live blocked ops', () => {
-  const indexSrc = readText('entry/src/main/ets/pages/Index.ets');
+  const indexSrc = readText('entry/src/main/ets/models/ShellAgentLaunch.ets');
   const extract = (name) => {
-    const m = indexSrc.match(new RegExp(`  private ${name}\\([^\\n]*`));
+    const m = indexSrc.match(new RegExp(`  ${name}\\([^\\n]*`));
     assert.ok(m, `missing ${name}`);
     const start = m.index;
     const open = indexSrc.indexOf('{', start);

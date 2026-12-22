@@ -24,6 +24,7 @@ const (
 	PromptContextDedupKey        = "assistant.prompt_context_dedup"
 	ParkWatchAutoApproveKey      = "assistant.park_watch_auto_approve"
 	DeliveryGateKey              = "assistant.delivery_gate"
+	ExternalDeployVerifiersKey   = "assistant.delivery.external_deploy_verifiers"
 	DoneNeedsDeliveryKey         = "assistant.done_needs_delivery"
 	CapabilityPinningKey         = "assistant.capability_pinning"
 	CapabilityUsageKey           = "assistant.capability_usage"
@@ -632,6 +633,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"merged (default): wait for delivery PRs to merge and related issues to close. live: also verify deployment. " +
 				"off: no global requirement. Stricter task commitments still apply. Tasks without code delivery are unaffected. Changes require owner confirmation.",
 			Value: "off, merged or live",
+		},
+		ExternalDeployVerifiersKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_external_deploy_verifiers"),
+			About: "Use installed deployment verifier extensions for live delivery reviews and to wait for external deployments. Live reviews require a single matching environment. External waits name their environment explicitly.",
+			Value: "true or false (default false)",
 		},
 		DoneNeedsDeliveryKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_done_needs_delivery"),
@@ -1335,6 +1341,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.recording_audio_days":                "title_recording_audio_days",
 	"assistant.recording_text_days":                 "title_recording_text_days",
 	DeliveryGateKey:                                 "title_delivery_gate",
+	ExternalDeployVerifiersKey:                      "title_external_deploy_verifiers",
 	DoneNeedsDeliveryKey:                            "title_done_needs_delivery",
 	"assistant.review_sample_percent":               "title_review_sample_percent",
 	"assistant.leaders":                             "title_leaders",

@@ -3,11 +3,11 @@ package node
 import (
 	"context"
 
-	larkgate "github.com/nwverse/persona/server/internal/larkgate"
+	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Inline message-preview rules live in internal/larkgate (W10-1d2). The node keeps only the *Node-bound
+// Inline message-preview rules live in internal/node/larkgate (W10-1d2). The node keeps only the *Node-bound
 // verdict entry point, which resolves the call-aligned card metadata through the host context seam.
 
 var (

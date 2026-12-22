@@ -156,6 +156,7 @@ type MachineEngine struct {
 }
 
 var readCallMethodList = []string{
+	proto.MethodSessionContextDetail,
 	"session.items",
 	"session.get",
 	"sessions.list",

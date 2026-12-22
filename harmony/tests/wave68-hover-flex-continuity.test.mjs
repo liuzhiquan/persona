@@ -168,7 +168,7 @@ test('Wave 68 4-locale strict placeholder parity & governance invariants', () =>
   assert.match(workstation, /const captured = this\.lastFoldPosture && this\.lastFoldPosture !== nextLayout\.posture/);
   assert.match(workstation, /const restored = captured !== null \? this\.coverContinuity\.restore\(/);
   assert.match(workstation, /clearContinuity\(\): void \{\s*this\.coverContinuity\.clear\(\);/);
-  assert.match(indexSrc, /if \(this\.activeScope !== this\.model\.scope\(\)\) \{\s*this\.workstation\.clearContinuity\(\);/);
+  assert.match(indexSrc, /if \(this\.routes\.activeScope !== this\.model\.scope\(\)\) \{\s*this\.workstation\.clearContinuity\(\);/);
   assert.match(indexSrc, /get hoverSplit\(\): HoverFlexLayout \{ return this\.workstation\.hoverSplit; \}/);
   assert.match(indexSrc, /deckDensity:\s*this\.hoverSplit\.density/);
 });

@@ -133,7 +133,7 @@ func cdpStatus(ctx context.Context) proto.Browser {
 			SetUp:     true,
 			Analytics: "off",
 			Ready:     false,
-			Note:      err.Error(),
+			Note:      "Invalid Linux Chromium CDP configuration: " + err.Error(),
 		}
 	}
 	ok, info, note := probeCDP(ctx, cfg)

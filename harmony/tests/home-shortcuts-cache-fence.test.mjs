@@ -56,6 +56,7 @@ globalThis.__hsTestHooks = {
 };
 
 const stubs = new Map([
+  ['@kit.FormKit', `export const formInfo = { FormParam: { IDENTITY_KEY: 'form_identity' } };`],
   ['@kit.AbilityKit', `export const common = {};
   export const shortcutManager = {
     isShortcutSupported: () => true,
@@ -234,4 +235,30 @@ test('clearOnForget during in-flight loadRecentChats prevents stale read from re
     [],
     'stale loadRecentChats resolving after clearOnForget must not resurrect forgotten Hub entries in memory'
   );
+});
+
+test('Quick Record requires an internal caller even for a registered form and rejects public links', () => {
+  globalThis.__hsTestHooks.reset();
+  const ctrl = new NativeHomeShortcutsController();
+  const context = { applicationInfo: { name: 'app' } };
+  const params = { personaWidgetAction: 'quick_record', form_identity: 'f1' };
+  const internal = { 'ohos.aafwk.param.callerBundleName': 'app' };
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', params), false);
+  state.storeData.set('form_names', JSON.stringify({ f1: 'AgentsPulseWidget', f2: 'QuickRecordWidget' }));
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', params), false);
+  const registered = { ...params, form_identity: 'f2' };
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', registered), false, 'a stale name is not registration');
+  state.storeData.set('form_ids', JSON.stringify(['f1', 'f2']));
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', params), false);
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', registered), false);
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', { ...registered, 'ohos.aafwk.param.callerBundleName': 'other' }), false);
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', { ...registered, ...internal }), true);
+  assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', internal), true);
+  const uri = 'persona://open?dest=recording&autoStart=1';
+  for (const launch of [registered, internal]) {
+    assert.equal(ctrl.verifiedQuickRecordLaunch(context, uri, launch), false);
+    for (const key of ['uri', 'deep_link', 'personaXiaoYiUri']) {
+      assert.equal(ctrl.verifiedQuickRecordLaunch(context, '', { ...launch, [key]: uri }), false);
+    }
+  }
 });

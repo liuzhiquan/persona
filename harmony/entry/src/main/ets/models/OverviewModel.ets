@@ -252,6 +252,7 @@ export class OverviewModel {
     if (!force && this.loading) return;
 
     const rev = ++this.loadRevision;
+    const meetingRevision = nativeLiveView.reserveMeetingRevision();
     this.loading = true;
     const stillCurrent = (): boolean => this.loadRevision === rev && client.owns(generation, scope);
     const requestWidgetScope = typeof client.currentWidgetOwnerScope === 'function'
@@ -565,7 +566,8 @@ export class OverviewModel {
         projectedMeetings,
         Date.now(),
         client.profile.id,
-        client.profile.manager
+        client.profile.manager,
+        meetingRevision
       ).catch(() => {});
       if (typeof client.updateWidgetMeetings === 'function') {
         client.updateWidgetMeetings(projectedMeetings, requestWidgetScope, requestWidgetEpoch);

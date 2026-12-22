@@ -82,6 +82,8 @@ type state struct {
 	Line    int    `json:"l,omitempty"`
 	Side    string `json:"s,omitempty"`
 	Preview bool   `json:"pv,omitempty"`
+	// Epoch binds a preview to the GitHub credential/account generation that made it. Zero never authorizes a send.
+	Epoch uint64 `json:"ga,omitempty"`
 }
 
 func (s state) page() int { return max(s.Page, 1) }
@@ -132,7 +134,7 @@ func (p *Page) Render(ctx context.Context, r *ext.UIRequest) (*wire.View, error)
 // view is the page s says, within the page's budget: a page that takes longer is a loading page now, and the app is
 // asked to draw it again once it is done.
 func (p *Page) view(ctx context.Context, r *ext.UIRequest, s state, fresh bool) *wire.View {
-	key := fmt.Sprintf("%d\x00%t\x00%s", r.UIVersion, fresh, ext.EncodeState(s))
+	key := fmt.Sprintf("%d\x00%t\x00%d\x00%s", r.UIVersion, fresh, p.c.AuthEpoch(), ext.EncodeState(s))
 	req := *r
 	return p.within(ctx, key, ID, func(bctx context.Context) *wire.View { return p.draw(bctx, &req, s, fresh) },
 		func() *wire.View { return loadingView(r, s) })

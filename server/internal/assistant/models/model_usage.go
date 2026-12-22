@@ -67,7 +67,7 @@ func (s *Component) countedClientWithHealth(purpose, operation, provider string,
 		var cliQuota *ModelQuotaError
 		var cliRateLimit *modelRateLimitError
 		cliRan := errors.As(err, &cliQuota) || errors.As(err, &cliRateLimit)
-		paused, _ := modelPaused(err)
+		paused, _ := ModelPaused(err)
 		if u == (ai.Usage{}) && ((paused && !cliRan) || ai.IsNotConfigured(err) || spendcap.IsExceeded(err) || errors.Is(err, context.Canceled)) {
 			if isProbe {
 				s.purposeHealth.ReleaseProbe(healthKey, probeToken)

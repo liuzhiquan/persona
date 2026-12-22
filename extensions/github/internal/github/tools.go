@@ -18,11 +18,13 @@ import (
 var readTools = []string{"github_search", "github_read", "github_diff", "github_checks"}
 
 func (c *Connector) Tools() []proto.Tool {
-	out := make([]proto.Tool, 0, len(readTools))
+	out := make([]proto.Tool, 0, len(readTools)+1)
 	for _, n := range readTools {
 		t := toolPrompt(n)
 		out = append(out, proto.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 	}
+	name, description, schema := snapshotDefinition()
+	out = append(out, proto.Tool{Name: name, Description: description, InputSchema: schema})
 	return out
 }
 
@@ -76,6 +78,9 @@ func (c *Connector) Call(ctx context.Context, name string, args json.RawMessage)
 		return c.diff(ctx, a.Repo, a.Number, a.Path)
 	case "github_checks":
 		return c.checks(ctx, a.Repo, a.Number, a.Ref)
+	case SnapshotTool:
+		raw, err := c.Snapshot(ctx, args)
+		return string(raw), err
 	}
 	return "", fmt.Errorf("unknown tool %s", name)
 }

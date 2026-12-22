@@ -42,6 +42,7 @@ function makeBridge(overrides = {}) {
   const contexts = new Map();
   return {
     calls,
+    async isDeviceLocked() { return false; },
     contexts,
     async askPersona(question, conversationId, machineId, onProgress, isCancelled) {
       calls.push({ op: 'askPersona', question, conversationId, machineId });
@@ -194,7 +195,7 @@ test('Execute transitions to INPUT_REQUIRED for ask_user and approval inspection
   });
   const engine = new XiaoYiA2AEngine(bridge);
   const sink1 = makeSink();
-  await engine.handleMethod('Execute', { taskId: 't-ask', contextId: 'c1', userInput: 'Check branch', parts: [], locale: 'en' }, sink1);
+  await engine.handleMethod('Execute', { taskId: 't-ask', messageId: 'm-ask', contextId: 'c1', userInput: 'Check branch', parts: [], locale: 'en' }, sink1);
   assert.equal(sink1.statuses.at(-1).state, A2ATaskState.INPUT_REQUIRED);
   assert.equal(sink1.artifacts[0].metadata.cardType, 'answer');
 
@@ -566,7 +567,8 @@ test('XiaoYiA2AEngine fails closed on recording allowance, handles multiline/wat
   const sinkAskAfter = makeSink();
   await new XiaoYiA2AEngine(askAfterStreamBridge).handleMethod('Execute', {
     taskId: 't-ask-after',
-    contextId: '',
+    messageId: 'm-ask-after',
+    contextId: 'c-ask-after',
     userInput: 'Deploy',
     parts: [],
     locale: 'en'

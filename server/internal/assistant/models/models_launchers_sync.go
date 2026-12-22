@@ -252,6 +252,11 @@ func (c *Component) gatewayModelBindings(ctx context.Context) map[string][]strin
 				}
 			}
 		}
+		for _, fb := range record.FallbackList() {
+			if launcher, ok := strings.CutPrefix(fb.Provider, "launcher."); ok {
+				add(launcher, fb.Model)
+			}
+		}
 	}
 	profile, err := c.ActiveTiers(ctx)
 	if err != nil {

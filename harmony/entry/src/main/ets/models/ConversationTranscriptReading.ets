@@ -1,4 +1,5 @@
 import { UIContext, FrameCallback, LengthMetrics } from '@kit.ArkUI';
+import { bindContinuationReader, retryContinuationScroll } from '../core/ContinuationState';
 import type { AgentReadingHeader } from './AgentReadingHeader';
 import { isQuestionAnswerUnread, questionEntryKey } from '../core/QuestionReads';
 import { NativeEnvironment } from '../platform/NativeEnvironment';
@@ -280,10 +281,53 @@ export class ConversationTranscriptReading {
   readingPrefix(): number {
     return (this.model.selected.kind === 'conversation' ? 1 : 0) + 2;
   }
-  saveReading(): void { const lease = this.readingLease; if (!this.readingRestoring) this.readingGuard.save(this.lastManualAnchor || this.anchor, (p: string): void => { if (lease?.valid()) lease.write(p).catch((): void => {}); }); }
+  private releaseContinuation?: () => void;
+  private bindContinuation(key: string): void {
+    const model = this.model;
+    const row = model.selected;
+    if (row.kind !== 'session' && row.kind !== 'conversation') return;
+    const current = (): boolean => this.active && this.mounted && this.model === model && this.readingKey === key &&
+      key === JSON.stringify([model.scope(), model.target()]);
+    this.releaseContinuation = bindContinuationReader({
+      target: { profileScope: model.demo ? 'demo' : model.profile.id, managerId: model.demo ? '' : model.profile.manager,
+        demoMode: model.demo, routeKind: row.kind, machineId: row.machine, sessionId: row.session || row.id },
+      read: (): ReadingAnchor | undefined => {
+        if (!current() || this.readingRestoring) return undefined;
+        if (this.atEnd) return { id: '', offset: 0, atEnd: true };
+        const anchor = this.visibleReadingAnchor();
+        if (anchor) anchor.clearFloorSeq = DirectionReadingCoordinator.parseClearFloor(model.selected.data()['clear_floor_seq']);
+        return anchor;
+      },
+      restore: (anchor: ReadingAnchor): boolean => {
+        if (!current()) return false;
+        const floor = DirectionReadingCoordinator.parseClearFloor(model.selected.data()['clear_floor_seq']);
+        if (floor && !anchor.atEnd && anchor.clearFloorSeq !== floor) return true;
+        // Invalidate the in-flight local lease read. A user drag can still cancel this restore.
+        this.readingEpoch++;
+        this.readingFetching = false; this.readingFailed = false; this.readingCursors.clear();
+        this.readingLoading = false; this.revealOlder = false; this.seekingHit = '';
+        this.relationAnchor = undefined; this.relationLoading = false;
+        this.anchor = anchor; this.atEnd = anchor.atEnd; this.lastManualAnchor = anchor.atEnd ? undefined : anchor;
+        this.readingAnchorReady = true; this.readingRestoring = true; this.scheduleReading();
+        return true;
+      }
+    });
+  }
+  saveReading(): void {
+    this.releaseContinuation?.();
+    this.releaseContinuation = undefined;
+    const lease = this.readingLease;
+    if (!this.readingRestoring) this.readingGuard.save(this.lastManualAnchor || this.anchor, (p: string): void => {
+      if (lease?.valid()) lease.write(p).catch((): void => {});
+    });
+  }
   syncReading(): void {
     const key = JSON.stringify([this.model.scope(), this.model.target()]);
-    if (!this.active || this.readingKey === key) return;
+    if (!this.active) return;
+    if (this.readingKey === key) {
+      if (this.mounted && this.releaseContinuation) retryContinuationScroll();
+      return;
+    }
     this.saveReading();
     this.manuallyReading = false; this.selectedReadingLine = ''; this.lastManualAnchor = undefined;
     if (this.resumeHistory) this.releaseHistoryRendering();
@@ -316,6 +360,7 @@ export class ConversationTranscriptReading {
     } else if (this.searchHitId || this.decisionTool !== undefined) this.scheduleReading();
     else if (this.relationAnchor) this.atEnd = false;
     else this.followReading();
+    if (this.model.demo || this.model.profile?.id) this.bindContinuation(key);
   }
   retryReading(): void {
     this.failedHit = '';

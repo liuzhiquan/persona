@@ -34,6 +34,8 @@ type ModelPatch struct {
 	Orchestrator json.RawMessage `json:"orchestrator"`
 	// Candidates is {mode, custom} for an API purpose, or null to use only its binding (an extension's own lists).
 	Candidates json.RawMessage `json:"candidates"`
+	// Fallbacks is a launcher purpose's optional ordered backup model chain; null or [] clears it.
+	Fallbacks json.RawMessage `json:"fallbacks"`
 	// Pool: optional node execution pool reference for core purposes (purpose_pools.go); null or "" clears it.
 	Pool json.RawMessage `json:"pool"`
 	// Disabled switches a purpose off (true) or back on (false or null): only one ModelPurpose.CanDisable marks
@@ -1017,6 +1019,27 @@ func (c *Component) ProviderModelUses(ctx context.Context, provider string) ([]s
 			continue
 		}
 		uses = append(uses, p.Name)
+	}
+	for _, mp := range ModelPurposes {
+		if !launcherFallbackPurpose(mp) {
+			continue
+		}
+		rec, err := c.ModelRecord(ctx, mp.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, fb := range rec.FallbackList() {
+			if fb.Provider == provider {
+				p, err := c.ModelPurposeDef(ctx, mp.ID)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.Contains(uses, p.Name) {
+					uses = append(uses, p.Name)
+				}
+				break
+			}
+		}
 	}
 	for _, ref := range fallback.DirectReferences(managedLaunchersOf(c.StoredLaunchers(ctx)), provider) {
 		if !slices.Contains(uses, ref) {

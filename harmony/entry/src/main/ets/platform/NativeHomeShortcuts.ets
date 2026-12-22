@@ -38,6 +38,13 @@ export class NativeHomeShortcutsController {
   private lastPendingCount: number = 0;
   private stateSeq: number = 0;
 
+  /** Only the OS-supplied caller identity authenticates a launch. Even a real form ID can be copied. */
+  verifiedQuickRecordLaunch(context: common.Context, uri: string, params: Record<string, Object>): boolean {
+    if (uri || params['uri'] !== undefined || params['deep_link'] !== undefined || params['personaXiaoYiUri'] !== undefined) return false;
+    const caller = Wire.text(params, 'ohos.aafwk.param.callerBundleName');
+    return caller.length > 0 && caller === context.applicationInfo.name;
+  }
+
   isSupported(): boolean {
     try {
       return canIUse('SystemCapability.BundleManager.BundleFramework.Launcher') &&

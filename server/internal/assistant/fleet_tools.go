@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
@@ -221,7 +222,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if !assistant {
 			tools = readAccess(s).Append(ctx, s.canonical(machine), session, tools)
 			if s.waitUntilAvailable(ctx, machine, session) {
-				tools = append(tools, toolsNamed([]string{assistantwire.WaitUntilTool})...)
+				tools = append(tools, prompts.WaitUntilTool(language, settings.BoolOn(s.settings(ctx).ExternalDeployVerifiers)))
 			}
 			if enabled, err := s.agentCommunicationEnabled(ctx); err == nil && enabled {
 				tools = append(tools, toolsNamed([]string{"agent_communication"})...)

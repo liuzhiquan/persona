@@ -132,7 +132,7 @@ func mustContain(t *testing.T, out string, want ...string) {
 	}
 }
 
-func TestToolsAreTheFourReadOnes(t *testing.T) {
+func TestToolsAreTheFourReadOnesAndTheHiddenSnapshot(t *testing.T) {
 	c, _ := fakeAPI(t)
 	var names []string
 	for _, tl := range c.Tools() {
@@ -141,7 +141,7 @@ func TestToolsAreTheFourReadOnes(t *testing.T) {
 			t.Errorf("%s: %+v", tl.Name, tl)
 		}
 	}
-	if fmt.Sprint(names) != "[github_search github_read github_diff github_checks]" {
+	if fmt.Sprint(names) != "[github_search github_read github_diff github_checks github_ci_snapshot_v1]" {
 		t.Fatalf("%v", names)
 	}
 }

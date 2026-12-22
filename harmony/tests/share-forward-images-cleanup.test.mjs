@@ -19,6 +19,7 @@ const sfi = {
 };
 
 globalThis.__sfi = sfi;
+globalThis.canIUse = () => true;
 globalThis.RenderingContextSettings = class RenderingContextSettings {
   constructor(antialias) { this.antialias = antialias; }
 };
@@ -66,6 +67,7 @@ const moduleMap = new Map([
       listFileSync(p) {
         return [...s.files.keys()].filter((k) => k.startsWith(p + '/')).map((k) => k.slice(p.length + 1));
       },
+      lstatSync() { return { isSymbolicLink: () => false }; },
       statSync(p) {
         if (s.statHook) return s.statHook(p);
         const entry = s.files.get(p);

@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "github",
   "name": "GitHub",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "icon": "assets/icon.png",
   "description": "GitHub 进 Persona：收件箱里是请你 review、@ 你、指派给你、你的 PR / issue 有了新评论或 review、CI 失败；和你有关的 PR、issue 归档进知识库；助手能搜、读 PR / issue、看改动和 CI，评论和 review 先在手机上确认。登录用你某台电脑上的 gh 登录或设备码登录，token 加密存在 hub 的数据库里。侧边栏的「GitHub」页：待你 review 的 PR、你的 PR 和 CI、指派 / 提到你的、通知和关注的动态、你的仓库（浏览代码、分支、README），PR 的改动文件、逐文件 diff 和行内评论、全部评论、CI 日志摘要，在这一页上评论、review、合并（先预览、确认后才发）。总览上的「GitHub」卡片：待你 review 的、你的 PR 和其中 CI 失败的、指派 / 提到你的各有几个，最要紧的几条点开就是这一页上的 PR。",
   "publisher": "nwverse",
@@ -25,7 +25,13 @@
       {
         "id": "github",
         "name": "GitHub",
-        "capabilities": ["status", "tools", "actions", "events", "inbox", "settle", "archive", "login", "options", "threads", "machines", "fallback"],
+        "capabilities": ["status", "tools", "actions", "events", "inbox", "settle", "archive", "login", "options", "threads", "machines", "catalog", "recall", "fallback"],
+        "unlisted": ["github_ci_snapshot_v1"],
+        "autolinks": ["#"],
+        "visible_writes": [
+          {"action": "github_comment", "audience": "human_external", "format": "markdown", "visible_text_fields": ["body"]},
+          {"action": "github_review", "audience": "human_external", "format": "markdown", "visible_text_fields": ["body"]}
+        ],
         "hosts": ["github.com"],
         "kinds": ["review_requested", "mention", "team_mention", "assign", "author", "ci_failed"],
         "kind_descriptions": {

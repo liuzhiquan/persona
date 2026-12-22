@@ -218,7 +218,7 @@ test('QuickCommandSheet, FoldInspectorPanel, SessionTools, and Index wire stage-
   assert.match(tools, /file_crumb_session/);
 
   // Index: shell.quick.palette, Ctrl/Meta+K, modal collision guard, synced theme toggle, scoped interrupt, book_half_open
-  assert.match(index, /@Local quickPaletteOpen: boolean = false;/);
+  assert.match(readFileSync(new URL('../entry/src/main/ets/models/ShellRoutes.ets', import.meta.url), 'utf8'), /@Trace quickPaletteOpen: boolean = false;/);
   assert.match(index, /@Local private workbenchInterruptKey: string = '';/);
   assert.match(index, /hasCompetingModalOverlay\(\)[\s\S]*phoneSettingsShown[\s\S]*activityVisible[\s\S]*readerShown[\s\S]*directionPermissionsVisible[\s\S]*spacesShown[\s\S]*showSheet[\s\S]*chatForward\.isChoosing/);
   assert.match(index, /openQuickPalette\(\)[\s\S]*hasCompetingModalOverlay\(\)[\s\S]*chatSearchShown/);
@@ -231,7 +231,7 @@ test('QuickCommandSheet, FoldInspectorPanel, SessionTools, and Index wire stage-
   assert.match(workstation, /resolveFoldKeyboardShortcut\(/);
   assert.match(workstation, /action === 'open_palette'/);
   assert.match(index, /id\('shell\.quick\.palette'\)/);
-  assert.match(index, /SheetType\.CENTER/);
+  assert.match(readFileSync(new URL('../entry/src/main/ets/components/ShellModalSheetsHost.ets', import.meta.url), 'utf8'), /SheetType\.CENTER/);
   assert.match(index, /SheetSize\.LARGE/);
   assert.match(index, /autoFocus:\s*this\.wide\(\)/);
   const commands = readFileSync(new URL('../entry/src/main/ets/models/ShellNavigationCommands.ets', import.meta.url), 'utf8');
@@ -341,9 +341,10 @@ test('the shell binds Live View to the preference and only the workbench toggle 
   const index = source('pages/Index');
   assert.match(index, /showLiveView: this\.liveView\.enabled/);
   assert.match(source('models/ShellNavigationCommands'), /if \(!liveView\.enabled\) return;\s*liveView\.publishSample\('needsYou'\)/);
-  assert.match(index, /canFloatPulse: this\.workstation\.canFloatPulseNow\(\)/);
-  assert.deepEqual(index.match(/this\.workstation\.toggleFloatPulseWindow\(\)/g), ['this.workstation.toggleFloatPulseWindow()']);
-  assert.match(index, /onToggleFloatPulse: \(\) => \{ void this\.workstation\.toggleFloatPulseWindow\(\)/);
+  const fold = source('components/ShellFoldWorkbenchHost');
+  assert.match(fold, /canFloatPulse: this\.workstation\.canFloatPulseNow\(\)/);
+  assert.deepEqual((index + fold).match(/this\.workstation\.toggleFloatPulseWindow\(\)/g), ['this.workstation.toggleFloatPulseWindow()']);
+  assert.match(fold, /onToggleFloatPulse: \(\): void => \{ void this\.workstation\.toggleFloatPulseWindow\(\)/);
   assert.match(source('components/FoldInspectorPanel'), /if \(this\.canFloatPulse && !this\.isCompactPane\)[\s\S]*?\.onClick\([\s\S]*?this\.onToggleFloatPulse\(\)/);
   const tools = source('components/SessionTools');
   assert.doesNotMatch(tools, /\b(?:openFloatPulse|toggleFloatPulse|openSubWindow|publishSample|startLiveView|setShortcutVisibleForSelf)\(/);

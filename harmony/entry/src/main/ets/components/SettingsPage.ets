@@ -4847,7 +4847,6 @@ export struct SettingsPage {
               Text(
                 tr('pushkit_diag_token_preview')
                   .replace('{masked}', this.pushKitSnapshotView().maskedToken)
-                  .replace('{fingerprint}', this.pushKitSnapshotView().tokenFingerprint)
                   .replace('{length}', String(this.pushKitSnapshotView().tokenLength))
                   .replace('{messages}', String(this.pushKitSnapshotView().messageCount))
               )

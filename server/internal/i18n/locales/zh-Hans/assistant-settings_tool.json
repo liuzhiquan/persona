@@ -167,6 +167,8 @@
   "title_task_lessons": "从完成的任务里学经验",
   "change_task_lessons": "「从完成的任务里学经验」：{before} → {after}",
   "title_accept_goal_landing_check": "验收时对照目标是否落地",
+  "title_external_deploy_verifiers": "使用外部部署校验插件",
+  "change_external_deploy_verifiers": "「使用外部部署校验插件」：{before} → {after}",
   "change_accept_goal_landing_check": "「验收时对照目标是否落地」：{before} → {after}",
   "title_accept_unlanded_followup_required": "未落地交付必须带后续待办",
   "change_accept_unlanded_followup_required": "「未落地交付必须带后续待办」：{before} → {after}",

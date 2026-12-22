@@ -2513,7 +2513,6 @@ items:
     evidence:
       issues: [30002]
       paths:
-        - server/internal/assistant/acceptlanding/guard.go
         - server/internal/assistant/profile.go
         - server/internal/assistant/settings_tool.go
         - server/internal/assistant/settings/catalog.go

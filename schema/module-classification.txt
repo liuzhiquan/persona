@@ -313,7 +313,9 @@ go server/internal/assistant/decisionbrief core
 go server/internal/assistant/decisionformat core
 go server/internal/assistant/delivered core
 go server/internal/assistant/deliveryverify core
-go server/internal/assistant/deploymentwake core
+go server/internal/assistant/deployverify core
+go server/internal/assistant/deployverify/deploymentwake core
+go server/internal/assistant/deployverify/ledger core
 go server/internal/assistant/devicelist core
 go server/internal/assistant/devicelist/integration core
 go server/internal/assistant/devupdate core
@@ -785,7 +787,6 @@ go server/internal/entityref core
 go server/internal/errreport core
 go server/internal/errreport/nodeerrors core
 go server/internal/exportfile core
-go server/internal/execpolicy core
 go server/internal/execpoolhost core
 go server/internal/extension core
 go server/internal/extension/conformance core
@@ -889,7 +890,6 @@ go server/internal/kbwire core
 go server/internal/knowledgeuihost core
 go server/internal/knowledgeuihost/historyadapt knowledge-history
 go server/internal/larkcommentwire core
-go server/internal/larkgate core
 go server/internal/larkhost core
 go server/internal/larkmeetingwire core
 go server/internal/larksyncwire core
@@ -957,9 +957,11 @@ go server/internal/node/compactliveness core
 go server/internal/node/computerport core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
+go server/internal/node/execpolicy core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
+go server/internal/node/larkgate core
 go server/internal/node/larkgateport core
 go server/internal/node/launchhook core
 go server/internal/node/localext core
@@ -969,6 +971,7 @@ go server/internal/node/netdiag core
 go server/internal/node/nodekit core
 go server/internal/node/peerrelaytest core
 go server/internal/node/planstarttest core
+go server/internal/node/preview/local core
 go server/internal/node/resident core
 go server/internal/node/runtimeextras core
 go server/internal/node/runtimerelay core
@@ -1017,7 +1020,6 @@ go server/internal/passwordpake core
 go server/internal/pgdocker core
 go server/internal/pinneddial core
 go server/internal/preview core
-go server/internal/preview/local core
 go server/internal/procinfo core
 go server/internal/procs core
 go server/internal/promptcontent core

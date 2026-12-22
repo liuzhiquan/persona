@@ -38,6 +38,7 @@ import {
   voiceWebSocketPath
 } from '../core/VoiceManagerRouting';
 import type { VoiceSettingsTarget } from '../core/VoiceManagerRouting';
+import { voicePlaybackActive } from '../core/VoiceBarLogic';
 import { VoiceAudioBridge } from '../platform/device/VoiceAudioBridge';
 import {
   LocalVoiceBargeIn,
@@ -635,7 +636,6 @@ export class DeviceFeatures {
     this.voiceSpeaking = false;
     this.voiceOutputLevel = 0;
     this.voiceAudio.clear();
-    this.voiceBarge.reset();
     const cutGen = ++this.voicePcmGen;
     if (this.voicePcmCutTimer !== -1) {
       clearTimeout(this.voicePcmCutTimer);
@@ -1181,13 +1181,16 @@ export class DeviceFeatures {
 
   async endVoice(): Promise<void> { await this.stopVoice('voice_ready'); }
 
+  attachVoiceAudioHost(): () => void {
+    return this.voiceAudio.attachHost();
+  }
+
   setVoiceMuted(muted: boolean): void {
     if (!this.voiceActive) return;
     this.voiceMuted = muted;
     if (muted) {
       this.voiceHearing = false;
       this.voiceInputLevel = 0;
-      this.voiceBarge.reset();
     }
     this.voiceAudio.setMuted(muted);
     this.voiceSessionHooks?.onMute(muted);
@@ -1353,7 +1356,7 @@ export class DeviceFeatures {
     const stream = this.voiceTransport;
     this.voiceTransport = undefined;
     stream?.close();
-    await this.voiceAudio.stop();
+    await this.voiceAudio.stop(true);
     await this.openVoiceConnection(this.voiceCallGeneration, this.voiceIdentity, expected, this.voiceResumeAvailable);
   }
 
@@ -1463,12 +1466,12 @@ export class DeviceFeatures {
     this.voiceAskingId = '';
     this.voiceReplyActive = false;
     this.voiceSpeaking = false;
-    this.voiceBarge.reset();
     this.acceptVoicePcm();
+    this.voiceAudio.setHoldListener(undefined);
     this.voiceAudio.setCaptureMeterListener(undefined);
     this.voiceAudio.clear();
     stream?.close();
-    await this.voiceAudio.stop();
+    await this.voiceAudio.stop(true);
     if (!this.voiceCallCurrent(generation, identity)) return;
 
     const failure = error instanceof HttpFailure ? error : undefined;
@@ -1570,6 +1573,7 @@ export class DeviceFeatures {
     if (this.voiceExtensionId) this.voiceStatus = status;
     else this.voiceStatus = 'voice_unavailable';
     this.voiceAudio.setLevelListener(undefined);
+    this.voiceAudio.setHoldListener(undefined);
     this.voiceAudio.setCaptureMeterListener(undefined);
     this.voiceBarge.resetAll();
     this.acceptVoicePcm();
@@ -1613,6 +1617,7 @@ export class DeviceFeatures {
       }
       if (this.voiceReadyTimer !== -1) clearTimeout(this.voiceReadyTimer);
       this.voiceReadyTimer = -1;
+      const newCall = !this.voiceEverReady;
       this.voiceReady = true;
       this.voiceEverReady = true;
       this.settleOutboundOutcome('ready');
@@ -1633,17 +1638,32 @@ export class DeviceFeatures {
       this.voiceStatus = 'voice_starting_audio';
       this.voiceAudioStarting = true;
       this.voiceAudio.setPlaybackRate(outputRate);
+      this.voiceAudio.setHoldListener((held: boolean, stopped: boolean): void => {
+        if (!this.voiceCurrent(generation, connectionGeneration, identity)) return;
+        if (stopped) {
+          this.stopVoice('voice_audio_unavailable').catch(() => undefined);
+          return;
+        }
+        this.voiceHeld = held;
+        if (held) {
+          this.voiceHearing = false;
+          this.voiceInputLevel = 0;
+          this.voiceOutputLevel = 0;
+        }
+      });
       this.voiceAudio.start(inputRate, outputRate, (data: ArrayBuffer) => {
         if (this.voiceCurrent(generation, connectionGeneration, identity) && this.voiceReady) this.voiceTransport?.sendBinary(data);
-      }).then(() => {
+      }, newCall).then(() => {
         if (!this.voiceCurrent(generation, connectionGeneration, identity)) return;
         this.voiceAudioStarting = false;
         this.voiceAudioStarted = true;
         this.voiceAudio.setCaptureMeterListener((rawRms: number, durationMs: number): void => {
           if (!this.voiceCurrent(generation, connectionGeneration, identity)) return;
-          const armed = this.voiceReady && !this.voiceDemoMode && !this.voiceMuted && !this.voiceHeld &&
-            this.voiceAudio.cancelsEcho() && (this.voiceReplyActive || this.voiceSpeaking || this.voiceAudio.hasQueuedPlayback());
-          if (this.voiceBarge.push(rawRms, durationMs, armed)) {
+          const admitted = this.voiceReady && !this.voiceDemoMode && this.voicePcmAccepted === this.voicePcmGen;
+          const active = voicePlaybackActive(admitted, this.voiceHeld,
+            this.voiceReplyActive, this.voiceSpeaking, this.voiceAudio.hasQueuedPlayback());
+          const speech = this.voiceBarge.isVoice(rawRms, durationMs);
+          if (this.voiceAudio.evaluateCapture(active, rawRms, durationMs, speech)) {
             this.interrupt();
           }
         });
@@ -1662,7 +1682,6 @@ export class DeviceFeatures {
       this.voiceSpeaking = false;
       this.voiceOutputLevel = 0;
       this.voiceAudio.clear();
-      this.voiceBarge.reset();
       this.acceptVoicePcm();
       return;
     }
@@ -1671,7 +1690,6 @@ export class DeviceFeatures {
       this.voiceReplyActive = stateVal === 'speaking';
       this.voiceSpeaking = stateVal === 'speaking';
       this.voiceHearing = stateVal === 'hearing';
-      if (!this.voiceSpeaking) this.voiceBarge.reset();
       return;
     }
     if (type === 'transcript') { this.updateVoiceCaption(frame, connectionGeneration); return; }
@@ -1686,13 +1704,13 @@ export class DeviceFeatures {
     if (type === 'reply') {
       const stateVal = Wire.text(frame, 'state');
       if (stateVal === 'start') {
+        this.voiceAudio.beginTurn();
         this.acceptVoicePcm();
         this.voiceReplyActive = true;
         this.voiceSpeaking = true;
       } else if (stateVal === 'end') {
         this.voiceReplyActive = false;
         this.voiceSpeaking = false;
-        this.voiceBarge.reset();
       }
       return;
     }

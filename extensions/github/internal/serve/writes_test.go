@@ -10,7 +10,7 @@ import (
 // A request id stays pinned while its write runs, even after a full result cache of newer writes. Once it finishes,
 // its result joins the same bounded cache as every other completed write.
 func TestWritesPinInflightAndBoundResults(t *testing.T) {
-	var w writes
+	var w writes[CallResult]
 	var calls atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
 	runA := func() (CallResult, error) {

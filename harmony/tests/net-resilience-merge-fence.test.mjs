@@ -12,6 +12,9 @@ const netState = {
 globalThis.__nrTest = netState;
 
 const moduleMap = new Map([
+  ['./HarmonyNetworkTelemetry', `export const harmonyNetworkTelemetry = {
+    attachNetResilience() {}, attachTransportObservers() {}, dispose() {}
+  };`],
   ['@kit.NetworkKit', `
     const s = globalThis.__nrTest;
     export const connection = {

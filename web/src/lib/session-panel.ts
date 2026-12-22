@@ -220,15 +220,19 @@ export function pickPlan(s: Session, config: PanelConfig, listOf: (launcher: str
   const current = selected === undefined ? undefined : currentModelRow(models, selected);
   const same = row ? row === current || isCurrentModel(row, selected) : config.model === selected;
   if (!same && (!canSwitchModel(s) || (!row && !validModelId(config.model)))) return null;
-  const queued = s.pending_model && !s.pending_model.error ? s.pending_model : undefined;
-  if (modelQueuedNow(s) && !s.pending_switch?.launcher) {
-    // while it works: the pick waits for the turn to end; the model it runs drops the one that waits
-    if (same) return queued ? [{ cancel_queued_model: true }] : config.effort && config.effort !== s.effort ? [{ effort: config.effort }] : [];
-    const waiting = queued && (row ? isCurrentModel(row, queued.model) : queued.model === config.model) && (queued.effort || undefined) === (config.effort || undefined);
-    return waiting ? [] : [{ model: config.model, ...(config.effort ? { effort: config.effort } : {}), queue: true }];
-  }
   const steps: ModeStep[] = [];
   if (s.pending_switch?.launcher && s.pending_switch.launcher !== own) steps.push({ launcher: own, from: own });
+  if (modelQueuedNow(s)) {
+    // while it works (#38384): another model waits for the turn to end, also once a launcher switch that waited is
+    // dropped; the model it runs drops a pick that waits or failed, then takes the effort and speed picked with it
+    if (!same) {
+      const queued = s.pending_model && !s.pending_model.error ? s.pending_model : undefined;
+      const waiting = queued && (row ? isCurrentModel(row, queued.model) : queued.model === config.model) && (queued.effort || undefined) === (config.effort || undefined);
+      if (!waiting) steps.push({ model: config.model, ...(config.effort ? { effort: config.effort } : {}), queue: true });
+      return steps;
+    }
+    if (s.pending_model) steps.push({ cancel_queued_model: true });
+  }
   if (!same) steps.push({ model: config.model });
   const effortAfterModel = (!same && sessionEngine(s) === "agy" ? row?.default_effort : undefined) || s.effort;
   if (config.effort && config.effort !== effortAfterModel) steps.push({ effort: config.effort });

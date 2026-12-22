@@ -1,4 +1,7 @@
 import { nativeHubAccessTests } from './NativeHubAccess.test';
+import { scrubTelemetryPayload } from '../../../main/ets/core/NetworkTelemetry';
+import { HarmonyNetworkTelemetry } from '../../../main/ets/platform/HarmonyNetworkTelemetry';
+import { NativeNetResilience } from '../../../main/ets/platform/NativeNetResilience';
 import { Pairing } from '../../../main/ets/platform/Pairing';
 import { afterAll, beforeAll, describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
@@ -93,6 +96,45 @@ export function nativeIPv6TransportTests(): void {
 export default function nativeTransportTests(): void {
   nativeHubAccessTests(fixtureArgument('fixtureAddress'), fixtureArgument('fixturePin'));
   describe('NativeTransport', (): void => {
+    it('reports_only_templated_fixture_requests_and_detaches_on_dispose', 0, async (): Promise<void> => {
+      const telemetry = new HarmonyNetworkTelemetry();
+      const transport = fixture();
+      try {
+        telemetry.attachTransportObservers();
+        await transport.request('/api/v1/test/stats');
+        expect(Wire.number(telemetry.exportDiagnostics(), 'pendingCount')).assertEqual(1);
+        telemetry.onBackground();
+        const snapshot = JSON.stringify(telemetry.exportDiagnostics());
+        expect(snapshot.includes('http.requests')).assertTrue();
+        expect(snapshot.includes('GET /api/v1/:id/:id')).assertTrue();
+        expect(snapshot.includes('http.response.status_code')).assertTrue();
+        expect(snapshot.includes(fixtureArgument('fixtureAddress'))).assertFalse();
+        expect(snapshot.includes('synthetic-fixture-token')).assertFalse();
+        telemetry.dispose();
+        await transport.request('/api/v1/test/stats');
+        expect(Wire.number(telemetry.exportDiagnostics(), 'pendingCount')).assertEqual(0);
+      } finally { telemetry.dispose(); transport.close(); }
+    });
+    it('reports_a_link_outage_without_culture_and_unsubscribes', 0, (): void => {
+      const telemetry = new HarmonyNetworkTelemetry();
+      const source = new NativeNetResilience();
+      source.setCoalesceMs(0);
+      try {
+        telemetry.attachNetResilience(source);
+        source.handleNetLost();
+        source.handleCapabilitiesChange('wifi', true);
+        const snapshot = telemetry.exportDiagnostics();
+        snapshot['contexts'] = Wire.parse('{"culture":{"locale":"en","timezone":"UTC","calendar":"gregorian","is_24_hour_format":true}}');
+        const clean = JSON.stringify(scrubTelemetryPayload(snapshot));
+        expect(clean.includes('net.offline')).assertTrue();
+        expect(clean.includes('persona.network')).assertTrue();
+        expect(clean.includes('culture')).assertFalse();
+        expect(clean.includes('timezone')).assertFalse();
+        telemetry.dispose();
+        source.handleNetLost();
+        expect(JSON.stringify(telemetry.exportDiagnostics()).includes('persona.network')).assertFalse();
+      } finally { telemetry.dispose(); }
+    });
     it('committed_app_language_updates_http_and_existing_websocket_locale', 0, async (): Promise<void> => {
       const transport = fixture();
       try {

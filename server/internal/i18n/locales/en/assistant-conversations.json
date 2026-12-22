@@ -26,6 +26,8 @@
   "speed_not_applied": "The preset’s {speed} speed was not applied: only a new Codex conversation can start at a faster speed.",
   "pin_requested": "After the first turn, Persona will ask for approval to make this chat a direction.",
   "pin_save_failed": "The request to make this chat a direction could not be saved.",
+  "input_unconfirmed": "A message waiting in “{conversation}” may not have reached it. Look at the conversation: if it isn't there, send it again or delete it from the queue.",
+  "input_unconfirmed_title": "A message may not have gone in",
   "main_chat": "Main chat",
   "relay_setup_held_title": "Messages paused: launcher unavailable",
   "relay_setup_held_launcher": "Messages to “{conversation}” are held because launcher “{launcher}” is missing or unavailable. Fix the launcher or choose another one for this conversation to resume delivery.",

@@ -99,6 +99,36 @@ final class HostLibraries {
                 call.reply(.null)
             }
         }
+        libs.implementAction("app.openRecommendationReview") { [weak self] _, _ in
+            self?.controller?.openRecommendationReview()
+        }
+        libs.implementAction("app.closeRecommendationReview") { [weak self] _, _ in
+            self?.controller?.closeRecommendationReview()
+        }
+        libs.implementAction("app.approveRecommendationChange") { [weak self] args, _ in
+            guard let id = args.first?.asString else { return }
+            self?.controller?.approveRecommendationChange(id)
+        }
+        libs.implementAction("app.cancelRecommendationChange") { [weak self] args, _ in
+            guard let id = args.first?.asString else { return }
+            self?.controller?.cancelRecommendationChange(id)
+        }
+        libs.implementAction("app.ignoreRecommendation") { [weak self] _, _ in
+            self?.controller?.ignoreRecommendation()
+        }
+        libs.implementAsync("app.applyRecommendationSelection") { [weak self] _, call in
+            guard let controller = self?.controller else { return call.reply(.bool(false)) }
+            Task { @MainActor in
+                call.reply(.bool(await controller.applyRecommendationSelection()))
+            }
+        }
+        libs.implementAsync("app.undoProtectedChange") { [weak self] _, call in
+            guard let controller = self?.controller else { return call.reply(.null) }
+            Task { @MainActor in
+                await controller.undoProtectedChange()
+                call.reply(.null)
+            }
+        }
         libs.implementAction("app.selectPromptConversation") { [weak self] args, _ in
             guard let self, let controller = self.controller, args.count == 3,
                   let machine = args[0].asString, let session = args[1].asString else { return }

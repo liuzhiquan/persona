@@ -3,11 +3,11 @@ package node
 import (
 	"path/filepath"
 
-	larkgate "github.com/nwverse/persona/server/internal/larkgate"
+	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Usage/wrapper rules live in internal/larkgate (W10-1d2); the node keeps the
+// Usage/wrapper rules live in internal/node/larkgate (W10-1d2); the node keeps the
 // host-bound wrapper-presence check against the assistant's launch directory.
 
 var (

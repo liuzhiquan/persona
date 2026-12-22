@@ -2,6 +2,7 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { avSession } from '@kit.AVSessionKit';
 import { bundleManager, wantAgent } from '@kit.AbilityKit';
 import type { common } from '@kit.AbilityKit';
+import { resetContinuationReader } from '../core/ContinuationState';
 import type { WantAgent } from '@ohos.wantAgent';
 
 export type ContinuousTaskKind = 'audio_recording' | 'audio_playback' | 'voip' | 'data_transfer';
@@ -173,6 +174,8 @@ export class NativeBackgroundContinuity {
   }
 
   stopAll(): Promise<void> {
+    // Retire the old window synchronously, before any queued native work.
+    resetContinuationReader();
     return this.enqueueOp<void>(async (): Promise<void> => {
       this.leases.clear();
       await this.stopContinuousTaskAndSession();

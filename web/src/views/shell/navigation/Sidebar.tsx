@@ -798,8 +798,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 <SidebarMainChatTasks node={secretary} isHiddenFiledSession={isHiddenFiledSession} row={(leading) => <PersonaRow {...mainChat} row leading={leading} />} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
               </div>
             )}
-            // New chat lives with the chats it makes (#3231, after #2303 moved it above the main chat): the compose icon at
-            // the end of the section's title, as on the phone's sidebar, folded or not
+            // New chat lives with the chats it makes (#3231, after #2303 moved it above the main chat): the "+" icon at
+            // the end of the section's title, matching Agents' add button, folded or not
             right={
               <>
                 {/* folded, what the leaders have going stays: the working arc while anything under one runs, and their
@@ -817,7 +817,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   id === NAV_CONVERSATION_DISPLAY ? (
                     <SidebarRowDisplayButton key={id} placementId={id} />
                   ) : (
-                    <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
+                    <SectionAdd key={id} placementId={id} label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
                   ),
                 )}
               </>
