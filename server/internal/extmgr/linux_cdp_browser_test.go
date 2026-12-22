@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -166,11 +167,52 @@ func TestLinuxCDPVisibilityScreenPathAndJobs(t *testing.T) {
 		t.Fatal("Linux CDP browser alone must not enable ScreenPort when desktop VNC is off")
 	}
 
-	// Mac-only install / open / cancel jobs are cleanly rejected on Linux with 409.
+	// Mac-only install / open / cancel jobs are cleanly rejected on Linux with 409, localized across all 3 locales.
 	for _, action := range []string{"install", "open", "cancel"} {
-		code, _ := call(t, mux, "POST", "/api/v1/machines/linux-cdp/browser/"+action, h.cfg.Token, "")
-		if code != 409 {
-			t.Fatalf("Linux POST /browser/%s = %d, want 409", action, code)
+		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			code, out := computerLocaleRequest(t, mux, "POST", "/api/v1/machines/linux-cdp/browser/"+action, "", h.cfg.Token, lang)
+			want := i18n.T(lang, "hub-browser.err_linux_cdp_jobs")
+			if code != 409 || out["error"] != want {
+				t.Fatalf("Linux POST /browser/%s (%s) = %d %+v, want 409 %q", action, lang, code, out, want)
+			}
+		}
+	}
+
+	// Pre-probe unconfigured enabled Linux status note and unreachable CDP probe note are localized across all 3 locales.
+	if err := h.setExtensionMachine(ctx, egoExtensionID, "linux-plain", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		code, out := computerLocaleRequest(t, mux, "GET", "/api/v1/machines/linux-plain/browser", "", h.cfg.Token, lang)
+		want := i18n.T(lang, "hub-browser.rpc_linux_cdp_unconfigured")
+		if code != 200 || out["note"] != want {
+			t.Fatalf("Linux pre-probe GET /browser (%s) = %d %+v, want 200 note %q", lang, code, out, want)
+		}
+	}
+	if err := h.setExtensionMachine(ctx, egoExtensionID, "linux-plain", false); err != nil {
+		t.Fatal(err)
+	}
+
+	unreachable, _ := linuxCDPBox(t, h, "linux-down", proto.Browser{
+		Backend:   CDPBrowserBackend,
+		Installed: true,
+		SetUp:     true,
+		Analytics: "off",
+		Ready:     false,
+		Note:      "Local Chromium CDP at http://127.0.0.1:9222 is unreachable (dial tcp 127.0.0.1:9222: connect: connection refused). Start Chromium with --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 and recheck.",
+	}, nil)
+	if err := h.setExtensionMachine(ctx, egoExtensionID, unreachable.cfg.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		code, out := computerLocaleRequest(t, mux, "GET", "/api/v1/machines/linux-down/browser", "", h.cfg.Token, lang)
+		want := i18n.T(lang, "hub-browser.rpc_linux_cdp_unreachable", i18n.Args{
+			"url":    "http://127.0.0.1:9222",
+			"detail": "dial tcp 127.0.0.1:9222: connect: connection refused",
+			"port":   "9222",
+		})
+		if code != 200 || out["note"] != want {
+			t.Fatalf("Linux unreachable GET /browser (%s) = %d %+v, want 200 note %q", lang, code, out, want)
 		}
 	}
 

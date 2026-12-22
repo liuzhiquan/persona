@@ -13,6 +13,7 @@
       }
     },
     {
+      "assistant_round": "868489fd4f321be90842ddb31a8368e8c746f180bfeea121d5297e72927152be",
       "id": "bdaa5221-54b7-c4f8-d3ce-bf211658ec13#0",
       "seq": 3,
       "ts": "2026-01-01T00:00:13.341Z",
@@ -49,6 +50,7 @@
       }
     },
     {
+      "assistant_round": "3c5d3bfbad2cb7349ef607ff7dddeb69213ab62ac6e750d2f6add87740b64de7",
       "id": "1c2badb3-7f07-6a0d-b189-5ab05c8d0cf5#0",
       "seq": 7,
       "ts": "2026-01-01T00:00:42.211Z",
@@ -69,6 +71,7 @@
       ]
     },
     {
+      "assistant_round": "3c5d3bfbad2cb7349ef607ff7dddeb69213ab62ac6e750d2f6add87740b64de7",
       "id": "7b7f2af6-f7cc-8ea2-77ec-121705c0958e#0",
       "seq": 8,
       "ts": "2026-01-01T00:00:55.475Z",
@@ -95,6 +98,7 @@
       }
     },
     {
+      "assistant_round": "4411d5a72b748f9be95fe54ec61a46d1e5e4999b28bfb3a3fc01ed70bc73618e",
       "id": "be5aaad1-0a28-e6c7-0f35-3a446621ad4e#0",
       "seq": 12,
       "ts": "2026-01-01T00:01:13.042Z",

@@ -1,14 +1,14 @@
 package node
 
 // The pi/omp family identity and the node's per-pane memory of omp panes. The pure family rules live in
-// server/internal/agentexec/light (family.go); this file keeps the node-backed pane bookkeeping that decides whether a
+// server/internal/node/agentexec/light (family.go); this file keeps the node-backed pane bookkeeping that decides whether a
 // stopped session's file may still be one a live omp pane is writing (ompdisk.go).
 
 import (
 	"strings"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 )
 
 const (

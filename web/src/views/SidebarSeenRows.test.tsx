@@ -2,6 +2,7 @@
 // Web Agents seen-rows UI behavior (#12585): held rows under By status (complete & paged lists), By project, Unread
 // quick filter (including rows that become unread later), Clear seen (N), and visit boundaries.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -81,6 +82,7 @@ const filterChip = (labelPrefix: string) =>
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();
   resetSeenVisit();

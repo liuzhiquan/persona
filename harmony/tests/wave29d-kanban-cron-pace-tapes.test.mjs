@@ -943,11 +943,11 @@ test('Blocking #1, #2, #3 & Polish #9: CF Access origin includes :443, candidate
   assert.equal(validateHubAddressInput('https://nine.example.com', [], 8).status, 'limit_reached');
   assert.equal(validateHubAddressInput('https://eight.example.com', [], 7).status, 'ready');
 
-  const clientSrc = readEts('models/ClientModel.ets');
-  const updateBlock = clientSrc.slice(clientSrc.indexOf('async updateHubAddresses('), clientSrc.indexOf('async readHubAccessSummary('));
+  const connectionSrc = readEts('models/ClientConnectionController.ets');
+  const updateBlock = connectionSrc.slice(connectionSrc.indexOf('async updateHubAddresses('), connectionSrc.indexOf('async readHubAccessSummary('));
   assert.match(updateBlock, /normalizeCandidateHubUrl/);
   assert.match(updateBlock, /deduped\.length\s*>=\s*8/);
-  assert.match(updateBlock, /this\.selectProfile\(this\.profile,\s*true\)/);
+  assert.match(updateBlock, /this\.model\.selectProfile\(this\.model\.profile,\s*true\)/);
 
   // Blocking #3: trailing-slash mismatch never breaks Reorder / Remove / enabled checks
   const storedWithSlash = ['https://alt1.hub.local/', 'https://alt2.hub.local:8443/'];

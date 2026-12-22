@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { BUILTIN_MANAGER, chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { loadRoster, resetRoster } from "../../lib/managers";
-import { getState, reset } from "../../lib/store";
+import { getSession, getState, reset, upsertSession, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { onModelPicker } from "../../lib/model-switch";
 import { MainRotationSlot, PersistentAssistantStatus } from "./MainRuntimeSlot";
@@ -153,6 +153,55 @@ describe("Main chat catalog reads", () => {
 });
 
 describe("persistent direction notices", () => {
+  it.each(["handoff", "accepted"])("keeps a tentative direction pick open until the server answers (%s)", async (answer) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const s = session({ session_id: "garden" });
+    getState().assistant!.leaders = [s.session_id];
+    getState().features.push("assistant_segments");
+    getState().assistant!.conversations = [s];
+    upsertSession(s);
+    const studio = { name: "studio", agent: "codex", source: "path" };
+    launchersResponse = () => json(catalog("claude", [claude, codex, studio]));
+    const save = deferredResponse();
+    const original = fetch;
+    const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/garden/model") && init?.method === "PUT") return save.promise;
+      if (String(input).includes("/studio/models")) return json({ models: [{ id: "studio-model", name: "Studio model" }] });
+      return original(input, init);
+    });
+    vi.stubGlobal("fetch", requests);
+    function LiveDirection() {
+      const current = useStore(() => getSession(s.machine_id, s.session_id))!;
+      return <CompactionStrip session={current} />;
+    }
+    await act(async () => root.render(<LiveDirection />));
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    await act(async () => notice()!.querySelector("button")!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => document.querySelector<HTMLElement>('[data-panel-launcher="studio"]')!.click());
+    const model = [...document.querySelectorAll<HTMLElement>("[data-panel-row]")].find((row) => row.textContent?.includes("Studio model"));
+    await act(async () => model!.click());
+    expect(getSession(s.machine_id, s.session_id)?.model_pick?.launcher).toBe("studio");
+    expect(document.querySelector("[data-model-panel]")).not.toBeNull();
+    await act(async () => save.answer(answer === "accepted" ? json({}) :
+      json({ error: "Switch required", reason: "explicit_switch_required", delivered: "none" }, 409)));
+    await flush();
+    if (answer === "accepted") {
+      expect(notice()).toBeNull();
+      expect(document.querySelector("[data-model-panel]")).toBeNull();
+    } else {
+      expect(getSession(s.machine_id, s.session_id)?.model_pick).toBeUndefined();
+      expect(document.body.textContent).toContain(t("chat-modelpanel.switch_confirm"));
+      const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((button) => button.textContent === t("common.cancel"));
+      await act(async () => cancel!.click());
+      expect(document.body.textContent).not.toContain(t("chat-modelpanel.switch_confirm"));
+      expect(document.querySelector("[data-model-panel]")).not.toBeNull();
+    }
+    expect(requests.mock.calls.some(([url]) => String(url).endsWith("/switch"))).toBe(false);
+  });
+
   it("opens and dismisses the direction picker without a mounted model control", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const s = session({ session_id: "garden", machine_id: "logical", execution_machine_id: session().machine_id });

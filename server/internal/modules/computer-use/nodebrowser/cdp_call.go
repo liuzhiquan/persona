@@ -104,21 +104,18 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 	guard := newCDPSiteGuard(client, p.SitePolicy, p.AllowedSites)
 	defer guard.cleanup(ctx)
 
-	p1TargetID, p1SessionID, err := cdpSessions.attachOrCreateTarget(cctx, client, guard, p.Session, "p1")
+	tabs := newCDPCallTabs(p.Session, client, guard, dlDir)
+	unsubTabs := client.subscribe(tabs.onEvent)
+	defer unsubTabs()
+
+	p1SessionID, err := tabs.sessionFor(cctx, "p1")
 	if err != nil {
 		if cctx.Err() == nil {
-			invalidateCDPCache()
+			var coded *rpc.Error
+			if !errors.As(err, &coded) {
+				invalidateCDPCache()
+			}
 		}
-		return nil, err
-	}
-	_ = client.call(cctx, p1SessionID, "Page.enable", map[string]any{}, nil)
-	_ = client.call(cctx, p1SessionID, "Runtime.enable", map[string]any{}, nil)
-	if dlDir != "" {
-		cdpConfigureDownloads(cctx, client, p1SessionID, dlDir)
-	}
-
-	guard.markKnownTarget(p1TargetID)
-	if err := guard.attachTab(cctx, p1SessionID); err != nil {
 		return nil, err
 	}
 
@@ -180,13 +177,6 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 	}
 
 	// Script execution inside an isolated ephemeral about:blank runner target.
-	tabs := &cdpCallTabs{
-		session: p.Session,
-		client:  client,
-		guard:   guard,
-		dlDir:   dlDir,
-		byAlias: map[string]string{"p1": p1SessionID},
-	}
 	runRes, consoleOut, err := cdpRunScript(cctx, client, tabs, p.Script, timeout)
 	if err != nil {
 		if denied := guard.denied(); denied != "" {
@@ -225,7 +215,8 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 	if msg, ok := result["error"].(string); ok && msg != "" {
 		result["error"] = withStaleRefHint(msg)
 	}
-	u, title := cdpReadPageMeta(cctx, client, p1SessionID)
+	curP1SID := tabs.currentSession("p1", p1SessionID)
+	u, title := cdpReadPageMeta(cctx, client, curP1SID)
 	if denied := guard.denied(); denied != "" {
 		return nil, siteDeniedError(denied)
 	}
@@ -236,10 +227,10 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 	}
 	result["url"] = u
 	result["title"] = title
-	cdpAnnotateNeedsLogin(cctx, client, p1SessionID, result)
+	cdpAnnotateNeedsLogin(cctx, client, curP1SID, result)
 	if p.Screenshot {
-		cdpCaptureScreenshot(cctx, client, p1SessionID, shotPath)
-		uAfter, _ := cdpReadPageMeta(cctx, client, p1SessionID)
+		cdpCaptureScreenshot(cctx, client, curP1SID, shotPath)
+		uAfter, _ := cdpReadPageMeta(cctx, client, curP1SID)
 		if denied := guard.denied(); denied != "" {
 			return nil, siteDeniedError(denied)
 		}
@@ -367,15 +358,175 @@ func cdpCaptureScreenshot(ctx context.Context, client *cdpClient, sessionID, sho
 	_ = os.WriteFile(shotPath, imgBytes, 0o600)
 }
 
+const maxTrackedDetached = 512
+
 type cdpCallTabs struct {
 	session string
 	client  *cdpClient
 	guard   *cdpSiteGuard
 	dlDir   string
 
-	attachMu sync.Mutex // serializes first-time alias attach inside a single call
-	mu       sync.Mutex
-	byAlias  map[string]string // alias -> cdpSessionID
+	attachMu         sync.Mutex // serializes first-time alias attach inside a single call
+	mu               sync.Mutex
+	byAlias          map[string]string   // alias -> explicit cdpSessionID
+	targetByAlias    map[string]string   // alias -> Chromium targetId
+	aliasBySession   map[string]string   // explicit cdpSessionID -> alias (never includes auto-attached sessions)
+	detachedSessions map[string]struct{} // early Target.detachedFromTarget sessionIds seen before registerSession
+	detachedOrder    []string
+	destroyedTargets map[string]struct{} // Target.targetDestroyed targetIds seen during this call
+	destroyedOrder   []string
+}
+
+func newCDPCallTabs(session string, client *cdpClient, guard *cdpSiteGuard, dlDir string) *cdpCallTabs {
+	return &cdpCallTabs{
+		session:          session,
+		client:           client,
+		guard:            guard,
+		dlDir:            dlDir,
+		byAlias:          map[string]string{},
+		targetByAlias:    map[string]string{},
+		aliasBySession:   map[string]string{},
+		detachedSessions: map[string]struct{}{},
+		destroyedTargets: map[string]struct{}{},
+	}
+}
+
+func recordBoundedSet(set map[string]struct{}, order *[]string, val string) {
+	if val == "" {
+		return
+	}
+	if _, exists := set[val]; exists {
+		return
+	}
+	if len(*order) >= maxTrackedDetached {
+		oldest := (*order)[0]
+		*order = (*order)[1:]
+		delete(set, oldest)
+	}
+	set[val] = struct{}{}
+	*order = append(*order, val)
+}
+
+// onEvent tracks real Chromium target detachments and destructions.
+// Real Chromium unconditionally emits Target.detachedFromTarget (even without Target.setDiscoverTargets) for targets
+// attached via Target.attachToTarget({flatten: true}). Matching strictly by explicit sessionId in aliasBySession
+// ensures ephemeral Target.setAutoAttach detachments (autoSID for an existing live p1) never evict a live tab.
+func (t *cdpCallTabs) onEvent(ev cdpEvent) {
+	switch ev.Method {
+	case "Target.detachedFromTarget":
+		var dp struct {
+			SessionID string `json:"sessionId"`
+			TargetID  string `json:"targetId"`
+		}
+		if json.Unmarshal(ev.Params, &dp) != nil || dp.SessionID == "" {
+			return
+		}
+		var removeTID string
+		t.mu.Lock()
+		if alias, owned := t.aliasBySession[dp.SessionID]; owned {
+			delete(t.aliasBySession, dp.SessionID)
+			if t.byAlias[alias] == dp.SessionID {
+				removeTID = t.targetByAlias[alias]
+				delete(t.byAlias, alias)
+				delete(t.targetByAlias, alias)
+			}
+		} else {
+			recordBoundedSet(t.detachedSessions, &t.detachedOrder, dp.SessionID)
+		}
+		t.mu.Unlock()
+		if removeTID != "" {
+			cdpSessions.removeTarget(removeTID)
+		}
+
+	case "Target.targetDestroyed":
+		var dp struct {
+			TargetID string `json:"targetId"`
+		}
+		if json.Unmarshal(ev.Params, &dp) != nil || dp.TargetID == "" {
+			return
+		}
+		t.mu.Lock()
+		recordBoundedSet(t.destroyedTargets, &t.destroyedOrder, dp.TargetID)
+		for alias, tid := range t.targetByAlias {
+			if tid == dp.TargetID {
+				sid := t.byAlias[alias]
+				delete(t.byAlias, alias)
+				delete(t.targetByAlias, alias)
+				if sid != "" {
+					delete(t.aliasBySession, sid)
+				}
+			}
+		}
+		t.mu.Unlock()
+		cdpSessions.removeTarget(dp.TargetID)
+	}
+}
+
+func (t *cdpCallTabs) currentSession(alias, fallback string) string {
+	t.mu.Lock()
+	sid := t.byAlias[alias]
+	t.mu.Unlock()
+	if sid != "" {
+		return sid
+	}
+	return fallback
+}
+
+// dropPruned removes aliases only when their recorded targetID still matches the pruned targetID, preventing a
+// concurrent reconciliation from evicting a newly recreated tab under the same alias.
+func (t *cdpCallTabs) dropPruned(pruned map[string]string) {
+	if len(pruned) == 0 {
+		return
+	}
+	t.mu.Lock()
+	for alias, prunedTID := range pruned {
+		if t.targetByAlias[alias] == prunedTID {
+			sid := t.byAlias[alias]
+			delete(t.byAlias, alias)
+			delete(t.targetByAlias, alias)
+			if sid != "" {
+				delete(t.aliasBySession, sid)
+			}
+		}
+	}
+	t.mu.Unlock()
+}
+
+// registerSession binds an explicitly attached (alias, tid, sid) unless sid was already detached or tid was already
+// destroyed during the setup window between Target.attachToTarget and registration.
+func (t *cdpCallTabs) registerSession(alias, tid, sid string) bool {
+	t.mu.Lock()
+	_, sidDetached := t.detachedSessions[sid]
+	if sidDetached {
+		delete(t.detachedSessions, sid)
+	}
+	_, tidDestroyed := t.destroyedTargets[tid]
+	if sidDetached || tidDestroyed {
+		t.mu.Unlock()
+		cdpSessions.removeTarget(tid)
+		return false
+	}
+	if oldSID := t.byAlias[alias]; oldSID != "" && oldSID != sid {
+		delete(t.aliasBySession, oldSID)
+	}
+	t.byAlias[alias] = sid
+	t.targetByAlias[alias] = tid
+	t.aliasBySession[sid] = alias
+	t.mu.Unlock()
+	return true
+}
+
+func (t *cdpCallTabs) reapIfDetached(tid, sid string) {
+	t.mu.Lock()
+	_, sidDetached := t.detachedSessions[sid]
+	if sidDetached {
+		delete(t.detachedSessions, sid)
+	}
+	_, tidDestroyed := t.destroyedTargets[tid]
+	t.mu.Unlock()
+	if sidDetached || tidDestroyed {
+		cdpSessions.removeTarget(tid)
+	}
 }
 
 func (t *cdpCallTabs) sessionFor(ctx context.Context, alias string) (string, error) {
@@ -396,7 +547,8 @@ func (t *cdpCallTabs) sessionFor(ctx context.Context, alias string) (string, err
 	if sid != "" {
 		return sid, nil
 	}
-	tid, sid, err := cdpSessions.attachOrCreateTarget(ctx, t.client, t.guard, t.session, alias)
+	tid, sid, pruned, err := cdpSessions.attachOrCreateTarget(ctx, t.client, t.guard, t.session, alias)
+	t.dropPruned(pruned)
 	if err != nil {
 		return "", err
 	}
@@ -407,16 +559,18 @@ func (t *cdpCallTabs) sessionFor(ctx context.Context, alias string) (string, err
 		cdpConfigureDownloads(ctx, t.client, sid, t.dlDir)
 	}
 	if err := t.guard.attachTab(ctx, sid); err != nil {
+		t.reapIfDetached(tid, sid)
 		return "", err
 	}
-	t.mu.Lock()
-	t.byAlias[alias] = sid
-	t.mu.Unlock()
+	if !t.registerSession(alias, tid, sid) {
+		return "", fmt.Errorf("browser tab %s closed before initialization completed", alias)
+	}
 	return sid, nil
 }
 
 func (t *cdpCallTabs) newPage(ctx context.Context) (string, error) {
-	alias, tid, sid, err := cdpSessions.createNewPage(ctx, t.client, t.guard, t.session)
+	alias, tid, sid, pruned, err := cdpSessions.createNewPage(ctx, t.client, t.guard, t.session)
+	t.dropPruned(pruned)
 	if err != nil {
 		return "", err
 	}
@@ -427,11 +581,12 @@ func (t *cdpCallTabs) newPage(ctx context.Context) (string, error) {
 		cdpConfigureDownloads(ctx, t.client, sid, t.dlDir)
 	}
 	if err := t.guard.attachTab(ctx, sid); err != nil {
+		t.reapIfDetached(tid, sid)
 		return "", err
 	}
-	t.mu.Lock()
-	t.byAlias[alias] = sid
-	t.mu.Unlock()
+	if !t.registerSession(alias, tid, sid) {
+		return "", fmt.Errorf("browser tab %s closed before initialization completed", alias)
+	}
 	return alias, nil
 }
 

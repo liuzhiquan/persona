@@ -18,22 +18,46 @@ import (
 	"context"
 	"encoding/json"
 	"runtime"
+	"strings"
+	"sync"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessage"
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// nodeProgram is the ext program the `imessage node` command serves. The Reader is built once (its contact cache
-// refreshes itself); mac is the build's target OS, which is darwin for the shipped node binaries.
-func nodeProgram() ext.Program {
-	reader := imessage.NewReader()
+// nodeProgram is the ext program the `imessage node` command serves. Init admits only the selected Mac and a
+// credential-free local process; the Reader is then built once (its contact cache refreshes itself).
+func nodeProgram(goos string, open func() (*imessage.Reader, error)) ext.Program {
+	var reader *imessage.Reader
 	return ext.Program{
 		ID:      about.ID,
 		Version: about.Version,
+		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
+			if goos != "darwin" {
+				return nil, ext.Unsupported("Messages requires macOS")
+			}
+			var cfg hubConfig
+			if init.Info().ID != about.ID || init.Config(&cfg) != nil || len(cfg.Machines) != 1 || strings.TrimSpace(cfg.Machines[0]) == "" {
+				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
+			}
+			if len(init.Secrets) != 0 || init.Granted.Secrets != nil || len(init.Granted.Network) != 0 || init.Granted.HubAPI || init.Hub.Token != "" {
+				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages accepts no credentials or network access"}
+			}
+			var err error
+			reader, err = open()
+			return nil, err
+		},
 		Namespaces: map[string]ext.Handler{
 			"connector": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-				return imessage.Serve(ctx, reader, runtime.GOOS == "darwin", "connector."+method, params)
+				return imessage.ServePackaged(ctx, reader, "connector."+method, params)
 			},
 		},
 	}
+}
+
+var localReader = sync.OnceValues(imessage.NewLocalReader)
+
+func productionNodeProgram() ext.Program {
+	return nodeProgram(runtime.GOOS, localReader)
 }

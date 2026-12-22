@@ -31,7 +31,7 @@ func DropShared(ctx context.Context, home, shared string, yes bool, out io.Write
 			return err
 		}
 	}
-	mine, err := db.Attach(ctx, url, db.ManagerSet)
+	mine, err := db.Attach(ctx, url, db.ManagerSet, db.WithMaxConns(1))
 	if err != nil {
 		return fmt.Errorf("its own database is not reachable (%w): nothing dropped", err)
 	}
@@ -39,7 +39,7 @@ func DropShared(ctx context.Context, home, shared string, yes bool, out io.Write
 	if _, ok, err := mine.MovedIn(ctx); err != nil || !ok {
 		return fmt.Errorf("its own database does not have its data (%v): nothing dropped", err)
 	}
-	theirs, err := db.Attach(ctx, shared, db.HubSet)
+	theirs, err := db.Attach(ctx, shared, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return fmt.Errorf("the hub's database: %w", err)
 	}

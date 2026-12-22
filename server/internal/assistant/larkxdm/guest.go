@@ -273,9 +273,17 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 	}
 	if err != nil {
 		b.mu.Lock()
-		rec.State, rec.Reason = "failed", "start_or_send_failed"
-		rec.MachineID = ""
-		_ = b.save(ctx, h)
+		if current := b.records[k]; current == rec && current.RequestID == requestID && current.State == stateAsked {
+			current.State, current.Reason = "failed", "start_or_send_failed"
+			// Only unbind a fresh session that never started; an existing bound session may still be live
+			// (for example, SendOnce timed out during a pre-input auto-compact and later delivered the turn).
+			// Keeping MachineID lets HasFullSession and ReplyCallBySession stay valid and lets the next Start
+			// check SessionReusable before deciding whether to reuse or rebind.
+			if isNew {
+				current.MachineID = ""
+			}
+			_ = b.save(ctx, h)
+		}
 		b.mu.Unlock()
 		return err
 	}

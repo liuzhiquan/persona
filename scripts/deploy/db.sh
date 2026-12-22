@@ -110,7 +110,10 @@ else
   # the volume (and a container it got as far as making), else the next run reads that volume as a hub's database.
   if ! docker run -d --name "$NAME" --restart unless-stopped -p 127.0.0.1:$PORT:5432 \
     -v "$VOLUME":/var/lib/postgresql -e POSTGRES_USER=persona -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=persona \
-    postgres:18-alpine postgres -c wal_compression=lz4 -c checkpoint_timeout=15min >/dev/null; then
+    postgres:18-alpine postgres -c wal_compression=lz4 -c checkpoint_timeout=15min \
+    -c checkpoint_completion_target=0.9 -c max_wal_size=1GB \
+    -c max_connections=200 -c superuser_reserved_connections=5 \
+    -c client_connection_check_interval=1s >/dev/null; then
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker volume rm "$VOLUME" >/dev/null 2>&1 || true
     echo "docker run failed: $NAME was not started; its volume was removed, so running this again starts clean" >&2

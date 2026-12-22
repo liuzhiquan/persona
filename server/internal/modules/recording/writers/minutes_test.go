@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,5 +143,191 @@ func TestCalendarRequiresRecordingTime(t *testing.T) {
 	r.Duration, r.Writer = 0, nil
 	if matchCalendar(r, items) != event {
 		t.Fatal("lost a native recording")
+	}
+}
+
+type fakeMatchCore struct {
+	recordingwire.Core
+	mu       sync.Mutex
+	recs     map[recordingwire.ID]*Recording
+	events   []recordingwire.CalendarItem
+	meetings []recordingwire.CalendarItem
+	puts     int
+	indexed  int
+	recMu    sync.Mutex
+	meetMu   sync.Mutex
+	filesMu  sync.RWMutex
+	metaMu   sync.Mutex
+	now      time.Time
+}
+
+func (c *fakeMatchCore) ReadOnly() bool                  { return false }
+func (c *fakeMatchCore) Zone() *time.Location            { return time.UTC }
+func (c *fakeMatchCore) KBDoc() recordingwire.KBDocStore { return nil }
+func (c *fakeMatchCore) Now() time.Time                  { return c.now }
+func (c *fakeMatchCore) Logf(string, ...any)             {}
+func (c *fakeMatchCore) Locks() recordingwire.Locks {
+	return recordingwire.Locks{
+		Recordings: &c.recMu,
+		Meeting:    &c.meetMu,
+		Files:      &c.filesMu,
+		FilesRead:  c.filesMu.RLocker(),
+		Meta:       &c.metaMu,
+	}
+}
+func (c *fakeMatchCore) Recording(id recordingwire.ID) (*Recording, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.recs[id]
+	if !ok {
+		return nil, false
+	}
+	cp := *r
+	if r.Meeting != nil {
+		m := *r.Meeting
+		cp.Meeting = &m
+	}
+	cp.Items = append([]string(nil), r.Items...)
+	return &cp, true
+}
+func (c *fakeMatchCore) Recordings() []*Recording {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*Recording, 0, len(c.recs))
+	for _, r := range c.recs {
+		cp := *r
+		out = append(out, &cp)
+	}
+	return out
+}
+func (c *fakeMatchCore) CalendarItems(kind recordingwire.CalendarKind) []recordingwire.CalendarItem {
+	if kind == recordingwire.CalendarEvents {
+		return c.events
+	}
+	return c.meetings
+}
+func (c *fakeMatchCore) RecordingName(r *Recording) string {
+	switch r.NameSource() {
+	case recordingwire.NamedByRename:
+		return r.Renamed
+	case recordingwire.NamedByTitle:
+		return r.Title
+	case recordingwire.NamedByCalendar:
+		return r.CalendarTitle()
+	case recordingwire.NamedByModel:
+		return r.AITitle
+	default:
+		return "recording"
+	}
+}
+func (c *fakeMatchCore) PutMeta(r *Recording) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.puts++
+	cp := *r
+	if r.Meeting != nil {
+		m := *r.Meeting
+		cp.Meeting = &m
+	}
+	cp.Items = append([]string(nil), r.Items...)
+	c.recs[r.ID] = &cp
+	return nil
+}
+func (c *fakeMatchCore) Index(recordingwire.IndexEntry) {
+	c.mu.Lock()
+	c.indexed++
+	c.mu.Unlock()
+}
+
+func TestMatchRecordingsSafeBackfill(t *testing.T) {
+	pst := time.FixedZone("PST", -8*3600)
+	evStart := time.Date(2026, 12, 21, 16, 30, 0, 0, pst)
+	evEnd := time.Date(2026, 12, 21, 18, 0, 0, 0, pst)
+	recStart := time.Date(2026, 12, 21, 17, 29, 0, 0, pst)
+	recEnd := time.Date(2026, 12, 21, 17, 39, 0, 0, pst)
+
+	const (
+		idLateUnnamed = "11111111-1111-4111-8111-111111111111"
+		idManualTitle = "22222222-2222-4222-8222-222222222222"
+		idExisting    = "33333333-3333-4333-8333-333333333333"
+		idNoOverlap   = "44444444-4444-4444-8444-444444444444"
+	)
+
+	existingRef := &recordingwire.MeetingRef{Kind: recordingwire.MeetingRefEvents, ID: "ev-kept", Name: "Kept event"}
+	farStart := time.Date(2026, 12, 21, 20, 0, 0, 0, pst)
+	farEnd := farStart.Add(15 * time.Minute)
+
+	core := &fakeMatchCore{
+		now: evEnd.Add(48 * time.Hour),
+		events: []recordingwire.CalendarItem{
+			{Kind: recordingwire.CalendarEvents, ID: "ev-long", Title: "Afternoon sync", At: evStart, EndAt: evEnd},
+		},
+		recs: map[recordingwire.ID]*Recording{
+			idLateUnnamed: {
+				ID: idLateUnnamed, Kind: recordingwire.RecordingMeeting, Complete: true, Chars: 120,
+				Revision: 10, MatchedRev: 10, MatchVersion: 0,
+				StartedAt: recStart, EndedAt: &recEnd, Duration: 600,
+				MinutesState: recordingwire.MinutesReady, MinutesRev: 10,
+				Name: "recording",
+			},
+			idManualTitle: {
+				ID: idManualTitle, Kind: recordingwire.RecordingMeeting, Complete: true, Chars: 120,
+				Revision: 10, MatchedRev: 10, MatchVersion: 0,
+				StartedAt: recStart, EndedAt: &recEnd, Duration: 600,
+				Renamed: "My custom title", Name: "My custom title",
+				MinutesState: recordingwire.MinutesReady, MinutesRev: 10,
+			},
+			idExisting: {
+				ID: idExisting, Kind: recordingwire.RecordingMeeting, Complete: true, Chars: 120,
+				Revision: 10, MatchedRev: 10, MatchVersion: 0,
+				StartedAt: recStart, EndedAt: &recEnd, Duration: 600,
+				Meeting: existingRef, Name: "Kept event",
+				MinutesState: recordingwire.MinutesReady, MinutesRev: 10,
+			},
+			idNoOverlap: {
+				ID: idNoOverlap, Kind: recordingwire.RecordingMeeting, Complete: true, Chars: 120,
+				Revision: 10, MatchedRev: 10, MatchVersion: 0,
+				StartedAt: farStart, EndedAt: &farEnd, Duration: 900,
+				Name: "Ad hoc note",
+			},
+		},
+	}
+
+	eng := &engine{Store: newStore(core, &storeState{})}
+	eng.matchRecordings(core.now)
+
+	// Unnamed late recording is safely linked without re-planning minutes.
+	late := core.recs[idLateUnnamed]
+	if late.Meeting == nil || late.Meeting.ID != "ev-long" {
+		t.Fatalf("expected late recording matched to ev-long, got %+v", late.Meeting)
+	}
+	if late.MatchVersion != recordingwire.MatchVersionSpanOverlap {
+		t.Fatalf("MatchVersion = %d, want %d", late.MatchVersion, recordingwire.MatchVersionSpanOverlap)
+	}
+	if late.Name != "Afternoon sync" {
+		t.Fatalf("unnamed recording name = %q, want %q", late.Name, "Afternoon sync")
+	}
+	if late.MinutesState != recordingwire.MinutesReady || late.MinutesRev != 10 {
+		t.Fatalf("backfill must not re-plan minutes: state=%q rev=%d", late.MinutesState, late.MinutesRev)
+	}
+
+	// Manual rename is preserved while Meeting ref is attached.
+	manual := core.recs[idManualTitle]
+	if manual.Meeting == nil || manual.Meeting.ID != "ev-long" {
+		t.Fatalf("manual recording should still link ev-long, got %+v", manual.Meeting)
+	}
+	if manual.Name != "My custom title" || manual.Renamed != "My custom title" {
+		t.Fatalf("manual rename overwritten: name=%q renamed=%q", manual.Name, manual.Renamed)
+	}
+
+	// Existing Meeting match is never overwritten.
+	kept := core.recs[idExisting]
+	if kept.Meeting == nil || kept.Meeting.ID != "ev-kept" {
+		t.Fatalf("existing meeting overwritten: %+v", kept.Meeting)
+	}
+
+	// Non-overlapping recording is not rewritten on disk.
+	if core.puts != 2 {
+		t.Fatalf("PutMeta called %d times, want 2 (only matched backfill entries)", core.puts)
 	}
 }

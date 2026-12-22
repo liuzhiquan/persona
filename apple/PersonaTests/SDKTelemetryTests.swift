@@ -307,6 +307,15 @@ struct SDKTelemetryTests {
         #expect(cell.tags["net.interface"] == "cellular" && cell.tags["net.expensive"] == "yes" && cell.tags["net.constrained"] == "yes")
         #expect(SDKLink.Path(up: false, transport: .wifi, expensive: false, constrained: false).tags["net.interface"] == "none")
         #expect(SDKLink.cause(restart: true, offline: 5) == "restart")
+        // a drop says how it ended when it knows (#38434): the close frame's code and the error's
+        let at = Date(timeIntervalSince1970: 1_000)
+        let ended = SDKLink.dropData(LinkDrop(at: at, restart: false, closeCode: 1006, errorCode: -1005), attempts: 2, offline: 0,
+                                     now: at.addingTimeInterval(3))
+        #expect(ended["close_code"] as? Int == 1006 && ended["error_code"] as? Int == -1005)
+        #expect(ended["attempts"] as? Int == 2 && ended["down_ms"] as? Int == 3000 && ended["cause"] as? String == "other")
+        let quiet = SDKLink.dropData(LinkDrop(at: at, restart: true), attempts: 1, offline: 0, now: at.addingTimeInterval(1))
+        #expect(quiet["close_code"] == nil && quiet["error_code"] == nil)
+        #expect(LinkSwitch.Reason.allCases.map(\.rawValue) == ["route", "stalled", "config"])
         #expect(SDKLink.cause(restart: false, offline: 0.5) == "offline")
         #expect(SDKLink.cause(restart: false, offline: 0) == "other")
         let t0 = Date(timeIntervalSince1970: 1_000)

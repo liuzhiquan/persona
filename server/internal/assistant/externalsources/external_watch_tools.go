@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -179,6 +180,10 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 	if err != nil {
 		return "", err
 	}
+	// Server-derived provenance from the #34993 caller marks on the dispatch context, never from the client arguments:
+	// the wake opens the same non-owner/visitor tree.
+	normalized.CreatorDMVisitor = requestrole.Visitor(ctx)
+	normalized.CreatorVisitor = normalized.CreatorDMVisitor != "" || requestrole.NotOwner(ctx)
 	l := c.host.Lang(ctx)
 	if normalized.Title == "" {
 		normalized.Title = inboxview.WatchSourceLabel(l, normalized.ExternalRef)

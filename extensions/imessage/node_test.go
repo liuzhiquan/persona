@@ -4,9 +4,9 @@ package main
 // it as the node starts it (`imessage node`) over the extension JSON-lines protocol, then assert the program writes
 // nothing to stderr on successful calls. The in-process parity and serve tests cover the Mac reader with mac=true;
 // this subprocess test covers main.go's dispatch, the embedded manifest's id/version and the connector namespace
-// wiring through the real ext protocol. On a Linux build runtime.GOOS is not darwin, so connector.list answers the
-// non-Mac empty list (the same branch the built-in takes off a Mac); the reader path itself is covered with the
-// synthetic home in internal/imessage's tests.
+// wiring through the real ext protocol. On a Linux build runtime.GOOS is not darwin, so initialization rejects the
+// node entry with the macOS-only unsupported error; the Darwin injected-program test and internal/imessage's
+// synthetic-home tests cover the reader path.
 
 import (
 	"bufio"
@@ -153,17 +153,31 @@ func (s *protoSession) call(t *testing.T, id, method string, params any) protoFr
 	if _, err := s.stdin.Write(line); err != nil {
 		t.Fatalf("write %s: %v", method, err)
 	}
-	if !s.scanner.Scan() {
-		t.Fatalf("read %s response: scanner ended: %v; stderr: %s", method, s.scanner.Err(), s.stderr.String())
+	for {
+		if !s.scanner.Scan() {
+			t.Fatalf("read %s response: scanner ended: %v; stderr: %s", method, s.scanner.Err(), s.stderr.String())
+		}
+		var resp protoFrame
+		if err := json.Unmarshal(s.scanner.Bytes(), &resp); err != nil {
+			t.Fatalf("decode %s response %q: %v", method, s.scanner.Text(), err)
+		}
+		if resp.Method != "" && resp.ID != "" {
+			// The hub program can call the host (nodes.call) concurrently with the RPC under test. This minimal host
+			// answers those requests as offline so the call loop and status checks do not block.
+			raw, _ := json.Marshal(protoFrame{ID: resp.ID, Error: &struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}{Code: "offline", Message: "test host has no Mac node"}})
+			if _, err := s.stdin.Write(append(raw, '\n')); err != nil {
+				t.Fatalf("answer host %s: %v", resp.Method, err)
+			}
+			continue
+		}
+		if resp.ID != id {
+			t.Fatalf("%s: response id %q, want %q", method, resp.ID, id)
+		}
+		return resp
 	}
-	var resp protoFrame
-	if err := json.Unmarshal(s.scanner.Bytes(), &resp); err != nil {
-		t.Fatalf("decode %s response %q: %v", method, s.scanner.Text(), err)
-	}
-	if resp.ID != id {
-		t.Fatalf("%s: response id %q, want %q", method, resp.ID, id)
-	}
-	return resp
 }
 
 func (s *protoSession) closeAndWait(t *testing.T) {
@@ -182,50 +196,16 @@ func (s *protoSession) closeAndWait(t *testing.T) {
 	}
 }
 
-func TestNodeProgramProtocolAndEmptyStderr(t *testing.T) {
+func TestNodeProgramRejectsNonDarwinSubprocess(t *testing.T) {
 	bin := buildNodeBinary(t)
 	home := filepath.Join(packageDir(t), "testdata", "home")
 	s := startNode(t, bin, home)
 
-	// The handshake: protocol 1, and the id/version from the embedded manifest.
+	// The shipped Linux test binary is not a Mac: Init refuses before opening a reader. The injected darwin
+	// program tests below cover admission, synthetic reads and resume on the supported target.
 	init := s.call(t, "1", "initialize", map[string]any{"protocol": 1})
-	if init.Error != nil {
-		t.Fatalf("initialize error: %+v; stderr: %s", init.Error, s.stderr.String())
-	}
-	var initResult struct {
-		Protocol int    `json:"protocol"`
-		ID       string `json:"id"`
-		Version  string `json:"version"`
-	}
-	if err := json.Unmarshal(init.Result, &initResult); err != nil {
-		t.Fatal(err)
-	}
-	if initResult.Protocol != 1 || initResult.ID != "imessage" || initResult.Version != "1.0.0" {
-		t.Fatalf("initialize result = %+v", initResult)
-	}
-
-	// A successful connector.list through the namespace adapter. On the Linux test host the program is not a Mac,
-	// so the answer is the empty connector list; on the darwin build the same call returns the reader status.
-	list := s.call(t, "2", "connector.list", map[string]any{})
-	if list.Error != nil {
-		t.Fatalf("connector.list error: %+v; stderr: %s", list.Error, s.stderr.String())
-	}
-	var listResult struct {
-		Connectors []json.RawMessage `json:"connectors"`
-	}
-	if err := json.Unmarshal(list.Result, &listResult); err != nil {
-		t.Fatalf("list result %s: %v", list.Result, err)
-	}
-	if len(listResult.Connectors) != 0 {
-		// On a darwin host running this test (or a future mac CI) the synthetic HOME is used and the healthy
-		// reader answers one entry; either shape is a successful call.
-		t.Logf("connector.list returned %d entries: %s", len(listResult.Connectors), list.Result)
-	}
-
-	// A content call off a non-Mac is a coded protocol error frame, not a process error or a stderr line.
-	chats := s.call(t, "3", "connector.chats", map[string]any{"id": "imessage", "limit": 2})
-	if chats.Error == nil || chats.Error.Message != "no connector imessage on this machine" {
-		t.Fatalf("connector.chats = %+v, want the non-Mac error", chats.Error)
+	if init.Error == nil || init.Error.Code != "unsupported" || init.Error.Message != "Messages requires macOS" {
+		t.Fatalf("initialize = %+v, want unsupported macOS; stderr: %s", init.Error, s.stderr.String())
 	}
 
 	s.closeAndWait(t)

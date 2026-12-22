@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/spendcap"
 )
 
 type sourceTransport func(*http.Request) (*http.Response, error)
@@ -51,5 +52,35 @@ func TestSourceHeadersDoNotFollowCrossOriginRedirect(t *testing.T) {
 		if modelhttp.SourceHeader(name) {
 			t.Fatal("source leaked across origins")
 		}
+	}
+}
+
+func TestDirectModelSourcePurposeFromSpendCapCaller(t *testing.T) {
+	t.Setenv(modelhttp.SourceHostsEnv, "*.example.com")
+	for _, tc := range []struct {
+		name, api, base, caller, wantRole, wantPurpose string
+	}{
+		{"extension caller messages", "messages", "https://gw.example.com", "extension:demo-ext", "background", "extension.demo-ext"},
+		{"purpose caller responses", "responses", "https://gw.example.com", "purpose:triage_sort", "background", "triage_sort"},
+		{"direct caller chat", "chat", "https://gw.example.com", "models.probe", "background", "models.probe"},
+		{"official destination strips", "messages", "https://api.anthropic.com", "extension:demo-ext", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			c := NewWith(Config{API: tc.api, BaseURL: tc.base, APIKey: "example-key", Model: "model"}, sourceTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Header.Get(modelhttp.RoleHeader) != tc.wantRole ||
+					r.Header.Get(modelhttp.PurposeHeader) != tc.wantPurpose ||
+					r.Header.Get(modelhttp.RoutineHeader) != "" {
+					t.Fatalf("headers=%v", r.Header)
+				}
+				return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+			}))
+			ctx := spendcap.WithCaller(context.Background(), "api", tc.caller)
+			_, _ = c.Complete(ctx, "system", "example", 8)
+			if calls != 1 {
+				t.Fatalf("calls=%d", calls)
+			}
+		})
 	}
 }

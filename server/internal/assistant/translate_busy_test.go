@@ -38,9 +38,7 @@ func busyTranslateModel(t *testing.T, h *inboxHub, busy int32, reply string) (se
 		_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": reply}}})
 	}))
 	t.Cleanup(srv.Close)
-	h.in.mu.Lock()
-	h.in.models[models.PurposeTranslate] = modelAt(t, srv.URL)
-	h.in.mu.Unlock()
+	h.in.setPurposeModel(models.PurposeTranslate, modelAt(t, srv.URL))
 	return sent
 }
 

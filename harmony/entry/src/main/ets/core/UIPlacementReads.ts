@@ -1,7 +1,7 @@
 import { decodePlacementLayout, decodePlacementProtectedUndo, decodePlacementRead, placementOwner, publicPlacementAccess,
   samePlacementOwner } from './UIPlacementsLegacyCompat';
 import type { UIPlacementAccess, UIPlacementRead } from './UIPlacementsLegacyCompat';
-import { COMPACT_FOCUS_PRESET_ID, planPresetApply, protectedUndoPatch } from './UIPlacementProjection';
+import { COMPACT_FOCUS_PRESET_ID, planPresetApply, presetApplyPatch, protectedUndoPatch } from './UIPlacementProjection';
 import type { UIPlacementFormFactor } from './UIPlacementProjection';
 import type { UIPlacementConfirmation, UIPlacementLayout, UIPlacementOp, UIPlacementPatch, UIPlacementPresetID, UIPlacementRecommendation } from '../models/UIPlacementsWire';
 
@@ -133,13 +133,8 @@ export class UIPlacementReads {
     }
     const plan = planPresetApply(read, formFactor, presetId);
     if (!plan.available) return 'unavailable';
-    if (plan.operations.length === 0) return 'noop';
-    const request: UIPlacementPatch = {
-      owner: read.layout.owner,
-      revision: read.layout.revision,
-      operations: plan.operations,
-      preset_id: plan.presetId,
-    };
+    const request = presetApplyPatch(read, plan);
+    if (!request) return 'noop';
     return this.mapSubmitOutcome(await this.submit(request), 'applied');
   }
 

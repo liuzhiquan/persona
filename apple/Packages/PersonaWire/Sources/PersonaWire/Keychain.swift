@@ -1,7 +1,13 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 public nonisolated enum Keychain {
+    #if !canImport(Security)
+    public typealias OSStatus = Int32
+    #endif
+
     // The phone app's bundle id on the phone, the watch (the watch app's is <id>.watchkitapp) and in Share › Persona,
     // whose Info.plist names it (`PersonaAppBundleID`; the extension's own is <id>.share).
     private static let service = (Bundle.main.object(forInfoDictionaryKey: "PersonaAppBundleID") as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -12,6 +18,7 @@ public nonisolated enum Keychain {
     /// tunnel's private key (docs/operations/network.md「Connecting to hub through SSH」).
     @discardableResult
     public static func save(_ data: Data, account: String, thisDeviceOnly: Bool = false) -> Bool {
+        #if canImport(Security)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         SecItemDelete(query as CFDictionary)
@@ -19,6 +26,9 @@ public nonisolated enum Keychain {
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = thisDeviceOnly ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        #else
+        return false
+        #endif
     }
 
     /// What reading an item came to: there, not there, or not readable now (before the first unlock after boot
@@ -30,6 +40,7 @@ public nonisolated enum Keychain {
     }
 
     public static func read(account: String) -> Read {
+        #if canImport(Security)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account, kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
@@ -40,21 +51,30 @@ public nonisolated enum Keychain {
         case errSecItemNotFound: return .missing
         default: return .failed(status)
         }
+        #else
+        return .missing
+        #endif
     }
 
     public static func load(account: String) -> Data? {
+        #if canImport(Security)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account, kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
         return out as? Data
+        #else
+        return nil
+        #endif
     }
 
     public static func delete(account: String) {
+        #if canImport(Security)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         SecItemDelete(query as CFDictionary)
+        #endif
     }
 
     /// The single pairing and the watch's credential from before several hubs (docs/protocol/multi-hub.md): `HubStore` moves

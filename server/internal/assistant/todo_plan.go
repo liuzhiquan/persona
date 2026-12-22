@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
@@ -502,6 +503,9 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 				s.evaluateParentCloseoutForChild(ctx, id)
 			}
 		}
+	}
+	if applied && out.DoneAt != nil && cur.DoneAt == nil {
+		s.syncRolePipelineTaskReview(ctx, out, rolepipeline.TaskReviewClosed, "", now)
 	}
 	if wasOpen && row.DoneAt != nil {
 		// Done by THIS edit (the live row was open under the writer lock just before): what the task came to goes in

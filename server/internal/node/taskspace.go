@@ -10,7 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 // Task workspaces (#4786): a leader and its workers share a herdr workspace or tabs of an Orca worktree. The node

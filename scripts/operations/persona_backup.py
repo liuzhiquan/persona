@@ -575,7 +575,36 @@ def is_within(child: Path, parent: Path) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Running restic
+# Running restic (with automatic low-priority I/O & CPU throttling outside systemd)
+
+
+def in_systemd_scope(env: dict[str, str] | None = None) -> bool:
+    """Return True when running inside a systemd unit/scope that already governs scheduling priority."""
+    source = os.environ if env is None else env
+    return bool(source.get("INVOCATION_ID", "").strip())
+
+
+def low_priority_prefix(env: dict[str, str] | None = None) -> list[str]:
+    """Build ['ionice', '-c3', 'nice', '-n', '19'] (using available tools) when running outside systemd."""
+    if in_systemd_scope(env):
+        return []
+    prefix: list[str] = []
+    ionice = shutil.which("ionice")
+    if ionice:
+        prefix.extend([ionice, "-c3"])
+    nice = shutil.which("nice")
+    if nice:
+        prefix.extend([nice, "-n", "19"])
+    return prefix
+
+
+def wrap_low_priority(cmd: list[str], env: dict[str, str] | None = None) -> list[str]:
+    """Prefix a heavy I/O or compression command with ionice/nice outside systemd without double-wrapping."""
+    if not cmd:
+        return list(cmd)
+    if Path(cmd[0]).name in ("ionice", "nice"):
+        return list(cmd)
+    return [*low_priority_prefix(env), *cmd]
 
 
 class Runner:
@@ -600,7 +629,7 @@ class Runner:
 
     def args(self, *rest: str) -> list[str]:
         options = list(self.offsite.options) if self.offsite else []
-        return [self.cfg.restic, *options, *rest]
+        return wrap_low_priority([self.cfg.restic, *options, *rest])
 
     def redact(self, text: str) -> str:
         for secret in self.secrets:
@@ -850,8 +879,10 @@ def cmd_dr_daily(cfg: Config, args: argparse.Namespace) -> dict:
     staging.mkdir(mode=0o700)
     try:
         archive = staging / DR_ARCHIVE_NAME
-        proc = subprocess.run([cfg.personad, "dr", "backup", "--home", str(cfg.persona_home), "--output", str(archive),
-                               "--key-file", str(cfg.dr_key_file), "--json"], text=True, capture_output=True)
+        proc = subprocess.run(
+            wrap_low_priority([cfg.personad, "dr", "backup", "--home", str(cfg.persona_home), "--output", str(archive),
+                               "--key-file", str(cfg.dr_key_file), "--json"]),
+            text=True, capture_output=True)
         if proc.returncode != 0:
             raise BackupError(f"personad dr backup exited {proc.returncode}: {(proc.stderr or '').strip()[-800:]}")
         size = archive.stat().st_size
@@ -986,7 +1017,7 @@ def cmd_drill(cfg: Config, args: argparse.Namespace) -> dict:
                       "--key-file", str(cfg.dr_key_file), "--json"]
             if args.record_drill:
                 verify += ["--record-drill", "--operator", "persona-backup"]
-            result = subprocess.run(verify, text=True, capture_output=True)
+            result = subprocess.run(wrap_low_priority(verify), text=True, capture_output=True)
             if result.returncode != 0:
                 raise BackupError(f"personad dr verify exited {result.returncode}: {(result.stderr or '').strip()[-800:]}")
             details["dr_verify"] = "ok"
@@ -1003,7 +1034,8 @@ def check_dump(cfg: Config, runner: Runner, part: str) -> int:
         dump = subprocess.Popen(runner.args("dump", "latest", "--host", cfg.host, "--tag", f"{DB_TAG},{part}",
                                             f"/{part}.pgdump"), env=runner.env(), stdout=subprocess.PIPE,
                                 stderr=dump_log)
-        restore = subprocess.Popen([cfg.pg_restore, "--file=/dev/null"], stdin=subprocess.PIPE, stderr=restore_log)
+        restore = subprocess.Popen(wrap_low_priority([cfg.pg_restore, "--file=/dev/null"]),
+                                   stdin=subprocess.PIPE, stderr=restore_log)
         assert dump.stdout is not None and restore.stdin is not None
         try:
             while True:

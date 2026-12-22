@@ -11,9 +11,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/host"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // A new Agent's own worktree on Orca (#17050): Orca makes it as a child of the worktree the folder is, Orca takes it

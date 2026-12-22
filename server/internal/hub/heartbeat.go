@@ -264,10 +264,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 		if err != nil {
 			return err
 		}
-		if c.meter != nil {
-			c.meter.written.add(int64(len(b)))
-		}
-		c.warnOversizedFrame(b)
+		c.noteWritten(b)
 	}
 }
 

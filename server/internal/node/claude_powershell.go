@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 const claudePowerShellToolEnv = claude.PowerShellToolEnv

@@ -9,8 +9,9 @@ package hubconn
 // with the raw handle carried only as a hashing hint (sender_handles), exactly as the built-in did. Same ids,
 // cursor and text mean the hand-off adds no duplicate KB chat or person.
 //
-// When the host gate refuses a content read with ErrNotHanded (Hand to Persona off), the answer is the built-in's
-// off result: no batches, the same cursor and more=false, with no error; the Inbox memory is cleared too.
+// When the host gate refuses a content read with ErrNotHanded (Hand to Persona off), the answer preserves the
+// supplied cursor, returns no batches and surfaces the refusal so the host keeps its checkpoint; the Inbox memory
+// is cleared too. A malformed, regressing or stalled reader cursor is rejected in the same way without advancing.
 
 import (
 	"context"
@@ -35,17 +36,19 @@ const changesPage = 300
 func (c *Conn) ArchiveChanges(ctx context.Context, cursor string, _ int) ([]wire.ConnectorChatBatch, string, bool, error) {
 	var page imessage.ChangesPage
 	err := c.read(ctx, imessagewire.MethodChanges, map[string]any{
-		"id": imessagewire.ID, "cursor": cursor, "limit": changesPage,
-		"days": 30, "keep": imessage.KeepContacts,
+		"cursor": cursor, "limit": changesPage, "days": 30,
 	}, &page)
 	if err != nil {
 		if errors.Is(err, ErrNotHanded) {
-			// Hand to Persona is off at the host gate: behave exactly like Remote.Changes with c.AI() false —
-			// empty page, cursor untouched, more false — and drop the Inbox memory the switch would have cleared.
+			// The host gate refused the read: preserve the saved cursor and surface the refusal. The host keeps
+			// the archive checkpoint and retries after sharing is enabled again.
 			c.setHandedOff()
-			return []wire.ConnectorChatBatch{}, cursor, false, nil
 		}
 		return nil, cursor, false, err
+	}
+	if !imessage.Follows(page, cursor) {
+		// A stale, regressing or malformed reader cursor must never advance the host's checkpoint.
+		return nil, cursor, false, errors.New("bad cursor")
 	}
 	out := make([]wire.ConnectorChatBatch, 0, len(page.Batches))
 	for _, b := range page.Batches {

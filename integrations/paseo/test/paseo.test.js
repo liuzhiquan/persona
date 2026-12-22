@@ -275,3 +275,49 @@ test('connect and stop clear stale lastError so subsequent reconnect failures ar
   client.stop()
   assert.equal(client.lastError, '')
 })
+
+test("the daemon's private endpoint is dialed first, without a credential; a daemon without one gets the local credential", async (t) => {
+  const home = fakeHome(t)
+  const credential = 'abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE'
+  writeFileSync(join(home, 'local-credential'), credential) // an older Paseo's, left behind by an update
+  const connect = async () => {
+    const ws = fakeWs()
+    const dials = []
+    const client = new PaseoClient({ home, pingEvery: 60_000, silentFor: 120_000, dial: async (to) => { dials.push(to); return ws } })
+    t.after(() => client.stop())
+    client.start()
+    await new Promise((r) => setImmediate(r))
+    return { dial: dials[0], hello: JSON.parse(ws.sent[0]) }
+  }
+
+  const old = await connect()
+  assert.deepEqual([old.dial.host, old.dial.port, old.dial.socketPath], ['127.0.0.1', 7001, undefined])
+  assert.deepEqual(old.hello.auth, { kind: 'localCredential', token: credential })
+
+  writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ pid: process.pid, listen: '127.0.0.1:7001', ownerEndpoint: '/tmp/owner.sock' }))
+  const now = await connect()
+  assert.deepEqual([now.dial.host, now.dial.port, now.dial.socketPath], [undefined, undefined, '/tmp/owner.sock'])
+  assert.equal(now.hello.auth, undefined)
+})
+
+test('a private endpoint that cannot be opened is named in the log, and paseo.pid is read again for the next try', async (t) => {
+  const home = fakeHome(t)
+  const pid = (ownerEndpoint) => writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ pid: process.pid, listen: '127.0.0.1:7001', ownerEndpoint }))
+  pid('/tmp/owner-old.sock')
+  const logs = []
+  const dials = []
+  const client = new PaseoClient({
+    home, retryMin: 10, retryMax: 20, pingEvery: 60_000, silentFor: 120_000, log: (line) => logs.push(line),
+    dial: async (to) => {
+      dials.push(to.socketPath)
+      if (to.socketPath !== '/tmp/owner-old.sock') return fakeWs()
+      pid('/tmp/owner-new.sock') // Paseo restarted
+      throw new Error('connect ENOENT')
+    },
+  })
+  t.after(() => client.stop())
+  client.start()
+  await new Promise((r) => setTimeout(r, 100))
+  assert.deepEqual(dials, ['/tmp/owner-old.sock', '/tmp/owner-new.sock'])
+  assert.deepEqual(logs, ['paseo: Paseo at /tmp/owner-old.sock: connect ENOENT; trying again'])
+})

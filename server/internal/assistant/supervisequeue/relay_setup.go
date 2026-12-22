@@ -237,8 +237,9 @@ type setupEntry struct {
 // conversations the owner was already pushed about for a refusal that FoldsRefusalNotice names.
 // Callers synchronize access under their relay queue mutex.
 type SetupTracker struct {
-	entries map[string]setupEntry
-	refused map[string]string // conversation → the folded refusal code the owner was pushed about
+	entries     map[string]setupEntry
+	refused     map[string]string          // conversation → the folded refusal code the owner was pushed about
+	unconfirmed map[string]unconfirmedRest // conversation → its rest with messages whose delivery is unconfirmed
 }
 
 // FoldsRefusalNotice reports whether a refusal for good with code refuses every later message to the same
@@ -456,7 +457,10 @@ func ExtractMissingLauncher(err error, code string) string {
 func SetupHeldNotice(lang i18n.Lang, machine, conv, convName, code, launcher string) assistantwire.Notification {
 	title := i18n.T(lang, "assistant-conversations.relay_setup_held_title")
 	body := i18n.T(lang, "assistant-conversations.relay_setup_held_generic", i18n.Args{"conversation": convName})
-	if ToolSetupCode(code) {
+	if code == InputUnconfirmed {
+		title = i18n.T(lang, "assistant-conversations.input_unconfirmed_title")
+		body = i18n.T(lang, "assistant-conversations.input_unconfirmed", i18n.Args{"conversation": convName})
+	} else if ToolSetupCode(code) {
 		// The launcher is there; its tools did not load. Nothing for the owner to fix first: delivery resumes by itself.
 		title = i18n.T(lang, "assistant-conversations.relay_tools_held_title")
 		body = i18n.T(lang, "assistant-conversations.relay_tools_held", i18n.Args{"conversation": convName})

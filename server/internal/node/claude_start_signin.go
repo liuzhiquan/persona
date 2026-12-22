@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compaction/discussion"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
@@ -62,17 +62,19 @@ type sessionState struct {
 	// RetiredAtEpoch and MinSegmentEpoch are the segment's optional monotonic fence (#18578): the logical epoch its
 	// last retirement named, and the lowest epoch a restore or send may still name once an activation sealed it.
 	// A manager from before sends no segment_epoch and is never refused by them; neither ever goes down.
-	RetiredAtEpoch         int64    `json:"retired_at_epoch,omitempty"`
-	MinSegmentEpoch        int64    `json:"min_segment_epoch,omitempty"`
-	SegmentOperation       string   `json:"segment_operation,omitempty"`
-	SegmentInputs          []string `json:"segment_inputs,omitempty"`
-	TaskInstructions       string   `json:"task_instructions,omitempty"`
-	TaskInstructionFile    string   `json:"task_instruction_file,omitempty"`
-	TaskInstructionChannel string   `json:"task_instruction_channel,omitempty"`
-	CreationID             string   `json:"creation_id,omitempty"`
-	Incarnation            string   `json:"incarnation,omitempty"`
-	TodoCreationID         string   `json:"todo_creation_id,omitempty"`
-	Pane                   string   `json:"pane,omitempty"`
+	RetiredAtEpoch         int64      `json:"retired_at_epoch,omitempty"`
+	MinSegmentEpoch        int64      `json:"min_segment_epoch,omitempty"`
+	SegmentOperation       string     `json:"segment_operation,omitempty"`
+	SegmentInputs          []string   `json:"segment_inputs,omitempty"`
+	TaskInstructions       string     `json:"task_instructions,omitempty"`
+	TaskInstructionFile    string     `json:"task_instruction_file,omitempty"`
+	TaskInstructionChannel string     `json:"task_instruction_channel,omitempty"`
+	CreationID             string     `json:"creation_id,omitempty"`
+	Incarnation            string     `json:"incarnation,omitempty"`
+	TodoCreationID         string     `json:"todo_creation_id,omitempty"`
+	Pane                   string     `json:"pane,omitempty"`
+	paneRun                *time.Time // local to this node, a distinct identity per confirmed terminal launch
+	ReclaimedHerdr         bool       `json:"reclaimed_herdr,omitempty"` // routing hint only, never a live binding
 	// PersonaTab reports that Pane was opened by Persona itself (not adopted via Run Agent Here), so a herdr restart
 	// that drops pane metadata tokens can safely restore persona_tab while the Agent is live there.
 	PersonaTab        bool   `json:"persona_tab,omitempty"`
@@ -854,7 +856,12 @@ func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
 
 // storeLocked writes v as session id's record (mu held), keeping guestRooms right.
 func (s *stateFile) storeLocked(id string, v sessionState) {
-	if s.Sessions[id].GuestRoomID != v.GuestRoomID {
+	old := s.Sessions[id]
+	v.paneRun = nil
+	if v.Pane != "" && old.Pane == v.Pane && old.StartedAt.Equal(v.StartedAt) && old.Incarnation == v.Incarnation {
+		v.paneRun = old.paneRun
+	}
+	if old.GuestRoomID != v.GuestRoomID {
 		s.guestRooms = nil
 	}
 	if !v.contentTaintCleared {
@@ -921,12 +928,23 @@ func (s *stateFile) panes() map[string]string {
 	return out
 }
 
+// confirmPaneRun follows actual readiness. Neither a restored binding nor a
+// provisional start proves that this node ran the session.
+func (s *stateFile) confirmPaneRun(id, pane string, boot time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.Sessions[id]; ok && pane != "" && v.Pane == pane {
+		v.paneRun = &boot
+		s.Sessions[id] = v
+	}
+}
+
 func (s *stateFile) setPane(id, pane string) {
 	s.update(id, func(v *sessionState) bool {
 		if v.Pane == pane {
 			return false
 		}
-		v.Pane = pane
+		v.Pane, v.ReclaimedHerdr = pane, false
 		v.OrcaTerminal = nil
 		return true
 	})
@@ -947,10 +965,107 @@ func (s *stateFile) forgetPane(pane string) {
 			if v.Pane != pane {
 				return false // bound to another pane since
 			}
-			v.Pane = ""
-			v.OrcaTerminal = nil
+			v.Pane, v.OrcaTerminal = "", nil
 			return true
 		})
+	}
+}
+
+// preserveLocked applies state.put's rules for an existing record to v (mu held).
+func (s *stateFile) preserveLocked(id string, v sessionState) (sessionState, bool) {
+	if _, revoked := s.revokedGuests[id]; revoked {
+		return v, false
+	}
+	if !v.contentTaintCleared {
+		s.pendingTaint.Reconcile(id, &v.ContentTaint, &v.contentTaintCleared)
+	}
+	if old, ok := s.Sessions[id]; ok {
+		v.mergeExisting(old)
+	} else if len(v.SegmentInputs) > 0 {
+		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+	}
+	return v, true
+}
+
+func (v *sessionState) mergeExisting(old sessionState) {
+	if old.contentTaintCleared && !v.ContentTaint.Active() {
+		v.contentTaintCleared = true
+	}
+	v.keepLaunchMetadata(old)
+	v.ExternalResume = old.ExternalResume
+	if old.LaunchTranscript != "" {
+		v.LaunchTranscript = old.LaunchTranscript
+	}
+	v.SegmentRetired = old.SegmentRetired
+	v.RetiredAtEpoch = max(v.RetiredAtEpoch, old.RetiredAtEpoch)
+	v.MinSegmentEpoch = max(v.MinSegmentEpoch, old.MinSegmentEpoch)
+	if old.SegmentOperation != "" {
+		v.SegmentOperation = old.SegmentOperation
+	}
+	if len(old.SegmentInputs) > 0 {
+		v.SegmentInputs = old.SegmentInputs
+	} else if len(v.SegmentInputs) > 0 {
+		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
+	}
+	// Owned by state.update: older process snapshots cannot replace the
+	// idle clock, the latest compaction result, or the compaction latches.
+	v.IdleCompaction, v.Compaction = old.IdleCompaction, old.Compaction
+	v.AutomaticCompacts = old.AutomaticCompacts
+	v.DiscussionLedger = old.DiscussionLedger
+	v.CodexGoalPause = old.CodexGoalPause
+	v.AgyIdleUncompactable = old.AgyIdleUncompactable
+	v.AgyIdleCompacted = old.AgyIdleCompacted
+	if old.IsSubagent && !v.IsSubagent {
+		v.IsSubagent = true
+		v.ParentSessionID = cmp.Or(v.ParentSessionID, old.ParentSessionID)
+		v.ParentMachineID = cmp.Or(v.ParentMachineID, old.ParentMachineID)
+		v.SubagentOrigin = cmp.Or(v.SubagentOrigin, old.SubagentOrigin)
+	}
+	if v.OrcaTerminal == nil && v.Pane == old.Pane {
+		v.OrcaTerminal = old.OrcaTerminal
+	}
+	if v.Pane == old.Pane {
+		v.OrcaBackendWorkspace = v.OrcaBackendWorkspace || old.OrcaBackendWorkspace
+	}
+	if old.CreationID != "" {
+		v.CreationID, v.Incarnation = old.CreationID, old.Incarnation
+	}
+	if old.TodoCreationID != "" {
+		v.TodoCreationID = old.TodoCreationID
+	}
+	// A send can save its metadata after an interrupt recorded a newer Stop.
+	if v.StopCauseAt < old.StopCauseAt {
+		v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
+	}
+	if v.RanAt == 0 {
+		v.RanAt = old.RanAt // owned by recordRunning
+	}
+	if v.StartOpID == "" && old.StartOpID != "" {
+		v.StartOpID = old.StartOpID
+	}
+	if old.RemoteAgent {
+		v.RemoteAgent = true // latch-only security posture: never cleared by later writes
+	}
+	if old.RuntimeAssistant && v.Pane == "" {
+		v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
+	}
+	if old.Guest != nil {
+		v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared or altered by later writes
+	}
+	if k := specificGuestKind(old.GuestKind, v.GuestKind); k != "" {
+		v.GuestKind = k
+	} else if old.GuestKind != "" {
+		v.GuestKind = old.GuestKind
+	}
+	if old.GuestWebRead != nil {
+		wr := *old.GuestWebRead
+		v.GuestWebRead = &wr
+	}
+	if old.GuestRoomID != "" {
+		v.GuestRoomID = old.GuestRoomID
+	}
+	if old.RevokedGuestRoomID != "" {
+		v.RevokedGuestRoomID = old.RevokedGuestRoomID
 	}
 }
 
@@ -960,95 +1075,10 @@ func (s *stateFile) put(id string, v sessionState) bool {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
-	if _, revoked := s.revokedGuests[id]; revoked {
+	v, ok := s.preserveLocked(id, v)
+	if !ok {
 		s.mu.Unlock()
 		return false
-	}
-	if !v.contentTaintCleared {
-		s.pendingTaint.Reconcile(id, &v.ContentTaint, &v.contentTaintCleared)
-	}
-	if old, ok := s.Sessions[id]; ok {
-		if old.contentTaintCleared && !v.ContentTaint.Active() {
-			v.contentTaintCleared = true
-		}
-		v.keepLaunchMetadata(old)
-		v.ExternalResume = old.ExternalResume
-		if old.LaunchTranscript != "" {
-			v.LaunchTranscript = old.LaunchTranscript
-		}
-		v.SegmentRetired = old.SegmentRetired
-		v.RetiredAtEpoch = max(v.RetiredAtEpoch, old.RetiredAtEpoch)
-		v.MinSegmentEpoch = max(v.MinSegmentEpoch, old.MinSegmentEpoch)
-		if old.SegmentOperation != "" {
-			v.SegmentOperation = old.SegmentOperation
-		}
-		if len(old.SegmentInputs) > 0 {
-			v.SegmentInputs = old.SegmentInputs
-		} else if len(v.SegmentInputs) > 0 {
-			v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
-		}
-		// Owned by state.update: older process snapshots cannot replace the
-		// idle clock, the latest compaction result, or the compaction latches.
-		v.IdleCompaction, v.Compaction = old.IdleCompaction, old.Compaction
-		v.AutomaticCompacts = old.AutomaticCompacts
-		v.DiscussionLedger = old.DiscussionLedger
-		v.CodexGoalPause = old.CodexGoalPause
-		v.AgyIdleUncompactable = old.AgyIdleUncompactable
-		v.AgyIdleCompacted = old.AgyIdleCompacted
-		if old.IsSubagent && !v.IsSubagent {
-			v.IsSubagent = true
-			v.ParentSessionID = cmp.Or(v.ParentSessionID, old.ParentSessionID)
-			v.ParentMachineID = cmp.Or(v.ParentMachineID, old.ParentMachineID)
-			v.SubagentOrigin = cmp.Or(v.SubagentOrigin, old.SubagentOrigin)
-		}
-		if v.OrcaTerminal == nil && v.Pane == old.Pane {
-			v.OrcaTerminal = old.OrcaTerminal
-		}
-		if v.Pane == old.Pane {
-			v.OrcaBackendWorkspace = v.OrcaBackendWorkspace || old.OrcaBackendWorkspace
-		}
-		if old.CreationID != "" {
-			v.CreationID, v.Incarnation = old.CreationID, old.Incarnation
-		}
-		if old.TodoCreationID != "" {
-			v.TodoCreationID = old.TodoCreationID
-		}
-		// A send can save its metadata after an interrupt recorded a newer Stop.
-		if v.StopCauseAt < old.StopCauseAt {
-			v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
-		}
-		if v.RanAt == 0 {
-			v.RanAt = old.RanAt // owned by recordRunning
-		}
-		if v.StartOpID == "" && old.StartOpID != "" {
-			v.StartOpID = old.StartOpID
-		}
-		if old.RemoteAgent {
-			v.RemoteAgent = true // latch-only security posture: never cleared by later writes
-		}
-		if old.RuntimeAssistant && v.Pane == "" {
-			v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
-		}
-		if old.Guest != nil {
-			v.Guest = slices.Clone(old.Guest) // latch-only security posture: never cleared or altered by later writes
-		}
-		if k := specificGuestKind(old.GuestKind, v.GuestKind); k != "" {
-			v.GuestKind = k
-		} else if old.GuestKind != "" {
-			v.GuestKind = old.GuestKind
-		}
-		if old.GuestWebRead != nil {
-			wr := *old.GuestWebRead
-			v.GuestWebRead = &wr
-		}
-		if old.GuestRoomID != "" {
-			v.GuestRoomID = old.GuestRoomID
-		}
-		if old.RevokedGuestRoomID != "" {
-			v.RevokedGuestRoomID = old.RevokedGuestRoomID
-		}
-	} else if len(v.SegmentInputs) > 0 {
-		v.SegmentInputs = assistant.Merge(nil, v.SegmentInputs)
 	}
 	s.indexStartAlias(id, v.LaunchTranscript)
 	s.storeLocked(id, v)

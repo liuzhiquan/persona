@@ -9,19 +9,40 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 )
 
-const modelSourceEnv = "PERSONA_MODEL_SOURCE"
+const modelSourceEnv = sourceproxy.ModelSourceEnv
 
+func withAgyModelSource(ctx context.Context, src modelhttp.Source) context.Context {
+	return sourceproxy.WithSource(ctx, src)
+}
+func modelRunSource(purpose string) modelhttp.Source { return sourceproxy.BackgroundSource(purpose) }
 func sourceSession(source modelhttp.Source, id string) modelhttp.Source {
 	return modelswitch.SourceSession(source, id)
 }
-
-func assistantModelSource(e modelExecution) modelhttp.Source {
-	if e.Source.Role != "" {
-		return e.Source.Safe()
+func (n *Node) sourceProxyLazy() *sourceproxy.Lazy {
+	if n == nil {
+		return nil
 	}
-	return modelswitch.AssistantModelSource(e.IsMain, e.Strict, e.Origin)
+	return &n.gates().sp
+}
+func (n *Node) existingSourceProxy() *sourceproxy.Lazy {
+	if gp := n.existingGates(); gp != nil {
+		return &gp.sp
+	}
+	return nil
+}
+func (n *Node) withSessionAgySource(ctx context.Context, id string) context.Context {
+	if sourceproxy.SourceFrom(ctx).Role == "" && id != "" && n.state != nil {
+		if st, ok := n.state.get(id); ok && st.ModelSource.Role != "" {
+			return sourceproxy.WithSource(ctx, sourceSession(st.ModelSource, id))
+		}
+	}
+	return ctx
+}
+func assistantModelSource(e modelExecution) modelhttp.Source {
+	return modelswitch.ResolveAssistantModelSource(e.Source, e.IsMain, e.Strict, e.Origin)
 }
 
 // sourceClaudeSettings writes only Persona's generated settings. The effective launcher's
@@ -74,58 +95,19 @@ func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, setti
 			return "", errors.New("cannot read generated model-source settings")
 		}
 	}
-	var merged map[string]any
-	env := map[string]any{}
+	merged := mine
 	if guest {
 		// Never re-inject unfiltered owner launcher settings (hooks, permissions, plugins, outputStyle, statusLine)
 		// into a guest settings file; keep only Persona's sanitized guest settings and update the source env keys.
-		merged = make(map[string]any, len(mine)+1)
-		for k, v := range mine {
-			merged[k] = v
-		}
-		if vars, ok := mine["env"].(map[string]any); ok {
-			for key, value := range vars {
-				env[key] = value
-			}
-		}
 	} else {
 		merged = mergeClaudeSettings(own, mine)
-		for _, settings := range []map[string]any{own, mine} {
-			if vars, ok := settings["env"].(map[string]any); ok {
-				for key, value := range vars {
-					env[key] = value
-				}
-			}
-		}
 	}
+	bundle, _ := json.Marshal(map[string]any{"merged": merged, "own": own, "mine": mine})
 	layers, shell := claudeEnvLayers(probe, settingsArg(probe.Args), profile, cwd, n.home)
 	// Persona's final settings precede the launcher's; administrator policy still precedes ours.
-	adminCount := len(claudeManagedEnvLayers())
-	ours := map[string]string{}
-	for key, value := range env {
-		if text, ok := value.(string); ok {
-			ours[key] = text
-		}
-	}
-	layers = append(layers[:adminCount], append([]map[string]string{ours}, layers[adminCount:]...)...)
-	get := func(key string) string {
-		for _, layer := range layers {
-			if value, ok := layer[key]; ok {
-				return value
-			}
-		}
-		return shell[key]
-	}
-	base, headers := get("ANTHROPIC_BASE_URL"), get("ANTHROPIC_CUSTOM_HEADERS")
-	if !modelhttp.SourceAllowed(base) {
-		return settings, nil
-	}
-	env["ANTHROPIC_CUSTOM_HEADERS"] = source.MergeClaudeForURL(headers, base)
-	env["ANTHROPIC_BASE_URL"] = base
-	merged["env"] = env
-	raw, err := json.Marshal(merged)
-	if err != nil {
-		return "", errors.New("cannot encode generated model-source settings")
+	raw, applied, err := modelswitch.BuildClaudeSourceSettings(bundle, guest, layers, shell, len(claudeManagedEnvLayers()), source)
+	if err != nil || !applied {
+		return settings, err
 	}
 	return writeSettings(n.dir, "model-source-"+filepath.Base(cwd)+"-"+newUUID()+".json", raw)
 }

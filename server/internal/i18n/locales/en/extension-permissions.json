@@ -153,6 +153,7 @@
   "slot_inbox_item": "Details of items from its connector in the inbox (receives the item title, summary, and tier)",
   "slot_widget": "Home screen widgets and watch complications (outside the app)",
   "slot_side_panel": "Panel beside any page on the web, kept open while you move between pages",
+  "slot_meetings_section": "Section on the Meetings page",
   "uploads_title": "Takes files you choose",
   "uploads_more_title": "Takes more files you choose",
   "uploads_item": "{page}: {types}, up to {size} each",

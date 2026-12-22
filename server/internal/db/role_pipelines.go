@@ -96,6 +96,42 @@ func (d *DB) PutTodoRolePipeline(ctx context.Context, todoID string, pipeline js
 	return &TodoRolePipelineRow{TodoID: todoID, Pipeline: pipeline, Revision: revision, UpdatedAt: storedAt}, nil
 }
 
+// TodoRolePipelineWrite is a pipeline compare-and-set carried by a supervision or review transaction guard, so the
+// task ledger and the collaboration pipeline committed in one database transaction. A nil or empty Pipeline skips it.
+type TodoRolePipelineWrite struct {
+	Pipeline         json.RawMessage
+	ExpectedRevision int64
+	At               time.Time
+}
+
+func putTodoRolePipelineTx(ctx context.Context, tx pgx.Tx, todoID string, w *TodoRolePipelineWrite) error {
+	if w == nil || len(w.Pipeline) == 0 {
+		return nil
+	}
+	if w.ExpectedRevision == 0 {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO todo_role_pipelines (todo_id, pipeline, revision, updated_at) VALUES ($1, $2, 1, $3)
+			 ON CONFLICT (todo_id) DO NOTHING`, todoID, []byte(w.Pipeline), w.At)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTodoRolePipelineConflict
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE todo_role_pipelines SET pipeline = $2, revision = revision + 1, updated_at = $3
+		 WHERE todo_id = $1 AND revision = $4`, todoID, []byte(w.Pipeline), w.At, w.ExpectedRevision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrTodoRolePipelineConflict
+	}
+	return nil
+}
+
 // DeleteTodoRolePipeline removes a to-do's pipeline with the to-do; a missing row is not an error.
 func (d *DB) DeleteTodoRolePipeline(ctx context.Context, todoID string) error {
 	_, err := d.pool.Exec(ctx, `DELETE FROM todo_role_pipelines WHERE todo_id = $1`, todoID)

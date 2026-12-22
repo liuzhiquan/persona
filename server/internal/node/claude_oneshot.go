@@ -7,14 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // One-shot Claude Code (`claude -p`) transcript detection and the owner-line program classification live in
-// agentexec/claude/runflow_w9b.go. This file keeps the node size/mtime cache, the Node state gates and the exact
+// node/agentexec/claude/runflow_w9b.go. This file keeps the node size/mtime cache, the Node state gates and the exact
 // symbols white-box tests and callers depend on. The full placement rationale travels with the sink cores.
 
 const (

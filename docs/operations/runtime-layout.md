@@ -106,13 +106,13 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | Path | Owner or source | Hub-version-coupled | Upgrade backup | Purpose |
 | --- | --- | --- | --- | --- |
 | `shells/` | Operator and [Hub](../../server/internal/hub/web_shells.go) | No | No | Operator-installed Web Shell bundles. A browser with the `persona_web_shell=local/<id>` cookie reads `shells/<id>/index.html` and its assets. |
-| `task-workspaces/` | [Node task execution](../../server/internal/taskworkspace/local/task_workspace.go) | No | No | Node-managed worktrees, private Git objects, and task execution state survive a Hub upgrade in place. |
-| `task-workspaces/stores/` | [Node work stores](../../server/internal/taskworkspace/local/managedworkspace/store.go) | No | No | Node-managed bare Git repositories hold the objects and branches shared by each repository's task worktrees. |
+| `task-workspaces/` | [Node task execution](../../server/internal/node/taskworkspace/local/task_workspace.go) | No | No | Node-managed worktrees, private Git objects, and task execution state survive a Hub upgrade in place. |
+| `task-workspaces/stores/` | [Node work stores](../../server/internal/node/taskworkspace/local/managedworkspace/store.go) | No | No | Node-managed bare Git repositories hold the objects and branches shared by each repository's task worktrees. |
 | `artifacts/` | [Hub web publishing](../../server/internal/hub/artifacts_store.go) | No | No | Content-addressed static site blobs for published web pages survive Hub upgrades in place. |
 | `start-requests/` | [Node Agent starts](../../server/internal/node/startreceipt/store.go) | No | No | Durable Agent start reservations and recent receipts owned by the Node. Hub upgrades and rollbacks leave these in place. |
 | `finished-terminal-tails/` | [Node terminal reclaim](../../server/internal/node/finished_close.go) | No | No | Node-local terminal tails saved before reclaiming finished Agent panes. |
 | `start-evidence/` | [Node start diagnostics](../../server/internal/node/startevidence_bundle.go) | No | No | Capped local bundles (start script, pane capture, record) kept after a failed Agent start for diagnosis; safe to delete. |
-| `repos/` | [Node Git mirrors](../../server/internal/taskworkspace/local/repo_mirror.go) | No | No | Git mirrors and the repository locks shared with Node work stores. |
+| `repos/` | [Node Git mirrors](../../server/internal/node/taskworkspace/local/repo_mirror.go) | No | No | Git mirrors and the repository locks shared with Node work stores. |
 | `runtime-packages/` | Node Agent bridges ([opencode](../../server/internal/node/opencodebridge.go), [Kiro](../../server/internal/node/kirobridge.go)) | No | No | Agent bridge packages installed and managed by the Node. |
 | `agy-profiles/` | [Node Antigravity profiles](../../server/internal/node/agy_profiles.go) | No | No | Local profile metadata and per-profile HOME directories. Native OAuth credentials reside in these private homes and stay on the device across Hub upgrades. |
 | `agy-usage/` | [Node Antigravity quota reads](../../server/internal/agentexec/agy/usagedir/usagedir.go) | No | No | One usage-only `~/.gemini` per Antigravity data directory: links to its sign-in and settings, rebuilt before every quota read, and closed whole as a secret folder. |
@@ -176,7 +176,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `claude-live-replies/` | [Node Claude integration](../../server/internal/node/hooksplugin.go) | No | No | Generated integration for displaying live replies in Agent terminals. |
 | `codex-app-history/` | [Node Codex integration](../../server/internal/node/codex_apphistory_shim.go) | No | No | Node-local projection of Codex App transcripts. |
 | `codex-start-*/` | [Node Codex launcher](../../server/internal/node/codex_start.go) | No | No | Node-local launch handoff for a pending Codex start. |
-| `ccd-session-presets.json` | [Node Claude Desktop integration](../../server/internal/agentexec/claude/desktop/claude_desktop_envs.go) | No | No | Optional Node-local Claude Desktop launch presets. |
+| `ccd-session-presets.json` | [Node Claude Desktop integration](../../server/internal/node/agentexec/claude/desktop/claude_desktop_envs.go) | No | No | Optional Node-local Claude Desktop launch presets. |
 | `desktop-seen.json` | [Node Claude Desktop integration](../../server/internal/node/claudedesktop_unread.go) | No | No | Node-local read state for desktop Agent sessions. |
 | `sessions.json` | [Node session ledger](../../server/internal/node/node.go) | No | No | Old Node session ledger migrated by the Node. |
 | `sessions.json.migrated` | [Node session ledger](../../server/internal/node/node.go) | No | No | Retained preimage of the old Node session ledger. |
@@ -189,7 +189,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `memory-dream/` | [Node memory organization](../../server/internal/node/localext/dream_change.go) | No | No | Node-local receipts and recovery copies for Assistant memory organization. |
 | `agy-proxy` | [Node Antigravity bridge](../../server/internal/node/agybridge.go) | No | No | Node-local Antigravity bridge endpoint information. |
 | `agy-hooks.off` | [Node Antigravity hooks](../../server/internal/node/agyhooks.go) | No | No | Local preference to leave Antigravity hooks uninstalled. |
-| `cursor-hooks.off` | [Node Cursor CLI hooks](../../server/internal/agentexec/cursor/cursorhooks.go) | No | No | Local preference to leave Cursor CLI hooks uninstalled. |
+| `cursor-hooks.off` | [Node Cursor CLI hooks](../../server/internal/node/agentexec/cursor/cursorhooks.go) | No | No | Local preference to leave Cursor CLI hooks uninstalled. |
 | `traex/` | [Node TraeX runtime](../../server/internal/node/traex_shim.go) | No | No | Files owned by the Node's local TraeX runtime. |
 | `attachments/mail/` | [Node mail tools](../../server/internal/node/mailattachment.go) | No | No | Mail attachments downloaded on the Node can be fetched again. |
 | `browser-downloads/` | [Node browser tool](../../server/internal/modules/computer-use/nodebrowser/browser.go) | No | No | Files downloaded by the browser tool live on the Node. |
@@ -197,7 +197,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `iphone/` | [Node phone bridge](../../server/internal/modules/phone-extra/iphone/manager.go) | No | No | Phone bridge pairings are owned by the computer running the bridge. |
 | `phone-screen.json` | [Node phone tool](../../server/internal/modules/screen-share/nodescreen/phonescreen.go) | No | No | Node-local phone screen settings belong to that computer. |
 | `daemons.json` | [Node runtime host](../../server/internal/node/daemons.go) | No | No | Node-side runtime daemon configuration has its own lifecycle. |
-| `t3code-waiting.json` | [Node T3 Code bridge](../../server/internal/agentexec/t3code/t3codebridge_waiting.go) | No | No | Which T3 Code thread each started waiting session goes on in belongs to that computer's bridge. |
+| `t3code-waiting.json` | [Node T3 Code bridge](../../server/internal/node/agentexec/t3code/t3codebridge_waiting.go) | No | No | Which T3 Code thread each started waiting session goes on in belongs to that computer's bridge. |
 | `managed-agents.json` | [Managed Agents runtime](../../integrations/managed-agents/lib/config.js) | No | No | The Managed Agents runtime reads its own configuration on the Node. |
 | `kiro-runtime/` | [Kiro CLI runtime](../../integrations/kiro/lib/identity.js) | No | No | The Kiro companion's Persona-to-Kiro session ID map belongs to that computer, beside Kiro's own session store. |
 | `tailcat.json` | [Node tunnel](../../server/internal/tunnel/tunnel.go) | No | No | Node-side tunnel identity belongs to its computer. |

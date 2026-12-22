@@ -7,13 +7,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/t3code"
-	visit "github.com/nwverse/persona/server/internal/agentexec/t3code/visit"
+	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
+	visit "github.com/nwverse/persona/server/internal/node/agentexec/t3code/visit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Thin RuntimeHost wiring for the in-process T3 Code bridge. The bridge protocol
-// and adapter logic live in server/internal/agentexec/t3code; this file owns the
+// and adapter logic live in server/internal/node/agentexec/t3code; this file owns the
 // RuntimeHost lifecycle state, the Node engine probe and the overridable test knobs.
 
 const t3codeRuntimeID = t3code.RuntimeID
@@ -47,7 +47,7 @@ func syncT3Knobs() {
 
 // Compatibility aliases for the node white-box tests that predate the T3 Code
 // extraction. The implementation and its test seams live in
-// server/internal/agentexec/t3code.
+// server/internal/node/agentexec/t3code.
 type t3codeBridge = t3code.Bridge
 type t3codeQuestion = t3code.Question
 type t3codeWaitingFileBody = t3code.WaitingFileBody

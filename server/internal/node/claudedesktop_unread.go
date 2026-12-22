@@ -3,12 +3,12 @@ package node
 import (
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 )
 
 // The unread/attendance core — the file-backed SeenStore, the macOS attendance
 // parsers and the platform attendance probe — lives in
-// agentexec/claude/desktop. This file keeps the node call sites and the
+// node/agentexec/claude/desktop. This file keeps the node call sites and the
 // Node method; the node still owns the state directory (n.dir) and the
 // test-overridable attendance probe.
 

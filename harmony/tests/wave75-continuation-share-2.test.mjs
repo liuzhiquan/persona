@@ -260,6 +260,7 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
             export const KnowledgeRecording={}; export const activeRecordingsStore={}; export const toastCenter={};
             export const NativeRecording={}; export const HttpFailure=Error; export const HubTransport={};
             export const packTranscriptSnapshot=async()=>'{}'; export const nativeNetResilience={}; export const nativeBackgroundContinuity={};
+            export const harmonyNetworkTelemetry={onBackground(){},onForeground(){}};
             export const nativePushKit={}; export const deviceLook={}; export const NativeDictation={}; export const nativeEnvironment={};
             export const nativeHomeShortcuts={}; export const clearHomeShortcutsOnForget=async()=>{};
             export const readCachedRecentChatShortcutsSync=()=>[]; export const syncHomeShortcutsFromModel=()=>{};
@@ -268,7 +269,7 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
             export const refreshWidgetFromModelNow=async()=>{}; export const cancelWorkSchedulerOnForget=async()=>{};
             export const nativeWorkScheduler={}; export const clipboardOfferWatcher={}; export const documentScanBridge={};
             export const nativeDesktopStatusBar={}; export const nativeFloatWindow={};
-            export const consumePendingShareHandoff=async()=>undefined; export const purgeShareHandoffsForHub=async()=>{};
+            export const claimPendingShareHandoff=async()=>undefined; export const purgeShareHandoffsForHub=async()=>{};
             export const nativeMeetingServices={};
           `
         };
@@ -442,14 +443,16 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
     ]);
 
     // 3e. runIndexApplyShareHandoff rejects autoSend:true and owner replacement during async prepare
+    const released = [];
+    const claim = envelope => ({ envelope, until: envelope.expiresAtMs, release: async () => released.push(envelope.token) });
     const autoSendHandoff = makeHost();
-    await runIndexApplyShareHandoff(autoSendHandoff.host, {
+    await runIndexApplyShareHandoff(autoSendHandoff.host, claim({
       version: 1, token: 't-auto', createdAtMs: 1, expiresAtMs: 9999999999999,
       mode: 'send', autoSend: true, targetProfileId: 'hub-a', targetManagerId: 'mgr-1',
       targetMachineId: '', targetSessionId: '', title: '', text: 'hello', url: '',
       mediaUris: [], ocrText: '', draftText: 'hello', todoTitle: '', todoDueDate: '',
       todoDueAt: '', todoLocation: '', urls: [], emails: []
-    });
+    }));
     assert.deepEqual(autoSendHandoff.events, []);
 
     const swappedEvents = [];
@@ -476,13 +479,14 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
       openRow: () => {},
       clearStackAndSave: () => {},
       pushChat: () => {}
-    }, {
+    }, claim({
       version: 1, token: 't-swap', createdAtMs: 1, expiresAtMs: 9999999999999,
       mode: 'draft', autoSend: false, targetProfileId: 'hub-a', targetManagerId: 'mgr-1',
       targetMachineId: '', targetSessionId: '', title: '', text: 'hello', url: '',
       mediaUris: [], ocrText: '', draftText: 'hello', todoTitle: '', todoDueDate: '',
       todoDueAt: '', todoLocation: '', urls: [], emails: []
-    });
+    }));
+    assert.deepEqual(released, ['t-auto', 't-swap']);
     assert.deepEqual(swappedEvents, []);
   } finally {
     hooks.deregister();
@@ -603,16 +607,19 @@ test('4. HarmonyShare 2.0 validates decoded URLs, own-bundle file URIs, lifecycl
   globalThis.__w75NoAddRecord = false;
   globalThis.__w75ThrowAddRecord = false;
   const prevCanIUse = globalThis.canIUse;
-  globalThis.canIUse = (cap) => cap === 'SystemCapability.Collaboration.HarmonyShare';
+  globalThis.canIUse = (cap) => cap === 'SystemCapability.Collaboration.HarmonyShare' ||
+    cap === 'SystemCapability.Collaboration.SystemShare';
   const shareHooks = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.includes('/NativeHarmonyShare.ets')) {
+        if (specifier === './ShareFileAccess') return { url: 'share-file-stub:local', shortCircuit: true };
         if (specifier === '../core/HarmonySharePayload') return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
         return { url: 'w75-hs:' + specifier, shortCircuit: true };
       }
       return next(specifier, context);
     },
     load(url, context, next) {
+      if (url === 'share-file-stub:local') return { format: 'module', shortCircuit: true, source: 'export const validHandoffFiles = (uris, bundle, roots, outgoing) => outgoing && uris.length === 1;' };
       if (url === 'w75-hs:@kit.ShareKit') {
         return {
           format: 'module',

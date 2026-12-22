@@ -20,8 +20,8 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // A new chat in the Codex App, started from the phone (docs/integrations/codex.md "New chats in the Codex App", #5726). The

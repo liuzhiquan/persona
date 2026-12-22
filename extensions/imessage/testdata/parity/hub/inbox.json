@@ -126,14 +126,16 @@
       "last": "1796393726000000000",
       "open_url": "sms:+15550100",
       "reply_to": "在「信息」里回复（Persona 不替你发）",
-      "tier": "action",
       "tags": [
         {
           "key": "chat",
           "value": "imessage-000000000001",
           "name": "张三"
         }
-      ]
+      ],
+      "extra": {
+        "rule_tier": "action"
+      }
     },
     {
       "thread": "imessage-000000000002",
@@ -165,7 +167,6 @@
       "last": "1796386586000000000",
       "open_url": "sms:alice@example.com",
       "reply_to": "在「信息」里回复（Persona 不替你发）",
-      "tier": "action",
       "done": "replied",
       "tags": [
         {
@@ -173,7 +174,10 @@
           "value": "imessage-000000000003",
           "name": "Alice Example"
         }
-      ]
+      ],
+      "extra": {
+        "rule_tier": "action"
+      }
     },
     {
       "thread": "imessage-000000000004",
@@ -185,7 +189,6 @@
       "last": "1796382986000000000",
       "open_url": "sms:+15550101",
       "reply_to": "在「信息」里回复（Persona 不替你发）",
-      "tier": "action",
       "read": true,
       "tags": [
         {
@@ -193,7 +196,10 @@
           "value": "imessage-000000000004",
           "name": "李四"
         }
-      ]
+      ],
+      "extra": {
+        "rule_tier": "action"
+      }
     }
   ],
   "things_ai_off": []

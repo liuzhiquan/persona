@@ -2,6 +2,7 @@ import {
   computePlanStartReadiness,
   ExecutionPermissionChoice,
   isOwnerConfirmablePreview,
+  unverifiedPlanCopy,
   ownerConfirmModeForRow,
   parsePlanPermissionReview,
   type PlanPermissionReview,
@@ -192,7 +193,7 @@ export struct AssistantPlanCard {
   @Param detailOnly: boolean = false;
   @Param summary: boolean = false;
   @Param actionsPinned: boolean = false;
-  @BuilderParam detailButton?: (item: Record<string, Object>, summary: () => PlanSummaryView) => void;
+  @BuilderParam detailButton?: (item: () => Record<string, Object>, summary: () => PlanSummaryView) => void;
   @BuilderParam editButton?: (item: Record<string, Object>) => void;
   @BuilderParam startButton?: (item: Record<string, Object>, label: () => string, enabled: () => boolean, startPlan: (id: string) => void) => void;
   @BuilderParam overlapAction?: (item: Record<string, Object>) => void;
@@ -220,9 +221,13 @@ export struct AssistantPlanCard {
         this.pinnedPlanActions(entry, this.trayOwner)
       }, (entry: TaskTrayRow) => this.trayOwner + '\u0000' + entry.id)
     } else if (this.summary) {
-      if (this.detailButton) this.detailButton(this.item, (): PlanSummaryView => this.summaryView)
+      ForEach([Wire.text(this.item, 'id') + '\u0000' + this.planId(this.item)], (_key: string) => {
+        if (this.detailButton) this.detailButton((): Record<string, Object> => this.item, (): PlanSummaryView => this.summaryView)
+      }, (key: string) => key)
     } else {
-      this.planCard(this.item, this.actionsPinned)
+      ForEach([Wire.text(this.item, 'id') + '\u0000' + this.planId(this.item)], (_key: string) => {
+        this.planCard(this.item, this.actionsPinned)
+      }, (key: string) => key)
     }
   }
 
@@ -865,15 +870,29 @@ export struct AssistantPlanCard {
                   .onClick(() => this.confirm(item, index))
               }.width('100%').alignItems(HorizontalAlign.Start)
             }
-          } else if (this.planTaskExecChoice(item, index)!.isBlocked && permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason)) {
-            Text((this.planTaskExecChoice(item, index)!.reason || '').trim() === 'unverified'
-              ? tr('perm_reason_unverified').replace('{machine}', this.planTaskMachineText(item, index))
-              : tr(permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason)))
-              .id('plan.task.permission.blocked.detail')
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.danger).width('100%')
+          } else if (this.planTaskPreview(item, index)?.reason === 'unverified' ||
+            (this.planTaskExecChoice(item, index)!.isBlocked && permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason))) {
+            Column({ space: Tokens.spaceXs }) {
+              Text(this.planTaskPreview(item, index)?.reason === 'unverified'
+                ? tr(unverifiedPlanCopy(this.planTaskPreview(item, index)!).why)
+                  .replace('{machine}', () => this.planTaskMachineText(item, index))
+                  .replace('{launcher}', () => this.planTaskPreview(item, index)!.launcher)
+                : tr(permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason)))
+                .id('plan.task.permission.blocked.detail')
+                .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(this.planTaskPreview(item, index)?.reason === 'unverified' ? Colors.working : Colors.danger)
+                .width('100%')
+              if (this.planTaskPreview(item, index)?.reason === 'unverified') {
+                Text(tr(unverifiedPlanCopy(this.planTaskPreview(item, index)!).next).replace('{edit}', () => tr('edit')))
+                  .id('plan.task.permission.next')
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary).width('100%')
+              }
+            }.width('100%').alignItems(HorizontalAlign.Start)
           }
           if (this.permissionModes) this.permissionModes(item, index)
         }.width('100%').padding(Tokens.spaceS).backgroundColor(Colors.surface).borderRadius(Tokens.radiusControl)

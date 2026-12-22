@@ -290,30 +290,16 @@ func (e *engine) dropAudioAfterMinutes(id string, drop bool) {
 	}
 }
 
-// matchRecordings links each complete recording not matched at its current revision to the calendar item it overlaps
-// and to the imported meeting it overlaps; one that no calendar item overlaps is looked at again until
-// minutesMatchWait after it ended, and one matched without an imported meeting until minutesImportWait (#8872).
+// matchRecordings links complete recordings to overlapping calendar events and imported meetings.
 func (e *engine) matchRecordings(now time.Time) {
-	var due, late []string
-	for _, r := range e.Store.Recordings() {
-		if !r.CanMatchCalendar() {
-			continue
-		}
-		if r.MatchedRev < r.Revision {
-			due = append(due, string(r.ID))
-		} else if r.ImportedMeeting == nil && now.Sub(recordingEnd(r)) < minutesImportWait {
-			late = append(late, string(r.ID))
-		}
-	}
-	if len(due) == 0 && len(late) == 0 {
+	due, backfill, late := recordingwire.ClassifyMatchCandidates(e.Store.Recordings(), now, minutesImportWait)
+	if len(due) == 0 && len(backfill) == 0 && len(late) == 0 {
 		return
 	}
-	events, meetings := e.Store.Items(KindEvent), e.Store.Items(KindMeeting)
-	st := e.Store
+	events, meetings, st := e.Store.Items(KindEvent), e.Store.Items(KindMeeting), e.Store
 	for _, id := range due {
 		st.recMu.Lock()
-		r, ok := st.Recording(id)
-		if ok && r.CanMatchCalendar() && r.MatchedRev < r.Revision {
+		if r, ok := st.Recording(id); ok && r.CanMatchCalendar() && r.MatchedRev < r.Revision {
 			for _, old := range []*MeetingRef{r.Meeting, r.ImportedMeeting} {
 				if old != nil {
 					r.Items = removeStrings(r.Items, []string{string(old.Kind) + "/" + string(old.ID)})
@@ -322,16 +308,15 @@ func (e *engine) matchRecordings(now time.Time) {
 			it := matchCalendar(r, events, meetings)
 			if it == nil && r.Meeting == nil && now.Sub(recordingEnd(r)) < minutesMatchWait {
 				st.recMu.Unlock()
-				continue // nothing yet: maybe at the next collection of calendar items
+				continue
 			}
-			r.Meeting = nil
+			r.Meeting, r.ImportedMeeting = nil, nil
 			if it != nil {
 				r.Meeting = &MeetingRef{Kind: recordingwire.MeetingRefKind(it.Kind), ID: recordingwire.ItemID(it.ID), Name: oneLine(it.Title)}
 				r.Items = addUnique(r.Items, it.Kind+"/"+it.ID)
 			}
-			r.ImportedMeeting = nil
 			linkImported(r, matchCalendar(r, meetings))
-			r.MatchedRev = r.Revision
+			r.MatchedRev, r.MatchVersion = r.Revision, recordingwire.MatchVersionSpanOverlap
 			r.Name = st.recordingName(r)
 			planMinutes(r)
 			if st.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false) == nil {
@@ -340,11 +325,26 @@ func (e *engine) matchRecordings(now time.Time) {
 		}
 		st.recMu.Unlock()
 	}
-	// An imported meeting that came after the match: linked alone, the calendar match and the minutes left as they are.
+	for _, id := range backfill {
+		if r, ok := st.Recording(id); !ok || !recordingwire.CanBackfillCalendarMatch(r) || matchCalendar(r, events, meetings) == nil {
+			continue
+		}
+		st.recMu.Lock()
+		if r, ok := st.Recording(id); ok && recordingwire.CanBackfillCalendarMatch(r) {
+			if it := matchCalendar(r, events, meetings); it != nil {
+				if recordingwire.ApplyBackfillCalendarMatch(r, recordingwire.CalendarKind(it.Kind), recordingwire.ItemID(it.ID), oneLine(it.Title)) {
+					r.Name = st.recordingName(r)
+				}
+				if st.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false) == nil {
+					e.index(KindRecording, string(r.ID), r.Name, r.Tagging, r.OneLine, r.StartedAt)
+				}
+			}
+		}
+		st.recMu.Unlock()
+	}
 	for _, id := range late {
 		st.recMu.Lock()
-		r, ok := st.Recording(id)
-		if ok && r.CanMatchCalendar() && r.MatchedRev >= r.Revision && r.ImportedMeeting == nil {
+		if r, ok := st.Recording(id); ok && r.CanMatchCalendar() && r.MatchedRev >= r.Revision && r.ImportedMeeting == nil {
 			if it := matchCalendar(r, meetings); it != nil {
 				linkImported(r, it)
 				if err := st.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false); err != nil {
@@ -365,14 +365,7 @@ func linkImported(r *Recording, it *Item) {
 	r.Items = addUnique(r.Items, it.Kind+"/"+it.ID)
 }
 
-// matchCalendar is the calendar item r overlaps: one starting at most recordingwire.CalendarAhead before r and before
-// r ends (recordingwire.InMatchWindow), the closest start winning, an event (the scheduled one) before a meeting (the
-// video call held). An app that lists a meeting once per join has the other joins folded into r's row by the Meetings
-// list (the knowledge base's meetingFold), not linked here.
-// matchCalendar is the calendar item r overlaps: one starting at most recordingwire.CalendarAhead before r and before
-// r ends (recordingwire.InMatchWindow), the closest start winning, an event (the scheduled one) before a meeting (the
-// video call held). The selection algorithm is minutesalgo.MatchCalendar; this maps the writers' Item values and the
-// hub window bounds onto the extension's pure values.
+// matchCalendar delegates selection to minutesalgo.MatchCalendar (span overlap when EndAt is set, else CalendarAhead=15m).
 func matchCalendar(r *Recording, kinds ...[]*Item) *Item {
 	from, to, ok := recordingwire.MatchWindow(r)
 	if !ok {
@@ -383,7 +376,7 @@ func matchCalendar(r *Recording, kinds ...[]*Item) *Item {
 	for i, items := range kinds {
 		extKinds[i] = make([]minutesalgo.CalendarItem, len(items))
 		for j, it := range items {
-			extKinds[i][j] = minutesalgo.CalendarItem{At: it.At, Title: it.Title}
+			extKinds[i][j] = minutesalgo.CalendarItem{At: it.At, EndAt: it.EndAt, Title: it.Title}
 		}
 	}
 	ki, ii := minutesalgo.MatchCalendar(window, extKinds...)

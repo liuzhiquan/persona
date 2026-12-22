@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
 	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -119,6 +120,7 @@ func (n *Node) agyWarmKeyFor(ctx context.Context, p proto.ModelRunParams, builti
 			return modelpool.WarmKey{}, modelpool.Launch{}, p, false, nil
 		}
 		provider = prov
+		env, _ = sourceproxy.ApplyLazyEnv(n.sourceProxyLazy(), env, modelRunSource(p.Purpose))
 		proc = modelpool.NewProcKey("managed:"+l.Name, modelpool.ChannelFingerprint(provider, env, l.Headers))
 		managedEnv = slices.Clone(env)
 		if managedEnv == nil {

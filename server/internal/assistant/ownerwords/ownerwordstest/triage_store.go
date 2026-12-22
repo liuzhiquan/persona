@@ -470,11 +470,11 @@ func (h *TriageHost) PurposeModel(string) *ai.Client { return h.Model }
 func (h *TriageHost) TasksKernelOn(context.Context) bool { return !h.kernelOff.Load() }
 
 // CreateTask adds the task to Database's Tasks, or answers CreateErr.
-func (h *TriageHost) CreateTask(_ context.Context, id, title, notes, project string) error {
+func (h *TriageHost) CreateTask(_ context.Context, id, title, notes, project, _, directionID string) error {
 	if h.CreateErr != nil {
 		return h.CreateErr
 	}
-	t := db.TriageTask{ID: id, Title: title, Notes: notes, Project: project, UpdatedAt: time.Now().UTC()}
+	t := db.TriageTask{ID: id, Title: title, Notes: notes, Project: project, DirectionID: directionID, UpdatedAt: time.Now().UTC()}
 	h.Database.mu.Lock()
 	h.Database.Tasks = append(h.Database.Tasks, t)
 	h.Database.mu.Unlock()

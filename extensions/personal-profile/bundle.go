@@ -89,6 +89,8 @@ type bundleTemplate struct {
 type bundleFieldSpec struct {
 	Widget       string            `json:"widget"`
 	Options      []string          `json:"options,omitempty"`
+	AllowCustom  bool              `json:"allow_custom,omitempty"`
+	Placeholder  string            `json:"placeholder,omitempty"`
 	ExpiryAlert  bool              `json:"expiry_alert"`
 	Key          string            `json:"key"`
 	Label        string            `json:"label"`
@@ -257,20 +259,9 @@ func builtinName(l uiLang, id string) string {
 	return l.templateName(id)
 }
 
-var fieldNamesEN = map[string]string{
-	"plate_number": "License Plate", "model": "Model", "vin": "VIN", "engine_number": "Engine Number",
-	"insurer": "Insurer", "inspection_expiry": "Inspection Expiry", "insurance_expiry": "Insurance Expiry",
-	"policy_type": "Policy Type", "insured_person": "Insured Person", "policy_number": "Policy Number",
-	"claim_phone": "Claims / Customer Service", "effective_date": "Effective Date",
-	"program": "Program", "member_number": "Member Number", "tier": "Tier", "bound_phone": "Linked Phone",
-}
-
 func bundleFieldLabel(l uiLang, templateID, key, label string) string {
 	if strings.HasPrefix(templateID, "ct_") {
 		return label
-	}
-	if en, ok := fieldNamesEN[key]; ok {
-		return l.t(label, en)
 	}
 	if key == "expiry_date" && templateID == "insurance" {
 		return l.t(label, "Expiry / Renewal Date")
@@ -284,9 +275,14 @@ func bundleFieldLabel(l uiLang, templateID, key, label string) string {
 func projectTemplate(t vault.Template, name string, custom bool, l uiLang) bundleTemplate {
 	out := bundleTemplate{ID: t.ID, Label: name, Custom: custom}
 	for _, f := range t.Fields {
+		placeholder := ""
+		if !custom {
+			placeholder = f.LocalizedPlaceholder(l.localeCode())
+		}
 		out.Fields = append(out.Fields, bundleFieldSpec{
 			Key: f.Key, Label: bundleFieldLabel(l, t.ID, f.Key, f.Label), Type: f.Type, DefaultLevel: f.DefaultSensitivity,
-			Widget: string(f.Widget), Options: f.Options, ExpiryAlert: f.ExpiryAlert,
+			Widget: string(f.Widget), Options: f.LocalizedOptions(l.localeCode()), AllowCustom: f.AllowCustom,
+			Placeholder: placeholder, ExpiryAlert: f.ExpiryAlert,
 		})
 	}
 	return out

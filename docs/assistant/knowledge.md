@@ -888,6 +888,7 @@ source pacing responses and other methods keep their original thresholds.
 
 One slow call doubles the interval up to the profile cap unless the drawn base interval is already longer. Three slow calls among the last 20
 trigger a rest and the slowest pace. On `steady`, the third slow call instead doubles the multiplier with a minimum of 4 and the same cap.
+An empty `deferred` history page that is slow (below the very slow threshold) is isolated to per-chat retry backoff (at least 2 minutes) while fewer than three distinct chats show deferred slowness within the last 20 calls: it leaves the source-wide multiplier and healthy recovery streak intact. Once three distinct chats show deferred slowness in the window, or on any non-deferred slow call, error, source pace hint, or very slow response, global backoff applies in full.
 Each run of 25 normal calls on `careful` or `standard`, or 15 on `steady`, reduces the multiplier by 20%. Ten normal local calls halve it.
 Restoring after two hours without calls applies one recovery step while respecting the slow-start floor. Snapshots without a call time retain
 their multiplier. Another very slow call within 30 minutes after the very slow rest stops remote imports (`very_slow_twice`). The one exception is a connector's coded read timeout: a page answered `deferred` with `retry` and reason `read_timeout`, or an anchor search answered with no anchors and a pace (not a stop) with reason `read_timeout`. That chat backs off on its own retry schedule, or the anchor search goes again from the same cursor, and the source rests once more for the longest very slow rest (30 minutes) with a new watch window, instead of stopping. A timed-out anchor search that was very slow rests for the very slow rest rather than only the pace's shorter wait. Local reads
@@ -906,7 +907,7 @@ slow calls, the batch and long rest, today's quiet periods and baseline, and how
 | `not_ready` right after a call of ours went through (nothing but the interval between) | Stop (`not_ready_after_call`): the call may have caused it |
 | A pause that would pass 2 hours since the last call that went through | Stop |
 | `unreadable`, or `not_found` / `gone` | Chat `unreadable`, skipped; not a failure |
-| `deferred` / `deferred_reason` | Chat `deferred`, cursor and position state kept, not done and out of the active queue; retried after a read-mode change or `requeue_deferred` |
+| `deferred` / `deferred_reason` | Chat `deferred`, cursor and position state kept, not done and out of the active queue; retried after a read-mode change or `requeue_deferred`. A `retry` deferred chat stalls to `stalled:<reason>` after 6 non-decreasing answers or 8 consecutive zero-yield deferred answers (even when `remaining` decreases). Chats listed in `defer_chats` stay `deferred` (`config_deferred`) without modifying `kb.Selection` until unlisted and requeued |
 | A refused query (`connectorwire.ErrQuery`), `forbidden`, `permission_denied`, `not_member` | Chat `error`, never retried |
 | `pace.stop`, a timeout of any kind, a closed connection, any other code, an error without one | Stop |
 | Two very slow calls within 30 minutes | Stop |

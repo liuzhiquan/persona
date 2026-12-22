@@ -408,7 +408,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// A self-planning constraint applies only while a policy rule asks for it on this try.
 	t.planFirst = false
-	params := map[string]any{"model_source": planModelSource(*t), "launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "speed": t.Speed, "tier": t.Tier}
+	params := map[string]any{"model_source": models.PlanModelSource(t.TodoID, t.Schedule), "launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "speed": t.Speed, "tier": t.Tier}
 	if len(t.ModelAliases) != 0 {
 		params["model_aliases"] = t.ModelAliases
 	}
@@ -592,7 +592,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if !t.preservePermission && t.CallerPermission != nil && t.Permission == "" && modes {
 		t.Permission = s.taskPermission(ctx, t.Machine, nil)
 	}
-	if t.PermissionSource == "native" && (configuredMode != "" || dispatchcap.ExplicitCallerPermission(t.CallerPermission)) {
+	if t.PermissionSource == "native" && modes && (configuredMode != "" || dispatchcap.ExplicitCallerPermission(t.CallerPermission)) {
 		return "", "", permconfirm.ErrExecutionPermissionChanged
 	}
 	if t.ExecutionDecisionID == "" && t.PermissionConfirmation == nil && t.Permission != "" && t.PermissionSource != "native" {
@@ -619,7 +619,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			})
 		}
 	}
-	if _, blocked := s.models().ModelQuotaUnavailable(ctx, m.ID, t.Launcher, t.Model); blocked {
+	if _, blocked := s.models().ModelQuotaUnavailableNow(ctx, m.ID, t.Launcher, t.Model); blocked {
 		return "", "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": t.Model})
 	}
 	if err := s.checkRequestStart(ctx, *t); err != nil {

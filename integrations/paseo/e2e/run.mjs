@@ -85,7 +85,8 @@ const quiet = { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFF
 writeFileSync(join(paseoHome, 'config.json'), JSON.stringify({
   $schema: 'https://paseo.sh/schemas/paseo.config.v1.json',
   version: 1,
-  daemon: { listen: `127.0.0.1:${port}`, relay: { enabled: false }, mcp: { injectIntoAgents: false }, browserTools: { enabled: false } },
+  // A password nobody has (its bcrypt hash, of random bytes): the bridge signs in as Paseo's own CLI does, without it.
+  daemon: { listen: `127.0.0.1:${port}`, auth: { password: '$2b$10$gX5wTjEKBQUXWqNGHOPNtO1yo7XF6JEXX.qFJFP4vyDmQU8OrHDx2' }, relay: { enabled: false }, mcp: { injectIntoAgents: false }, browserTools: { enabled: false } },
   pluginsEnabled: false,
   features: { webUi: { enabled: false } },
   agents: {

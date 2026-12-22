@@ -100,14 +100,12 @@ func TestMemoryHandOffBudgetsApart(t *testing.T) {
 	}
 }
 
-// The largest stated budget reaches the assembler through merged sources and standingOnly.
+// The largest stated source budget reaches the assembler through merged sources and standingOnly;
+// one source's pages' own maximum is covered by memoryapp.TestMemoryExtensionBatchOfStandingBytes.
 func TestMemoryExtensionStandingBytesCarried(t *testing.T) {
 	page := func(n int) wire.MemoryEntriesResult {
 		return wire.MemoryEntriesResult{Tagged: true, StandingBytes: n,
 			Entries: []wire.MemoryEntry{{ID: "qa-" + strconv.Itoa(n), Text: "qa: entry", Status: "active", Standing: true}}}
-	}
-	if got := memoryExtensionBatchOf([]wire.MemoryEntriesResult{page(2048), page(0), page(6144)}).StandingBytes; got != 6144 {
-		t.Errorf("pages' standing_bytes = %d, want 6144", got)
 	}
 	b, failed := memoryExtensionMerge([]extmgr.MemorySourceRead{
 		{Name: "qa-one", Pages: []wire.MemoryEntriesResult{page(1000)}},

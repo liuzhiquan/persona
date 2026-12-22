@@ -42,7 +42,7 @@ type inboxBook struct {
 	titling               sync.WaitGroup      // merged rows' titles being written (inbox_merge_title.go; tests wait for it)
 	handing               sync.Mutex          // one judge / agent pass at a time (inbox_agent.go)
 	handAgain             atomic.Bool         // a pass is asked for: the goroutine holding handing runs it (handInbox)
-	passHook              func()              // tests: runs as each pass starts
+	passHook, trHook      func()              // tests: pass start; translation pause before commit
 	waitHook              func()              // tests: replaces the poll sleep while suggestFrom waits for startup
 	workbenchDraftHook    func()              // tests: runs after Workbench generation and before its card item is reloaded
 	onDemandDraftSaveHook func()              // tests: runs after an on-demand draft save attempt, before its failure tombstone

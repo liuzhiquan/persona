@@ -171,6 +171,39 @@ describe("MainPipelineDock", () => {
     expect(host.querySelector("[data-pipeline-dock-label]")?.textContent).toContain("排队中");
   });
 
+  it("uses the server effective_state: hides parked or closed tasks and names a receipt_missing stop", () => {
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-waiting", "Waiting on PR", makeSummary({ state: "running", current: 1, effective_state: "task_waiting" })),
+        makeTodo("t-closed", "Accepted task", makeSummary({ state: "running", current: 1, effective_state: "closed" })),
+      ],
+    });
+    renderDock();
+    expect(host.querySelector("[data-pipeline-dock-capsule]")).toBeNull();
+
+    Object.assign(getState(), {
+      todos: [makeTodo("t-stopped", "Stopped review", makeSummary({ state: "running", current: 2, effective_state: "receipt_missing" }))],
+    });
+    renderDock();
+    expect(host.querySelector("[data-pipeline-dock-capsule]")).not.toBeNull();
+    expect(host.querySelector("[data-pipeline-dock-label]")?.textContent).toContain("已停止，未收到回执");
+    expect(host.querySelector("[data-pipeline-micro-bar]")?.getAttribute("data-pipeline-micro-bar")).toBe("receipt_missing");
+  });
+
+  it("keeps a failed startup pipeline visible even when the task carries done_at", () => {
+    Object.assign(getState(), {
+      todos: [makeTodo("t-fail-start", "Did not start", makeSummary({ state: "ready", effective_state: "failed", current: 0, stages: [
+        { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight") },
+        { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev") },
+        { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review") },
+      ] }), { done_at: "2026-12-21T08:05:00Z" })],
+    });
+    renderDock();
+    expect(host.querySelector("[data-pipeline-dock-capsule]")).not.toBeNull();
+    expect(host.querySelector("[data-pipeline-micro-bar]")?.getAttribute("data-pipeline-micro-bar")).toBe("failed");
+    expect(host.querySelector("[data-pipeline-dock-label]")?.textContent).toContain("启动失败");
+  });
+
   it("shows brief handoff transition cue when advancing stages and then settles", () => {
     vi.useFakeTimers();
     Object.assign(getState(), {
@@ -222,6 +255,23 @@ describe("MainPipelineDock", () => {
     const ordered = [...host.querySelectorAll<HTMLElement>("[data-pipeline-dock-item]")].map((el) => el.dataset.pipelineDockItem);
     expect(ordered).toEqual(["t-needs", "t-rework", "t-run", "t-ready"]);
     expect(host.querySelectorAll("[data-role-pipeline-mini]").length).toBe(4);
+  });
+
+  it("excludes parked or waiting pipelines from needsCount when supervision already parked them", () => {
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-run-1", "Running pipeline 1", makeSummary({ state: "running", current: 1 })),
+        makeTodo("t-run-2", "Running pipeline 2", makeSummary({ state: "running", current: 0 })),
+        makeTodo("t-parked-needs", "Parked child takeover", makeSummary({ state: "needs_user", current: 1 }), {
+          supervision: { state: "parked", supervisor: "conv-main", parked: { summary: "waiting on child", until: "2026-12-23T00:00:00Z" } },
+          view: { section: "can_wait", reason: "parked", phase: "waiting" },
+        } as unknown as Partial<Todo>),
+      ],
+    });
+    renderDock({ mode: "capsule" });
+    const label = host.querySelector("[data-pipeline-dock-label]")?.textContent ?? "";
+    expect(label).toContain("3 条流水线");
+    expect(label).not.toContain("1 项待处理");
   });
 
   it("lingers briefly on completed pipelines before retiring", () => {
@@ -298,6 +348,37 @@ describe("PipelineLaunchReceipt and HandoffCard integration", () => {
     act(() => btn!.click());
     expect(openTask).toHaveBeenCalledWith("t-pipe");
     expect(openAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe("PipelineLaunchReceipt done honesty", () => {
+  it("does not paint an accepted-but-unpassed closed pipeline all green", () => {
+    const todo = makeTodo("t-closed", "Blocked work", makeSummary({
+      state: "cancelled", effective_state: "closed", current: 0,
+      stages: [
+        { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), current: true },
+        { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev") },
+        { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review") },
+      ],
+    }));
+    act(() => root.render(<PipelineLaunchReceipt todo={todo} />));
+    const bar = host.querySelector("[data-pipeline-micro-bar]");
+    expect(bar?.getAttribute("data-pipeline-micro-bar")).toBe("closed");
+    expect(bar?.querySelectorAll(".bg-green")).toHaveLength(0);
+  });
+
+  it("colours only stages with a server done receipt even when completed", () => {
+    const todo = makeTodo("t-partial", "Partial work", makeSummary({
+      state: "completed", effective_state: "completed", current: 2,
+      stages: [
+        { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+        { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev") },
+        { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review") },
+      ],
+    }));
+    act(() => root.render(<PipelineLaunchReceipt todo={todo} />));
+    expect(host.querySelectorAll("[data-micro-seg]")).toHaveLength(3);
+    expect(host.querySelectorAll("[data-micro-seg].bg-green")).toHaveLength(1);
   });
 });
 
@@ -433,11 +514,15 @@ describe("Blind-spot fixes", () => {
     const otherChatPipe = makeTodo("t-pipe-other", "Unrelated main pipeline", makeSummary({ current: 0 }), {
       origin: "conv-main",
     });
+    const failedStart = makeTodo("t-pipe-failed", "Startup failed pipeline", makeSummary({ state: "ready", effective_state: "failed", current: 0 }), {
+      origin: "conv-side", done_at: "2026-12-21T08:05:00Z", start_error: "launcher missing",
+    });
 
     Object.assign(getState(), { todos: [normalTodo, pipeTodo, completedPipe, otherChatPipe] });
     renderDock({ mode: "capsule", conversation: "conv-side", isMain: false, open: false });
     expect(host.querySelector("[data-pipeline-dock-capsule]")?.getAttribute("data-pipeline-dock-count")).toBe("1");
     expect(host.querySelector("[data-pipeline-dock-label]")?.textContent).toContain("实现 2/3");
+    Object.assign(getState(), { todos: [normalTodo, pipeTodo, completedPipe, otherChatPipe, failedStart] });
 
     const entries: AssistantEntries = {
       needsYou: [],
@@ -491,8 +576,127 @@ describe("Blind-spot fixes", () => {
       );
     });
     await act(async () => { await Promise.resolve(); });
-    expect(host.querySelector("[data-pipeline-pulse]")?.textContent).toBe("1 条流水线");
+    expect(host.querySelector("[data-pipeline-pulse]")?.textContent).toBe("2 条流水线");
     expect(host.querySelector('[data-task-slot="c-normal"]')).not.toBeNull();
     expect(host.querySelector('[data-task-slot="c-pipe"]')).not.toBeNull();
+  });
+
+  it("renders the tray pipeline rail outside the row button without a nested-button warning", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pipeTodo = makeTodo("t-pipe-row", "Pipeline row task", makeSummary({ current: 1 }), {
+        origin: "conv-side",
+        view: { reason: "agent_running", phase: "working" },
+      } as unknown as Partial<Todo>);
+      Object.assign(getState(), { todos: [pipeTodo] });
+      const entries: AssistantEntries = {
+        needsYou: [],
+        verify: [],
+        running: [{
+          kind: "task",
+          key: "t-pipe-row",
+          todo: pipeTodo,
+          card: { id: "c-pipe-row", todo_id: "t-pipe-row", state: "running" },
+          status: "working",
+          countsOpen: true,
+        } as never],
+        runningRoots: new Map([["t-pipe-row", "t-pipe-row"]]),
+        shelved: [],
+        parked: [],
+        review: [],
+        finished: [],
+      };
+      await act(async () => {
+        root.render(
+          <AssistantTrayContents
+            tray="running"
+            id="tray-nested"
+            label="进行中"
+            count={1}
+            openTodos={() => {}}
+            close={() => {}}
+            conversation="conv-side"
+            entries={entries}
+            waiting={[]}
+            directWaiting={false}
+            wrapUp={[]}
+            needsCount={0}
+            ownAsks={[]}
+            openRows={new Set()}
+            toggleRow={() => {}}
+            openOwn={() => {}}
+            showShelved={false}
+            toggleShelved={() => {}}
+          />,
+        );
+      });
+      await act(async () => { await Promise.resolve(); });
+      const rowButton = host.querySelector('[data-task-slot="c-pipe-row"]');
+      expect(rowButton?.tagName).toBe("BUTTON");
+      expect(rowButton?.querySelector("[data-role-pipeline-mini-swap]")).toBeNull();
+      expect(host.querySelector("[data-role-pipeline-mini-swap]")).not.toBeNull();
+      const nestingWarnings = errorSpy.mock.calls.filter((args) =>
+        /cannot appear as a descendant of <button>|validateDOMNesting.*<button>/i.test(args.map(String).join(" ")));
+      expect(nestingWarnings).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});
+
+
+describe("Blocked pipeline projection", () => {
+  it("renders blocked pipelines as orange attention with last_finding, never Needs you", () => {
+    Object.assign(getState(), {
+      todos: [makeTodo("t-blocked", "Blocked pipeline", makeSummary({
+        state: "needs_user", effective_state: "blocked", current: 1, last_finding: "This workspace isn't in a Git repository",
+        stages: [
+          { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+          { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), current: true },
+          { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review") },
+        ],
+      }))],
+    });
+    renderDock();
+    const label = host.querySelector("[data-pipeline-dock-label]")?.textContent ?? "";
+    expect(label).toContain("编排受阻");
+    expect(label).not.toContain("需要你决定");
+    expect(host.querySelector("[data-pipeline-dock-capsule]")?.className).toContain("bg-orange-tint");
+    renderDock({ mode: "panel", open: true });
+    expect(host.querySelector("[data-pipeline-dock-pulse]")?.textContent).toContain("This workspace isn't in a Git repository");
+    expect(host.textContent).not.toContain("需要你决定");
+    expect(host.querySelector('[data-dock-stage="1"]')?.textContent).toContain("!");
+    expect(host.querySelector("[data-pipeline-dock-panel='single']")?.textContent).toContain("编排受阻");
+  });
+
+  it("does not count blocked pipelines as needs-you in the multi-pipeline capsule", () => {
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-run", "Running task", makeSummary({ state: "running", current: 1 })),
+        makeTodo("t-blocked", "Blocked task", makeSummary({ state: "needs_user", effective_state: "blocked", current: 1, last_finding: "handoff failed" })),
+      ],
+    });
+    renderDock();
+    const label = host.querySelector("[data-pipeline-dock-label]")?.textContent ?? "";
+    expect(label).toContain("2 条流水线");
+    expect(label).toContain("1 项编排受阻");
+    expect(label).not.toContain("待处理");
+  });
+
+  it("shows a passing check for a terminal passed stage instead of the running dot", () => {
+    Object.assign(getState(), {
+      todos: [makeTodo("t-passed", "Passed review", makeSummary({
+        state: "pending_review", effective_state: "pending_review", current: 2,
+        stages: [
+          { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+          { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), done: true },
+          { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), done: true },
+        ],
+      }))],
+    });
+    renderDock({ mode: "panel", open: true });
+    const stage = host.querySelector('[data-dock-stage="2"]')?.textContent ?? "";
+    expect(stage).toContain("✓");
+    expect(stage).not.toContain("●");
   });
 });

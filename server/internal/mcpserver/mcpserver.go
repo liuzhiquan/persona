@@ -487,6 +487,12 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			return nil, rerr
 		}
 		p.Name = compat.MCPToolIdentity(p.Name)
+		if codexReadonlyRoutine() {
+			p.Arguments = readonlyRoutineCall(p.Name, p.Arguments)
+			if p.Arguments == nil {
+				return nil, &rpcError{Code: -32602, Message: "Read-only routines only support knowledge queries and routine results"}
+			}
+		}
 		if toolSet() == assistantwire.ReadonlyReportsToolSet && !assistantwire.IsReadonlyReportTool(p.Name) {
 			return nil, &rpcError{Code: -32602, Message: "This MCP server exposes only task reporting tools"}
 		}
@@ -865,6 +871,21 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 		previous.Revision, previous.Session, previous.OpIDDedup = res.Revision, res.Session.String(), res.OpIDDedup
 		return previous, nil
 	}
+	readonlyReports := toolSet() == assistantwire.ReadonlyReportsToolSet
+	if readonlyReports {
+		// The reporting helper always advertises the allowlisted catalog whole,
+		// even when talking to an older Manager that marks it folded.
+		res.Tools = assistantwire.ReadonlyReportTools(res.Tools, compat.MCPToolIdentity)
+		res.Folding = false
+		res.SOTASurface = false
+		res.SOTAScene = ""
+		res.SOTALoading = nil
+		res.ReadHints = nil
+	}
+	routine := codexReadonlyRoutine()
+	if routine {
+		narrowRoutineCatalog(&res)
+	}
 	tools := []map[string]any{}
 	var work map[string]bool
 	var foldEntries []toolfold.Entry
@@ -873,7 +894,9 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 	// Its advertisement is exactly the two meta-tools; every permitted tool is kept
 	// in the local fold snapshot (regardless of the manager's folding flag) so
 	// search and persona_tool_call dispatch by the original name still work.
-	aliasMode := foldAliasMode()
+	// Read-only routine grants and reporting helpers use only direct names, including on the
+	// compatibility registration. An alias-only dispatcher cannot run them.
+	aliasMode := foldAliasMode() && !routine && !readonlyReports
 	compact := res.Folding && res.SOTASurface && !aliasMode
 	scene := toolfold.SceneMain // Compact replies from older managers were main-only.
 	if res.SOTAScene != "" {
@@ -930,9 +953,11 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 			if foldMetaNames[t.Name] {
 				continue
 			}
-			if t.DeferLoading && !compact {
+			if (t.DeferLoading || routine) && !compact {
 				foldEntries = append(foldEntries, toolfold.NewEntry(t.Name, foldGroup(t.Name), description, schema))
-				continue
+				if !routine {
+					continue
+				}
 			}
 			foldCore[t.Name] = true
 		}
@@ -971,7 +996,13 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 				OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage}, scene, tools, res.SOTALoading), nil
 		}
 		sortTools()
-		tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
+		if routine {
+			search := foldMetaTool(foldSearchTool)
+			search["description"] = "Find available knowledge and routine result tools. Call each tool directly by its listed name."
+			tools = append(tools, search)
+		} else {
+			tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
+		}
 		return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(),
 			OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage, Fold: newFoldState(foldEntries, foldCore, res.ReadHints...)}, nil
 	}

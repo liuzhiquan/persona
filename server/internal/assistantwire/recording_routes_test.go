@@ -96,6 +96,9 @@ func TestLiteralRecordingRoutesAndExactDelegation(t *testing.T) {
 		want   bool
 	}{
 		{"wildcard cannot take a literal", []string{"PUT /{id}"}, http.MethodPut, dayAudio, false},
+		{"encoded wildcard cannot bypass literal priority", []string{"PUT /{id}"}, http.MethodPut, "/api/v1/recordings/%64ay-audio-upload", false},
+		{"encoded exact literal declaration", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, "/api/v1/recordings/%64ay-audio-upload", true},
+		{"encoded request stays one segment", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, "/api/v1/recordings/day%2Daudio%2Dupload", true},
 		{"exact literal declaration", []string{"PUT /{id}", "PUT /day-audio-upload"}, http.MethodPut, dayAudio, true},
 		{"legacy whole prefix", nil, http.MethodPut, dayAudio, true},
 		{"ordinary id stays delegable", []string{"PUT /{id}"}, http.MethodPut, "/api/v1/recordings/rec-1", true},

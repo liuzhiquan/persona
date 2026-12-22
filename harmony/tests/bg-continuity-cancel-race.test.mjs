@@ -98,6 +98,7 @@ const stubs = new Map([
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === '../core/ContinuationState') return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (stubs.has(specifier)) {
       return { url: 'bg-fence-stub:' + specifier, shortCircuit: true };
     }

@@ -3,6 +3,7 @@
 // workspaces alone, without its heading, and the choice stays in this browser. The Pinned group's rows are dragged into
 // a new order, which goes to the hub's pin list (PUT /pins) that every device lists them by.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
@@ -76,6 +77,7 @@ const headings = () => machines.map((m) => m.name).filter((name) => [...block().
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();
   seedAgentsDisplay({ show_botmux: true, configured: true });

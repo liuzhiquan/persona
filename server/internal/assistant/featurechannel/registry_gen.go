@@ -105,11 +105,6 @@ func FeatureHealthStrengthAtlas() Feature {
 	return Feature{feature: "health_strength_atlas"}
 }
 
-// FeatureSidebarDerivedNav is sidebar_derived_nav: A three-tab Assistant sidebar and derived work navigation.
-func FeatureSidebarDerivedNav() Feature {
-	return Feature{feature: "sidebar_derived_nav"}
-}
-
 // FeatureIntelligentUIV1 is intelligent_ui_v1: Visual answers in a borderless container that takes the chat's theme
 // colors.
 func FeatureIntelligentUIV1() Feature {
@@ -219,6 +214,11 @@ func FeatureIntegrationsV2() Feature {
 	return Feature{feature: "integrations_v2"}
 }
 
+// FeatureSidebarDerivedNav is sidebar_derived_nav: A three-tab Assistant sidebar and derived work navigation.
+func FeatureSidebarDerivedNav() Feature {
+	return Feature{feature: "sidebar_derived_nav"}
+}
+
 // ModuleHealth is the health module.
 func ModuleHealth() Module {
 	return Module{module: "health"}
@@ -247,7 +247,6 @@ func RegistryAll() Registry {
 	r = r.With(NewEntry(FeatureReadableWorkRows(), StageBeta()))
 	r = r.With(NewEntry(FeatureCoveredByTask(), StageBeta()))
 	r = r.With(NewEntry(FeatureHealthStrengthAtlas(), StageBeta()).NeedingModule(ModuleHealth()))
-	r = r.With(NewEntry(FeatureSidebarDerivedNav(), StageBeta()))
 	r = r.With(NewEntry(FeatureIntelligentUIV1(), StageBeta()))
 	r = r.With(NewEntry(FeatureVisualAnswersLane2B(), StageDev()))
 	r = r.With(NewEntry(FeatureTerminalWebGL(), StageRemoved(ToggleOn())))
@@ -270,5 +269,6 @@ func RegistryAll() Registry {
 	r = r.With(NewEntry(FeatureTodosV2(), StageRemoved(ToggleOn())))
 	r = r.With(NewEntry(FeatureSettingsV2(), StageRemoved(ToggleOn())))
 	r = r.With(NewEntry(FeatureIntegrationsV2(), StageRemoved(ToggleOn())))
+	r = r.With(NewEntry(FeatureSidebarDerivedNav(), StageRemoved(ToggleOn())))
 	return r
 }

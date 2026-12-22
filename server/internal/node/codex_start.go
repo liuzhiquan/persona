@@ -21,14 +21,15 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/shellcmd"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // Starting a Codex from the phone (docs/integrations/codex.md "Starting from the phone"). A Codex launcher (plain `codex`, or an alias whose
@@ -229,6 +230,25 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		return nil, err
 	}
 	runs := n.codexOwnEffort(ctx, argv, codexPaneEnv(launch), cwd, execution)
+	reason := n.readonlyReportsReasonOn(runtime.GOOS, launcher, argv, mode)
+	if reason != "" && codexModeIsReadOnly(mode) {
+		n.logf("codex %s: local read-only reporting channel unavailable: %s", launcher, reason)
+	}
+	localReports := reason == ""
+	keep := false
+	reportKeep := false
+	var reportToken string
+	if localReports {
+		var err error
+		if reportToken, err = n.issueReadonlyReports(); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if !reportKeep {
+				n.readonlyRegistry().Revoke(reportToken)
+			}
+		}()
+	}
 	var prepared *codexPreparedThread
 	// Read-only Windows tools authenticate against the local Codex process.
 	// A prepared shared thread would put its tool descendants under a daemon.
@@ -239,7 +259,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		runs.Effort = execution.Effort
 	} else if !hookActive && !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
 		var err error
-		prepared, err = n.prepareCodexEffort(ctx, launch, argv, cwd, execution)
+		prepared, err = n.prepareCodexEffort(ctx, launch, argv, cwd, execution, reportToken)
 		if err != nil {
 			return nil, err
 		}
@@ -253,12 +273,10 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			return nil, refusal(proto.CodeCodexEffortTerminal, i18n.T(i18n.From(ctx), "assistant-tasks.codex_effort_terminal"), nil)
 		}
 	}
-	localReports := prepared == nil && n.localReadonlyReports(launcher, argv, mode)
 	if runtime.GOOS == "windows" {
 		prompt = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(inertControls(prompt))
 	}
 	filePrompt := prompt
-	keep := false
 	anchor := ""
 	if prepared != nil {
 		anchor = prepared.public
@@ -283,7 +301,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		}
 		argv = codexExecutionArgs(argv, runs)
 		if localReports {
-			argv = insertBeforeDashDash(argv, readonlyReportArgs(n.bin))
+			argv = insertBeforeDashDash(argv, readonlyreport.Args(n.bin))
 		}
 		if hookActive && codexOnRemote(argv) {
 			return nil, fmt.Errorf("codex --remote connects to an external app-server and cannot run while %s is active", launchhook.EnvVar)
@@ -299,18 +317,10 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			argv = append(argv, "-C", cwd)
 		}
 	}
-	var reportToken string
-	if localReports {
-		var err error
-		reportToken, err = n.issueReadonlyReports()
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if !keep {
-				n.revokeReadonlyReports(reportToken)
-			}
-		}()
+	// A prepared thread carries the token in its thread/start MCP config, not the TUI environment.
+	fileReportToken := reportToken
+	if prepared != nil {
+		fileReportToken = ""
 	}
 	dir, err := os.MkdirTemp(n.dir, "codex-start-")
 	if err != nil {
@@ -320,7 +330,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	file := filepath.Join(dir, "start.json")
 	owner, _ := launch.(interface{ Kind() string })
 	isolateHooks := owner != nil && owner.Kind() == host.Orca
-	b, _ := json.Marshal(codexStartFile{Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: reportToken})
+	b, _ := json.Marshal(codexStartFile{Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd, ReadonlyReportToken: fileReportToken})
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		return nil, err
 	}
@@ -340,11 +350,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	n.codexStarting[pane] = true // no guessing a thread for it meanwhile (setAgentsAt)
 	n.mu.Unlock()
-	defer func() {
-		n.mu.Lock()
-		delete(n.codexStarting, pane)
-		n.mu.Unlock()
-	}()
+	defer func() { n.mu.Lock(); delete(n.codexStarting, pane); n.mu.Unlock() }()
 	began := time.Now()
 	if err := n.settleShell(ctx, pane); err != nil { // the fresh shell at rest first (shellsettle.go, #2570)
 		return nil, n.startTabFailed(ctx, launch, created, ws, anchor, err)
@@ -462,7 +468,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	if waiting && prepared == nil {
 		s := n.openCodexWait(ctx, pane, cwd, launcher, mode, execution, began, reportToken)
-		keep = true
+		keep, reportKeep = true, true
 		return s, nil
 	}
 	if prepared != nil {
@@ -489,9 +495,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	n.putAgentState(ctx, launch, id, st)
 	n.bindReadonlyReports(reportToken, pane, id)
-	if reportToken != "" {
-		keep = true
-	}
+	reportKeep = reportToken != "" && prepared == nil
 	_ = n.refreshHosts(ctx)
 	n.joinCodexPanes(ctx)
 	if prepared != nil {
@@ -512,6 +516,8 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 				return nil, err
 			}
 		}
+		// Commit the grant only after every prepared-start check and first send succeeds; failures revoke.
+		reportKeep = reportToken != ""
 	}
 	a := n.codexStartAgent(ctx, id, pane, cwd, proto.StatusWorking)
 	s := n.sessionFor(id, a)

@@ -22,6 +22,7 @@ type managerField struct {
 // settings and spec/features.yaml disagree (#35466, Phase 3B of #28869; todo_detail_layout #36568).
 var retiredSettingNames = map[string]struct{}{
 	"hide_leader_view_bar": {},
+	"sidebar_derived_nav":  {},
 	"todo_detail_layout":   {},
 }
 

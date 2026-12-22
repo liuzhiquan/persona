@@ -350,7 +350,11 @@ func TestCgroupMemory(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			root := write(t, c.files)
-			if got := cgroupMemoryLimit(root); got != c.limit {
+			self := "0::/"
+			if _, v1 := c.files["memory/memory.limit_in_bytes"]; v1 {
+				self = "4:memory:/"
+			}
+			if got := cgroupMemoryLimit(root, []byte(self)); got != c.limit {
 				t.Fatalf("hard limit = %d, want %d", got, c.limit)
 			}
 			limit, used, ok := cgroupMemory(root)
@@ -359,6 +363,17 @@ func TestCgroupMemory(t *testing.T) {
 			}
 		})
 	}
+	t.Run("process limit excludes host memory", func(t *testing.T) {
+		root := write(t, map[string]string{
+			"memory.max": "8192", "service/memory.max": "2048", "service/worker/memory.max": "4096",
+		})
+		if got := cgroupMemoryLimit(root, []byte("0::/service/worker")); got != 2048 {
+			t.Fatalf("effective limit = %d, want 2048", got)
+		}
+		if got := cgroupMemoryLimit(root, nil); got != 0 {
+			t.Fatalf("limit without membership = %d, want 0", got)
+		}
+	})
 }
 
 // LoadAverage reads the kernel value (no locale-dependent CLI). On darwin and linux it must be a finite non-negative number.

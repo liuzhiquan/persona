@@ -34,6 +34,8 @@ const (
 	contextLines = 15
 )
 
+const noReply = "在「信息」里回复：Persona 不替你发信息"
+
 // inboxWindow is how far back a conversation still becomes an Inbox thing (the built-in rows used
 // 7*24*time.Hour against time.Since; the injectable clock makes the parity replay deterministic).
 const inboxWindow = 7 * 24 * time.Hour
@@ -51,6 +53,7 @@ func (c *Conn) Collect(context.Context) []wire.ConnectorInboxThing {
 // setHandedOff clears the Inbox memory exactly as Remote.SetAI(false) cleared things and contexts when the host
 // gate refused a content read with not_handed. The newest-conversation stamp is kept, as SetAI(false) kept it.
 func (c *Conn) setHandedOff() {
+	c.revocations.Add(1)
 	c.inboxMu.Lock()
 	c.things = []wire.ConnectorInboxThing{}
 	c.contexts = map[string]string{}
@@ -60,26 +63,36 @@ func (c *Conn) setHandedOff() {
 // rows are the inbox's things of the newest conversations, those of the last week, and the newest conversation time
 // Watch compares against. Every read carries keep=contacts exactly as persona.go's rows did.
 func (c *Conn) rows(ctx context.Context) ([]wire.ConnectorInboxThing, time.Time, error) {
+	generation := c.revocations.Load()
 	var page imessage.ChatsPage
 	if err := c.read(ctx, imessagewire.MethodChats, map[string]any{
-		"id": imessagewire.ID, "limit": watchChats, "keep": imessage.KeepContacts,
+		"limit": watchChats,
 	}, &page); err != nil {
 		return nil, time.Time{}, err
 	}
 	var newest time.Time
 	var things []wire.ConnectorInboxThing
 	for _, chat := range page.Chats {
+		if !c.handedSince(generation) {
+			return nil, time.Time{}, ErrNotHanded
+		}
 		if chat.Last.After(newest) {
 			newest = chat.Last
 		}
 		if c.now().Sub(chat.Last) > inboxWindow {
 			continue
 		}
-		thing, err := c.thing(ctx, chat)
+		thing, err := c.thing(ctx, chat, generation)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
 		things = append(things, thing)
+		if !c.handedSince(generation) {
+			return nil, time.Time{}, ErrNotHanded
+		}
+	}
+	if !c.handedSince(generation) {
+		return nil, time.Time{}, ErrNotHanded
 	}
 	return things, newest, nil
 }
@@ -87,7 +100,7 @@ func (c *Conn) rows(ctx context.Context) ([]wire.ConnectorInboxThing, time.Time,
 // thing is a conversation as the inbox sees it; an unread one carries its last messages for triage. It is the
 // direct port of Remote.thing to the SDK wire type ConnectorInboxThing (the built-in used connectorwire.InboxThing;
 // the JSON tags are the same, so the parity goldens match field for field).
-func (c *Conn) thing(ctx context.Context, chat imessage.Chat) (wire.ConnectorInboxThing, error) {
+func (c *Conn) thing(ctx context.Context, chat imessage.Chat, generation uint64) (wire.ConnectorInboxThing, error) {
 	last := strconv.FormatInt(chat.Last.UnixNano(), 10)
 	t := wire.ConnectorInboxThing{
 		Thread:  chat.ID,
@@ -98,7 +111,6 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat) (wire.ConnectorInb
 		At:      chat.Last,
 		Last:    last,
 		ReplyTo: "在「信息」里回复（Persona 不替你发）",
-		Tier:    wire.ConnectorTierAction,
 		Tags: []wire.ConnectorTag{{
 			Key: wire.ConnectorTagKeyChat, Value: chat.ID, Name: chat.Name,
 		}},
@@ -108,6 +120,9 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat) (wire.ConnectorInb
 		if s, _, ok := strings.Cut(t.Preview, "："); ok {
 			t.Sender = s
 		}
+	} else {
+		// The model sorts a direct chat first; action is only the fallback when the model fails or times out.
+		t.Extra = &wire.ConnectorThingExtra{RuleTier: wire.ConnectorTierAction}
 	}
 	if !chat.Group && len(chat.Members) == 1 {
 		t.OpenURL = "sms:" + chat.Members[0].Handle
@@ -118,11 +133,16 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat) (wire.ConnectorInb
 	case chat.Unread == 0:
 		t.Read = true
 	default:
-		text, err := c.contextText(ctx, chat.ID, last)
+		text, err := c.contextText(ctx, chat.ID, last, generation)
 		if err != nil {
 			return wire.ConnectorInboxThing{}, err
 		}
 		t.Context = text
+		if t.Context == "" && !chat.Group {
+			// With no history for the model to sort by, apply the rule directly instead of leaving the item
+			// untriaged until the next message.
+			t.Tier = wire.ConnectorTierAction
+		}
 	}
 	return t, nil
 }
@@ -130,7 +150,10 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat) (wire.ConnectorInb
 // contextText is a conversation's last messages as text, read once for each newest message (the cache key is the
 // conversation id plus the newest message's UnixNano). A failed older read yields no context, as the built-in
 // context did; only the host's not_handed gate propagates so the Watch pass can clear memory and back off.
-func (c *Conn) contextText(ctx context.Context, chat, last string) (string, error) {
+func (c *Conn) contextText(ctx context.Context, chat, last string, generation uint64) (string, error) {
+	if !c.handedSince(generation) {
+		return "", ErrNotHanded
+	}
 	key := chat + "\n" + last
 	c.inboxMu.Lock()
 	text, ok := c.contexts[key]
@@ -140,15 +163,22 @@ func (c *Conn) contextText(ctx context.Context, chat, last string) (string, erro
 	}
 	var page imessage.MessagesPage
 	if err := c.read(ctx, imessagewire.MethodOlder, map[string]any{
-		"id": imessagewire.ID, "chat": chat, "limit": contextLines, "keep": imessage.KeepContacts,
+		"chat": chat, "limit": contextLines,
 	}, &page); err != nil {
 		if errors.Is(err, ErrNotHanded) {
 			return "", err
 		}
 		return "", nil
 	}
+	if !c.handedSince(generation) {
+		return "", ErrNotHanded
+	}
 	text = c.transcript(page.Messages)
 	c.inboxMu.Lock()
+	if !c.handedSince(generation) {
+		c.inboxMu.Unlock()
+		return "", ErrNotHanded
+	}
 	if len(c.contexts) > 200 {
 		c.contexts = map[string]string{}
 	}

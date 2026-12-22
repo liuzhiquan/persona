@@ -4,10 +4,10 @@
   "clusters_title": "Theme clusters",
   "axis": "Group by",
   "axis_category": "Category",
-  "axis_direction": "Direction",
+  "axis_direction": "Direction chat",
   "axis_project": "Project",
   "cluster_ungrouped": "Ungrouped",
-  "cluster_total": "{count} items",
+  "cluster_total": "{count} in all, closed included",
   "cluster_open": "{count} open",
   "cluster_needs_you": "{count} needs you",
   "show_history": "Show history ({count})",
@@ -62,5 +62,8 @@
   "duration_days": "{count}d",
   "duration_hours": "{count}h",
   "duration_minutes": "{count}m",
-  "duration_seconds": "{count}s"
+  "duration_seconds": "{count}s",
+  "recheck_badge": "May be stale · check if still needed",
+  "status_label": "Now: {status}",
+  "owner_label": "In {name}"
 }

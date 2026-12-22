@@ -109,6 +109,7 @@ func TestBoundWorkerReportSurvivesReconnect(t *testing.T) {
 	n, hub := runtimeNode(t)
 	const session = "50000000-0000-4000-8000-000000000001"
 	n.panes = map[string]string{"w1:p1": session}
+	n.agents = map[string]host.Agent{session: {Agent: "codex", PaneID: "w1:p1"}}
 	n.state.Sessions[session] = sessionState{TodoCreationID: "todo_example"}
 	token, err := n.issueReadonlyReports()
 	if err != nil {

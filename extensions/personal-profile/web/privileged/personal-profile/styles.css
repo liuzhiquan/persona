@@ -1,4 +1,4 @@
-/* Personal Profile — Privileged Rich WebUI v2 Stylesheet (0.4.0)
+/* Personal Profile — Privileged Rich WebUI v2 Stylesheet (0.4.1)
    Titanium-Minimal Topbar + Two-Pane Vault (Apple Card × macOS Passwords).
    Strictly monochrome titanium surface system. Zero avatars. Zero heavy color blocks.
    Zero rainbow icons. Zero empty-category clutter. Zero layout jumps across 0 -> 1 -> N. */
@@ -514,6 +514,12 @@ textarea:focus-visible,
 
 .pp-search-input:focus-visible {
   outline: none;
+}
+
+.pp-search-input::-webkit-search-cancel-button,
+.pp-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .pp-search-kbd {
@@ -1215,6 +1221,37 @@ textarea:focus-visible,
   gap: 7px;
   font-size: 12.5px;
   color: var(--ink-2);
+}
+
+.pp-bank-attrs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pp-bank-attr-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 520;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-bank-attr-pill.is-primary {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  font-weight: 580;
 }
 
 .pp-detail-toolbar {
@@ -2050,14 +2087,17 @@ textarea:focus-visible,
 }
 
 .pick-chip {
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
+  min-height: 30px;
+  padding: 5px 11px;
+  border-radius: 16px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 520;
+  line-height: 1.3;
+  max-width: 100%;
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2073,6 +2113,230 @@ textarea:focus-visible,
   background: var(--ink);
   border-color: var(--ink);
   color: var(--surface);
+}
+
+.pick-chip.is-utility {
+  background: var(--surface-subtle);
+  border-style: dashed;
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+
+.pick-chip.is-utility:hover {
+  background: var(--hover);
+  border-style: solid;
+  color: var(--ink);
+}
+
+.pick-chip-count {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.pick-chip svg.is-rotated {
+  transform: rotate(180deg);
+}
+
+/* Preset + Custom Selector & Progressive-Disclosure Search Panel */
+.pp-preset-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pp-preset-custom-wrap {
+  animation: pp-preset-reveal 0.14s ease-out;
+}
+
+.pp-preset-custom-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pp-preset-custom-input {
+  padding-right: 34px;
+}
+
+.pp-preset-custom-clear {
+  position: absolute;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.pp-preset-custom-clear:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.pp-preset-panel {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  box-shadow: var(--shadow-hair);
+  animation: pp-preset-reveal 0.14s ease-out;
+}
+
+.pp-preset-panel-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pp-preset-search-box {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--inset);
+  border: 1px solid transparent;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.pp-preset-search-box:focus-within {
+  background: var(--surface);
+  border-color: var(--ink);
+  color: var(--ink-2);
+}
+
+.pp-preset-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.pp-preset-search-input::placeholder {
+  color: var(--ink-3);
+}
+
+.pp-preset-search-input:focus-visible {
+  outline: none;
+}
+
+.pp-preset-search-input::-webkit-search-cancel-button,
+.pp-preset-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pp-preset-search-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.pp-preset-search-clear:hover {
+  background: var(--hover-strong);
+  color: var(--ink);
+}
+
+.pp-preset-collapse-btn {
+  flex-shrink: 0;
+}
+
+.pp-preset-panel-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pp-preset-panel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-height: 188px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1px 6px 1px 1px;
+}
+
+.pp-preset-empty {
+  margin: 2px 2px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.45;
+}
+
+.pp-preset-adopt-btn {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12.5px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 0.14s ease;
+}
+
+.pp-preset-adopt-btn:hover {
+  opacity: 0.88;
+}
+
+.pp-preset-adopt-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-preset-panel-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+@keyframes pp-preset-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-preset-custom-wrap,
+  .pp-preset-panel {
+    animation: none;
+  }
 }
 
 /* =========================================================
@@ -2745,6 +3009,29 @@ textarea:focus-visible,
   .pp-tpl-picker-grid,
   .pp-builder-field-grid {
     grid-template-columns: 1fr;
+  }
+
+  .pick-chip {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
+
+  .pp-preset-search-box {
+    height: 36px;
+  }
+
+  .pp-preset-panel-chips {
+    max-height: 220px;
+    gap: 8px;
+  }
+
+  .pp-preset-adopt-btn {
+    min-height: 38px;
+  }
+
+  .pp-preset-custom-clear {
+    width: 32px;
+    height: 32px;
   }
 
   .pp-icon-grid {

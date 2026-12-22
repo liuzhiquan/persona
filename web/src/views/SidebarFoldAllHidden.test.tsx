@@ -3,6 +3,7 @@
 // folded under its title (docs/web/web.md, DESIGN_SYSTEM.md 3.4), though a folded block holds none of its groups
 // (#7440): they take the fold-all they missed when the block opens.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -30,6 +31,7 @@ const opened = () => groupHeads().map((h) => h.getAttribute("aria-expanded"));
 
 beforeEach(async () => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   resetFoldAll();
   setSidebarCollapsed(false);
   history.replaceState(null, "", "/");

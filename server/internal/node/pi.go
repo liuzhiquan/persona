@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

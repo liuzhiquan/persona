@@ -82,6 +82,32 @@ afterEach(() => {
 });
 
 describe("OverviewDigest", () => {
+  it("shows each row's current status and owner direction chat apart from its reasons, and marks a possibly stale one", async () => {
+    fetchMock.mockResolvedValue({
+      ...fixture,
+      top_n: [
+        { id: "todo_live", kind: "todo", title: "Ship the release notes", score: 70, board_bucket: "in_progress", direction_id: "conv_a", direction_label: "Release chat", reasons: [{ code: "overdue" }], deep_link: { todo_id: "todo_live" } },
+        { id: "todo_old", kind: "ask", title: "Old approval", score: 200, recheck: true, board_bucket: "needs_you", reasons: [{ code: "lifecycle_expired" }], deep_link: { todo_id: "todo_old" } },
+      ],
+    } satisfies DigestData);
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+
+    const live = host.querySelector('[data-digest-item="todo_live"]')!;
+    expect(live.querySelector("[data-digest-status]")?.textContent).toBe("当前：进行中");
+    expect(live.querySelector("[data-digest-owner]")?.textContent).toBe("归属：Release chat");
+    expect(live.querySelector("[data-digest-recheck]")).toBeNull();
+    expect(live.textContent).toContain("逾期");
+
+    const old = host.querySelector('[data-digest-item="todo_old"]')!;
+    expect(old.getAttribute("data-digest-recheck-row")).toBe("true");
+    expect(old.querySelector("[data-digest-recheck]")?.textContent).toContain("可能已过时");
+    expect(old.querySelector("[data-digest-owner]")).toBeNull();
+    // the server's order is kept: the stale card stays reachable after the current one
+    const order = [...host.querySelectorAll("[data-digest-item]")].map((el) => el.getAttribute("data-digest-item"));
+    expect(order).toEqual(["todo_live", "todo_old"]);
+  });
+
   it("renders the ranked item, localized reasons and cluster cards, and switches axis", async () => {
     act(() => root.render(<OverviewDigest />));
     await flush();

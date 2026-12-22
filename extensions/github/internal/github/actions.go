@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/github/internal/archive"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/connector"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/proto"
 )
@@ -19,6 +20,9 @@ import (
 var actionTools = []string{"github_comment", "github_review"}
 
 func (c *Connector) Actions() []proto.Tool {
+	if !c.canWrite() {
+		return nil
+	}
 	out := make([]proto.Tool, 0, len(actionTools))
 	for _, n := range actionTools {
 		t := toolPrompt(n)
@@ -37,20 +41,28 @@ type writeArgs struct {
 	Text string `json:"text"`
 }
 
-func atoi(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
-}
-
 func (a writeArgs) ref() string { return fmt.Sprintf("%s#%d", a.Repo, a.Number) }
 
 func parseWrite(name string, args json.RawMessage) (writeArgs, error) {
 	var a writeArgs
+	if name != "github_comment" && name != "github_review" {
+		return a, fmt.Errorf("unknown tool %s", name)
+	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return a, fmt.Errorf("invalid arguments: %v", err)
 	}
-	if m := threadRef.FindStringSubmatch(a.Chat); m != nil && a.Repo == "" && a.Number == 0 {
-		a.Repo, a.Number = m[1], atoi(m[2])
+	a.Repo = strings.TrimSpace(a.Repo)
+	a.Event = strings.TrimSpace(a.Event)
+	a.Chat = strings.TrimSpace(a.Chat)
+	if a.Chat != "" {
+		repo, number, ok := archive.CanonicalThread(a.Chat, ValidRepo)
+		if !ok {
+			return a, fmt.Errorf("chat must be owner/name#<number>")
+		}
+		if (a.Repo != "" && a.Repo != repo) || (a.Number != 0 && a.Number != number) {
+			return a, fmt.Errorf("chat and repo/number disagree")
+		}
+		a.Repo, a.Number = repo, number
 	}
 	if a.Body == "" {
 		a.Body = a.Text
@@ -103,23 +115,25 @@ func (c *Connector) Describe(ctx context.Context, name string, args json.RawMess
 	return act, head + "：\n\n" + a.Body, nil
 }
 
-// Do posts it (only once the gate let it through).
-func (c *Connector) Do(ctx context.Context, name string, args json.RawMessage) (string, error) {
+// Do posts it (only once the gate let it through). A missing or unreadable comment id must not turn a successful
+// write into a retry.
+func (c *Connector) Do(ctx context.Context, name string, args json.RawMessage) (connector.WriteResult, error) {
 	a, err := parseWrite(name, args)
 	if err != nil {
-		return "", err
+		return connector.WriteResult{}, err
 	}
 	var out struct {
-		HTMLURL string `json:"html_url"`
+		ID      json.RawMessage `json:"id"`
+		HTMLURL string          `json:"html_url"`
 	}
 	switch name {
 	case "github_comment":
 		body, _ := json.Marshal(map[string]string{"body": a.Body})
 		if _, _, err := c.request(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", a.Repo, a.Number), nil, body, &out); err != nil {
-			return "", err
+			return connector.WriteResult{}, err
 		}
 		c.forget(a.Repo, a.Number)
-		return "Commented on " + a.ref() + ": " + out.HTMLURL, nil
+		return connector.WriteResult{Text: "Commented on " + a.ref() + ": " + out.HTMLURL, MessageRef: wholeID(out.ID)}, nil
 	case "github_review":
 		req := map[string]string{"event": a.Event}
 		if a.Body != "" {
@@ -127,10 +141,22 @@ func (c *Connector) Do(ctx context.Context, name string, args json.RawMessage) (
 		}
 		body, _ := json.Marshal(req)
 		if _, _, err := c.request(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/pulls/%d/reviews", a.Repo, a.Number), nil, body, &out); err != nil {
-			return "", err
+			return connector.WriteResult{}, err
 		}
 		c.forget(a.Repo, a.Number)
-		return "Review (" + a.Event + ") submitted on " + a.ref() + ": " + out.HTMLURL, nil
+		// A submitted review is not a single deletable comment, so it has no recall message ref.
+		return connector.WriteResult{Text: "Review (" + a.Event + ") submitted on " + a.ref() + ": " + out.HTMLURL}, nil
 	}
-	return "", fmt.Errorf("unknown tool %s", name)
+	return connector.WriteResult{}, fmt.Errorf("unknown tool %s", name)
+}
+
+// wholeID is an id GitHub answered as a positive whole number, in decimal; "" for anything else (none, a string, a
+// fraction, an object, one past int64): no message ref, not an error.
+func wholeID(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != s {
+		return ""
+	}
+	return s
 }

@@ -280,7 +280,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityAssistantTimelineV1, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityExternalQuietMessages, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier, assistantwire.CapabilityAssistantStartOpID,
 		assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
 		assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
-		assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityConversationOrganize, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability, assistantwire.CapabilityBusLanes, devicewire.ContentSearchCapability}
+		assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityConversationOrganize, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability, assistantwire.CapabilityBusLanes, devicewire.ContentSearchCapability, assistantwire.CapabilityDaemonAlertWake}
 	capabilities = append(append(capabilities, taskCapabilities()...), handoffCapabilities()...)
 	capabilities = append(capabilities, assistantwire.CapabilityTodoDecisionLater, assistantwire.CapabilityTaskDecisionLater, assistantwire.CapabilityPlanPermissionPreview)
 	if reviewEnabled {
@@ -301,7 +301,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		}
 		caps = navprefshttp.WithSidebarVisibility(caps, svc.store())
 		if svc.uiPlacementsStore() != nil {
-			caps = append(caps, assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1)
+			caps = append(caps, assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1)
 		}
 		return views.WithPages(caps, id, svc.viewsComp()), svc.moduleFeatures()
 	})

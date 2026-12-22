@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { setRosterDefault } from "../../lib/manager-choice";
+import { DEFAULT_MEMORY_QUALITY_SETTINGS } from "../../lib/memory-quality";
 import { MemoryPage } from "./MemoryPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,10 +21,98 @@ async function flush(times = 10) {
   }
 }
 
+function memoryGroup(anchor: string) {
+  const group = host.querySelector<HTMLElement>(`[data-settings-group="${anchor}"]`);
+  expect(group, anchor).not.toBeNull();
+  return group!;
+}
+
+function memoryGroupToggle(anchor: string) {
+  const toggle = memoryGroup(anchor).querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]');
+  expect(toggle, anchor).not.toBeNull();
+  return toggle!;
+}
+
+function expectMemoryGroupOpen(anchor: string, open: boolean) {
+  expect(memoryGroupToggle(anchor).getAttribute("aria-expanded"), anchor).toBe(String(open));
+  const body = memoryGroup(anchor).querySelector(".rounded-card");
+  expect(body, anchor).not.toBeNull();
+  expect(body!.closest("[inert]") !== null, anchor).toBe(!open);
+}
+
+async function expandMemoryGroup(anchor: string) {
+  if (memoryGroupToggle(anchor).getAttribute("aria-expanded") !== "true") {
+    await act(async () => memoryGroupToggle(anchor).click());
+    await flush();
+  }
+  expectMemoryGroupOpen(anchor, true);
+}
+
+async function foldMemoryGroup(anchor: string) {
+  await act(async () => memoryGroupToggle(anchor).click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await flush();
+  expectMemoryGroupOpen(anchor, false);
+}
+
+async function renderMemory(path = "/settings?tab=memory") {
+  history.replaceState(null, "", path);
+  await act(async () => root.render(<MemoryPage manager="assistant" onOpenPermissions={() => {}} />));
+  await flush(15);
+}
+
+function installMemoryFoldFetch() {
+  const state = {
+    profile: {
+      manager: "assistant",
+      notes: "Keep updates concise.",
+      memory_dreaming: false,
+      memory_extension_standing_bytes: 4096,
+      task_lessons: false,
+    },
+    dreamState: "waiting",
+    dreamError: false,
+    history: [] as Array<Record<string, unknown>>,
+    proposals: [] as Array<Record<string, unknown>>,
+    quality: { ...DEFAULT_MEMORY_QUALITY_SETTINGS },
+  };
+  vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("/assistant/memory/dreams/proposals")) {
+      return json({ proposals: state.proposals, regression_count: 0 });
+    }
+    if (url.includes("/assistant/memory/dreams")) {
+      return state.dreamError
+        ? json({ error: "dream load failed" }, 503)
+        : json({ current: { state: state.dreamState }, history: state.history });
+    }
+    if (url.endsWith("/assistant/memory/settings") && method === "PUT") {
+      state.quality = JSON.parse(String(init?.body ?? "{}")) as typeof state.quality;
+      return json(state.quality);
+    }
+    if (url.endsWith("/assistant/memory/settings")) return json(state.quality);
+    if (url.endsWith("/assistant/memory/quality-report")) return json({ enabled: false });
+    if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
+    if (url.includes("/assistant/memory?view=cards")) return json({ files: [] });
+    if (url.endsWith("/assistant") && method === "PUT") {
+      state.profile = { ...state.profile, ...JSON.parse(String(init?.body ?? "{}")) };
+      return json(state.profile);
+    }
+    if (url.endsWith("/assistant")) return json(state.profile);
+    return json({});
+  }));
+  return state;
+}
+
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  localStorage.clear();
+  history.replaceState(null, "", "/settings?tab=memory");
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
@@ -47,6 +136,8 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
   setToken("");
+  localStorage.clear();
+  history.replaceState(null, "", "/settings");
 });
 
 describe("MemoryPage", () => {
@@ -85,6 +176,7 @@ describe("MemoryPage", () => {
 
     await act(async () => root.render(<MemoryPage manager="assistant" onOpenPermissions={() => {}} />));
     await flush();
+    await expandMemoryGroup("memory-dreaming");
 
     // 1. Cross-manager response for task_lessons must be rejected and rolled back.
     const lessonsSwitch = host.querySelector<HTMLButtonElement>('[data-settings-row="task-lessons"] [role="switch"]')!;
@@ -283,6 +375,8 @@ describe("MemoryPage", () => {
 
     expect(proposalFetches).toBe(1);
     expect(host.querySelector('[data-testid="memory-dream-proposal-regression"]')).toBeNull();
+    expectMemoryGroupOpen("memory-dreaming", true);
+    await expandMemoryGroup("memory-quality");
 
     // Turning on style_regression_gate triggers an immediate MemoryDreams refresh showing the gate status.
     const gateSwitch = host.querySelector<HTMLButtonElement>(
@@ -295,5 +389,155 @@ describe("MemoryPage", () => {
     expect(host.querySelector('[data-testid="memory-dream-proposal-regression"]')?.textContent).toContain(
       "Replay check needed",
     );
+  });
+
+  it("keeps everyday Memory groups direct, folds both expert groups, and supports manual round trips", async () => {
+    installMemoryFoldFetch();
+    await renderMemory();
+
+    for (const anchor of ["knows", "memory-files", "direction-notes"]) {
+      const group = memoryGroup(anchor);
+      expect(group.querySelector('[data-group-title] button[aria-expanded]'), anchor).toBeNull();
+      expect(group.querySelector(".rounded-card")!.closest("[inert]"), anchor).toBeNull();
+    }
+    expectMemoryGroupOpen("memory-dreaming", false);
+    expectMemoryGroupOpen("memory-quality", false);
+
+    await expandMemoryGroup("memory-dreaming");
+    expect(memoryGroup("memory-dreaming").querySelector('[data-settings-row="standing-memory"]')!.closest("[inert]")).toBeNull();
+    await foldMemoryGroup("memory-dreaming");
+
+    await expandMemoryGroup("memory-quality");
+    const quality = memoryGroup("memory-quality");
+    expect(quality.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(quality.querySelector('[data-settings-row="memory-quality-quality-report"]')!.closest("[inert]")).toBeNull();
+    await foldMemoryGroup("memory-quality");
+  });
+
+  it.each([
+    "memory-dreaming",
+    "memory-dreaming-switch",
+    "standing-memory",
+    "task-lessons",
+    "memory-quality",
+    "memory-quality-repeat-memory-cooldown",
+    "memory-quality-quality-report",
+  ])("reveals the complete expert group for a direct #%s link", async (anchor) => {
+    installMemoryFoldFetch();
+    await renderMemory(`/settings?tab=memory#${anchor}`);
+
+    const groupAnchor = anchor.startsWith("memory-quality") ? "memory-quality" : "memory-dreaming";
+    expectMemoryGroupOpen(groupAnchor, true);
+    const target = anchor === groupAnchor
+      ? memoryGroup(groupAnchor).querySelector(".rounded-card")
+      : memoryGroup(groupAnchor).querySelector(`[data-settings-row="${anchor}"]`);
+    expect(target, anchor).not.toBeNull();
+    expect(target!.closest("[inert]"), anchor).toBeNull();
+    expect(memoryGroup(groupAnchor).querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+  });
+
+  it("reveals a new running edge and keeps a manual fold through unrelated refreshes", async () => {
+    const state = installMemoryFoldFetch();
+    await renderMemory();
+    expectMemoryGroupOpen("memory-dreaming", false);
+
+    state.dreamState = "running";
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", true);
+
+    await foldMemoryGroup("memory-dreaming");
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", false);
+
+    state.dreamState = "waiting";
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    state.dreamState = "running";
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", true);
+  });
+
+  it("reveals pending proposal feedback without nested history or source folds", async () => {
+    const state = installMemoryFoldFetch();
+    state.history = [{
+      id: "run-earlier",
+      kind: "communication_style",
+      state: "failed",
+      started_at: "2026-12-14T10:00:00Z",
+      reason: "memory",
+    }];
+    state.proposals = [{
+      id: "prop-fold",
+      scope: "entity_style",
+      status: "pending",
+      entity_key: "chats:team",
+      entity_label: "Weekly Sync",
+      entity_kind: "chats",
+      lang: "en",
+      after: "Short updates",
+      pairs: [],
+      summary: "1 tone example",
+      created_at: "2026-12-15T10:00:00Z",
+      sources: [{ href: "/persona/chat?machine=computer&manager=assistant", kind: "message", label: "Source thread" }],
+    }];
+    await renderMemory();
+
+    expectMemoryGroupOpen("memory-dreaming", true);
+    const group = memoryGroup("memory-dreaming");
+    expect(group.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(group.textContent).toContain("Source thread");
+    expect(group.textContent).toContain("Failed");
+    expect(group.querySelector("a")?.textContent).toBe("Source thread");
+
+    await foldMemoryGroup("memory-dreaming");
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", false);
+  });
+
+  it("reveals a MemoryDreams load error and respects a later manual fold", async () => {
+    const state = installMemoryFoldFetch();
+    state.dreamError = true;
+    await renderMemory();
+
+    expectMemoryGroupOpen("memory-dreaming", true);
+    expect(memoryGroup("memory-dreaming").querySelector('[role="alert"]')).not.toBeNull();
+    await foldMemoryGroup("memory-dreaming");
+    await act(async () => root.render(<MemoryPage manager="assistant" onOpenPermissions={() => {}} />));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", false);
+  });
+
+  it("reveals a curation save failure after a manual fold during the write", async () => {
+    installMemoryFoldFetch();
+    const baseFetch = vi.mocked(fetch);
+    let releasePut!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("/assistant") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        if ("memory_dreaming" in body) return new Promise<Response>((resolve) => { releasePut = resolve; });
+      }
+      return baseFetch(input, init);
+    }));
+    await renderMemory();
+    await expandMemoryGroup("memory-dreaming");
+
+    const control = memoryGroup("memory-dreaming").querySelector<HTMLButtonElement>(
+      '[data-settings-row="memory-dreaming-switch"] [role="switch"]',
+    )!;
+    await act(async () => control.click());
+    expect(control.disabled).toBe(true);
+    await foldMemoryGroup("memory-dreaming");
+    await act(async () => releasePut(json({ error: "curation save failed" }, 503)));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", true);
+
+    await foldMemoryGroup("memory-dreaming");
+    await act(async () => root.render(<MemoryPage manager="assistant" onOpenPermissions={() => {}} />));
+    await flush();
+    expectMemoryGroupOpen("memory-dreaming", false);
   });
 });

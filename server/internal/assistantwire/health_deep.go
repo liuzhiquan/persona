@@ -96,6 +96,16 @@ type LockWaitView struct {
 	Query       string  `json:"query,omitempty"`
 }
 
+// DBConnectionWatermarkView is a lightweight read-only snapshot of PostgreSQL client backend usage
+// from pg_stat_activity alongside max_connections and reserved connection counts.
+type DBConnectionWatermarkView struct {
+	InUse          int `json:"in_use"`
+	MaxConnections int `json:"max_connections"`
+	Reserved       int `json:"reserved"`
+	Headroom       int `json:"headroom"`
+	Ours           int `json:"ours"`
+}
+
 // HealthDeepReport is returned by assistant.health_deep and embedded in GET /api/v1/health/deep.
 type HealthDeepReport struct {
 	OK          bool            `json:"ok"`
@@ -111,6 +121,7 @@ type HealthDeepReport struct {
 	DBLockWaiting                 int                          `json:"db_lock_waiting"`
 	DBLockWaitRows                []LockWaitView               `json:"db_lock_wait_rows,omitempty"`
 	DBLockNotAvailableTotal       int64                        `json:"db_lock_not_available_total"`
+	DBConnections                 *DBConnectionWatermarkView   `json:"db_connections,omitempty"`
 	ExtensionLeaseRenewAgeSeconds float64                      `json:"extension_lease_renew_age_seconds"`
 	Breakers                      []BreakerSnapshot            `json:"breakers,omitempty"`
 	CapabilityDrift               *FleetCapabilityDriftSummary `json:"capability_drift,omitempty"`

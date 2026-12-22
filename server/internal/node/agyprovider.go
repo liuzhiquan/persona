@@ -1,11 +1,11 @@
 package node
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,81 +30,9 @@ func agyProviderSettings(provider string) string {
 	return string(b)
 }
 
-func agyCatalogIsOrchestrator(val string, catalog []proto.AgentModel) bool {
-	s := strings.TrimSpace(val)
-	if s == "" {
-		return false
-	}
-	if proto.IsOrchestratorModelID(s) {
-		return true
-	}
-	for _, m := range catalog {
-		if strings.EqualFold(m.ID, s) || strings.EqualFold(m.Name, s) {
-			return proto.IsOrchestratorModelID(m.ID)
-		}
-	}
-	return false
-}
-
-func agyResolveRoleName(val string, catalog []proto.AgentModel) string {
-	s := strings.TrimSpace(val)
-	if s == "" {
-		return ""
-	}
-	for _, m := range catalog {
-		if strings.EqualFold(m.ID, s) || strings.EqualFold(m.Name, s) {
-			return cmp.Or(m.Name, m.ID)
-		}
-	}
-	return s
-}
-
-func agyResolveRoleID(val string, catalog []proto.AgentModel) string {
-	s := strings.TrimSpace(val)
-	if s == "" {
-		return ""
-	}
-	for _, m := range catalog {
-		if strings.EqualFold(m.ID, s) || strings.EqualFold(m.Name, s) {
-			return cmp.Or(m.ID, m.Name)
-		}
-	}
-	return s
-}
-
-func agyOrchestratorSettingsMap(orch *proto.OrchestratorConfig, catalog []proto.AgentModel) map[string]string {
-	n := orch.Normalized()
-	if n == nil {
-		return nil
-	}
-	out := map[string]string{}
-	if n.Planner != "" {
-		out["planner"] = agyResolveRoleName(n.Planner, catalog)
-	}
-	if n.Executor != "" {
-		out["executor"] = agyResolveRoleName(n.Executor, catalog)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // agyLaunchSettingsJSON encodes an inline `--settings` JSON payload combining modelProvider and orchestrator roles.
 func agyLaunchSettingsJSON(provider string, orch *proto.OrchestratorConfig, catalog []proto.AgentModel) string {
-	om := agyOrchestratorSettingsMap(orch, catalog)
-	if provider == "" && len(om) == 0 {
-		return ""
-	}
-	cfg := map[string]any{}
-	if provider != "" {
-		cfg["modelProvider"] = provider
-	}
-	if len(om) > 0 {
-		cfg["orchestrator"] = om
-	}
-	b, _ := json.Marshal(cfg)
-	return string(b)
+	return panebind.AgyLaunchSettingsJSON(provider, orch, catalog)
 }
 
 // agyManagedChannel is the managed agy launcher name names, with its secrets fetched when they were withheld, the

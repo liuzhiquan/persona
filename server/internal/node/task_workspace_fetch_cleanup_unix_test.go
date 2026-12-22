@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/link"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func TestBackendWorkspaceRemovesIncompleteBareAfterFailedFetch(t *testing.T) {

@@ -97,7 +97,7 @@ a communication center. "Inbox" is the user-facing Inbox, not #7563's durable in
   AppInbox calls. No step moves their code, so `docs/design/proposals/inbox-sources-migration.md` ("Order") goes on as
   designed: the issues of P1-P5, M1 and M2 are closed; M3 (Lark) and M4 (mail) remain.
 - **The hub**, which no step changes. It relays the routes, merges, pages and localizes lists, merges deltas, caches
-  answers, and keeps reply and hand-off receipts and the roster's needs-you count. `hub/bus_forward.go` picks Inbox
+  answers, and keeps reply and hand-off receipts and the roster's needs-you count. `hub/bus_broadcast.go` picks Inbox
   answers by path (`strings.HasPrefix(r.URL.Path, "/api/v1/inbox")` at 245, with `/api/v1/translate` beside it);
   comments in `hub/inbox_answers.go`, `hub/inbox_delta.go` and `hub/inbox_forms.go` name it. The answer-only regexes in
   `hub/devicetokens.go` are a security boundary and stay hand-edited.

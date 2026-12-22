@@ -788,9 +788,9 @@ describe("Settings › Labs", () => {
   });
 
   it("syncs sidebar_derived_nav with the selected assistant when supported and reacts to assistant_settings", async () => {
-    let enabled = false;
+    let enabled = true;
     const writes: unknown[] = [];
-    localStorage.setItem("persona.labs.sidebar_derived_nav", "1");
+    localStorage.setItem("persona.labs.sidebar_derived_nav", "0");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
@@ -809,8 +809,8 @@ describe("Settings › Labs", () => {
       const row = host.querySelector<HTMLElement>('[data-configuration-field="derived_nav"]')!;
       expect(row.textContent).toContain(t("settings-labs.sidebar_derived_nav_title"));
       const preview = () => row.querySelector<HTMLElement>('[data-settings-preview="sidebar-derived-nav"]')!;
-      expect(preview().getAttribute("data-preview-value")).toBe("off");
-      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("before");
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("after");
       expect(preview().textContent).toContain(t("sidebar.camp_chats"));
       expect(preview().textContent).toContain(t("sidebar.camp_dispatched"));
       expect(preview().textContent).toContain(t("sidebar.camp_local"));
@@ -824,16 +824,16 @@ describe("Settings › Labs", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(preview().getAttribute("data-preview-value")).toBe("on");
-      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("after");
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("before");
       expect(row.textContent).toContain(t("settings-labs.sidebar_derived_nav_saved"));
       expect(localStorage.getItem("persona.labs.sidebar_derived_nav")).toBeNull();
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("false");
-      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
       expect(writes).toEqual([
-        { sidebar_derived_nav: true, expected_sidebar_derived_nav: false },
         { sidebar_derived_nav: false, expected_sidebar_derived_nav: true },
+        { sidebar_derived_nav: true, expected_sidebar_derived_nav: false },
       ]);
     } finally {
       act(() => chooseManager(null));
@@ -849,23 +849,23 @@ describe("Settings › Labs", () => {
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") return pending;
-      return Response.json({ manager: "example", sidebar_derived_nav: false });
+      return Response.json({ manager: "example", sidebar_derived_nav: true });
     });
     chooseManager("example");
     try {
       await render();
       const row = host.querySelector<HTMLElement>('[data-configuration-field="derived_nav"]')!;
       const preview = () => row.querySelector<HTMLElement>('[data-settings-preview="sidebar-derived-nav"]')!;
-      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      expect(preview().getAttribute("data-preview-value")).toBe("on");
       const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
       act(() => toggle.click());
-      expect(preview().getAttribute("data-preview-value")).toBe("on");
-      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("after");
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
+      expect(preview().querySelector('[data-preview-side="current"]')?.getAttribute("data-preview-option")).toBe("before");
       await act(async () => {
-        resolvePut(Response.json({ manager: "example", sidebar_derived_nav: true }));
+        resolvePut(Response.json({ manager: "example", sidebar_derived_nav: false }));
       });
       await settle();
-      expect(preview().getAttribute("data-preview-value")).toBe("on");
+      expect(preview().getAttribute("data-preview-value")).toBe("off");
     } finally {
       act(() => chooseManager(null));
       localStorage.removeItem("persona.labs.sidebar_derived_nav");
@@ -893,7 +893,7 @@ describe("Settings › Labs", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(localStorage.getItem("persona.labs.sidebar_derived_nav")).toBe("1");
+      expect(localStorage.getItem("persona.labs.sidebar_derived_nav")).toBe("0");
     } finally {
       act(() => chooseManager(null));
       localStorage.removeItem("persona.labs.sidebar_derived_nav");

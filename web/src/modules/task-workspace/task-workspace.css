@@ -772,7 +772,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-3);
-  font-size: var(--text-label);
+  font-size: var(--text-meta);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;

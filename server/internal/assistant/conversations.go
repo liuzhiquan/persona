@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convproject"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistant/directionwake/daemonalert"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
@@ -34,7 +35,6 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"maps"
 	"math"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -281,6 +281,7 @@ type relayState struct {
 }
 type relayBook struct {
 	timingOverride  atomic.Pointer[relayTimings]
+	daemonAlerts    daemonalert.Book // local daemon alert rate/cooldown state; not persisted (queue state is)
 	holdCallbacks   supervisequeue.HoldCallbacks
 	cardWakeActions cardLocks // serialized transcript reconciliation, by conversation
 	mu              sync.Mutex
@@ -987,7 +988,7 @@ func (s *Service) queuedRelays() (map[string][]string, bool) {
 				out[id] = append(out[id], msg.FromTitle+"的新消息") // i18n-ignore: the queue's label, as the task notices'
 				continue
 			}
-			if msg.Tool == extensionEventTool { // an extension's event (extension_event.go): who and what
+			if msg.Tool == extensionEventTool || msg.Tool == assistantwire.DaemonAlertTool { // an extension's event (extension_event.go) or daemon alert: who and what
 				out[id] = append(out[id], msg.FromTitle+": "+msg.Title)
 				continue
 			}
@@ -1152,7 +1153,7 @@ func relayDeliveryText(msg relayMsg, w quoteWords) string {
 	if msg.ApprovalResultMarker != "" {
 		return msg.ApprovalResultMarker + "\n" + msg.Text
 	}
-	if msg.CardRetried || msg.standalonePermission() || msg.Tool == noticeTool || msg.Tool == superviseTool || msg.Tool == askAnswerTool || msg.Tool == extensionEventTool || slices.Contains(relayNoticeSourceTools, msg.Tool) {
+	if msg.CardRetried || msg.standalonePermission() || msg.Tool == noticeTool || msg.Tool == superviseTool || msg.Tool == askAnswerTool || msg.Tool == extensionEventTool || msg.Tool == assistantwire.DaemonAlertTool || slices.Contains(relayNoticeSourceTools, msg.Tool) {
 		return msg.Text
 	}
 	return relayText(msg, w)
@@ -1161,6 +1162,12 @@ func relayDeliveryText(msg relayMsg, w quoteWords) string {
 // relayDelivered notes a message that went into conversation to: the hop it is working on, or the report turn a
 func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 	s.handoffDelivered(to, msg) // what it hands over is taken now (handoffstats)
+	if msg.Tool == assistantwire.DaemonAlertTool {
+		// Reaching the conversation starts the 10-minute same-key cooldown and returns without noteReportTurn,
+		// so the supervisor's answer gets no automatic phone-push marker from this alert.
+		s.relays.daemonAlerts.MarkDelivered(to, msg.From, msg.Key, msg.State, s.relays.daemonAlerts.Clock())
+		return
+	}
 	if msg.standalonePermission() {
 		if ix, ok := s.pendingStandalonePermission(to, msg, time.Now()); ok {
 			if msg.CardRouted {
@@ -1350,8 +1357,7 @@ func conversationName(c proto.Session, main string) string {
 	if c.SessionID == main {
 		return "主对话"
 	}
-	// Not named yet: the node's title is then the directory's name ("assistant") or Claude Code's default.
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
+	if t, ok := supervisequeue.ConversationTitle(c); ok { // not named yet: the folder's name or Claude Code's default
 		return t
 	}
 	return "新对话"

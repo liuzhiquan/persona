@@ -203,7 +203,7 @@ const remoteMore = 2
 // remoteTile is a remote as a tile: its name and what it is, the last button pressed and when (a remote cannot say
 // whether the device is on); a tap opens its power-on button (the page lists the device's other buttons), its menu
 // presses power on, off and the first others.
-func (a *app) remoteTile(hm *home, rm remote, loc *time.Location) wire.Tile {
+func (a *app) remoteTile(hm *home, rm remote, loc *time.Location, t *uiTexts) wire.Tile {
 	name := rm.name
 	if area := rm.area.Name; area != "" && !hm.ByType && strings.HasPrefix(name, area) {
 		if rest := strings.TrimSpace(strings.TrimPrefix(name, area)); len([]rune(rest)) >= 2 {
@@ -214,36 +214,36 @@ func (a *app) remoteTile(hm *home, rm remote, loc *time.Location) wire.Tile {
 	if !ok {
 		icon, color = "power", "gray"
 	}
-	sub := "遥控 · 不知道开没开"
+	sub := t.remotePrefix + " · " + t.remoteUnknown
 	if rm.last != nil {
 		at := rm.lastAt.In(loc)
 		when := at.Format("01-02 15:04")
 		if y, m, d := time.Now().In(loc).Date(); at.Year() == y && at.Month() == m && at.Day() == d {
 			when = at.Format("15:04")
 		}
-		sub = fmt.Sprintf("遥控 · %s %s", when, clip(buttonWord(hm, *rm.last), 12))
+		sub = fmt.Sprintf("%s · %s %s", t.remotePrefix, when, clip(buttonWord(hm, *rm.last), 12))
 	}
-	t := wire.Tile{Key: ref("r:", rm.on), Title: clip(name, 40), Subtitle: sub, Icon: icon, Color: color, Action: openAction(rm.on)}
+	tile := wire.Tile{Key: ref("r:", rm.on), Title: clip(name, 40), Subtitle: sub, Icon: icon, Color: color, Action: openAction(rm.on)}
 	if a.canWrite("button", false) != nil {
-		return t
+		return tile
 	}
 	on := false
 	if rm.off != "" { // a switch (#774): what was sent last, the subtitle saying when; the menu sends either again
 		name, act := controlOf("ir", rm.on)
 		on = a.remoteOn(hm, rm)
-		t.Control = &wire.RowControl{Kind: "switch", Name: name, On: on, Action: act}
+		tile.Control = &wire.RowControl{Kind: "switch", Name: name, On: on, Action: act}
 	}
-	t.Actions = append(t.Actions, wire.RowAction{Title: "开机", Icon: "power", Action: *rowDo(rm.on, "press")})
+	tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remotePowerOn, Icon: "power", Action: *rowDo(rm.on, "press")})
 	if rm.off != "" {
-		t.Actions = append(t.Actions, wire.RowAction{Title: "关机", Icon: "power", Action: *rowDo(rm.off, "press")})
+		tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remotePowerOff, Icon: "power", Action: *rowDo(rm.off, "press")})
 	}
 	if on { // the switch is wrong when the device went off another way: correct it without sending (irmarks.go)
-		t.Actions = append(t.Actions, wire.RowAction{Title: "标记为已关", Action: *irMarkAction(rm.on)})
+		tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remoteMarkOff, Action: *irMarkAction(rm.on)})
 	}
-	for _, s := range rm.more[:min(remoteMore, len(rm.more), tileActionsMost-len(t.Actions))] {
-		t.Actions = append(t.Actions, wire.RowAction{Title: clip(buttonWord(hm, s), 20), Action: *rowDo(s.EntityID, "press")})
+	for _, s := range rm.more[:min(remoteMore, len(rm.more), tileActionsMost-len(tile.Actions))] {
+		tile.Actions = append(tile.Actions, wire.RowAction{Title: clip(buttonWord(hm, s), 20), Action: *rowDo(s.EntityID, "press")})
 	}
-	return t
+	return tile
 }
 
 // tileActionsMost is how many entries a tile's menu takes (view.schema.json).
@@ -285,7 +285,7 @@ func (a *app) switchRemote(ctx context.Context, eid string) (remote, error) {
 
 // remotePower runs a remote's switch (ctl:ir): on presses the 开机 button eid, off the same remote's 关机. Only a remote
 // the page draws a switch for, so nothing but its own power buttons can be pressed.
-func (a *app) remotePower(ctx context.Context, eid, value string) (string, error) {
+func (a *app) remotePower(ctx context.Context, t *uiTexts, eid, value string) (string, error) {
 	if value != "true" && value != "false" {
 		return "", errUnknownOp
 	}
@@ -296,7 +296,7 @@ func (a *app) remotePower(ctx context.Context, eid, value string) (string, error
 	if value == "false" {
 		eid = rm.off
 	}
-	return a.rowCall(ctx, eid, "press")
+	return a.rowCallL(ctx, t, eid, "press")
 }
 
 // buttonWord is what a remote's button says: the last word of its name (红外空调控制 温度+ → 温度+).
@@ -337,7 +337,7 @@ func powerDevice(reg *Registry, e string) bool {
 // roomGrids are 设备 room by room (UI version 6, a home of at most a grid's devices): a section per area with
 // something in it, its devices in Home Assistant's order (a tile stays where it is when switched) and its remotes
 // after them; the devices in no area last.
-func (a *app) roomGrids(hm *home, reg *Registry, f *homeFacts, v *wire.View) {
+func (a *app) roomGrids(hm *home, reg *Registry, f *homeFacts, v *wire.View, t *uiTexts) {
 	loc := a.loc()
 	by := map[*Area][]wire.Tile{}
 	on := map[*Area]int{}
@@ -347,11 +347,11 @@ func (a *app) roomGrids(hm *home, reg *Registry, f *homeFacts, v *wire.View) {
 		if !slices.Contains(overviewDomains, s.Domain()) || offline(s) {
 			continue
 		}
-		t := a.deviceTile(hm, s, false)
+		tile := a.deviceTileL(hm, s, false, t)
 		if ar := hm.AreaOf[s.EntityID]; ar != nil {
-			by[ar] = append(by[ar], t)
+			by[ar] = append(by[ar], tile)
 		} else {
-			loose = append(loose, t)
+			loose = append(loose, tile)
 		}
 	}
 	// what is on, counted as the figures and the area tiles count it (a siren too, which has no tile here)
@@ -360,26 +360,20 @@ func (a *app) roomGrids(hm *home, reg *Registry, f *homeFacts, v *wire.View) {
 		on[af.ar] = len(af.on)
 		looseOn -= len(af.on)
 	}
-	title := func(name string, n int) string {
-		if n > 0 {
-			return fmt.Sprintf("%s · %d 开着", name, n)
-		}
-		return name
-	}
 	for i := range hm.Areas {
 		ar := &hm.Areas[i]
 		tiles := by[ar]
 		for _, rm := range remotes(hm, reg, ar) {
-			tiles = append(tiles, a.remoteTile(hm, rm, loc))
+			tiles = append(tiles, a.remoteTile(hm, rm, loc, t))
 		}
 		if len(tiles) == 0 {
 			continue
 		}
-		v.Sections = append(v.Sections, wire.Section{Title: title(ar.Name, on[ar]),
+		v.Sections = append(v.Sections, wire.Section{Title: t.roomGridTitle(ar.Name, on[ar]),
 			Items: []wire.Component{{Type: "grid", Key: ref("room:", ar.ID), Tiles: tiles[:min(len(tiles), tilesMost)], MaxColumns: deviceColumns}}})
 	}
 	if len(loose) > 0 {
-		v.Sections = append(v.Sections, wire.Section{Title: title("其他", looseOn),
+		v.Sections = append(v.Sections, wire.Section{Title: t.roomGridTitle(t.otherLooseArea, looseOn),
 			Items: []wire.Component{{Type: "grid", Key: "room:", Tiles: loose[:min(len(loose), tilesMost)], MaxColumns: deviceColumns}}})
 	}
 }

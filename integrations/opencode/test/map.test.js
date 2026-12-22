@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -482,7 +483,9 @@ test('probeOpencodePtyPipes speaks the framed opencode-pty protocol, skips dead 
   assert.equal(absent.available, false)
   assert.equal(absent.pipes.size, 0)
 
-  const sockPath = join(dir, 'pty.sock')
+  const sockPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\oc-pty-${randomBytes(6).toString('hex')}`
+    : join(dir, 'pty.sock')
   const token = 'test-secret-token'
   const received = []
   const srv = createServer((conn) => {

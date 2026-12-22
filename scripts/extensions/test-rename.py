@@ -148,15 +148,19 @@ class RenamePublicationTests(CatalogFixture, unittest.TestCase):
 
 
 class CheckOnlyDispatchTests(unittest.TestCase):
-    def test_check_dispatch_has_no_publication_and_reports_required_ci(self):
-        text = (catalog.ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("options: [check, packages, catalog]", text)
-        self.assertIn("default: check", text)
-        gate = text.split('if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PHASE" = check ]; then', 1)[1].split("elif ", 1)[0]
-        self.assertIn("publish=false", gate)
-        self.assertNotIn("--confirm-cutover", gate)
-        self.assertNotIn("GHCR_TOKEN", gate)
-        self.assertIn("inputs.phase == 'check'", text.split("ci-required:", 1)[1].split("packages:", 1)[0])
+    def test_check_ci_has_no_publication_and_publish_is_explicit(self):
+        checks = (catalog.ROOT / ".github/workflows/extensions-ci.yml").read_text()
+        publication = (catalog.ROOT / ".github/workflows/extensions-publish.yml").read_text()
+        self.assertIn("pull_request:", checks)
+        self.assertNotIn("publish-oci.py", checks)
+        self.assertNotIn("--confirm-cutover", checks)
+        self.assertNotIn("GHCR_TOKEN", checks)
+        self.assertNotIn("EXTENSION_MARKET_SIGNING_KEY", checks)
+        self.assertIn("options: [packages, catalog]", publication)
+        self.assertIn("default: packages", publication)
+        self.assertIn("confirm_cutover:", publication)
+        self.assertIn('if [ "$CONFIRM" != "true" ]; then', publication)
+        self.assertNotIn("\n  push:\n", publication)
 
 
 if __name__ == "__main__":

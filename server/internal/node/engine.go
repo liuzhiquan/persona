@@ -346,6 +346,7 @@ func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 			delete(n.onAgentsList, id)
 		}
 	}
+	n.revokeExitedReadonlyReportsLocked()
 	return terms
 }
 
@@ -405,6 +406,7 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	epoch := n.engEpoch
 	n.agentsGen++
 	n.hostAgents, n.hostAgyRaw, n.hostLayoutSeq, n.hostAgentsSeq, n.layouts, n.agents, n.panePIDs, n.codexPanePIDs, n.lastList = nil, nil, nil, nil, nil, map[string]host.Agent{}, map[string]panePID{}, nil, ""
+	n.revokeExitedReadonlyReportsLocked()
 	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil, nil, nil
 	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	terms := n.terms

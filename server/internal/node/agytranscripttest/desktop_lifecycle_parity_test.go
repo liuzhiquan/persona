@@ -30,10 +30,13 @@ type herdrMock struct {
 	renames       []map[string]any
 	closedPanes   []string
 	closes        []string // every herdr *.close method asked (pane, tab, workspace)
+	created       []string // every tab.create / workspace.create asked
 	sentText      []string
+	sentKeys      []string
 	startCommands []string
 	nextPane      int
 	paneMeta      map[string][2]string
+	paneScreens   map[string]string
 	onRename      func(p map[string]any) error
 	onSendInput   func(paneID, text string)
 }
@@ -122,6 +125,7 @@ func newDesktopParityNode(t *testing.T, m *herdrMock, withRuntime bool) (dir, ag
 				case "workspace.list":
 					result = map[string]any{"workspaces": m.spaces}
 				case "tab.create", "workspace.create":
+					m.created = append(m.created, req.Method)
 					var p struct {
 						Cwd string `json:"cwd"`
 					}
@@ -218,7 +222,22 @@ func newDesktopParityNode(t *testing.T, m *herdrMock, withRuntime bool) (dir, ag
 						rpcErr = map[string]any{"code": "agent_not_found", "message": "no agent in pane"}
 					}
 				case "pane.read":
-					result = map[string]any{"read": map[string]any{"text": "> \n? for shortcuts"}}
+					var p struct {
+						PaneID string `json:"pane_id"`
+					}
+					_ = json.Unmarshal(req.Params, &p)
+					text := "> \n? for shortcuts"
+					if s, ok := m.paneScreens[p.PaneID]; ok {
+						text = s
+					}
+					result = map[string]any{"read": map[string]any{"text": text}}
+				case "pane.send_keys":
+					var p struct {
+						PaneID string `json:"pane_id"`
+					}
+					_ = json.Unmarshal(req.Params, &p)
+					m.sentKeys = append(m.sentKeys, p.PaneID)
+					result = map[string]any{"ok": true}
 				case "agent.prompt":
 					var p struct {
 						Target string `json:"target"`

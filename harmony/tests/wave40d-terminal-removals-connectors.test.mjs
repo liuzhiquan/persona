@@ -580,18 +580,19 @@ test('Wave 40D UI integration guards, Index.ets < 7450 line budget, zero hex/JSO
 
   // Health inside More (#25353): present in arrangedSpaces ('drawer' | 'wide' | 'rail') while keeping compact drawer back-stack behavior
   assert.match(indexSrc, /arrangedSpaces\(context: 'drawer' \| 'wide' \| 'rail'\)[\s\S]*?'health'/);
-  assert.match(indexSrc, /if\s*\(name === 'resources' && param === 'health' && !this\.wide\(\)\) return tr\('phone_drawer_health'\)/);
+  assert.match(readEts('models/ShellRoutes.ets'), /if\s*\(name === 'resources' && param === 'health' && !this\.wide\(\)\) return tr\('phone_drawer_health'\)/);
 
   // Demo Banner Layout (#25367 / #25421): sits in Column above activeRecordingWorkspaceBanner
   assert.match(indexSrc, /DemoModeStrip\(/);
-  assert.ok(indexSrc.indexOf('DemoModeStrip(') < indexSrc.indexOf('this.activeRecordingWorkspaceBanner()'));
+  assert.match(indexSrc, /ShellBannerOverlayHost\(\{[^]*?demo: \(\): void => this\.demoBanner\(\), activeRecording: \(\): void => this\.activeRecordingWorkspaceBanner\(\)/);
+  assert.match(readEts('components/ShellBannerOverlayHost.ets'), /this\.demo\(\)\s+this\.activeRecording\(\)/);
 
   // Exact persona://settings/connectors/phone deep-link in ExtensionUI + Index
   const extUISrc = readEts('models/ExtensionUI.ets');
   const indexHelpers = readEts('pages/IndexRouteHelpers.ets');
   assert.match(extUISrc, /isPhoneConnectorSettingsLink/);
   assert.match(extUISrc, /kind:\s*'phone_settings'/);
-  assert.match(indexSrc, /isPhoneConnectorSettingsLink\(address\)/);
+  assert.match(readEts('models/ShellRoutes.ets'), /isPhoneConnectorSettingsLink\(address\)/);
   assert.match(indexSrc + '\n' + indexHelpers, /effect\.kind === 'phone_settings'/);
 
   // Speech Setup on Call without voice service (#24461)

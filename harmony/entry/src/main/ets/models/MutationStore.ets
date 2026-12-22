@@ -4,7 +4,7 @@ import type { UniqueLocalKey } from '../platform/LocalStore';
 import { isHubStateKey } from '../core/StorageOwnership';
 import { HttpFailure } from '../platform/HubTransport';
 import { Wire } from './Wire';
-import { canonicalMutationPath } from './TaskRouteCompat';
+import { canonicalMutationPath, mutationIntentKey } from './TaskRouteCompat';
 
 export class MutationRecord {
   id: string = '';
@@ -119,7 +119,12 @@ export class MutationStore {
   }
   private async admit(path: string, method: string, payload: string, id: string, manager: string): Promise<MutationRecord> {
     const canonicalPath = canonicalMutationPath(path, method, this.scopeManager);
-    if (this.blocked().length >= 128 || this.blocked().some((item: MutationRecord) => item.path === canonicalPath && item.method === method))
+    // Compare cross-domain intent keys so an old /todos journal record and a new /tasks or
+    // personal-module write to the same ledger item do not both admit (#34745 H1).
+    const intent = mutationIntentKey(path, method, this.scopeManager);
+    if (this.blocked().length >= 128 || this.blocked().some((item: MutationRecord) =>
+      (item.path === canonicalPath && item.method === method) ||
+      mutationIntentKey(item.path, item.method, this.scopeManager) === intent))
       throw new HttpFailure(0, 'pending_action', true);
     const record = new MutationRecord(); record.id = id || util.generateRandomUUID(); record.path = canonicalPath; record.method = method; record.manager = manager;
     // This journal never replays a body. Draft stores own user content; photo Base64 cannot fit a readable RDB row.

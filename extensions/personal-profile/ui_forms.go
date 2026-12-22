@@ -597,6 +597,7 @@ func renderRecordForm(svc *vault.Service, request *ext.UIRequest, owner vault.Ow
 	}
 
 	isRetry := request != nil && request.Action == "save_record"
+	presetValues := make(map[string]string)
 	if isRetry {
 		titleVal = strings.TrimSpace(request.Values["title"])
 		if rawKw, hasKw := request.Values["keywords"]; hasKw {
@@ -609,6 +610,12 @@ func renderRecordForm(svc *vault.Service, request *ext.UIRequest, owner vault.Ow
 			subjectVal = s
 		}
 		for _, spec := range tmpl.Fields {
+			if spec.Widget == vault.WidgetSelect && spec.AllowCustom {
+				choice, custom := readPresetSubmission(request.Values, "f_"+spec.Key, spec.LocalizedOptions(l.localeCode()))
+				presetValues[spec.Key] = choice
+				fieldValues[spec.Key] = custom
+				continue
+			}
 			val := strings.TrimSpace(request.Values["f_"+spec.Key])
 			if spec.Widget == vault.WidgetSelect && val == unsetChoice {
 				val = ""
@@ -692,20 +699,58 @@ func renderRecordForm(svc *vault.Service, request *ext.UIRequest, owner vault.Ow
 				continue
 			}
 			if spec.Widget == vault.WidgetSelect && len(spec.Options) > 0 {
+				options := spec.LocalizedOptions(l.localeCode())
+				label := l.fieldLabelFor(tmpl.ID, spec.Key, spec.Label)
+				if spec.AllowCustom {
+					choice := unsetChoice
+					custom := fieldValues[spec.Key]
+					if submitted, ok := presetValues[spec.Key]; ok {
+						choice = submitted
+					} else if slices.Contains(options, custom) {
+						choice = custom
+						custom = ""
+					}
+					choices := make([]wire.Choice, 0, len(options)+1)
+					choices = append(choices, wire.Choice{Value: unsetChoice, Title: l.t("自定义 / 留空", "Custom / blank", "カスタム / 空欄")})
+					for _, opt := range options {
+						choices = append(choices, wire.Choice{Value: opt, Title: opt})
+					}
+					coreItems = append(coreItems,
+						wire.Component{
+							Type:    wire.ComponentField,
+							Key:     "rf-f-" + spec.Key + "-preset",
+							Name:    "f_" + spec.Key + "_preset",
+							Label:   label,
+							Kind:    wire.FieldKindChoice,
+							Value:   choice,
+							Choices: choices,
+						},
+						wire.Component{
+							Type:        wire.ComponentField,
+							Key:         "rf-f-" + spec.Key + "-custom",
+							Name:        "f_" + spec.Key,
+							Label:       l.customFieldLabel(label),
+							Kind:        wire.FieldKindText,
+							Value:       custom,
+							Placeholder: spec.LocalizedPlaceholder(l.localeCode()),
+						},
+					)
+					continue
+				}
 				sv := fieldValues[spec.Key]
-				if sv == "" || !slices.Contains(spec.Options, sv) {
+				if sv == "" || !slices.Contains(options, sv) {
 					sv = unsetChoice
 				}
-				choices := make([]wire.Choice, 0, len(spec.Options)+1)
+				choices := make([]wire.Choice, 0, len(options)+1)
 				choices = append(choices, wire.Choice{Value: unsetChoice, Title: l.t("未选择", "Not selected")})
-				for _, opt := range spec.Options {
+				for _, opt := range options {
 					choices = append(choices, wire.Choice{Value: opt, Title: opt})
 				}
 				coreItems = append(coreItems, wire.Component{
 					Type:    wire.ComponentField,
 					Key:     "rf-f-" + spec.Key,
 					Name:    "f_" + spec.Key,
-					Label:   l.fieldLabelFor(tmpl.ID, spec.Key, spec.Label),
+					Label:   label,
 					Kind:    wire.FieldKindChoice,
 					Value:   sv,
 					Choices: choices,
@@ -921,9 +966,19 @@ func (app *vaultApp) handleSaveRecord(svc *vault.Service, request *ext.UIRequest
 		}
 	} else {
 		for _, spec := range tmpl.Fields {
-			val := strings.TrimSpace(request.Values["f_"+spec.Key])
-			if (spec.Key == "gender" || spec.Widget == vault.WidgetSelect) && val == unsetChoice {
-				val = ""
+			var val string
+			if spec.Widget == vault.WidgetSelect && spec.AllowCustom {
+				choice, custom := readPresetSubmission(request.Values, "f_"+spec.Key, spec.LocalizedOptions(l.localeCode()))
+				if choice != unsetChoice {
+					val = choice
+				} else {
+					val = custom
+				}
+			} else {
+				val = strings.TrimSpace(request.Values["f_"+spec.Key])
+				if (spec.Key == "gender" || spec.Widget == vault.WidgetSelect) && val == unsetChoice {
+					val = ""
+				}
 			}
 			if val == "" {
 				continue
@@ -1116,4 +1171,35 @@ func findTemplate(id string, customTypes []vault.CustomType) (vault.Template, bo
 		}
 	}
 	return vault.Template{}, false
+}
+
+// readPresetSubmission understands both the two-control preset/custom pair
+// and the older single-value form posts. A selected preset wins over stale
+// custom text; unknown values remain editable as custom text.
+func readPresetSubmission(values map[string]string, field string, options []string) (choice, custom string) {
+	choice = strings.TrimSpace(values[field+"_preset"])
+	custom = strings.TrimSpace(values[field])
+	if _, posted := values[field+"_preset"]; !posted {
+		switch {
+		case custom == "" || custom == unsetChoice:
+			return unsetChoice, ""
+		case slices.Contains(options, custom):
+			return custom, ""
+		default:
+			return unsetChoice, custom
+		}
+	}
+	if choice == "" {
+		choice = unsetChoice
+	}
+	if choice == unsetChoice {
+		return unsetChoice, custom
+	}
+	if slices.Contains(options, choice) {
+		return choice, ""
+	}
+	if custom != "" {
+		return unsetChoice, custom
+	}
+	return unsetChoice, choice
 }

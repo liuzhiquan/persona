@@ -810,6 +810,27 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     expect(onView).toHaveBeenCalledWith("term");
   });
 
+  it.each(["pinned", "more", "hidden"] as const)("honors the %s Files placement in Main Chat", async (visibility) => {
+    managed.value = makeSnapshot([{
+      scope: uIPlacementScope("web:regular"), region_id: REGION,
+      entries: [{ id: uIPlacementID(CONVERSATION_FILES), visibility }],
+    }]);
+    act(() => root.render(
+      <Header session={{ ...assistantSession, cwd: "/work" }} title="Persona" machineName="Hub" siblings={[]}
+        assistant main onInterrupt={() => {}} />,
+    ));
+    await flush();
+    const label = t("chat-chatview.files");
+    expect(Boolean(toolbarButtonByLabel(label))).toBe(visibility === "pinned");
+    await openMoreMenu();
+    const row = menuRows().find((item) => item.textContent?.includes(label));
+    expect(Boolean(row)).toBe(visibility === "more");
+    if (row) {
+      act(() => row.click());
+      expect(getPanel()).toEqual({ kind: "files", mid: "hub", sid: "c2", cwd: "/work" });
+    }
+  });
+
   it.each([390, 1024])("keeps the same right-hand search and More controls for main and direction chats at %i px", async (width) => {
     media.headerWidth = width;
     media.phone = width < 640;

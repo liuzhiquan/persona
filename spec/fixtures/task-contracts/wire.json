@@ -19,6 +19,7 @@
               },
               "role_pipeline": {
                 "state": "pending_review",
+                "effective_state": "pending_review",
                 "current": 1,
                 "total": 2,
                 "rework_rounds": 0,

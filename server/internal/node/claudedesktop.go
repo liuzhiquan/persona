@@ -3,13 +3,13 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The Claude Desktop catalog parser, session folding/linking and project
-// placement live in the execution-domain package agentexec/claude/desktop.
+// placement live in the execution-domain package node/agentexec/claude/desktop.
 // This file keeps the node call sites and white-box tests stable through thin
 // aliases and wrappers; the node owns the attend/unread store and the home
 // path.

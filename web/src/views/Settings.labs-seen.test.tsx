@@ -81,10 +81,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const render = () => act(async () => {
-  await refreshAssistant();
-  root.render(<><Sidebar route={{ name: "home" }} onSearch={noop} onNewAgent={noop} /><Suspense fallback={null}><Settings onToggleSidebar={noop} /></Suspense></>);
-});
+const render = async () => {
+  await act(async () => {
+    await refreshAssistant();
+    root.render(<><Sidebar route={{ name: "home" }} onSearch={noop} onNewAgent={noop} /><Suspense fallback={null}><Settings onToggleSidebar={noop} /></Suspense></>);
+  });
+  await act(() => vi.dynamicImportSettled());
+};
 const head = () => host.querySelector<HTMLElement>("[data-sidebar-root] [data-assistant-switcher]")!;
 /** Settings is a row of the sidebar head's assistant menu (with Scheduled tasks, Knowledge and Machines): neither the
  *  head nor that row carries a Labs dot, badge or spoken count. The menu's chunk loads on the first open. */

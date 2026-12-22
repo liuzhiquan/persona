@@ -611,6 +611,9 @@ test('#21829 neutral queued tones, source hygiene, Surpass-iOS Read Aloud transl
     'components/MarkdownText.ets',
     'components/AssistantMessage.ets',
     'components/Conversation.ets',
+    'components/ConversationMessageRow.ets',
+    'components/ConversationStreamOverlay.ets',
+    'models/ConversationMessages.ets',
     'components/ConversationMessageFooter.ets',
     'components/AdminWorkspacePage.ets'
   ];
@@ -631,8 +634,8 @@ test('#21829 neutral queued tones, source hygiene, Surpass-iOS Read Aloud transl
   assert.match(conv, /readAloudTranslation/);
   const footer = readEts('components/ConversationMessageFooter.ets');
   assert.match(footer, /chat\.translate\.read\./);
-  assert.match(conv, /onReadTranslation:.*this\.readAloudTranslation/);
-  assert.match(conv, /ttsLocaleForTarget/);
+  assert.match(conv, /onReadTranslation:.*this\.messages\.readAloudTranslation/);
+  assert.match(readEts('models/ConversationMessages.ets'), /ttsLocaleForTarget/);
   assert.match(conv + '\n' + readEts('components/ConversationInteractionHost.ets'), /formatHeldStatusLine/);
   assert.match(readEts('core/HeldMessagePresentation.ts'), /chat_undelivered_queued_default/);
   assert.match(footer, /!\s*\/?\^?\[a-z0-9_\]\+\$\/\.test\(trimmed\)/);

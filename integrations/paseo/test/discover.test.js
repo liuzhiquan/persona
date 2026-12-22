@@ -51,3 +51,18 @@ test('daemonTarget rejects non-object pid files and invalid pid/serverId; parseL
   assert.equal(parseListen('[::1 ]:8080'), null)
   assert.notEqual(paseoHome({ PASEO_HOME: '~' }), '~')
 })
+
+test("the daemon's private endpoint is paseo.pid's ownerEndpoint: a unix socket or a Windows named pipe", (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'ppd-owner-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const pid = (extra) => writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ pid: 42, listen: '127.0.0.1:7001', ...extra }))
+  pid({ ownerEndpoint: '/run/user/1000/paseo/owner-ab.sock' })
+  assert.deepEqual(daemonTarget(home).owner, { socketPath: '/run/user/1000/paseo/owner-ab.sock' })
+  assert.deepEqual(daemonTarget(home).target, { host: '127.0.0.1', port: 7001 }, 'the address it listens on is still told')
+  pid({ ownerEndpoint: '\\\\.\\pipe\\paseo-owner-ab' })
+  assert.deepEqual(daemonTarget(home).owner, { socketPath: '\\\\.\\pipe\\paseo-owner-ab' })
+  for (const ownerEndpoint of [undefined, null, '', 7, 'owner.sock', '127.0.0.1:7001']) {
+    pid({ ownerEndpoint })
+    assert.equal(daemonTarget(home).owner, undefined, `not an endpoint: ${ownerEndpoint}`)
+  }
+})

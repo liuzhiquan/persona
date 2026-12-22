@@ -6,7 +6,13 @@ import "slices"
 // manager derives it. Any supplied state must also be conclusively quiet.
 func BlocksPlannedSwitch(s Session) bool {
 	switch s.Status {
-	case StatusIdle, StatusDone, StatusOffline, StatusInterrupted:
+	case StatusIdle, StatusDone, StatusOffline:
+	case StatusInterrupted:
+		// The manager derives unknown from an interrupted row without an
+		// explicit offline state. A fresh node check must agree with it.
+		if s.State != StateOffline {
+			return true
+		}
 	default:
 		return true
 	}

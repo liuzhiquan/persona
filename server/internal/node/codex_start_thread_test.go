@@ -210,7 +210,7 @@ func TestCodexStartThreadTracksImmediateFileChange(t *testing.T) {
 		return map[string]any{"thread": map[string]any{"id": remoteOther}}, method == "thread/start"
 	}
 	rf.mu.Unlock()
-	prepared, err := n.prepareCodexEffort(t.Context(), n.defaultHost().(host.Launcher), []string{"codex"}, cwd, modelExecution{})
+	prepared, err := n.prepareCodexEffort(t.Context(), n.defaultHost().(host.Launcher), []string{"codex"}, cwd, modelExecution{}, "")
 	if err != nil || prepared == nil || prepared.raw != remoteOther {
 		t.Fatalf("prepare new thread: %+v, %v", prepared, err)
 	}

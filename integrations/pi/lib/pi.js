@@ -1,4 +1,5 @@
 import { ASSISTANT_ENTRY, assistantState, recordAssistant, assistantBeforeTurn } from './assistant.js'
+import { isMemoryNote } from '../../runtime-sdk/lib/assistant-memory.js'
 import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
 import { wirePackageName } from '../../runtime-sdk/lib/compat.js'
 import { customTypeMatches, legacyCustomType, LEGACY_RELOAD, piHostKind } from './compat.js'
@@ -71,6 +72,17 @@ function isShellToolName(name) {
   return SHELL_TOOLS.has(normalized) || toolName(normalized) === 'Bash'
 }
 
+function memoryFileAllowed(pi, dir, event) {
+  const { toolName, name, input, args } = event
+  if (!['read', 'write', 'edit'].includes(toolName) || (name != null && name !== toolName)) return false
+  if (args != null && args.path !== input?.path) return false
+  // Pi rewrites Unicode spaces before opening a file. Never authorize a different spelling.
+  if (/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/.test(dir) || !isMemoryNote(dir, input?.path)) return false
+  // Extensions can replace a built-in under its original name.
+  const tool = pi.getAllTools?.()?.find(tool => tool.name === toolName)
+  return tool?.sourceInfo?.source === 'builtin'
+}
+
 function inspectShellCommands(e) {
   const commands = []
   for (const container of [e?.input, e?.args]) {
@@ -140,6 +152,7 @@ export function createPiHost(deps, options = {}) {
     version: RUNTIME_VERSION,
     assistant: Boolean(web),
     supervisionPolicy: Boolean(web),
+    standingMemory: Boolean(web),
     ...(listDisk ? {
       launcher: 'pi-web', launcherModel: agent,
       // pi keeps its own model: the display label is not a model argument, so no model/effort is sent.
@@ -851,6 +864,7 @@ export function createPiHost(deps, options = {}) {
         return { block: true, reason: 'Persona command rules are unavailable. Nothing ran.' }
       }
     }
+    if (asst?.mode === 'default' && asst.memoryDir && memoryFileAllowed(s.pi, asst.memoryDir, e)) return undefined
     if (asst?.mode === 'bypassPermissions') return undefined
     if (!asst && !approve.has(name)) return undefined
     const entries = ctx.sessionManager.getEntries()

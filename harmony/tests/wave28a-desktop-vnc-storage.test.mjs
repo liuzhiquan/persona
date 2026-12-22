@@ -917,7 +917,7 @@ test('Wave 28A ArkUI files follow guardrails: zero hex literals, no chained bind
 
   // Review regression guards (#2-#6):
   // #2: Handback resolves session owner and dispatches directly to session
-  const indexSrc = readEts('pages/Index.ets');
+  const indexSrc = readEts('models/ShellRoutes.ets');
   assert.match(indexSrc, /handBackComputerSession\(session:\s*ResourceRow\)[\s\S]{0,600}repo\.send\(session,/);
   assert.match(indexSrc, /handBackComputerSession\(session:\s*ResourceRow\)[\s\S]{0,600}repo\.sendLocal\(session,/);
 

@@ -430,8 +430,8 @@ func TestTodoListResponseCacheChecksLiveSessions(t *testing.T) {
 		t.Fatalf("working run projected as %s", before)
 	}
 	key := todoListQuery{limit: todoPageLimitDefault}
-	entry := env.s.todoListResponses.entries[key]
-	if read() != assistantwire.TodoListSectionWorking || entry == nil || env.s.todoListResponses.entries[key] != entry {
+	entry := env.s.todoListResponses.replies.Entry(key)
+	if read() != assistantwire.TodoListSectionWorking || entry == nil || env.s.todoListResponses.replies.Entry(key) != entry {
 		t.Fatal("unchanged live run did not reuse the cached response")
 	}
 	version := env.s.trevision.listRevision()

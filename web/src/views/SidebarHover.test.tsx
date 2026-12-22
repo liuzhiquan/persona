@@ -2,6 +2,7 @@
 // Hovering a row moves the gliding highlight without re-rendering the sidebar: the row under the pointer is a ref and
 // the box is GlideHighlight's own (Sidebar.tsx useGlide), so a sweep over the rows renders only that span.
 import { act, Profiler } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -43,6 +44,7 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   calls.sidebar = calls.agents = 0;
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
   // jsdom lays nothing out: each link is a 28px row at its place among the links, everything else a tall box

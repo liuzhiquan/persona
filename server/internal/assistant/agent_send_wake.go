@@ -58,9 +58,6 @@ var agentWaitPoll = agentwait.PollInterval
 
 type agentWaitResult = agentwait.Result
 
-func fixedWaitTarget(machine, session string) agentwait.Target {
-	return func(context.Context) (string, string, error) { return machine, session, nil }
-}
 func (s *Service) waitAgentReply(ctx context.Context, receipt, inputID string, wait time.Duration, target agentwait.Target) string {
 	text, _ := agentwait.Wait(ctx, s, receipt, inputID, wait, agentWaitPoll, target, questionSummary)
 	return text
@@ -214,7 +211,7 @@ func (s *Service) mergeAgentSendReplyPoliciesLocked(cur, next superviseSignal) s
 	w := &s.tasks.agentSendWaits
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if otherBatch := w.batches[agentSendWaitKey{Supervisor: other.To, TodoID: other.Todo, ReplyWake: other.AgentSendReplyWake}]; otherBatch != nil {
+	if otherBatch := w.batches[agentSendWaitKey{Supervisor: other.To, TodoID: other.Todo, ReplyWake: other.AgentSendReplyWake}]; agentwait.ShouldRetireMergedReplyWake(other.AgentSendReplyWake, merged.AgentSendReplyWake, other.Key, merged.Key) && otherBatch != nil {
 		maps.DeleteFunc(otherBatch.targets, func(_ SessionRef, target *agentSendWaitTarget) bool { return target.settled })
 		if len(otherBatch.targets) == 0 {
 			delete(w.batches, agentSendWaitKey{Supervisor: other.To, TodoID: other.Todo, ReplyWake: other.AgentSendReplyWake})
@@ -326,11 +323,8 @@ func (s *Service) sweepAgentSendReplyWaits(now time.Time) {
 }
 func (w *agentSendWaitTracker) prune(now time.Time) {
 	for key, batch := range w.batches {
-		if now.Sub(batch.lastSentAt) >= agentSendWaitTTL {
-			due := batch.replyWake.Deadline()
-			if due.IsZero() || now.Sub(due) >= agentSendWaitTTL {
-				delete(w.batches, key)
-			}
+		if due := batch.replyWake.Deadline(); now.Sub(batch.lastSentAt) >= agentSendWaitTTL && (due.IsZero() || now.Sub(due) >= agentSendWaitTTL) {
+			delete(w.batches, key)
 		}
 	}
 	w.handled.Prune(now, agentSendWaitTTL)
@@ -765,13 +759,6 @@ func (s *Service) retractPendingAgentSendRepliesForTodo(self, todoID string, at 
 		}
 		w.mu.Unlock()
 	}
-}
-
-// The generation check covers an observation or digest retry racing with a later send's retraction,
-// as well as restored wakes whose targets were already read or whose to-do was already handled.
-func (s *Service) agentSendReplyWakeCurrent(g superviseSignal) bool {
-	_, ok := s.agentSendReplyStillValid(g, false)
-	return ok
 }
 
 // agentSendReplyStillValid revalidates a sigAgentSendReplies signal before rendering or retrying a

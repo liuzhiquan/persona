@@ -297,7 +297,7 @@ func TestWrites(t *testing.T) {
 	}
 	has(t, "line", lastWrite(t), "POST "+repoAPI+"/pulls/12/comments", `"line":2`, `"side":"LEFT"`, `"commit_id":"abc123"`, `"path":"cache.go"`)
 
-	reply := state{V: viewWrite, W: "reply", Repo: w.Repo, Number: 12, Path: "cache.go", ID: 100, Body: "Sure", Preview: true}
+	reply := state{V: viewWrite, W: "reply", Repo: w.Repo, Number: 12, Path: "cache.go", ID: 100, Body: "Sure", Preview: true, Epoch: p.c.AuthEpoch()}
 	if res, _ = p.Action(ctx, req(3, reply, "send", nil)); !res.Pop {
 		t.Fatalf("reply: %+v", res)
 	}

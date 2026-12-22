@@ -425,6 +425,31 @@ class ComposeTests(unittest.TestCase):
                 command[4] = "wal_compression=" + want
                 self.assertEqual(passed, command)
 
+    def test_client_connection_check_interval_auto_is_version_gated(self):
+        # PostgreSQL 13 and older do not recognize client_connection_check_interval and must omit both -c and the arg.
+        for name, server, given, want in (
+            ("18 auto -> 1s", ("postgres (PostgreSQL) 18.6", None), "auto", ["-c", "client_connection_check_interval=1s"]),
+            ("14 auto -> 1s", ("postgres (PostgreSQL) 14.19", None), "auto", ["-c", "client_connection_check_interval=1s"]),
+            ("13 auto omitted", ("postgres (PostgreSQL) 13.18", None), "auto", []),
+            ("no postgres binary auto omitted", None, "auto", []),
+            ("explicit override on 13 kept", ("postgres (PostgreSQL) 13.18", None), "5s", ["-c", "client_connection_check_interval=5s"]),
+        ):
+            with self.subTest(name):
+                command = ["postgres", "-c", "max_connections=200", "-c", "client_connection_check_interval=" + given, "-c", "max_wal_size=1GB"]
+                passed = self.run_postgres_wrapper("pw", args=command, server=server)
+                self.assertEqual(passed, ["postgres", "-c", "max_connections=200", *want, "-c", "max_wal_size=1GB"])
+
+    def test_compose_postgres_defaults_keep_1gb_wal_and_omit_forbidden_tuning(self):
+        text = COMPOSE.read_text()
+        postgres_section = text.split("\n  postgres:\n", 1)[1]
+        self.assertIn("max_wal_size=${PERSONA_POSTGRES_MAX_WAL_SIZE:-1GB}", postgres_section)
+        self.assertNotIn("max_wal_size=${PERSONA_POSTGRES_MAX_WAL_SIZE:-2GB}", postgres_section)
+        self.assertIn("synchronous_commit=${PERSONA_POSTGRES_SYNCHRONOUS_COMMIT:-on}", postgres_section)
+        self.assertIn("wal_writer_delay=${PERSONA_POSTGRES_WAL_WRITER_DELAY:-200ms}", postgres_section)
+        command_block = postgres_section.split("    command:\n", 1)[1].split("    logging:", 1)[0]
+        for forbidden in ("shared_buffers", "work_mem", "nodatacow", "noatime"):
+            self.assertNotIn(forbidden, command_block)
+
     def test_compose_needs_only_the_image(self):
         text = COMPOSE.read_text()
         self.assertIn("image: ${PERSONA_IMAGE-${JARVIS_IMAGE:-}}", text)
@@ -465,6 +490,11 @@ class ComposeTests(unittest.TestCase):
         "PERSONA_POSTGRES_WAL_COMPRESSION": "auto",
         "PERSONA_POSTGRES_CHECKPOINT_TIMEOUT": "15min",
         "PERSONA_POSTGRES_WAL_WRITER_DELAY": "200ms",
+        "PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET": "0.9",
+        "PERSONA_POSTGRES_MAX_WAL_SIZE": "1GB",
+        "PERSONA_POSTGRES_MAX_CONNECTIONS": "200",
+        "PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS": "5",
+        "PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL": "auto",
         "PERSONA_POSTGRES_HEALTHCHECK_INTERVAL": "5s",
         "PERSONA_POSTGRES_HEALTHCHECK_TIMEOUT": "5s",
         "PERSONA_POSTGRES_HEALTHCHECK_RETRIES": "30",
@@ -485,8 +515,14 @@ class ComposeTests(unittest.TestCase):
             self.assertIn("`" + name + "`", doc)
 
     def test_compose_config_resolves_the_disk_write_settings(self):
-        overrides = {"PERSONA_POSTGRES_SYNCHRONOUS_COMMIT": "off", "PERSONA_POSTGRES_HEALTHCHECK_INTERVAL": "60s",
-                     "PERSONA_POSTGRES_HEALTHCHECK_RETRIES": "5", "PERSONA_LOG_DRIVER": "local"}
+        overrides = {
+            "PERSONA_POSTGRES_SYNCHRONOUS_COMMIT": "off",
+            "PERSONA_POSTGRES_MAX_CONNECTIONS": "250",
+            "PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL": "2s",
+            "PERSONA_POSTGRES_HEALTHCHECK_INTERVAL": "60s",
+            "PERSONA_POSTGRES_HEALTHCHECK_RETRIES": "5",
+            "PERSONA_LOG_DRIVER": "local",
+        }
         for env_values in ({}, overrides):
             with self.subTest(overrides=bool(env_values)), tempfile.TemporaryDirectory() as directory:
                 env = {"PATH": os.environ["PATH"], "HOME": directory, "PERSONA_IMAGE": "example.invalid/fixture:1",
@@ -506,6 +542,11 @@ class ComposeTests(unittest.TestCase):
                     "-c", "wal_compression=" + values["PERSONA_POSTGRES_WAL_COMPRESSION"],
                     "-c", "checkpoint_timeout=" + values["PERSONA_POSTGRES_CHECKPOINT_TIMEOUT"],
                     "-c", "wal_writer_delay=" + values["PERSONA_POSTGRES_WAL_WRITER_DELAY"],
+                    "-c", "checkpoint_completion_target=" + values["PERSONA_POSTGRES_CHECKPOINT_COMPLETION_TARGET"],
+                    "-c", "max_wal_size=" + values["PERSONA_POSTGRES_MAX_WAL_SIZE"],
+                    "-c", "max_connections=" + values["PERSONA_POSTGRES_MAX_CONNECTIONS"],
+                    "-c", "superuser_reserved_connections=" + values["PERSONA_POSTGRES_SUPERUSER_RESERVED_CONNECTIONS"],
+                    "-c", "client_connection_check_interval=" + values["PERSONA_POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL"],
                 ])
                 self.assertEqual(postgres["healthcheck"]["retries"], int(values["PERSONA_POSTGRES_HEALTHCHECK_RETRIES"]))
                 self.assertEqual(services["edge"]["healthcheck"]["retries"], 3)

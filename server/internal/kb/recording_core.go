@@ -155,7 +155,7 @@ func (c recordingCore) CalendarItems(kind recordingwire.CalendarKind) []recordin
 	out := make([]recordingwire.CalendarItem, len(items))
 	for i, it := range items {
 		out[i] = recordingwire.CalendarItem{Kind: recordingwire.CalendarKind(it.Kind), ID: recordingwire.ItemID(it.ID), Title: it.Title, At: it.At,
-			Folded: fold.folds(it.ID)}
+			EndAt: it.EffectiveEndAt(c.e.Store.Zone()), Folded: fold.folds(it.ID)}
 	}
 	return out
 }

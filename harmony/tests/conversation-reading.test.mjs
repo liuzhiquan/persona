@@ -44,6 +44,9 @@ test('unusable saved reading positions fall back to newest without admitting inv
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 const source=readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
+const dockSource = readFileSync(new URL('../entry/src/main/ets/models/ConversationDecisionDockModel.ets', import.meta.url), 'utf8');
+const messageSource=readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets',import.meta.url),'utf8');
+const overlaySource=readFileSync(new URL('../entry/src/main/ets/components/ConversationStreamOverlay.ets',import.meta.url),'utf8');
 const readerSource=readFileSync(new URL('../entry/src/main/ets/models/ConversationTranscriptReading.ets',import.meta.url),'utf8');
 const listSource=readFileSync(new URL('../entry/src/main/ets/components/ConversationTranscriptList.ets',import.meta.url),'utf8');
 test('the return-to-latest control scales its colored arrow within a larger independent touch area',()=>{
@@ -62,7 +65,7 @@ test('the return-to-latest control scales its colored arrow within a larger inde
    assert.ok(Math.abs(control.latestDiameter-diameter)<0.001);
    assert.ok(Math.abs(control.latestArrowSize-arrow)<0.001);
  }
- const ui=source.slice(source.indexOf('if (this.jumpAvailable || this.unseenLatest || (!this.atEnd && this.lines.length > 0)) {'),source.indexOf(".id('chat.latest')")+18);
+ const ui=source.slice(source.indexOf('struct TranscriptLatest'),source.indexOf(".id('chat.latest')")+18);
  assert.match(ui,/fontSize\(String\(this\.latestArrowSize\)\+'vp'\)/);
  assert.match(ui,/fontColor\(\[Colors\.link\]\)/);
  assert.match(ui,/width\(this\.latestDiameter\+10\)\.height\(this\.latestDiameter\)/);
@@ -102,6 +105,7 @@ test('returning to a measured type size uses the last reading frame before the l
  v.readingEpoch--;v.lines=[lines[0],lines[1],{}];assert.equal(v.measuredDistanceFromNewest(1,reference),undefined);
 });
 function readerMethod(name) { return extractMethod(readerSource, name); }
+function messageMethod(name) { return extractMethod(messageSource, name); }
 function hostMethod(name) { return extractMethod(source, name); }
 function extractMethod(source, name){
  const match=new RegExp('^  (?:@Monitor\\([^\\n]+?\\) )?((?:private )?(?:async )?'+name+'\\()', 'm').exec(source);
@@ -115,8 +119,8 @@ function sourceTextBetween(start, end) {
 }
 class Frame {constructor(action){this.action=action;}onFrame(){this.action();}}
 const Reading = new Function('ConversationMarkdownCache', 'ConversationFrame', 'Edge', 'ScrollAlign', 'LengthMetrics', 'DirectionReadingCoordinator', 'DirectionReadingMemory',
-  'return ' + stripTypeScriptTypes('class Reading { get reading() { return this; }' +
-    ['retirePhoto','finishPhoto','resetReadingUI','relatedReadingPosition','feedContextChanged'].map(hostMethod).join('\n') +
+  'return ' + stripTypeScriptTypes('class Reading { get dock() { return this; } get reading() { return this; } get messages() { return this; }' +
+    extractMethod(dockSource, 'restoreNextStep') + ['retirePhoto','finishPhoto','resetReadingUI','relatedReadingPosition','feedContextChanged'].map(hostMethod).join('\n') +
     ['readingPrefix','syncReading','restoreRelationAnchor','reachedLatest','followReading','cancelReadingRestore','jumpToLatest','visibleReadingAnchor','loadEarlier'].map(readerMethod).join('\n') + '}')
 )(class Cache {}, Frame, { Bottom: 1 }, { START: 1 }, { vp: value => value }, DirectionReadingCoordinator, DirectionReadingMemory);
 function fixture() {
@@ -143,7 +147,7 @@ test('only a transition between standard and accessibility reading sizes changes
 
 test('reflow targets only an undisturbed manual reader in this foreground chat',()=>{
  const Reflow=new Function('readingSizeClassChanges','ConversationFrame','ScrollAlign','LengthMetrics','return '+stripTypeScriptTypes(
-   'class Reflow { get reading() { return this; }'+hostMethod('canReflowManualHistory')+['keepSelectedReadingVisible','readingFrameForSize','dockInset','distanceFromTranscriptEnd','settleReadingBoundary','reflowReadingSize'].map(readerMethod).join('\n')+'}'))(
+   'class Reflow { get dock() { return this; } get reading() { return this; }'+hostMethod('canReflowManualHistory')+['keepSelectedReadingVisible','readingFrameForSize','dockInset','distanceFromTranscriptEnd','settleReadingBoundary','reflowReadingSize'].map(readerMethod).join('\n')+'}'))(
      readingSizeClassChanges,Frame,{END:'end',START:'start'},{vp:value=>value});
  const frames=[],seen=[],posted=[],landings=[];
  const observer={on:(event,handler)=>{assert.equal(event,'didLayout');frames.push(handler);},
@@ -211,8 +215,8 @@ test('reflow targets only an undisturbed manual reader in this foreground chat',
  make().reflowReadingSize(1,3.2);assert.equal(seen.length,0);frames[0]();assert.equal(frames.length,0);assert.equal(seen.length,1);
 });
 const SavedReading = new Function('readingAnchorIndex','ConversationFrame','Edge','ScrollAlign','LengthMetrics',
-  'DirectionReadingCoordinator','DirectionReadingMemory','return '+stripTypeScriptTypes('class Reading { get reading() { return this; }' +
-    ['showWelcome','retirePhoto','resetReadingUI','feedContextChanged'].map(hostMethod).join('\n') +
+  'DirectionReadingCoordinator','DirectionReadingMemory','return '+stripTypeScriptTypes('class Reading { get dock() { return this; } get reading() { return this; } get messages() { return this; }' +
+    messageMethod('showWelcome') + extractMethod(dockSource, 'restoreNextStep') + ['retirePhoto','resetReadingUI','feedContextChanged'].map(hostMethod).join('\n') +
     ['readingProgress','readingPrefix','saveReading','syncReading','scheduleReading','restoreReading','visibleReadingAnchor','loadEarlier'].map(readerMethod).join('\n') + '}'))(
       readingAnchorIndex,Frame,{Bottom:1},{START:1},{vp:v=>v},DirectionReadingCoordinator,DirectionReadingMemory);
 
@@ -382,9 +386,11 @@ test('manual scrolling immediately offers the jump, and a later update marks it 
   assert.equal(view.atEnd,true,'relayout and programmatic offsets keep the tail attached');
   view.userScroll(-20,source.DRAG);view.markLatest([{id:'older'},row]);
   assert.equal(view.atEnd,false);assert.equal(view.unseenLatest,false,'prepending does not mark the latest as unread');
-  const overlay = sourceTextBetween('if (this.jumpAvailable || this.unseenLatest || (!this.atEnd && this.lines.length > 0))', ".id('chat.latest')");
-  assert.match(overlay, /Button\(\{ type: ButtonType.Normal/);
-  assert.doesNotMatch(overlay, /if \(this.unseenLatest/);
+  const latestSlot = sourceTextBetween('@LocalBuilder readingLatestSlot()', '@LocalBuilder latestControl()');
+  assert.ok(latestSlot.includes('if (this.reading.jumpAvailable || this.reading.unseenLatest || (!this.reading.atEnd && this.lines.length > 0))'));
+  assert.match(overlaySource, /this\.latestControl\(\)/);
+  assert.match(sourceTextBetween('struct TranscriptLatest', ".id('chat.latest')"), /Button\(\{ type: ButtonType.Normal/);
+  assert.doesNotMatch(latestSlot, /if \(this\.reading\.unseenLatest/);
   view.model.messages[0].text+=' delta';view.markLatest([row]);
   assert.equal(view.unseenLatest,true,'a streamed extension of the same message counts');
   view.scroller.isAtEnd=()=>true;view.reachedLatest();assert.equal(view.atEnd,true);assert.equal(view.unseenLatest,false);
@@ -392,7 +398,7 @@ test('manual scrolling immediately offers the jump, and a later update marks it 
 
 test('work disclosure restores only the selected chat even when two turns have the same id', async () => {
  const Work = new Function('Wire', 'return ' + stripTypeScriptTypes(
-   'class Work {' + hostMethod('syncWork') + hostMethod('toggleWork') + '}'))({
+   'class Work {' + messageMethod('syncWork') + messageMethod('toggleWork') + '}'))({
    parse: JSON.parse, strings: (data, key) => data[key], payload: (keys, values) => ({ [keys[0]]: values[0] }),
  });
  const view = new Work(), reads = [], writes = [];
@@ -466,7 +472,7 @@ test('unchanged cursor stops the pager and leaves a retryable status',async()=>{
 test('an open plan follows its retained anchor when a history page prepends new rows', () => {
   class Line { constructor(id) { this.id = id; } }
   const View = new Function('ConversationLine', 'planPinned', 'planPosition',
-    'return ' + stripTypeScriptTypes('class View { get reading() { return this; }' + hostMethod('insertTimelinePlan') + '}'))(Line, planPinned, planPosition);
+    'return ' + stripTypeScriptTypes('class View { get reading() { return this; }' + messageMethod('insertTimelinePlan') + '}'))(Line, planPinned, planPosition);
   const plan = { sourceId: '', done: 0, total: 1 };
   const view = Object.assign(new View(), {
     model: { target: () => 'chat', turnWorking: () => false },
@@ -519,7 +525,7 @@ test('returning to an expanded process restores its tool line and offset without
   const result={id:'result',itemId:'result',processIds:['tool'],leadIds:['tool']};
   const rows=[{readingId:'message:tool',message:{id:'tool',itemId:'tool',work:{}}},
     {readingId:'message:result',message:result}];
-  const Project=new Function('ConversationLine','return '+stripTypeScriptTypes('class Project {'+hostMethod('processLines')+'}'))(
+  const Project=new Function('ConversationLine','return '+stripTypeScriptTypes('class Project {'+messageMethod('processLines')+'}'))(
     class { constructor(id){ this.id=id; this.readingId=id; } });
   const project=()=>Project.prototype.processLines.call(v,rows);
   v.model.messages=rows.map(row=>row.message);
@@ -877,12 +883,13 @@ test('dragging within a single tall last log row holds incoming updates until re
 
 test('talkMode unmounts trailing dictation control and releases full composer width', () => {
   const voiceHostSource = readFileSync(new URL('../entry/src/main/ets/components/ConversationVoiceHost.ets', import.meta.url), 'utf8');
-  assert.match(source, /restingComposerSize\(this\.environment\.fontScale,\s*this\.environment\.isCompactSlab\)/);
-  assert.match(source, /if\s*\(this\.hasInlineDictation\(\) && this\.canShowDictation\(\)\)\s*\{\s*this\.composerDictationControl\(true\)/);
+  assert.match(dockSource, /restingComposerSize\(this\.environment\.fontScale,\s*this\.environment\.isCompactSlab\)/);
+  assert.match(source, /if\s*\(this\.dock\.hasInlineDictation\(\) && this\.canShowDictation\(\)\)\s*\{\s*this\.composerDictationControl\(true\)/);
   assert.match(source, /canShowDictation\(\): boolean \{ return !this\.voiceHost\.talkMode \|\| this\.expandedComposer\(\) \|\| !this\.composerAvailable\(\); \}/);
   assert.match(voiceHostSource, /PhoneDictationControl\(/);
-  assert.match(source, /const micWidth = !this\.hasInlineDictation\(\) \|\|\s*\(this\.voiceHost\?\.talkMode && !explicitlyExpanded && this\.composerAvailable\(\)\) \? 0 : size;/);
-  assert.match(source, /if\s*\(!this\.expandedComposer\(\)\s*&&\s*trailing\s*<=\s*0\)\s*return\s*0;/);
+  assert.match(source, /talkMode: \(\): boolean => this\.voiceHost\.talkMode/);
+  assert.match(dockSource, /const micWidth = !this\.hasInlineDictation\(\) \|\|\s*\(this\.host\.talkMode\(\) && !explicitlyExpanded && this\.composerAvailable\(\)\) \? 0 : size;/);
+  assert.match(dockSource, /if\s*\(!this\.expandedComposer\(\)\s*&&\s*trailing\s*<=\s*0\)\s*return\s*0;/);
   assert.match(source, /constraintSize\(\{\s*minHeight:\s*Tokens\.controlCompact\s*\}\)/);
 });
 

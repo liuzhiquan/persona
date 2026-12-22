@@ -6,7 +6,7 @@ import (
 	"os/exec"
 
 	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
-	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 )
 
 // codexRunHome keeps the node method used by the codex home discovery tests;
@@ -21,9 +21,9 @@ func (n *Node) codexExecDeps() modelpool.CodexExecDeps {
 
 // codexResolvePorts supplies the node-owned source attribution, shim rewrite
 // and symlink guard operations the command-resolution core needs.
-func (n *Node) codexResolvePorts() modelpool.CodexResolvePorts {
+func (n *Node) codexResolvePorts(ctx context.Context) modelpool.CodexResolvePorts {
 	return modelpool.NewCodexResolvePorts(
-		func() []string { return modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin) },
+		func() []string { return modelSourceEnvironment(sourceproxy.SourceOrBackground(ctx), n.bin) },
 		codexStartProgram,
 		guardCodexWritableSymlinks,
 		codexModelSource,

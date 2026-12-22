@@ -165,18 +165,20 @@ class SourceRebuildTests(unittest.TestCase):
                 rebuild.check_source_assets(self.root, "example", unpacked, self.config)
             icon.write_bytes(b"synthetic vector")
 
-    def test_required_gate_includes_all_source_matrix_results(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("needs: [check, source-plan, source-rebuild]", workflow)
-        self.assertIn("SOURCE_REBUILD_RESULT: ${{ needs.source-rebuild.result }}", workflow)
-        self.assertIn('if [ "$SOURCE_REBUILD_RESULT" != success ]; then', workflow)
-        self.assertIn("fail-fast: false", workflow)
-        self.assertIn("max-parallel: 4", workflow)
-        block = workflow.split("  source-rebuild:\n", 1)[1].split("  ci-required:\n", 1)[0]
-        self.assertIn("overwrite: true", block)
-        self.assertNotIn("cache:", block)
-        self.assertNotIn("HOME:", block)
-        self.assertNotIn("continue-on-error", block)
+    def test_monorepo_ci_keeps_source_rebuild_guards(self):
+        workflow = (ROOT / ".github/workflows/extensions-ci.yml").read_text()
+        self.assertIn("      - 'scripts/extensions/**'", workflow)
+        guards = workflow.split("  guards:\n", 1)[1].split("  test-extension:\n", 1)[0]
+        self.assertIn("python3 -I scripts/extensions/source-rebuild.py plan", guards)
+        self.assertNotIn("scripts/source-rebuild.py", guards)
+        self.assertNotIn("continue-on-error", guards)
+        pipeline = (ROOT / "scripts/extensions/ci.sh").read_text()
+        self.assertIn("python3 -I scripts/extensions/test-source-rebuild.py", pipeline)
+        self.assertIn("python3 -I scripts/extensions/source-rebuild.py plan", pipeline)
+        self.assertIn("go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12", pipeline)
+        self.assertIn(".github/workflows/extensions-ci.yml", pipeline)
+        self.assertIn(".github/workflows/extensions-publish.yml", pipeline)
+        self.assertNotIn("scripts/test-source-rebuild.py", pipeline)
 
 
 if __name__ == "__main__":

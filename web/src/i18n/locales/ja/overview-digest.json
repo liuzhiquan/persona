@@ -4,10 +4,10 @@
   "clusters_title": "テーマクラスター",
   "axis": "グループ化",
   "axis_category": "カテゴリ",
-  "axis_direction": "ディレクション",
+  "axis_direction": "担当ディレクション",
   "axis_project": "プロジェクト",
   "cluster_ungrouped": "未分類",
-  "cluster_total": "{count} 件",
+  "cluster_total": "全 {count} 件（終了分を含む）",
   "cluster_open": "{count} 件進行中",
   "cluster_needs_you": "{count} 件があなた待ち",
   "show_history": "履歴を表示（{count}）",
@@ -62,5 +62,8 @@
   "duration_days": "{count}日",
   "duration_hours": "{count}時間",
   "duration_minutes": "{count}分",
-  "duration_seconds": "{count}秒"
+  "duration_seconds": "{count}秒",
+  "recheck_badge": "古い可能性あり · まだ必要か確認",
+  "status_label": "現在：{status}",
+  "owner_label": "担当：{name}"
 }

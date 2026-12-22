@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -164,6 +165,9 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 	s.todos.writing.Unlock()
 	s.todoRowSet(ctx, doneKeys)
 	s.refreshTodoFreshness(ctx, id)
+	if externalRunActive(&normalized) {
+		s.syncRolePipelineTaskReview(ctx, out, rolepipeline.TaskReviewTakenOver, "", now)
+	}
 	if signal.Key != "" && s.externalRunFollowUpCurrent(signal) && !s.externalRunFollowUpPaused(ctx, signal) {
 		s.signal(signal)
 	}

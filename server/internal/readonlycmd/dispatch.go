@@ -106,6 +106,13 @@ func (policy scope) safeReadonlyPersonaTool(args []string, cwd string) bool {
 		return false
 	}
 	toolArgs := rest[1:]
+	// A report retry must pass the same payload and file checks as the initial submission.
+	if rest[0] == "report_to_supervisor" && len(toolArgs) >= 3 && toolArgs[0] == "--op-id" {
+		if !nodeproto.ValidReportOpID(toolArgs[1]) {
+			return false
+		}
+		toolArgs = toolArgs[2:]
+	}
 	switch len(toolArgs) {
 	case 0:
 		return true

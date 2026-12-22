@@ -30,6 +30,8 @@ import { loadPages } from "../../lib/lazy-page";
 import { resetSourceConversationsForTest } from "../../lib/messaging-sources";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore } from "../../lib/store";
+import { NotificationsPage } from "./NotificationsPage";
+import { SettingsAdvancedReveal } from "../settings/SettingsParts";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +50,80 @@ const flush = async (times = 10) => {
     });
   }
 };
+
+function soundQuietGroup() {
+  const group = host.querySelector<HTMLElement>('[data-settings-group="notify-sound-quiet"]');
+  expect(group).not.toBeNull();
+  return group!;
+}
+
+function soundQuietToggle() {
+  const toggle = soundQuietGroup().querySelector<HTMLButtonElement>(
+    '[data-group-title] button[aria-expanded]',
+  );
+  expect(toggle).not.toBeNull();
+  return toggle!;
+}
+
+function expectSoundQuietOpen(open: boolean) {
+  expect(soundQuietToggle().getAttribute("aria-expanded")).toBe(String(open));
+  const body = soundQuietGroup().querySelector(".rounded-card");
+  expect(body).not.toBeNull();
+  expect(body!.closest("[inert]") !== null).toBe(!open);
+}
+
+async function expandSoundQuiet() {
+  const toggle = soundQuietToggle();
+  if (toggle.getAttribute("aria-expanded") !== "true") {
+    await act(async () => toggle.click());
+    await flush();
+  }
+  expectSoundQuietOpen(true);
+}
+
+async function settleSoundQuietFold() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await flush();
+}
+
+function installNotificationFoldApi(prefs: Record<string, unknown> = {}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/devices/") && url.includes("/prefs")) {
+        return json({
+          input: true,
+          done: "long",
+          long_turn_seconds: 30,
+          quiet: { enabled: false, start: "23:00", end: "07:00" },
+          ...prefs,
+        });
+      }
+      if (url.includes("/push/ln-mode")) return json({ enabled: false });
+      if (url.includes("/assistant/urgent-call")) {
+        return json({ can_write: true, settings: { ring_computers: false } });
+      }
+      if (url.includes("/api/v1/messaging")) return json({ sources: [] });
+      return json({});
+    }),
+  );
+}
+
+async function renderNotifications(path = "/settings?tab=notifications") {
+  history.replaceState(null, "", path);
+  await act(async () => {
+    root.render(
+      <Suspense fallback={null}>
+        <SettingsV2Shell onToggleSidebar={() => {}} />
+      </Suspense>,
+    );
+  });
+  await act(async () => vi.dynamicImportSettled());
+  await flush(12);
+}
 
 function installMockObservers(scrollerWidth = 1052) {
   class FakeResizeObserver {
@@ -195,6 +271,14 @@ describe("Settings v2 NotificationsPage", () => {
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(tocItems).toEqual(titles);
 
+    // Everyday Browser and Agent controls stay direct; only the two low-frequency groups have folds.
+    expect(host.querySelector('[data-settings-group="system"] [data-group-title] button[aria-expanded]')).toBeNull();
+    expect(host.querySelector('[data-settings-group="done"] [data-group-title] button[aria-expanded]')).toBeNull();
+    expect(soundQuietGroup().querySelector("[data-settings-group]")).toBeNull();
+    expectSoundQuietOpen(false);
+    expect(host.querySelector('[data-settings-group="messages-sources"] [data-group-title] button[aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
+    await expandSoundQuiet();
+
     // Card 1: Browser notifications switch enables Always show switch.
     const sysSwitch = host.querySelector<HTMLButtonElement>(
       '[data-settings-row="notify-system"] [role="switch"]',
@@ -282,6 +366,135 @@ describe("Settings v2 NotificationsPage", () => {
     expect(feishuSwitch.getAttribute("aria-checked")).toBe("false");
   });
 
+  it.each([
+    {
+      case: "Alert sound is enabled",
+      sound: true,
+      quiet: { enabled: false, start: "23:00", end: "07:00" },
+    },
+    {
+      case: "Quiet hours are enabled",
+      sound: false,
+      quiet: { enabled: true, start: "23:00", end: "07:00" },
+    },
+    {
+      case: "Quiet hours have custom times while disabled",
+      sound: false,
+      quiet: { enabled: false, start: "22:30", end: "06:45" },
+    },
+  ])("reveals Sound & Quiet Hours when $case", async ({ sound, quiet }) => {
+    if (sound) localStorage.setItem("persona.attentionSound", "1");
+    installNotificationFoldApi({ quiet });
+    await renderNotifications();
+
+    expectSoundQuietOpen(true);
+    expect(
+      soundQuietGroup().querySelector('[data-settings-row="notify-sound"]')!.closest("[inert]"),
+    ).toBeNull();
+    expect(
+      soundQuietGroup().querySelector('[data-settings-row="notify-quiet"]')!.closest("[inert]"),
+    ).toBeNull();
+    if (quiet.enabled) {
+      const fields = [...soundQuietGroup().querySelectorAll('input[type="time"]')];
+      expect(fields).toHaveLength(2);
+      expect(fields.every((field) => field.closest("[inert]") === null)).toBe(true);
+    }
+  });
+
+  it.each([
+    "notify-sound-quiet",
+    "notify-sound",
+    "notify-quiet",
+    "notify-quiet-start",
+    "notify-quiet-end",
+  ])("reveals Sound & Quiet Hours for a direct #%s link", async (anchor) => {
+    installNotificationFoldApi();
+    await renderNotifications(`/settings?tab=notifications#${anchor}`);
+
+    expectSoundQuietOpen(true);
+    expect(
+      soundQuietGroup().querySelector('[data-settings-row="notify-quiet"]')!.closest("[inert]"),
+    ).toBeNull();
+    if (!["notify-sound-quiet", "notify-quiet-start", "notify-quiet-end"].includes(anchor)) {
+      const row = soundQuietGroup().querySelector(`[data-settings-row="${anchor}"]`);
+      expect(row, anchor).not.toBeNull();
+      expect(row!.closest("[inert]"), anchor).toBeNull();
+    }
+  });
+
+  it("reveals Alert sound from a Settings search result", async () => {
+    await initI18n("zh-Hans");
+    installNotificationFoldApi();
+    await renderNotifications("/settings");
+
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        search,
+        t("settings-notifications.sound"),
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+    const result = [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")].find(
+      (button) => button.textContent?.includes(t("settings-notifications.sound")),
+    );
+    expect(result).not.toBeUndefined();
+    await act(async () => result!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(location.search + location.hash).toBe("?tab=notifications#notify-sound");
+    expectSoundQuietOpen(true);
+    expect(
+      soundQuietGroup().querySelector('[data-settings-row="notify-sound"]')!.closest("[inert]"),
+    ).toBeNull();
+  });
+
+  it("reveals Sound & Quiet Hours for the Modified only reveal signal", async () => {
+    installNotificationFoldApi();
+    history.replaceState(null, "", "/settings?tab=notifications");
+    await act(async () => {
+      root.render(
+        <SettingsAdvancedReveal.Provider value={true}>
+          <NotificationsPage />
+        </SettingsAdvancedReveal.Provider>,
+      );
+    });
+    await flush();
+
+    expectSoundQuietOpen(true);
+  });
+
+  it("keeps configured details visible while the Modified only filter is active", async () => {
+    localStorage.setItem("persona.attentionSound", "1");
+    installNotificationFoldApi();
+    await renderNotifications();
+    expectSoundQuietOpen(true);
+
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
+    await flush();
+
+    expect(host.querySelector("[data-settings-modified-filter]")?.getAttribute("aria-pressed")).toBe("true");
+    expectSoundQuietOpen(true);
+  });
+
+  it("respects a manual fold with non-default quiet hours through an unrelated preference save", async () => {
+    installNotificationFoldApi({ quiet: { enabled: true, start: "23:00", end: "07:00" } });
+    await renderNotifications("/settings?tab=notifications#notify-sound");
+    expectSoundQuietOpen(true);
+
+    await act(async () => soundQuietToggle().click());
+    await settleSoundQuietFold();
+    expectSoundQuietOpen(false);
+
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios).toHaveLength(3);
+    await act(async () => radios[2].click());
+    await flush();
+    expectSoundQuietOpen(false);
+  });
+
   it("handles hub prefs load failure with retry and unsupported low-distraction cleanly while keeping Alert sound usable", async () => {
     let prefsCalls = 0;
     vi.stubGlobal(
@@ -314,7 +527,8 @@ describe("Settings v2 NotificationsPage", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Alert sound works even when hub prefs failed.
+    // Alert sound works even when hub prefs failed; the load error reveals its group.
+    expectSoundQuietOpen(true);
     const soundSwitch = host.querySelector<HTMLButtonElement>(
       '[data-settings-row="notify-sound"] [role="switch"]',
     )!;

@@ -2,6 +2,7 @@ package page
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -142,33 +143,50 @@ func (p *Page) writeAction(ctx context.Context, r *ext.UIRequest, s state, kind 
 			return &wire.ActionResult{View: p.write(ctx, r, s, problem)}, nil
 		}
 		s.Preview = true
+		s.Epoch = p.c.AuthEpoch()
 		return &wire.ActionResult{View: p.write(ctx, r, s, "")}, nil
 	}
 	// send
 	if !s.Preview {
 		return &wire.ActionResult{View: p.write(ctx, r, s, ""), Toast: "先预览再发"}, nil
 	}
+	if s.Epoch == 0 || s.Epoch != p.c.AuthEpoch() {
+		s.Preview, s.Epoch = false, 0
+		return &wire.ActionResult{View: p.write(ctx, r, s, ""), Toast: "GitHub 账号或登录已切换，请重新预览"}, nil
+	}
 	if problem := p.check0(ctx, &s); problem != "" {
 		s.Preview = false
 		return &wire.ActionResult{View: p.write(ctx, r, s, problem)}, nil
 	}
+	if s.Epoch != p.c.AuthEpoch() {
+		s.Preview, s.Epoch = false, 0
+		return &wire.ActionResult{View: p.write(ctx, r, s, ""), Toast: "GitHub 账号或登录已切换，请重新预览"}, nil
+	}
+	// The connector checks this generation again immediately before the external request, so a switch during
+	// the final detail/head read cannot send the old preview through the newly selected account.
+	writeCtx := github.WithAuthEpoch(ctx, s.Epoch)
 	var err error
 	switch s.W {
 	case "comment":
-		_, err = p.c.PostComment(ctx, s.Repo, s.Number, s.Body)
+		_, err = p.c.PostComment(writeCtx, s.Repo, s.Number, s.Body)
 	case "review":
-		_, err = p.c.PostReview(ctx, s.Repo, s.Number, s.Event, s.Body)
+		_, err = p.c.PostReview(writeCtx, s.Repo, s.Number, s.Event, s.Body)
 	case "line":
-		_, err = p.c.PostLineComment(ctx, s.Repo, s.Number, s.Path, s.Line, s.Side, s.Body)
+		_, err = p.c.PostLineComment(writeCtx, s.Repo, s.Number, s.Path, s.Line, s.Side, s.Body)
 	case "reply":
-		_, err = p.c.PostReply(ctx, s.Repo, s.Number, s.ID, s.Body)
+		_, err = p.c.PostReply(writeCtx, s.Repo, s.Number, s.ID, s.Body)
 	case "merge":
-		_, err = p.c.Merge(ctx, s.Repo, s.Number, s.Event, s.Ref)
+		_, err = p.c.Merge(writeCtx, s.Repo, s.Number, s.Event, s.Ref)
 	default:
 		return nil, nil
 	}
 	if err != nil {
-		return &wire.ActionResult{View: p.write(ctx, r, s, github.Scrub(err.Error())), Toast: "没有发出"}, nil
+		problem := github.Scrub(err.Error())
+		if errors.Is(err, github.ErrAccountChanged) {
+			s.Preview, s.Epoch = false, 0
+			problem = "GitHub 账号或登录已切换，请重新预览后再发"
+		}
+		return &wire.ActionResult{View: p.write(ctx, r, s, problem), Toast: "没有发出"}, nil
 	}
 	p.c.ForgetDetail(s.Repo, s.Number)
 	p.invalidate()

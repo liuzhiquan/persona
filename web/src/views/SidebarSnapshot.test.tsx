@@ -3,6 +3,7 @@
 // says it is the last list and from when, its ⋯ changes nothing while the hub has not answered, and the hub's list
 // replaces it for good.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -32,6 +33,7 @@ const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   localStorage.setItem("persona.token", "token");
   localStorage.setItem("persona.agentGrouping", "machine");
   resetAgentsSnapshot();

@@ -2,6 +2,7 @@
 // Code projects is a projection over the same Assistant and Agent rows (#22416): switching lenses changes placement,
 // not routes, row actions, pinned directions, tag groups or the saved ordinary Agent grouping.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -154,6 +155,7 @@ async function render(paged: boolean, labs = true, options: { dimensions?: boole
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   arrange.down.mockReset();
   arrange.preload.mockReset();

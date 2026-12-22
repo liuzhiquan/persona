@@ -18,9 +18,9 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func newUUID() string {
@@ -377,7 +377,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			// Every engine alike: pi comes back through its runtime (pi.go), agy through its companion (agystopped.go).
 			return nil, refusal("work_agent_resume", i18n.T(i18n.From(ctx), "rpc-errors.work_agent_resume"), nil)
 		}
-		return n.startWorkAgentWithConfig(ctx, launch, cwd, launcher, work, execution.Model, effort, mode, prompt, ws, tabName, "", execution.Orchestrator)
+		return n.startWorkAgentWithConfig(withAgyModelSource(ctx, execution.Source), launch, cwd, launcher, work, execution.Model, effort, mode, prompt, ws, tabName, "", execution.Orchestrator)
 	}
 	if kind != "claude" { // start_agent.go
 		if mode != "" || effort != "" {
@@ -585,6 +585,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		return nil, b.CwdMismatch()
 	}
 	n.bindPane(pane, id)
+	n.state.confirmPaneRun(id, pane, n.bootAt)
 	n.starts.recovered(id)
 	_ = launch.NameAgent(ctx, created.Pane, "j-"+id[:6])
 	spec.Mode, spec.PlanThen, spec.DispatchReadonly = resumeMode, planThen, enforceReadonly // it resumes in the mode it started in (claudeResumeArgv, #18250)
@@ -1009,6 +1010,9 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	if !live {
 		if mine {
 			_, err := n.closeAfterExit(ctx, id, st, before)
+			if err == nil {
+				n.readonlyRegistry().RevokeSession(id)
+			}
 			return err
 		}
 		return failure("close_not_in_terminal", i18n.T(i18n.From(ctx), "rpc-errors.close_not_in_terminal"), nil)
@@ -1019,7 +1023,11 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	}
 	confirmGone := func() error {
 		paneGone = true
-		return n.confirmHerdrPaneGone(ctx, id, a.PaneID)
+		if err := n.confirmHerdrPaneGone(ctx, id, a.PaneID); err != nil {
+			return err
+		}
+		n.readonlyRegistry().RevokeSession(id)
+		return nil
 	}
 	if before != nil {
 		if err := before(); err != nil {
@@ -1027,7 +1035,7 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		}
 	}
 	if ref.Kind == host.Herdr {
-		if err := n.saveFinishedTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id); err != nil {
+		if err := nodekit.SaveTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id, n.dir, writeFileAtomic); err != nil {
 			if herdr.IsPaneNotFound(err) {
 				return confirmGone()
 			}
@@ -1061,6 +1069,9 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	if herdr.IsPaneNotFound(err) {
 		return confirmGone()
 	}
+	if err == nil {
+		n.readonlyRegistry().RevokeSession(id)
+	}
 	return err
 }
 
@@ -1085,8 +1096,12 @@ func (n *Node) exitAgent(ctx context.Context, id string) error {
 	defer n.state.stopped(id, proto.StopExit)
 	a, ok := n.agent(id)
 	if !ok {
+		n.readonlyRegistry().RevokeSession(id)
 		return nil
 	}
 	_, err := n.quitAgent(ctx, id, a.PaneID)
+	if err == nil {
+		n.readonlyRegistry().RevokeSession(id)
+	}
 	return err
 }

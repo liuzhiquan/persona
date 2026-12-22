@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/triage"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -616,7 +617,8 @@ func (a *sortRun) create(ctx context.Context, it *sortItem, step modapi.OwnerWor
 	}
 	title := textfmt.Cut(oneLine(cmpOr(step.Title, strings.Trim(it.Title, "“”"))), newTitleMost)
 	task := sortTaskID(it.Ref, a.s.ID, it.Tries)
-	if err := a.p.host.CreateTask(ctx, task, title, lines[0].Text, ""); err != nil {
+	origin, directionID := triage.LineOriginDirection(ctx, a.st, lines[0])
+	if err := a.p.host.CreateTask(ctx, task, title, lines[0].Text, "", origin, directionID); err != nil {
 		return "", err
 	}
 	e := sortEntry{Do: string(modapi.OwnerWordsSortCreate), Task: task, TaskTitle: title, Why: why, Owner: true}

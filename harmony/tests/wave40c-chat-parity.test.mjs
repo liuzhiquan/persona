@@ -416,20 +416,24 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
   assert.ok(convLines < 7050, `Expected Conversation.ets strictly < 7050 lines, got ${convLines}`);
   assert.ok(convLines <= 7045, `Expected Conversation.ets <= 7045 lines, got ${convLines}`);
 
-  assert.match(convSrc, /CardReplyAttachedList|CardReplyReceiptRow|CardReplyOutboxLabel/);
-  assert.match(convSrc, /QuoteBarView/);
-  assert.match(convSrc, /splitSentQuotes/);
-  assert.match(convSrc, /SideRequestLabel/);
+  const rowSrc = readEts('components/ConversationMessageRow.ets');
+  const messages = readEts('models/ConversationMessages.ets');
+  assert.match(convSrc, /CardReplyAttachedList/);
+  assert.match(rowSrc, /CardReplyReceiptRow/);
+  assert.match(rowSrc, /CardReplyOutboxLabel/);
+  assert.match(rowSrc, /QuoteBarView/);
+  assert.match(messages, /splitSentQuotes/);
+  assert.match(rowSrc, /SideRequestLabel/);
   assert.match(convSrc, /BackgroundTasksBlockerBanner/);
   assert.match(convSrc, /PromptCacheExpiryBanner/);
-  assert.match(convSrc, /chat_reply_files_count/);
+  assert.match(rowSrc, /chat_reply_files_count/);
   const footerSrc = readEts('components/ConversationMessageFooter.ets');
   assert.match(footerSrc, /padding\(\{\s*top:\s*Tokens\.spaceM\s*\}\)/);
   assert.match(footerSrc, /responseRegion\(ButtonStyles\.barTouchRegion\(Tokens\.controlBar\)\)/);
-  assert.match(convSrc, /cardReplyAttachedKey/);
-  assert.match(convSrc, /cardReplyReceiptKey/);
-  assert.match(convSrc, /private jumpToCardLine\([^}]*this\.reading\.atEnd\s*=\s*false;\s*this\.reading\.scroller\.scrollToIndex\(/);
-  assert.match(convSrc, /if\s*\(this\.model\.selected\.kind === 'session'\)[\s\S]*?candidates\[i\]\.refusalFallback = meta/);
+  assert.match(messages, /cardReplyAttachedKey/);
+  assert.match(messages, /cardReplyReceiptKey/);
+  assert.match(convSrc, /private jumpToCardLine\([^}]*this\.reading\.atEnd\s*=\s*false;\s*try\s*\{\s*this\.reading\.scroller\.scrollToIndex\(/);
+  assert.match(messages, /if\s*\(this\.model\.selected\.kind === 'session'\)[\s\S]*?candidates\[i\]\.refusalFallback = meta/);
   // Check each render path separately: duplicate calls in one cannot cover another.
   const transcriptSrc = readEts('components/ConversationTranscriptList.ets');
   for (const [start, end] of [['.each(', ".template('message'"], [".template('card'", ".template('decision'"]]) {
@@ -438,7 +442,7 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
     assert.ok(from >= 0 && until > from, `missing transcript branch ${start}`);
     assert.match(transcriptSrc.slice(from, until), /if \(this\.cardReplyAttached\(entry\.item\.id\)\.length > 0\) CardReplyAttachedList\(\{ items: this\.cardReplyAttached\(entry\.item\.id\), cardId: entry\.item\.id/);
   }
-  assert.match(convSrc, /if \(entry\.item\.message!\.role === 'assistant' && this\.cardReplyAttached\(entry\.item\.id\)\.length > 0\) CardReplyAttachedList\(/);
+  assert.match(convSrc, /if \(entry\.item\.message!\.role === 'assistant' && this\.messages\.cardReplyAttached\(entry\.item\.id\)\.length > 0\) CardReplyAttachedList\(/);
 
   const branchViewsSrc = readEts('components/BranchHistoryViews.ets');
   assert.match(branchViewsSrc, /branch_viewing_readonly_uncounted/);
@@ -461,8 +465,9 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
   assert.match(quoteBarSrc, /@Monitor\('messageId'\)/);
 
   const clientModelSrc = readEts('models/ClientModel.ets');
-  assert.match(clientModelSrc, /OwnSendsBook/);
-  assert.match(clientModelSrc, /restorableTextForOwnSend/);
+  const messagingSrc = readEts('models/ClientMessagingController.ets');
+  assert.match(messagingSrc, /OwnSendsBook/);
+  assert.match(messagingSrc, /restorableTextForOwnSend/);
   assert.match(clientModelSrc, /filterWithdrawnItems/);
   assert.match(clientModelSrc, /parseAssistantActionSource/);
   assert.match(clientModelSrc, /extractSideRequest/);
@@ -486,6 +491,9 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
     'components/MarkdownText.ets',
     'components/AgentListPage.ets',
     'components/Conversation.ets',
+    'components/ConversationMessageRow.ets',
+    'components/ConversationStreamOverlay.ets',
+    'models/ConversationMessages.ets',
     'components/ConversationTranscriptList.ets'
   ];
   function extractCallArgs(src, startIdx) {

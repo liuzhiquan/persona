@@ -21,9 +21,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/actionbatch"
-	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
+	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -103,6 +104,9 @@ type gateProxy struct {
 
 	// reporting holds a slot for each report to the manager in flight (gateReportsMax).
 	reporting chan struct{}
+
+	// sp is the lazy loopback attribution proxy sharing this gateProxy's owner lifecycle.
+	sp sourceproxy.Lazy
 }
 
 // gateSessionKey identifies one idempotent session-scoped proxy lease.
@@ -392,6 +396,7 @@ func (p *gateProxy) releaseSessions(sessions []string) {
 	if p == nil || len(sessions) == 0 {
 		return
 	}
+	p.sp.ReleaseSessions(sessions)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.sessionLeases) == 0 {
@@ -485,6 +490,7 @@ func (p *gateProxy) remoteSession(session string) bool {
 
 // close stops listening (tests; the node's proxy lives as long as the node).
 func (p *gateProxy) close() {
+	defer p.sp.Close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ln != nil {

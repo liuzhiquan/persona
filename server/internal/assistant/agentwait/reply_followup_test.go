@@ -73,8 +73,8 @@ func TestReplyWakeHandoverKeepsLegacyPayloadAndAdditionalPolicies(t *testing.T) 
 	}
 	var deferredOnly ReplyWakeHandoverBatch
 	deferredOnly = deferredOnly.WithPolicyBatch(deferred)
-	if len(deferredOnly.Targets()) != 0 || len(deferredOnly.AllBatches()) != 1 {
-		t.Fatalf("an old reader would see deferred work as an immediate batch: %+v", deferredOnly)
+	if len(deferredOnly.Targets()) != 1 || len(deferredOnly.AllBatches()) != 1 {
+		t.Fatalf("legacy mirror or exact deferred restore was lost: %+v", deferredOnly)
 	}
 }
 

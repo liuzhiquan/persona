@@ -1,11 +1,23 @@
 package sessionlist
 
 import (
+	"context"
 	"maps"
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
+
+// QueryContext is Query as the sessions list's collect phase, a span in a traced request (telemetry.ListPhase,
+// #38442).
+func (i *Index) QueryContext(ctx context.Context, options Options) (Page, error) {
+	_, collected := telemetry.ListPhase(ctx, telemetry.ListSessions, telemetry.PhaseCollect)
+	page, err := i.Query(options)
+	collected(len(page.Sessions))
+	return page, err
+}
 
 // Query returns a full list or, with Since, collapsed changes since a retained
 // revision. Continuations are frozen: both their order and revision remain

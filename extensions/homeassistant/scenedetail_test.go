@@ -260,3 +260,49 @@ func TestWallEndsJoinWithoutGaps(t *testing.T) {
 		t.Errorf("ends moved or free ends reached: %+v", walls)
 	}
 }
+
+// Two faces of different colors in one plane flicker as the model turns: trim stands proud of the wall it covers, and a
+// sofa's base stays inside its arms.
+func TestSceneTrimIsNotInTheWallsPlane(t *testing.T) {
+	low := 1.8 // walls lower than the door, so the jambs reach the walls' tops
+	fix := detailFix()
+	fix.WallHeight = &low
+	type face struct {
+		axis       string
+		at         float64
+		u0, u1     float64
+		v0, v1     float64
+		color, mat string
+	}
+	for _, f := range []*sceneFix{detailFix(), fix} {
+		var faces []face
+		for _, s := range buildScene(detailScan(), f, nil).Shapes {
+			if s.Kind != wire.SceneShapeBox || s.Material == wire.SceneMaterialGlass || !(s.Wall || s.Color == frameColor || s.Color == windowFrame) {
+				continue
+			}
+			w, d := s.Size[0]/2, s.Size[1]/2
+			if s.Yaw != nil && math.Abs(math.Sin(*s.Yaw*math.Pi/180)) > 0.5 {
+				w, d = d, w
+			}
+			x, y, b, top := s.Center[0], s.Center[1], 0.0, *s.Top
+			if s.Bottom != nil {
+				b = *s.Bottom
+			}
+			faces = append(faces,
+				face{"-x", x - w, y - d, y + d, b, top, s.Color, s.Material}, face{"+x", x + w, y - d, y + d, b, top, s.Color, s.Material},
+				face{"-y", y - d, x - w, x + w, b, top, s.Color, s.Material}, face{"+y", y + d, x - w, x + w, b, top, s.Color, s.Material},
+				face{"+z", top, x - w, x + w, y - d, y + d, s.Color, s.Material})
+		}
+		if len(faces) == 0 {
+			t.Fatal("no walls or trim")
+		}
+		for i, a := range faces {
+			for _, b := range faces[i+1:] {
+				if a.axis == b.axis && a.color != b.color && math.Abs(a.at-b.at) < 0.003 &&
+					min(a.u1, b.u1)-max(a.u0, b.u0) > 0.01 && min(a.v1, b.v1)-max(a.v0, b.v0) > 0.01 {
+					t.Errorf("faces in one plane: %+v and %+v", a, b)
+				}
+			}
+		}
+	}
+}

@@ -27,6 +27,7 @@ type fakeNotifications struct {
 	reviews            map[string][]string // path -> one JSON object per review, served by per_page / page
 	notModified        bool                // answer 304 when If-Modified-Since comes
 	failPage           int                 // answer this page of the notifications with a 502
+	limitedPath        string              // answer this path with a Retry-After rate limit
 	rateLeft           string              // X-RateLimit-Remaining of 5000 (default 4000)
 	accountID          int
 	sinceSeen          []string
@@ -46,6 +47,12 @@ func (f *fakeNotifications) server(t *testing.T) *Connector {
 		w.Header().Set("X-RateLimit-Limit", "5000")
 		w.Header().Set("X-RateLimit-Remaining", cmp.Or(f.rateLeft, "4000"))
 		w.Header().Set("X-RateLimit-Reset", "9999999999")
+		if r.URL.Path == f.limitedPath {
+			w.Header().Set("Retry-After", "600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"message":"secondary rate limit"}`))
+			return
+		}
 		if tag := f.etags[r.URL.Path]; tag != "" && r.Method == http.MethodGet {
 			w.Header().Set("ETag", tag)
 			if r.Header.Get("If-None-Match") == tag {

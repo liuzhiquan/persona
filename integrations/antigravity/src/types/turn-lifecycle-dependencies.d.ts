@@ -29,4 +29,5 @@ declare module "*/runtime-sdk/lib/compat.js" {
 
 declare module "*/background.js" {
   export const nonDaemonShell: unique symbol;
+  export function backgroundNotice(content: unknown): string;
 }

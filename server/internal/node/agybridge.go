@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -136,30 +137,33 @@ func (n *Node) agyChannelFor(ctx context.Context, launcher string) (*agyChannelS
 	if len(rawEnv) == 0 && l.APIKey == "" {
 		return nil, nil
 	}
-	envMap := make(map[string]string, len(rawEnv)+1)
-	for _, kv := range rawEnv {
-		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
-			envMap[k] = v
-		}
-	}
-	return buildAgyChannelSpec(l.Name, l.Rev, envMap), nil
+	return panebind.NewChannelSpecFromEnvList(l.Name, l.Rev, rawEnv), nil
 }
 
 // agyChannelForRuntime keeps shell account settings on the local companion selected for Assistant.
 func (n *Node) agyChannelForRuntime(ctx context.Context, h *runtimeConn, launcher string) (*agyChannelSpec, error) {
+	var ch *agyChannelSpec
+	var err error
 	if strings.HasPrefix(launcher, agyProfilePrefix) {
 		if h != nil && !n.isBuiltinAgyRuntime(h) && !h.localAgyRuntime() {
 			return nil, errors.New("agy-profile: a local Antigravity companion is required")
 		}
-		return n.agyChannelFor(ctx, launcher)
-	}
-	if env, ok := discoveredAgyWrapperEnv(launcher); ok {
+		ch, err = n.agyChannelFor(ctx, launcher)
+	} else if env, ok := discoveredAgyWrapperEnv(launcher); ok {
 		if h == nil || h != n.runtimes.discoveredAgyAssistant() {
 			return nil, nil
 		}
-		return buildAgyChannelSpec(launcher, "", env), nil
+		ch = buildAgyChannelSpec(launcher, "", env)
+	} else {
+		ch, err = n.agyChannelFor(ctx, launcher)
 	}
-	return n.agyChannelFor(ctx, launcher)
+	if err != nil || ch == nil {
+		return ch, err
+	}
+	if src := sourceproxy.SourceFrom(ctx); src.Role != "" && h.supportsChannelScope() {
+		return panebind.ApplyChannelSource(n.sourceProxyLazy(), ch, src), nil
+	}
+	return ch, nil
 }
 
 func buildAgyChannelSpec(id, rev string, envMap map[string]string) *agyChannelSpec {

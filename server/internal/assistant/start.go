@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
@@ -674,6 +675,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		}
 	}
 	s.tonecards().Started(toneStart, res.SessionID) // "" when it failed
+	s.origins.holds.Answered(p.NewSessionID, callerror.StartNotSent(err))
 	if ctx.Value(appStartTimingKey{}) != nil {
 		s.interactiveTurnTiming("start_runtime", used, runtimeStart, err)
 	}
@@ -801,6 +803,8 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	}
 	if p.DMVisitor != "" { // a visitor's: noted under the id it is given before its computer is asked (and call keeps it), or not started
 		p.NewSessionID, ctx = cmp.Or(p.NewSessionID, newGuestSessionID()), requestrole.WithVisitor(ctx, p.DMVisitor)
+		s.origins.holds.Begin(p.NewSessionID) // a start known not to have reached its computer takes the note back
+		defer func() { s.originRelease(context.WithoutCancel(ctx), p.NewSessionID) }()
 		if err = s.noteOrigin(ctx, p.NewSessionID, convOrigin{MachineID: machine, Origin: p.Origin, Ref: p.OriginRef, Visitor: p.Visitor, DM: p.DMVisitor}); err != nil {
 			return proto.Session{}, err
 		}
@@ -817,12 +821,8 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	guestID := ""
 	guestAdopted := false
 	if p.GuestTools != nil {
-		if p.NewSessionID != "" {
-			guestID = p.NewSessionID
-		} else {
-			guestID = newGuestSessionID()
-			p.NewSessionID = guestID
-		}
+		p.NewSessionID = cmp.Or(p.NewSessionID, newGuestSessionID())
+		guestID = p.NewSessionID
 		// The conversation's MCP server can discover its tools before assistant.send returns. Register the guest's
 		// restriction first, as roomCreate does, so that first discovery is the declared list rather than an empty one.
 		if p.GuestHandoff != "" {
@@ -2202,7 +2202,7 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 		if err := s.models().ApplyPickedModel(ctx, p); err != nil {
 			return err
 		}
-	} else if err := preservePermissionMode(p, func() error { return def.Apply(ctx, p) }); err != nil {
+	} else if err := models.PreservePermissionMode(p, func() error { return def.Apply(ctx, p) }); err != nil {
 		return err
 	}
 	if purpose == models.PurposeMain {
@@ -2215,21 +2215,6 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 	}
 	if (hasPick || s.larkAgentConversation(ctx, machine, sid)) && (asked || picked) {
 		s.models().KeepSendPick(ctx, machine, sid, l, asked, picked, p)
-	}
-	return nil
-}
-
-// preservePermissionMode runs fn against an existing conversation's send params without letting a purpose's
-// configured permission_mode be injected into or overwrite the session's active permission mode.
-func preservePermissionMode(p map[string]any, fn func() error) error {
-	prevMode, hadMode := p["permission_mode"]
-	if err := fn(); err != nil {
-		return err
-	}
-	if hadMode {
-		p["permission_mode"] = prevMode
-	} else {
-		delete(p, "permission_mode")
 	}
 	return nil
 }
@@ -2253,7 +2238,7 @@ func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[str
 	if err := errors.Join(s.models().OtherKindPick(ctx, machine, sid, pick.Launcher), s.models().StalePickRefusal(ctx, machine, sid, pick, lang)); err != nil {
 		return err // a pick of another kind, or one out of the session's managed profile: nothing is sent
 	}
-	return preservePermissionMode(p, func() error {
+	return models.PreservePermissionMode(p, func() error {
 		return s.models().ApplyAndCheckPickFor(ctx, machine, s.conversationModelPurpose(ctx, machine, sid), p, pick)
 	})
 }

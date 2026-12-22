@@ -539,5 +539,18 @@
   "meetings_passcode_unreadable": "The saved passcode can’t be read. Book it again with its passcode.",
   "meetings_bookings_failed": "Couldn’t load your bookings. Nothing can be cancelled until they’re loaded.",
   "meetings_booking_changed": "This booking changed. Look at it again before cancelling.",
-  "meetings_cancel_late": "The meeting had already started, so Persona couldn’t cancel: it’s in the meeting."
+  "meetings_cancel_late": "The meeting had already started, so Persona couldn’t cancel: it’s in the meeting.",
+  "meetings_extension_sections": "Meetings from extensions",
+  "meet_today_title": "Today’s meetings",
+  "meet_today_empty": "No calendar meetings today.",
+  "meet_today_untitled": "Untitled meeting",
+  "meet_today_now": "Now",
+  "meet_today_join": "Join",
+  "meet_today_record": "Record",
+  "meet_today_recorded": "Recorded",
+  "meet_minutes_ready": "Minutes ready",
+  "meet_minutes_pending": "Writing minutes",
+  "meet_minutes_failed": "Minutes failed",
+  "meet_linked_event": "Calendar event",
+  "meet_linked_event_time": "Event {time}"
 }

@@ -44,8 +44,11 @@ import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
 import { getState, patchAssistant, refreshAssistant, reset, upsertSession } from "../lib/store";
 import { sidebarDerivedNav, writeSidebarDerivedNav } from "../lib/labs";
+import { clearSidebarLocate, locateInSidebar } from "../lib/sidebar-api";
+import { resetSidebarTimeSort, setSidebarTimeSort } from "../lib/sidebar-time-sort";
 import { t } from "../i18n";
-import type { Session } from "../lib/types";
+import type { AssistantInfo, Session } from "../lib/types";
+import { Icon } from "../ui/icons";
 import { POPOVER_POINTER_LEAVE_MS } from "./assistant/usePopoverPointerLeave";
 import { NAV_CONVERSATION_VIEW_ALL, SIDEBAR_CONVERSATIONS_REGION } from "./sidebar-placements";
 import { Sidebar } from "./shell/navigation/Sidebar";
@@ -62,12 +65,15 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
   let host: HTMLDivElement;
   let root: Root;
   let sidebar: { unarchived_chat_count: number } | null | undefined;
+  let profile: Partial<AssistantInfo>;
+  let conv: Session;
 
   beforeEach(() => {
     sidebar = undefined;
     localStorage.clear();
     reset();
-    const conv: Session = {
+    profile = {};
+    conv = {
       machine_id: "m1",
       manager: "assistant",
       session_id: "c1",
@@ -83,7 +89,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
       vi.fn((url: string) => {
         const path = new URL(url, "http://x").pathname;
         const body = path === "/api/v1/assistant"
-          ? { machine_id: "m1", main: "c1", name: "Assistant", conversations: [conv], sidebar }
+          ? { machine_id: "m1", main: "c1", name: "Assistant", conversations: [conv], sidebar, ...profile }
           : path === "/api/v1/machines"
             ? { machines: [{ id: "m1", name: "Hub", online: true }] }
             : {};
@@ -98,6 +104,8 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    clearSidebarLocate();
+    resetSidebarTimeSort();
     host.remove();
     vi.unstubAllGlobals();
     localStorage.clear();
@@ -116,19 +124,94 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect([...host.querySelectorAll("span[title]")].some((el) => el.textContent === String(count))).toBe(true);
   });
 
-  it("defaults to off and toggles cleanly between classic Sidebar and 3-tab SidebarDerived", async () => {
+  it("keeps spawned directions in Mine and shows pinned chats only once with orthogonal pins", async () => {
+    const chat = (id: string, origin = "spawned"): Session => ({ ...conv, session_id: id, title: id, origin, state: "unread" });
+    profile = {
+      sidebar_derived_nav: true,
+      conversation_pins_orthogonal: true,
+      leaders: ["lead", "scheduled-lead", "pinned-lead"],
+      pinned_conversations: ["pinned-lead", "pinned-chat"].map((conversation_id) => ({ conversation_id, machine_id: "m1" })),
+      conversations: [conv, chat("lead"), chat("scheduled-lead", "task"), chat("pinned-lead"), chat("pinned-chat"), chat("child")],
+    };
     await refreshAssistant();
-    expect(sidebarDerivedNav()).toBe(false);
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+
+    const panel = host.querySelector("[data-sidebar-chats-panel]")!;
+    const rows = () => [...panel.querySelectorAll('a[href^="/persona/"]')].map((a) => a.getAttribute("href")).sort();
+    expect(rows()).toEqual(["/persona/lead", "/persona/pinned-chat", "/persona/pinned-lead", "/persona/scheduled-lead"]);
+    expect(panel.querySelectorAll('[data-ui-placement="core/navigation.conversation-pinned-section"] a[href^="/persona/"]')).toHaveLength(2);
+    expect(host.querySelector('[data-primary-tab="chats"]')?.textContent).toBe(t("sidebar.camp_chats") + "5");
+    expect(panel.querySelector('[data-chat-sub-tab="tasks"] span')?.textContent).toBe("1");
+
+    await act(async () => { locateInSidebar({ key: "j:child" }); });
+    expect(rows()).toEqual(["/persona/child"]);
+    await act(async () => { locateInSidebar({ key: "j:lead" }); });
+    expect(panel.querySelector('[data-chat-sub-tab="mine"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(panel.querySelector('a[href="/persona/lead"]')).not.toBeNull();
+  });
+
+  it("lists automatic chats under Scheduled and keeps spawned continuations separate", async () => {
+    const origins = ["spawned", "task", "inbox", "lark_agent", "extension", "unknown"];
+    profile = {
+      sidebar_derived_nav: true,
+      conversation_pins_orthogonal: true,
+      leaders: ["continued"],
+      conversations: [
+        conv,
+        ...origins.map((origin) => ({ ...conv, session_id: origin, title: origin, origin })),
+        { ...conv, session_id: "continued", origin: "spawned", continued_from: "old" },
+        { ...conv, session_id: "archived", origin: "spawned", archived: true },
+        { ...conv, session_id: "aside", origin: "aside" },
+      ],
+    };
+    await refreshAssistant();
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+
+    const panel = host.querySelector("[data-sidebar-chats-panel]")!;
+    await act(async () => { panel.querySelector<HTMLButtonElement>('[data-chat-sub-tab="tasks"]')!.click(); });
+    expect(panel.querySelectorAll('a[href^="/persona/"]')).toHaveLength(origins.length);
+    for (const id of origins) expect(panel.querySelector(`a[href="/persona/${id}"]`)).not.toBeNull();
+    await act(async () => { locateInSidebar({ key: "j:continued" }); });
+    expect(panel.querySelector('a[href="/persona/continued"]')).not.toBeNull();
+    expect(panel.querySelector('[data-chat-sub-tab="continuations"]')?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a spawned direction in Recent when switching between time and manual order", async () => {
+    profile = {
+      sidebar_derived_nav: true,
+      conversation_pins_orthogonal: true,
+      leaders: ["lead"],
+      conversation_order: ["older", "lead"],
+      conversations: [
+        conv,
+        { ...conv, session_id: "older", origin: "user" },
+        { ...conv, session_id: "lead", origin: "spawned", updated_at: "2026-12-07T06:00:00Z" },
+      ],
+    };
+    setSidebarTimeSort("hour");
+    await refreshAssistant();
+    await act(async () => { root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />); });
+    await flush();
+
+    const recent = host.querySelector('[data-ui-placement="core/navigation.conversation-recent-section"]')!;
+    const order = () => [...recent.querySelectorAll('a[href^="/persona/"]')].map((a) => a.getAttribute("href"));
+    expect(order()).toEqual(["/persona/lead", "/persona/older"]);
+    expect(recent.querySelector("[data-arrange-row]")).toBeNull();
+
+    act(() => { setSidebarTimeSort("off"); });
+    await flush();
+    expect(order()).toEqual(["/persona/older", "/persona/lead"]);
+    expect(recent.querySelectorAll("[data-arrange-row]")).toHaveLength(1);
+  });
+
+  it("defaults to on and toggles cleanly between 3-tab SidebarDerived and classic Sidebar", async () => {
+    await refreshAssistant();
+    expect(sidebarDerivedNav()).toBe(true);
 
     await act(async () => {
       root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
-    });
-    await flush();
-
-    expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
-
-    await act(async () => {
-      writeSidebarDerivedNav(true);
     });
     await flush();
 
@@ -143,6 +226,15 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     await flush();
 
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
+
+    await act(async () => {
+      writeSidebarDerivedNav(true);
+    });
+    await flush();
+
+    expect([...host.querySelectorAll<HTMLElement>("[data-primary-tab]")].map((el) => el.getAttribute("data-primary-tab"))).toEqual([
+      "chats", "dispatched", "local",
+    ]);
   });
 
   it("follows assistant.sidebar_derived_nav from the server over stale localStorage", async () => {
@@ -171,7 +263,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(host.querySelectorAll("[data-primary-tab]").length).toBe(0);
   });
 
-  it("constrains horizontal overflow on [data-sidebar-scroller] and keeps coarse-pointer compose action within scroller bounds (#32047)", async () => {
+  it("constrains horizontal overflow on [data-sidebar-scroller] and keeps coarse-pointer new-chat action with the default + icon within scroller bounds (#32047)", async () => {
     await refreshAssistant();
     writeSidebarDerivedNav(true);
     await act(async () => {
@@ -183,8 +275,22 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     expect(scroller.className).toMatch(/\boverflow-x-hidden\b/);
     expect(scroller.className).toMatch(/\boverflow-y-auto\b/);
 
-    const compose = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.conversation-create"]')!;
-    expect(compose.className).toContain("[@media(pointer:coarse)]:size-11");
+    const newChat = host.querySelector<HTMLAnchorElement>('[data-ui-placement="core/navigation.conversation-create"]')!;
+    expect(newChat.tagName).toBe("A");
+    expect(newChat.getAttribute("href")).toBe("/persona/new");
+    expect(newChat.getAttribute("aria-label")).toBe(t("sidebar.new_chat"));
+    expect(newChat.className).toContain("[@media(pointer:coarse)]:size-11");
+
+    const refBox = document.createElement("div");
+    const refRoot = createRoot(refBox);
+    act(() => refRoot.render(<Icon name="plus" size={12} stroke={2} />));
+    const expectedSvg = refBox.querySelector("svg")!;
+    const actualSvg = newChat.querySelector("svg")!;
+    expect(actualSvg.innerHTML).toBe(expectedSvg.innerHTML);
+    expect(actualSvg.getAttribute("width")).toBe(expectedSvg.getAttribute("width"));
+    expect(actualSvg.getAttribute("height")).toBe(expectedSvg.getAttribute("height"));
+    expect(actualSvg.getAttribute("stroke-width")).toBe(expectedSvg.getAttribute("stroke-width"));
+    act(() => refRoot.unmount());
   });
 
   it("defers CompleteSessions (summary=0) while primaryTab is chats and enables it on dispatched", async () => {
@@ -700,6 +806,7 @@ describe("SidebarDerived View all chats footer", () => {
     unarchivedCount?: number;
     onNavigate?: () => void;
     route?: Parameters<typeof Sidebar>[0]["route"];
+    classic?: boolean;
   }) => {
     const conversations = opts?.conversations ?? [
       conv("main", "Main"),
@@ -727,7 +834,7 @@ describe("SidebarDerived View all chats footer", () => {
     );
     localStorage.setItem("persona.sidebarPrimaryTab", "chats");
     await refreshAssistant();
-    writeSidebarDerivedNav(true);
+    writeSidebarDerivedNav(!opts?.classic);
     const route = opts?.route ?? { name: "persona" as const };
     await act(async () => {
       root.render(<Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} onNavigate={opts?.onNavigate} />);
@@ -758,6 +865,26 @@ describe("SidebarDerived View all chats footer", () => {
     reset();
     resetDirectionNames();
     resetDirectionTree();
+  });
+
+  it.each([
+    { classic: true, ordinary: false },
+    { classic: true, ordinary: true },
+    { classic: false, ordinary: false },
+    { classic: false, ordinary: true },
+  ])("lists every chat the View all chats count includes, the main chat once and first: %j", async ({ classic, ordinary }) => {
+    const conversations = [
+      conv("main", "Main", { updated_at: "2026-12-09T09:00:00Z" }),
+      ...(ordinary ? [conv("notes", "Project notes")] : []),
+    ];
+    await mountDerived({ classic, conversations, unarchivedCount: conversations.length });
+    const viewAll = host.querySelector<HTMLAnchorElement>(`[data-ui-placement="${NAV_CONVERSATION_VIEW_ALL}"]`)!;
+    expect(viewAll.textContent).toContain(String(conversations.length));
+    act(() => { viewAll.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 })); });
+    await settle();
+
+    const titles = [...document.body.querySelectorAll('[data-all-chats] [role="option"] .truncate')].map((el) => el.textContent);
+    expect(titles).toEqual([t("sidebar.main_chat"), ...(ordinary ? ["Project notes"] : [])]);
   });
 
   it("renders View all chats with unarchived count across chat sub-tabs and when Mine is empty", async () => {

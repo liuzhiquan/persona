@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // A new agent's own worktree (#6115): made from its folder on a branch of its own, told apart from other folders, and

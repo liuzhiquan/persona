@@ -15,7 +15,8 @@ var ErrWatchNotFound = errors.New("external watch rule not found")
 const watchSelectColumns = `
 	id, title, external_ref, pre_filter, on_match, one_shot, status,
 	instruction, machine_id, session_id, new_conversation, space,
-	trigger_count, last_triggered_at, created_at, updated_at, ack_text`
+	trigger_count, last_triggered_at, created_at, updated_at, ack_text,
+	creator_visitor, creator_dm_visitor`
 
 func scanWatch(row pgx.Row) (assistantwire.ExternalWatch, error) {
 	var out assistantwire.ExternalWatch
@@ -24,6 +25,7 @@ func scanWatch(row pgx.Row) (assistantwire.ExternalWatch, error) {
 		&out.ID, &out.Title, &out.ExternalRef, &out.PreFilter, &out.OnMatch, &out.OneShot, &out.Status,
 		&out.Instruction, &out.MachineID, &out.SessionID, &out.NewConversation, &out.Space,
 		&out.TriggerCount, &lastAt, &out.CreatedAt, &out.UpdatedAt, &out.AckText,
+		&out.CreatorVisitor, &out.CreatorDMVisitor,
 	)
 	if lastAt != nil {
 		out.LastTriggeredAt = lastAt.UTC()
@@ -48,11 +50,13 @@ func (s *Store) CreateExternalWatch(ctx context.Context, id assistantwire.Extern
 		out, err = scanWatch(tx.QueryRow(ctx, `
 			INSERT INTO assistant_external_watches (
 				id, title, external_ref, pre_filter, on_match, one_shot, status,
-				instruction, machine_id, session_id, new_conversation, space, created_at, updated_at, ack_text
-			) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $12, $13)
+				instruction, machine_id, session_id, new_conversation, space, created_at, updated_at, ack_text,
+				creator_visitor, creator_dm_visitor
+			) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $12, $13, $14, $15)
 			RETURNING `+watchSelectColumns,
 			id, in.Title, in.ExternalRef, in.PreFilter, in.OnMatch, in.OneShot,
-			in.Instruction, in.MachineID, in.SessionID, in.NewConversation, in.Space, now, in.AckText))
+			in.Instruction, in.MachineID, in.SessionID, in.NewConversation, in.Space, now, in.AckText,
+			in.CreatorVisitor, in.CreatorDMVisitor))
 		if err != nil {
 			return err
 		}

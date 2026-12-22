@@ -16,7 +16,7 @@ This document covers the implementation: protocol, tradeoffs, and verification.
               Computer: resident node + persona-link connector
 ```
 
-Code in `server/internal/hub/`: `mesh.go` (records, view loop), `mesh_view.go` (records and routing), `mesh_group.go` (primary, term, roles),
+Code in `server/internal/hub/`: `mesh.go` (records, view loop), `peer_federation.go` (records, routing, primary, term, roles, discovery),
 `peer_*.go` (pairing, links, dialing, forwarding, node streams, raw-TLS link tunnels, admin APIs, CLI); database in `internal/db/peers.go` (migration 0151) and `internal/db/center.go` (migration 0191);
 multiple paths in `internal/devices/paths.go`, deduplication in `internal/devices/paths_group.go`, path selection in `internal/devices/paths_choose.go`, a computer's connection (create, use, switch) in `internal/devices/conn.go`, kind service (dialing connectors) in `internal/devices/service.go`; discovery in `internal/mdns/`.
 
@@ -66,7 +66,7 @@ The first version (#394, peer-to-peer mesh: each computer had an owning hub, eve
 
 ## Records and routing
 
-Each hub floods a **record** of itself (`hubRecord`, `mesh_view.go`) through the group: hub_id, name, version, start time (epoch), sequence (rev),
+Each hub floods a **record** of itself (`hubRecord`, `peer_federation.go`) through the group: hub_id, name, version, start time (epoch), sequence (rev),
 TLS port, fingerprint, https candidates, **connected links** (peer hub_id and RTT), **its recognized primary and term**, and each computer in hub.json (local id, config for the primary:
 launchers, Claude / Codex settings, but no ssh host, tailcat address, connector address or credentials; path availability `avail`, and RTT for its segment).
 
@@ -78,7 +78,7 @@ launchers, Claude / Codex settings, but no ssh host, tailcat address, connector 
 
 ## Primary
 
-(`mesh_group.go`, state in Postgres `mesh_group`, migration 0191; stored by this hub's hub_id, so another hub using the same database (restored backup, shared test DB) is not mistaken for a member.)
+(`peer_federation.go`, state in Postgres `mesh_group`, migration 0191; stored by this hub's hub_id, so another hub using the same database (restored backup, shared test DB) is not mistaken for a member.)
 
 - Each hub records **the primary's hub_id and term number**. A never-paired hub is its own primary, term 0. Records carry both; **the higher term wins**, and at equal terms the lower primary hub_id wins
   (only encountered with simultaneous changes); a higher value received is adopted and stored.
@@ -275,7 +275,7 @@ Docker deployment on NAS: `sudo /usr/local/bin/docker exec personad /opt/persona
 ## Plaintext links (optional, #4514)
 
 For hubs on a trusted private network / dedicated line, or with a device terminating TLS between them, links can run without TLS: list allowed plaintext-link addresses in hub.json. Off by default;
-without `mesh.plaintext.allow`, behavior is exactly as above. Code in `server/internal/hub/peer_plain.go`.
+without `mesh.plaintext.allow`, behavior is exactly as above. Code in `server/internal/hub/peer_http.go`.
 
 ```json
 {"mesh": {"plaintext": {"allow": ["192.0.2.0/24", "198.51.100.7"], "advertise": ["http://<this hub's address>:18660"]}}}

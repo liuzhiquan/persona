@@ -1,3 +1,4 @@
+import { SelectiveBackgroundUnreadRow } from './PhoneAgentSettingsPage';
 import { PhoneTextSizePreference, phoneTextSize } from '../platform/PhoneTextSizePreference';
 import { ClientModel } from '../models/ClientModel';
 import { DeviceLook } from '../models/DeviceLook';
@@ -940,6 +941,7 @@ export struct PhoneAppearanceSettings {
             if (this.model.agentsDisplaySupported) this.herdrTabSwitch()
             if (this.model.keepSeenUnreadSupported) this.keepSeenUnreadSwitch()
             if (this.model.hideAgentIntroducedUnreadSupported) this.quietAgentIntroducedSwitch()
+            if (this.model.hideBackgroundUnreadSupported) SelectiveBackgroundUnreadRow({ model: this.model, active: this.active, identity: 'settings.appearance.hide_background_unread' })
             this.settingsCopyRow()
           }
           else if (page==='phone_look_color') { this.colors(); this.caption('phone_look_color_footer'); }
@@ -962,6 +964,7 @@ export struct PhoneAppearanceSettings {
             if (page==='phone_look_layout' && this.model.agentsDisplaySupported) this.herdrTabSwitch()
             if (page==='phone_look_layout' && this.model.keepSeenUnreadSupported) this.keepSeenUnreadSwitch()
             if (page==='phone_look_layout' && this.model.hideAgentIntroducedUnreadSupported) this.quietAgentIntroducedSwitch()
+            if (page==='phone_look_layout' && this.model.hideBackgroundUnreadSupported) SelectiveBackgroundUnreadRow({ model: this.model, active: this.active, identity: 'settings.appearance.hide_background_unread' })
             if (page==='phone_look_scheme' || page==='phone_look_navigation') this.caption(page+'_footer')
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding({left:16,right:16,top:page==='appearance' || page==='phone_look_layout' ? 0 : 35,bottom:40})

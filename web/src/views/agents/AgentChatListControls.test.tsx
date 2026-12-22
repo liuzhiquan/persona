@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../../lib/agents-display";
@@ -73,6 +74,7 @@ beforeAll(async () => { await Promise.all([preloadAgentFilterMenu(), chatListPar
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   // Establish the fixture's credential before seeding: a later first credential read resets the display store.
   setToken("agents-filter-fixture");

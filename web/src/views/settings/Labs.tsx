@@ -488,8 +488,8 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     sidebar_derived_nav: form(sidebarDerivedNavLabsSource(manager), {
       fieldExtra: (field, _ctl, state) => field.id === "derived_nav" ? (
         <>
-          <SidebarDerivedNavPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />
-          {(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true
+          <SidebarDerivedNavPreview on={!((state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true)} />
+          {!((state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true)
             ? <DerivedClickPopoverOption manager={manager} />
             : null}
         </>

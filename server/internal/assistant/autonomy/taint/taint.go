@@ -1040,6 +1040,9 @@ func DetectExternalDataTurn(text string, source *proto.MessageSource, isMeeting 
 	if containsFoldASCII(text, untrustedExternalContentTag) {
 		return reasonUntrustedExternalContent
 	}
+	if strings.Contains(text, daemonAlertPromptHeader) {
+		return "daemon_alert"
+	}
 	return ""
 }
 

@@ -52,8 +52,37 @@ export interface KBEntry {
   source?: string;
   /** recordings: the id of the imported meeting it overlaps, as the meetings list has it (#8872) */
   meeting_id?: string;
+  /** events and recordings: clock span when known (omitted for undated entries) */
+  start_at?: string;
+  end_at?: string;
+  /** recordings: duration in seconds when known */
+  duration?: number;
+  /** events: validated http(s) join link (unsafe schemes omitted) */
+  url?: string;
+  /** events: location or calendar origin when known */
+  where?: string;
+  /** recordings: matched calendar event or imported meeting reference */
+  meeting_ref?: { kind: string; id: string; name?: string };
+  /** recordings: number of minutes versions written (omitted when 0) */
+  minutes_version?: number;
+  /** recordings: minutes lifecycle ("pending", "ready", "failed"); absent when not applicable */
+  minutes_state?: string;
+  /** events: recordings linked to this calendar event (GET /api/v1/kb/events) */
+  recordings?: KBEventRecording[] | null;
   /** recordings in the meetings list (this client's, `mergeMeetingLists` in views/knowledge/meetings.ts): the imported meeting it stands for (#8872) */
   imported?: KBEntry;
+}
+
+/** A compact recording summary attached to a calendar event in GET /api/v1/kb/events. */
+export interface KBEventRecording {
+  id: string;
+  name: string;
+  recording_kind?: string;
+  start_at?: string;
+  end_at?: string;
+  duration?: number;
+  minutes_version?: number;
+  minutes_state?: string;
 }
 
 /** Why a stored recording's in-flight work is paused on the hub (#15214): closed so an unknown reason from a newer hub

@@ -42,7 +42,7 @@ func TestLeaderMemoryInjectsProjectExtensionAndUserDecisions(t *testing.T) {
 	})
 
 	// Configure memory_sources extension with standing, project-bound, unrelated, and sensitive entries.
-	s.memoryExtension = &memExtensionSource{batch: memoryExtensionBatchOf([]wire.MemoryEntriesResult{{
+	s.memoryExtension = &memExtensionSource{batch: memoryExtensionTestBatch([]wire.MemoryEntriesResult{{
 		Tagged: true,
 		Entries: []wire.MemoryEntry{
 			{ID: "qa-stand", Text: "qa: standing preference", Subjects: []string{"天气-app"}, Standing: true, Rank: 950, Status: "active"},
@@ -118,7 +118,7 @@ func TestLeaderProjectProvenanceTailAndWholeLineBudget(t *testing.T) {
 	setSettings(t, s, func(v *Settings) { v.MemoryApplicability = &on })
 	where := &wire.MemoryWhere{Mode: "unstated", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "qa-origin", Name: "QA Origin"}}}
 	setEntry := func(text string) {
-		s.memoryExtension = &memExtensionSource{batch: memoryExtensionBatchOf([]wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{{ID: "qa-tail", Text: text, Subjects: []string{"天气-app"}, Status: "active", Where: where}}}})}
+		s.memoryExtension = &memExtensionSource{batch: memoryExtensionTestBatch([]wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{{ID: "qa-tail", Text: text, Subjects: []string{"天气-app"}, Status: "active", Where: where}}}})}
 	}
 	setEntry("qa leader rule")
 	_, entries := s.leaderProjectMemoryEntriesWith(ctx, "server", "conv_lead", nil)

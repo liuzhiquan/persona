@@ -3,6 +3,7 @@
 // row of the page it was opened from lit, read off the Agent's history entry (lib/handoff.ts), and Back to that page
 // lights it as before. An Agent picked in the sidebar, or reached by a link, lights its own row. The data is made up.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -37,6 +38,7 @@ const flush = async () => {
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
   history.replaceState(null, "", "/");
   host = document.createElement("div");

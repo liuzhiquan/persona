@@ -7,13 +7,13 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Claude Desktop model-list engines (gateway profile query, static fallback,
 // headless CLI probe) are sunk behind desktop.DesktopModelsPort in
-// agentexec/claude/desktop/modelsflow.go. The shared launcherModelsCache stays
+// node/agentexec/claude/desktop/modelsflow.go. The shared launcherModelsCache stays
 // here in the node kernel because agy/workagent/recovery use it too; its fetch
 // closure calls the sunk engines through these thin wrappers.
 

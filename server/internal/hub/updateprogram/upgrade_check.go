@@ -138,7 +138,7 @@ func inspectUpgradeWithContractDetail(ctx context.Context, home string, declarat
 	// The candidate is this binary: apply its built-in floors on top of the published declaration, matching the
 	// online preflight's WithClientFloors(protocol manifest) projection.
 	policy = policy.WithClientFloors(proto.MinAppBuild, proto.MinClientProtocol)
-	hub, err := db.Attach(ctx, cfg.DatabaseURL, db.HubSet)
+	hub, err := db.Attach(ctx, cfg.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return fail(UnknownStart, i18n.Err("upgrade-recovery.check_hub_database"))
 	}

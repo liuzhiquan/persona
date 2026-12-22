@@ -20,11 +20,14 @@ import { frameStats, keyStats, LONG_FRAME_MS, longFrameAttrs, MAX_FRAMES, type L
 import { pageCounts, probeLayout, ruleCounts, sheetCount, type RuleCounts } from "./layout-probe";
 import { BISECT_RUNS, bisectAttributes, bisectHasRules, bisectOrder, bisectSheets, browserBrand, entryHasRules, HAS_RUNS, hasRunAttributes, pageForeign, pageSheets } from "./sheet-bisect";
 import { startLink, type LinkDeps } from "./link";
+import { pageLife, type PageLife } from "./page-life";
 import { actionOf, chatOf, controlOf, inComposer, OP_BY_REQUEST, pageType, regionOf, REQUEST_OP, testidOp, typingTarget } from "./names";
 import { SpanSender, type SendReply, type WebSpan } from "./sender";
 import { newSpanId, newTraceId, traceparent } from "./trace";
 
 export const RUM_FEATURE = "telemetry_rum";
+/** The wall clock and the page's this far apart: the page's clock stood still (a sleep), and spans move with the wall clock. */
+export const CLOCK_DRIFT_MS = 1_000;
 /** After a click (or a key), how long what it causes still names the operation. */
 export const NAME_WINDOW_MS = 100;
 /** A pointer pressed that never clicks is given up after this. */
@@ -138,6 +141,8 @@ export interface RumDeps {
   errorContext?(fn: (() => Record<string, string> | null) | null): void;
   /** The app's socket and reconnect state, the browser's navigator and window, for lib/rum/link.ts. */
   link?: Pick<LinkDeps, "onAppSocket" | "socketLive" | "subscribe" | "link" | "nav" | "win">;
+  /** When the page was hidden or frozen and the computer asleep (lib/rum/page-life.ts); tests pass null for none. */
+  life?: PageLife | null;
   /** Whether the Sentry SDK runs (lib/sentry/sentry-start.ts): it then traces the page loads, navigations and requests
    *  itself, so no page view or request span is sent here and no `traceparent` added; operations and long frames are. */
   sdk?(): boolean;
@@ -153,6 +158,8 @@ export interface RumDeps {
   href?: () => string;
   now?: () => number;
   timeOrigin?: number;
+  /** The wall clock (Date.now()). */
+  wall?: () => number;
   random?: () => number;
   afterPaint?: (fn: () => void) => void;
   frame?: (fn: (t: number) => void) => unknown;
@@ -196,7 +203,17 @@ export function startRum(deps: RumDeps): () => void {
   const afterPaint = deps.afterPaint ?? ((fn: () => void) => void frame(() => setTimer(fn, 0)));
   const origin = deps.origin ?? location.origin;
   const observe = deps.observe ?? observeEntries;
-  const epoch = (t: number) => Math.round((timeOrigin + t) * 10) / 10;
+  const wall = deps.wall ?? (() => Date.now());
+  // A span's Unix time: the page's clock from its origin, the origin moved on once the wall clock and the page's have
+  // drifted more than CLOCK_DRIFT_MS apart (the page's clock stands still while the computer sleeps, on some systems),
+  // as the Sentry SDK does with its own. Kept fixed, every span fell behind by each sleep, and the manager takes none
+  // that started over ten minutes ago: a tab left open across a sleep sent nothing more (#38414).
+  let clockOrigin = timeOrigin;
+  const epoch = (t: number) => {
+    const current = wall() - now();
+    if (Math.abs(current - clockOrigin) > CLOCK_DRIFT_MS) clockOrigin = current;
+    return Math.round((clockOrigin + t) * 10) / 10;
+  };
   const ms = (n: number) => Math.max(0, Math.round(n));
 
   let stopped = false;
@@ -217,8 +234,8 @@ export function startRum(deps: RumDeps): () => void {
     doc,
     now,
     epoch,
-    random,
-    ratio: () => (ratioKnown ? ratio : 0),
+    takes: () => !ratioKnown || ratio > 0,
+    life: deps.life === undefined ? pageLife() : deps.life,
     emit,
     setTimer,
     clearTimer,
@@ -835,6 +852,11 @@ export function startRum(deps: RumDeps): () => void {
   };
   doc.addEventListener("visibilitychange", onVisibility);
   stops.push(() => doc.removeEventListener("visibilitychange", onVisibility));
+  // after the link's own pagehide (a drop still open), whatever is queued goes out before the page does
+  const onPageHide = () => void sender.flush(true);
+  const win = deps.link?.win ?? (typeof window === "undefined" ? undefined : window);
+  win?.addEventListener("pagehide", onPageHide);
+  stops.push(() => win?.removeEventListener("pagehide", onPageHide));
 
   deps.errorContext?.(() => {
     const at = now();

@@ -349,3 +349,118 @@ func TestRecoverGateWaitAdmitsNoneUntilItEnds(t *testing.T) {
 		t.Fatal("Enter admitted a recovery after Stop")
 	}
 }
+
+// TestJudgingBindEndsContextsWithFence proves that a transient fence lapse ends only outbound send contexts
+// (BindSend / Fence) while leaving supervision contexts (Ctx / Detach / TrackTimeout) alive so work defers and
+// resumes once the fence renews; Stop ends everything.
+func TestJudgingBindEndsContextsWithFence(t *testing.T) {
+	fenceErr := errors.New("writer lease lost")
+	var fenceMu sync.Mutex
+	fenceCtx, endFence := context.WithCancelCause(t.Context())
+	var j Judging
+	j.Bind(func(ctx context.Context) (context.Context, func()) {
+		fenceMu.Lock()
+		fc := fenceCtx
+		fenceMu.Unlock()
+		b, cancel := context.WithCancelCause(ctx)
+		if err := context.Cause(fc); err != nil {
+			cancel(err)
+			return b, func() {}
+		}
+		stop := context.AfterFunc(fc, func() { cancel(context.Cause(fc)) })
+		return b, func() { stop(); cancel(context.Canceled) }
+	})
+	if _, rel, fenced := BindSend(t.Context()); fenced {
+		rel()
+		t.Fatal("BindSend fenced a non-Judging context")
+	}
+	c1, rel1 := j.Ctx(t.Context())
+	defer rel1()
+	c2, rel2 := j.Detach(t.Context(), time.Hour)
+	defer rel2()
+	c3, leave3, ok := j.TrackTimeout(t.Context(), "a", time.Hour)
+	if !ok {
+		t.Fatal("TrackTimeout refused while fence held")
+	}
+	defer leave3()
+	s1, uns1, f1 := BindSend(c1)
+	defer uns1()
+	s2, uns2, f2 := BindSend(c2)
+	defer uns2()
+	s3, uns3, f3 := BindSend(c3)
+	defer uns3()
+	if !f1 || !f2 || !f3 {
+		t.Fatalf("BindSend did not fence Judging contexts: %v %v %v", f1, f2, f3)
+	}
+	endFence(fenceErr)
+	for name, c := range map[string]context.Context{"BindSend(Ctx)": s1, "BindSend(Detach)": s2, "BindSend(TrackTimeout)": s3} {
+		<-c.Done()
+		if !errors.Is(context.Cause(c), fenceErr) {
+			t.Fatalf("%s cause = %v, want %v", name, context.Cause(c), fenceErr)
+		}
+	}
+	for name, c := range map[string]context.Context{"Ctx": c1, "Detach": c2, "TrackTimeout": c3} {
+		if c.Err() != nil {
+			t.Fatalf("supervision %s ended on transient fence lapse: %v", name, context.Cause(c))
+		}
+	}
+	if lapsed, unl, fenced := BindSend(c1); !fenced || !errors.Is(context.Cause(lapsed), fenceErr) {
+		unl()
+		t.Fatalf("BindSend during lapse: fenced=%v cause=%v, want %v", fenced, context.Cause(lapsed), fenceErr)
+	} else {
+		unl()
+	}
+	// DoSend refused before fn runs wraps both ErrSendNotStarted and the fence cause.
+	if _, err := DoSend(c1, func(context.Context) (int, error) {
+		t.Fatal("DoSend ran fn while fence was lapsed")
+		return 0, nil
+	}); !errors.Is(err, ErrSendNotStarted) || !errors.Is(err, fenceErr) {
+		t.Fatalf("DoSend during lapse: err=%v, want ErrSendNotStarted + %v", err, fenceErr)
+	}
+	fenceMu.Lock()
+	var endRenewed context.CancelCauseFunc
+	fenceCtx, endRenewed = context.WithCancelCause(t.Context())
+	fenceMu.Unlock()
+	defer endRenewed(nil)
+	if renewed, unr, fenced := BindSend(c1); !fenced || renewed.Err() != nil {
+		unr()
+		t.Fatalf("BindSend after renewal: fenced=%v err=%v", fenced, renewed.Err())
+	} else {
+		unr()
+	}
+	// DoSend cancelled mid-send surfaces the fence cause WITHOUT ErrSendNotStarted (fn already ran).
+	midStarted := make(chan struct{})
+	midErrCh := make(chan error, 1)
+	go func() {
+		_, err := DoSend(c1, func(fctx context.Context) (int, error) {
+			close(midStarted)
+			<-fctx.Done()
+			return 0, fctx.Err()
+		})
+		midErrCh <- err
+	}()
+	<-midStarted
+	endRenewed(fenceErr)
+	if err := <-midErrCh; !errors.Is(err, fenceErr) || errors.Is(err, ErrSendNotStarted) {
+		t.Fatalf("DoSend cancelled mid-send: err=%v, want %v without ErrSendNotStarted", err, fenceErr)
+	}
+	j.Stop()
+	<-c1.Done()
+	if !errors.Is(context.Cause(c1), ErrStopped) {
+		t.Fatalf("Ctx after Stop: cause=%v, want ErrStopped", context.Cause(c1))
+	}
+	if afterStop, unas, fenced := BindSend(c1); !fenced || !errors.Is(context.Cause(afterStop), ErrStopped) {
+		unas()
+		t.Fatalf("BindSend after Stop: fenced=%v cause=%v, want ErrStopped", fenced, context.Cause(afterStop))
+	} else {
+		unas()
+	}
+	if _, _, ok := j.TrackTimeout(t.Context(), "b", time.Hour); ok {
+		t.Fatal("TrackTimeout admitted work after Stop")
+	}
+	ran := false
+	j.RunTimeout(t.Context(), "c", time.Hour, func(context.Context) { ran = true })
+	if ran {
+		t.Fatal("RunTimeout ran after Stop")
+	}
+}

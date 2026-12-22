@@ -532,6 +532,25 @@
     <string name="settings_layout_preset_compact_focus_confirm_global">「后台活动」是全局开关：会在所有设备和平台上更改；任何会让旧值继续生效的旧版按版式覆盖都会被清除。</string>
     <string name="settings_layout_preset_compact_focus_apply">应用</string>
     <string name="settings_layout_preset_compact_focus_applied">「简洁聚焦」已应用</string>
+    <string name="settings_layout_recommendation_update_title">推荐布局更新</string>
+    <string name="settings_layout_recommendation_update_summary">查看此布局尺寸的可用更改（%1$d 项）。</string>
+    <string name="settings_layout_recommendation_update_ignore">忽略此版本的推荐更新</string>
+    <string name="settings_layout_recommendation_update_dialog_title">查看布局更新</string>
+    <string name="settings_layout_recommendation_update_dialog_body">已默认选择安全更新。会替换你手动设置的项目默认不勾选，只有明确选择后才会应用。</string>
+    <string name="settings_layout_recommendation_update_override">将替换你的自定义设置</string>
+    <string name="settings_layout_recommendation_update_apply">应用所选更改</string>
+    <string name="settings_layout_recommendation_update_none">请至少选择一项更改。</string>
+    <string name="settings_layout_recommendation_update_too_many">所选更改过多，请取消部分选择后再应用。</string>
+    <string name="settings_layout_recommendation_leaf_binding">添加到布局</string>
+    <string name="settings_layout_recommendation_change_title">%1$s · %2$s</string>
+    <string name="settings_layout_recommendation_leaf_visibility">显示方式</string>
+    <string name="settings_layout_recommendation_leaf_order">顺序</string>
+    <string name="settings_layout_recommendation_leaf_limit">固定数量上限</string>
+    <string name="settings_layout_recommendation_leaf_variant">区域样式</string>
+    <string name="settings_layout_recommendation_leaf_slot">位置</string>
+    <string name="settings_layout_recommendation_leaf_entry_variant">操作样式</string>
+    <string name="settings_layout_recommendation_leaf_indent">缩进</string>
+    <string name="settings_layout_recommendation_item">布局项目</string>
     <string name="settings_layout_move_up">上移</string>
     <string name="settings_layout_move_down">下移</string>
 </resources>

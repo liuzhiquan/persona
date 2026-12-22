@@ -81,7 +81,16 @@ func (c *Connector) getWithETag(ctx context.Context, path string, out any, fresh
 		if fresh > 0 && time.Since(old.at) < fresh {
 			body, link := old.body, old.link
 			e.mu.Unlock()
-			return link, decodeBody(path, body, out)
+			if c.authGeneration() != gen {
+				return "", ErrAccountChanged
+			}
+			if err := decodeBody(path, body, out); err != nil {
+				return link, err
+			}
+			if c.authGeneration() != gen {
+				return link, ErrAccountChanged
+			}
+			return link, nil
 		}
 		hdr = http.Header{"If-None-Match": {old.etag}}
 	}
@@ -121,6 +130,9 @@ func (c *Connector) getWithETag(ctx context.Context, path string, out any, fresh
 		body = old.body
 	}
 	e.mu.Unlock()
+	if c.authGeneration() != gen {
+		return link, ErrAccountChanged
+	}
 	return link, decodeBody(path, body, out)
 }
 

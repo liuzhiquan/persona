@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -27,26 +28,57 @@ func (c *Component) ApplyModel(ctx context.Context, id string, params map[string
 	return c.ApplyModelBinding(ctx, id, params, false)
 }
 
+func hasExplicitOrchestrator(params map[string]any) bool {
+	raw, ok := params["orchestrator"]
+	if !ok || raw == nil {
+		return false
+	}
+	if cfg, err := ParseOrchestratorParam(raw); err == nil {
+		return cfg != nil && !cfg.Empty()
+	}
+	return true
+}
+
+func unpickedModelParams(params map[string]any) bool {
+	return paramString(params, "launcher") == "" &&
+		paramString(params, "model") == "" &&
+		!hasExplicitOrchestrator(params)
+}
+
 func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map[string]any, launcherDefaultModel bool) error {
 	p, err := c.ModelPurposeDef(ctx, id)
 	if err != nil {
 		return err
 	}
-	if targetMachine := paramString(params, "machine_id"); targetMachine != "" {
+	if targetMachine := cmp.Or(paramString(params, "machine_id"), poolMachine(ctx)); targetMachine != "" {
 		p.MachineID = targetMachine
 	}
-	launcher, _ := params["launcher"].(string)
-	b, speed, err := c.purposeBinding(ctx, id, p, launcher == "")
+	unpicked := unpickedModelParams(params)
+	b, speed, sel, err := c.purposeBinding(ctx, id, p, unpicked, true, "")
 	if err != nil {
 		return err
 	}
-	return c.applyBinding(ctx, id, p, params, b, speed, launcherDefaultModel)
+	if err := c.applyBinding(ctx, id, p, params, b, speed, launcherDefaultModel); err != nil {
+		if sel.probeToken != 0 {
+			c.purposeHealth.ReleaseProbe(sel.probeKey, sel.probeToken)
+		}
+		return err
+	}
+	if id == PurposeAgent {
+		attemptLauncher := paramString(params, "launcher")
+		attemptModel := paramString(params, "model")
+		if unpicked && attemptLauncher != "" && strings.TrimSpace(b.Provider) == LauncherProvider(attemptLauncher) && strings.TrimSpace(b.Model) != "" {
+			attemptModel = strings.TrimSpace(b.Model)
+		}
+		c.recordInboxStartAttempt(ctx, attemptLauncher, attemptModel, sel.probeKey, sel.probeToken)
+	}
+	return nil
 }
 
 // Default is what a call that picks no launcher runs on under one purpose (purposeBinding: its binding, its execution
-// pool's candidate or a role fallback), resolved once, when first asked, and kept: what DefaultLeavesProfile or a relay
-// checks is what Apply puts on the call, even when the pool's candidate or a health result changes in between. One
-// serves one call, from one goroutine.
+// pool's candidate, a configured launcher backup chain candidate, or a role fallback), resolved once, when first asked,
+// and kept: what DefaultLeavesProfile or a relay checks is what Apply puts on the call, even when the pool's candidate
+// or a health result changes in between. One serves one call, from one goroutine.
 type Default struct {
 	c        *Component
 	id       string
@@ -54,6 +86,7 @@ type Default struct {
 	purpose  ModelPurpose
 	binding  assistantwire.ModelBinding
 	speed    string
+	sel      launcherBackupSelection
 	err      error
 }
 
@@ -62,7 +95,19 @@ func (c *Component) DefaultOf(id string) *Default {
 	return &Default{c: c, id: id}
 }
 
-// resolve is d's binding, resolved on the first call.
+// ReleaseProbe releases any half-open recovery probe acquired by this Default when the caller
+// cancels or abandons the launch before reaching the upstream model service.
+func (d *Default) ReleaseProbe() {
+	if d == nil || d.c == nil || d.sel.probeToken == 0 {
+		return
+	}
+	tok := d.sel.probeToken
+	d.sel.probeToken = 0
+	d.c.purposeHealth.ReleaseProbe(d.sel.probeKey, tok)
+}
+
+// resolve is d's binding, resolved on the first call without claiming a half-open probe lease.
+// Half-open probe acquisition and route telemetry occur when Apply commits the launch.
 func (d *Default) resolve(ctx context.Context) (assistantwire.ModelBinding, error) {
 	if !d.resolved {
 		d.resolved = true
@@ -70,22 +115,67 @@ func (d *Default) resolve(ctx context.Context) (assistantwire.ModelBinding, erro
 			if m := poolMachine(ctx); m != "" {
 				d.purpose.MachineID = m
 			}
-			d.binding, d.speed, d.err = d.c.purposeBinding(ctx, d.id, d.purpose, true)
+			d.binding, d.speed, d.sel, d.err = d.c.purposeBinding(ctx, d.id, d.purpose, true, false, "")
 		}
 	}
 	return d.binding, d.err
 }
 
-// Apply is ApplyModel on the binding d resolved, for a call that picks no launcher; one that names a launcher is
-// ApplyModel's.
+// Apply is ApplyModel on the binding d resolved, for a call that picks no launcher, model, or
+// orchestrator; one that names any of those is ApplyModel's.
 func (d *Default) Apply(ctx context.Context, params map[string]any) error {
-	if launcher, _ := params["launcher"].(string); launcher != "" {
+	if !unpickedModelParams(params) {
+		d.ReleaseProbe()
 		return d.c.ApplyModel(ctx, d.id, params)
 	}
-	if _, err := d.resolve(ctx); err != nil {
+	if !d.resolved {
+		d.resolved = true
+		if d.purpose, d.err = d.c.ModelPurposeDef(ctx, d.id); d.err == nil {
+			if targetMachine := cmp.Or(paramString(params, "machine_id"), poolMachine(ctx)); targetMachine != "" {
+				d.purpose.MachineID = targetMachine
+			}
+			d.binding, d.speed, d.sel, d.err = d.c.purposeBinding(ctx, d.id, d.purpose, true, true, "")
+		}
+		if d.err != nil {
+			return d.err
+		}
+	} else {
+		if d.err != nil {
+			return d.err
+		}
+		if d.purpose.MachineID == "" {
+			if targetMachine := cmp.Or(paramString(params, "machine_id"), poolMachine(ctx)); targetMachine != "" {
+				d.purpose.MachineID = targetMachine
+			}
+		}
+		if d.sel.probeDue && d.sel.probeToken == 0 {
+			// A prior resolve() already committed d.binding.Provider to pre-flight checks
+			// (DefaultLeavesProfile, inboxSessionIncompatibleInPlace, relayDefaultModel).
+			// Atomically claim the single half-open probe now, allowing fallback only within
+			// the same provider so Apply never silently drifts across engine/profile boundaries.
+			b, speed, sel, err := d.c.purposeBinding(ctx, d.id, d.purpose, true, true, d.binding.Provider)
+			if err != nil {
+				return err
+			}
+			if b.Provider == d.binding.Provider {
+				d.binding, d.speed, d.sel = b, speed, sel
+			} else if sel.probeToken != 0 {
+				d.c.purposeHealth.ReleaseProbe(sel.probeKey, sel.probeToken)
+			}
+		} else if d.sel.primaryKey.Provider != "" && !d.sel.committed {
+			d.sel.committed = true
+			if d.sel.fallbackLabel != "" {
+				d.c.purposeHealth.NoteFallbackRouted(d.sel.primaryKey, d.sel.fallbackLabel, d.c.hostLogf())
+			} else {
+				d.c.purposeHealth.clearActiveFallback(d.sel.primaryKey)
+			}
+		}
+	}
+	if err := d.c.applyBinding(ctx, d.id, d.purpose, params, d.binding, d.speed, false); err != nil {
+		d.ReleaseProbe()
 		return err
 	}
-	return d.c.applyBinding(ctx, d.id, d.purpose, params, d.binding, d.speed, false)
+	return nil
 }
 
 // applyBinding is ApplyModelBinding once purpose id (defined as p) resolved to b, at speed.
@@ -157,24 +247,26 @@ func (c *Component) applyBinding(ctx context.Context, id string, p ModelPurpose,
 	return c.FinishModel(ctx, id, params, b)
 }
 
-// purposeBinding is what purpose id (defined as p) runs on: its binding, and for a call that picks no launcher
-// (unpicked) the candidate its execution pool or role fallbacks (the background supervisor's) choose instead, with the
-// speed of a role's pick.
-func (c *Component) purposeBinding(ctx context.Context, id string, p ModelPurpose, unpicked bool) (b assistantwire.ModelBinding, speed string, err error) {
+// purposeBinding is what purpose id (defined as p) runs on: its binding, and for a call that picks no launcher,
+// model, or orchestrator (unpicked) the candidate its execution pool, configured launcher backup chain, or role
+// fallbacks (the background supervisor's) choose instead, with the speed of a role's pick and backup selection state.
+// When pinProvider is non-empty, launcher backup failover only considers candidates sharing pinProvider.
+func (c *Component) purposeBinding(ctx context.Context, id string, p ModelPurpose, unpicked, claimProbe bool, pinProvider string) (b assistantwire.ModelBinding, speed string, sel launcherBackupSelection, err error) {
 	var record *ModelRecord
 	if id == PurposeSupervise || id == kb.PurposeMeetingRoom {
 		read, err := c.ModelRecord(ctx, id)
 		if err != nil {
-			return b, "", err
+			return b, "", sel, err
 		}
 		record = &read
 	}
-	if b, err = c.ResolveModelRecord(ctx, id, record); err != nil || !unpicked {
-		return b, "", err
+	var evalRecord ModelRecord
+	if b, evalRecord, err = c.resolveModelRecord(ctx, id, record); err != nil || !unpicked {
+		return b, "", sel, err
 	}
 	resolvedFallback := false
 	if resolved, ok, rerr := c.resolveFallbackLauncherBinding(ctx, id, p.MachineID, b); rerr != nil {
-		return b, "", rerr
+		return b, "", sel, rerr
 	} else if ok {
 		b, resolvedFallback = resolved, true
 	}
@@ -183,25 +275,40 @@ func (c *Component) purposeBinding(ctx context.Context, id string, p ModelPurpos
 			b = poolBinding
 		}
 	}
+	if p.Kind == "launcher" && !resolvedFallback {
+		if backups := c.launcherFallbackChain(ctx, p, evalRecord); len(backups) > 0 {
+			b, sel = c.selectLauncherBackupCandidate(ctx, p, b, backups, claimProbe, pinProvider)
+		}
+	}
 	if record == nil || record.Role == nil {
-		return b, "", nil
+		return b, "", sel, nil
 	}
 	speed = record.Role.Speed
 	if len(record.Role.Fallbacks) > 0 {
 		tier, err := c.supervisionTier(ctx, *record)
 		if err != nil {
-			return b, "", err
+			if sel.probeToken != 0 {
+				c.purposeHealth.ReleaseProbe(sel.probeKey, sel.probeToken)
+			}
+			return b, "", launcherBackupSelection{}, err
 		}
 		profile := &ModelProfile{Tiers: map[string]ModelTier{SuperviseRole: tier}}
 		pick, err := c.PickTierCandidate(ctx, SuperviseRole, TierFacts{Machine: p.MachineID, Profile: profile})
 		if err != nil {
-			return b, "", err
+			if sel.probeToken != 0 {
+				c.purposeHealth.ReleaseProbe(sel.probeKey, sel.probeToken)
+			}
+			return b, "", launcherBackupSelection{}, err
 		}
 		if pick.Candidate > 0 {
+			if sel.probeToken != 0 {
+				c.purposeHealth.ReleaseProbe(sel.probeKey, sel.probeToken)
+			}
+			sel = launcherBackupSelection{}
 			b, speed = bindingForTierCandidate(pick.Tier.First()), pick.Tier.Speed
 		}
 	}
-	return b, speed, nil
+	return b, speed, sel, nil
 }
 
 func ParseOrchestratorParam(raw any) (*proto.OrchestratorConfig, error) {
@@ -424,12 +531,23 @@ func (c *Component) resolveFallbackLauncherBinding(ctx context.Context, purposeI
 	}
 	now := time.Now()
 	providers := c.ModelProviders(ctx)
+	type evaluatedTarget struct {
+		target proto.FallbackTarget
+		reason string
+	}
+	var evaluated []evaluatedTarget
 	chosen, ok := fallback.SelectLauncher(fallback.Expand(managedLaunchersOf(stored), name, "", ""), b, func(t proto.FallbackTarget) (bool, bool, bool) {
+		reason := ""
+		defer func() {
+			evaluated = append(evaluated, evaluatedTarget{target: t, reason: reason})
+		}()
 		ln, isL := strings.CutPrefix(t.Provider, "launcher.")
 		if !isL || ln == "" || proto.IsExternalLauncher(ln) {
+			reason = "non_launcher"
 			return false, false, false
 		}
 		if _, unlisted := unlistedFallbackTarget(stored, t, b.Model); unlisted {
+			reason = "unlisted"
 			return false, false, false
 		}
 		var managedEntry *StoredLauncher
@@ -440,15 +558,18 @@ func (c *Component) resolveFallbackLauncherBinding(ctx context.Context, purposeI
 			}
 		}
 		if managedEntry != nil && managedEntry.Kind == "api" && !MessagesAPI(managedEntry.API) {
+			reason = "unsupported_api"
 			return false, false, false
 		}
 		sub, found := lookupFallbackSubProvider(t.Provider, providers, stored)
 		if !found {
+			reason = "missing_provider"
 			return false, false, false
 		}
 		if p.ID == kb.PurposeMeetingRoom {
 			rm, ok, isolated := onRoomMachine(sub, stored, roomHere)
 			if !ok {
+				reason = "room_incompatible"
 				return false, false, false
 			}
 			if isolated {
@@ -458,22 +579,26 @@ func (c *Component) resolveFallbackLauncherBinding(ctx context.Context, purposeI
 			sub = rm
 		}
 		if !c.ModelProviderCompatible(p, sub, stored) {
+			reason = "provider_incompatible"
 			return false, false, false
 		}
 		target := proto.Launcher{Name: ln}
 		if managedEntry != nil && managedEntry.Kind == "api" && MessagesAPI(managedEntry.API) {
 			if machine != "" && !c.UsableOn(ctx, *managedEntry, machine) {
+				reason = "unusable_on_machine"
 				return false, false, false
 			}
 			target = proto.Launcher{Name: managedEntry.Name, BaseURL: managedEntry.BaseURL, Model: managedEntry.Model, Source: "persona"}
 		} else if hereKnown {
 			idx := slices.IndexFunc(here, func(l proto.Launcher) bool { return l.Name == ln })
 			if idx < 0 {
+				reason = "missing_on_machine"
 				return false, false, false
 			}
 			target = here[idx]
 			cfgL := assistantwire.ConfiguredLauncher{Launcher: target, AgentType: cmp.Or(sub.Agent, viewAgent(LauncherView{Name: target.Name, Agent: target.Agent}))}
 			if !c.ModelLauncherCompatible(p, cfgL, stored) {
+				reason = "launcher_incompatible"
 				return false, false, false
 			}
 		}
@@ -481,15 +606,55 @@ func (c *Component) resolveFallbackLauncherBinding(ctx context.Context, purposeI
 		if machine != "" {
 			if _, bad := c.LauncherUnusable(ctx, machine, ln); bad {
 				healthy = false
+				reason = "launcher_unhealthy"
 			}
 		}
 		saturated := false
 		if healthy && machine != "" && len(accounts) > 0 {
 			h := c.candidateHeadroom(ctx, accounts, machine, target, cmp.Or(t.Model, b.Model), now, CandidatePolicyOrdered)
 			saturated = h.Known && h.H <= 0
+			if saturated {
+				reason = "quota_saturated"
+			}
 		}
 		return true, healthy, saturated
 	})
+	// SelectLauncher can return an earlier degraded candidate only after evaluating later targets. Attribute after
+	// selection so that a last-resort winner is never mislabeled as skipped.
+	skipped := make([]string, 0, len(evaluated))
+	selectedReason := ""
+	for _, candidate := range evaluated {
+		model := cmp.Or(candidate.target.Model, b.Model)
+		if ok && chosen.Provider == candidate.target.Provider && chosen.Model == model && chosen.Effort == cmp.Or(candidate.target.Effort, b.Effort) {
+			selectedReason = candidate.reason
+			continue
+		}
+		if candidate.reason == "" {
+			continue
+		}
+		target := candidate.target.Provider
+		if model != "" {
+			target += "/" + model
+		}
+		skipped = append(skipped, target+":"+candidate.reason)
+	}
+	if !ok || len(skipped) > 0 || selectedReason != "" {
+		level := slog.LevelInfo
+		selectedProvider, selectedModel := "", ""
+		if ok {
+			selectedProvider, selectedModel = chosen.Provider, chosen.Model
+		} else {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "composite fallback launcher selection",
+			"purpose", purposeID,
+			"machine", machine,
+			"fallback_launcher", name,
+			"selected_provider", selectedProvider,
+			"selected_model", selectedModel,
+			"skipped_targets", skipped,
+		)
+	}
 	if !ok {
 		return b, true, i18n.Err("assistant-models_launchers.err_fallback_no_target", i18n.Args{"name": name})
 	}

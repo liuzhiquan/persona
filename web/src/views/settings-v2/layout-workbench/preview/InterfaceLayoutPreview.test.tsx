@@ -280,5 +280,29 @@ describe("InterfaceLayoutPreview modular lazy scenes", () => {
     });
     expect(onSelectZone).toHaveBeenCalledWith("core/inbox.list-toolbar", inboxZone);
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Chat preview renders 3-tab switcher in three-column variant and hides it when set to default/compact.
+    await renderScene("chat", SIDEBAR_CONVERSATIONS_REGION);
+    expect(host.querySelector('[data-conv-variant="three-column"] [data-preview-three-column-tabs="true"]')).not.toBeNull();
+    const classicRegions = new Map(regionsById);
+    classicRegions.set(SIDEBAR_CONVERSATIONS_REGION, { ...regionsById.get(SIDEBAR_CONVERSATIONS_REGION)!, variant: "default" });
+    await act(async () => {
+      root.render(
+        <InterfaceLayoutPreview
+          assistantName="Persona"
+          formFactor="regular"
+          scene="chat"
+          regionsById={classicRegions}
+          navArrangement={navArrangement}
+          activeRegionId={SIDEBAR_CONVERSATIONS_REGION}
+          focusedItemId={null}
+          showHidden={false}
+          onSelectZone={onSelectZone}
+          onSelectItem={onSelectItem}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-conv-variant="default"]')).not.toBeNull();
+    expect(host.querySelector('[data-preview-three-column-tabs="true"]')).toBeNull();
   });
 });

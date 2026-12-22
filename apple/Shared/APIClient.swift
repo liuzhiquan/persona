@@ -308,6 +308,15 @@ nonisolated struct APIClient: Sendable {
         return helloTaskRouteFeatures
     }
 
+    /// The target Manager advertises `tasks_contracts_v1`, the Core Task read routes.
+    var taskContractsReadable: Bool {
+        get { taskRouteFeatures.tasksContracts }
+        set { helloTaskRouteFeatures.tasksContracts = newValue }
+    }
+
+    /// The target Manager's module system is present and Personal To-dos is switched off.
+    var personalTodosDisabled: Bool { taskRouteFeatures.personalTodosDisabled }
+
     /// The target Manager advertises `tasks_write_routes_v1`.
     var taskWriteRoutes: Bool {
         get { taskRouteFeatures.writeRoutes }
@@ -2293,10 +2302,14 @@ nonisolated struct APIClient: Sendable {
         /// Only takes the resume notice away (`ultracode_lost_at`), the switch untouched.
         var ultracodeDismissLost: Bool? = nil
         var queueEffort: Bool? = nil
+        /// The model waits for the turn to end (`queue`, with `model`; `queueModel`).
+        var queue: Bool? = nil
+        /// Drops the model that waits (`cancel_queued_model`), always alone.
+        var cancelQueuedModel: Bool? = nil
         enum CodingKeys: String, CodingKey {
-            case effort, model, ultracode
+            case effort, model, ultracode, queue
             case permissionMode = "permission_mode", ultracodeDismissLost = "ultracode_dismiss_lost"
-            case queueEffort = "queue_effort"
+            case queueEffort = "queue_effort", cancelQueuedModel = "cancel_queued_model"
         }
     }
     /// Changes a session's permission mode, effort level and / or model (nil leaves it); a TUI agent takes a second or two.
@@ -2309,6 +2322,35 @@ nonisolated struct APIClient: Sendable {
             enum CodingKeys: String, CodingKey { case pendingEffort = "pending_effort" }
         }
         return (try? JSON.decoder.decode(Answer.self, from: data))?.pendingEffort
+    }
+
+    /// What the node did with a queued model or its cancellation (docs/protocol/protocol.md "Queuing a model change").
+    enum QueuedModelAnswer: Equatable {
+        /// The model waits for the turn to end (`queued`), or the one that waited went (`cancelled`).
+        case queued, cancelled
+        /// The session was at rest: the model applied at once (`applied`, or a reply that names neither).
+        case applied
+    }
+
+    /// POST …/modes {model, effort?, queue: true} (#38346): on a session with `capabilities.model_queue`, a model picked
+    /// while it works waits for its turn to end; at rest it applies at once. A later pick replaces the waiting one.
+    func queueModel(_ k: SessionKey, model: String, effort: String?) async throws -> QueuedModelAnswer {
+        let data = try await post(sp(k) + "/modes", body: ModesBody(permissionMode: nil, effort: effort, model: model, queue: true), timeout: 30)
+        return Self.queuedModelAnswer(data)
+    }
+
+    /// POST …/modes {cancel_queued_model: true}: drops the model that waits. `applied` when there was none left (it had
+    /// applied already).
+    func cancelQueuedModel(_ k: SessionKey) async throws -> QueuedModelAnswer {
+        let data = try await post(sp(k) + "/modes", body: ModesBody(permissionMode: nil, effort: nil, cancelQueuedModel: true), timeout: 30)
+        return Self.queuedModelAnswer(data)
+    }
+
+    nonisolated static func queuedModelAnswer(_ data: Data) -> QueuedModelAnswer {
+        struct Answer: Decodable { var queued: Bool?; var cancelled: Bool? }
+        let a = try? JSON.decoder.decode(Answer.self, from: data)
+        if a?.queued == true { return .queued }
+        return a?.cancelled == true ? .cancelled : .applied
     }
 
     private struct ServiceTierBody: Encodable {

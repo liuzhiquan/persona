@@ -1394,6 +1394,10 @@ export struct FoldInspectorPanel {
         if (this.swarmModel.hasVisibleBoard) {
           SwarmBoardPanel({
             swarmModel: this.swarmModel,
+            owner: this.activeOwner(),
+            onOpenSession: (row: ResourceRow): void => {
+              if (this.workbenchTab === 0) this.onOpenSession(row);
+            },
             compact: this.isCompactPane,
             triFoldExpanded: this.isTriFold
           })

@@ -35,6 +35,8 @@ const (
 	// CalendarAhead is how long before a recording a calendar item or imported meeting may start and still be the one
 	// it recorded (InMatchWindow).
 	CalendarAhead = 15 * time.Minute
+	// MatchVersionSpanOverlap marks a recording matched using event span overlap (rather than start-only CalendarAhead).
+	MatchVersionSpanOverlap = 1
 	// MinutesHubWait is how long a hub-mode meeting's minutes wait for its final transcript after the complete upload.
 	MinutesHubWait = 45 * time.Minute
 	// SpeakersFinalWait is the minimum wait for speaker separation after the final transcript was stored (#17674).
@@ -105,6 +107,79 @@ func MatchWindow(r *Recording) (from, to time.Time, ok bool) {
 func InMatchWindow(r *Recording, at time.Time) bool {
 	from, to, ok := MatchWindow(r)
 	return ok && !at.Before(from) && at.Before(to)
+}
+
+// CalendarOverlap reports whether a calendar item with span [start, end) matches recording r.
+// When end is after start, it matches iff [start, end) overlaps [r.StartedAt, RecordingEnd(r)) and returns the
+// overlap duration. When end is absent or not after start, it falls back to InMatchWindow (the CalendarAhead=15m
+// start-only rule) and returns overlap 0.
+func CalendarOverlap(r *Recording, start, end time.Time) (overlap time.Duration, ok bool) {
+	if !r.HasClock() || start.IsZero() {
+		return 0, false
+	}
+	if !end.IsZero() && end.After(start) {
+		recEnd := RecordingEnd(r)
+		if !start.Before(recEnd) || !end.After(r.StartedAt) {
+			return 0, false
+		}
+		ovStart := r.StartedAt
+		if start.After(ovStart) {
+			ovStart = start
+		}
+		ovEnd := recEnd
+		if end.Before(ovEnd) {
+			ovEnd = end
+		}
+		return ovEnd.Sub(ovStart), true
+	}
+	if InMatchWindow(r, start) {
+		return 0, true
+	}
+	return 0, false
+}
+
+// CanBackfillCalendarMatch reports whether r was matched under an older rule with no Meeting and can safely be
+// checked against span-overlap matching without touching trimmed records or existing matches.
+func CanBackfillCalendarMatch(r *Recording) bool {
+	return r != nil && r.CanMatchCalendar() && !r.Trimmed() && r.MatchedRev >= r.Revision &&
+		r.MatchVersion < MatchVersionSpanOverlap && r.Meeting == nil
+}
+
+// ShouldUpdateBackfillName reports whether a historical backfill match may refresh r.Name (only when neither a
+// manual rename, upload title, nor AI/minutes title exists).
+func ShouldUpdateBackfillName(r *Recording) bool {
+	return r.Renamed == "" && r.Title == "" && r.AITitle == ""
+}
+
+// ApplyBackfillCalendarMatch attaches a backfilled calendar match to r without altering existing titles or minutes.
+func ApplyBackfillCalendarMatch(r *Recording, kind CalendarKind, id ItemID, name string) (updateName bool) {
+	r.Meeting = &MeetingRef{Kind: MeetingRefKind(kind), ID: id, Name: name}
+	ref := string(kind) + "/" + string(id)
+	if !slices.Contains(r.Items, ref) {
+		r.Items = append(r.Items, ref)
+	}
+	r.MatchVersion = MatchVersionSpanOverlap
+	return ShouldUpdateBackfillName(r)
+}
+
+// ClassifyMatchCandidates partitions complete recordings into due, backfill, and late-import queues.
+func ClassifyMatchCandidates(recs []*Recording, now time.Time, importWait time.Duration) (due, backfill, late []string) {
+	for _, r := range recs {
+		if !r.CanMatchCalendar() {
+			continue
+		}
+		if r.MatchedRev < r.Revision {
+			due = append(due, string(r.ID))
+			continue
+		}
+		if CanBackfillCalendarMatch(r) {
+			backfill = append(backfill, string(r.ID))
+		}
+		if r.ImportedMeeting == nil && now.Sub(RecordingEnd(r)) < importWait {
+			late = append(late, string(r.ID))
+		}
+	}
+	return due, backfill, late
 }
 
 // MinutesSpan is the recording's start and end in the user's zone, to the second: the span minutes are about.

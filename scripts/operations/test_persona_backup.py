@@ -528,5 +528,64 @@ class UnitTests(unittest.TestCase):
         self.assertIn("copy-offsite", proc.stdout)
 
 
+class LowPriorityWrapperTests(unittest.TestCase):
+    """Outside systemd, heavy I/O commands are automatically wrapped with ionice -c3 nice -n 19 when available."""
+
+    def test_wraps_outside_systemd_when_both_tools_exist(self):
+        which_map = {"ionice": "/usr/bin/ionice", "nice": "/usr/bin/nice"}
+        with mock.patch.object(pb.shutil, "which", side_effect=which_map.get):
+            for cmd in (
+                ["pg_dump", "--format=custom"],
+                ["pg_basebackup", "-D", "/tmp/base"],
+                ["tar", "-cf", "out.tar", "data"],
+                ["gzip", "-c", "dump.sql"],
+            ):
+                with self.subTest(cmd=cmd[0]):
+                    self.assertEqual(
+                        pb.wrap_low_priority(cmd, env={}),
+                        ["/usr/bin/ionice", "-c3", "/usr/bin/nice", "-n", "19", *cmd],
+                    )
+
+    def test_skips_wrapping_inside_systemd_scope(self):
+        which_map = {"ionice": "/usr/bin/ionice", "nice": "/usr/bin/nice"}
+        with mock.patch.object(pb.shutil, "which", side_effect=which_map.get):
+            cmd = ["pg_dump", "--format=custom"]
+            self.assertEqual(pb.wrap_low_priority(cmd, env={"INVOCATION_ID": "abc123"}), cmd)
+
+    def test_gracefully_degrades_when_tools_are_missing(self):
+        cmd = ["pg_dump", "--format=custom"]
+        with mock.patch.object(pb.shutil, "which", side_effect={"nice": "/usr/bin/nice"}.get):
+            self.assertEqual(pb.wrap_low_priority(cmd, env={}), ["/usr/bin/nice", "-n", "19", *cmd])
+        with mock.patch.object(pb.shutil, "which", side_effect={"ionice": "/usr/bin/ionice"}.get):
+            self.assertEqual(pb.wrap_low_priority(cmd, env={}), ["/usr/bin/ionice", "-c3", *cmd])
+        with mock.patch.object(pb.shutil, "which", return_value=None):
+            self.assertEqual(pb.wrap_low_priority(cmd, env={}), cmd)
+
+    def test_preserves_existing_ionice_or_nice_wrapper_without_double_wrapping(self):
+        which_map = {"ionice": "/usr/bin/ionice", "nice": "/usr/bin/nice"}
+        with mock.patch.object(pb.shutil, "which", side_effect=which_map.get):
+            for already in (
+                ["ionice", "-c2", "-n7", "pg_dump"],
+                ["/usr/bin/nice", "-n", "10", "gzip"],
+            ):
+                self.assertEqual(pb.wrap_low_priority(already, env={}), already)
+
+    def test_runner_args_applies_low_priority_outside_systemd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Install(Path(tmp))
+            cfg = pb.load_config(inst.config)
+            runner = pb.Runner(cfg)
+            which_map = {"ionice": "/usr/bin/ionice", "nice": "/usr/bin/nice"}
+            with mock.patch.object(pb.shutil, "which", side_effect=which_map.get), \
+                 mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(
+                    runner.args("backup", "--json"),
+                    ["/usr/bin/ionice", "-c3", "/usr/bin/nice", "-n", "19", cfg.restic, "backup", "--json"],
+                )
+            with mock.patch.object(pb.shutil, "which", side_effect=which_map.get), \
+                 mock.patch.dict(os.environ, {"INVOCATION_ID": "unit-scope"}, clear=True):
+                self.assertEqual(runner.args("backup", "--json"), [cfg.restic, "backup", "--json"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -535,8 +535,8 @@ describe("latestPlan", () => {
       expect(withSessionPlan(sup, undefined, { working: true })?.superseded).toBe(false);
       expect(withSessionPlan(sup, undefined, { working: false })?.superseded).toBe(true);
 
-      // 7. Supervision rounds filling the loaded tail window must keep an old off-window Session.plan superseded both at rest and while waking,
-      //    unless an outgoing owner send (`pendingOwner`) is active before its echo enters `segs`.
+      // 7. Supervision rounds filling the loaded tail window must keep an old off-window Session.plan superseded both at rest,
+      //    while waking, and when the owner sends a subsequent status question (`pendingOwner` or echoed follow-up turn).
       const supTail = [plain("sup", user("s1", { source: { kind: "supervision" }, ts: "2026-12-21T05:53:00Z" }))];
       const timedInfo: PlanInfo = { ...info, at: "2026-12-18T20:51:49Z" };
       expect(withSessionPlan(latestPlan(supTail), timedInfo, { segs: supTail, hasMore: true, working: false }))
@@ -544,21 +544,73 @@ describe("latestPlan", () => {
       expect(withSessionPlan(latestPlan(supTail), timedInfo, { segs: supTail, hasMore: true, working: true }))
         .toMatchObject({ id: "session-plan", superseded: true });
       expect(withSessionPlan(latestPlan(supTail), timedInfo, { segs: supTail, hasMore: true, working: true, pendingOwner: true }))
-        .toMatchObject({ id: "session-plan", superseded: false });
+        .toMatchObject({ id: "session-plan", superseded: true });
+      const supThenOwnerFollowUp = [
+        plain("sup", user("s1", { source: { kind: "supervision" }, ts: "2026-12-22T08:23:00Z" })),
+        plain("ask", user("u-status", { ts: "2026-12-22T08:25:00Z" })),
+      ];
+      expect(withSessionPlan(latestPlan(supThenOwnerFollowUp), timedInfo, { segs: supThenOwnerFollowUp, hasMore: true, working: true }))
+        .toMatchObject({ id: "session-plan", superseded: true });
+      const staleTwoTurns = [
+        plain("u2", user("u2", { ts: "2026-12-22T08:00:00Z" })),
+        plain("u3", user("u3", { ts: "2026-12-22T08:05:00Z" })),
+      ];
+      expect(withSessionPlan(latestPlan(staleTwoTurns), timedInfo, { segs: staleTwoTurns, hasMore: true, working: true }))
+        .toMatchObject({ id: "session-plan", superseded: true });
 
-      // 8. A genuine non-notice sourced round newer than info.at also supersedes the scrolled-off Session.plan.
+      // 8. Genuine wake/owner-answer and non-notice sourced rounds newer than info.at also supersede the scrolled-off Session.plan.
       const laterRelayTail = [plain("relay", user("r1", { source: { kind: "conversation" }, ts: "2026-12-21T04:20:25Z" }))];
       expect(withSessionPlan(latestPlan(laterRelayTail), timedInfo, { segs: laterRelayTail, hasMore: true, working: false }))
         .toMatchObject({ id: "session-plan", superseded: true });
+      const lostTasksTail = [plain("lost", user("w1", { injected: { kind: "system", state: "lost_tasks", line: "Restarted" }, ts: "2026-12-21T04:20:25Z" }))];
+      expect(withSessionPlan(latestPlan(lostTasksTail), timedInfo, { segs: lostTasksTail, hasMore: true, working: false }))
+        .toMatchObject({ id: "session-plan", superseded: true });
+      const ownerNoticeTail = [plain("ans", user("a1", { source: { kind: "notice", owner_subscribed: true }, ts: "2026-12-21T04:20:25Z" }))];
+      expect(withSessionPlan(latestPlan(ownerNoticeTail), timedInfo, { segs: ownerNoticeTail, hasMore: true, working: false }))
+        .toMatchObject({ id: "session-plan", superseded: true });
 
-      // 9. Ordinary injected task notices, other-session messages, and queued owner sends newer than info.at never supersede Session.plan at idle.
+      // 9. Ordinary informational notices, other-session messages, and queued owner sends newer than info.at never supersede Session.plan at idle.
       const syntheticNonTurnTail = [
         plain("notice", user("n1", { injected: { kind: "task_notice", state: "done", line: "Task done" }, ts: "2026-12-21T04:20:25Z" })),
+        plain("plain-notice", user("n2", { source: { kind: "notice" }, ts: "2026-12-21T04:20:25Z" })),
         plain("other", user("o1", { from: "other-session", ts: "2026-12-21T04:20:26Z" })),
         plain("queued", user("q1", { queued: true, ts: "2026-12-21T04:20:27Z" })),
       ];
       expect(withSessionPlan(latestPlan(syntheticNonTurnTail), timedInfo, { segs: syntheticNonTurnTail, hasMore: true, working: false }))
         .toMatchObject({ id: "session-plan", superseded: false, done: 1, total: 3 });
+
+      // 10. Two user turns strictly older than a live Session.plan (hasMore=true, working=true) never hide the live plan (#38618 review).
+      const liveNewerInfo: PlanInfo = { ...info, at: "2026-12-22T09:00:00Z" };
+      const prePlanTwoTurns = [
+        plain("u1", user("u1", { ts: "2026-12-22T08:00:00Z" })),
+        plain("u2", user("u2", { ts: "2026-12-22T08:30:00Z" })),
+      ];
+      expect(withSessionPlan(latestPlan(prePlanTwoTurns), liveNewerInfo, { segs: prePlanTwoTurns, hasMore: true, working: true }))
+        .toMatchObject({ id: "session-plan", superseded: false, done: 1, total: 3 });
+
+      // 11. Older-node task placeholder plan (plan.session=true) also respects stale-tail blocking (supervision or 2 later turns).
+      const placeholderSegs = [
+        stepsSeg("a", [task("c1", "TaskCreate")], user("u1", { ts: "2026-12-18T20:50:00Z" })),
+        plain("sup", user("s1", { source: { kind: "supervision" }, ts: "2026-12-21T05:53:00Z" })),
+      ];
+      expect(withSessionPlan(latestPlan(placeholderSegs), timedInfo, { segs: placeholderSegs, working: true }))
+        .toMatchObject({ id: "c1", session: true, superseded: true, done: 1, total: 3 });
+
+      const placeholderTwoLaterTurns = [
+        stepsSeg("a", [task("c1", "TaskCreate")], user("u1", { ts: "2026-12-18T20:50:00Z" })),
+        plain("u2", user("u2", { ts: "2026-12-22T08:00:00Z" })),
+        plain("u3", user("u3", { ts: "2026-12-22T08:05:00Z" })),
+      ];
+      expect(withSessionPlan(latestPlan(placeholderTwoLaterTurns), timedInfo, { segs: placeholderTwoLaterTurns, working: true }))
+        .toMatchObject({ id: "c1", session: true, superseded: true, done: 1, total: 3 });
+
+      // Single post-plan follow-up on an older-node placeholder keeps showing while actively working.
+      const placeholderOneFollowUp = [
+        stepsSeg("a", [task("c1", "TaskCreate")], user("u1")),
+        plain("u2", user("u2")),
+      ];
+      expect(withSessionPlan(latestPlan(placeholderOneFollowUp), info, { segs: placeholderOneFollowUp, working: true }))
+        .toMatchObject({ id: "c1", session: true, superseded: false, done: 1, total: 3 });
     });
   });
 });

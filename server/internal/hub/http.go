@@ -2396,7 +2396,7 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	c.out = make(chan []byte, 512)
 	c.bootstrap = &socketBootstrap{batches: make(chan [][]byte, 2)}
 	c.traffic = h.requestTrafficAttribution(r, who)
-	c.startSocketTraffic()
+	c.startSocketTraffic(strings.Contains(upgrade.Header().Get("Sec-WebSocket-Extensions"), "permessage-deflate"))
 	c.uiConnection = randomHex(24)
 	c.uiRequests = make(chan struct{}, 8)
 	c.uiManagers = map[string]bool{}

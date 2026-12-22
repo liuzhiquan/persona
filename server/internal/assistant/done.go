@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -320,7 +321,9 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 		// Spot-checking on: the judge records each criterion as delivery evidence; it never accepts or closes the task.
 		in.Checks = len(in.Criteria) > 0 && s.reviewSamplePercent(ctx) < 100
 	}
-	c, err := judgeTaskDoneWith(ctx, s.models().DoneModel(ctx), in)
+	c, err := roundbind.DoSend(ctx, func(mctx context.Context) (taskDoneCheck, error) {
+		return judgeTaskDoneWith(mctx, s.models().DoneModel(mctx), in)
+	})
 	c.claimCurrent, c.claimEarlier = collectReplyClaims(replies)
 	return c, err
 }
@@ -515,8 +518,13 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 	}
 	judgeCtx, j := s.models().BeginJudge(ctx, "done_auto", models.DoneRound(e.JudgeFailures, recovery != nil))
 	c, err := s.judgeTaskDone(judgeCtx, t)
-	defer func() { j.CloseAuto(err, c.Verdict == verdictNeedsUser, c.Verdict == verdictUnsure) }()
-	if immediateRetry && err != nil && !ai.IsPaused(err) && !ai.IsNotConfigured(err) && ctx.Err() == nil && !s.tasks.turns.judging.Stopped() {
+	leaseLapsed := func(e error) bool { return errors.Is(e, db.ErrWriterLeaseLost) && !s.tasks.turns.judging.Stopped() }
+	defer func() {
+		if !leaseLapsed(err) {
+			j.CloseAuto(err, c.Verdict == verdictNeedsUser, c.Verdict == verdictUnsure)
+		}
+	}()
+	if immediateRetry && err != nil && !ai.IsPaused(err) && !ai.IsNotConfigured(err) && !leaseLapsed(err) && ctx.Err() == nil && !s.tasks.turns.judging.Stopped() {
 		// One failed call (a model service hiccup, a reply that was no verdict) is asked once more before the task is
 		// left unjudged (#3111); no model at all is not asked again.
 		s.logf("task %s: done judge: %v (asked again)", t.ID, err)
@@ -526,7 +534,7 @@ func (s *Service) autoFinishTaskMode(t Todo, work time.Time, worked bool, immedi
 			c, err = s.judgeTaskDone(judgeCtx, t)
 		}
 	}
-	if s.tasks.turns.judging.Stopped() { // stopped while judged: no failure is counted or deferred, the next service judges
+	if s.tasks.turns.judging.Stopped() || leaseLapsed(err) { // stopped or transient lease lapse: defer without counting a judge failure
 		return
 	}
 	c.run = run

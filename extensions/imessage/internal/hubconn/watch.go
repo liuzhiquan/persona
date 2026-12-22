@@ -46,6 +46,7 @@ func (c *Conn) Watch(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.watchNow:
 		case <-time.After(wait):
 		}
 	}
@@ -64,6 +65,7 @@ func (c *Conn) emitScope(scope string) {
 // because the host gate refused a content read with ErrNotHanded (the Watch loop backs off); every other failure
 // (offline, permission, …) returns false so the normal poll interval stays.
 func (c *Conn) look(ctx context.Context, changed func(scope string)) bool {
+	generation := c.revocations.Load()
 	things, newest, err := c.rows(ctx)
 	if err != nil {
 		if errors.Is(err, ErrNotHanded) {
@@ -74,6 +76,10 @@ func (c *Conn) look(ctx context.Context, changed func(scope string)) bool {
 		return false
 	}
 	c.inboxMu.Lock()
+	if !c.handedSince(generation) {
+		c.inboxMu.Unlock()
+		return true
+	}
 	moved := !newest.Equal(c.newest)
 	same := slices.EqualFunc(things, c.things, func(a, b wire.ConnectorInboxThing) bool {
 		return a.Thread == b.Thread && a.Last == b.Last && a.Read == b.Read && a.Done == b.Done

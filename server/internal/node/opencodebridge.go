@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
@@ -123,7 +123,7 @@ func opencodeBridgeDisabled() bool { return light.BridgeDisabled("PERSONA_BUILTI
 func isOpencodeExecutableFile(p string) bool { return light.IsExecutableFile(p) }
 
 // findOpencodeExecutable finds an installed `opencode` CLI binary without spawning a login shell. It is a var so tests
-// can point it at a fixture; the search itself lives in agentexec/light/discovery.go.
+// can point it at a fixture; the search itself lives in node/agentexec/light/discovery.go.
 var findOpencodeExecutable = func() string {
 	return light.FindOpencodeExecutable(agentSystemDirs, userHome())
 }

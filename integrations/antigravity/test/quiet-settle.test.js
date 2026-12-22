@@ -8,6 +8,7 @@ import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { FOREGROUND_LIMIT_MS, PROBE_MS, unknownOutcomeText } from '../lib/work-progress.js'
 import { readTranscript } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
+import { BG_WAIT_GRACE_MS } from '../lib/turn-lifecycle.js'
 
 const RAW = '11111111-2222-4333-8444-555555555555'
 const SESSION = `agy-${RAW}`
@@ -471,7 +472,7 @@ test('a background command left by an earlier turn lets the next turn settle wit
   release()
 })
 
-test('unclosed live tool with a streamed DONE reply settles at 16 minutes and releases queued messages', async (t) => {
+test('backgrounded live tool with a streamed DONE reply settles at background grace and releases queued messages', async (t) => {
   const logs = []
   function staleToolThenReply({ msg, idx, text, send, ctx }) {
     if (idx === 0) {
@@ -503,8 +504,8 @@ test('unclosed live tool with a streamed DONE reply settles at 16 minutes and re
   fx.exportSteps({ step_index: 5, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: exportedAt, content: REPLY })
   const send = (text, id) => fx.node.peer.call('session.send', { session_id: SESSION, text, client_msg_id: id })
   assert.equal((await send('queued after stale tool', 'queued-1')).queued, true)
-  fx.poll(FOREGROUND_LIMIT_MS)
-  assert.ok(fx.receipt(), 'reply after stale live tool must settle as done instead of unknown')
+  fx.poll(BG_WAIT_GRACE_MS)
+  assert.ok(fx.receipt(), 'reply after a backgrounded live tool must settle at the background grace')
   await until('queued message delivered without parking queue', () => fx.row()?.last_text === 'Recovered queued after stale tool')
   assert.equal(fx.row()?.status, 'done')
   assert.equal(logs.some(line => line.includes('"event":"agy_queue_paused"')), false)

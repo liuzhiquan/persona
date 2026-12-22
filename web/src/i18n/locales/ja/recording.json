@@ -530,5 +530,18 @@
   "meetings_passcode_unreadable": "保存されたパスコードを読めません。パスコードを付けてもう一度予約してください。",
   "meetings_bookings_failed": "予約を読み込めませんでした。読み込めるまで取り消しはできません。",
   "meetings_booking_changed": "この予約は変わりました。もう一度確認してから取り消してください。",
-  "meetings_cancel_late": "会議はすでに始まっていたため、取り消せませんでした。Persona は参加中です。"
+  "meetings_cancel_late": "会議はすでに始まっていたため、取り消せませんでした。Persona は参加中です。",
+  "meetings_extension_sections": "拡張機能からの会議",
+  "meet_today_title": "今日の会議",
+  "meet_today_empty": "今日の予定はありません。",
+  "meet_today_untitled": "無題の会議",
+  "meet_today_now": "進行中",
+  "meet_today_join": "参加",
+  "meet_today_record": "録音開始",
+  "meet_today_recorded": "録音済み",
+  "meet_minutes_ready": "議事録あり",
+  "meet_minutes_pending": "議事録作成中",
+  "meet_minutes_failed": "議事録失敗",
+  "meet_linked_event": "予定あり",
+  "meet_linked_event_time": "予定 {time}"
 }

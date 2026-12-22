@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 // reclaimFixture is a worktree node whose repository has a pushed main branch (origin, a bare repository), with no

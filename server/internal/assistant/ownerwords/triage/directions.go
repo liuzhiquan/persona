@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -145,4 +147,24 @@ func readDirections(ctx context.Context, st settingReader) (directionBook, error
 		delete(book.bySession, s)
 	}
 	return book, nil
+}
+
+// LineOriginDirection resolves the deterministic Persona conversation origin
+// and direction ID for an owner utterance from settings (assistant.directions,
+// assistant.leaders, and assistant.direction_sessions).
+func LineOriginDirection(ctx context.Context, st settingReader, line db.OwnerUtteranceRow) (origin, directionID string) {
+	if line.Channel == string(modapi.OwnerUtteranceChannelPersona) && line.SessionID != "" {
+		origin = line.SessionID
+	}
+	if st == nil || line.SessionID == "" {
+		return origin, ""
+	}
+	book, err := readDirections(ctx, st)
+	if err != nil {
+		return origin, ""
+	}
+	if line.Channel == string(modapi.OwnerUtteranceChannelPersona) && slices.Contains(book.led, line.SessionID) {
+		return origin, line.SessionID
+	}
+	return origin, book.of(line.MachineID, line.SessionID)
 }

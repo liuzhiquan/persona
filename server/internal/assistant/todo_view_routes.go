@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -280,13 +281,19 @@ func (s *Service) todoListSettings(ctx context.Context) Settings {
 // the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
 func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
 	gen := s.todoViewGen() // before the to-dos are read: a push from then on makes these views old
-	cfg := s.todoListSettings(ctx)
-	list, err := s.collectTodoRows(ctx, briefs, nil, zoneOf(cfg.Timezone))
+	sctx, read := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseSettings)
+	cfg := s.todoListSettings(sctx)
+	read(-1)
+	cctx, collected := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseCollect)
+	list, err := s.collectTodoRows(cctx, briefs, nil, zoneOf(cfg.Timezone))
+	collected(len(list))
 	if err != nil {
 		return todoListSnapshot{}, err
 	}
-	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(ctx, cfg)) // keep todoViewsSeen fingerprints equal to the Core list
-	p := s.viewedWithSettings(ctx, list, s.todoViewNow(), cfg)
+	pctx, projected := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseProject)
+	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(pctx, cfg)) // keep todoViewsSeen fingerprints equal to the Core list
+	p := s.viewedWithSettings(pctx, list, s.todoViewNow(), cfg)
+	projected(len(list))
 	if p.err != nil {
 		return todoListSnapshot{}, p.err
 	}

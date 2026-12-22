@@ -1,14 +1,14 @@
 package node
 
 // OMP's stopped-session disk scan. The parsing, caching and bounded scan live in
-// server/internal/agentexec/light (disk.go); this file keeps the node-owned cache field and the rules that need the
+// server/internal/node/agentexec/light (disk.go); this file keeps the node-owned cache field and the rules that need the
 // live pane map (a file a live omp pane may still be writing is hidden).
 
 import (
 	"path/filepath"
 	"time"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

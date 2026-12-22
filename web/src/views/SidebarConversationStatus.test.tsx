@@ -3,6 +3,7 @@
 // (#5862), and the unread mark while it holds a reply nobody has opened, which opening the chat takes away at once and
 // which the folded headings count (#13425).
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -48,6 +49,7 @@ const mark = () => row().querySelector('[data-state="working"]');
 beforeEach(() => {
   reset();
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-05-01T10:02:00Z"));
   listed = { ...conversation };

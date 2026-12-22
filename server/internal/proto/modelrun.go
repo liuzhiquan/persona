@@ -90,6 +90,7 @@ type ModelRunParams struct {
 	Orchestrator   *OrchestratorConfig `json:"orchestrator,omitempty"`
 	System         string              `json:"system,omitempty"`
 	Prompt         string              `json:"prompt"`
+	Purpose        string              `json:"purpose,omitempty"`
 	TimeoutMS      int64               `json:"timeout_ms,omitempty"` // the whole run, waiting for a slot included; the node caps it
 }
 

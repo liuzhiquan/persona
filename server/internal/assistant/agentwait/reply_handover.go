@@ -2,6 +2,7 @@ package agentwait
 
 import (
 	"encoding/json"
+	"maps"
 	"time"
 )
 
@@ -45,6 +46,7 @@ type replyWakeHandoverBatchWire struct {
 	ReplyWakeInterval time.Duration
 	ReplyWakeDue      time.Time                `json:",omitzero"`
 	PolicyBatches     []ReplyWakeHandoverBatch `json:",omitempty"`
+	LegacyMirror      bool                     `json:"legacy_mirror,omitempty"`
 }
 
 // ReplyWakeHandoverBatch carries a policy and its fixed deadline between manager writers.
@@ -63,21 +65,45 @@ func (b ReplyWakeHandoverBatch) ReplyWake() ReplyWakeMode                    { r
 func (b ReplyWakeHandoverBatch) ReplyWakeInterval() time.Duration            { return b.wire.ReplyWakeInterval }
 func (b ReplyWakeHandoverBatch) ReplyWakeDue() time.Time                     { return b.wire.ReplyWakeDue }
 func (b ReplyWakeHandoverBatch) PolicyBatches() []ReplyWakeHandoverBatch     { return b.wire.PolicyBatches }
+func (b ReplyWakeHandoverBatch) LegacyMirror() bool                          { return b.wire.LegacyMirror }
 
 // WithPolicyBatches preserves additional policies while replacing the legacy immediate payload.
 func (b ReplyWakeHandoverBatch) WithPolicyBatches(other []ReplyWakeHandoverBatch) ReplyWakeHandoverBatch {
 	b.wire.PolicyBatches = append([]ReplyWakeHandoverBatch{}, other...)
+	b.wire.LegacyMirror = false
 	return b
 }
 
-// WithPolicyBatch adds one non-immediate policy without changing the legacy payload.
+// WithPolicyBatch adds one non-immediate policy and mirrors its active state for older readers when needed.
 func (b ReplyWakeHandoverBatch) WithPolicyBatch(other ReplyWakeHandoverBatch) ReplyWakeHandoverBatch {
+	if len(b.wire.Targets) == 0 && b.wire.WakeKey == "" && len(b.wire.PolicyBatches) == 0 {
+		b.wire.Targets = maps.Clone(other.wire.Targets)
+		b.wire.LastAt, b.wire.Epoch, b.wire.WakeKey = other.wire.LastAt, other.wire.Epoch, other.wire.WakeKey
+		b.wire.ReplyWake, b.wire.ReplyWakeInterval, b.wire.ReplyWakeDue = other.wire.ReplyWake, other.wire.ReplyWakeInterval, other.wire.ReplyWakeDue
+		b.wire.LegacyMirror = true
+	} else if b.wire.LegacyMirror {
+		if b.wire.Targets == nil && len(other.wire.Targets) > 0 {
+			b.wire.Targets = make(map[string]ReplyWakeHandoverTarget, len(other.wire.Targets))
+		}
+		for key, target := range other.wire.Targets {
+			if current, ok := b.wire.Targets[key]; !ok || target.SentAt().After(current.SentAt()) {
+				b.wire.Targets[key] = target
+			}
+		}
+		if other.wire.ReplyWake == ReplyWakeDeferred {
+			b.wire.LastAt, b.wire.Epoch, b.wire.WakeKey = other.wire.LastAt, other.wire.Epoch, other.wire.WakeKey
+			b.wire.ReplyWake, b.wire.ReplyWakeInterval, b.wire.ReplyWakeDue = other.wire.ReplyWake, other.wire.ReplyWakeInterval, other.wire.ReplyWakeDue
+		}
+	}
 	b.wire.PolicyBatches = append(append([]ReplyWakeHandoverBatch{}, b.wire.PolicyBatches...), other)
 	return b
 }
 
-// AllBatches returns the non-empty legacy payload and every additional policy for a new reader.
+// AllBatches returns exact policies for a new reader and a mirrored legacy payload for an older one.
 func (b ReplyWakeHandoverBatch) AllBatches() []ReplyWakeHandoverBatch {
+	if b.wire.LegacyMirror && len(b.wire.PolicyBatches) > 0 {
+		return append([]ReplyWakeHandoverBatch{}, b.wire.PolicyBatches...)
+	}
 	out := make([]ReplyWakeHandoverBatch, 0, 1+len(b.wire.PolicyBatches))
 	if len(b.wire.Targets) > 0 || b.wire.WakeKey != "" {
 		out = append(out, b)

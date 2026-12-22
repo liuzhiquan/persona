@@ -381,9 +381,7 @@ func TestInboxDraftRouteWithoutAModel(t *testing.T) {
 		!strings.Contains(msg, "设置 › 模型供应商") {
 		t.Fatalf("a draft with no model: %d %v", code, out)
 	}
-	h.in.mu.Lock()
-	h.in.models[purposeDraft] = fakeModel(t, "好的，周四给")
-	h.in.mu.Unlock()
+	h.in.setPurposeModel(purposeDraft, fakeModel(t, "好的，周四给"))
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/lark:f1:11/draft", `{}`); code != http.StatusOK || out["text"] != "好的，周四给" {
 		t.Fatalf("a draft: %d %v", code, out)
 	}
@@ -787,28 +785,30 @@ func TestInboxAdmitRollsBackFailedRows(t *testing.T) {
 	}
 }
 
-// A translation whose row could not be written is undone (#4981): the item holds what its row does and nothing is
-// announced. The next pass, with the store back, stores it from the cache: the model is not asked again.
+// A translation whose row could not be written is undone exactly (#4981). The next pass stores it from the cache,
+// without asking the model again.
 func TestInboxTranslateRollsBackAFailedRow(t *testing.T) {
 	h, en, _, translated := translateHub(t)
 	ctx := context.Background()
+	b := &h.Service.inbox
+	b.mu.Lock()
+	before := string(itemState(en))
+	b.mu.Unlock()
 	inboxWriteFails(h.st, true)
-	h.Service.translateInbox(ctx)
-	h.passOver()
-	h.Service.inbox.mu.Lock()
-	kept := en.Translations
-	h.Service.inbox.mu.Unlock()
-	if kept != nil || h.st.saved(en.ID) || changedTo(h, en.ID) || translated() != 1 {
-		t.Fatalf("the failed translation stuck: %+v (stored %v, %d asked)", kept, h.st.saved(en.ID), translated())
+	h.translateNow(ctx)
+	b.mu.Lock()
+	after, kept := string(itemState(en)), en.Translations["zh-Hans"]
+	b.mu.Unlock()
+	if kept != nil || before != after || h.st.saved(en.ID) || changedTo(h, en.ID) || translated() != 1 {
+		t.Fatalf("the failed translation did not restore the item: %+v (stored %v, %d asked)", kept, h.st.saved(en.ID), translated())
 	}
 
 	inboxWriteFails(h.st, false)
-	h.Service.translateInbox(ctx)
-	h.passOver()
-	h.Service.inbox.mu.Lock()
-	tr := en.Translations["zh-Hans"]
-	h.Service.inbox.mu.Unlock()
-	if tr == nil || tr.Of != en.Last || !h.st.saved(en.ID) || !changedTo(h, en.ID) || translated() != 1 {
+	h.translateNow(ctx)
+	b.mu.Lock()
+	tr, last := en.Translations["zh-Hans"], en.Last
+	b.mu.Unlock()
+	if tr == nil || tr.Of != last || !h.st.saved(en.ID) || !changedTo(h, en.ID) || translated() != 1 {
 		t.Fatalf("the next pass: %+v (stored %v, %d asked)", tr, h.st.saved(en.ID), translated())
 	}
 }

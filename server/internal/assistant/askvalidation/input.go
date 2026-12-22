@@ -36,8 +36,7 @@ func Check(ctx context.Context, args json.RawMessage, a Call, report *Report, re
 	return nil
 }
 
-// checkAskBriefFindings enforces the full decision brief only for irreversible owner decisions; routine owner asks
-// omit prior_decision/new_context and only verify that any supplied recommend matches an exact option label.
+// Routine owner decisions may omit brief fields. Validate any supplied context and recommendations.
 func checkAskBriefFindings(ctx context.Context, args json.RawMessage, a Call) []error {
 	if !decisionbrief.AskUserRequired(a.DecisionScope, a.OwnerAction) {
 		return nil
@@ -45,35 +44,7 @@ func checkAskBriefFindings(ctx context.Context, args json.RawMessage, a Call) []
 	if a.WhyOwner == ownerwait.WhyIrreversible {
 		return decisionbrief.ForAsk(ctx).CheckAskUserFindings(args, a.DecisionScope, a.OwnerAction)
 	}
-	var wire struct {
-		Questions []struct {
-			Recommend string `json:"recommend"`
-			Options   []struct {
-				Label string `json:"label"`
-			} `json:"options"`
-		} `json:"questions"`
-	}
-	if err := json.Unmarshal(args, &wire); err != nil {
-		return []error{fmt.Errorf("invalid decision brief: use text for prior_decision, new_context, reason and recommend")}
-	}
-	var errs []error
-	for i, q := range wire.Questions {
-		rec := strings.TrimSpace(q.Recommend)
-		if rec == "" || len(q.Options) == 0 {
-			continue
-		}
-		matched := false
-		for _, o := range q.Options {
-			if strings.TrimSpace(o.Label) == rec {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			errs = append(errs, fmt.Errorf("questions[%d].recommend must be the exact label of one of its options, so the card can mark it", i))
-		}
-	}
-	return errs
+	return decisionbrief.ForAsk(ctx).CheckRoutineAskFindings(args)
 }
 
 // StoredInput removes previews already carried by the interaction, syncs normalized decision scope/reason, and fixes relative deadlines.

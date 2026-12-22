@@ -1,6 +1,10 @@
 package codexhome
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
 
 func TestWriterScanPendingPartialAndRecovery(t *testing.T) {
 	first := NewWriterScan(1)
@@ -59,5 +63,56 @@ func TestWriterScanOutOfOrder(t *testing.T) {
 	}
 	if current.Desktop["hidden"] || current.Stdio["hidden"] || current.Procs["hidden"] != 1 || len(current.Homes) != 2 {
 		t.Fatal("excluded process used for a control decision or pruned")
+	}
+}
+
+func TestWriterScanDiscoveryTransitions(t *testing.T) {
+	var cfg proto.CodexConfig
+	latest := uint64(1)
+	failed := NewWriterScan(latest)
+	state, ok := failed.Finish(latest, false, nil, nil, nil, nil)
+	if !ok || !state.Incomplete(latest, nil) {
+		t.Fatal("missing initial fence")
+	}
+	before := state
+	off, on := false, true
+	endpoints := map[string]string{"held": "old"}
+	quit := map[string]bool{"held": true}
+	pane := "discovered"
+	configure := func(v *bool) {
+		if state.ConfigureDiscovery(&latest, &cfg, v, endpoints, quit) {
+			pane = ""
+		}
+	}
+	configure(nil)
+	configure(&on)
+	if pane == "" || latest != 1 || !state.Incomplete(latest, nil) || !quit["held"] {
+		t.Fatal("same-mode configure cleared a failed scan")
+	}
+	latest++
+	pending := NewWriterScan(latest)
+	configure(&off)
+	if pane != "" || state.Incomplete(latest, nil) || !state.Incomplete(latest, &before) || *cfg.Discovery || len(endpoints) != 0 || len(quit) != 1 || quit["held"] {
+		t.Fatal("disabled mode retained uncertainty, a stale list or control rights")
+	}
+	disabled := state
+	pane = "new observation"
+	configure(&off)
+	configure(nil)
+	if pane == "" || state.Incomplete(latest, &disabled) {
+		t.Fatal("unchanged disabled mode invalidated new list")
+	}
+	configure(&on)
+	on = false
+	if pane != "" || !*cfg.Discovery || !state.Incomplete(latest, nil) {
+		t.Fatal("re-enable did not require fresh evidence or retained input pointer")
+	}
+	if _, ok := pending.Finish(latest, true, nil, nil, nil, nil); ok {
+		t.Fatal("accepted late pre-disable scan")
+	}
+	latest++
+	state, ok = NewWriterScan(latest).Finish(latest, true, nil, nil, nil, nil)
+	if !ok || state.Incomplete(latest, nil) || !state.Incomplete(latest, &disabled) {
+		t.Fatal("fresh evidence did not replace the disabled snapshot")
 	}
 }

@@ -44,6 +44,14 @@ if [[ "${PERSONA_DESKTOP_REQUIRE_SIGNING:-}" == 1 ]]; then
     exit 2
   fi
 fi
+# electron-builder does not expand ${env.*} macros in the top-level `appId`
+# field: the literal placeholder is sanitized into CFBundleIdentifier
+# `env.PERSONADESKTOPAPPID`. Pass the resolved id as a CLI config override,
+# which wins over electron-builder.yml and is used directly. Only a real
+# registered id is injected; unsigned/example lanes keep their yml id.
+if [[ -n "${PERSONA_DESKTOP_APP_ID:-}" && "$PERSONA_DESKTOP_APP_ID" != com.example.* ]]; then
+  args+=("-c.appId=$PERSONA_DESKTOP_APP_ID")
+fi
 if [[ -n "${CSC_LINK:-}" ]]; then
   if [[ -n "${APPLE_API_KEY_P8:-}" ]]; then
     key_directory="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/persona-notary-XXXXXX")"
@@ -63,6 +71,10 @@ if [[ "$target" == mac ]]; then
     printf 'desktop-package: FAIL expected exactly one universal macOS DMG\n' >&2
     exit 1
   fi
-  ci_run 'Desktop macOS 15 universal artifact' 180 python3 scripts/release/check_macos_artifact.py \
-    desktop/release/mac-universal/Persona.app "${images[0]}"
+  artifact_check=(python3 scripts/release/check_macos_artifact.py
+    desktop/release/mac-universal/Persona.app "${images[0]}")
+  if [[ -n "${PERSONA_DESKTOP_APP_ID:-}" ]]; then
+    artifact_check+=(--expected-bundle-id "$PERSONA_DESKTOP_APP_ID")
+  fi
+  ci_run 'Desktop macOS 15 universal artifact' 180 "${artifact_check[@]}"
 fi

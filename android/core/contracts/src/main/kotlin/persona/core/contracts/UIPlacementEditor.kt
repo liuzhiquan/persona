@@ -28,6 +28,21 @@ interface UIPlacementEditor {
     val state: StateFlow<UIPlacementEditorState>
     fun refresh()
     suspend fun edit(preview: UIPlacementSnapshot, change: UIPlacementEdit): UIPlacementEditResult
+
+    /**
+     * Build one atomic overall recommendation batch for [selectedKeys] and submit it through the same serialized
+     * write path as every other edit. An empty or over-limit selection fails closed without a request; a conflict is
+     * reread once by the reader and never replayed.
+     */
+    suspend fun adoptOverallRecommendation(
+        preview: UIPlacementSnapshot,
+        plan: UIPlacementOverallRecommendationPlan,
+        selectedKeys: Set<String>,
+    ): UIPlacementEditResult {
+        val change = buildOverallLayoutAdoptionEdit(plan, selectedKeys)
+            ?: return UIPlacementEditResult.Unavailable
+        return edit(preview, change)
+    }
 }
 
 sealed interface UIPlacementEdit {

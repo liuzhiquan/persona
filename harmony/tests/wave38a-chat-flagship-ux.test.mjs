@@ -237,9 +237,9 @@ test('3. Grouped Message Pictures Block: 1 aspect-preserving <=240vp, fuller-row
   assert.equal(twelve.more, 4); // 9th tile stands for #9, #10, #11, #12 -> +4
 
   const blockSrc = readEts('components/MessagePictureBlock.ets');
-  const convSrc = readEts('components/Conversation.ets');
+  const rowSrc = readEts('components/ConversationMessageRow.ets');
   assert.match(blockSrc, /computeMessagePictureBlock/);
-  assert.match(convSrc, /MessagePictureBlock\(/);
+  assert.match(rowSrc, /MessagePictureBlock\(/);
 });
 
 test('4. Unified Disclosure Fold: leading chevron before label, preset wording, and component adoption', () => {
@@ -820,8 +820,8 @@ test('10. Bug 4: ModelFallbackCard Persona+session scope, Agent session RefusalN
   assert.match(fallbackSlotSrc, /working:\s*this\.isWorking\(\)/);
 
   // Conversation only folds model_refusal* onto ModelChangeDivider in Persona conversations
-  const convSrc = readEts('components/Conversation.ets');
-  assert.match(convSrc, /this\.model\.selected\.kind === 'conversation'\s*\?\s*this\.extractRefusalFallbackMeta\(line\)\s*:\s*undefined/);
+  const messages = readEts('models/ConversationMessages.ets');
+  assert.match(messages, /this\.model\.selected\.kind === 'conversation'\s*\?\s*this\.extractRefusalFallbackMeta\(line\)\s*:\s*undefined/);
 
   // EngineSwitch Case A: notice arriving inside unanswered exchange [u1(Opus), u2, notice(Opus->Sonnet), a2(Sonnet)]
   // folds refusal cleanly onto u2 without creating a spurious divider at notice (before: true)

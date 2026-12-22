@@ -6,32 +6,31 @@ import (
 	"unicode"
 )
 
-// MatchCalendar selects the calendar item a recording overlaps: one starting at
-// most the ahead allowance before the start and before the end (the caller
-// supplies the window bounds), the closest start winning, and the first kind
-// slice that has any candidate winning over later kinds (an event before a
-// video call). It returns the winning kind-slice index and the item index in
-// that slice, or -1, -1 when none matches. A zero recording start matches
-// nothing, mirroring recordingwire.MatchWindow's damaged-recording rule. It is a
-// verbatim move of writers.matchCalendar's selection.
+// MatchCalendar selects the calendar item a recording overlaps. When an item
+// carries a valid EndAt after At, it matches iff [At, EndAt) overlaps the
+// recording span [w.Start, w.To). Otherwise it falls back to the start-only
+// window [w.From, w.To) (preserving CalendarAhead). Among candidates of the
+// winning kind slice (events before meetings), ranking is deterministic:
+// longest overlap wins, then closest start to w.Start, then shorter event span
+// when both have valid EndAt, then earlier slice index. A zero recording start
+// matches nothing, mirroring recordingwire.MatchWindow's damaged-recording rule.
 func MatchCalendar(w CalendarWindow, kinds ...[]CalendarItem) (kind, idx int) {
-	kind, idx = -1, -1
 	if w.Start.IsZero() {
 		return -1, -1
 	}
 	for ki, items := range kinds {
 		best := -1
-		var gap time.Duration
+		var bestCand calendarCandidate
 		for ii, it := range items {
-			if it.At.IsZero() || strings.TrimSpace(it.Title) == "" || !inCalendarWindow(w, it.At) {
+			if it.At.IsZero() || strings.TrimSpace(it.Title) == "" {
 				continue
 			}
-			g := it.At.Sub(w.Start)
-			if g < 0 {
-				g = -g
+			cand, ok := scoreCalendarItem(w, it)
+			if !ok {
+				continue
 			}
-			if best == -1 || g < gap {
-				best, gap = ii, g
+			if best == -1 || betterCalendarCandidate(cand, bestCand) {
+				best, bestCand = ii, cand
 			}
 		}
 		if best != -1 {
@@ -39,6 +38,54 @@ func MatchCalendar(w CalendarWindow, kinds ...[]CalendarItem) (kind, idx int) {
 		}
 	}
 	return -1, -1
+}
+
+type calendarCandidate struct {
+	overlap time.Duration
+	gap     time.Duration
+	span    time.Duration
+}
+
+func scoreCalendarItem(w CalendarWindow, it CalendarItem) (calendarCandidate, bool) {
+	gap := it.At.Sub(w.Start)
+	if gap < 0 {
+		gap = -gap
+	}
+	if !it.EndAt.IsZero() && it.EndAt.After(it.At) && !w.To.IsZero() && w.To.After(w.Start) {
+		if !it.At.Before(w.To) || !it.EndAt.After(w.Start) {
+			return calendarCandidate{}, false
+		}
+		ovStart := w.Start
+		if it.At.After(ovStart) {
+			ovStart = it.At
+		}
+		ovEnd := w.To
+		if it.EndAt.Before(ovEnd) {
+			ovEnd = it.EndAt
+		}
+		return calendarCandidate{
+			overlap: ovEnd.Sub(ovStart),
+			gap:     gap,
+			span:    it.EndAt.Sub(it.At),
+		}, true
+	}
+	if !inCalendarWindow(w, it.At) {
+		return calendarCandidate{}, false
+	}
+	return calendarCandidate{gap: gap}, true
+}
+
+func betterCalendarCandidate(cand, best calendarCandidate) bool {
+	if cand.overlap != best.overlap {
+		return cand.overlap > best.overlap
+	}
+	if cand.gap != best.gap {
+		return cand.gap < best.gap
+	}
+	if cand.span > 0 && best.span > 0 && cand.span != best.span {
+		return cand.span < best.span
+	}
+	return false
 }
 
 func inCalendarWindow(w CalendarWindow, at time.Time) bool {

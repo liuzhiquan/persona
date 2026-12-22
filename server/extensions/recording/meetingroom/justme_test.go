@@ -248,3 +248,38 @@ func TestLeaseHandleSettlesOnce(t *testing.T) {
 		t.Fatal("handle should be settled")
 	}
 }
+
+type failingCheckedMarkSessions struct {
+	*fakeSessions
+	err error
+}
+
+func (s *failingCheckedMarkSessions) SessionJustMeMarkChecked(context.Context, string, string) (string, error) {
+	return "", s.err
+}
+
+func (s *failingCheckedMarkSessions) SessionJustMeRollbackChecked(context.Context, string) error {
+	return nil
+}
+
+func (s *failingCheckedMarkSessions) SessionJustMeReleaseChecked(context.Context, string) error {
+	return nil
+}
+
+func TestJustMeFailedCheckedMarkPreventsSend(t *testing.T) {
+	markErr := errors.New("mark rejected")
+	sessions := &failingCheckedMarkSessions{fakeSessions: newFakeSessions(), err: markErr}
+	agents := &fakeAgents{}
+	settings := &fakeSettings{mc: mainChat{Machine: "m1", Session: "main-session"}}
+	s := New(WithSessions(sessions), WithAgents(agents), WithSettings(settings))
+
+	_, err := s.JustMeSend(context.Background(), validJustMeInput())
+	if !errors.Is(err, markErr) {
+		t.Fatalf("JustMeSend error = %v, want mark error", err)
+	}
+	starts, sends, spoke, stops := agents.calls()
+	if len(starts) != 0 || len(sends) != 0 || len(spoke) != 0 || len(stops) != 0 {
+		t.Fatalf("agent was called after mark failure: starts=%d sends=%d spoke=%v stops=%v",
+			len(starts), len(sends), spoke, stops)
+	}
+}

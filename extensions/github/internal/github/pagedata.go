@@ -67,6 +67,7 @@ type listCache struct {
 // listRead is a read of one list on its way; done closes once entries, at and err are set.
 type listRead struct {
 	done    chan struct{}
+	gen     uint64
 	entries []Entry
 	at      time.Time
 	err     error
@@ -87,13 +88,20 @@ var listLooked func(tab string)
 // List is the tab's entries, from the cache unless fresh is asked for or it is older than listFresh; at is when they
 // were read.
 func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries []Entry, at time.Time, err error) {
+	gen := c.authGeneration()
 	c.lists.mu.Lock()
 	cached, ok := c.lists.tabs[tab]
 	c.lists.mu.Unlock()
 	if ok && !fresh && time.Since(cached.at) < listFresh {
+		if c.authGeneration() != gen {
+			return nil, time.Time{}, ErrAccountChanged
+		}
 		return cached.entries, cached.at, nil
 	}
 	if ok && c.ratesLow() { // save the hour's requests for the inbox
+		if c.authGeneration() != gen {
+			return nil, time.Time{}, ErrAccountChanged
+		}
 		return cached.entries, cached.at, nil
 	}
 	if listLooked != nil {
@@ -105,15 +113,22 @@ func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries [
 	cached, ok = c.lists.tabs[tab]
 	if ok && !fresh && time.Since(cached.at) < listFresh {
 		c.lists.mu.Unlock()
+		if c.authGeneration() != gen {
+			return nil, time.Time{}, ErrAccountChanged
+		}
 		return cached.entries, cached.at, nil
 	}
 	if r, going := c.lists.reading[tab]; going {
+		readGen := r.gen
 		c.lists.mu.Unlock()
 		select {
 		case <-r.done:
 			entries, at, err = r.entries, r.at, r.err
 		case <-ctx.Done():
 			err = ctx.Err()
+		}
+		if c.authGeneration() != gen || c.authGeneration() != readGen || errors.Is(err, ErrAccountChanged) {
+			return nil, time.Time{}, ErrAccountChanged
 		}
 		if err != nil {
 			if ok { // what was read before, rather than nothing
@@ -123,16 +138,18 @@ func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries [
 		}
 		return entries, at, nil
 	}
-	r := &listRead{done: make(chan struct{})}
+	r := &listRead{done: make(chan struct{}), gen: gen}
 	if c.lists.reading == nil {
 		c.lists.reading = map[string]*listRead{}
 	}
 	c.lists.reading[tab] = r
 	c.lists.mu.Unlock()
-	gen := c.authGeneration()
 	entries, err = c.readList(ctx, tab)
 	now := time.Now()
 	sameAuth := c.authGeneration() == gen
+	if err == nil && !sameAuth {
+		entries, err = nil, ErrAccountChanged
+	}
 	c.lists.mu.Lock()
 	if err == nil && sameAuth {
 		if c.lists.tabs == nil {
@@ -145,6 +162,9 @@ func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries [
 	c.lists.mu.Unlock()
 	close(r.done)
 	if err != nil {
+		if errors.Is(err, ErrAccountChanged) {
+			return nil, time.Time{}, err
+		}
 		if ok { // what was read before, rather than nothing
 			return cached.entries, cached.at, err
 		}
@@ -510,6 +530,91 @@ func (c *Connector) login(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return u.Login, nil
+}
+
+// readOnlyGraphQL reports whether body is a GraphQL request with no mutation or subscription operation. GitHub
+// sends read queries by POST too; the scope guard must not confuse those with REST writes.
+func readOnlyGraphQL(body []byte) bool {
+	var req struct {
+		Query string `json:"query"`
+	}
+	if json.Unmarshal(body, &req) != nil || req.Query == "" {
+		return false
+	}
+	q := req.Query
+	var braces, parens int
+	for i := 0; i < len(q); {
+		switch {
+		case q[i] == '#':
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
+		case q[i] == '"':
+			i = skipGraphQLString(q, i)
+		case q[i] == '{':
+			braces++
+			i++
+		case q[i] == '}':
+			braces = max(braces-1, 0)
+			i++
+		case q[i] == '(':
+			parens++
+			i++
+		case q[i] == ')':
+			parens = max(parens-1, 0)
+			i++
+		case isGraphQLNameByte(q[i]):
+			start := i
+			for i < len(q) && isGraphQLNameByte(q[i]) {
+				i++
+			}
+			if braces == 0 && parens == 0 {
+				switch q[start:i] {
+				case "mutation", "subscription":
+					return false
+				}
+			}
+		default:
+			i++
+		}
+	}
+	return true
+}
+
+func isGraphQLNameByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// skipGraphQLString returns the position just after the string starting at i. Mutation words inside string values
+// or comments are data, not operations.
+func skipGraphQLString(q string, i int) int {
+	triple := strings.HasPrefix(q[i:], `"""`)
+	if triple {
+		i += 3
+		for i < len(q) {
+			if strings.HasPrefix(q[i:], `"""`) {
+				return i + 3
+			}
+			if q[i] == '\\' && i+1 < len(q) {
+				i += 2
+			} else {
+				i++
+			}
+		}
+		return i
+	}
+	i++
+	for i < len(q) {
+		if q[i] == '\\' && i+1 < len(q) {
+			i += 2
+			continue
+		}
+		if q[i] == '"' {
+			return i + 1
+		}
+		i++
+	}
+	return i
 }
 
 // graphQL runs a query (GitHub's GraphQL API), its data into out.

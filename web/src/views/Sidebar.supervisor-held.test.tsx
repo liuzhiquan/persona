@@ -3,6 +3,7 @@
 // `supervisor_held` in hub counts) are excluded from the Agents page filter chip count and sidebar row status dot,
 // while user-owned and mixed needs-you sessions stay counted and highlighted as before.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -94,6 +95,7 @@ beforeAll(() => loadPages(), 60_000);
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   seedAgentsDisplay({ show_botmux: true, configured: true, show_filter: false });
   FakeSocket.all = [];

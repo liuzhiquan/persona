@@ -53,6 +53,7 @@ export interface ModelInheritanceCounts {
 }
 
 export interface ModelInheritanceCatalogMeta {
+  readonly purposes: readonly ModelPurposeInheritanceView[];
   readonly layoutVersion: number;
   readonly overridesRevision: string;
   readonly overrideWrites: boolean;
@@ -317,28 +318,230 @@ function parseConversationPick(raw: Object | undefined | null): ModelConversatio
   };
 }
 
-/** Parses `inheritance` metadata attached to `GET /api/v1/model-config` (`model-inheritance.schema.json`). */
-export function parseModelInheritanceCatalog(raw: Object | undefined | null): ModelInheritanceCatalogMeta | null {
+export type ModelInheritanceKindView = 'root' | 'child' | 'independent' | 'read_only';
+export type ModelInheritanceStateView = 'default' | 'inherited' | 'overridden' | 'disabled';
+
+export interface ModelResetResolvedView extends ModelSwitchBinding {
+  readonly modelName: string;
+  readonly planner: string;
+  readonly executor: string;
+}
+
+export interface ModelInheritanceResetView {
+  readonly targetId: string;
+  readonly targetKind: 'purpose' | 'plugin_default';
+  readonly compatible: boolean | null;
+  readonly effectiveResolved: ModelResetResolvedView;
+  readonly reasonCode: string;
+  readonly reason: string;
+}
+
+export interface ModelPurposeInheritanceView {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: ModelInheritanceKindView;
+  readonly rootId: string;
+  readonly parentId: string;
+  readonly modelState: ModelInheritanceStateView;
+  readonly overriddenFields: readonly string[];
+  readonly reset: ModelInheritanceResetView | null;
+}
+
+export type ModelOverrideScopeKindView = 'all' | 'root' | 'purpose' | 'plugins';
+export interface ModelOverrideScopeView {
+  readonly kind: ModelOverrideScopeKindView;
+  readonly id?: string;
+}
+
+export interface ModelOverridePlannedView {
+  readonly id: string;
+  readonly targetId: string;
+  readonly effectiveResolved: ModelResetResolvedView;
+  readonly reasonCode: string;
+  readonly reason: string;
+}
+
+export interface ModelOverrideSkippedView {
+  readonly id: string;
+  readonly code: string;
+  readonly reason: string;
+  readonly plugins: readonly string[];
+}
+
+export interface ModelOverrideAppliedView {
+  readonly id: string;
+  readonly afterRevision: number;
+}
+
+export interface ModelOverrideResetResultView {
+  readonly revision: string;
+  readonly planned: readonly ModelOverridePlannedView[];
+  readonly skipped: readonly ModelOverrideSkippedView[];
+  readonly applied: readonly ModelOverrideAppliedView[];
+  readonly unchanged: readonly string[];
+  readonly counts: ModelInheritanceCounts;
+  readonly undoReceipt: string;
+}
+
+export interface ModelOverrideRestoreResultView {
+  readonly revision: string;
+  readonly restored: readonly ModelOverrideAppliedView[];
+  readonly counts: ModelInheritanceCounts;
+}
+
+function parseCounts(raw: Object | undefined): ModelInheritanceCounts | null {
   const rec = asRecord(raw);
   if (!rec) return null;
-  const layoutVersion = readFiniteInt(rec, 'layout_version');
-  const overridesRevision = readText(rec, 'overrides_revision');
-  const countsRec = asRecord(rec['counts']);
-  if (layoutVersion !== 1 || !overridesRevision || !countsRec) return null;
-  const byRoot = asRecord(countsRec['by_root']);
+  const byRoot = asRecord(rec['by_root']);
   return {
-    layoutVersion: layoutVersion,
-    overridesRevision: overridesRevision,
-    overrideWrites: rec['override_writes'] === true,
-    switchAll: rec['switch_all'] === true,
-    counts: {
-      total: Math.max(0, readFiniteInt(countsRec, 'total') ?? 0),
-      byRootAssistant: Math.max(0, readFiniteInt(byRoot, 'assistant') ?? 0),
-      byRootAgentNew: Math.max(0, readFiniteInt(byRoot, 'agent.new') ?? 0),
-      byRootKb: Math.max(0, readFiniteInt(byRoot, 'kb') ?? 0),
-      plugins: Math.max(0, readFiniteInt(countsRec, 'plugins') ?? 0)
-    }
+    total: Math.max(0, readFiniteInt(rec, 'total') ?? 0),
+    byRootAssistant: Math.max(0, readFiniteInt(byRoot, 'assistant') ?? 0),
+    byRootAgentNew: Math.max(0, readFiniteInt(byRoot, 'agent.new') ?? 0),
+    byRootKb: Math.max(0, readFiniteInt(byRoot, 'kb') ?? 0),
+    plugins: Math.max(0, readFiniteInt(rec, 'plugins') ?? 0)
   };
+}
+
+function parseResolved(raw: Object): ModelResetResolvedView {
+  const rec = asRecord(raw);
+  const orchestrator = asRecord(rec?.['orchestrator']);
+  const binding = parseBinding(raw);
+  return {
+    provider: binding.provider, providerName: binding.providerName, model: binding.model, effort: binding.effort,
+    modelName: readText(rec, 'model_name'), planner: readText(orchestrator, 'planner'), executor: readText(orchestrator, 'executor')
+  };
+}
+
+function parseReset(raw: Object): ModelInheritanceResetView | null {
+  const rec = asRecord(raw);
+  const targetKind = readText(rec, 'target_kind');
+  const targetId = readText(rec, 'target_id');
+  if (!rec || !targetId || (targetKind !== 'purpose' && targetKind !== 'plugin_default') || !asRecord(rec['effective_resolved'])) return null;
+  const compatible = rec['compatible'];
+  return {
+    targetId: targetId, targetKind: targetKind, compatible: typeof compatible === 'boolean' ? compatible : null,
+    effectiveResolved: parseResolved(rec['effective_resolved']), reasonCode: readText(rec, 'reason_code'), reason: readText(rec, 'reason')
+  };
+}
+
+export function parseModelPurposeInheritance(raw: Object): ModelPurposeInheritanceView | null {
+  const purpose = asRecord(raw);
+  const rec = asRecord(purpose?.['inheritance']);
+  const id = readText(purpose, 'id');
+  const kind = readText(rec, 'kind');
+  const state = readText(rec, 'model_state');
+  if (!rec || !id || !Array.isArray(rec['overridden_fields'])) return null;
+  if (kind !== 'root' && kind !== 'child' && kind !== 'independent' && kind !== 'read_only') return null;
+  if (state !== 'default' && state !== 'inherited' && state !== 'overridden' && state !== 'disabled') return null;
+  return {
+    id: id, name: readText(purpose, 'name') || id, kind: kind, modelState: state,
+    parentId: readText(rec, 'parent_id'), rootId: readText(rec, 'root_id'),
+    overriddenFields: readStrings(rec, 'overridden_fields'), reset: parseReset(rec['reset'])
+  };
+}
+
+/** The opt-in catalog exposes versioned fields at the top level. Also accept the older wrapped snapshot. */
+export function parseModelInheritanceCatalog(raw: Object | undefined | null): ModelInheritanceCatalogMeta | null {
+  const body = asRecord(raw);
+  if (!body) return null;
+  const rec = body['layout_version'] === undefined ? asRecord(body['inheritance']) : body;
+  if (!rec || rec['layout_version'] !== 1) return null;
+  const overridesRevision = readText(rec, 'overrides_revision');
+  const counts = parseCounts(rec['counts']);
+  if (!overridesRevision || !counts) return null;
+  const purposes: ModelPurposeInheritanceView[] = [];
+  if (Array.isArray(body['purposes'])) {
+    for (const rawPurpose of body['purposes'] as Object[]) {
+      const purpose = parseModelPurposeInheritance(rawPurpose);
+      if (purpose) purposes.push(purpose);
+    }
+  }
+  return {
+    layoutVersion: 1, overridesRevision: overridesRevision, overrideWrites: rec['override_writes'] === true,
+    switchAll: rec['switch_all'] === true, counts: counts, purposes: purposes
+  };
+}
+
+export function buildModelOverrideResetRequest(scope: ModelOverrideScopeView, revision: string, dryRun: boolean): Record<string, Object> | null {
+  if (!revision.trim()) return null;
+  const target: Record<string, Object> = { kind: scope.kind };
+  if (scope.kind === 'root' || scope.kind === 'purpose') {
+    if (!scope.id || !scope.id.trim()) return null;
+    if (scope.kind === 'root' && !['assistant', 'agent.new', 'kb'].includes(scope.id)) return null;
+    target['id'] = scope.id;
+  } else if (scope.kind !== 'all' && scope.kind !== 'plugins') return null;
+  return { scope: target, expected_revision: revision, dry_run: dryRun };
+}
+
+function parseApplied(rows: Object[]): ModelOverrideAppliedView[] | null {
+  const result: ModelOverrideAppliedView[] = [];
+  for (const raw of rows) {
+    const row = asRecord(raw);
+    const id = readText(row, 'id');
+    const revision = readFiniteInt(row, 'after_revision');
+    if (!id || !revision || revision < 1) return null;
+    result.push({ id: id, afterRevision: revision });
+  }
+  return result;
+}
+
+export function parseModelOverrideResetResult(raw: Object): ModelOverrideResetResultView | null {
+  const rec = asRecord(raw);
+  const revision = readText(rec, 'revision');
+  const counts = parseCounts(rec?.['counts']);
+  if (!rec || !revision || !counts || !Array.isArray(rec['planned']) || !Array.isArray(rec['applied']) ||
+    !Array.isArray(rec['skipped']) || !Array.isArray(rec['unchanged'])) return null;
+  const applied = parseApplied(rec['applied'] as Object[]);
+  if (!applied) return null;
+  const planned: ModelOverridePlannedView[] = [];
+  const skipped: ModelOverrideSkippedView[] = [];
+  for (const rawPlan of rec['planned'] as Object[]) {
+    const row = asRecord(rawPlan);
+    const id = readText(row, 'id');
+    const targetId = readText(row, 'target_id');
+    if (!row || !id || !targetId || !asRecord(row['effective_resolved'])) return null;
+    planned.push({ id: id, targetId: targetId, effectiveResolved: parseResolved(row['effective_resolved']),
+      reasonCode: readText(row, 'reason_code'), reason: readText(row, 'reason') });
+  }
+  for (const rawSkip of rec['skipped'] as Object[]) {
+    const row = asRecord(rawSkip);
+    const id = readText(row, 'id');
+    if (!id) return null;
+    skipped.push({ id: id, code: readText(row, 'code'), reason: readText(row, 'reason'), plugins: readStrings(row, 'plugins') });
+  }
+  return { revision: revision, planned: planned, applied: applied, skipped: skipped,
+    unchanged: readStrings(rec, 'unchanged'), counts: counts, undoReceipt: readText(rec, 'undo_receipt') };
+}
+
+export function parseModelOverrideRestoreResult(raw: Object): ModelOverrideRestoreResultView | null {
+  const rec = asRecord(raw);
+  const revision = readText(rec, 'revision');
+  const counts = parseCounts(rec?.['counts']);
+  if (!rec || !revision || !counts || !Array.isArray(rec['restored'])) return null;
+  const restored = parseApplied(rec['restored'] as Object[]);
+  return restored ? { revision: revision, restored: restored, counts: counts } : null;
+}
+
+export function parseFollowAcrossAgents(raw: Object, manager: string): boolean | null {
+  const rec = asRecord(raw);
+  const owner = readText(rec, 'manager');
+  if (owner && manager && manager !== owner) return null;
+  const setting = rec?.['follow_defaults_across_agents'];
+  return typeof setting === 'boolean' ? setting : null;
+}
+
+export function buildFollowAcrossAgentsRequest(on: boolean): Record<string, Object> {
+  return { follow_defaults_across_agents: on };
+}
+
+export function countPinnedSkips(rows: readonly ModelSwitchSkippedEntry[]): PinnedTargetCounts {
+  let directions = 0;
+  let conversations = 0;
+  for (const row of rows) {
+    if (row.code === 'pinned_direction') directions += 1;
+    if (row.code === 'pinned_conversation') conversations += 1;
+  }
+  return { directions: directions, conversations: conversations };
 }
 
 export function parseModelSwitchSources(raw: Object | undefined | null): ModelSwitchSourcesSnapshot {

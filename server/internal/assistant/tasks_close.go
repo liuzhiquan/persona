@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -73,13 +74,14 @@ type doneSeenAgent struct {
 
 func (s *Service) taskCloseLoop(ctx context.Context) {
 	// A slow or disconnected node must not delay agent retirement.
+	every := cmp.Or(s.tasks.timings.CloseEvery, taskCloseEvery)
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
-		s.managedWorkspace().RunReclaim(ctx, &s.todos.reclaimWake, taskCloseEvery)
+		s.managedWorkspace().RunReclaim(ctx, &s.todos.reclaimWake, every)
 	}()
 	defer func() { <-cleanupDone }()
-	t := time.NewTicker(taskCloseEvery)
+	t := time.NewTicker(every)
 	defer t.Stop()
 	refused := taskCloseRefused{}
 	doneAgents := doneSeen{}
@@ -197,8 +199,9 @@ func (s *Service) closeDoneTaskAgents(ctx context.Context, refused taskCloseRefu
 			continue
 		}
 		since := seen.sinceFor(a.machine, c, a.doneAt, "")
-		startupBlocked := now.Sub(seen.sinceFor(a.machine, c, a.doneAt, a.session)) >= taskCloseIdle && idleclose.BlockedAtTaskStartup(c)
-		if (!startupBlocked && !idleclose.RetirableAfter(c, since, now, taskCloseIdle)) ||
+		idle := cmp.Or(s.tasks.timings.CloseIdle, taskCloseIdle)
+		startupBlocked := now.Sub(seen.sinceFor(a.machine, c, a.doneAt, a.session)) >= idle && idleclose.BlockedAtTaskStartup(c)
+		if (!startupBlocked && !idleclose.RetirableAfter(c, since, now, idle)) ||
 			s.autoRetireBlocked(ctx, refused, a.machine, c, now, "") || !s.doneTaskAgentStillLinked(a) {
 			continue
 		}

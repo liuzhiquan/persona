@@ -93,6 +93,7 @@ internal fun ToDecidePanel(
     DisposableEffect(Unit) { onDispose { overlayChanged(false) } }
     val now by produceState(Instant.now(), request.id) { while (true) { value = Instant.now(); delay(1_000) } }
     val currentAnswer by rememberUpdatedState(onAnswer)
+    val cancellationGuard = rememberQuestionCancellationTapGuard(request.id)
     val kind = request.toDecisionKind()
     val direction = LocalLayoutDirection.current
     val select = { step: Int -> state.select(ids, index + step) }
@@ -129,7 +130,8 @@ internal fun ToDecidePanel(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
             if (onViewSource != null) JTextButton(stringResource(R.string.chat_to_decide_view_source), onViewSource)
             if (skip != null || noSkip != null || request.canCancel == true) JTextButton(
-                stringResource(R.string.chat_to_decide_skip), { skip?.let(currentAnswer) }, enabled = skip != null,
+                stringResource(R.string.chat_to_decide_skip), { skip?.let(currentAnswer) },
+                modifier = Modifier.questionCancellationTapGuard(cancellationGuard), enabled = skip != null,
             )
             if (onDiscardLocal != null && !request.isSupervisorHeld && request.isLocalDiscard(requestBlock)) JTextButton(
                 stringResource(R.string.chat_card_discard_local), onDiscardLocal, enabled = !busy && !linkVisible && !request.answerLocked,

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -27,7 +26,7 @@ import (
 // on this machine (localHub).
 func ownerUtterances(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return ownerwords.Command(ctx, args, stdout, stderr, func(ctx context.Context, dryRun bool) (ownerwords.BackfillStore, func(), error) {
-		url, err := assistant.BuiltinDatabaseURL()
+		url, err := builtinDatabaseURL()
 		if err != nil {
 			return nil, nil, err
 		}

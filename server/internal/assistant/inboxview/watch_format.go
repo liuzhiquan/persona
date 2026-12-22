@@ -9,8 +9,31 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
+
+// WatchWakeMessage builds the prompt payload and message source for an external watch wake delivery.
+func WatchWakeMessage(l i18n.Lang, answerLang string, watch assistantwire.ExternalWatch, work assistantwire.ExternalInboxWork) (prompts.ExternalWatchWake, *proto.MessageSource) {
+	source := WatchSourceLabel(l, work.Ref)
+	message := prompts.ExternalWatchWake{
+		Language:    answerLang,
+		Event:       work.Key,
+		WatchTitle:  watch.Title,
+		Instruction: watch.Instruction,
+		Source:      source,
+		Sender:      WatchSender(work.Senders),
+		Title:       work.Title,
+		Summary:     work.Summary,
+		URL:         work.URL,
+	}
+	msgSource := &proto.MessageSource{
+		Kind:  proto.SourceFollowup,
+		Title: textfmt.FirstNonEmpty(watch.Title, work.Title, source),
+	}
+	return message, msgSource
+}
 
 // WatchSourceLabel formats the localized source label for an external watch reference.
 func WatchSourceLabel(l i18n.Lang, ref assistantwire.ExternalRef) string {

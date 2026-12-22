@@ -73,6 +73,19 @@ import { DeliveryGateAuthStatusNotice } from './DeliveryGateAuthNotice';
 import { DiscoveredLaunchersSection } from './SettingsV2Subpages';
 import { AutonomyAuditSheet } from './AutonomyAuditSheet';
 import {
+  countPinnedSkips,
+  ModelConversationPick,
+  ModelInheritanceCounts,
+  ModelOverrideAppliedView,
+  ModelOverridePlannedView,
+  ModelOverrideResetResultView,
+  ModelOverrideScopeView,
+  ModelOverrideSkippedView,
+  ModelPurposeInheritanceView,
+  ModelResetResolvedView,
+  ModelSwitchBinding,
+  ModelSwitchChange,
+  PinnedTargetCounts,
   ModelSwitchSource,
   ModelSwitchSourceModel,
   ModelSwitchSkippedEntry
@@ -113,6 +126,58 @@ import type {
 } from '../core/InboxAutomation';
 import { InboxAutomationModel } from '../models/InboxAutomationModel';
 
+// Both Agents settings and Display edit the same manager preference and share its rollback behavior.
+@ComponentV2
+export struct SelectiveBackgroundUnreadRow {
+  @Require @Param model: ClientModel;
+  @Param active: boolean = true;
+  @Param identity: string = 'settings.agent.quiet.background';
+  @Local private environment: NativeEnvironment = nativeEnvironment;
+  @Local private quietToggleEpoch: number = 0;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
+
+  build() {
+    Row({ space: Tokens.inset }) {
+      Column({ space: Tokens.fine }) {
+        Text(tr('hide_background_unread'))
+          .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi'))
+          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontColor(Colors.ink)
+        Text(tr('hide_background_unread_hint'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      ForEach([String(this.model.hideBackgroundUnread) + ':' + String(this.quietToggleEpoch)], (_k: string) => {
+        Toggle({ type: ToggleType.Switch, isOn: this.model.hideBackgroundUnread })
+          .enabled(this.active && this.model.connected && !this.model.demo && !this.model.unreadQuietSaving &&
+            !this.model.agentsDisplaySaving && !this.model.hideAgentIntroducedUnreadSaving)
+          .selectedColor(Colors.action)
+          .accessibilityText(tr('hide_background_unread'))
+          .accessibilityDescription(tr('hide_background_unread_hint'))
+          .onChange((v: boolean) => {
+            if (this.active && v !== this.model.hideBackgroundUnread) {
+              Haptics.selection();
+              this.model.setHideBackgroundUnread(v).then((ok: boolean) => {
+                if (!ok && this.mounted) this.quietToggleEpoch++;
+              }).catch(() => {
+                if (this.mounted) this.quietToggleEpoch++;
+              });
+            }
+          })
+          .id(this.identity)
+      }, (k: string) => 'quiet_bg:' + k)
+    }.width('100%').constraintSize({ minHeight: Tokens.touch })
+      .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.inset })
+      .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+  }
+}
+
 @ComponentV2
 export struct PhoneAgentSettingsPage {
   @Require @Param model:ClientModel;
@@ -143,6 +208,7 @@ export struct PhoneAgentSettingsPage {
   @Local private githubAuthFallback:NormalizedGitHubAuthStatus | null = null;
   @Local private switchAllModel: ModelSwitchAllModel = new ModelSwitchAllModel();
   @Local private switchAllExpanded: boolean = false;
+  @Local private inheritanceExpanded: boolean = false;
   @Local private quietPrefixDraft: string = '';
   @Local private quietPrefixError: string = '';
   @Local private doneCloseDraft: string = '';
@@ -222,10 +288,7 @@ export struct PhoneAgentSettingsPage {
     if (!this.govMounted) return;
     this.switchAllModel.syncOwner(this.model);
     if (this.page === 'phone_agent_followup' && this.model.connected && !this.model.demo) {
-      void this.switchAllModel.loadCatalogMeta(this.model);
-      if (this.switchAllExpanded) {
-        void this.switchAllModel.loadAll(this.model, false);
-      }
+      this.loadModelSettings();
     }
   }
   @Monitor('form.data')
@@ -261,16 +324,14 @@ export struct PhoneAgentSettingsPage {
     this.switchAllModel.syncOwner(this.model);
     if (this.page !== 'phone_agent_followup') {
       this.switchAllExpanded = false;
+      this.inheritanceExpanded = false;
       this.switchAllModel.close();
       this.inboxAutoExpanded = false;
       this.inboxAutomation.close();
       this.promoteWorkspace.hide();
       this.resetWave63LocalDrafts();
     } else if (this.model.connected && !this.model.demo) {
-      void this.switchAllModel.loadCatalogMeta(this.model);
-      if (this.switchAllExpanded) {
-        void this.switchAllModel.loadAll(this.model, false);
-      }
+      this.loadModelSettings();
       void this.inboxAutomation.load(this.model);
       if (this.promoteWorkspace.isBoundTo(this.model)) {
         this.promoteWorkspace.update(this.model);
@@ -466,40 +527,6 @@ export struct PhoneAgentSettingsPage {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontColor(Colors.secondary)
       }.width('100%').alignItems(HorizontalAlign.Start)
-
-      if (this.model.hideBackgroundUnreadSupported) {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
-            Text(tr('hide_background_unread'))
-              .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyUi'))
-              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-              .fontColor(Colors.ink)
-            Text(tr('hide_background_unread_hint'))
-              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          ForEach([String(this.model.hideBackgroundUnread) + ':' + String(this.quietToggleEpoch)], (_k: string) => {
-            Toggle({ type: ToggleType.Switch, isOn: this.model.hideBackgroundUnread })
-              .enabled(this.quietControlsEnabled())
-              .selectedColor(Colors.action)
-              .accessibilityText(tr('hide_background_unread'))
-              .onChange((v: boolean) => {
-                if (v !== this.model.hideBackgroundUnread) {
-                  Haptics.selection();
-                  this.model.setHideBackgroundUnread(v).then((ok: boolean) => {
-                    if (!ok && this.govMounted) this.quietToggleEpoch++;
-                  }).catch(() => {
-                    if (this.govMounted) this.quietToggleEpoch++;
-                  });
-                }
-              })
-              .id('settings.agent.quiet.background')
-          }, (k: string) => 'quiet_bg:' + k)
-        }.width('100%').constraintSize({ minHeight: 44 })
-      }
 
       if (this.model.hideRoutineTaskUnreadSupported) {
         Row({ space: 8 }) {
@@ -1798,12 +1825,25 @@ export struct PhoneAgentSettingsPage {
     }.width('100%').alignItems(HorizontalAlign.Start).padding({left:15,right:12,top:8,bottom:8})
   }
 
+  private loadModelSettings(): void {
+    void this.switchAllModel.loadCatalogMeta(this.model).then((available: boolean) => {
+      if (!available || !this.govMounted || this.page !== 'phone_agent_followup') return;
+      if (this.switchAllExpanded) {
+        void this.switchAllModel.loadAll(this.model, false);
+        void this.switchAllModel.loadFollowAcross(this.model);
+      } else {
+        void this.switchAllModel.loadPinCounts(this.model);
+      }
+    });
+  }
+
   private toggleSwitchAllExpanded(): void {
     Haptics.tap();
     const next = !this.switchAllExpanded;
     this.switchAllExpanded = next;
     if (next) {
       void this.switchAllModel.loadAll(this.model, false);
+      void this.switchAllModel.loadFollowAcross(this.model);
     } else {
       this.switchAllModel.close();
     }
@@ -1915,6 +1955,184 @@ export struct PhoneAgentSettingsPage {
   }
 
   @Builder
+  private modelNote(label: string, color: ResourceColor) {
+    Text(label)
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .fontColor(color)
+  }
+
+  @Builder
+  private modelAction(label: string, enabled: boolean, action: () => void) {
+    Button(label, { type: ButtonType.Capsule })
+      .constraintSize({ minHeight: Tokens.touch })
+      .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('secondary'))
+      .maxFontScale(Tokens.typeMaxScale('secondary'))
+      .backgroundColor(Colors.control).fontColor(Colors.ink)
+      .enabled(enabled)
+      .onClick(() => { Haptics.tap(); action(); })
+  }
+
+  @Builder
+  private modelOption(label: string, on: boolean, action: (value: boolean) => void) {
+    Row({ space: Tokens.gap }) {
+      Text(label).layoutWeight(1).fontColor(Colors.ink)
+        .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary'))
+        .maxFontScale(Tokens.typeMaxScale('secondary'))
+      Toggle({ type: ToggleType.Switch, isOn: on })
+        .enabled(!this.switchAllModel.choicesLocked()).onChange(action)
+    }.width('100%').constraintSize({ minHeight: Tokens.touch })
+  }
+
+  private modelBindingText(binding: ModelSwitchBinding): string {
+    return [binding.providerName || binding.provider, binding.model, binding.effort].filter((s: string) => s !== '').join(' · ') || tr('default');
+  }
+
+  private resetTargetText(target: ModelResetResolvedView): string {
+    return [target.providerName || target.provider, target.modelName || target.model, target.effort, target.planner, target.executor]
+      .filter((s: string) => s !== '').join(' · ') || tr('default');
+  }
+
+  private modelCountsText(counts: ModelInheritanceCounts): string {
+    return tr('wave108_model_counts').replace('{count}', String(counts.total)).replace('{plugins}', String(counts.plugins));
+  }
+
+  private purposeState(row: ModelPurposeInheritanceView): string {
+    if (row.modelState === 'inherited') return tr('wave108_model_follows').replace('{name}', this.switchAllModel.purposeName(row.parentId));
+    if (row.modelState === 'disabled') return tr('disabled');
+    if (row.modelState === 'overridden') return tr('wave108_model_custom');
+    return tr('default');
+  }
+
+  private previewModelReset(kind: 'all' | 'root' | 'plugins' | 'purpose', id: string = ''): void {
+    const scope: ModelOverrideScopeView = { kind: kind, id: id };
+    void this.switchAllModel.previewReset(this.model, scope);
+  }
+
+  @Builder
+  private purposeInheritanceRow(row: ModelPurposeInheritanceView) {
+    Column({ space: Tokens.spaceXs }) {
+      this.modelNote(row.name + ' · ' + this.purposeState(row), Colors.ink)
+      if (row.reset) {
+        this.modelNote(tr('wave108_model_reset_target')
+          .replace('{parent}', row.reset.targetKind === 'plugin_default' ? tr('default') : this.switchAllModel.purposeName(row.reset.targetId))
+          .replace('{target}', this.resetTargetText(row.reset.effectiveResolved)), Colors.secondary)
+        if (row.reset.reason || row.reset.compatible !== true) {
+          this.modelNote(row.reset.reason || tr('wave108_model_keep'), row.reset.compatible === true ? Colors.secondary : Colors.needs)
+        }
+        if (this.switchAllModel.catalog?.overrideWrites && row.reset.compatible === true) {
+          this.modelAction(tr('wave108_model_review_one'), this.switchAllModel.canWriteOverrides(),
+            () => this.previewModelReset('purpose', row.id))
+        }
+      } else if (row.kind === 'root' && this.switchAllModel.catalog?.overrideWrites) {
+        this.modelAction(tr('wave108_model_review_group'), this.switchAllModel.canWriteOverrides(),
+          () => this.previewModelReset('root', row.id))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private resetRows(result: ModelOverrideResetResultView, preview: boolean) {
+    Column({ space: Tokens.spaceXs }) {
+      this.modelNote(preview ? tr('wave108_model_will_reset').replace('{count}', String(result.planned.length)) :
+        tr('wave108_model_did_reset').replace('{count}', String(result.applied.length)), Colors.ink)
+      if (preview) {
+        ForEach(result.planned.slice(), (plan: ModelOverridePlannedView) => {
+          this.modelNote(this.switchAllModel.purposeName(plan.id) + ' → ' + this.resetTargetText(plan.effectiveResolved), Colors.ink)
+          if (plan.reason) { this.modelNote(plan.reason, Colors.needs) }
+        })
+      } else {
+        ForEach(result.applied.slice(), (row: ModelOverrideAppliedView) => {
+          this.modelNote(this.switchAllModel.purposeName(row.id), Colors.positive)
+        })
+      }
+      ForEach(result.skipped.slice(), (row: ModelOverrideSkippedView) => {
+        this.modelNote(tr('wave108_model_skipped').replace('{name}', this.switchAllModel.purposeName(row.id)) +
+          ' · ' + row.reason + (row.plugins.length ? ' · ' + row.plugins.join(', ') : ''), Colors.needs)
+      })
+      this.modelNote(this.modelCountsText(result.counts), Colors.secondary)
+      if (preview) {
+        if (result.planned.length > 0) {
+          this.modelAction(tr('wave108_model_apply_reset'), this.switchAllModel.canWriteOverrides(),
+            () => { void this.switchAllModel.applyReset(this.model); })
+        }
+        this.modelAction(tr('cancel'), this.switchAllModel.busy === '', () => this.switchAllModel.clearResetPreview())
+      } else if (result.undoReceipt && this.switchAllModel.catalog?.overrideWrites) {
+        this.modelAction(tr('wave61_switch_all_undo'), this.switchAllModel.canUndoReset(),
+          () => { void this.switchAllModel.undoReset(this.model); })
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private modelInheritanceCard() {
+    Column({ space: Tokens.spaceSm }) {
+      this.modelAction(tr('wave108_model_inheritance') + ' · ' + tr(this.inheritanceExpanded ? 'collapse' : 'expand'), true, () => {
+        this.inheritanceExpanded = !this.inheritanceExpanded;
+        if (!this.inheritanceExpanded) this.switchAllModel.clearResetPreview();
+      })
+      if (this.switchAllModel.resetError) {
+        this.modelNote(this.resolveSwitchAllMessage(this.switchAllModel.resetError), Colors.danger)
+      }
+      if (this.switchAllModel.busy === 'resetPreview' || this.switchAllModel.busy === 'reset' || this.switchAllModel.busy === 'restore') {
+        this.modelNote(tr('loading'), Colors.secondary)
+      }
+      if (this.inheritanceExpanded && this.switchAllModel.catalog) {
+        if (this.switchAllModel.resetPreview) {
+          this.resetRows(this.switchAllModel.resetPreview, true)
+        } else {
+          if (this.switchAllModel.resetResult) {
+            this.resetRows(this.switchAllModel.resetResult, false)
+          }
+          if (this.switchAllModel.restoreResult) {
+            this.modelNote(tr('wave108_model_restored').replace('{count}', String(this.switchAllModel.restoreResult.restored.length)), Colors.positive)
+          }
+          if (!this.switchAllModel.resetResult || this.switchAllModel.resetResult.revision !== this.switchAllModel.catalog.overridesRevision) {
+            this.modelNote(this.modelCountsText(this.switchAllModel.catalog.counts), Colors.secondary)
+          }
+          if (this.switchAllModel.catalog.overrideWrites && this.switchAllModel.catalog.counts.total > 0) {
+            this.modelAction(tr('wave108_model_review_all'), this.switchAllModel.canWriteOverrides(), () => this.previewModelReset('all'))
+          }
+          if (this.switchAllModel.catalog.overrideWrites && this.switchAllModel.catalog.counts.plugins > 0) {
+            this.modelAction(tr('wave108_model_review_voice'), this.switchAllModel.canWriteOverrides(), () => this.previewModelReset('plugins'))
+          }
+          ForEach(this.switchAllModel.catalog.purposes.slice(), (row: ModelPurposeInheritanceView) => {
+            this.purposeInheritanceRow(row)
+          })
+        }
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.spaceM)
+    .backgroundColor(Colors.card(false)).borderRadius(PhoneStyle.cardRadius)
+  }
+
+  private pinSummary(counts: PinnedTargetCounts, preview: boolean): string {
+    if (!counts.directions && !counts.conversations) return '';
+    return tr(preview ? 'wave108_model_will_skip' : 'wave108_model_did_skip')
+      .replace('{dirs}', String(counts.directions)).replace('{convs}', String(counts.conversations));
+  }
+
+  private conversationModelNote(pick: ModelConversationPick): string {
+    const fields: string[] = [pick.title || tr('conversation')];
+    if (pick.role === 'main') fields.push(tr('main_chat'));
+    if (pick.role === 'supervisor') fields.push(tr('wave108_model_supervisor'));
+    fields.push(this.modelBindingText(pick.current));
+    if (pick.source === 'app') fields.push(tr('wave108_model_source_app'));
+    if (pick.source === 'start') fields.push(tr('wave108_model_source_start'));
+    if (pick.source === 'tier') fields.push(tr('wave108_model_source_tier'));
+    if (pick.source === 'switch') fields.push(tr('wave108_model_source_switch'));
+    if (pick.source === 'chat') fields.push(tr('wave108_model_source_chat'));
+    if (pick.source === 'last_good') fields.push(tr('wave108_model_source_last_good'));
+    const time = Date.parse(pick.pickedAt);
+    if (Number.isFinite(time)) fields.push(new Date(time).toLocaleString());
+    if (pick.otherEngine) fields.push(tr('wave108_model_handoff'));
+    else if (pick.launcherChange) fields.push(tr('wave108_model_connection'));
+    return fields.join(' · ');
+  }
+
+  @Builder
   private modelSwitchAllCard() {
     Column({ space: Tokens.spaceM }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -1994,6 +2212,9 @@ export struct PhoneAgentSettingsPage {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
 
+      if (this.switchAllModel.applied && this.pinSummary(countPinnedSkips(this.switchAllModel.applied.skipped), false)) {
+        this.modelNote(this.pinSummary(countPinnedSkips(this.switchAllModel.applied.skipped), false), Colors.secondary)
+      }
       if (this.switchAllExpanded) {
         if (this.switchAllModel.loadingSources && !this.switchAllModel.sourcesLoaded) {
           Row({ space: Tokens.gap }) {
@@ -2235,6 +2456,18 @@ export struct PhoneAgentSettingsPage {
             }.width('100%').constraintSize({ minHeight: Tokens.touch })
           }
 
+          if (!this.switchAllModel.isBalanced() && this.switchAllModel.includeTiers) {
+            this.modelOption(tr('wave108_model_replace_balanced'), this.switchAllModel.replaceBalancedTiers,
+              (on: boolean) => this.switchAllModel.setReplaceBalancedTiers(on))
+          }
+          if (this.switchAllModel.followAcross !== null) {
+            this.modelOption(tr('wave108_model_across'), this.switchAllModel.followAcross,
+              (on: boolean) => { void this.switchAllModel.saveFollowAcross(this.model, on); })
+            this.modelNote(tr('wave108_model_across_hint'), Colors.secondary)
+            if (this.switchAllModel.followAcross && this.switchAllModel.segmentsOff) {
+              this.modelNote(tr('wave108_model_segments'), Colors.needs)
+            }
+          }
           Row({ space: Tokens.gap }) {
             Text(tr('wave61_switch_all_follow_defaults'))
               .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
@@ -2248,6 +2481,9 @@ export struct PhoneAgentSettingsPage {
               .id('settings.model_switch_all.follow_defaults')
           }.width('100%').constraintSize({ minHeight: Tokens.touch })
 
+          if (!this.switchAllModel.preview && this.pinSummary(this.switchAllModel.willSkip(), true)) {
+            this.modelNote(this.pinSummary(this.switchAllModel.willSkip(), true), Colors.secondary)
+          }
           Row({ space: Tokens.gap }) {
             Button(this.switchAllModel.busy === 'preview' ? tr('loading') : tr('wave61_switch_all_preview'), { type: ButtonType.Capsule })
               .constraintSize({ minHeight: Tokens.touch })
@@ -2307,14 +2543,28 @@ export struct PhoneAgentSettingsPage {
                   .maxFontScale(Tokens.typeMaxScale('caption'))
                   .fontColor(Colors.secondary)
               }
-              if (this.switchAllModel.previewPinnedSkips.length > 0) {
-                Text(tr('wave61_switch_all_pinned_kept_count').replace('{count}', String(this.switchAllModel.previewPinnedSkips.length)))
-                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
+              ForEach(this.switchAllModel.preview.changes?.slice() || [], (change: ModelSwitchChange) => {
+                this.modelNote(change.name + ' · ' + this.modelBindingText(change.before) + ' → ' +
+                  (change.afterCandidates.length ? change.afterCandidates.map((binding: ModelSwitchBinding): string =>
+                    this.modelBindingText(binding)).join(' / ') : this.modelBindingText(change.after)), Colors.ink)
+              })
+              if (this.switchAllModel.preview.conversations && this.switchAllModel.preview.conversations.length > 0) {
+                this.modelAction(tr('wave108_model_conversations').replace('{count}', String(this.switchAllModel.preview.conversations.length)) +
+                  ' · ' + tr(this.switchAllModel.conversationsExpanded ? 'collapse' : 'expand'), true,
+                  () => { this.switchAllModel.conversationsExpanded = !this.switchAllModel.conversationsExpanded; })
+                if (this.switchAllModel.conversationsExpanded) {
+                  ForEach(this.switchAllModel.preview.conversations.slice(), (pick: ModelConversationPick) => {
+                    this.modelNote(this.conversationModelNote(pick), Colors.secondary)
+                  })
+                }
               }
-              ForEach(this.switchAllModel.previewOtherSkips.slice(0, 5), (sk: ModelSwitchSkippedEntry) => {
+              if (this.switchAllModel.previewPinnedSkips.length > 0) {
+                this.modelNote(this.pinSummary(countPinnedSkips(this.switchAllModel.previewPinnedSkips), true), Colors.secondary)
+                ForEach(this.switchAllModel.previewPinnedSkips, (sk: ModelSwitchSkippedEntry) => {
+                  this.modelNote(sk.name + (sk.reason ? ' · ' + sk.reason : ''), Colors.secondary)
+                })
+              }
+              ForEach(this.switchAllModel.previewOtherSkips, (sk: ModelSwitchSkippedEntry) => {
                 Text((sk.name || sk.id) + (sk.reason ? ' · ' + sk.reason : ''))
                   .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('caption'))
@@ -2573,6 +2823,9 @@ export struct PhoneAgentSettingsPage {
             if(index<this.options.length-1) this.separator()
           },(row:Record<string,Object>) => Wire.text(row,'key') + ':' + Wire.text(row,'title') + ':' + Wire.text(row,'type') + ':' + String(row['value']))
         }.width('100%').backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+        if (this.page==='phone_agent_followup' && this.model.hideBackgroundUnreadSupported && !this.model.demo) {
+          SelectiveBackgroundUnreadRow({ model: this.model })
+        }
         if (this.page==='phone_agent_followup' && this.model.keepSeenUnreadSupported) Row({space:8}) {
           Column({space:2}) {
             Text(tr('agents_keep_seen_unread'))
@@ -2995,7 +3248,8 @@ export struct PhoneAgentSettingsPage {
         }
 
         if (this.page==='phone_agent_followup' && this.model.connected && !this.model.demo &&
-            (this.model.hasAnyUnreadQuietSettingsSupported() || this.quietPromoteCandidates().length > 0)) {
+            (this.model.hideRoutineTaskUnreadSupported || this.model.unreadQuietOriginsSupported ||
+              this.model.unreadQuietPrefixesSupported || this.model.unreadSettleHoursSupported || this.quietPromoteCandidates().length > 0)) {
           this.unreadQuietRulesCard()
         }
         if (this.page==='phone_agent_followup' && this.model.connected && !this.model.demo && typeof this.form.data['done_close_minutes'] === 'number') {
@@ -3009,6 +3263,10 @@ export struct PhoneAgentSettingsPage {
           DiscoveredLaunchersSection({ model: this.model })
         }
 
+        if (this.page === 'phone_agent_followup' && this.model.connected && !this.model.demo &&
+            this.switchAllModel.catalog && this.switchAllModel.catalog.purposes.length > 0) {
+          this.modelInheritanceCard()
+        }
         if (this.page === 'phone_agent_followup' && this.model.connected && !this.model.demo &&
             ((this.switchAllModel.switchAllSupported && !this.switchAllModel.unavailable) ||
               this.switchAllModel.applied !== null ||

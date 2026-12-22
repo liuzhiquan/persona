@@ -41,6 +41,18 @@ import (
 // holds helpers only (no Test, Benchmark, Fuzz or Example functions) and carries no shard
 // build tag, so every shard build of this package compiles it.
 
+// waitSignal blocks until ch is closed or fails the test after a bounded deadline, without fixed sleeps.
+func waitSignal(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	select {
+	case <-ch:
+	case <-timeout.C:
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
 const (
 	delegateAnswer = "answer" // the assistant answers for the user
 	delegateAsk    = "ask"    // the user is asked

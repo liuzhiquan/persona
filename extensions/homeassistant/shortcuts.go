@@ -63,11 +63,15 @@ func (sc *shortcut) entities() []string {
 
 // summary is the tile's line: 关 3 · 开 2 · 遥控 1.
 func (sc *shortcut) summary() string {
+	return sc.summaryL(zhTexts)
+}
+
+func (sc *shortcut) summaryL(t *uiTexts) string {
 	var out []string
 	for _, p := range []struct {
 		word string
 		n    int
-	}{{"关", len(sc.Off)}, {"开", len(sc.On)}, {"遥控", len(sc.Press)}} {
+	}{{t.scSummaryOff, len(sc.Off)}, {t.scSummaryOn, len(sc.On)}, {t.scSummaryRemote, len(sc.Press)}} {
 		if p.n > 0 {
 			out = append(out, fmt.Sprintf("%s %d", p.word, p.n))
 		}
@@ -279,30 +283,30 @@ func (a *app) canMakeShortcuts(hm *home) bool {
 
 // shortcutTiles are the shortcuts' tiles for the scenes row: a tap runs one at once (the user made it, and it only
 // switches what the page offers); its menu edits or deletes it.
-func (a *app) shortcutTiles(hm *home) []wire.Tile {
+func (a *app) shortcutTiles(hm *home, t *uiTexts) []wire.Tile {
 	var out []wire.Tile
 	for _, sc := range hm.Shortcuts {
 		icon, color, _ := shortcutLook(sc.Name)
 		s := hm.ByID[sc.entity()]
-		t := wire.Tile{Key: ref("my:", sc.Key), Title: clip(sc.Name, 40), Subtitle: clip(sc.summary(), 80), Icon: icon, Color: color,
+		tile := wire.Tile{Key: ref("my:", sc.Key), Title: clip(sc.Name, 40), Subtitle: clip(sc.summaryL(t), 80), Icon: icon, Color: color,
 			Active: s.State == "on", Action: &wire.Action{ID: "sc:run", Values: map[string]string{"sc": sc.Key}}}
 		if s.State == "on" {
-			t.Subtitle = "执行中"
+			tile.Subtitle = t.scRunning
 		}
-		t.Actions = []wire.RowAction{
-			{Title: "编辑", Icon: "edit", Action: wire.Action{ID: "sc:edit", Push: &wire.Push{Title: "编辑快捷", State: ext.EncodeState(pageState{SC: sc.Key})}}},
-			{Title: "删除", Icon: "trash", Role: "destructive", Action: wire.Action{ID: "sc:del", Values: map[string]string{"sc": sc.Key},
-				Confirm: clip("删除快捷「"+sc.Name+"」？", 200)}},
+		tile.Actions = []wire.RowAction{
+			{Title: t.scEditAction, Icon: "edit", Action: wire.Action{ID: "sc:edit", Push: &wire.Push{Title: t.scEditTitle, State: ext.EncodeState(pageState{SC: sc.Key})}}},
+			{Title: t.scDeleteAction, Icon: "trash", Role: "destructive", Action: wire.Action{ID: "sc:del", Values: map[string]string{"sc": sc.Key},
+				Confirm: t.confirmDeleteShortcut(sc.Name)}},
 		}
-		out = append(out, t)
+		out = append(out, tile)
 	}
 	return out
 }
 
 // newShortcutTile opens the form for a new shortcut, its key made now (so saving twice writes one script).
-func newShortcutTile() wire.Tile {
-	return wire.Tile{Key: "my:new", Title: "新建", Subtitle: "快捷", Icon: "plus", Color: "gray",
-		Action: &wire.Action{ID: "sc:new", Push: &wire.Push{Title: "新建快捷", State: ext.EncodeState(pageState{SC: newShortcutKey()})}}}
+func newShortcutTile(t *uiTexts) wire.Tile {
+	return wire.Tile{Key: "my:new", Title: t.newTileTitle, Subtitle: t.newTileSub, Icon: "plus", Color: "gray",
+		Action: &wire.Action{ID: "sc:new", Push: &wire.Push{Title: t.scNewTitle, State: ext.EncodeState(pageState{SC: newShortcutKey()})}}}
 }
 
 // newShortcutKey is persona_<seconds since 1970, hex><4 random hex>: they sort by when they were made.
@@ -315,7 +319,7 @@ func newShortcutKey() string {
 // shortcutChoices are what a shortcut may switch, as the form lists them: the devices whose tile has a switch, room by
 // room in Home Assistant's order ("客厅 · 灯光1"), then those in no room; and each remote's power buttons ("客厅 · 空调
 // 开机").
-func (a *app) shortcutChoices(hm *home, reg *Registry) (devices, buttons []wire.Choice) {
+func (a *app) shortcutChoices(hm *home, reg *Registry, t *uiTexts) (devices, buttons []wire.Choice) {
 	seen := map[string]bool{}
 	add := func(s State, where string) {
 		d := s.Domain()
@@ -329,7 +333,7 @@ func (a *app) shortcutChoices(hm *home, reg *Registry) (devices, buttons []wire.
 			title = where + " · " + title
 		}
 		if offline(s) {
-			title += "（离线）"
+			title += t.scOfflineSuffix
 		}
 		devices = append(devices, wire.Choice{Value: s.EntityID, Title: clip(title, 60)})
 	}
@@ -346,9 +350,9 @@ func (a *app) shortcutChoices(hm *home, reg *Registry) (devices, buttons []wire.
 			if rest := strings.TrimSpace(strings.TrimPrefix(name, ar.Name)); rest != name && utf8.RuneCountInString(rest) >= 2 {
 				name = rest
 			}
-			buttons = append(buttons, wire.Choice{Value: rm.on, Title: clip(ar.Name+" · "+name+" 开机", 60)})
+			buttons = append(buttons, wire.Choice{Value: rm.on, Title: clip(ar.Name+" · "+name+" "+t.remotePowerOn, 60)})
 			if rm.off != "" {
-				buttons = append(buttons, wire.Choice{Value: rm.off, Title: clip(ar.Name+" · "+name+" 关机", 60)})
+				buttons = append(buttons, wire.Choice{Value: rm.off, Title: clip(ar.Name+" · "+name+" "+t.remotePowerOff, 60)})
 			}
 		}
 	}
@@ -384,30 +388,30 @@ func draftFrom(values map[string]string) shortcutDraft {
 
 // shortcutPage is the form: a name, what to turn off, on and which remote buttons to press, 保存 (and 删除 for one
 // that exists). draft is what to show (the shortcut's own unless a save was refused).
-func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st pageState, draft *shortcutDraft, v *wire.View) {
+func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st pageState, draft *shortcutDraft, v *wire.View, t *uiTexts) {
 	h, _, _ := a.client()
 	v.RefreshAfter = 0
 	cfg, err := h.scriptConfig(ctx, st.SC, false)
 	if err != nil {
-		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Text: err.Error(), Style: "secondary"}}}}
+		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Text: t.errText(err), Style: "secondary"}}}}
 		return
 	}
 	sc, ok := shortcutOf(st.SC, cfg)
 	exists := cfg != nil
-	v.Title = "新建快捷"
+	v.Title = t.scNewTitle
 	if exists {
-		v.Title = "编辑快捷"
+		v.Title = t.scEditTitle
 	}
 	if exists && !ok {
 		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Style: "secondary",
-			Text: "这个快捷在 Home Assistant 里被改过，这里改不了了：到 Home Assistant 的脚本里改它，或者在「自动化」里运行它"}}}}
+			Text: t.scModifiedDetail}}}}
 		return
 	}
 	d := draftOf(sc)
 	if draft != nil {
 		d = *draft
 	}
-	devices, buttons := a.shortcutChoices(hm, reg)
+	devices, buttons := a.shortcutChoices(hm, reg, t)
 	// only what is offered (a refused draft may hold more; the hub refuses a field's value outside its choices)
 	asJSON := func(ids []string, choices []wire.Choice) string {
 		kept := []string{}
@@ -419,45 +423,45 @@ func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st page
 		b, _ := json.Marshal(kept)
 		return string(b)
 	}
-	items := []wire.Component{{Type: "field", Name: "name", Label: "名字", Kind: "text", Value: clip(d.name, 40), Placeholder: "回家、睡觉、看电视"}}
+	items := []wire.Component{{Type: "field", Name: "name", Label: t.scNameLabel, Kind: "text", Value: clip(d.name, 40), Placeholder: t.scNameHint}}
 	if len(devices) > 0 {
 		items = append(items,
-			wire.Component{Type: "field", Name: "off", Label: "关掉", Kind: "multichoice", Value: asJSON(d.off, devices), Choices: devices},
-			wire.Component{Type: "field", Name: "on", Label: "打开", Kind: "multichoice", Value: asJSON(d.on, devices), Choices: devices})
+			wire.Component{Type: "field", Name: "off", Label: t.scOffLabel, Kind: "multichoice", Value: asJSON(d.off, devices), Choices: devices},
+			wire.Component{Type: "field", Name: "on", Label: t.scOnLabel, Kind: "multichoice", Value: asJSON(d.on, devices), Choices: devices})
 	}
 	if len(buttons) > 0 {
-		items = append(items, wire.Component{Type: "field", Name: "press", Label: "按遥控", Kind: "multichoice", Value: asJSON(d.press, buttons),
-			Choices: buttons, Detail: "红外遥控只管发信号，不知道空调、电视收没收到；按几个时，一个隔一秒"})
+		items = append(items, wire.Component{Type: "field", Name: "press", Label: t.scPressLabel, Kind: "multichoice", Value: asJSON(d.press, buttons),
+			Choices: buttons, Detail: t.scPressDetail})
 	}
 	if len(devices) == 0 && len(buttons) == 0 {
 		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Style: "secondary",
-			Text: "家里还没有能一键开关的设备：灯、开关、风扇和红外遥控接进 Home Assistant 后就能放进快捷"}}}}
+			Text: t.scNoDevices}}}}
 		return
 	}
-	buttonsRow := []wire.Component{{Type: "button", Title: "保存", Action: &wire.Action{ID: "sc:save", Submit: true}}}
+	buttonsRow := []wire.Component{{Type: "button", Title: t.scSaveBtn, Action: &wire.Action{ID: "sc:save", Submit: true}}}
 	if exists {
-		buttonsRow = append(buttonsRow, wire.Component{Type: "button", Title: "删除", Role: "destructive",
-			Action: &wire.Action{ID: "sc:del", Values: map[string]string{"sc": st.SC}, Confirm: clip("删除快捷「"+sc.Name+"」？", 200)}})
+		buttonsRow = append(buttonsRow, wire.Component{Type: "button", Title: t.scDeleteBtn, Role: "destructive",
+			Action: &wire.Action{ID: "sc:del", Values: map[string]string{"sc": st.SC}, Confirm: t.confirmDeleteShortcut(sc.Name)}})
 	}
 	v.Sections = []wire.Section{
-		{Items: []wire.Component{{Type: "header", Title: v.Title, Subtitle: "点一下就把选的设备一起关掉、打开"}}},
-		{Items: items, Footer: "先关、再开、最后按遥控。存在 Home Assistant 里，是一个脚本：助手也能运行它"},
+		{Items: []wire.Component{{Type: "header", Title: v.Title, Subtitle: t.scHeaderSub}}},
+		{Items: items, Footer: t.scFormFooter},
 		{Items: buttonsRow},
 	}
 }
 
 // saveShortcut checks the form's values against what it offers and writes the script; it waits until Home Assistant
 // has it.
-func (a *app) saveShortcut(ctx context.Context, key string, d shortcutDraft) (string, error) {
+func (a *app) saveShortcut(ctx context.Context, t *uiTexts, key string, d shortcutDraft) (string, error) {
 	if !shortcutKeyRE.MatchString(key) {
 		return "", errUnknownOp
 	}
-	hm, err := a.home(ctx, statesFor)
+	hm, err := a.homeL(ctx, statesFor, t)
 	if err != nil {
 		return "", err
 	}
 	if !a.canMakeShortcuts(hm) {
-		return "", fmt.Errorf("建快捷要能写脚本：扩展设置的可操作类型里要有 script，令牌要是 Home Assistant 管理员的")
+		return "", errors.New(t.scNeedPermsErr)
 	}
 	reg := a.pageRegistry(ctx)
 	hm = hm.named(reg)
@@ -467,21 +471,21 @@ func (a *app) saveShortcut(ctx context.Context, key string, d shortcutDraft) (st
 		return "", err
 	}
 	if _, ok := shortcutOf(key, cfg); cfg != nil && !ok {
-		return "", fmt.Errorf("这个快捷在 Home Assistant 里被改过，这里改不了了")
+		return "", errors.New(t.scModifiedErr)
 	}
 	name := strings.TrimSpace(oneLine(d.name))
 	switch {
 	case name == "":
-		return "", fmt.Errorf("先起个名字")
+		return "", errors.New(t.scNeedNameErr)
 	case utf8.RuneCountInString(name) > shortcutNameMax:
-		return "", fmt.Errorf("名字最多 %d 个字", shortcutNameMax)
+		return "", t.scNameTooLongErr(shortcutNameMax)
 	}
 	for _, other := range a.shortcuts(ctx, hm) {
 		if other.Key != key && other.Name == name {
-			return "", fmt.Errorf("已经有叫「%s」的快捷了", name)
+			return "", t.scDuplicateErr(name)
 		}
 	}
-	devices, buttons := a.shortcutChoices(hm, reg)
+	devices, buttons := a.shortcutChoices(hm, reg, t)
 	titles := map[string]string{}
 	for _, c := range devices {
 		titles[c.Value] = c.Title
@@ -503,10 +507,10 @@ func (a *app) saveShortcut(ctx context.Context, key string, d shortcutDraft) (st
 	} {
 		for _, e := range part.ids {
 			if !part.okay(e) {
-				return "", fmt.Errorf("「%s」不是这里能放进快捷的设备", clip(e, 80))
+				return "", t.scNotOfferedErr(e)
 			}
 			if seen[e] {
-				return "", fmt.Errorf("「%s」不能既关又开", titles[e])
+				return "", t.scBothOffOnErr(titles[e])
 			}
 			seen[e] = true
 			*part.dst = append(*part.dst, e)
@@ -514,9 +518,9 @@ func (a *app) saveShortcut(ctx context.Context, key string, d shortcutDraft) (st
 	}
 	switch n := len(sc.entities()); {
 	case n == 0:
-		return "", fmt.Errorf("至少选一个要关、要开的设备或者遥控按钮")
+		return "", errors.New(t.scEmptySelErr)
 	case n > shortcutMost:
-		return "", fmt.Errorf("一个快捷最多 %d 个设备和按钮", shortcutMost)
+		return "", t.scTooManyErr(shortcutMost)
 	}
 	if _, err := h.send(ctx, http.MethodPost, "/api/config/script/config/"+url.PathEscape(key), sc.config()); err != nil {
 		h.forgetScript(key)
@@ -524,11 +528,11 @@ func (a *app) saveShortcut(ctx context.Context, key string, d shortcutDraft) (st
 	}
 	h.forgetScript(key)
 	a.waitScript(ctx, key, func(s State, ok bool) bool { return ok && s.Name() == name })
-	return "已保存「" + name + "」", nil
+	return t.scSavedToast(name), nil
 }
 
 // deleteShortcut deletes the script, only one that is a shortcut.
-func (a *app) deleteShortcut(ctx context.Context, key string) (string, error) {
+func (a *app) deleteShortcut(ctx context.Context, t *uiTexts, key string) (string, error) {
 	h, _, _ := a.client()
 	if !shortcutKeyRE.MatchString(key) {
 		return "", errUnknownOp
@@ -542,7 +546,7 @@ func (a *app) deleteShortcut(ctx context.Context, key string) (string, error) {
 	}
 	sc, ok := shortcutOf(key, cfg)
 	if !ok {
-		return "", fmt.Errorf("没有这个快捷了")
+		return "", errors.New(t.scMissingErr)
 	}
 	_, err = h.send(ctx, http.MethodDelete, "/api/config/script/config/"+url.PathEscape(key), nil)
 	h.forgetScript(key)
@@ -550,7 +554,7 @@ func (a *app) deleteShortcut(ctx context.Context, key string) (string, error) {
 		return "", err
 	}
 	a.waitScript(ctx, key, func(_ State, ok bool) bool { return !ok })
-	return "已删除「" + sc.Name + "」", nil
+	return t.scDeletedToast(sc.Name), nil
 }
 
 // waitScript waits, up to shortcutSaved, until Home Assistant's script.<key> is as done says (it reloads scripts
@@ -577,7 +581,7 @@ func (a *app) waitScript(ctx context.Context, key string, done func(State, bool)
 
 // runShortcut starts a shortcut: its config read again, and every device and button in it still one the form offers.
 // Home Assistant runs it (script.turn_on returns at once; a remote's buttons take a second each).
-func (a *app) runShortcut(ctx context.Context, key string) (string, error) {
+func (a *app) runShortcut(ctx context.Context, t *uiTexts, key string) (string, error) {
 	h, _, _ := a.client()
 	if !shortcutKeyRE.MatchString(key) {
 		return "", errUnknownOp
@@ -591,14 +595,14 @@ func (a *app) runShortcut(ctx context.Context, key string) (string, error) {
 	}
 	sc, ok := shortcutOf(key, cfg)
 	if !ok {
-		return "", fmt.Errorf("这个快捷在 Home Assistant 里被改过：到「自动化」里运行它")
+		return "", errors.New(t.scRunModifiedErr)
 	}
-	hm, err := a.home(ctx, statesFor)
+	hm, err := a.homeL(ctx, statesFor, t)
 	if err != nil {
 		return "", err
 	}
 	reg := a.pageRegistry(ctx)
-	devices, buttons := a.shortcutChoices(hm.named(reg), reg)
+	devices, buttons := a.shortcutChoices(hm.named(reg), reg, t)
 	offered := map[string]bool{}
 	for _, c := range slices.Concat(devices, buttons) {
 		offered[c.Value] = true
@@ -609,37 +613,38 @@ func (a *app) runShortcut(ctx context.Context, key string) (string, error) {
 			if s, ok := hm.ByID[e]; ok {
 				name = s.Name()
 			}
-			return "", fmt.Errorf("「%s」现在不能从这里开关了：先编辑这个快捷", clip(name, 40))
+			return "", t.scUnusableErr(name)
 		}
 	}
 	if _, err := a.run(ctx, call{Domain: "script", Service: "turn_on", Entities: []string{sc.entity()}}); err != nil {
 		return "", err
 	}
-	return "开始执行「" + sc.Name + "」", nil
+	return t.scRunningToast(sc.Name), nil
 }
 
 // shortcutAction is sc:<op>: run (a tile's tap), save (the form, submitted), del (a tile's menu or the form), and new
 // or edit for an app that opened no page itself.
 func (a *app) shortcutAction(ctx context.Context, r *ext.UIRequest, st pageState, op string) (*wire.ActionResult, error) {
+	t := textsFor(r.Locale)
 	key := r.Values["sc"]
 	said := func(msg string, err error) string {
 		if err != nil {
-			return err.Error()
+			return t.errText(err)
 		}
 		return msg
 	}
 	switch op {
 	case "run":
-		msg, err := a.runShortcut(ctx, key)
+		msg, err := a.runShortcut(ctx, t, key)
 		return &wire.ActionResult{View: a.page(ctx, r, st, 0), Toast: said(msg, err)}, nil
 	case "save":
 		if st.SC == "" {
-			return &wire.ActionResult{View: a.page(ctx, r, st, statesFor), Toast: errUnknownOp.Error()}, nil
+			return &wire.ActionResult{View: a.page(ctx, r, st, statesFor), Toast: t.errText(errUnknownOp)}, nil
 		}
 		d := draftFrom(r.Values)
-		msg, err := a.saveShortcut(ctx, st.SC, d)
+		msg, err := a.saveShortcut(ctx, t, st.SC, d)
 		if err != nil {
-			return &wire.ActionResult{View: a.pageWith(ctx, r, st, statesFor, &d), Toast: err.Error()}, nil
+			return &wire.ActionResult{View: a.pageWith(ctx, r, st, statesFor, &d), Toast: t.errText(err)}, nil
 		}
 		a.redrawSoon()
 		return &wire.ActionResult{Toast: msg, Pop: true}, nil
@@ -647,7 +652,7 @@ func (a *app) shortcutAction(ctx context.Context, r *ext.UIRequest, st pageState
 		if key == "" {
 			key = st.SC
 		}
-		msg, err := a.deleteShortcut(ctx, key)
+		msg, err := a.deleteShortcut(ctx, t, key)
 		if err == nil && st.SC != "" {
 			a.redrawSoon()
 			return &wire.ActionResult{Toast: msg, Pop: true}, nil

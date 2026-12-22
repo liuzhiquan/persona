@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -33,6 +34,7 @@ type checkpointStartParams struct {
 	ReadOnly        bool                      `json:"readonly,omitempty"`
 	EnforceReadonly bool                      `json:"enforce_readonly,omitempty"`
 	Orchestrator    *proto.OrchestratorConfig `json:"orchestrator,omitempty"`
+	ModelSource     *modelhttp.Source         `json:"model_source,omitempty"`
 }
 
 type checkpointStartResult struct {
@@ -174,10 +176,18 @@ func (c *Component) Fork(ctx context.Context, machine, session string, in assist
 	if launch.ReadOnly {
 		permission = "plan"
 	}
+	parentTodo := strings.TrimSpace(string(in.ParentTodoID))
+	src := modelhttp.Source{Role: "task_agent", Todo: parentTodo}.Safe()
+	if src.Todo == "" {
+		if inherited := c.host.ConversationModelSource(cctx, mid, sid); inherited.Todo != "" || inherited.Routine != "" {
+			src = modelhttp.Source{Role: "task_agent", Todo: inherited.Todo, Routine: inherited.Routine}.Safe()
+		}
+	}
 	startParams := checkpointStartParams{
 		Cwd: nodeRes.Path, Prompt: handoff, TabName: clipRunes(title, 60), Title: title,
 		Launcher: launch.Launcher, Runtime: launch.Runtime, Channel: launch.Channel, Model: launch.Model,
 		Effort: launch.Effort, PermissionMode: permission, ReadOnly: launch.ReadOnly, EnforceReadonly: launch.ReadOnly,
+		ModelSource: &src,
 	}
 	if launch.Orchestrator != (proto.OrchestratorConfig{}) {
 		orch := launch.Orchestrator

@@ -1,10 +1,10 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
-// The pure transcript-pruning core lives in agentexec/claude; this file keeps
+// The pure transcript-pruning core lives in node/agentexec/claude; this file keeps
 // the Node heal orchestration (cache invalidation, open-elsewhere guard).
 
 // transcriptHasTrailingClaudeRefusal reports whether conversation id's transcript ends on a terminal synthetic refusal.

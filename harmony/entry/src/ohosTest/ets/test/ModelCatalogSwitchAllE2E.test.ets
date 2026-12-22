@@ -328,7 +328,7 @@ async function verifySwitchAll(driver: Driver): Promise<void> {
   body['include_background'] = true;
   await checkWrite(driver, 5, 'POST switch-all', body);
   await find(driver, '2 项变更 · 0 个对话', FOLLOWUP, true); // i18n-ignore: zh-CN preview
-  await find(driver, '已跳过固定目标（2）', FOLLOWUP, true); // i18n-ignore: both pinned directions
+  await find(driver, '将跳过已固定的选择 · 方向：2 个 · 对话：0 个', FOLLOWUP, true); // i18n-ignore: both pinned directions
   await captureMockHubShot(driver, 'w85_model_switch_all_dark');
 
   // Simulate a second editor between Preview and Apply. Only a fresh review can unlock Apply again.

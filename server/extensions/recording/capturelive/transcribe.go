@@ -25,12 +25,14 @@ type LiveTranscriber struct {
 	s  *Service
 	id string
 
-	mu       sync.Mutex
-	session  TranscriptionSession
-	closed   bool
-	started  bool
-	degraded bool
-	problem  string
+	mu          sync.Mutex
+	session     TranscriptionSession
+	cancel      context.CancelFunc
+	closed      bool
+	closeFailed bool
+	started     bool
+	degraded    bool
+	problem     string
 
 	// done is closed by the read pump when it exits, making the run drainable.
 	done     chan struct{}
@@ -63,9 +65,11 @@ func (s *Service) StartLiveTranscription(ctx context.Context, id string) (*LiveT
 	if err != nil {
 		return nil, wrapWireError(502, codeUnavailable, "transcription dial failed", err)
 	}
-	lt := &LiveTranscriber{s: s, id: id, session: sess, done: make(chan struct{})}
+	runCtx, cancel := context.WithCancel(context.Background())
+	lt := &LiveTranscriber{s: s, id: id, session: sess, cancel: cancel, done: make(chan struct{})}
 	start := wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive, Language: ""}
 	if err := sess.Send(ctx, start); err != nil {
+		cancel()
 		_ = sess.Close()
 		return nil, wrapWireError(502, codeUnavailable, "transcription start failed", err)
 	}
@@ -76,13 +80,14 @@ func (s *Service) StartLiveTranscription(ctx context.Context, id string) (*LiveT
 		// Another creator won despite the per-id lock only if a stale entry was
 		// replaced concurrently; keep the first healthy run and close ours.
 		s.liveMu.Unlock()
+		cancel()
 		_ = sess.Close()
 		return old, nil
 	}
 	s.liveRuns[id] = lt
 	s.liveMu.Unlock()
 
-	go lt.readLoop(context.Background())
+	go lt.readLoop(runCtx)
 	return lt, nil
 }
 
@@ -223,14 +228,25 @@ func (lt *LiveTranscriber) WriteAudio(ctx context.Context, pcm []byte) error {
 // Close ends the upstream session. It is idempotent.
 func (lt *LiveTranscriber) Close() error {
 	lt.mu.Lock()
-	already := lt.closed
+	shouldClose := !lt.closed || lt.closeFailed
 	lt.closed = true
 	sess := lt.session
+	cancel := lt.cancel
 	lt.mu.Unlock()
-	if sess != nil && !already {
-		return sess.Close()
+	// Cancellation unblocks Read even when the provider Close fails. A failed
+	// Close remains retryable on a later drain; a successful one need not be
+	// repeated.
+	if cancel != nil {
+		cancel()
 	}
-	return nil
+	if sess == nil || !shouldClose {
+		return nil
+	}
+	err := sess.Close()
+	lt.mu.Lock()
+	lt.closeFailed = err != nil
+	lt.mu.Unlock()
+	return err
 }
 
 // Degraded reports whether the upstream stream broke and live mode degraded.
@@ -261,7 +277,9 @@ func (lt *LiveTranscriber) readLoop(ctx context.Context) {
 		}
 		frame, err := sess.Read(ctx)
 		if err != nil {
-			lt.markDegraded("session_dropped")
+			if ctx.Err() == nil {
+				lt.markDegraded("session_dropped")
+			}
 			return
 		}
 		lt.handleFrame(frame)

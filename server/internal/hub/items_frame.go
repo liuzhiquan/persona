@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionlist"
 )
 
 const (
@@ -280,26 +281,14 @@ func (c *client) warnOversizedFrameAt(b []byte, threshold int) {
 		c.hub.logf("warn: oversized websocket frame type=%q machine_id=%q session_id=%q bytes=%d", meta.Type, meta.MachineID, meta.SessionID, len(b))
 		return
 	}
-	// A whole list is big for its row count or for a few big rows: say which, with the biggest row's session.
-	rows, biggest, biggestID := oversizedListRows(meta.Sessions)
-	c.hub.logf("warn: oversized websocket frame type=%q machine_id=%q session_id=%q bytes=%d rows=%d largest_row_bytes=%d largest_row_session_id=%q",
-		meta.Type, meta.MachineID, meta.SessionID, len(b), rows, biggest, biggestID)
-}
-
-// oversizedListRows is how many rows a whole session list has, its biggest row's size and that row's session.
-func oversizedListRows(rows []json.RawMessage) (int, int, string) {
-	biggest := -1
-	for i, row := range rows {
-		if biggest < 0 || len(row) > len(rows[biggest]) {
-			biggest = i
-		}
+	// A whole list is big for its row count or for a few big rows: say which, with the biggest row's session and the
+	// field that makes that row big (its key path only, never a value: sessionlist.BiggestField).
+	var row json.RawMessage
+	i, session := sessionlist.BiggestRow(meta.Sessions)
+	if i >= 0 {
+		row = meta.Sessions[i]
 	}
-	if biggest < 0 {
-		return 0, 0, ""
-	}
-	var id struct {
-		SessionID string `json:"session_id"`
-	}
-	_ = json.Unmarshal(rows[biggest], &id)
-	return len(rows), len(rows[biggest]), id.SessionID
+	field, fieldBytes := sessionlist.BiggestField(row)
+	c.hub.logf("warn: oversized websocket frame type=%q machine_id=%q session_id=%q bytes=%d rows=%d largest_row_bytes=%d largest_row_session_id=%q largest_field=%q largest_field_bytes=%d",
+		meta.Type, meta.MachineID, meta.SessionID, len(b), len(meta.Sessions), len(row), session, field, fieldBytes)
 }

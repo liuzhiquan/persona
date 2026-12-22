@@ -50,12 +50,14 @@ Consequences worth remembering:
 - **Files are defaults, not the current value.** `ai`, `inbox.triage_ai`, `inbox.judge_ai`, `kb.ai`, `assistant.launcher` and `machines[].launchers` are the compatibility baseline the model configuration inherits from, not a second place to change the model (`docs/assistant/model-config.md`).
 - **Scope is explicit, not inferred**: per-computer (a machine's own settings), per-manager (Model Settings, Assistant, Knowledge pick one), per-device (notification and translation preferences). A setting that looks the same in two places — the assistant time zone, a device's quiet-hours time zone, the browser's zone — is not one setting.
 
-### Assistant manager database connections
+### Hub and Assistant manager database connections
 
-When Assistant managers share PostgreSQL with other services, set their connection ceilings using
-`PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12), `PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), and
-`PERSONA_MANAGER_DB_CONTROL_CONNS` (2) in the manager's deployment environment. The built-in child manager inherits
-these from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
+When Persona shares PostgreSQL with other services, set the hub's connection limits with
+`PERSONA_HUB_DB_MAX_CONNS` (default 8, ceiling 64) and `PERSONA_HUB_DB_CONTROL_CONNS` (default 2, ceiling 16), and set
+Assistant manager connection ceilings using `PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12),
+`PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), `PERSONA_MANAGER_DB_CONTROL_CONNS` (2), and
+`PERSONA_MANAGER_DB_LEASE_CONNS` (1) in the deployment environment. The built-in child manager inherits manager pool
+variables from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
 Reserve the sum for every manager that can run at once, including rolling restart overlap, in addition to the hub
 and other database clients.
 
@@ -536,6 +538,7 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
   `interval_seconds`, `batch_calls`, `rest_minutes`, `long_rest_every_hours` and `long_rest_minutes` (`[0, 0]`: none), `quiet_periods_per_day` and `quiet_hours`,
   `switch_chat_pages`, `image_interval_seconds`, and `slow_factor` (≥ 1: every interval and rest multiplied by it, e.g. `2` after a stop the import caused). Under `kb.history.sources.<source>`, set `slow_floor_ms` to override the slow floor or `very_slow_ms` to override the very slow threshold. Each accepts integer milliseconds from 0 to 60000. When both are positive, the floor must not exceed the very slow threshold. The upper bound keeps it below the hub call timeout. Omit either value or use zero to restore the profile default. Negative or larger values are invalid. The next call picks up threshold and page size changes without resetting a rest or watch window.
   `run_last` lists chats (the source's chat ids, or the id after a single `<prefix>-` segment) whose history is read only when no other chat of the source is ready, for very large chats that should not hold up the rest. It changes only the order chats get their turn in: no approval, selection, checkpoint or pace setting. A listed chat still runs while every other chat only waits out a retry, and its batch yields as soon as another chat is ready again. The other chats are ranked (direct messages and a chat a restart cut off first, then by messages per page; [History import](../assistant/knowledge.md#pacing)).
+  `defer_chats` lists chats (with the same id matching as `run_last`) to hold in history-only `deferred` state (`config_deferred`) without modifying the shared knowledge-base selection or daily live ingestion. Unfinished listed chats keep their saved cursor, positions and filter and stay out of the active queue even across `requeue_deferred` or read-mode changes; removing an entry and running `kb_history_resume` with `requeue_deferred` resumes from the preserved checkpoint.
   - `careful` and `standard` request 50 messages by default. Their slow floor is 2 s and their very slow threshold is 5 s.
   - Set `"profile": "steady"` for larger backlogs. It requests 90 messages by default, waits 1.5–3.5 s between calls (6–12 s on 3% of calls)
     and rests 1.5–4.5 minutes every 100–200 calls. Its thresholds are 4 s and 10 s. Repeated slow calls trigger a 5–10 minute rest.

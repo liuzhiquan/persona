@@ -1029,10 +1029,13 @@ test('Step 2: Conversation & MessagePictureBlock plumb sourceMachine, imageVersi
     '/api/v1/sessions/primary-mac/sess-1/items/img-0/image?preview=384&v=v-zero'
   );
 
-  // Verify Conversation.ets and MessagePictureBlock.ets wire Step 2 consistently.
-  const convSource = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets', testDir), 'utf8');
+  // Verify the host passes the live row through to the gallery and thumbnail renderers.
+  const hostSource = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets', testDir), 'utf8');
+  assert.match(hostSource, /ConversationMessageRow\(\{[^}]*line:\s*entry\.item,/);
+  const convSource = readFileSync(new URL('../entry/src/main/ets/components/ConversationMessageRow.ets', testDir), 'utf8');
   assert.match(convSource, /workImages[\s\S]*?maximumThumbnailWidth:[\s\S]*?maximumThumbnailHeight:[\s\S]*?sourceMachine:\s*transcriptItemSourceMachine\(item\)[\s\S]*?imageVersion:\s*transcriptItemImageVersion\(item\)/);
-  assert.match(convSource, /MessagePictureBlock\(\{[\s\S]*?messageAttachmentImages/);
+  assert.match(convSource, /@Computed get sources\(\)[^{]*\{\s*return messageAttachmentImages\(this\.line\.message!, this\.messages\.model\.target\(\)\)/);
+  assert.match(convSource, /MessagePictureBlock\(\{[^}]*sources:\s*this\.sources,/);
 
   const blockSource = readFileSync(new URL('../entry/src/main/ets/components/MessagePictureBlock.ets', testDir), 'utf8');
   assert.match(blockSource, /TranscriptImage\(\{[\s\S]*?maximumThumbnailWidth:[\s\S]*?sourceMachine:\s*source\.sourceMachine \|\| ''[\s\S]*?imageVersion:\s*source\.imageVersion \|\| ''/);

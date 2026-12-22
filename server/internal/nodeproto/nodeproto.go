@@ -577,3 +577,24 @@ type ReplayPoint struct {
 	Token string `json:"token"`
 	Read  uint64 `json:"read"`
 }
+
+// ValidReportOpID checks the UUID shared by the report CLI and the read-only command guard.
+func ValidReportOpID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}

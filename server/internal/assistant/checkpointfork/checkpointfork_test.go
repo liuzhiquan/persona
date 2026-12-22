@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -33,6 +34,7 @@ type testHost struct {
 	linkEntered chan struct{}
 	linkGate    chan struct{}
 	visitors    map[string]bool // sessions in a private-chat visitor's tree, or whose cannot be told
+	convSources map[string]modelhttp.Source
 }
 
 func newTestHost(t *testing.T) *testHost {
@@ -42,6 +44,16 @@ func newTestHost(t *testing.T) *testHost {
 
 func (h *testHost) LabsOn(context.Context) (bool, bool)    { return h.rewind, h.roles }
 func (h *testHost) CanonicalMachine(machine string) string { return machine }
+func (h *testHost) ConversationModelSource(_ context.Context, machine, session string) modelhttp.Source {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.convSources != nil {
+		if src, ok := h.convSources[machine+"/"+session]; ok {
+			return src
+		}
+	}
+	return modelhttp.Source{}
+}
 func (h *testHost) Forks(_ context.Context, _, session string) (bool, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

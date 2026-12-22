@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func TestBackendWorkspaceSharesStoreAcrossConcurrentTasks(t *testing.T) {

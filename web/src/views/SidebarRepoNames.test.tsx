@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -43,7 +44,7 @@ const hasIcon = (el: Element, icon: string) => [...el.firstElementChild!.querySe
 let home = "", branch = "";
 
 beforeEach(() => {
-  localStorage.clear(); reset(); setToken("repo-names-fixture");
+  localStorage.clear(); writeSidebarDerivedNav(false); reset(); setToken("repo-names-fixture");
   localStorage.setItem("persona.agentGrouping", "repo");
   inventory = []; sessions = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => {

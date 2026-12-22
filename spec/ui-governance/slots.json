@@ -1088,7 +1088,7 @@
       "surface": "share-sheet",
       "adapter": "arkui",
       "binding": {
-        "harmony/entry/src/main/ets/pages/ShareSheetPage.ets": {"containers": ["build"], "bindings": ["modeChip"]}
+        "harmony/entry/src/main/ets/pages/ShareSheetPage.ets": {"containers": ["build"]}
       }
     },
     {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
@@ -67,7 +68,7 @@ func (n *Node) getAgySettings() ([]ClaudeSetting, error) {
 		if (s.Key == "model" || isOrchRole) && hasCatalog && len(catalog.Models) > 0 {
 			s.Type = "enum"
 			for _, model := range catalog.Models {
-				if isOrchRole && agyCatalogIsOrchestrator(model.ID, catalog.Models) {
+				if isOrchRole && panebind.AgyCatalogIsOrchestrator(model.ID, catalog.Models) {
 					continue
 				}
 				s.Options = append(s.Options, cmp.Or(model.Name, model.ID))
@@ -104,10 +105,10 @@ func (n *Node) setAgySetting(key string, value any) error {
 				clearing = true
 			} else {
 				catalog, _ := n.agyRuntimeModels()
-				if agyCatalogIsOrchestrator(s, catalog.Models) {
+				if panebind.AgyCatalogIsOrchestrator(s, catalog.Models) {
 					return fmt.Errorf("%s cannot be an Orchestrator model (%q)", key, s)
 				}
-				value = agyResolveRoleName(s, catalog.Models)
+				value = panebind.AgyResolveRoleName(s, catalog.Models)
 			}
 		}
 	}

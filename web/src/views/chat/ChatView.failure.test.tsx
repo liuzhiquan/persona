@@ -1600,6 +1600,40 @@ describe("sending in order, and with no row yet", () => {
     }
   });
 
+  it.each([false, true])("reads the assistant's conversation list again before a not-found Retry looks the chat up once more (assistant=%s)", async (assistant) => {
+    captured.session = undefined;
+    captured.features = [SESSIONS_LOOKUP_FEATURE];
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url.includes("/sessions?") ? "lookup" : /\/api\/v1\/assistant(?:$|\?)/.test(url) ? "assistant" : "other");
+      return Promise.resolve(json(url.includes("/sessions?") ? { sessions: [], remove: [], has_more: false, revision: "r", total: 0 } : {}));
+    }));
+    try {
+      history.replaceState(null, "", "/persona/link-0000");
+      act(() => root.render(<ChatView mid="hub" sid="link-0000" assistant={assistant} />));
+      await vi.waitFor(async () => {
+        await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+        expect(host.querySelector("[data-chat-not-found]")).not.toBeNull();
+      }, { timeout: 5000, interval: 20 });
+      const retry = [...host.querySelector("[data-chat-not-found]")!.querySelectorAll("button")].find((b) => b.textContent === t("sidebar.retry"));
+      expect(retry).toBeTruthy();
+      calls.length = 0;
+      act(() => retry!.click());
+      await vi.waitFor(async () => {
+        await flush();
+        expect(calls).toContain("lookup");
+      });
+      // A Persona conversation's `/persona/<id>` address may not name its computer: the list read first lets the page
+      // find where it runs before the lookup. An Agent's address always names its computer, so it only looks again.
+      const relevant = calls.filter((c) => c !== "other");
+      expect(relevant).toEqual(assistant ? ["assistant", "lookup"] : ["lookup"]);
+    } finally {
+      captured.features = [];
+      history.replaceState(null, "", "/");
+    }
+  });
+
   it("keeps cached Assistant history readable without a model picker when the hub has no session", async () => {
     captured.session = undefined;
     captured.features = [SESSIONS_LOOKUP_FEATURE];

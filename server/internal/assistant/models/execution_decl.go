@@ -570,7 +570,7 @@ func (d *ExecDecl) foldDispatchHealth(rec LauncherHealth, now time.Time) {
 		if rec.CheckedAt.IsZero() || age < 0 || age >= HealthStale {
 			return
 		}
-	} else if !rec.Failing() {
+	} else if !rec.Failing() || rec.AgyQuota() {
 		return
 	}
 	if d.unhealthyPairs == nil {

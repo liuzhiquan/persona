@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import PersonaWire
 
 /// Use the host's authenticated transport with the same credentials and TLS policy as its other Hub requests.

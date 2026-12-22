@@ -51,7 +51,8 @@ import { api, ApiError } from "../api";
 import { BASE, stripBase } from "../base";
 import { parse } from "../router";
 import { entryBuild, pageType, regionOf, testidOp } from "../rum/names";
-import { connectionAttributes, loadAttributes, ResourceSizes, responseHeaderAttributes } from "./net";
+import { pageLife } from "../rum/page-life";
+import { awayAttributes, connectionAttributes, loadAttributes, ResourceSizes, responseHeaderAttributes } from "./net";
 import { FOREIGN_USER_TIMING, REQUEST_HEADERS, RESPONSE_HEADERS, scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubSpan, type Scrubbers } from "./scrub";
 
 export const SDK_FEATURE = "telemetry_sdk";
@@ -188,6 +189,8 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
     let stopReplay: (() => void) | null = null;
     let rotate: ReturnType<typeof setInterval> | undefined;
     const sizes = new ResourceSizes();
+    // when each request started on the page's clock, for its awayAttributes
+    const requestStarts = new WeakMap<object, number>();
     const stop = () => {
       if (stopped) return;
       stopped = true;
@@ -227,8 +230,13 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
         browserTracingIntegration({
           beforeStartSpan: (options) => ({ ...options, name: pageOf(location.href) }),
           shouldCreateSpanForRequest: (url) => !OWN_REPORTS.test(url),
-          onRequestSpanStart: (span) => span.setAttributes(connectionAttributes()),
-          onRequestSpanEnd: (span, info) => span.setAttributes(responseHeaderAttributes(info.headers)),
+          onRequestSpanStart: (span) => {
+            span.setAttributes(connectionAttributes());
+            requestStarts.set(span, pageLife()?.mark() ?? performance.now()); // a sleep before it is not the request's
+          },
+          // and how much of the request the page was hidden or frozen and the computer asleep (net.ts, #38414)
+          onRequestSpanEnd: (span, info) =>
+            span.setAttributes({ ...responseHeaderAttributes(info.headers), ...awayAttributes(requestStarts.get(span), performance.now()) }),
           enableInp: true,
           enableLongTask: true,
           enableLongAnimationFrame: true,
@@ -273,6 +281,8 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
         return scrubSpan(span, scrubbers);
       },
     });
+    // the page's hidden, frozen and asleep stretches from now on, for the requests' awayAttributes
+    pageLife();
     // a trace's root span (a page load, a navigation, an interaction) carries the connection as it started
     getClient()?.on("spanStart", (span) => {
       if (getRootSpan(span) === span) span.setAttributes(connectionAttributes());

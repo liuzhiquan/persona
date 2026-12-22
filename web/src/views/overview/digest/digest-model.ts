@@ -80,6 +80,12 @@ export const BOARD_BUCKETS = [
   "done",
   "cancelled",
 ] as const;
+/** The i18n key of a board section's name (the item's current status), or null for a section this client does not
+ *  know (a newer manager's), so the row shows no guessed status. */
+export function bucketKey(bucket: string): string | null {
+  return (BOARD_BUCKETS as readonly string[]).includes(bucket) ? `overview-digest.bucket_${bucket}` : null;
+}
+
 export const OPEN_BOARD_BUCKETS = BOARD_BUCKETS.filter((key) => key !== "done" && key !== "cancelled");
 export const LIFECYCLE_STATES = [
   "active",

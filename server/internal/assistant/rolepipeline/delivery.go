@@ -52,6 +52,17 @@ func ClaimDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.RolePip
 	return h.Save(ctx, next, p.Revision, now)
 }
 
+// PrepareDelivery attaches a durable handoff claim to next before it is saved, so the rework state and the locked
+// routing intent commit with the same compare-and-set write. It does not touch the store.
+func PrepareDelivery(next *assistantwire.RolePipeline, target assistantwire.RolePipelineStageSession, previous assistantwire.RolePipelineSessionID, now time.Time) error {
+	if !delivering(next) || next.Current != target.StageIndex || next.Delivery != nil {
+		return ErrConflict
+	}
+	target.At = now
+	next.Delivery = &assistantwire.RoleStageDelivery{Key: proto.NewStartIdempotencyKey(now), PriorState: next.State, Target: target, Previous: previous}
+	return nil
+}
+
 // FinishDelivery commits only the operation that still owns the stage. An unknown
 // outcome stays claimed until the node confirms it. Never replay a write here.
 func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleStageDelivery, session assistantwire.RolePipelineSessionID, agent string, refusal error, now time.Time) error {
@@ -181,7 +192,16 @@ func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipelin
 	if err != nil {
 		return err
 	}
-	op := claimed.Delivery
+	return SendClaimedStage(ctx, h, claimed.Delivery, text, unknown)
+}
+
+// SendClaimedStage sends the stage message for a delivery claim already persisted with the document. A definite
+// refusal finishes the claim as a blocked receipt; an unknown outcome leaves the claim for ReconcileDelivery.
+func SendClaimedStage(ctx context.Context, h DeliveryHost, op *assistantwire.RoleStageDelivery, text string, unknown func(error) bool) error {
+	if op == nil {
+		return ErrConflict
+	}
+	target := op.Target
 	send, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var reply struct {
@@ -189,7 +209,7 @@ func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipelin
 		Queued bool `json:"queued"`
 		Waits  bool `json:"waits_on_computer"`
 	}
-	err = h.Call(send, string(target.MachineID), assistantwire.DeviceSessionSend, map[string]any{"session_id": string(target.SessionID), "client_msg_id": string(op.Key), "text": text}, &reply)
+	err := h.Call(send, string(target.MachineID), assistantwire.DeviceSessionSend, map[string]any{"session_id": string(target.SessionID), "client_msg_id": string(op.Key), "text": text}, &reply)
 	if err != nil && (unknown(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 		return err
 	}

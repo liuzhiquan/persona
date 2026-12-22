@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -760,6 +761,8 @@ func automaticStartFailureText(lang i18n.Lang, err error) string {
 	var overlap dispatchOverlap
 	var message *i18n.Message
 	switch {
+	case permconfirm.IsUnstartable(err): // task_plan's refusal says what the computer takes
+		return err.Error()
 	case errors.As(err, &overlap):
 		return i18n.T(lang, "assistant-tasks.automatic_start_overlap")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -1135,6 +1138,9 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 	}
 	// The new Agent's work is a new round of its supervision: an earlier round's acceptance is history now (#11553).
 	s.startSupervisionRound(ctx, id)
+	if t, ok := s.todoNow(id); ok {
+		s.syncRolePipelineTaskReview(ctx, t, rolepipeline.TaskReviewTakenOver, "", time.Now().UTC())
+	}
 	t, _ := s.todoNow(id)
 	return formatTodo(t), nil
 }
@@ -1656,6 +1662,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		defer s.leaderStarts.Add(-1)
 	}
 	t.Permission = strings.TrimSpace(t.Permission)
+	ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 	mid, sid, err := s.startTaskAgent(ctx, &t, retry)
 	waitForReconnect := func(err error) bool {
 		if errors.Is(err, startfailure.ErrStillPending) && t.reconnectReplay {
@@ -1677,8 +1684,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		return
 	}
 	var holdErr *standingLaunchHoldError
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
+	if errors.As(err, &holdErr) && s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release, &err) {
 		return
 	}
 	var blocked *todoStartBlocked
@@ -1696,6 +1702,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		defer rcancel()
 		ctx = rctx
+		ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 		mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 	} else if !t.reconnectReplay && t.startAttempt == nil && !t.startWithoutReplay() && err != nil && ctx.Err() == nil && !models.StartStalled(err) &&
 		!errors.As(err, &quota) && !errors.As(err, &wsWait) && !errors.As(err, &blocked) && !workflowbudget.IsPaused(err) && !stoploss.IsBlocked(err) {
@@ -1722,19 +1729,20 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 				s.waitMachineBack(ctx, t.Machine)
 			}
 			if ctx.Err() == nil {
+				ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 				mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 			}
 		} else if shouldRetry {
 			s.logf("task %s: start: %v; retrying", t.TodoID, err)
 			select {
 			case <-time.After(s.taskStartRetry()):
+				ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
 				mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 			case <-ctx.Done():
 			}
 		}
 	}
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
+	if errors.As(err, &holdErr) && s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release, &err) {
 		return
 	}
 	if !t.reconnectReplay && err != nil && autoRetryableStart(err) {
@@ -1746,8 +1754,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}
 		}()
 	}
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
+	if errors.As(err, &holdErr) && s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release, &err) {
 		return
 	}
 	mid, sid, err = s.reconcileUnconfirmedAttempt(ctx, &t, mid, sid, err)

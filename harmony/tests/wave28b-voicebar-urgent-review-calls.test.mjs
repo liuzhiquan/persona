@@ -621,13 +621,18 @@ test('Wave 28B obeys HarmonyOS SDK rules, ArkUI guardrails, multi-locale unlock,
   const devicePageSrc = readEts('components/DevicePage.ets');
   assert.doesNotMatch(devicePageSrc, /this\.device\.hide\(\)/);
 
-  // Index mounts ShellOverlayHost (CallReturnPill + UrgentCallScreen) and WeeklyReviewCallSheet cleanly
+  // The shell mounts the call overlays and passes the same weekly review state to the sheet host.
   const indexSrc = readEts('pages/Index.ets');
   const overlayHostSrc = readEts('components/ShellOverlayHost.ets');
   assert.match(indexSrc, /ShellOverlayHost\(/);
   assert.match(overlayHostSrc, /CallReturnPill\(/);
   assert.match(overlayHostSrc, /UrgentCallScreen\(\)/);
-  assert.match(indexSrc, /WeeklyReviewCallSheet\(/);
+  assert.match(indexSrc, /this\.sheets\.openWeeklyReviewSheet\(reviewId, callId, false\)/);
+  assert.match(indexSrc, /ShellTransientSheets\(\{\s*sheets: this\.sheets/);
+  const sheets = readEts('components/ShellTransientSheets.ets');
+  assert.match(sheets, /openWeeklyReviewSheet\([^]*?this\.weeklyReviewTargetId = reviewId;\s*this\.weeklyReviewCallId = callId;\s*this\.weeklyReviewAutoWalk = autoWalk;\s*this\.weeklyReviewSheetShown = true/);
+  assert.match(sheets, /\.bindSheet\(\$\$this\.sheets\.weeklyReviewSheetShown, this\.weeklyReviewSheetContent\(\)/);
+  assert.match(sheets, /WeeklyReviewCallSheet\(\{\s*model: this\.model,\s*initialReviewId: this\.sheets\.weeklyReviewTargetId,\s*initialCallId: this\.sheets\.weeklyReviewCallId,\s*autoWalk: this\.sheets\.weeklyReviewAutoWalk/);
 
   // Zero hardcoded hex colors, zero chained .bindSheet, zero .bindMenu({ builder }), zero `any`/`unknown`
   const newComponentFiles = [

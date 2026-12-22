@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import PersonaWire
 
 /// Bound to one hub and one credential context. The transport supplies authentication to this request.

@@ -131,11 +131,11 @@ func TestInboxMailFolderTranslation(t *testing.T) {
 	}
 	items[0].Translations = map[string]*InboxTranslation{"zh-Hans": {Of: items[0].Last, Text: "收据", ModelFingerprint: "model"}}
 	ref := assistantwire.InboxMailRef{AccountID: "acc", UID: 1}
-	if _, ok := h.Service.storedMailTranslation(ctx, ref, "zh-Hans", "model"); ok {
+	if _, ok := (inboxtranslateHost{s: h.Service}).StoredMailTranslation(ctx, ref, "zh-Hans", "model"); ok {
 		t.Fatal("INBOX returned another folder's translation")
 	}
 	ref.Mailbox = "Receipts"
-	if got, ok := h.Service.storedMailTranslation(ctx, ref, "zh-Hans", "model"); !ok || got.Text != "收据" {
+	if got, ok := (inboxtranslateHost{s: h.Service}).StoredMailTranslation(ctx, ref, "zh-Hans", "model"); !ok || got.Text != "收据" {
 		t.Fatalf("folder translation = %+v, %v", got, ok)
 	}
 }

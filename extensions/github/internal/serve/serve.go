@@ -38,6 +38,10 @@ const (
 	MReply     = "inbox.reply"
 	MTools     = "tools.list"
 	MCall      = "tools.call"
+	MCatalog   = "catalog.list"
+	MCatalogDo = "catalog.call"
+	MRecallCan = "recall.can"
+	MRecallDo  = "recall.do"
 	MActions   = "actions.list"
 	MDescribe  = "actions.describe"
 	MDo        = "actions.do" // only once the hub's gate let it through
@@ -127,6 +131,9 @@ type Manifest struct {
 	Hosts        []string `json:"hosts,omitempty"`
 	AgentTools   []string `json:"agent_tools,omitempty"`
 	Unlisted     []string `json:"unlisted,omitempty"`
+	// VisibleWrites and Autolinks are the hub's external-write and reference-rendering metadata.
+	VisibleWrites []wire.ConnectorVisibleWrite `json:"visible_writes,omitempty"`
+	Autolinks     []string                     `json:"autolinks,omitempty"`
 	// ConfirmAlways: see connector.Manifest.
 	ConfirmAlways []string `json:"confirm_always,omitempty"`
 	PollSeconds   int      `json:"poll_seconds,omitempty"`
@@ -166,7 +173,8 @@ type (
 		Args json.RawMessage `json:"args,omitempty"`
 	}
 	CallResult struct {
-		Text string `json:"text,omitempty"`
+		Text       string `json:"text,omitempty"`
+		MessageRef string `json:"message_ref,omitempty"`
 	}
 	// DescribeResult is what the card says about a write (connector.Actions.Describe).
 	DescribeResult struct {
@@ -283,8 +291,9 @@ type server struct {
 	// cid is the connector's id, for the secrets' calls: what initialize said is active until the connector is built,
 	// then its own. Atomic: the secrets read it while init holds mu (a connector may load its secret while it is built).
 	cid atomic.Pointer[string]
-	// once runs each actions.do once by its request id.
-	once writes
+	// once and recallOnce run each confirmed operation once by its request id.
+	once       writes[CallResult]
+	recallOnce writes[wire.ConnectorRecallDoResult]
 }
 
 // handle answers the connector namespace's calls (method without it: "status" for connector.status).
@@ -364,6 +373,61 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		}
 		text, err := t.Call(ctx, p.Name, p.Args)
 		return CallResult{Text: text}, err
+	case MCatalog:
+		catalog, ok := connector.As[connector.Catalog](c)
+		if !ok {
+			return nil, noCapability(c, "catalog")
+		}
+		source := wire.ConnectorCatalogSource{ID: c.ID(), Name: c.Name()}
+		for _, t := range catalog.CatalogTools() {
+			source.Tools = append(source.Tools, wire.ConnectorCatalogTool{
+				Name: strings.TrimPrefix(t.Name, c.ID()+"_"), ReadOnly: true,
+				Description: t.Description, InputSchema: t.InputSchema,
+			})
+		}
+		return wire.ConnectorCatalog{Sources: []wire.ConnectorCatalogSource{source}}, nil
+	case MCatalogDo:
+		catalog, ok := connector.As[connector.Catalog](c)
+		if !ok {
+			return nil, noCapability(c, "catalog")
+		}
+		var p wire.ConnectorCatalogCallParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if p.Source != c.ID() {
+			return nil, ext.NoContribution(p.Tool)
+		}
+		text, err := catalog.CatalogCall(ctx, p.Tool, p.Args)
+		if errors.Is(err, connector.ErrUnknownCatalogTool) {
+			return nil, ext.NoContribution(p.Tool)
+		}
+		return CallResult{Text: text}, err
+	case MRecallCan:
+		recall, ok := connector.As[connector.Recall](c)
+		if !ok {
+			return nil, noCapability(c, "recall")
+		}
+		var p wire.ConnectorRecallCanParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return wire.ConnectorRecallCanResult{Can: recall.CanRecall(p.Action)}, nil
+	case MRecallDo:
+		recall, ok := connector.As[connector.Recall](c)
+		if !ok {
+			return nil, noCapability(c, "recall")
+		}
+		var p wire.ConnectorRecallDoParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if p.RequestID == "" {
+			return nil, errors.New("recall.do without a request_id")
+		}
+		return s.recallOnce.doContextKeep(ctx, p.RequestID, func() (wire.ConnectorRecallDoResult, error) {
+			return recallDo(ctx, recall, p), nil
+		}, cacheRecallResult)
 	case MActions:
 		a, ok := connector.As[connector.Actions](c)
 		if !ok {
@@ -521,11 +585,39 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, errors.New("actions.do without a request_id")
 		}
 		return s.once.doContext(ctx, p.RequestID, func() (CallResult, error) {
-			text, err := a.Do(ctx, p.Name, p.Args)
-			return CallResult{Text: text}, err
+			out, err := a.Do(ctx, p.Name, p.Args)
+			return CallResult{Text: out.Text, MessageRef: out.MessageRef}, err
 		})
 	}
 	return nil, ext.UnknownMethod(InPlugin(method))
+}
+
+// cacheRecallResult keeps only known-gone outcomes. A failure may be retried explicitly with the same request id.
+func cacheRecallResult(result wire.ConnectorRecallDoResult, err error) bool {
+	return err == nil && (result.Status == wire.ConnectorRecallOutcomeDone || result.Status == wire.ConnectorRecallOutcomeAlreadyRecalled)
+}
+
+// recallDo turns the connector's error classes into the protocol's closed outcome set. A handled recall answer is
+// not a transport error: the hub records refused and unknown outcomes for the user.
+func recallDo(ctx context.Context, recall connector.Recall, p wire.ConnectorRecallDoParams) wire.ConnectorRecallDoResult {
+	target, _ := json.Marshal(p.Target)
+	err := recall.Recall(ctx, p.Action, p.MessageRef, target)
+	result := wire.ConnectorRecallDoResult{Status: wire.ConnectorRecallOutcomeDone}
+	if err == nil {
+		return result
+	}
+	result.Error = err.Error()
+	switch {
+	case errors.Is(err, connector.ErrRecallCannot):
+		result.Status = wire.ConnectorRecallOutcomeNotRecallable
+	case errors.Is(err, connector.ErrRecallUnknown):
+		result.Status = wire.ConnectorRecallOutcomeUnknown
+	case errors.Is(err, connector.ErrRecallUnavailable):
+		result.Status = wire.ConnectorRecallOutcomeUnavailable
+	default:
+		result.Status = wire.ConnectorRecallOutcomeRefused
+	}
+	return result
 }
 
 // initialize builds the connector (the SDK's Init: once, before any other call) and contributes it.
@@ -545,7 +637,8 @@ func (s *server) initialize(ctx context.Context, in *ext.Init, hub *ext.Hub) (ma
 // ItemOf is a connector's manifest as a contribution to the connectors extension point.
 func ItemOf(m Manifest) wire.ConnectorItem {
 	return wire.ConnectorItem{ID: m.ID, Name: m.Name, Capabilities: m.Capabilities, Hosts: m.Hosts, AgentTools: m.AgentTools,
-		Unlisted: m.Unlisted, ConfirmAlways: m.ConfirmAlways, PollSeconds: m.PollSeconds, Kinds: m.Kinds, KindDescriptions: m.KindDescriptions,
+		Unlisted: m.Unlisted, VisibleWrites: m.VisibleWrites, Autolinks: m.Autolinks, ConfirmAlways: m.ConfirmAlways,
+		PollSeconds: m.PollSeconds, Kinds: m.Kinds, KindDescriptions: m.KindDescriptions,
 		ArchiveSources: m.ArchiveSources, CLI: m.CLI}
 }
 
@@ -604,24 +697,31 @@ const doneMost = 256
 
 // writes runs each write (actions.do) once by its request id: the same id again answers what the first run did,
 // waiting for it if it is still running. Running writes stay pinned; only completed results use the bounded LRU.
-type writes struct {
+type writes[T any] struct {
 	mu      sync.Mutex
-	running map[string]*write
-	done    map[string]*write
+	running map[string]*write[T]
+	done    map[string]*write[T]
 	order   []string // completed request ids, least recently used first
 }
 
-type write struct {
+type write[T any] struct {
 	done chan struct{}
-	res  CallResult
+	res  T
 	err  error
 }
 
-func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, error) {
+func (w *writes[T]) do(id string, run func() (T, error)) (T, error) {
 	return w.doContext(context.Background(), id, run)
 }
 
-func (w *writes) doContext(ctx context.Context, id string, run func() (CallResult, error)) (CallResult, error) {
+func (w *writes[T]) doContext(ctx context.Context, id string, run func() (T, error)) (T, error) {
+	return w.doContextKeep(ctx, id, run, func(T, error) bool { return true })
+}
+
+// doContextKeep also chooses whether a completed result enters the replay cache. Concurrent callers still share the
+// running operation; a result that is not kept can be tried again under the same id after it finishes.
+func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T, error), keep func(T, error) bool) (T, error) {
+	var zero T
 	w.mu.Lock()
 	if prev, ok := w.running[id]; ok {
 		w.mu.Unlock()
@@ -629,7 +729,7 @@ func (w *writes) doContext(ctx context.Context, id string, run func() (CallResul
 		case <-prev.done:
 			return prev.res, prev.err
 		case <-ctx.Done():
-			return CallResult{}, ctx.Err()
+			return zero, ctx.Err()
 		}
 	}
 	if prev, ok := w.done[id]; ok {
@@ -644,24 +744,26 @@ func (w *writes) doContext(ctx context.Context, id string, run func() (CallResul
 		return prev.res, prev.err
 	}
 	if w.running == nil {
-		w.running = map[string]*write{}
+		w.running = map[string]*write[T]{}
 	}
-	cur := &write{done: make(chan struct{})}
+	cur := &write[T]{done: make(chan struct{})}
 	w.running[id] = cur
 	w.mu.Unlock()
 	res, err := run()
 	w.mu.Lock()
 	cur.res, cur.err = res, err
 	delete(w.running, id)
-	if w.done == nil {
-		w.done = map[string]*write{}
-	}
-	w.done[id] = cur
-	w.order = append(w.order, id)
-	if len(w.order) > doneMost {
-		delete(w.done, w.order[0])
-		w.order[0] = ""
-		w.order = w.order[1:]
+	if keep(res, err) {
+		if w.done == nil {
+			w.done = map[string]*write[T]{}
+		}
+		w.done[id] = cur
+		w.order = append(w.order, id)
+		if len(w.order) > doneMost {
+			delete(w.done, w.order[0])
+			w.order[0] = ""
+			w.order = w.order[1:]
+		}
 	}
 	close(cur.done)
 	w.mu.Unlock()
@@ -672,7 +774,8 @@ func (w *writes) doContext(ctx context.Context, id string, run func() (CallResul
 func ManifestOf(c connector.Connector) Manifest {
 	cm := c.Manifest()
 	m := Manifest{Protocol: Protocol, ID: c.ID(), Name: c.Name(), Capabilities: []string{}, Hosts: cm.Hosts, AgentTools: cm.AgentTools,
-		Unlisted: cm.Unlisted, ConfirmAlways: cm.ConfirmAlways, PollSeconds: int(cm.Poll / time.Second), Kinds: cm.Kinds,
+		Unlisted: cm.Unlisted, VisibleWrites: cm.VisibleWrites, Autolinks: cm.Autolinks, ConfirmAlways: cm.ConfirmAlways,
+		PollSeconds: int(cm.Poll / time.Second), Kinds: cm.Kinds,
 		KindDescriptions: cm.KindDescriptions, ArchiveSources: cm.ArchiveSources, CLI: cm.CLI}
 	for _, cp := range cm.Capabilities {
 		m.Capabilities = append(m.Capabilities, string(cp))
@@ -682,9 +785,10 @@ func ManifestOf(c connector.Connector) Manifest {
 
 // Of is the connector.Manifest a program sent (a proxy's: it answers for the program).
 func (m Manifest) Of() connector.Manifest {
-	out := connector.Manifest{Hosts: m.Hosts, AgentTools: m.AgentTools, Unlisted: m.Unlisted, ConfirmAlways: m.ConfirmAlways,
-		Poll: time.Duration(m.PollSeconds) * time.Second, Kinds: m.Kinds, KindDescriptions: m.KindDescriptions, ArchiveSources: m.ArchiveSources,
-		CLI: m.CLI, Proxy: true}
+	out := connector.Manifest{Hosts: m.Hosts, AgentTools: m.AgentTools, Unlisted: m.Unlisted,
+		VisibleWrites: m.VisibleWrites, Autolinks: m.Autolinks, ConfirmAlways: m.ConfirmAlways,
+		Poll: time.Duration(m.PollSeconds) * time.Second, Kinds: m.Kinds, KindDescriptions: m.KindDescriptions,
+		ArchiveSources: m.ArchiveSources, CLI: m.CLI, Proxy: true}
 	for _, cp := range m.Capabilities {
 		out.Capabilities = append(out.Capabilities, connector.Capability(cp))
 	}

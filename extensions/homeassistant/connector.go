@@ -457,6 +457,15 @@ func (a *app) do(ctx context.Context, requestID string, w write) (any, error) {
 
 // run calls the service and reads the entities back.
 func (a *app) run(ctx context.Context, c call) (string, error) {
+	now, err := a.runNow(ctx, zhTexts, c)
+	if err != nil {
+		return "", err
+	}
+	return "已执行 " + c.Domain + "." + c.Service + "。现在：" + now, nil
+}
+
+// runNow calls the service and formats the post-call entity states using t.
+func (a *app) runNow(ctx context.Context, t *uiTexts, c call) (string, error) {
 	h, _, _ := a.client()
 	data := map[string]any{}
 	for k, v := range c.Data {
@@ -470,14 +479,26 @@ func (a *app) run(ctx context.Context, c call) (string, error) {
 	var lines []string
 	for _, e := range c.Entities {
 		if s, err := h.State(ctx, e); err == nil {
-			line := fmt.Sprintf("%s：%s", s.Name(), orDash(stateText(s)))
-			if d := detail(s); d != "" {
-				line += "（" + d + "）"
+			if t.isZH {
+				line := fmt.Sprintf("%s：%s", s.Name(), orDash(t.stateText(s)))
+				if d := t.detail(s); d != "" {
+					line += "（" + d + "）"
+				}
+				lines = append(lines, line)
+			} else {
+				line := fmt.Sprintf("%s: %s", s.Name(), orDash(t.stateText(s)))
+				if d := t.detail(s); d != "" {
+					line += " (" + d + ")"
+				}
+				lines = append(lines, line)
 			}
-			lines = append(lines, line)
 		}
 	}
-	return "已执行 " + c.Domain + "." + c.Service + "。现在：" + strings.Join(lines, "；"), nil
+	sep := "；"
+	if !t.isZH {
+		sep = "; "
+	}
+	return strings.Join(lines, sep), nil
 }
 
 // ---- the read tools ----
@@ -539,6 +560,10 @@ type home struct {
 var errNotAdmin = errors.New("这个令牌的用户不是 Home Assistant 的管理员，读不到区域（区域要经模板接口读，只有管理员能用）：先按类型显示；要按区域，用管理员账号新建令牌")
 
 func (a *app) home(ctx context.Context, fresh time.Duration) (*home, error) {
+	return a.homeL(ctx, fresh, zhTexts)
+}
+
+func (a *app) homeL(ctx context.Context, fresh time.Duration, t *uiTexts) (*home, error) {
 	h, cfg, _ := a.client()
 	if !h.configured() {
 		a.mu.Lock()
@@ -557,7 +582,7 @@ func (a *app) home(ctx context.Context, fresh time.Duration) (*home, error) {
 	if errors.Is(err, errUnauthorized) { // the states were read with this token: it is the template API
 		h.note(nil)
 	}
-	return buildHome(cfg, states, areas, err), nil
+	return buildHomeL(cfg, states, areas, err, t), nil
 }
 
 // cachedHome is home from what was last read, without a request (nil: nothing read yet): for actions.describe.
@@ -576,15 +601,19 @@ func (a *app) cachedHome() *home {
 
 // buildHome indexes the states and the areas (areasErr: they could not be read, so the "areas" are the types).
 func buildHome(cfg Config, states []State, areas []Area, areasErr error) *home {
+	return buildHomeL(cfg, states, areas, areasErr, zhTexts)
+}
+
+func buildHomeL(cfg Config, states []State, areas []Area, areasErr error, t *uiTexts) *home {
 	hm := &home{States: states, ByID: map[string]State{}, AreaOf: map[string]*Area{}, Hidden: map[string]bool{}}
 	for _, s := range states {
 		hm.ByID[s.EntityID] = s
 	}
 	switch {
 	case errors.Is(areasErr, errUnauthorized):
-		areas, hm.ByType, hm.Note = byType(states), true, errNotAdmin.Error()
+		areas, hm.ByType, hm.Note = byTypeL(states, t), true, t.errNotAdmin
 	case areasErr != nil:
-		areas, hm.ByType, hm.Note = byType(states), true, "读不到区域："+areasErr.Error()
+		areas, hm.ByType, hm.Note = byTypeL(states, t), true, t.areasReadErr(t.errText(areasErr))
 	}
 	for _, ar := range areas {
 		if hidden(cfg, ar) {
@@ -605,9 +634,13 @@ func buildHome(cfg Config, states []State, areas []Area, areasErr error) *home {
 
 // byType makes stand-in areas of the device types, in deviceDomains' order: "@light" 灯, "@switch" 开关…
 func byType(states []State) []Area {
+	return byTypeL(states, zhTexts)
+}
+
+func byTypeL(states []State, t *uiTexts) []Area {
 	var out []Area
 	for _, d := range deviceDomains {
-		ar := Area{ID: "@" + d, Name: domainName(d)}
+		ar := Area{ID: "@" + d, Name: t.domainName(d)}
 		for _, s := range states {
 			if s.Domain() == d {
 				ar.Entities = append(ar.Entities, s.EntityID)

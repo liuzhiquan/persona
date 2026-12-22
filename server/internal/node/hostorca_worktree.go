@@ -6,7 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
+	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 )
 
 func (orcaLocal) RealPath(path string) string { return realPath(path) }

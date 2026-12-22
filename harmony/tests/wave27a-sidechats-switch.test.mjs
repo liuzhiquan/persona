@@ -686,9 +686,9 @@ test('Track 27A resources match across 4 locales and ArkTS UI files satisfy hygi
     assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(src), false, `hardcoded hex color in ${rel}`);
   }
   // ClientModel advertises all 6 feature flags and NativeNotifications uses helloFeaturesList
-  const cmSrc = readFileSync(new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url), 'utf8');
+  const connectionSrc = readFileSync(new URL('../entry/src/main/ets/models/ClientConnectionController.ets', import.meta.url), 'utf8');
   for (const flag of ['assistant_aside', 'session_side', 'sessions_side_fold', 'assistant_model_pick', 'launcher_switch', 'engine_switch']) {
-    assert.ok(cmSrc.includes(`'${flag}'`), `ClientModel missing flag ${flag}`);
+    assert.ok(connectionSrc.includes(`'${flag}'`), `Connection missing flag ${flag}`);
   }
   const notifSrc = readFileSync(new URL('../entry/src/main/ets/platform/NativeNotifications.ets', import.meta.url), 'utf8');
   assert.ok(notifSrc.includes('model.helloFeaturesList(enabled)'));
@@ -723,7 +723,7 @@ test('Track 27A resources match across 4 locales and ArkTS UI files satisfy hygi
   // The "/" list lives in core/SlashCommands.ts; the composer draws it (tests/slash-commands.test.mjs).
   const slashSrc = readFileSync(new URL('../entry/src/main/ets/core/SlashCommands.ts', import.meta.url), 'utf8');
   assert.ok(slashSrc.includes("name: '/model'") && slashSrc.includes("name: '/switch'"));
-  assert.ok(convSrc.includes('slashMatches(this.slashContext(), this.model.draft)'));
+  assert.ok(readFileSync(new URL('../entry/src/main/ets/models/ConversationDecisionDockModel.ets', import.meta.url), 'utf8').includes('slashMatches(this.slashContext(), this.model.draft)'));
   assert.ok(convSrc.includes('enableOutsideInteractive: true'));
 
   // Zero chained .bindSheet() modifiers on any single node across Conversation / SideSessionsViews / AssistantModelSheet
@@ -1085,7 +1085,7 @@ test('Review regressions (Blocking #1-#6 & Hygiene #7-#9): logical switch runtim
   }
   assert.ok(convSrc.includes('nextTarget !== this.sideContextTarget'), 'Conversation must clear side overlay state on target switch');
   assert.ok(convSrc.includes("!this.model.features.includes('sessions_side_fold')"), 'Conversation must gate Agent sideSessionsState on sessions_side_fold');
-  const indexSrc = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexSrc = readFileSync(new URL('../entry/src/main/ets/models/ShellRoutes.ets', import.meta.url), 'utf8');
   assert.ok(indexSrc.includes('this.model.viewFor(resolvedParent)') && indexSrc.includes('if (sameActiveOwner)'), 'openUnreadSideSession must resolve viewFor(parent) and skip duplicate push');
 
   // #7: No legacy wire literals in Track 27A core files

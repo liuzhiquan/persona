@@ -42,6 +42,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -1265,6 +1266,11 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	if needsOwn && t.SessionID != "" { // it would run on that conversation's launcher, not its own
 		return "", errTaskModelNeedsOwnConversation
 	}
+	if hasTaskModel(a.Launcher, a.Model, a.Effort) {
+		if err := c.validateDraftTaskModel(ctx, c.TaskMachine(ctx, t), a.Launcher, a.Model); err != nil {
+			return "", err
+		}
+	}
 	commitNew := func(applyCtx context.Context, fromCard bool) (string, error) {
 		applyNow := time.Now()
 		task := t
@@ -2209,6 +2215,11 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		candidate, err = applyRoutineArgs(ctx, base, true, now, mayBeMain)
 		sc.Mu.Unlock()
 		if err != nil {
+			return "", err
+		}
+	}
+	if !hasOld && hasTaskModel(a.Launcher, a.Model, a.Effort) {
+		if err := s.validateDraftTaskModel(ctx, s.TaskMachine(ctx, candidate), a.Launcher, a.Model); err != nil {
 			return "", err
 		}
 	}
@@ -4439,17 +4450,23 @@ func (c *Component) TaskViews(ctx context.Context) []assistantwire.TaskView {
 
 // TasksView is the list as the app sees it: next runs filled in (a cron task's next few too, and its expression in words
 // in the request's language), one-offs that already ran left out. Empty while the schedule can't be read: the routes
-// check scheduleReadable first.
+// check scheduleReadable first. In a traced request reading the tasks, the settings they are shown with and the
+// projection are spans (telemetry.ListPhase, #38442).
 func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task {
-	sc := c.LoadSchedule(ctx)
-	ctx = c.host.WithTaskViewMemo(ctx)
-	loc, lang := c.host.Location(ctx), c.host.Models().RequestCtxLang(ctx)
-	machine := c.host.SettingsMachineID(ctx)
-	now := time.Now()
-	_, supportsSkip := c.host.Store().(scheduleSkipStore)
+	cctx, collected := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseCollect)
+	sc := c.LoadSchedule(cctx)
 	sc.Mu.Lock()
 	tasks := slices.Clone(sc.Tasks)
 	sc.Mu.Unlock()
+	collected(len(tasks))
+	ctx = c.host.WithTaskViewMemo(ctx)
+	sctx, read := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseSettings)
+	loc, lang := c.host.Location(sctx), c.host.Models().RequestCtxLang(sctx)
+	machine := c.host.SettingsMachineID(sctx)
+	read(-1)
+	now := time.Now()
+	_, supportsSkip := c.host.Store().(scheduleSkipStore)
+	ctx, projected := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseProject)
 	out := []Task{}
 	for _, t := range tasks {
 		if t.Done() || (keep != nil && !keep(t)) {
@@ -4494,6 +4511,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 		t.LastRun, t.StatusRun = t.LastShown(), time.Time{}
 		out = append(out, t)
 	}
+	projected(len(out))
 	return out
 }
 

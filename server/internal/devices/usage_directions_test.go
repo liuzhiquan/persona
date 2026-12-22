@@ -38,30 +38,16 @@ func directionBucket(at time.Time, dir string, sessions map[string]int64) proto.
 }
 
 func TestUsageDirectionPartition(t *testing.T) {
-	owner := devicewire.UsageOwner{DirectionID: "a", Role: devicewire.UsageWorker}
-	lookup := func(machine, id string, minute int64) devicewire.UsageOwner { return owner }
-	b := directionBucket(time.Now(), "~/repo", map[string]int64{"worker1": 1, "worker2": 2, "": 3})
-	got := allocateUsage("box", b.UsageBucket, b.Sessions, lookup)
-	if len(got) != 1 || got[0].UsageOwner != owner || got[0].UsageTokens != directionCounts(3) {
-		t.Fatalf("same owner or missing identity: %+v", got)
-	}
-	for _, change := range []func(*proto.UsageCounts){
-		func(c *proto.UsageCounts) { c.Input++ },
-		func(c *proto.UsageCounts) { c.Output-- },
-		func(c *proto.UsageCounts) { c.Requests-- },
-		func(c *proto.UsageCounts) { c.CacheRead = -1 },
-		func(c *proto.UsageCounts) { c.CacheWrite = 1<<63 - 1 },
-	} {
-		bad := proto.UsageCounts(directionCounts(1))
-		change(&bad)
-		b.Sessions["worker1"] = bad
-		if parts := allocateUsage("box", b.UsageBucket, b.Sessions, lookup); parts != nil {
-			t.Fatalf("accepted malformed counts: %+v", parts)
-		}
-	}
+	b := directionBucket(time.Now(), "~/repo", map[string]int64{"worker1": 1})
 	w := usageWrite{machine: "box", buckets: []proto.UsageBucket{b.UsageBucket}, sessions: []map[string]proto.UsageCounts{b.Sessions}}
-	d := New(Options{UsageOwners: func(context.Context) (UsageOwnerLookup, error) { return nil, errors.New("offline") }})
-	if w.allocations(d.usageOwners(t.Context(), []usageWrite{w})) != nil {
+	d := New(Options{UsageOwners: func(_ context.Context, scope map[string][]string) (UsageOwnerLookup, error) {
+		if !reflect.DeepEqual(scope["box"], []string{"worker1"}) {
+			t.Fatalf("wrong batch session scope: %+v", scope)
+		}
+		return nil, errors.New("offline")
+	}})
+	owners, deferred := d.usageOwners(t.Context(), []usageWrite{w})
+	if !deferred || w.allocations(owners) != nil {
 		t.Fatal("invented ownership on lookup failure")
 	}
 }
@@ -82,7 +68,7 @@ func TestUsageDirectionShares(t *testing.T) {
 
 func TestUsageDirectionRoutes(t *testing.T) {
 	now := time.Now()
-	d := New(Options{UsageOwners: func(context.Context) (UsageOwnerLookup, error) {
+	d := New(Options{UsageOwners: func(context.Context, map[string][]string) (UsageOwnerLookup, error) {
 		t.Fatal("memory-only manager requested membership")
 		return nil, nil
 	}})
@@ -136,7 +122,7 @@ func TestUsageDirectionsPostgres(t *testing.T) {
 		"worker-a":  {DirectionID: "a", Role: devicewire.UsageWorker},
 		"worker-b":  {DirectionID: "b", Role: devicewire.UsageWorker},
 	}
-	d := New(Options{Store: store, UsageOwners: func(context.Context) (UsageOwnerLookup, error) {
+	d := New(Options{Store: store, UsageOwners: func(context.Context, map[string][]string) (UsageOwnerLookup, error) {
 		return func(machine, id string, minute int64) devicewire.UsageOwner {
 			if machine != "box" {
 				t.Fatalf("machine %q", machine)

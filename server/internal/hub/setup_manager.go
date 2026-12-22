@@ -471,7 +471,7 @@ func builtinCode(ctx context.Context, cfg *Config) (string, time.Time, error) {
 	if cfg.DatabaseURL == "" {
 		return "", time.Time{}, errors.New("hub.json has no database_url")
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet)
+	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -485,7 +485,7 @@ func voidBuiltinCode(ctx context.Context, cfg *Config, code string) error {
 	if cfg.DatabaseURL == "" || code == "" {
 		return nil
 	}
-	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet)
+	database, err := db.Open(ctx, cfg.DatabaseURL, db.HubSet, db.WithMaxConns(1))
 	if err != nil {
 		return err
 	}

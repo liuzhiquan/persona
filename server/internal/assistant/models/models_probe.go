@@ -90,6 +90,8 @@ type probeTarget struct {
 	through http.RoundTripper
 	// auth is the credential header(s) the requests send (probeAuth*); send settles auto on the first request.
 	auth string
+	// purpose identifies this background probe for X-Persona-Purpose ("models.probe" or "models.discover").
+	purpose string
 }
 
 func sameProbeGateway(stored proto.ManagedLauncher, override, reqAPI string, reqAgent *string) bool {
@@ -335,7 +337,7 @@ func (t probeTarget) do(ctx context.Context, method, endpoint string, body []byt
 		req.Header.Set(hd[0], hd[1])
 	}
 	modelhttp.SetDefaultUserAgent(req.Header)
-	modelhttp.Source{Role: "background"}.ApplyForURL(req.Header, endpoint) // a provider test or model list, no Agent's
+	modelhttp.Source{Role: "background", Purpose: cmp.Or(t.purpose, "models.probe")}.ApplyForURL(req.Header, endpoint) // a provider test or model list, no Agent's
 	modelhttp.SetOpenCodeSession(req.Header, endpoint, t.sessionID)
 	if req.Header.Get("anthropic-version") == "" {
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -760,6 +762,7 @@ func (c *Component) ProviderDiscover(ctx context.Context, in ProbeInput) map[str
 // The wizard also asks for protocol capabilities. Catalog sync uses the model endpoint itself as evidence that an
 // ID is listed, regardless of whether the optional capability endpoint advertises it for this protocol.
 func discoverProviderModels(ctx context.Context, t probeTarget, capabilities bool) map[string]any {
+	t.purpose = "models.discover"
 	models := []proto.ProviderModel{}
 	guessed := map[string]bool{} // models whose "no thinking level" is only a guess (guessNoEffort)
 	enriched := func() []proto.ProviderModel {

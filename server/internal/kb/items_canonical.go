@@ -273,6 +273,9 @@ func (e *Engine) mergeCanonical(old, it *Item, source string) (*Item, error) {
 		if !it.At.IsZero() {
 			next.At = it.At
 		}
+		if !it.EndAt.IsZero() {
+			next.EndAt = it.EndAt
+		}
 		if owner == source && it.Where != "" {
 			// Where it was seen is the owner's to say: another source's chat would hand the item to that source's
 			// chat (itemSource).
@@ -317,6 +320,9 @@ func keepCanonical(it, old *Item) {
 	it.Revision = max(it.Revision, old.Revision)
 	if it.Content == "" && it.BodyHash == "" && it.BodyState == "" {
 		it.Content, it.BodyHash = old.Content, old.BodyHash
+	}
+	if it.EndAt.IsZero() && !old.EndAt.IsZero() {
+		it.EndAt = old.EndAt
 	}
 }
 

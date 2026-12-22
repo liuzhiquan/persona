@@ -79,7 +79,7 @@ func TestUnprovenAgentRowNamesTheTasksMode(t *testing.T) {
 	preview := func(readonly bool, taskPerm, taskCap string, managed bool) assistantwire.TaskPermissionPreview {
 		p := assistantwire.TaskPermissionPreview{Source: "device", Reason: "unverified", AllowedModes: []string{}, Workspace: "/Users/me"}
 		permconfirm.FillTarget(&p, "mac", proto.EngineHerdr, r, wrapper)
-		permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, wrapper, readonly, false, taskPerm, taskCap, "", "", "", "", nil,
+		permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, wrapper, readonly, false, false, taskPerm, taskCap, "", "", "", "", nil,
 			func() string { return proto.ModeDefault }, func() bool { return managed })
 		return p
 	}
@@ -109,14 +109,14 @@ func TestUnprovenAgentRowNamesTheTasksMode(t *testing.T) {
 	}
 	p := assistantwire.TaskPermissionPreview{Source: "device", Reason: "unverified", AllowedModes: []string{}, Workspace: "/Users/me"}
 	permconfirm.FillTarget(&p, "mac", proto.EngineHerdr, r, cursorWrap)
-	permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, cursorWrap, false, false, "auto", "", "", "", "", "", nil,
+	permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, cursorWrap, false, false, false, "auto", "", "", "", "", "", nil,
 		func() string { return proto.ModeDefault }, func() bool { return false })
 	if p.Reason != "unsupported" || permconfirm.OwnerConfirmable(p) {
 		t.Fatalf("a cursor wrapper asking for auto = %+v, want unsupported and not confirmable", p)
 	}
 	p = assistantwire.TaskPermissionPreview{Source: "device", Reason: "unverified", AllowedModes: []string{}, Workspace: "/Users/me"}
 	permconfirm.FillTarget(&p, "mac", proto.EngineHerdr, r, wrapper)
-	permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, wrapper, false, false, proto.ModeBypass, "", "dec_1", "owner", "", "", nil,
+	permconfirm.EvaluateResolvedPermission(&p, "mac", proto.EngineHerdr, r, wrapper, false, false, false, proto.ModeBypass, "", "dec_1", "owner", "", "", nil,
 		func() string { return proto.ModeDefault }, func() bool { return false })
 	if p.Reason != "unsupported" || permconfirm.OwnerConfirmable(p) {
 		t.Fatalf("a continuation bound to an execution grant = %+v, want unsupported and not confirmable", p)

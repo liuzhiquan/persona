@@ -153,6 +153,7 @@
   "slot_inbox_item": "收件箱里它的连接器的条目详情（会读到那一条的标题、总结和分级）",
   "slot_widget": "主屏幕小组件和表盘（在 App 外显示）",
   "slot_side_panel": "网页版任意页面旁的右侧栏，切换页面时保持打开",
+  "slot_meetings_section": "会议页里的一节",
   "uploads_title": "接收你选择的文件",
   "uploads_more_title": "接收更多你选择的文件",
   "uploads_item": "{page}：{types}，每个不超过 {size}",

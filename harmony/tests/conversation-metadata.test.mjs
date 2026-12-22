@@ -56,7 +56,8 @@ test('message time uses the recorded instant, local date and chosen display lang
 test('selectable message text receives its own tap while links, quote controls and attachments keep their actions', () => {
   const component = name => readFileSync(new URL('../entry/src/main/ets/components/' + name + '.ets', import.meta.url), 'utf8');
   const chat = component('Conversation'), markdown = component('MarkdownText');
-  assert.match(chat, /onBodyTap:entry\.item\.message!\.role === 'user' && entry\.item\.message!\.at > 0/);
+  assert.match(chat, /ConversationMessageRow\(\{/);
+  assert.match(component('ConversationMessageRow'), /onBodyTap:this\.line\.message!\.role === 'user' && this\.line\.message!\.at > 0 .*toggleMessageTime/);
   assert.match(markdown, /copyOption\(CopyOptions\.LocalDevice\)\.onClick\(this\.onBodyTap\)/);
   assert.match(markdown, /onClick\(\(\) => this\.onLink\(url\)\)/);
   assert.match(markdown, /id\('chat\.passage\.toggle\./);

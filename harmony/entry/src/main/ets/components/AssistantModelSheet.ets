@@ -1,5 +1,8 @@
+import { pendingModelNote } from '../core/QueuedModelChange';
+import type { UIPlacementFormFactor, UIPlacementRegion } from '../core/UIPlacementProjection';
+import { entryIn, projectUIPlacements } from '../core/UIPlacementProjection';
 import { catalogModelName, formatModelSourceDetail, modelDisplayName, modelRowDescription, explicitEffort } from '../core/ModelDisplay';
-import { LengthMetrics } from '@kit.ArkUI';
+import { ComposeListItemV2, ContentItemV2, LengthMetrics, OperateCheckV2, OperateIconV2, OperateItemV2, SymbolGlyphModifier } from '@kit.ArkUI';
 import type { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
 import { AssistantModelSwitchController } from '../models/AssistantModelSwitch';
@@ -11,7 +14,7 @@ import {
   isNewSegmentBusy
 } from '../core/AssistantModelSwitchLogic';
 import type { AssistantLaunchComputer } from '../core/MultiComputerLaunch';
-import { validComposerModelID } from '../models/SessionComposerModes';
+import { SessionComposerModes, validComposerModelID } from '../models/SessionComposerModes';
 import { Colors } from '../design/Colors';
 import { Tokens } from '../design/Tokens';
 import { Symbols } from '../design/Symbols';
@@ -26,6 +29,8 @@ export struct AssistantModelSheet {
   @Require @Param model: ClientModel;
   @Require @Param conversationRow: ResourceRow;
   @Param startOnSwitch: boolean = false;
+  @Param placementFormFactor: UIPlacementFormFactor = 'compact';
+  @Local queueModes: SessionComposerModes = new SessionComposerModes();
   @Event onClose: () => void = () => {};
 
   @Local controller: AssistantModelSwitchController = new AssistantModelSwitchController();
@@ -35,17 +40,20 @@ export struct AssistantModelSheet {
   private lastNewSegmentConversationKey: string = '';
 
   aboutToAppear(): void {
+    this.syncQueue();
     this.lastNewSegmentConversationKey = this.conversationRow.key();
     this.lastNewSegmentDoneRev = this.controller.newSegmentDoneRevision;
     void this.controller.load(this.model, this.conversationRow, false, this.startOnSwitch);
   }
 
   aboutToDisappear(): void {
+    this.queueModes.clear();
     this.controller.dispose();
   }
 
   @Monitor('conversationRow', 'model', 'model.connected', 'model.profile', 'model.mainMachineId', 'model.demo')
   conversationChanged(): void {
+    this.syncQueue();
     if (!this.controller.sameConversation(this.model, this.conversationRow)) {
       this.otherOpen = false;
       this.typedModelId = '';
@@ -131,13 +139,55 @@ export struct AssistantModelSheet {
     return tr('assistant_model_footer_main');
   }
 
+  private hasQueuedPick(): boolean {
+    const queue = this.model.modelQueue(this.conversationRow);
+    return queue.enabled && !!queue.pending;
+  }
+
   private undoButtonLabel(): string {
     return this.controller.defaultRule === 'own' ? tr('assistant_model_undo_pick') : tr('assistant_model_follow_default');
   }
 
+  private pinVisible(): boolean {
+    const read = this.model.publicPlacementRead;
+    if (!read) return true;
+    // Until this Hub binds the switch to Harmony, it lives only in the on-demand model sheet.
+    const id = 'core/composer.pin-conversation-model';
+    const region: UIPlacementRegion = { id: 'core/composer.actions', entries: [id], variants: [] };
+    const layout = projectUIPlacements(read.layout, read.recommendation, region, this.placementFormFactor);
+    return entryIn(layout, id)?.visibility !== 'hidden';
+  }
+
+  @Monitor('model.sessions', 'model.conversations', 'model.decision')
+  syncQueue(): void {
+    const state = this.model.modelQueue(this.conversationRow);
+    if (state.enabled && (state.busy || state.pending)) void this.queueModes.load(this.model);
+    else this.queueModes.clear();
+  }
+
+  private queueNote(): string {
+    return pendingModelNote(this.model.modelQueue(this.conversationRow).pending,
+      modelDisplayName(this.queueModes.runningModel(this.model)), this.queueModes.catalog, tr);
+  }
+
+  private queueLauncher(): boolean {
+    return this.controller.inspectedLauncher === this.queueModes.currentLauncher(this.model) &&
+      !this.controller.isCrossComputerSwitch(this.conversationRow, this.model);
+  }
+
+  private queueChange(field: string, value: string): void {
+    const key = this.conversationRow.key();
+    const current = (): boolean => this.conversationRow.key() === key &&
+      this.controller.sameConversation(this.model, this.conversationRow) && !this.controller.saving &&
+      (field === 'cancel_queued_model' || this.queueLauncher());
+    void this.queueModes.change(this.model, field, value, current).then((saved: boolean): void => {
+      if (!saved && current() && this.queueModes.error) toastCenter.show(trError(this.queueModes.error));
+    });
+  }
+
   private canReadCatalog(): boolean {
     return (this.model.connected || this.model.demo) && !this.controller.loading &&
-      !this.controller.modelsLoading && !this.controller.saving;
+      !this.controller.modelsLoading && !this.controller.saving && !this.queueModes.saving;
   }
 
   private catalogMessage(): string {
@@ -147,6 +197,9 @@ export struct AssistantModelSheet {
 
   private activeLauncherEligible(): boolean {
     if (!this.controller.sameConversation(this.model, this.conversationRow) || !this.controller.canPickFromCatalog()) return false;
+    const queue = this.model.modelQueue(this.conversationRow);
+    if (queue.busy && (!queue.enabled || !this.queueLauncher() || this.queueModes.loading || this.queueModes.saving ||
+      !this.queueModes.acceptsModel(this.model))) return false;
     const opt = this.activeLauncherOption();
     return !opt || this.controller.launcherEligibleForRule(opt);
   }
@@ -170,13 +223,19 @@ export struct AssistantModelSheet {
 
   private handleModelPick(launcherName: string, modelId: string): void {
     if (!this.controller.sameConversation(this.model, this.conversationRow) ||
-      !this.controller.canPickFromCatalog() || this.controller.saving) return;
+      !this.activeLauncherEligible() || this.controller.saving) return;
     const opt = this.controller.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
     if (opt && !this.controller.launcherEligibleForRule(opt)) {
       this.controller.error = 'assistant_supervision_unavailable';
       return;
     }
     Haptics.selection();
+    if (this.queueModes.queuesNow(this.model) && this.queueLauncher()) {
+      const id = modelId || 'default';
+      const listed = this.queueModes.catalog.some((item: Record<string, Object>): boolean => Wire.text(item, 'id') === id);
+      this.queueChange(listed ? 'model' : 'custom_model', id);
+      return;
+    }
     const previous = this.controller.currentEffortForSheet();
     const lost = previous && !this.controller.carriedEffort(modelId, this.conversationRow);
     const target = modelDisplayName(modelId) || tr('rm_default_row');
@@ -200,6 +259,10 @@ export struct AssistantModelSheet {
       return;
     }
     Haptics.selection();
+    if (this.queueModes.queuesNow(this.model) && this.queueLauncher()) {
+      this.queueChange('effort', level || 'auto');
+      return;
+    }
     void this.controller.chooseEffort(this.model, this.conversationRow, level)
       .then((saved: boolean) => {
         if (saved && this.controller.notice) {
@@ -298,31 +361,35 @@ export struct AssistantModelSheet {
               }.width('100%')
             }
 
-            if (this.controller.effectiveSetup.picked && this.controller.pickPinned) {
-              Row({ space: Tokens.gap }) {
-                SymbolGlyph($r('sys.symbol.pin'))
-                  .fontSize('15vp')
-                  .fontColor([Colors.link])
-                  .accessibilityLevel('no')
-                Column({ space: 2 }) {
-                  Text(tr('wave61_pick_pin_status_pinned'))
-                    .fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('bodyUi'))
-                    .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(Colors.ink)
-                  Text(tr('wave61_pick_pin_hint'))
-                    .fontSize(Tokens.typeSize('label', nativeEnvironment.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('label'))
-                    .maxFontScale(Tokens.typeMaxScale('label'))
-                    .fontColor(Colors.secondary)
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-              }
-              .width('100%')
-              .padding(Tokens.inset)
-              .backgroundColor(Colors.sheetCard)
-              .borderRadius(Tokens.radiusControl)
-              .id('assistant.model.pinned_badge')
+            if (this.hasQueuedPick()) {
+              Row() {
+                ComposeListItemV2({
+                  contentItemV2: new ContentItemV2({ primaryText: this.queueNote(), secondaryText: tr('model_queue_keep_current') }),
+                  operateItemV2: new OperateItemV2({ icon: new OperateIconV2({
+                    symbolStyle: new SymbolGlyphModifier($r('sys.symbol.xmark')),
+                    accessibilityText: tr('model_queue_keep_current'),
+                    action: (): void => this.queueChange('cancel_queued_model', 'keep')
+                  }) })
+                })
+              }.enabled(this.canReadCatalog()).id('assistant.model.keep_current')
+            } else if (this.model.modelQueue(this.conversationRow).pending) {
+              Text(this.queueNote()).fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(this.model.modelQueue(this.conversationRow).pending?.error ? Colors.danger : Colors.secondary)
+            }
+
+            if (this.controller.canPinCurrentPick(this.model, this.conversationRow) && this.pinVisible()) {
+              Row() {
+                ComposeListItemV2({
+                  contentItemV2: new ContentItemV2({ primaryText: tr('wave61_pick_pin_label'), secondaryText: tr('wave61_pick_pin_hint') }),
+                  operateItemV2: new OperateItemV2({ toggle: new OperateCheckV2({
+                    isCheck: this.controller.pickPinned, accessibilityText: tr('wave61_pick_pin_label'),
+                    onChange: (next: boolean): void => {
+                      void this.controller.setPickPinned(this.model, this.conversationRow, next, (): boolean => this.pinVisible());
+                    }
+                  }) })
+                })
+              }.enabled(this.canReadCatalog()).id('core/composer.pin-conversation-model')
             }
 
             if (this.controller.missingSavedLauncher) {
@@ -699,7 +766,10 @@ export struct AssistantModelSheet {
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
 
-                      if (this.controller.selectedModelIdFor(this.controller.inspectedLauncher) === (entry.isDefault ? '' : entry.id)) {
+                      if (this.queueLauncher() && this.queueModes.queuedRow(this.model, entry.id)) {
+                        SymbolGlyph($r('sys.symbol.clock')).fontSize(Tokens.symbolFont).fontColor([Colors.link])
+                          .accessibilityText(tr('model_queue_waiting'))
+                      } else if (this.controller.selectedModelIdFor(this.controller.inspectedLauncher) === (entry.isDefault ? '' : entry.id)) {
                         SymbolGlyph(Symbols.check).fontSize('16vp').fontColor([Colors.link])
                       }
                     }

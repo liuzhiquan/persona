@@ -14,7 +14,7 @@ vi.mock("../../lib/managers", () => ({
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null }));
 vi.mock("./Skills", () => ({ SkillsGroup: () => null }));
 vi.mock("../../lib/store", () => ({ useStore: () => [], refreshAssistant: vi.fn(), onHubEvent: () => () => {} }));
-vi.mock("../../lib/error-hook", () => ({ reportBoundary: vi.fn() }));
+vi.mock("../../lib/error-hook", async (original) => ({ ...(await original<typeof import("../../lib/error-hook")>()), reportBoundary: vi.fn() }));
 vi.mock("./StandingAuthorizations", () => { throw new TypeError("Failed to fetch dynamically imported module: StandingAuthorizations"); });
 import { initI18n, t } from "../../i18n";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
@@ -44,6 +44,7 @@ it("keeps the other settings groups when the standing authorizations import fail
     if (path.endsWith("/memory")) return Response.json({ files: [] });
     if (path.endsWith("/assistant/leaders")) return Response.json({ leaders: [] });
     if (path.endsWith("/assistant/outbound-messages")) return Response.json({ identity: "bot" });
+    if (path.endsWith("/settings/inbox-twin")) return Response.json({ enabled: false, writable: true });
     if (path.endsWith("/assistant/standing-authorizations")) return Response.json({ revision: 0, authorizations: [] });
     throw new Error(`Unexpected path: ${path}`);
   }));

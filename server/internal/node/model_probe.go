@@ -92,7 +92,7 @@ func (n *Node) launcherOrchestratorCheck(ctx context.Context, name, model, sessi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	channel, err := n.agyChannelForRuntime(ctx, h, name)
+	channel, err := n.agyChannelForRuntime(withAgyModelSource(ctx, modelRunSource("models.probe")), h, name)
 	if err != nil {
 		return false, nil
 	}

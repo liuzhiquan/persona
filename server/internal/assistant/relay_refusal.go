@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -131,6 +130,9 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 	case msg.Tool == noticeTool && strings.HasPrefix(msg.From, coordWakeFrom):
 		what = "it leaves the queue; silent coordination wake does not push"
 		return false, nil
+	case msg.Tool == assistantwire.DaemonAlertTool:
+		what = "it leaves the queue; local daemon alert does not push"
+		return false, nil
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):
 		what = "the push it stood for goes out"
 		return false, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }
@@ -194,25 +196,17 @@ func (s *Service) reportRelayRefused(ctx context.Context, machine, to, tool, cod
 	s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to, Title: i18n.T(lang, "assistant-conversations.relay_delivery_failed"), Body: i18n.T(lang, relayRefusedBody(tool, code), args)})
 }
 
-// reportRelaySetupHeld notifies the owner once per (conversation, setup code) that queued messages are held until the
+// reportRelaySetupHeld notifies the owner once per (conversation, code) that queued messages are held until the
+// setup is fixed, or that one may not have gone in (supervisequeue.InputUnconfirmed).
 func (s *Service) reportRelaySetupHeld(ctx context.Context, machine, to, code string, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	lang, main := s.lang(ctx), s.settings(ctx).Main
-	name, launcher := short(to), supervisequeue.ExtractMissingLauncher(err, code)
-	if to == main && main != "" {
-		name = i18n.T(lang, "assistant-conversations.main_chat")
+	lang, launcher := s.lang(ctx), supervisequeue.ExtractMissingLauncher(err, code)
+	c, listed := s.session(ctx, machine, to)
+	if listed && launcher == "" {
+		launcher = strings.TrimSpace(c.Launcher)
 	}
-	if c, ok := s.session(ctx, machine, to); ok {
-		if to != main {
-			if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
-				name = t
-			}
-		}
-		if launcher == "" {
-			launcher = strings.TrimSpace(c.Launcher)
-		}
-	}
+	name := supervisequeue.OwnerConversationName(lang, to, s.settings(ctx).Main, short(to), c, listed)
 	if launcher == "" {
 		if pick, ok := s.models().ModelPickOf(ctx, machine, to); ok {
 			launcher = strings.TrimSpace(pick.Launcher)

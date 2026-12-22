@@ -250,7 +250,7 @@ test('AgentWorktree: branch slugging, loss gating, in_use retry polling, and Dem
 
   let tries = 0;
   const fakeOwner = {
-    connected: true,
+    connected: true, connectionGeneration: () => 1, scope: () => 'test', owns: () => true,
     repo() {
       return {
         async call() {

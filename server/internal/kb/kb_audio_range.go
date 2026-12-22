@@ -66,8 +66,10 @@ var (
 )
 
 // AudioRangeState is the durable coverage of one recording's audio in samples.
-// Spans are the held union; Gaps are the missing sample intervals before the
-// latest held sample; ConfirmedTo is the end sample of the latest chunk.
+// Spans are the held union, including appended bytes that have not been synced;
+// Gaps are the missing sample intervals before the latest held sample;
+// ConfirmedTo is the end of the latest chunk whose PCM, directory and index
+// confirmation have completed.
 //
 // The fields stay unexported behind accessors: this is a technical IO shape in
 // the application package, which the domain ratchet counts, while the wire
@@ -85,7 +87,8 @@ func (s AudioRangeState) Spans() [][2]int64 { return s.spans }
 // Gaps returns the missing sample intervals before the latest held sample.
 func (s AudioRangeState) Gaps() [][2]int64 { return s.gaps }
 
-// ConfirmedTo returns the end sample of the latest chunk.
+// ConfirmedTo returns the latest durably confirmed chunk end. Unlike Spans, it never advances for an append that has
+// not completed AudioSync.
 func (s AudioRangeState) ConfirmedTo() int64 { return s.confirmedTo }
 
 // Final reports whether the recording is locked against new writes.
@@ -219,6 +222,7 @@ type audioRangeRec struct {
 	mu          sync.Mutex
 	loaded      bool
 	chunks      []audioChunk // sorted, apart
+	confirmedTo int64        // latest chunk end covered by a completed sync/index confirmation
 	f           *os.File     // chunk file appended to last, open for writing
 	fFrom       int64
 	newFile     bool               // a chunk file was made since the last sync (the directory is synced too)
@@ -289,7 +293,7 @@ func (r *audioRangeRec) loadLocked(s *Store, id string) error {
 	}
 	entries, err := os.ReadDir(s.audioRangeDir(id))
 	if os.IsNotExist(err) {
-		r.chunks, r.loaded = nil, true
+		r.chunks, r.confirmedTo, r.loaded = nil, 0, true
 		return nil
 	}
 	if err != nil {
@@ -323,6 +327,9 @@ func (r *audioRangeRec) loadLocked(s *Store, id string) error {
 		}
 	}
 	r.chunks = slices.DeleteFunc(chunks, func(c audioChunk) bool { return c.N <= 0 })
+	// Files recovered from disk are the previous process's durable chunk set. Bytes appended after this load are not
+	// included until their own AudioSync succeeds.
+	r.confirmedTo = audioHeldTo(r.chunks)
 	// Recover the durable Core range-final mark. The chunk files remain the
 	// coverage truth; an unreadable index simply leaves the mark unset (the
 	// authoritative meeting transcription check still closes writes).
@@ -341,7 +348,7 @@ func (r *audioRangeRec) stateLocked() AudioRangeState {
 	return AudioRangeState{
 		spans:       audioSpans(r.chunks),
 		gaps:        audioMissing(r.chunks, 0, heldTo),
-		confirmedTo: heldTo,
+		confirmedTo: r.confirmedTo,
 		final:       r.final.Load(),
 	}
 }
@@ -559,7 +566,11 @@ func (r *audioRangeRec) syncLocked(s *Store, id string) error {
 	if !r.dirty {
 		return nil
 	}
-	return r.writeIndexLocked(s, id)
+	if err := r.writeIndexLocked(s, id); err != nil {
+		return err
+	}
+	r.confirmedTo = audioHeldTo(r.chunks)
+	return nil
 }
 
 // syncPendingLocked fsyncs the open handle and re-syncs every chunk recorded
@@ -954,7 +965,7 @@ func (s *Store) AudioDelete(id string) error {
 	if err == nil {
 		deleted := ErrAudioRangeDeleted
 		rec.dropped.Store(&deleted)
-		rec.chunks, rec.loaded, rec.dirty, rec.newFile = nil, true, false, false
+		rec.chunks, rec.confirmedTo, rec.loaded, rec.dirty, rec.newFile = nil, 0, true, false, false
 	}
 	s.recFilesMu.Unlock()
 	rec.mu.Unlock()

@@ -35,6 +35,12 @@ export interface DigestPriorityItem {
   priority?: string;
   blocked_children?: number;
   due_at?: string;
+  /** The premise may be stale (expired, recipient gone, past expiry, or waiting 14 days or more): the server ranks
+   *  it after every current item; the row reads as "check whether still needed". Older managers omit it. */
+  recheck?: boolean;
+  /** The direction chat that owns the item now, whatever the grouping axis. */
+  direction_id?: string;
+  direction_label?: string;
   deep_link?: DigestDeepLink;
 }
 

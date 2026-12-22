@@ -3,6 +3,7 @@
 // space's idle rows behind "N more idle", the quiet spaces under Idle spaces; either one opened or folded by hand stays
 // so in this browser, across reloads (2026-12-02: it was for one visit only).
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
@@ -56,6 +57,7 @@ const render = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();
   // Settings › Agents: the Filter is on for these tests (it is off until the hub says so)

@@ -142,3 +142,30 @@ it("hides hot-swap only on a card whose current stage is a parallel verification
   expect(host.querySelector<HTMLButtonElement>('[data-direction-pipeline-card="t2"] [data-direction-pipeline-swap]')?.disabled).toBe(false);
   expect(host.querySelector('[data-direction-pipeline-card="t1"] [data-direction-pipeline-seats]')).not.toBeNull();
 });
+
+it("keeps a real startup failure visible after done_at and marks the ready stage red", () => {
+  const failed: Todo = {
+    ...todo("t_fail", "dir_a", "ready", true),
+    role_pipeline: {
+      state: "ready", effective_state: "failed", current: 0, total: 2, rework_rounds: 0, max_rework_rounds: 2,
+      stages: [
+        { id: rolePipelineStageID("a"), kind: "implement", role: collaborationRoleSlug("@dev") },
+        { id: rolePipelineStageID("b"), kind: "review", role: collaborationRoleSlug("@review") },
+      ],
+      updated_at: "2026-12-14T01:00:00Z",
+    },
+  };
+  Object.assign(getState(), {
+    assistant: { manager: "assistant", collaboration_roles: true, conversations: [] },
+    todos: [failed],
+  });
+  act(() => root.render(<DirectionPipelineStrip sid="dir_a" name="Release" manager="assistant" />));
+  expect(host.querySelector("[data-direction-pipeline-strip]")?.getAttribute("data-direction-pipeline-count")).toBe("1");
+  const card = host.querySelector('[data-direction-pipeline-card="t_fail"]');
+  expect(card?.getAttribute("data-direction-pipeline-state")).toBe("failed");
+  expect(card?.getAttribute("data-direction-pipeline-stopped")).toBe("failed");
+  const glyph = [...(card?.querySelectorAll("span") ?? [])].find((el) => el.textContent === "!");
+  expect(glyph?.className).toContain("text-red");
+  const role = [...(card?.querySelectorAll("span") ?? [])].find((el) => el.textContent === collaborationRoleSlug("@dev"));
+  expect(role?.className).toContain("font-medium");
+});

@@ -71,6 +71,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		settings.PromptRuntimeSlimKey, settings.PromptDirectKey, settings.PromptWorkerSlimKey,
 		modapi.OwnerWordsTriageEnabledKey, settings.PromptContextDedupKey,
 		settings.ScheduleConclusionRelayKey, settings.ScheduleLauncherFallbackKey,
+		settings.ExternalDeployVerifiersKey,
 	)
 	assistant(advanced, high, off, "agent_communication", "agent_cards_to_owner", "inbox_signals")
 	add(account, advanced, high, off,
@@ -153,7 +154,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(basic, low, on, "main_background_folded", "todos_v2_fold_children")
 	assistant(advanced, medium, "int:400000", "main_compact_window")
 	assistant(basic, low, off, "recent_task_chats")
-	assistant(experimental, low, off, "sidebar_derived_nav")
+	assistant(experimental, low, on, "sidebar_derived_nav")
 	assistant(basic, medium, "choice:off", "meeting_attendance_default")
 	assistant(basic, high, "choice:device", "meeting_transcription_default")
 	add(account, advanced, high, "choice:merged", settings.DeliveryGateKey)

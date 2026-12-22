@@ -164,7 +164,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	var agyChannel *agyChannelSpec
 	if host != nil && host.agent() == agyAgent && st.Launcher != "" {
 		var err error
-		agyChannel, err = n.agyChannelForRuntime(ctx, host, st.Launcher)
+		agyChannel, err = n.agyChannelForRuntime(n.withSessionAgySource(ctx, id), host, st.Launcher)
 		if err != nil {
 			return nil, err
 		}

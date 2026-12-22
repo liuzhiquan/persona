@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // snapshotCtxKey carries the request's captured snapshot under a runtime-independent key so components below the
@@ -55,7 +56,9 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	snapshot := r.Current()
 	ctx := context.WithValue(req.Context(), snapshotKey{r}, snapshot)
 	ctx = context.WithValue(ctx, snapshotCtxKey{}, snapshot)
-	snapshot.mux.ServeHTTP(w, req.WithContext(ctx))
+	served := req.WithContext(ctx)
+	snapshot.mux.ServeHTTP(w, served)
+	telemetry.RelayedRoute(ctx, served.Pattern) // the mux set the pattern on the request it served: the span's name
 }
 
 // routeBuilder checks module patterns against the actual mux to be published. If a module is refused halfway

@@ -92,5 +92,8 @@
   "live_now": "实时",
   "live_tps": "{n} tok/s",
   "live_rpm": "约 {n} 请求/分",
-  "live_sessions_other": "{count} 个活跃会话"
+  "live_sessions_other": "{count} 个活跃会话",
+  "recap_today": "今天",
+  "recap_yesterday": "昨天",
+  "recap_routine_off": "该例行任务已停用，此条仅作历史记录。"
 }

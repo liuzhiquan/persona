@@ -213,21 +213,12 @@ func (s *Sessions) Refresh(ctx context.Context) {
 	s.fails.Reset()
 	next := map[string]*Session{}
 	for _, info := range infos {
-		if info.Default || !info.Running || info.Name == "" {
+		if !s.candidateLocked(info) {
 			continue
 		}
-		why := ""
-		switch {
-		case s.blocked[info.Name]:
-			continue // explicitly blocked by user setting (#14898)
-		case herdr.IsOwnSession(info.Name):
-			continue // another node's data directory: that node drives it
-		case !herdr.ValidSessionName(info.Name):
-			why = "its name cannot stand in an id"
-		case info.Socket != "" && SameSocket(info.Socket, s.Own.Socket):
-			continue
-		}
-		if why != "" {
+		if !herdr.ValidSessionName(info.Name) {
+			const why = "its name cannot stand in an id"
+
 			if !s.skipped[info.Name] {
 				if s.skipped == nil {
 					s.skipped = map[string]bool{}
@@ -432,3 +423,10 @@ func SessionLabel(session, label string) string {
 }
 
 const SessionLabelSep = " · "
+
+// candidateLocked limits both discovery and switch checks to other running
+// servers this node may drive. The caller validates the name before use.
+func (s *Sessions) candidateLocked(info herdr.SessionInfo) bool {
+	return !info.Default && info.Running && info.Name != "" && !s.blocked[info.Name] &&
+		!herdr.IsOwnSession(info.Name) && (info.Socket == "" || !SameSocket(info.Socket, s.Own.Socket))
+}

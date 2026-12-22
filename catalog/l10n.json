@@ -1,4 +1,22 @@
 {
+  "rsi-collect": {
+    "en": {
+      "name": "RSI Collect",
+      "description": "Archive troubleshooting logs from selected group chats after redacting credentials.",
+      "tags": [
+        "Troubleshooting",
+        "Archives"
+      ]
+    },
+    "ja": {
+      "name": "RSI Collect",
+      "description": "選択したグループチャットの調査ログから認証情報を除いてアーカイブします。",
+      "tags": [
+        "トラブルシューティング",
+        "アーカイブ"
+      ]
+    }
+  },
   "larkx": {
     "en": {
       "name": "Feishu (LarkAgentX)",

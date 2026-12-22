@@ -436,7 +436,9 @@ launcher ran on another account, and a provider added in Persona never applied i
     Never the process's name: Paseo's processes rename themselves ("Paseo Supervisor"), which is also what `ps -o comm=` shows.
   - Otherwise node goes on down the list ("How the bridge runs"); a Mac with only the Paseo App finds the App's binary.
 - **Version**: Persona is tested with Paseo 0.15.0 and newer. The version comes from Paseo's answer to the bridge's hello (`server_info`); below 0.15.0 the engine still works, and its note asks to update Paseo.
-- **Password**: if Paseo has a password, log in using `local-credential` in its home (as Paseo's CLI does). With no password, Paseo skips the check.
+- **Password** (#38584): the bridge signs in as Paseo's own CLI does, so it never needs the password.
+  - `paseo.pid` has an `ownerEndpoint` (Paseo 0.21.4 and newer): connect there instead of to `listen`. It is a unix socket (a named pipe on Windows) only the user who runs Paseo can open, so Paseo asks for nothing.
+  - Otherwise: connect to `listen` and show the `local-credential` in its home. Paseo 0.22 no longer writes that file and asks for the password on loopback TCP. With no password, Paseo skips the check.
 - **Declared connection capabilities**: the bridge connects as a `cli` client and declares `owned_subscriptions`, receiving only replies to its own requests and messages from its own subscriptions, not broadcasts.
   Its hello names no app version: Paseo reads one as a version of its own app and decides what a client gets by it (#8129).
   It subscribes to four things:
@@ -638,7 +640,7 @@ launcher ran on another account, and a provider added in Persona never applied i
   without `PASEO_BIN`, `paseo` must be installed locally. Its temporary directories go under `$TMPDIR` when it is set. A check waits, with a
   limit, for the state it asserts (the list the node pushes once the bridge is gone, a row naming its forks), rather than reading the
   last list once: node pushes its list a moment after what changed it (#8358).
-  - Start a real Paseo daemon with its own home and an unused port. The provider uses `extends: "claude"`; the model is a scripted
+  - Start a real Paseo daemon with its own home, an unused port and a password the bridge isn't given. The provider uses `extends: "claude"`; the model is a scripted
     Anthropic API in `e2e/model.mjs`.
   - Start a real `personad node --stdio`, with the SDK test tools acting as hub. After setting the engine to Paseo, node runs the bridge itself.
   - Test from creation through closing (the session stays listed under its ID, offering no rewind, mode or model change while archived), a message that continues it,
@@ -693,7 +695,7 @@ launcher ran on another account, and a provider added in Persona never applied i
 - **Engine is available, but the note says "Paseo is running, but Persona can’t connect to it: …"**: the bridge cannot start, or it exited; the rest is the reason, or the error the bridge printed
   last. Commonly a missing Node.js 22 (`no Node.js found (set PERSONA_NODEJS)`, or `no usable Node.js (…)` naming each one tried and why): set `PERSONA_NODEJS` to a node executable version 22 or newer.
 - **The note says "Paseo is running, but Persona still hasn’t connected to it: …"**: the bridge has run for 30 seconds without connecting. The rest is the last line it printed, such as
-  `paseo: Paseo refused the connection (…)` (Paseo did not accept the bridge's hello, or the `local-credential` of a Paseo with a password) or `persona: this personad node lacks …` (update personad).
+  `paseo: Paseo refused the connection (…)` (Paseo did not accept the bridge's hello, or the `local-credential` of a Paseo with a password; `password_required` or `incorrect_password` with Paseo 0.22 or newer: update personad) or `persona: this personad node lacks …` (update personad).
 - **The note says "Update Paseo: …"**: the Paseo there is older than 0.15.0. It still works, with the problems fixed since; update the Paseo App or CLI and restart its daemon.
 - **Which Node.js runs the bridge**: the line `paseo bridge: Node.js …` in node's log at each start says which, and where it was found.
 - **A note that seems out of date**: the engine list is what node reported when it last connected to the hub, so a bridge that started failing later shows its note after node reconnects.

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
+import { AgyAcpClient } from '../lib/acp.js'
 import { toAgyId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 
@@ -1656,3 +1657,107 @@ test('assistant checks the target channel without prompting or losing the source
   assert.equal(events().find(e => e.kind === 'spawn' && e.pid === back.pid).key, '')
   assert.equal(events().filter(e => e.method === 'session/new').length, 1)
 })
+
+test('scoped channels isolate concurrent tasks without superseding each other and still respect base rev updates', async (t) => {
+  const { home, node, events } = await poolFixture(t, { sharedAcpIdleMs: 50, sharedAcpMax: 4, coldStartGateMs: 0 })
+  assert.equal(node.hello.caps.channel_scope, true, 'hello must advertise caps.channel_scope')
+  const chScopeA = {
+    id: 'gw-scoped',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    scope: 'scope-todo-a',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:41001/p/aaaa',
+      GEMINI_API_KEY: 'secret-scoped-r1',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+  const chScopeB = {
+    id: 'gw-scoped',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    scope: 'scope-todo-b',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:41001/p/bbbb',
+      GEMINI_API_KEY: 'secret-scoped-r1',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+
+  const startA = await node.peer.call('session.start', { cwd: home, channel: chScopeA })
+  const startB = await node.peer.call('session.start', { cwd: home, channel: chScopeB })
+  const sidA = startA.session.session_id
+  const sidB = startB.session.session_id
+
+  await Promise.all([
+    node.peer.call('session.send', { session_id: sidA, text: 'from-a', channel: chScopeA }),
+    node.peer.call('session.send', { session_id: sidB, text: 'from-b', channel: chScopeB }),
+  ])
+  await until('both scoped tasks completed', () => events().filter(e => e.kind === 'prompt_done').length === 2)
+
+  const doneA = events().find(e => e.kind === 'prompt_done' && e.sessionId === toAgyId(sidA))
+  const doneB = events().find(e => e.kind === 'prompt_done' && e.sessionId === toAgyId(sidB))
+  assert.ok(doneA && doneB)
+  assert.notEqual(doneA.pid, doneB.pid, 'distinct scopes on the same channel rev must use isolated ACP workers')
+  assert.equal(doneA.base, 'http://127.0.0.1:41001/p/aaaa')
+  assert.equal(doneB.base, 'http://127.0.0.1:41001/p/bbbb')
+
+  // Neither scoped worker should have been killed by the other's start.
+  const exited = new Set(events().filter(e => e.kind === 'exit').map(e => e.pid))
+  assert.equal(exited.has(doneA.pid), false, 'scope B superseded scope A worker')
+  assert.equal(exited.has(doneB.pid), false, 'scope A superseded scope B worker')
+
+  // Same scope reuses its own worker on follow-up turn.
+  await node.peer.call('session.send', { session_id: sidA, text: 'from-a-2', channel: chScopeA })
+  await until('second turn on scope A completed', () => events().filter(e => e.kind === 'prompt_done').length === 3)
+  const doneA2 = events().filter(e => e.kind === 'prompt_done' && e.sessionId === toAgyId(sidA))[1]
+  assert.equal(doneA2.pid, doneA.pid, 'same scope must reuse its existing worker')
+
+  // A base channel credential rotation (rev r2, even when scoped) supersedes the old r1 scoped workers once idle.
+  const chRev2 = {
+    id: 'gw-scoped',
+    auth_mode: 'gemini-api-key',
+    rev: 'r2',
+    scope: 'scope-todo-c',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:41001/p/cccc',
+      GEMINI_API_KEY: 'secret-scoped-r2',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+  const startR2 = await node.peer.call('session.start', { cwd: home, channel: chRev2 })
+  await node.peer.call('session.send', { session_id: startR2.session.session_id, text: 'from-r2', channel: chRev2 })
+  await until('rev r2 turn completed and old r1 workers retired', () => {
+    const doneR2 = events().some(e => e.kind === 'prompt_done' && e.sessionId === toAgyId(startR2.session.session_id))
+    const ex = new Set(events().filter(e => e.kind === 'exit').map(e => e.pid))
+    return doneR2 && ex.has(doneA.pid) && ex.has(doneB.pid)
+  }, 8_000)
+})
+
+test('AgyAcpClient._childEnv merges host NO_PROXY with channel NO_PROXY instead of overwriting', (t) => {
+  const prevUpper = process.env.NO_PROXY
+  const prevLower = process.env.no_proxy
+  t.after(() => {
+    if (prevUpper === undefined) delete process.env.NO_PROXY
+    else process.env.NO_PROXY = prevUpper
+    if (prevLower === undefined) delete process.env.no_proxy
+    else process.env.no_proxy = prevLower
+  })
+  process.env.NO_PROXY = 'corp.internal,10.0.0.0/8'
+  process.env.no_proxy = 'extra.internal'
+
+  const client = new AgyAcpClient({
+    bin: 'agy',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:41001/p/aaaa',
+      NO_PROXY: '127.0.0.1,localhost,::1',
+      no_proxy: '127.0.0.1,localhost,::1',
+    },
+  })
+  const child = client._childEnv()
+  for (const want of ['corp.internal', '10.0.0.0/8', 'extra.internal', '127.0.0.1', 'localhost', '::1']) {
+    assert.ok(child.NO_PROXY.split(',').includes(want), `NO_PROXY missing ${want}: ${child.NO_PROXY}`)
+    assert.ok(child.no_proxy.split(',').includes(want), `no_proxy missing ${want}: ${child.no_proxy}`)
+  }
+})
+

@@ -25,8 +25,9 @@ func usageKeyOf(b proto.UsageBucket) usageIdentity {
 }
 
 type usageCredit struct {
-	total devicewire.UsageTokens
-	parts []devicewire.UsageAllocation
+	total  devicewire.UsageTokens
+	parts  []devicewire.UsageAllocation
+	shards map[string]devicewire.UsageTokens
 }
 
 type usageSnapshot map[usageIdentity]usageCredit
@@ -81,8 +82,40 @@ func usageSnapshots(ctx context.Context, tx pgx.Tx, writes []UsageWrite) (map[st
 			prior[machine] = entries
 			return rows.Err()
 		})
+		batch.Queue(`SELECT extract(epoch FROM ts)::bigint, model, launcher, agent, dir, session_id,
+				input, cache_write, cache_read, output, requests
+				FROM usage_session_shards WHERE machine_id = $1 AND ts >= to_timestamp($2)
+				AND ($3::bigint IS NULL OR ts <= to_timestamp($3)) AND agent = ANY($4) FOR UPDATE`,
+			machine, r.from, usageWindowEnd(r.to), append(usagemeter.FileAgents(), "")).Query(func(rows pgx.Rows) error {
+			entries := prior[machine]
+			for rows.Next() {
+				var k usageIdentity
+				var sid string
+				var t devicewire.UsageTokens
+				if err := rows.Scan(&k.minute, &k.model, &k.launcher, &k.agent, &k.dir, &sid,
+					&t.Input, &t.CacheWrite, &t.CacheRead, &t.Output, &t.Requests); err != nil {
+					return err
+				}
+				if c, ok := entries[k]; ok {
+					if c.shards == nil {
+						c.shards = map[string]devicewire.UsageTokens{}
+					}
+					c.shards[sid] = t
+					entries[k] = c
+				}
+			}
+			return rows.Err()
+		})
 	}
 	return prior, tx.SendBatch(ctx, batch).Close()
+}
+
+func usageShardTokens(shards map[string]proto.UsageCounts) map[string]devicewire.UsageTokens {
+	out := make(map[string]devicewire.UsageTokens, len(shards))
+	for sid, c := range shards {
+		out[sid] = devicewire.UsageTokens(c)
+	}
+	return out
 }
 
 func usageWindowEnd(to int64) *int64 {
@@ -121,6 +154,166 @@ func (prior usageSnapshot) removeMissing(b *pgx.Batch, w UsageWrite) map[int64]b
 	return moved
 }
 
+func mergeUsageAllocation(parts []devicewire.UsageAllocation, add devicewire.UsageAllocation) []devicewire.UsageAllocation {
+	for i, p := range parts {
+		if p.UsageOwner == add.UsageOwner {
+			t := &parts[i].UsageTokens
+			t.Input += add.Input
+			t.CacheWrite += add.CacheWrite
+			t.CacheRead += add.CacheRead
+			t.Output += add.Output
+			t.Requests += add.Requests
+			parts[i].Locked = p.Locked || add.Locked
+			return parts
+		}
+	}
+	return append(parts, add)
+}
+
+// reconcileWithShards attributes per-session counter growth using the
+// transaction-local usage_session_shards snapshot, preserving already-credited
+// allocations across concurrent sessions in a shared directory. Any counter
+// regression, missing prior shard, or non-conserving shard sum falls back to
+// fail-closed reconciliation.
+func (old usageCredit) reconcileWithShards(
+	machine string,
+	minute int64,
+	total devicewire.UsageTokens,
+	incoming []devicewire.UsageAllocation,
+	newShards map[string]proto.UsageCounts,
+	lookup func(machine, session string, minute int64) devicewire.UsageOwner,
+	moved bool,
+) []devicewire.UsageAllocation {
+	if moved || lookup == nil || len(newShards) == 0 {
+		return old.reconcile(total, incoming, moved)
+	}
+	resolveOwner := func(sid string) devicewire.UsageOwner {
+		owner := lookup(machine, sid, minute)
+		if owner.DirectionID == "" || owner.Role == "" {
+			return devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown}
+		}
+		return owner
+	}
+	remTotal := total
+	for sid, c := range newShards {
+		t := devicewire.UsageTokens(c)
+		if sid == "" && t != (devicewire.UsageTokens{}) {
+			return old.reconcile(total, incoming, true)
+		}
+		if !remTotal.Take(t) {
+			return old.reconcile(total, incoming, true)
+		}
+	}
+	if remTotal != (devicewire.UsageTokens{}) {
+		return old.reconcile(total, incoming, true)
+	}
+	observedDelta := total
+	if !observedDelta.Take(old.total) {
+		return old.reconcile(total, incoming, true)
+	}
+	// A failed owner lookup stores the new metered total but retains the last
+	// confirmed parts and shards. Recover only when both checkpoints agree;
+	// malformed or regressing evidence still follows the fail-closed path.
+	var checkpoint, credited devicewire.UsageTokens
+	for _, counts := range old.shards {
+		checkpoint = addUsageTokens(checkpoint, counts)
+	}
+	for _, part := range old.parts {
+		credited = addUsageTokens(credited, part.UsageTokens)
+	}
+	remaining := old.total
+	if len(old.shards) > 0 && checkpoint == credited && remaining.Take(checkpoint) {
+		old.total = checkpoint
+	}
+	expectedDelta := total
+	if !expectedDelta.Take(old.total) {
+		return old.reconcile(total, incoming, true)
+	}
+	if len(old.parts) == 0 {
+		var parts []devicewire.UsageAllocation
+		for _, sid := range slices.Sorted(maps.Keys(newShards)) {
+			t := devicewire.UsageTokens(newShards[sid])
+			if sid == "" || t == (devicewire.UsageTokens{}) {
+				continue
+			}
+			owner := resolveOwner(sid)
+			parts = mergeUsageAllocation(parts, devicewire.UsageAllocation{
+				UsageOwner: owner, UsageTokens: t, Mixed: len(newShards) > 1,
+				Locked: len(newShards) > 1 && owner.DirectionID == devicewire.UsageUnassigned && owner.Role == devicewire.UsageUnknown,
+			})
+		}
+		return parts
+	}
+	if old.total != (devicewire.UsageTokens{}) {
+		if len(old.shards) == 0 {
+			return old.reconcile(total, incoming, moved)
+		}
+		remOld := old.total
+		for _, t := range old.shards {
+			if !remOld.Take(t) {
+				return old.reconcile(total, incoming, true)
+			}
+		}
+		if remOld != (devicewire.UsageTokens{}) {
+			return old.reconcile(total, incoming, moved)
+		}
+	}
+	remOldParts := old.total
+	for _, p := range old.parts {
+		if !remOldParts.Take(p.UsageTokens) {
+			return old.reconcile(total, incoming, true)
+		}
+	}
+	if remOldParts != (devicewire.UsageTokens{}) {
+		return old.reconcile(total, incoming, moved)
+	}
+	for sid, prev := range old.shards {
+		if prev == (devicewire.UsageTokens{}) {
+			continue
+		}
+		cur, ok := newShards[sid]
+		if !ok {
+			return old.reconcile(total, incoming, true)
+		}
+		d := devicewire.UsageTokens(cur)
+		if !d.Take(prev) {
+			return old.reconcile(total, incoming, true)
+		}
+	}
+	if len(old.parts) == 1 && old.parts[0].DirectionID == devicewire.UsageUnassigned &&
+		old.parts[0].Role == devicewire.UsageUnknown && !old.parts[0].Locked && len(newShards) == 1 {
+		for sid, c := range newShards {
+			if sid != "" {
+				return []devicewire.UsageAllocation{{UsageOwner: resolveOwner(sid), UsageTokens: devicewire.UsageTokens(c)}}
+			}
+		}
+	}
+	remDelta := expectedDelta
+	keep := slices.Clone(old.parts)
+	for _, sid := range slices.Sorted(maps.Keys(newShards)) {
+		delta := devicewire.UsageTokens(newShards[sid])
+		if prev, ok := old.shards[sid]; ok {
+			if !delta.Take(prev) {
+				return old.reconcile(total, incoming, true)
+			}
+		}
+		if delta == (devicewire.UsageTokens{}) {
+			continue
+		}
+		if !remDelta.Take(delta) {
+			return old.reconcile(total, incoming, true)
+		}
+		if sid == "" {
+			continue
+		}
+		keep = mergeUsageAllocation(keep, devicewire.UsageAllocation{UsageOwner: resolveOwner(sid), UsageTokens: delta})
+	}
+	if remDelta != (devicewire.UsageTokens{}) {
+		return old.reconcile(total, incoming, true)
+	}
+	return keep
+}
+
 // reconcile keeps credited vectors, never a percentage. A whole-minute
 // replay can fill a gap or credit growth only when one session accounts
 // for the entire report. Ambiguous corrections must stay ambiguous even
@@ -141,7 +334,7 @@ func (old usageCredit) reconcile(total devicewire.UsageTokens, incoming []device
 	var keep []devicewire.UsageAllocation
 	var locked devicewire.UsageAllocation
 	for _, p := range old.parts {
-		if p.DirectionID == devicewire.UsageUnassigned {
+		if p.DirectionID == devicewire.UsageUnassigned && p.Role == devicewire.UsageUnknown {
 			if p.Locked {
 				locked = p
 			}
@@ -181,4 +374,13 @@ func (old usageCredit) reconcile(total devicewire.UsageTokens, incoming []device
 		}
 	}
 	return append(keep, next)
+}
+
+func addUsageTokens(a, b devicewire.UsageTokens) devicewire.UsageTokens {
+	a.Input += b.Input
+	a.Output += b.Output
+	a.CacheRead += b.CacheRead
+	a.CacheWrite += b.CacheWrite
+	a.Requests += b.Requests
+	return a
 }

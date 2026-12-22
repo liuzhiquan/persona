@@ -87,7 +87,27 @@ func (e *Engine) ApplyUser(kind, id string, u UserUpdate) (string, error) {
 	if u.OpID != "" {
 		return e.replayUserUpdate(kind, id, u)
 	}
+	if err := e.pinExistingProject(kind, id, &u); err != nil {
+		return "", err
+	}
 	return e.applyUserLocked(kind, id, u)
+}
+
+// Check a new update under applyMu. A replay already has a durable target
+// and must not resolve the name again after a rename or merge.
+func (e *Engine) pinExistingProject(kind, id string, u *UserUpdate) error {
+	if kind != KindProject || u.Create == nil || *u.Create {
+		return nil
+	}
+	project, err := e.findReplayProject(id)
+	if err != nil {
+		return err
+	}
+	if project == nil || !project.Live() {
+		return ErrNotFound
+	}
+	u.projectTarget = &replayProjectTarget{Slug: project.Slug, MustExist: true}
+	return nil
 }
 
 func (e *Engine) applyUserLocked(kind, id string, u UserUpdate) (string, error) {

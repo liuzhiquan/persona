@@ -3,11 +3,12 @@ import type { ComposerModelChoice, ComposerModelEditor, ComposerModelVariant, Co
 import { savedPromptPlacementReset, savedPromptPlacementRows } from '../core/SavedPromptPlacements';
 import { secondaryPlacementReset, secondaryPlacementRows, secondaryPlacementSections, secondarySectionLabel } from '../core/SecondaryPlacements';
 import type { SecondaryPlacementGroup, SecondaryPlacementSection } from '../core/SecondaryPlacements';
-import { placementEditorWritable, placementMovePatch } from '../core/UIPlacementProjection';
-import type { UIPlacementChoice, UIPlacementFormFactor, UIPlacementRow } from '../core/UIPlacementProjection';
+import { COMPACT_FOCUS_PRESET_ID, placementEditorWritable, placementMovePatch, planPresetApply, presetApplyPatch, protectedUndoPatch } from '../core/UIPlacementProjection';
+import type { HarmonyPresetApplyPlan, UIPlacementChoice, UIPlacementFormFactor, UIPlacementRow } from '../core/UIPlacementProjection';
 import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
 import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
+import { PhoneSettingsRow } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
@@ -336,6 +337,40 @@ export struct ConversationLayoutSettings {
     }.width('100%').padding(Tokens.inset)
   }
 
+  @Computed get compactFocus(): HarmonyPresetApplyPlan {
+    return planPresetApply(this.model.publicPlacementRead, this.formFactor);
+  }
+
+  @Computed get undoFocus(): boolean {
+    const read = this.model.publicPlacementRead;
+    return read?.protectedUndo?.preset_id === COMPACT_FOCUS_PRESET_ID && protectedUndoPatch(read) !== undefined;
+  }
+
+  private changeFocus(key: string, plan: HarmonyPresetApplyPlan, undo: boolean): void {
+    const read = this.model.publicPlacementRead;
+    if (!read || !this.canEditStyle() || key !== this.editorKey() || plan !== this.compactFocus || undo !== this.undoFocus) return;
+    const patch = undo ? protectedUndoPatch(read) : presetApplyPatch(read, plan);
+    if (patch) void this.model.movePlacement(patch);
+  }
+
+  @Builder focusSection(plan: HarmonyPresetApplyPlan, undo: boolean, key: string) {
+    Column({ space: Tokens.gap }) {
+      if (undo) {
+        this.detail('conversation_layout_compact_restore')
+      } else {
+        Text(tr('conversation_layout_compact_preview').replace('{count}', String(plan.changes.length))
+          .replace('{custom}', String(plan.overrideCount)))
+          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary).width('100%')
+        if (plan.globalChangeCount > 0) this.detail('conversation_layout_compact_global')
+      }
+      PhoneSettingsRow({ label: tr(undo ? 'conversation_layout_compact_undo' : 'conversation_layout_compact_apply'),
+        symbol: undo ? Symbols.refresh : Symbols.appearance, tint: Colors.link, last: true,
+        identity: 'settings.conversation-layout.compact-focus', action: () => this.changeFocus(key, plan, undo) })
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder backgroundActivitySection() {
     Column({ space: Tokens.gap }) {
       this.sectionHeading('background_activity')
@@ -475,6 +510,9 @@ export struct ConversationLayoutSettings {
             .enabled(this.active)
             .onClick(() => { if (this.active) void this.model.retryPublicPlacements(); })
             .id('settings.conversation-layout.retry')
+        }
+        if (this.canEditStyle() && (this.undoFocus || (this.compactFocus.available && !this.compactFocus.noop))) {
+          this.focusSection(this.compactFocus, this.undoFocus, this.editorKey())
         }
         this.publicSection('composer', 'conversation_layout_composer')
         this.publicSection('header', 'conversation_layout_header')

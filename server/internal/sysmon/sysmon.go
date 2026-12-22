@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -482,17 +483,21 @@ func diskDevice(source, fstype string) bool {
 // cgroupRoot is where the cgroup hierarchy is mounted (cgroupMemory).
 const cgroupRoot = "/sys/fs/cgroup"
 
-// CgroupMemoryLimit returns the finite Linux cgroup hard limit in bytes, or zero
-// when unavailable. Host RAM is never a substitute for a missing limit.
+// CgroupMemoryLimit returns the tightest visible Linux memory limit in bytes
+// for this process and its ancestors, or zero when membership or limits are unavailable.
 func CgroupMemoryLimit() int64 {
 	if runtime.GOOS != "linux" {
 		return 0
 	}
-	return cgroupMemoryLimit(cgroupRoot)
+	self, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return 0
+	}
+	return cgroupMemoryLimit(cgroupRoot, self)
 }
 
-func cgroupMemoryLimit(root string) int64 {
-	limit, _, _ := cgroupMemory(root)
+func cgroupMemoryLimit(root string, self []byte) int64 {
+	limit, _ := memguard.CgroupMemoryLimit(root, self, os.ReadFile)
 	return limit
 }
 
@@ -505,28 +510,17 @@ func cgroupMemoryLimit(root string) int64 {
 func cgroupMemory(root string) (limit, used int64, ok bool) {
 	read := func(name string) []byte { b, _ := os.ReadFile(filepath.Join(root, name)); return b }
 	if b := read("memory.max"); b != nil {
-		if limit, ok = cgroupLimit(b); ok {
+		if limit, ok = memguard.ParseMemoryLimit(b); ok {
 			used = cgroupUsed(read("memory.current"), read("memory.stat"), "inactive_file")
 		}
 		return
 	}
 	if b := read("memory/memory.limit_in_bytes"); b != nil {
-		if limit, ok = cgroupLimit(b); ok {
+		if limit, ok = memguard.ParseMemoryLimit(b); ok {
 			used = cgroupUsed(read("memory/memory.usage_in_bytes"), read("memory/memory.stat"), "total_inactive_file", "inactive_file")
 		}
 	}
 	return
-}
-
-// noCgroupLimit: v1 writes "no limit" as the largest page-aligned int64; anything at 2^60 or above is no limit.
-const noCgroupLimit = 1 << 60
-
-func cgroupLimit(b []byte) (int64, bool) {
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64) // v2 writes "max"
-	if err != nil || n <= 0 || n >= noCgroupLimit {
-		return 0, false
-	}
-	return n, true
 }
 
 // cgroupUsed is usage minus the first of keys found in memory.stat.

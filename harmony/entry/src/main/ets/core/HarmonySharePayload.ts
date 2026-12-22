@@ -38,7 +38,7 @@ export interface ShareBundlePayload {
   title: string;
   records: ShareBundleRecord[];
   droppedCount: number;
-  blockedReason: '' | 'demo' | 'private' | 'sensitive' | 'empty';
+  blockedReason: '' | 'demo' | 'private' | 'sensitive' | 'empty' | 'invalid';
 }
 
 export interface SwarmShareSummaryInput {
@@ -83,7 +83,8 @@ const EMBEDDED_WS_SENSITIVE_PATTERNS: readonly RegExp[] = [
 const PERCENT_BYTES_RE: RegExp = /(?:%[0-9A-Fa-f]{2})+/g;
 const SHARE_AUTHORITY_AT_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*@/i;
 const SHARE_FORBIDDEN_SYS_PATH_RE = /(?:^|\/)(?:etc|proc|sys|dev|root|system|vendor)(?:\/|$)|\/data\/(?:local|system)(?:\/|$)/i;
-const SHARE_UTD_RE = /^[a-z0-9][a-z0-9._-]{1,127}$/;
+const FILE_UTDS: readonly string[] = ['general.file', 'general.image', 'general.png', 'general.jpeg', 'general.gif',
+  'general.heic', 'general.heif', 'com.google.webp', 'general.tiff', 'com.microsoft.bmp', 'com.adobe.pdf', 'general.plain-text'];
 const SHARE_HTTP_URL_RE = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#][^\s]*)?$/i;
 const SHARE_DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 const SHARE_PERSONA_URL_RE = /^persona:\/\/open(?:[/?#][^\s]*)?$/i;
@@ -279,15 +280,22 @@ export function sanitizeShareUrl(raw: string): string {
 }
 
 export function sanitizeShareUtd(raw: string, fallback: string = ''): string {
-  const normalized = (raw || '').trim().toLowerCase();
-  if (SHARE_UTD_RE.test(normalized)) return normalized;
-  const fb = (fallback || '').trim().toLowerCase();
-  return SHARE_UTD_RE.test(fb) ? fb : '';
+  if (typeof raw !== 'string' || raw.length > 128) return '';
+  const type = (raw || fallback).trim().toLowerCase();
+  if (type === 'image/*') return 'general.image';
+  if (type === 'image/jpg' || type === 'general.jpg') return 'general.jpeg';
+  if (type === 'image/webp' || type === 'general.webp') return 'com.google.webp';
+  if (type === 'image/bmp') return 'com.microsoft.bmp';
+  if (type === 'general.pdf' || type === 'application/pdf') return 'com.adobe.pdf';
+  if (type === 'general.text' || /^text\/plain(?:;\s*charset=utf-8)?$/.test(type)) return 'general.plain-text';
+  if (type === 'general.file-uri' || type === 'application/octet-stream') return 'general.file';
+  const normalized = type.replace(/^image\//, 'general.');
+  return FILE_UTDS.includes(normalized) ? normalized : '';
 }
 
 export function isSafeHarmonyShareFileUri(raw: string, allowedBundleName: string = ''): boolean {
-  const uri = (raw || '').trim();
-  if (!uri || uri.length > MAX_HARMONY_SHARE_URI_LEN) return false;
+  const uri = raw;
+  if (typeof uri !== 'string' || uri !== uri.trim() || !uri || uri.length > MAX_HARMONY_SHARE_URI_LEN) return false;
   if (/[\u0000-\u001f\u007f]/.test(uri)) return false;
   if (uri.includes('..') || uri.includes('\\')) return false;
   if (SHARE_AUTHORITY_AT_RE.test(uri)) return false;
@@ -304,19 +312,11 @@ export function isSafeHarmonyShareFileUri(raw: string, allowedBundleName: string
   const canonicalLower = canonicalizeFileUriPath(lower);
   if (SHARE_FORBIDDEN_SYS_PATH_RE.test(lower) || SHARE_FORBIDDEN_SYS_PATH_RE.test(canonicalLower)) return false;
 
-  if (/^fd:\/\/\d+$/i.test(lower)) return true;
-  if (lower.startsWith('file://media/')) return true;
-  if (lower.startsWith('datashare:///media/')) return true;
-  if (lower.startsWith('file://docs/')) return true;
-  if (/^file:\/\/\/data\/storage\/el[1-5](?:\/|$)/i.test(lower)) return true;
-
-  const ownBundle = (allowedBundleName || '').trim();
-  if (ownBundle && SHARE_BUNDLE_NAME_RE.test(ownBundle)) {
-    const match = /^file:\/\/([^/?#]+)(\/data\/storage\/el[1-5](?:\/|$).*)$/i.exec(decoded);
-    if (match && match[1].toLowerCase() === ownBundle.toLowerCase()) {
-      return true;
-    }
-  }
+  if (/%(?:25)*(?:2f|5c)/i.test(uri) || /\/\.(?:\/|$)/.test(decoded)) return false;
+  if (/^file:\/\/(media|docs)\/[^/?#]/i.test(uri) || /^datashare:\/\/\/media\/[^/?#]/i.test(uri)) return true;
+  if (/[?#]/.test(uri)) return false;
+  const match = /^file:\/\/([^/]*)\/data\/storage\/el[1-5]\/base\/[^/?#]/.exec(uri);
+  if (match && (!match[1] || (SHARE_BUNDLE_NAME_RE.test(allowedBundleName) && match[1] === allowedBundleName))) return true;
   return false;
 }
 
@@ -488,6 +488,9 @@ export function buildMultiRecordShareBundle(
       blockedReason: 'sensitive'
     };
   }
+  const count = files.length + (text.trim() ? 1 : 0) + (url.trim() ? 1 : 0);
+  const invalid: ShareBundlePayload = { title: '', records: [], droppedCount: count, blockedReason: 'invalid' };
+  if (count > MAX_HARMONY_SHARE_RECORDS) return invalid;
   const safeTitle = sanitizeShareTitle(title);
   const records: ShareBundleRecord[] = [];
   let droppedCount = 0;
@@ -536,37 +539,15 @@ export function buildMultiRecordShareBundle(
   const seenKeys = new Set<string>();
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    if (!file) {
-      droppedCount++;
-      continue;
-    }
-    const rawUri = (file.uri || '').trim();
+    if (!file || !isSafeHarmonyShareFileUri(file.uri, allowedBundleName)) return invalid;
+    const rawUri = file.uri;
     const rawFileTitle = file.title || '';
     const rawFileDesc = file.description || '';
-    if (
-      containsSensitiveShareData(rawUri) ||
-      containsSensitiveShareData(rawFileTitle) ||
-      containsSensitiveShareData(rawFileDesc)
-    ) {
-      droppedCount++;
-      sawSensitive = true;
-      continue;
-    }
+    if (containsSensitiveShareData(rawFileTitle) || containsSensitiveShareData(rawFileDesc)) return invalid;
     const safeUtd = sanitizeShareUtd(file.utd);
-    if (!safeUtd || !isSafeHarmonyShareFileUri(rawUri, allowedBundleName)) {
-      droppedCount++;
-      continue;
-    }
     const dedupeKey = canonicalHarmonyShareUriKey(rawUri);
-    if (!dedupeKey || seenKeys.has(dedupeKey)) {
-      droppedCount++;
-      continue;
-    }
+    if (!safeUtd || !dedupeKey || seenKeys.has(dedupeKey)) return invalid;
     seenKeys.add(dedupeKey);
-    if (records.length >= MAX_HARMONY_SHARE_RECORDS) {
-      droppedCount++;
-      continue;
-    }
     records.push({
       kind: 'file',
       utd: safeUtd,
@@ -577,6 +558,7 @@ export function buildMultiRecordShareBundle(
     });
   }
 
+  if (records.length && droppedCount) return invalid;
   if (records.length === 0) {
     return {
       title: '',

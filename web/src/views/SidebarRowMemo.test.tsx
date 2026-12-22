@@ -2,6 +2,7 @@
 // A sessions push re-renders the sidebar, but an agent's row renders again only when its own session changed: the rest
 // keep their session object (lib/sessions-delta.ts) and the row is memoized (SessionRow).
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDetails } from "../lib/context-usage";
@@ -39,6 +40,7 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   draftReads.clear();
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
   history.replaceState(null, "", "/");

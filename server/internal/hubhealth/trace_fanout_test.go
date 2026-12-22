@@ -229,3 +229,17 @@ func TestBusCountersSummaryAndFormatRow(t *testing.T) {
 		t.Fatalf("unexpected formatted bus row: %s", row)
 	}
 }
+
+// TraceRequest with telemetry off: the request goes on as it came and its slot hands on an unsampled trace, so a
+// manager answering it records no span of its own (#38442).
+func TestTraceRequestLeavesAnUntracedRequestUnsampled(t *testing.T) {
+	ctx, slot := causaltrace.BeginRequest(context.Background())
+	in := httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil).WithContext(ctx)
+	in.Header.Set(causaltrace.HeaderTraceparent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	out, done := hubhealth.TraceRequest(httptest.NewRecorder(), in, "device-1", "GET /api/v1/todos")
+	done(http.StatusOK)
+	_, _, flags, ok := causaltrace.ParseTraceparent(causaltrace.TraceparentOf(out.Context()))
+	if out != in || !ok || flags != 0 || slot.Snapshot().TraceID() != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("request changed %v, traceparent flags %d (ok %v), trace %q", out != in, flags, ok, slot.Snapshot().TraceID())
+	}
+}

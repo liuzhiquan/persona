@@ -2233,7 +2233,7 @@ func TestGuestRuntimeGuardsRound12Regressions(t *testing.T) {
 			"notify",
 			"direction.create",
 			"direction.progress",
-			"conversation.quiet_send",
+			"conversation.quiet_send", "conversation.daemon_alert",
 			"direction.file",
 			"direction.filing",
 			"decision.raise",

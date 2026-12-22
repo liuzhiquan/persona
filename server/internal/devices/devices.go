@@ -82,7 +82,7 @@ type Options struct {
 	ProjectState func(devicewire.States) devicewire.States
 	// UsageOwners snapshots direction membership once per background write batch.
 	// Managers without the assistant never ask a node for session identities.
-	UsageOwners func(context.Context) (UsageOwnerLookup, error)
+	UsageOwners func(context.Context, map[string][]string) (UsageOwnerLookup, error)
 	// OnSessionUsage observes per-session coding-agent usage from live node usage notifications.
 	// byModel maps model name to token counts: when incremental is false, counts are cumulative
 	// across the node's rolling window for (machine, sessionID); when incremental is true, counts

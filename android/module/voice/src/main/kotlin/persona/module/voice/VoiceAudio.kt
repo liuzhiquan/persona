@@ -47,6 +47,13 @@ internal interface VoiceAudio {
      */
     val echoCancellation: Boolean? get() = null
 
+    /**
+     * Opens the microphone, the player or both again during a call, whichever rate changed (a restarted extension asked
+     * for others), keeping the audio focus and the route; false when that fails (the call then ends as a lost microphone).
+     * A microphone whose rate did not change goes on recording for the listener it has.
+     */
+    fun restart(inputRate: Int, outputRate: Int, listener: Listener): Boolean = false
+
     /** Plays [pcm] (PCM16 mono at the output rate) after what is already queued. */
     fun play(pcm: ByteArray)
 
@@ -202,6 +209,11 @@ internal class AndroidVoiceAudio(context: Context, private val focus: AudioFocus
     private var recorder: AudioRecord? = null
     private var mic: Thread? = null
     private var player: Thread? = null
+    private var micRate = 0
+    private var playerRate = 0
+    /** The current microphone's and player's run: a [restart] of one ends the loop of the thread before it. */
+    @Volatile private var micRun = 0
+    @Volatile private var playerRun = 0
     private val queue = LinkedBlockingQueue<AudioChunk>()
     private val playheadClock = VoicePlayheadClock()
     @Volatile private var lastAudioAt = 0L
@@ -280,10 +292,12 @@ internal class AndroidVoiceAudio(context: Context, private val focus: AudioFocus
             .setBufferSizeInBytes(maxOf(minimum, rate / 5 * 2)) // about 200 ms
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         output.play()
+        val mine = playerRun
+        playerRate = rate
         player = Thread({
             var speaking = false
             try {
-                while (!closed) {
+                while (!closed && playerRun == mine) {
                     val chunk = try { queue.poll(100, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break }
                     val validChunk = chunk?.takeIf { it.epoch == playheadClock.currentEpoch() }
                     // Speaking while chunks keep coming, and a moment after the last: writes block at the speed of playback.
@@ -326,17 +340,19 @@ internal class AndroidVoiceAudio(context: Context, private val focus: AudioFocus
     }
 
     private fun startMicrophone(input: AudioRecord, rate: Int, listener: VoiceAudio.Listener) {
+        val mine = micRun
+        micRate = rate
         mic = Thread({
             val frame = rate / 50 // 20 ms
             val samples = ShortArray(frame)
             val bytes = ByteArray(frame * 2)
             var failures = 0
             try {
-                while (!closed) {
+                while (!closed && micRun == mine) {
                     val n = input.read(samples, 0, frame)
                     if (n < 0) {
                         // A dead recorder never comes back; other errors get a moment before giving up.
-                        if (n == AudioRecord.ERROR_DEAD_OBJECT || ++failures > 50) { if (!closed) listener.onMicrophoneLost(); break }
+                        if (n == AudioRecord.ERROR_DEAD_OBJECT || ++failures > 50) { if (!closed && micRun == mine) listener.onMicrophoneLost(); break }
                         Thread.sleep(20)
                         continue
                     }
@@ -351,12 +367,53 @@ internal class AndroidVoiceAudio(context: Context, private val focus: AudioFocus
                 }
             } catch (_: InterruptedException) {
             } catch (error: Exception) {
-                if (!closed) { Log.w(Tag, "microphone stopped", error); listener.onMicrophoneLost() }
+                if (!closed && micRun == mine) { Log.w(Tag, "microphone stopped", error); listener.onMicrophoneLost() }
             } finally {
                 val _ = runCatching { input.stop() }
                 input.release()
             }
         }, "voice-mic").apply { start() }
+    }
+
+    override fun restart(inputRate: Int, outputRate: Int, listener: VoiceAudio.Listener): Boolean {
+        // The current threads' loops end, and each releases its own device on the way out.
+        val ending = mutableListOf<Thread>()
+        val released = mutableListOf<AudioEffect>()
+        val (newMic, newPlayer) = synchronized(lock) {
+            if (closed || recorder == null) return false
+            val newMic = inputRate != micRate
+            val newPlayer = outputRate != playerRate
+            if (newMic) {
+                micRun++
+                mic?.let { ending += it }
+                released += effects
+                mic = null; recorder = null; effects = emptyList()
+            }
+            if (newPlayer) {
+                playerRun++
+                player?.let { ending += it }
+                player = null; track = null
+            }
+            newMic to newPlayer
+        }
+        if (newPlayer) {
+            playheadClock.beginClear()
+            queue.clear()
+        }
+        ending.forEach { it.interrupt() }
+        ending.forEach { val _ = runCatching { it.join(RestartJoinMillis) } }
+        released.forEach { val _ = runCatching { it.release() } }
+        return synchronized(lock) {
+            if (closed) return false
+            try {
+                if (newPlayer) track = startPlayer(outputRate, listener)
+                if (newMic) startMicrophone(openMicrophone(inputRate) ?: return false, inputRate, listener)
+                true
+            } catch (error: Exception) {
+                Log.w(Tag, "voice audio did not restart", error)
+                false
+            }
+        }
     }
 
     override fun play(pcm: ByteArray) {
@@ -429,5 +486,7 @@ internal class AndroidVoiceAudio(context: Context, private val focus: AudioFocus
     private companion object {
         const val Tag = "PersonaVoice"
         const val SpeakingTailMillis = 300L
+        /** How long a [restart] waits for the previous microphone and player threads to let their devices go. */
+        const val RestartJoinMillis = 500L
     }
 }

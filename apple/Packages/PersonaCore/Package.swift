@@ -8,6 +8,18 @@ import PackageDescription
 // `PersonaCoreTestSupport` reads the shared JSON fixtures from the source tree and replays them through the C binding.
 // Only `PersonaCoreTests` and the iOS `PersonaTests` link it, never the app: its file reads and directory listings stay
 // out of the shipped `PersonaCore` library.
+#if os(Linux)
+let personaCoreCTarget: Target = .systemLibrary(
+    name: "PersonaCoreC",
+    path: "Sources/PersonaCoreCLinux"
+)
+#else
+let personaCoreCTarget: Target = .binaryTarget(
+    name: "PersonaCoreC",
+    path: "build/PersonaCoreC.xcframework"
+)
+#endif
+
 let package = Package(
     name: "PersonaCore",
     platforms: [.iOS(.v18), .macOS(.v15)],
@@ -16,7 +28,7 @@ let package = Package(
         .library(name: "PersonaCoreTestSupport", targets: ["PersonaCoreTestSupport"]),
     ],
     targets: [
-        .binaryTarget(name: "PersonaCoreC", path: "build/PersonaCoreC.xcframework"),
+        personaCoreCTarget,
         .target(name: "PersonaCoreSerde", path: "Sources/Serde"),
         .target(
             name: "PersonaCoreWire",

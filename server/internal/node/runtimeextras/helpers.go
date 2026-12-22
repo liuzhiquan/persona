@@ -53,6 +53,15 @@ func CanSelfUpdateExternalAgy(pkgName, pkgHash, builtinHash, targetPkg string) b
 	return pkgHash != "" && pkgHash != builtinHash
 }
 
+// CancelsQueuedModel reports whether a session.modes request drops the session's queued model change
+// ({"cancel_queued_model": true}, docs/protocol/protocol.md "Queuing a model change"), for a runtime that queues its own.
+func CancelsQueuedModel(params json.RawMessage) bool {
+	var p struct {
+		Cancel bool `json:"cancel_queued_model"`
+	}
+	return json.Unmarshal(params, &p) == nil && p.Cancel
+}
+
 // RuntimeModesResult builds the node's session.modes reply for a runtime call,
 // preserving fields returned by the runtime and adding applied/changed metadata
 // so callers see the effective mode rather than an empty {"ok":true}.
@@ -133,4 +142,46 @@ func EncodePackageFiles(files []runtimepkg.File) []map[string]string {
 		out[i] = map[string]string{"path": f.Path, "data": base64.StdEncoding.EncodeToString(f.Data)}
 	}
 	return out
+}
+
+// HasPathOrCommandInput reports whether raw tool input is malformed or carries
+// any path-like or command-like field, checked case-insensitively across nested
+// JSON objects, causing unrecognized tools to fail closed.
+func HasPathOrCommandInput(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return true
+	}
+	return valueHasPathOrCommandKey(v, 0)
+}
+
+func valueHasPathOrCommandKey(v any, depth int) bool {
+	if depth > 8 {
+		return true
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			switch strings.ReplaceAll(strings.ToLower(k), "_", "") {
+			case "filepath", "path", "targetfile", "absolutepath", "directorypath", "searchpath",
+				"notebookpath", "source", "destination", "target",
+				"command", "commandline", "cmd", "script":
+				return true
+			}
+			if valueHasPathOrCommandKey(val, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if valueHasPathOrCommandKey(item, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }

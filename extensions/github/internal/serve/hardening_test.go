@@ -7,7 +7,7 @@ import (
 )
 
 func TestWritesDoRespectsCallerContext(t *testing.T) {
-	var w writes
+	var w writes[CallResult]
 	started := make(chan struct{})
 	release := make(chan struct{})
 

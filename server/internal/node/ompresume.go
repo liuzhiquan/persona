@@ -1,7 +1,7 @@
 package node
 
 // Resuming a stopped omp. The session-file safety rule and the typed resume payload live in
-// server/internal/agentexec/light (resume.go); this file keeps the Node lookup across disk, herdr-reported and live
+// server/internal/node/agentexec/light (resume.go); this file keeps the Node lookup across disk, herdr-reported and live
 // files and the engine resume orchestration.
 
 import (
@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"os"
 
-	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/i18n"
+	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

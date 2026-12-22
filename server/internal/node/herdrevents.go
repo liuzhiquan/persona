@@ -53,10 +53,7 @@ func (n *Node) livePanes() []string {
 	defer n.mu.Unlock()
 	panes := make([]string, 0, len(n.agents))
 	for _, a := range n.agents {
-		if n.hosts.Ref(a.PaneID).Kind != host.Herdr {
-			continue
-		}
-		if a.PaneID != "" && !slices.Contains(panes, a.PaneID) {
+		if a.PaneID != "" && n.hosts.Ref(a.PaneID).Kind == host.Herdr && !slices.Contains(panes, a.PaneID) {
 			panes = append(panes, a.PaneID)
 		}
 	}
@@ -77,7 +74,10 @@ func (n *Node) panesChanged() {
 func (n *Node) hostDue(kind string, last time.Time, kicked bool) bool {
 	sig, ok := n.watcherSignal(kind)
 	if !ok {
-		return true
+		// TmuxHost supplies no inventory. Its empty tick would supersede a
+		// switch probe every second. Native CLI discovery still runs each tick.
+		_, passive := n.hosts.Get(kind).(*tmuxHost)
+		return !passive || last.IsZero() || kicked
 	}
 	return termherdr.HostDue(sig, last, kicked, n.hostHasTraex(kind))
 }

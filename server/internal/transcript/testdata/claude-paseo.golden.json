@@ -9,6 +9,7 @@
       "text": "Split the work into two tickets and hand each to an agent."
     },
     {
+      "assistant_round": "337dbb52b388188e69d93c89333afd0e7dbee9b582d2a1c261c144929b831107",
       "id": "00000000-0000-4000-8000-000000000002#0",
       "seq": 2,
       "ts": "2026-01-01T00:00:02Z",
@@ -47,6 +48,7 @@
       "from": "Ticket 01: drop the \"one instance\" assumption"
     },
     {
+      "assistant_round": "3f63ced892818c6467148a14e12666533cd27f7aa6f56f71444c93d994ab966e",
       "id": "00000000-0000-4000-8000-000000000005#0",
       "seq": 5,
       "ts": "2026-01-01T00:00:05Z",
@@ -91,6 +93,7 @@
       }
     },
     {
+      "assistant_round": "529abbf92e956e4643a945ce340c0eb5d3ee0022f3ddd49eb9b450091852ae92",
       "id": "00000000-0000-4000-8000-000000000008#0",
       "seq": 8,
       "ts": "2026-01-01T00:00:08Z",
@@ -132,6 +135,7 @@
       }
     },
     {
+      "assistant_round": "7c3f68b3d1bb6e333c88f8e30588f9a9bfc02023c105408182a6f0fed22366bd",
       "id": "00000000-0000-4000-8000-000000000010#0",
       "seq": 10,
       "ts": "2026-01-01T00:00:10Z",
@@ -170,6 +174,7 @@
       "wake": true
     },
     {
+      "assistant_round": "a7f0c81971fa84a9109d70c0e9e975af5e2399e6150b9cea9377535998cc577d",
       "id": "00000000-0000-4000-8000-000000000013#0",
       "seq": 13,
       "ts": "2026-01-01T00:00:13Z",
@@ -214,6 +219,7 @@
       }
     },
     {
+      "assistant_round": "79c473cdd427c2aeb42e2ff7754c804e5e90d69e09b9926bccbac1d687b4810c",
       "id": "00000000-0000-4000-8000-000000000016#0",
       "seq": 16,
       "ts": "2026-01-01T00:00:16Z",
@@ -251,6 +257,7 @@
       "text": "Why does this show up?\n\u003cpaseo-system version=\"1\" kind=\"agent-message\" source-agent-id=\"00000000-0000-4000-8000-00000000c001\" message-id=\"m-3\"\u003e\nhello\n\u003c/paseo-system\u003e"
     },
     {
+      "assistant_round": "d7f752a25730059eb249a07c6bd5510d1afd10b3ab0099f8433cf1f6047833f4",
       "id": "00000000-0000-4000-8000-000000000019#0",
       "seq": 19,
       "ts": "2026-01-01T00:00:19Z",

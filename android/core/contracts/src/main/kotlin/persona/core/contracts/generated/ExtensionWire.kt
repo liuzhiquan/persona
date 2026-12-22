@@ -4320,7 +4320,8 @@ object ExtensionButtonRole {
 /**
  * A slot in the apps an extension draws at (docs "UI slots"). extension_page is plugin_page's new name (UI version
  * 3): the hub takes both and answers the new API with extension_page, the old one with plugin_page. side_panel is a
- * page the Web opens in the right-hand panel beside any page; clients that do not know it ignore it.
+ * page the Web opens in the right-hand panel beside any page; meetings_section is a section on the Meetings page;
+ * clients that do not know either ignore it.
  */
 object ExtensionPlacement {
     const val PLUGIN_PAGE = "plugin_page"
@@ -4333,7 +4334,8 @@ object ExtensionPlacement {
     const val WIDGET = "widget"
     const val CAPSULE_CARD = "capsule_card"
     const val SIDE_PANEL = "side_panel"
-    val ALL = listOf("plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel")
+    const val MEETINGS_SECTION = "meetings_section"
+    val ALL = listOf("plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel", "meetings_section")
 }
 
 /**

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -105,6 +104,7 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	t := textsFor(r.Locale)
 	var st pageState
 	_ = r.DecodeState(&st)
 	st.clean()
@@ -182,14 +182,14 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "home":
 		st = pageState{Kind: st.Kind}
 	case "refresh":
-		fresh, toast = 0, "已刷新"
+		fresh, toast = 0, t.refreshed
 		if h, _, _ := a.client(); h != nil {
 			h.tryAgain()
 		}
 	case "alloff": // 全关 (scenesRow): the area's lights, switches and fans that are on, or the home's
 		msg, err := a.allOff(ctx, r)
 		if err != nil {
-			toast = err.Error()
+			toast = t.errText(err)
 		} else {
 			toast = msg
 		}
@@ -201,9 +201,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if arg == "" { // an entity id too long for the action's id (rowDo)
 			eid, svc = r.Values["entity"], r.Values["service"]
 		}
-		msg, err := a.rowCall(ctx, eid, svc)
+		msg, err := a.rowCallL(ctx, t, eid, svc)
 		if err != nil {
-			toast = err.Error()
+			toast = t.errText(err)
 		} else {
 			toast = msg
 		}
@@ -212,9 +212,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if arg == "" {
 			arg = r.Values["entity"]
 		}
-		msg, err := a.markRemoteOff(ctx, arg)
+		msg, err := a.markRemoteOffL(ctx, t, arg)
 		if err != nil {
-			toast = err.Error()
+			toast = t.errText(err)
 		} else {
 			toast = msg
 		}
@@ -222,17 +222,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "ctl": // a switch, a slider or a stepper of the overview or an area (controlOf): the entity and its value
 		eid := r.Values["entity"]
 		name, _ := controlOf(arg, eid)
-		msg, err := a.setControl(ctx, eid, arg, r.Values[name])
+		msg, err := a.setControlL(ctx, t, eid, arg, r.Values[name])
 		if err != nil {
-			toast = err.Error()
+			toast = t.errText(err)
 		} else {
 			toast = msg
 		}
 		fresh = 0
 	case "svc", "opt", "num", "hvac":
-		msg, err := a.tap(ctx, st.Entity, kind, arg, r.Values)
+		msg, err := a.tapL(ctx, t, st.Entity, kind, arg, r.Values)
 		if err != nil {
-			toast = err.Error()
+			toast = t.errText(err)
 		} else {
 			toast = msg
 		}
@@ -244,11 +244,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 // rowCall runs a row's call on eid: only rowServices, only an entity the page shows.
 func (a *app) rowCall(ctx context.Context, eid, svc string) (string, error) {
+	return a.rowCallL(ctx, zhTexts, eid, svc)
+}
+
+func (a *app) rowCallL(ctx context.Context, t *uiTexts, eid, svc string) (string, error) {
 	d, _, _ := strings.Cut(eid, ".")
 	if !entityRE.MatchString(eid) || !slices.Contains(rowServices[d], svc) {
-		return "", fmt.Errorf("不认识的操作")
+		return "", errUnknownOp
 	}
-	hm, err := a.home(ctx, statesFor)
+	hm, err := a.homeL(ctx, statesFor, t)
 	if err != nil {
 		return "", err
 	}
@@ -256,9 +260,9 @@ func (a *app) rowCall(ctx context.Context, eid, svc string) (string, error) {
 	if !ok || !hm.visible(eid) {
 		return "", errNoEntity
 	}
-	msg, err := a.tap(ctx, eid, "svc", svc, nil)
+	msg, err := a.tapL(ctx, t, eid, "svc", svc, nil)
 	if err == nil && d == "button" { // a remote's button (remoteTile) has no state to tell: say what was sent
-		msg = "已发送「" + buttonWord(hm.named(a.pageRegistry(ctx)), s) + "」"
+		msg = t.buttonSentToast(buttonWord(hm.named(a.pageRegistry(ctx)), s))
 	}
 	return msg, err
 }
@@ -269,13 +273,17 @@ func (a *app) rowCall(ctx context.Context, eid, svc string) (string, error) {
 // domain and what it declares it can do), of a domain the settings allow, with a value in its range; never a lock or an alarm panel (canWrite: those go through their own page, which
 // asks first), nor a garage door, a gate or a door's position.
 func (a *app) setControl(ctx context.Context, eid, kind, value string) (string, error) {
+	return a.setControlL(ctx, zhTexts, eid, kind, value)
+}
+
+func (a *app) setControlL(ctx context.Context, t *uiTexts, eid, kind, value string) (string, error) {
 	if !entityRE.MatchString(eid) {
 		return "", errUnknownOp
 	}
 	if kind == "ir" {
-		return a.remotePower(ctx, eid, value)
+		return a.remotePower(ctx, t, eid, value)
 	}
-	hm, err := a.home(ctx, statesFor)
+	hm, err := a.homeL(ctx, statesFor, t)
 	if err != nil {
 		return "", err
 	}
@@ -287,7 +295,7 @@ func (a *app) setControl(ctx context.Context, eid, kind, value string) (string, 
 	number := func(lo, hi float64) (float64, error) {
 		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < lo || v > hi {
-			return 0, fmt.Errorf("要在 %s 到 %s 之间", tidy(lo), tidy(hi))
+			return 0, t.rangeErr(lo, hi)
 		}
 		return v, nil
 	}
@@ -315,11 +323,11 @@ func (a *app) setControl(ctx context.Context, eid, kind, value string) (string, 
 		}
 		c.Service, c.Data["percentage"] = "set_percentage", int(math.Round(v))
 	case kind == "temp" && d == "climate":
-		t, ok := s.num("temperature") // a single target (not a range, not off): what the stepper is drawn for
+		temp, ok := s.num("temperature") // a single target (not a range, not off): what the stepper is drawn for
 		if !ok {
 			return "", errUnknownOp
 		}
-		v, err := number(math.Min(s.attrNum("min_temp", 7), t), math.Max(s.attrNum("max_temp", 35), t))
+		v, err := number(math.Min(s.attrNum("min_temp", 7), temp), math.Max(s.attrNum("max_temp", 35), temp))
 		if err != nil {
 			return "", err
 		}
@@ -336,12 +344,11 @@ func (a *app) setControl(ctx context.Context, eid, kind, value string) (string, 
 	if err := a.canWrite(d, false); err != nil {
 		return "", err
 	}
-	text, err := a.run(ctx, c)
+	now, err := a.runNow(ctx, t, c)
 	if err != nil {
 		return "", err
 	}
-	_, now, _ := strings.Cut(text, "现在：")
-	return "好了：" + clip(now, 80), nil
+	return t.doneToast(now), nil
 }
 
 var errUnknownOp = errors.New("不认识的操作")
@@ -349,15 +356,19 @@ var errUnknownOp = errors.New("不认识的操作")
 // tap runs a control of an entity: svc (a button: service|data), opt (a select's option), num (a number's value),
 // hvac (a climate's mode).
 func (a *app) tap(ctx context.Context, eid, kind, arg string, values map[string]string) (string, error) {
+	return a.tapL(ctx, zhTexts, eid, kind, arg, values)
+}
+
+func (a *app) tapL(ctx context.Context, t *uiTexts, eid, kind, arg string, values map[string]string) (string, error) {
 	if eid == "" {
-		return "", fmt.Errorf("先打开一个设备")
+		return "", errors.New(t.errOpenFirst)
 	}
 	d, _, _ := strings.Cut(eid, ".")
 	if err := a.canWrite(d, slices.Contains(secureDomains, d)); err != nil {
 		return "", err
 	}
 	// the open entity comes back in the page's state: only one the page would show (not in a hidden area)
-	hm, err := a.home(ctx, statesFor)
+	hm, err := a.homeL(ctx, statesFor, t)
 	if err != nil {
 		return "", err
 	}
@@ -370,21 +381,21 @@ func (a *app) tap(ctx context.Context, eid, kind, arg string, values map[string]
 	case "svc":
 		svc, raw, _ := strings.Cut(arg, "|")
 		if !serviceRE.MatchString(svc) {
-			return "", fmt.Errorf("不认识的操作")
+			return "", errUnknownOp
 		}
 		service = svc
 		if raw != "" && json.Unmarshal([]byte(raw), &data) != nil {
-			return "", fmt.Errorf("不认识的操作")
+			return "", errUnknownOp
 		}
 	case "opt":
 		service, data["option"] = "select_option", values["option"]
 		if values["option"] == "" {
-			return "", fmt.Errorf("先选一个")
+			return "", errors.New(t.errPickOption)
 		}
 	case "num":
 		v, err := strconv.ParseFloat(strings.TrimSpace(values["value"]), 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-			return "", fmt.Errorf("填一个数")
+			return "", errors.New(t.errEnterNumber)
 		}
 		service, data["value"] = "set_value", v
 	case "hvac":
@@ -393,19 +404,18 @@ func (a *app) tap(ctx context.Context, eid, kind, arg string, values map[string]
 			mode = values["hvac"]
 		}
 		if !serviceRE.MatchString(mode) {
-			return "", fmt.Errorf("先选一个模式")
+			return "", errors.New(t.errPickMode)
 		}
 		service, data["hvac_mode"] = "set_hvac_mode", mode
 	}
 	for _, k := range []string{"entity_id", "device_id", "area_id"} {
 		delete(data, k)
 	}
-	text, err := a.run(ctx, call{Domain: d, Service: service, Entities: []string{eid}, Data: data})
+	now, err := a.runNow(ctx, t, call{Domain: d, Service: service, Entities: []string{eid}, Data: data})
 	if err != nil {
 		return "", err
 	}
-	_, now, _ := strings.Cut(text, "现在：")
-	return "好了：" + clip(now, 80), nil
+	return t.doneToast(now), nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState, fresh time.Duration) *wire.View {
@@ -414,13 +424,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState, fresh ti
 
 // pageWith is page with a shortcut's form showing draft (a save that was refused) instead of the shortcut's own.
 func (a *app) pageWith(ctx context.Context, r *ext.UIRequest, st pageState, fresh time.Duration, draft *shortcutDraft) *wire.View {
+	t := textsFor(r.Locale)
 	st.clean()
-	v := &wire.View{Title: "家", RefreshAfter: refreshList}
-	hm, err := a.home(ctx, fresh)
+	v := &wire.View{Title: t.homeTitle, RefreshAfter: refreshList}
+	hm, err := a.homeL(ctx, fresh, t)
 	if err != nil {
 		v.Sections = []wire.Section{{Items: []wire.Component{
-			{Type: "text", Text: clip(err.Error(), 1900), Style: "secondary"},
-			{Type: "button", Title: "重试", Action: &wire.Action{ID: "refresh"}}}}}
+			{Type: "text", Text: clip(t.errText(err), 1900), Style: "secondary"},
+			{Type: "button", Title: t.retry, Action: &wire.Action{ID: "refresh"}}}}}
 		v.State = ext.EncodeState(st)
 		return v
 	}
@@ -430,7 +441,7 @@ func (a *app) pageWith(ctx context.Context, r *ext.UIRequest, st pageState, fres
 	reg := a.pageRegistry(ctx)
 	hm = hm.named(reg)
 	if st.SC != "" {
-		a.shortcutPage(ctx, hm, reg, st, draft, v)
+		a.shortcutPage(ctx, hm, reg, st, draft, v, t)
 		v.State = ext.EncodeState(st)
 		return v
 	}
@@ -440,15 +451,15 @@ func (a *app) pageWith(ctx context.Context, r *ext.UIRequest, st pageState, fres
 	rooms := roomTabs(r, hm, reg)
 	tabbed := st.Area != "" && slices.ContainsFunc(rooms, func(ar *Area) bool { return ar.ID == st.Area })
 	if st.Entity == "" {
-		renderTabs(r, st, v, alarmCount(hm, reg), rooms)
+		renderTabs(r, st, v, alarmCount(hm, reg), rooms, t)
 	}
 	if r.UIVersion >= 3 && st.Entity == "" && st.Tab == "" {
-		v.Search = &wire.Search{Placeholder: "搜设备、传感器：客厅灯、空调、温度", Value: st.Q, Action: wire.Action{ID: "search"}}
+		v.Search = &wire.Search{Placeholder: t.searchPlaceholder, Value: st.Q, Action: wire.Action{ID: "search"}}
 		if len(hm.Areas) >= 1 && len(hm.Areas) <= 19 && len(rooms) == 0 { // room tabs are the filter
-			f := &wire.Filter{Name: "area", Title: "区域", Value: st.Area, Action: wire.Action{ID: "filter"},
-				Choices: []wire.Choice{{Value: "", Title: "全部区域"}}}
+			f := &wire.Filter{Name: "area", Title: t.filterAreaTitle, Value: st.Area, Action: wire.Action{ID: "filter"},
+				Choices: []wire.Choice{{Value: "", Title: t.filterAllAreas}}}
 			if hm.ByType {
-				f.Title, f.Choices[0].Title = "类型", "全部类型"
+				f.Title, f.Choices[0].Title = t.filterTypeTitle, t.filterAllTypes
 			}
 			for _, ar := range hm.Areas {
 				f.Choices = append(f.Choices, wire.Choice{Value: ar.ID, Title: ar.Name})
@@ -458,17 +469,17 @@ func (a *app) pageWith(ctx context.Context, r *ext.UIRequest, st pageState, fres
 	}
 	switch {
 	case st.Entity != "":
-		a.entityPage(ctx, r, hm, reg, &st, v)
+		a.entityPage(ctx, r, hm, reg, &st, v, t)
 	case st.Tab == "log":
-		a.logPage(ctx, r, hm, reg, st, v)
+		a.logPage(ctx, r, hm, reg, st, v, t)
 	case st.Tab == "auto":
-		a.autoPage(r, hm, v)
+		a.autoPage(r, hm, v, t)
 	case st.Q != "":
-		a.searchPage(r, hm, st, v)
+		a.searchPage(r, hm, st, v, t)
 	case st.Area == "":
-		a.homePage(r, hm, reg, st, v)
+		a.homePage(r, hm, reg, st, v, t)
 	default:
-		a.roomPage(r, hm, reg, st, v, tabbed)
+		a.roomPage(r, hm, reg, st, v, tabbed, t)
 	}
 	v.State = ext.EncodeState(st)
 	fitViewItems(v)
@@ -534,11 +545,11 @@ func fitViewItems(v *wire.View) {
 }
 
 // crumbs is the way back: a breadcrumb (UI version 4), a 返回 button on top before.
-func crumbs(r *ext.UIRequest, path []wire.Crumb, back string) wire.Section {
+func crumbs(r *ext.UIRequest, path []wire.Crumb, back string, t *uiTexts) wire.Section {
 	if r.UIVersion >= 4 {
 		return wire.Section{Items: []wire.Component{{Type: "breadcrumb", Crumbs: path}}}
 	}
-	return wire.Section{Items: []wire.Component{{Type: "button", Title: "返回", Action: &wire.Action{ID: back}}}}
+	return wire.Section{Items: []wire.Component{{Type: "button", Title: t.back, Action: &wire.Action{ID: back}}}}
 }
 
 func (hm *home) areaByID(id string) *Area {
@@ -619,10 +630,10 @@ func deviceRows(hm *home, reg *Registry, ar *Area) []devRow {
 	return rows
 }
 
-func footer() wire.Section {
+func footer(t *uiTexts) wire.Section {
 	return wire.Section{Items: []wire.Component{
-		{Type: "text", Text: "Home Assistant · 读于 " + time.Now().Format("15:04:05"), Style: "caption"},
-		{Type: "button", Title: "刷新", Action: &wire.Action{ID: "refresh"}}}}
+		{Type: "text", Text: t.updatedPrefix + time.Now().Format("15:04:05"), Style: "caption"},
+		{Type: "button", Title: t.refresh, Action: &wire.Action{ID: "refresh"}}}}
 }
 
 func inKind(kind string, s State) bool {
@@ -635,30 +646,30 @@ func inKind(kind string, s State) bool {
 	return true
 }
 
-func offlineRow(offline int, showing bool) []wire.Component {
+func offlineRow(offline int, showing bool, t *uiTexts) []wire.Component {
 	switch {
 	case offline > 0:
-		return []wire.Component{{Type: "row", Title: fmt.Sprintf("还有 %d 个离线的", offline), Subtitle: "点一下也列出来", Action: &wire.Action{ID: "offline"}}}
+		return []wire.Component{{Type: "row", Title: t.moreOfflineTitle(offline), Subtitle: t.showMoreOffline, Action: &wire.Action{ID: "offline"}}}
 	case showing:
-		return []wire.Component{{Type: "row", Title: "不列离线的", Action: &wire.Action{ID: "offline"}}}
+		return []wire.Component{{Type: "row", Title: t.hideOfflineShort, Action: &wire.Action{ID: "offline"}}}
 	}
 	return nil
 }
 
 // deviceRow is a device's row: its name, what matters (亮度, 室温 and 设定, 开度) and how many settings it holds, its
 // state. A light, switch, fan… that can be written turns on or off when tapped (true), unless open (st.Pick).
-func (a *app) deviceRow(hm *home, r devRow, open bool) (wire.Component, bool) {
+func (a *app) deviceRow(hm *home, r devRow, open bool, t *uiTexts) (wire.Component, bool) {
 	s := r.s
 	var sub []string
-	if d := detail(s); d != "" {
+	if d := t.detail(s); d != "" {
 		sub = append(sub, d)
 	}
 	if r.folded > 0 {
-		sub = append(sub, fmt.Sprintf("另有 %d 项", r.folded))
+		sub = append(sub, t.foldedCount(r.folded))
 	}
 	row := wire.Component{Type: "row", Key: ref("", s.EntityID), Title: clip(shortName(hm, s), 80), Subtitle: strings.Join(sub, " · "),
 		Action: openAction(s.EntityID)}
-	if text := stateText(s); text != "" {
+	if text := t.stateText(s); text != "" {
 		row.Badge = &wire.Badge{Text: clip(text, 12), Tone: stateTone(s)}
 	}
 	d := s.Domain()
@@ -676,12 +687,7 @@ func (a *app) deviceRow(hm *home, r devRow, open bool) (wire.Component, bool) {
 }
 
 func kindTitle(k string) string {
-	for _, c := range kinds {
-		if c.Value == k {
-			return c.Title
-		}
-	}
-	return k
+	return zhTexts.kindTitle(k)
 }
 
 func domainRank(d string) int {
@@ -696,9 +702,9 @@ func domainRank(d string) int {
 
 // entityRow is an entity in a list: its name, what it is and the detail, its state (a badge for devices, the value
 // for the rest).
-func entityRow(hm *home, s State, withArea bool) wire.Component {
-	sub := []string{domainName(s.Domain())}
-	if d := detail(s); d != "" {
+func entityRow(hm *home, s State, withArea bool, t *uiTexts) wire.Component {
+	sub := []string{t.domainName(s.Domain())}
+	if d := t.detail(s); d != "" {
 		sub = append(sub, d)
 	}
 	if withArea {
@@ -708,7 +714,7 @@ func entityRow(hm *home, s State, withArea bool) wire.Component {
 	}
 	row := wire.Component{Type: "row", Key: ref("", s.EntityID), Title: clip(s.Name(), 80), Subtitle: strings.Join(sub, " · "),
 		Action: openAction(s.EntityID)}
-	text := stateText(s)
+	text := t.stateText(s)
 	switch {
 	case text == "":
 	case slices.Contains(deviceDomains, s.Domain()) || s.Domain() == "binary_sensor" || s.Unavailable():
@@ -719,24 +725,24 @@ func entityRow(hm *home, s State, withArea bool) wire.Component {
 	return row
 }
 
-func searchField(q string) wire.Section {
+func searchField(q string, t *uiTexts) wire.Section {
 	return wire.Section{Items: []wire.Component{
-		{Type: "field", Name: "query", Label: "搜索", Kind: "text", Value: q, Placeholder: "客厅灯、空调、温度"},
-		{Type: "button", Title: "搜索", Action: &wire.Action{ID: "search", Submit: true}}}}
+		{Type: "field", Name: "query", Label: t.searchLabel, Kind: "text", Value: q, Placeholder: t.searchFieldHint},
+		{Type: "button", Title: t.searchButton, Action: &wire.Action{ID: "search", Submit: true}}}}
 }
 
 // entityPath is the open entity's way back: where it was opened from (动态, 自动化, a search) or its area.
-func entityPath(hm *home, st *pageState, name string) []wire.Crumb {
+func entityPath(hm *home, st *pageState, name string, t *uiTexts) []wire.Crumb {
 	back := &wire.Action{ID: "back"}
 	switch {
 	case st.Tab == "log":
-		return []wire.Crumb{{Title: "动态", Action: back}, {Title: name}}
+		return []wire.Crumb{{Title: t.activityTab, Action: back}, {Title: name}}
 	case st.Tab == "auto":
-		return []wire.Crumb{{Title: "自动化", Action: back}, {Title: name}}
+		return []wire.Crumb{{Title: t.automationsTab, Action: back}, {Title: name}}
 	case st.Q != "":
-		return []wire.Crumb{{Title: "家", Action: &wire.Action{ID: "home"}}, {Title: "搜索「" + st.Q + "」", Action: back}, {Title: name}}
+		return []wire.Crumb{{Title: t.homeTitle, Action: &wire.Action{ID: "home"}}, {Title: t.searchCrumb(st.Q), Action: back}, {Title: name}}
 	}
-	path := []wire.Crumb{{Title: "家", Action: &wire.Action{ID: "home"}}}
+	path := []wire.Crumb{{Title: t.homeTitle, Action: &wire.Action{ID: "home"}}}
 	if ar := hm.AreaOf[st.Entity]; ar != nil {
 		act := areaAction(ar.ID)
 		if st.Area == ar.ID {
@@ -749,7 +755,7 @@ func entityPath(hm *home, st *pageState, name string) []wire.Crumb {
 
 // deviceSection is the rest of s's device (its settings, diagnostics, sensors): one row saying how many, or (open)
 // a row each. false: s has no device, or nothing else on it.
-func deviceSection(hm *home, reg *Registry, s State, open bool) (wire.Section, bool) {
+func deviceSection(hm *home, reg *Registry, s State, open bool, t *uiTexts) (wire.Section, bool) {
 	if reg == nil {
 		return wire.Section{}, false
 	}
@@ -767,35 +773,30 @@ func deviceSection(hm *home, reg *Registry, s State, open bool) (wire.Section, b
 		return wire.Section{}, false
 	}
 	sort.SliceStable(sibs, func(i, j int) bool { return domainRank(sibs[i].Domain()) < domainRank(sibs[j].Domain()) })
-	dev := reg.Devices[re.DeviceID].title()
-	if dev == "" {
-		dev = "这台设备"
-	} else {
-		dev = "「" + clip(dev, 30) + "」"
-	}
+	title := t.deviceSectionTitle(reg.Devices[re.DeviceID].title(), len(sibs))
 	if !open {
 		var names []string
 		for _, x := range sibs[:min(3, len(sibs))] {
 			names = append(names, shortName(hm, x))
 		}
-		return wire.Section{Items: []wire.Component{{Type: "row", Title: fmt.Sprintf("%s的设置和其他项 · %d", dev, len(sibs)),
-			Subtitle: clip(strings.Join(names, "、"), 80), Action: &wire.Action{ID: "sub"}}}}, true
+		return wire.Section{Items: []wire.Component{{Type: "row", Title: title,
+			Subtitle: clip(strings.Join(names, t.listSep), 80), Action: &wire.Action{ID: "sub"}}}}, true
 	}
-	sec := wire.Section{Title: fmt.Sprintf("%s的设置和其他项 · %d", dev, len(sibs))}
+	sec := wire.Section{Title: title}
 	for i, x := range sibs {
 		if i == 100 {
 			break
 		}
-		row := entityRow(hm, x, false)
+		row := entityRow(hm, x, false, t)
 		switch reg.Entities[x.EntityID].EntityCategory {
 		case "config":
-			row.Subtitle = "设置 · " + row.Subtitle
+			row.Subtitle = t.cfgPrefix + row.Subtitle
 		case "diagnostic":
-			row.Subtitle = "诊断 · " + row.Subtitle
+			row.Subtitle = t.diagPrefix + row.Subtitle
 		}
 		sec.Items = append(sec.Items, row)
 	}
-	sec.Items = append(sec.Items, wire.Component{Type: "row", Title: "收起", Action: &wire.Action{ID: "sub"}})
+	sec.Items = append(sec.Items, wire.Component{Type: "row", Title: t.collapse, Action: &wire.Action{ID: "sub"}})
 	return sec, true
 }
 
@@ -819,21 +820,21 @@ func attrText(v any) string {
 }
 
 // controlSection is the entity's controls, or why there are none.
-func (a *app) controlSection(r *ext.UIRequest, s State) wire.Section {
-	sec := wire.Section{Title: "操作"}
+func (a *app) controlSection(r *ext.UIRequest, s State, t *uiTexts) wire.Section {
+	sec := wire.Section{Title: t.controlsSection}
 	d := s.Domain()
 	if err := a.canWrite(d, slices.Contains(secureDomains, d)); err != nil {
-		if len(controls(s)) > 0 || options(s) != nil {
-			sec.Items = append(sec.Items, wire.Component{Type: "text", Text: err.Error() + "：在扩展设置里加上才能操作", Style: "secondary"})
+		if len(t.controls(s)) > 0 || options(s) != nil {
+			sec.Items = append(sec.Items, wire.Component{Type: "text", Text: t.notWritableHint(err), Style: "secondary"})
 		}
 		return sec
 	}
 	if s.Unavailable() {
-		sec.Items = append(sec.Items, wire.Component{Type: "text", Text: "设备离线，现在操作不了", Style: "secondary"})
+		sec.Items = append(sec.Items, wire.Component{Type: "text", Text: t.offlineNoControl, Style: "secondary"})
 		return sec
 	}
 	secure := slices.Contains(secureDomains, d)
-	for _, c := range controls(s) {
+	for _, c := range t.controls(s) {
 		id := "svc:" + c.Service
 		if len(c.Data) > 0 {
 			b, _ := json.Marshal(c.Data)
@@ -841,7 +842,7 @@ func (a *app) controlSection(r *ext.UIRequest, s State) wire.Section {
 		}
 		act := &wire.Action{ID: id}
 		if secure || c.Role == "destructive" || d == "automation" || d == "script" || d == "scene" {
-			act.Confirm = clip(c.Title+"「"+s.Name()+"」？", 200)
+			act.Confirm = t.controlConfirm(c.Title, s.Name())
 		}
 		sec.Items = append(sec.Items, wire.Component{Type: "button", Title: c.Title, Role: c.Role, Action: act})
 	}
@@ -852,7 +853,7 @@ func (a *app) controlSection(r *ext.UIRequest, s State) wire.Section {
 			if m == s.State {
 				hasCur = true
 			}
-			choices = append(choices, wire.Choice{Value: m, Title: clip(orDash(stateNames[m]), 12)})
+			choices = append(choices, wire.Choice{Value: m, Title: clip(orDash(t.stateNames[m]), 12)})
 		}
 		if r.UIVersion >= 2 && hasCur && len(choices) >= 2 && len(choices) <= 5 {
 			sec.Items = append(sec.Items, wire.Component{Type: "segmented", Name: "hvac", Value: s.State, Choices: choices, Action: &wire.Action{ID: "hvac"}})
@@ -861,8 +862,8 @@ func (a *app) controlSection(r *ext.UIRequest, s State) wire.Section {
 			if hasCur {
 				val = s.State
 			}
-			sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "hvac", Label: "模式", Kind: "choice", Value: val, Choices: choices},
-				wire.Component{Type: "button", Title: "设成这个模式", Action: &wire.Action{ID: "hvac", Submit: true}})
+			sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "hvac", Label: t.modeLabel, Kind: "choice", Value: val, Choices: choices},
+				wire.Component{Type: "button", Title: t.setModeBtn, Action: &wire.Action{ID: "hvac", Submit: true}})
 		}
 	}
 	if opts := options(s); len(opts) > 0 {
@@ -870,23 +871,23 @@ func (a *app) controlSection(r *ext.UIRequest, s State) wire.Section {
 		for _, o := range opts {
 			choices = append(choices, wire.Choice{Value: o})
 		}
-		sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "option", Label: "选项", Kind: "choice", Value: clip(s.State, 2000), Choices: choices},
-			wire.Component{Type: "button", Title: "设成这个", Action: &wire.Action{ID: "opt", Submit: true}})
+		sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "option", Label: t.optionLabel, Kind: "choice", Value: clip(s.State, 2000), Choices: choices},
+			wire.Component{Type: "button", Title: t.applyOptionBtn, Action: &wire.Action{ID: "opt", Submit: true}})
 	}
 	if lo, hi, step, ok := numberRange(s); ok {
-		sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "value", Label: fmt.Sprintf("数值（%s–%s，步长 %s）", tidy(lo), tidy(hi), tidy(step)),
-			Kind: "number", Value: clip(s.State, 2000)}, wire.Component{Type: "button", Title: "设成这个数", Action: &wire.Action{ID: "num", Submit: true}})
+		sec.Items = append(sec.Items, wire.Component{Type: "field", Name: "value", Label: t.numberFieldLabel(lo, hi, step),
+			Kind: "number", Value: clip(s.State, 2000)}, wire.Component{Type: "button", Title: t.applyNumberBtn, Action: &wire.Action{ID: "num", Submit: true}})
 	}
 	return sec
 }
 
 // historySection is the last 24 hours: a line for a number, the last changes otherwise.
-func (a *app) historySection(ctx context.Context, s State, loc *time.Location) wire.Section {
-	sec := wire.Section{Title: "最近 24 小时"}
+func (a *app) historySection(ctx context.Context, s State, loc *time.Location, t *uiTexts) wire.Section {
+	sec := wire.Section{Title: t.last24Hours}
 	h, _, _ := a.client()
 	changes, err := h.History(ctx, s.EntityID, time.Now().Add(-24*time.Hour))
 	if err != nil {
-		sec.Items = append(sec.Items, wire.Component{Type: "text", Text: clip("读不到历史："+err.Error(), 1900), Style: "secondary"})
+		sec.Items = append(sec.Items, wire.Component{Type: "text", Text: clip(t.historyErrPrefix+t.errText(err), 1900), Style: "secondary"})
 		return sec
 	}
 	if len(changes) == 0 {
@@ -900,16 +901,16 @@ func (a *app) historySection(ctx context.Context, s State, loc *time.Location) w
 		sec.Items = append(sec.Items, wire.Component{Type: "chart", Kind: "line", Unit: clip(unit, 200), Series: []wire.ChartSeries{{Name: clip(s.Name(), 40), Points: pts}}})
 		return sec
 	}
-	t := wire.Component{Type: "table", Columns: []wire.TableColumn{{Title: "时间"}, {Title: "状态"}}}
+	tbl := wire.Component{Type: "table", Columns: []wire.TableColumn{{Title: t.timeCol}, {Title: t.stateCol}}}
 	shown := changes
 	if len(shown) > 12 {
 		shown = shown[len(shown)-12:]
 	}
 	for i := len(shown) - 1; i >= 0; i-- {
 		c := shown[i]
-		t.Rows = append(t.Rows, []string{c.At.In(loc).Format("01-02 15:04"), clip(orDash(stateText(State{EntityID: s.EntityID, State: c.State, Attributes: s.Attributes})), 2000)})
+		tbl.Rows = append(tbl.Rows, []string{c.At.In(loc).Format("01-02 15:04"), clip(orDash(t.stateText(State{EntityID: s.EntityID, State: c.State, Attributes: s.Attributes})), 2000)})
 	}
-	sec.Items = append(sec.Items, t)
+	sec.Items = append(sec.Items, tbl)
 	return sec
 }
 

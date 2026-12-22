@@ -8,15 +8,15 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // claude.auth_status (docs/assistant/onboarding.md 4.3): whether Claude Code is signed in, as the launcher runs it, without a
 // model request. The JSON parsing, key-source filtering, version comparison and profile-context decision live in
-// agentexec/claude/runflow_w9b.go; this file keeps the launcher/exec/timeout drivers and the Node profile resolution.
+// node/agentexec/claude/runflow_w9b.go; this file keeps the launcher/exec/timeout drivers and the Node profile resolution.
 
 // claudeAuthTimeout bounds one status run (an interactive zsh, then Claude Code reading its credentials, which may
 // refresh a token). The test temporarily shrinks it.

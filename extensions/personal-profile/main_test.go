@@ -82,8 +82,8 @@ func TestManifestAndHandshake(t *testing.T) {
 	if spec.ID != "personal-profile" || spec.Engines == nil || spec.Engines.ExtensionProtocol != 1 {
 		t.Fatal("expected personal-profile with extension protocol 1")
 	}
-	if spec.Version != "0.4.0" || spec.Engines.Persona != ">=202612141557" {
-		t.Fatalf("expected 0.4.0 to require Hub support for permissions.secrets, got %s on %s", spec.Version, spec.Engines.Persona)
+	if spec.Version != "0.4.1" || spec.Engines.Persona != ">=202612141557" {
+		t.Fatalf("expected 0.4.1 to require Hub support for permissions.secrets, got %s on %s", spec.Version, spec.Engines.Persona)
 	}
 	if spec.Runtime == nil || spec.Runtime.Mode != "process" || spec.Runtime.RPC != "stdio" || !slices.Equal(spec.ActivationEvents, []string{"on_call"}) {
 		t.Fatal("expected an on-demand local process speaking protocol 1 over stdio")

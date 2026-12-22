@@ -1,11 +1,16 @@
 package persona.feature.settings
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,9 +24,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -36,13 +44,21 @@ import persona.core.contracts.UIPlacementEditor
 import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.UIPlacementGroupedUndoEdit
 import persona.core.contracts.UIPlacementPresetEdit
+import persona.core.contracts.UIPlacementRecommendationChange
 import persona.core.contracts.api.SidebarNavigationStore
+import persona.core.contracts.buildOverallLayoutAdoptionEdit
 import persona.core.contracts.planCompactFocusPreset
+import persona.core.contracts.planOverallLayoutAdoption
 import persona.core.contracts.generated.UIPlacementID
+import persona.core.contracts.generated.UIPlacementLeaf
+import persona.core.contracts.generated.UIPlacementOwnerRef
+import persona.core.contracts.generated.UIPlacementRegionID
+import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JAction
 import persona.core.designsystem.JActionSheet
+import persona.core.designsystem.JCheckbox
 import persona.core.designsystem.JDialog
 import persona.core.designsystem.JGroupItem
 import persona.core.designsystem.JIcon
@@ -114,6 +130,7 @@ internal fun InterfaceLayoutSettingsPage(
             if (editor != null || hasPrompts) {
                 item("chat") { LayoutSectionHeading(R.string.settings_layout_chat) }
                 if (editor != null) {
+                    item("overall-recommendation-update") { OverallRecommendationUpdateItem(editor) }
                     item("protected-undo-placement") { ProtectedUndoPlacementItem(editor) }
                     item("compact-focus-preset") { CompactFocusPresetItem(editor) }
                     item("composer-tools-placement") { ComposerPlacementSettings(editor) }
@@ -221,6 +238,280 @@ fun ProtectedUndoPlacementItem(editor: UIPlacementEditor) {
                 style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
         }
     }
+}
+
+/**
+ * Discovers an overall recommendation update across every Android-applicable region. The row stays hidden for old
+ * Hubs without a recommendation digest, read-only connections, empty diffs and a digest the user ignored. The dialog
+ * preselects safe baseline updates and leaves override replacements unchecked; one atomic PATCH carries the confirmed
+ * leaves and any explicitly opted-in override clears, so the existing protected-undo row can restore the whole batch.
+ */
+@Composable
+internal fun OverallRecommendationUpdateItem(editor: UIPlacementEditor) {
+    val state = key(editor) { editor.state.collectAsStateWithLifecycle().value }
+    val form = placementForm()
+    val snapshot = state.snapshot
+    val plan = remember(snapshot, form) {
+        snapshot?.let { planOverallLayoutAdoption(it, form.clientScope) }
+    }
+    val context = LocalContext.current
+    val dismissals = remember(context) { OverallRecommendationDismissals(context) }
+    val owner = snapshot?.layout?.owner
+    val digest = snapshot?.recommendation?.digest.orEmpty()
+    var ignored by remember(owner, form, digest) {
+        mutableStateOf(
+            if (owner != null && digest.isNotBlank()) dismissals.isIgnored(owner, form.clientScope, digest) else false,
+        )
+    }
+    val scope = rememberCoroutineScope()
+    var saving by remember(editor) { mutableStateOf(false) }
+    var confirmOpen by remember(editor) { mutableStateOf(false) }
+    var note by remember(editor) { mutableStateOf<Int?>(null) }
+    var selectedKeys by remember(plan) {
+        mutableStateOf(
+            plan?.changes?.filter { it.defaultSelected }?.mapTo(hashSetOf()) { it.key }.orEmpty(),
+        )
+    }
+
+    if (plan == null || !plan.available || plan.isEmpty) return
+    if (state.access == UIPlacementAccess.ReadOnly || state.access == UIPlacementAccess.Unsupported) return
+    if (ignored) return
+
+    val ready = state.access == UIPlacementAccess.Ready && !saving
+    val selectionEdit = plan?.let { buildOverallLayoutAdoptionEdit(it, selectedKeys) }
+    Column {
+        JGroupItem(GroupPosition.Single) {
+            JRow(
+                stringResource(R.string.settings_layout_recommendation_update_title),
+                titleLines = 2,
+                subtitle = stringResource(
+                    R.string.settings_layout_recommendation_update_summary, plan.totalCount,
+                ),
+                subtitleLines = Int.MAX_VALUE,
+                leadingIcon = PersonaIcons.ai,
+                enabled = ready,
+                value = if (saving || state.access == UIPlacementAccess.Saving) {
+                    stringResource(R.string.settings_layout_saving)
+                } else null,
+                onClick = {
+                    note = null
+                    confirmOpen = true
+                },
+                trailing = {
+                    JIconButton(
+                        PersonaIcons.close,
+                        stringResource(R.string.settings_layout_recommendation_update_ignore),
+                        onClick = {
+                            if (owner != null) {
+                                dismissals.dismiss(owner, form.clientScope, digest)
+                                ignored = true
+                            }
+                        },
+                        enabled = !saving,
+                        raised = false,
+                        modifier = Modifier.testTag("ignore-overall-recommendation"),
+                    )
+                },
+            )
+        }
+        note?.let { noteRes ->
+            Spacer(Modifier.height(Tokens.Space.s))
+            Text(
+                stringResource(noteRes),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = PersonaTheme.type.callout,
+                color = PersonaTheme.palette.ink2,
+            )
+        }
+    }
+
+    if (confirmOpen) {
+        JDialog(
+            onDismiss = { if (!saving) confirmOpen = false },
+            title = stringResource(R.string.settings_layout_recommendation_update_dialog_title),
+            text = stringResource(R.string.settings_layout_recommendation_update_dialog_body),
+            content = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = Tokens.Size.box280)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    plan.regions.forEach { region ->
+                        Text(
+                            overallRegionTitle(region.regionId),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink,
+                        )
+                        Spacer(Modifier.height(Tokens.Space.s))
+                        region.changes.forEachIndexed { index, change ->
+                            key(change.key) {
+                                JGroupItem(GroupPosition.of(index, region.changes.size)) {
+                                    val checked = change.key in selectedKeys
+                                    JRow(
+                                        overallChangeTitle(change),
+                                        modifier = Modifier.testTag("overall-change-row-${change.key}"),
+                                        subtitle = overallChangeSubtitle(change),
+                                        titleLines = 2,
+                                        subtitleLines = Int.MAX_VALUE,
+                                        chevron = false,
+                                        role = Role.Checkbox,
+                                        enabled = !saving,
+                                        onClick = {
+                                            if (!saving) {
+                                                selectedKeys = if (checked) {
+                                                    selectedKeys - change.key
+                                                } else {
+                                                    selectedKeys + change.key
+                                                }
+                                            }
+                                        },
+                                        trailing = {
+                                            JCheckbox(
+                                                checked,
+                                                null,
+                                                enabled = !saving,
+                                                modifier = Modifier.testTag("overall-change-${change.key}"),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(Tokens.Space.m))
+                    }
+                    when {
+                        selectedKeys.isEmpty() -> Text(
+                            stringResource(R.string.settings_layout_recommendation_update_none),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink2,
+                        )
+                        selectionEdit == null -> Text(
+                            stringResource(R.string.settings_layout_recommendation_update_too_many),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink2,
+                        )
+                    }
+                }
+            },
+            confirm = stringResource(R.string.settings_layout_recommendation_update_apply) to {
+                val preview = editor.state.value.snapshot
+                if (preview != null && !saving && selectionEdit != null) {
+                    confirmOpen = false
+                    saving = true
+                    note = null
+                    scope.launch {
+                        try {
+                            val outcome = editor.adoptOverallRecommendation(preview, plan, selectedKeys)
+                            note = when (outcome) {
+                                UIPlacementEditResult.Saved -> null
+                                UIPlacementEditResult.Conflict -> R.string.settings_layout_conflict
+                                UIPlacementEditResult.Unavailable -> R.string.settings_layout_unavailable
+                                UIPlacementEditResult.Failed -> R.string.settings_layout_failed
+                            }
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }
+            },
+            confirmEnabled = selectionEdit != null && !saving,
+            confirmLoading = saving,
+        )
+    }
+}
+
+/** SharedPreferences-backed suppression for exactly one owner, client scope and recommendation digest. */
+internal class OverallRecommendationDismissals(context: Context) {
+    private val preferences = context.applicationContext
+        .getSharedPreferences("layout-recommendation-updates", Context.MODE_PRIVATE)
+
+    fun isIgnored(owner: UIPlacementOwnerRef, scope: UIPlacementScope, digest: String): Boolean =
+        preferences.getBoolean(dismissKey(owner, scope, digest), false)
+
+    fun dismiss(owner: UIPlacementOwnerRef, scope: UIPlacementScope, digest: String) {
+        preferences.edit().putBoolean(dismissKey(owner, scope, digest), true).apply()
+    }
+}
+
+internal fun dismissKey(
+    owner: UIPlacementOwnerRef,
+    scope: UIPlacementScope,
+    digest: String,
+): String = buildString {
+    for (part in listOf(owner.kind.raw, owner.hubScope, owner.managerId.raw, scope.raw, digest)) {
+        append(part.length).append(':').append(part)
+    }
+}
+
+@Composable
+private fun overallRegionTitle(regionId: UIPlacementRegionID): String {
+    val explicit = when (regionId.raw) {
+        "core/conversation.header" -> R.string.settings_layout_conversation_header
+        "core/composer.actions" -> R.string.settings_layout_composer_tools
+        "core/message.footer" -> R.string.settings_layout_message_actions
+        "core/message.process-blocks" -> R.string.settings_layout_message_process_blocks
+        "core/composer.saved-prompts" -> R.string.settings_layout_prompt_title
+        else -> null
+    }
+    val resource = explicit ?: SecondaryPlacementRegion.entries.firstOrNull { it.region.id == regionId }
+        ?.let { region ->
+            secondaryPlacementGroups.firstNotNullOfOrNull { group ->
+                group.sections.firstOrNull { (candidate, _) -> candidate == region }?.second
+            }
+        }
+    return if (resource != null) stringResource(resource) else regionId.raw.removePrefix("core/")
+}
+
+@Composable
+private fun overallChangeTitle(change: UIPlacementRecommendationChange): String {
+    val leaf = stringResource(
+        when (change.leaf) {
+            UIPlacementLeaf.Binding -> R.string.settings_layout_recommendation_leaf_binding
+            UIPlacementLeaf.Visibility -> R.string.settings_layout_recommendation_leaf_visibility
+            UIPlacementLeaf.Order -> R.string.settings_layout_recommendation_leaf_order
+            UIPlacementLeaf.Limit -> R.string.settings_layout_recommendation_leaf_limit
+            UIPlacementLeaf.Variant -> R.string.settings_layout_recommendation_leaf_variant
+            UIPlacementLeaf.Slot -> R.string.settings_layout_recommendation_leaf_slot
+            UIPlacementLeaf.EntryVariant -> R.string.settings_layout_recommendation_leaf_entry_variant
+            UIPlacementLeaf.Indent -> R.string.settings_layout_recommendation_leaf_indent
+            else -> R.string.settings_layout_recommendation_item
+        },
+    )
+    val entryId = change.entryId ?: return leaf
+    val secondary = SecondaryAction.entries.firstOrNull { it.id == entryId }
+    val entryName = if (secondary != null) {
+        stringResource(secondary.layoutLabel)
+    } else if (entryId.raw == "core/message.background-activity") {
+        stringResource(R.string.settings_layout_background_activity)
+    } else {
+        entryId.raw.substringAfterLast('.').substringAfterLast('/')
+            .split('-', '_').joinToString(" ") { part ->
+                part.replaceFirstChar { character ->
+                    if (character.isLowerCase()) character.titlecase() else character.toString()
+                }
+            }
+    }
+    return stringResource(R.string.settings_layout_recommendation_change_title, entryName, leaf)
+}
+
+@Composable
+private fun overallChangeSubtitle(change: UIPlacementRecommendationChange): String {
+    val current = recommendationValueLabel(change.currentValue) ?: "—"
+    val recommended = recommendationValueLabel(change.recommendedValue)
+    val values = if (recommended != null) "$current → $recommended" else current
+    return if (change.overwritesUserOverride) {
+        "$values\n${stringResource(R.string.settings_layout_recommendation_update_override)}"
+    } else {
+        values
+    }
+}
+
+@Composable
+private fun recommendationValueLabel(value: String?): String? = when (value) {
+    null -> null
+    "pinned" -> stringResource(R.string.settings_layout_pinned)
+    "more" -> stringResource(R.string.settings_layout_more)
+    "hidden" -> stringResource(R.string.settings_layout_hidden)
+    else -> value
 }
 
 /**

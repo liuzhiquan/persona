@@ -83,6 +83,18 @@ type RequiredScope struct {
 	Affects []string `json:"affects"`
 }
 
+// CanWrite rejects known read-only grants. Fine-grained tokens without a scope header rely on GitHub's repository
+// permissions; an unknown header therefore stays allowed and GitHub remains the authority.
+func CanWrite(scopes []string, known bool) bool {
+	_, public, _ := scopeCoverage(scopes)
+	return !known || public
+}
+
+func scopeCoverage(granted []string) (repo, public, notifications bool) {
+	repo = slices.Contains(granted, "repo")
+	return repo, repo || slices.Contains(granted, "public_repo"), repo || slices.Contains(granted, "notifications")
+}
+
 // MissingScopes are the scopes a token lacks (granted: X-OAuth-Scopes) and what goes wrong for it. repo covers
 // everything the connector does — reading private repositories' PRs, issues, comments, checks and CI logs, searching,
 // commenting and reviewing — and notifications; without it, notifications alone keeps the inbox.
@@ -108,6 +120,12 @@ func (c *Connector) Scopes() (scopes []string, known bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.scopes), c.scopesKnown
+}
+
+func (c *Connector) canWrite() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return CanWrite(c.scopes, c.scopesKnown)
 }
 
 // scopesOf reads X-OAuth-Scopes ("repo, read:org"); known is false when GitHub did not send it.

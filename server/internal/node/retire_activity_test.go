@@ -30,6 +30,7 @@ func testAutomaticStopDoesNotOvertakeInput(t *testing.T, closeTerminal bool) {
 	f.reply("session.snapshot", snapshot(nil, nil, []any{idle}, nil))
 	listSessions(t, n)
 	f.reset()
+	tok := bindReadonlyReport(t, n, "w1:p1", sidA)
 	quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 	entered := make(chan struct{})
 	var once sync.Once
@@ -88,6 +89,9 @@ func testAutomaticStopDoesNotOvertakeInput(t *testing.T, closeTerminal bool) {
 	if st, _ := n.state.get(sidA); st.StopCause.AllowsSupervisorResume() {
 		t.Fatal("a refused stop granted automatic recovery")
 	}
+	if !n.readonlyReports.Has(tok) {
+		t.Fatal("a refused stop revoked its reporting grant")
+	}
 	closesNothing(t, f)
 }
 
@@ -101,6 +105,7 @@ func TestAutomaticStopRechecksFreshRuntimeAndInputGrace(t *testing.T) {
 			f.reply("session.snapshot", snapshot(nil, nil, []any{idle}, nil))
 			listSessions(t, n)
 			f.reset()
+			tok := bindReadonlyReport(t, n, "w1:p1", sidA)
 			quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -140,9 +145,15 @@ func TestAutomaticStopRechecksFreshRuntimeAndInputGrace(t *testing.T) {
 				if st, _ := n.state.get(sidA); st.StopCause != wantCause {
 					t.Fatalf("confirmed stop lost its provenance: %v, want %v", st.StopCause, wantCause)
 				}
+				if n.readonlyReports.Has(tok) {
+					t.Fatal("a confirmed stop kept its reporting grant")
+				}
 			} else {
 				if err == nil || len(f.trace("pane.send_keys")) != 0 {
 					t.Fatalf("refused stop sent an interrupt: %v, keys=%v", err, f.trace("pane.send_keys"))
+				}
+				if !n.readonlyReports.Has(tok) {
+					t.Fatal("a refused stop revoked its reporting grant")
 				}
 				if change == "cancelled" && !errors.Is(err, context.Canceled) {
 					t.Fatalf("cancelled stop: %v", err)

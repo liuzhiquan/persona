@@ -24,6 +24,7 @@ const (
 	PromptContextDedupKey        = "assistant.prompt_context_dedup"
 	ParkWatchAutoApproveKey      = "assistant.park_watch_auto_approve"
 	DeliveryGateKey              = "assistant.delivery_gate"
+	ExternalDeployVerifiersKey   = "assistant.delivery.external_deploy_verifiers"
 	DoneNeedsDeliveryKey         = "assistant.done_needs_delivery"
 	CapabilityPinningKey         = "assistant.capability_pinning"
 	CapabilityUsageKey           = "assistant.capability_usage"
@@ -255,6 +256,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"task badges, and the main conversation is told when one is done, waits for the user or fails instead; off: they notify like any agent. " +
 				"Applies to tasks opened from now on",
 			Value: "true or false",
+		},
+		"assistant.daemon_alert_targets": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_daemon_alert_targets"),
+			About: "Explicit conversation ids allowed to receive personad daemon-alert wake requests. Empty denies every alert. " +
+				"Only active, non-Space, non-outside direction supervisors are eligible; main, ordinary, guest, background, archived and side conversations are refused",
+			Value: "JSON array of conversation ids, or a comma-separated string",
 		},
 		"assistant.promise_check": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_promise_check"),
@@ -632,6 +639,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"merged (default): wait for delivery PRs to merge and related issues to close. live: also verify deployment. " +
 				"off: no global requirement. Stricter task commitments still apply. Tasks without code delivery are unaffected. Changes require owner confirmation.",
 			Value: "off, merged or live",
+		},
+		ExternalDeployVerifiersKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_external_deploy_verifiers"),
+			About: "Use installed deployment verifier extensions for live delivery reviews and to wait for external deployments. Live reviews require a single matching environment. External waits name their environment explicitly.",
+			Value: "true or false (default false)",
 		},
 		DoneNeedsDeliveryKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_done_needs_delivery"),
@@ -1301,6 +1313,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.conversation_topics_context":         "title_conversation_topics_context",
 	"assistant.conversation_topics_auto":            "title_conversation_topics_auto",
 	"assistant.main_tasks_quiet":                    "title_main_tasks_quiet",
+	"assistant.daemon_alert_targets":                "title_daemon_alert_targets",
 	"assistant.promise_check":                       "title_promise_check",
 	"assistant.supervised_tasks_quiet_unread":       "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact":                   "title_idle_auto_compact",
@@ -1335,6 +1348,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.recording_audio_days":                "title_recording_audio_days",
 	"assistant.recording_text_days":                 "title_recording_text_days",
 	DeliveryGateKey:                                 "title_delivery_gate",
+	ExternalDeployVerifiersKey:                      "title_external_deploy_verifiers",
 	DoneNeedsDeliveryKey:                            "title_done_needs_delivery",
 	"assistant.review_sample_percent":               "title_review_sample_percent",
 	"assistant.leaders":                             "title_leaders",

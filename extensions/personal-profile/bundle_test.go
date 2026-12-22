@@ -787,6 +787,74 @@ func TestBundleOverviewLocaleAndClearTitles(t *testing.T) {
 	}
 }
 
+func TestBundlePresetSchemaIsLocalized(t *testing.T) {
+	app := testBundle(t, nil)
+	for _, tc := range []struct {
+		locale   string
+		docType  string
+		bank     string
+		network  string
+		issue    string
+		birthday string
+	}{
+		{"zh-Hans", "护照", "招商银行", "银联 UnionPay", "签发日期", "生日"},
+		{"en", "Passport", "HSBC", "Mastercard", "Issue Date", "Birthday"},
+		{"ja", "パスポート", "HSBC", "JCB", "発行日", "誕生日"},
+	} {
+		res, err := app.bundleQuery(t.Context(), &ext.QueryRequest{UIQueryParams: wire.UIQueryParams{
+			Query: "overview", Params: json.RawMessage(`{}`), Locale: tc.locale, ViewerDeviceID: testDeviceID,
+		}})
+		if err != nil {
+			t.Fatalf("locale %s: %v", tc.locale, err)
+		}
+		var overview bundleOverview
+		if err := json.Unmarshal(res.Data, &overview); err != nil {
+			t.Fatal(err)
+		}
+		templates := map[string]bundleTemplate{}
+		for _, tmpl := range overview.Templates {
+			templates[tmpl.ID] = tmpl
+		}
+		docFields := map[string]bundleFieldSpec{}
+		for _, field := range templates["document"].Fields {
+			docFields[field.Key] = field
+		}
+		docType := docFields["doc_type"]
+		if !docType.AllowCustom || docType.Widget != "select" || !slices.Contains(docType.Options, tc.docType) || docType.Placeholder == "" {
+			t.Errorf("%s doc_type schema: %+v", tc.locale, docType)
+		}
+		if issue := docFields["issue_date"]; issue.Label != tc.issue || strings.Contains(issue.Label, "YYYY-MM-DD") || issue.Placeholder != "YYYY-MM-DD" {
+			t.Errorf("%s issue_date: %+v", tc.locale, issue)
+		}
+		birthday := map[string]bundleFieldSpec{}
+		for _, field := range templates["key_contact"].Fields {
+			birthday[field.Key] = field
+		}
+		if got := birthday["birthday"]; got.Label != tc.birthday || strings.Contains(got.Label, "YYYY-MM-DD") {
+			t.Errorf("%s birthday: %+v", tc.locale, got)
+		}
+		var bankTypeIndex, networkIndex = -1, -1
+		for i, field := range templates["bank_card"].Fields {
+			switch field.Key {
+			case "bank":
+				if !field.AllowCustom || !slices.Contains(field.Options, tc.bank) {
+					t.Errorf("%s bank options: %+v", tc.locale, field)
+				}
+			case "card_type":
+				bankTypeIndex = i
+			case "card_network":
+				networkIndex = i
+				if !field.AllowCustom || field.DefaultLevel != vault.L1 || !slices.Contains(field.Options, tc.network) || field.Placeholder == "" {
+					t.Errorf("%s card_network: %+v", tc.locale, field)
+				}
+			}
+		}
+		if networkIndex != bankTypeIndex+1 || bankTypeIndex < 0 {
+			t.Errorf("%s card_network must immediately follow card_type: type=%d network=%d", tc.locale, bankTypeIndex, networkIndex)
+		}
+	}
+}
+
 func TestBundleCustomTypes(t *testing.T) {
 	app := testBundle(t, nil)
 	const fields = `"fields":[{"key":"name","label":"Device","widget":"text","default_sensitivity":1},{"key":"plan","label":"Plan","widget":"select","options":["A","B"]},{"key":"ends","label":"Ends","widget":"date","expiry_alert":true},{"key":"serial","label":"Serial","widget":"number","default_sensitivity":3}]`

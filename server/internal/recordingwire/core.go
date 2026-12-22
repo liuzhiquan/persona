@@ -302,6 +302,7 @@ type CalendarItem struct {
 	ID     ItemID
 	Title  string
 	At     time.Time
+	EndAt  time.Time
 	Folded bool
 }
 

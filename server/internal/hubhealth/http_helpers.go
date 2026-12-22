@@ -13,8 +13,19 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/causaltrace"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
+
+// TraceRequest is AdoptRequestTrace, then the hub's span for the request (telemetry.Request), with the request's causal
+// slot following that span when the hub traces it (causaltrace.RequestSlot.Follow): the trace the request's calls
+// carry on (a manager answering it) names the hub's span, sampled, and an untraced request's, unsampled (#38442).
+func TraceRequest(w http.ResponseWriter, r *http.Request, ownDevice, pattern string) (*http.Request, func(status int)) {
+	AdoptRequestTrace(w, r, ownDevice, pattern)
+	r, done := telemetry.Request(r, ownDevice, pattern)
+	causaltrace.SlotOf(r.Context()).Follow(telemetry.SampledSpanID(r.Context()))
+	return r, done
+}
 
 // AdoptRequestTrace updates the request's causal RequestSlot after authentication and emits X-Persona-Trace-Id.
 // Caller traceparent and X-Persona-Lineage-Id headers are trusted ONLY when ownDevice is non-empty and single-valued.

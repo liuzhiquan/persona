@@ -188,3 +188,33 @@ func TestP1B1CheckStillRejectsMismatchedRecommendAndIrreversibleMissingBrief(t *
 		t.Fatalf("irreversible ask without decision brief err = %v, want brief fields required", err)
 	}
 }
+
+func TestRoutineOwnerBriefValidatesOnlySuppliedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, want string
+	}{
+		{"omitted", "", ""},
+		{"prior only", `"prior_decision":"none",`, ""},
+		{"change only", `"new_context":"Tests passed",`, ""},
+		{"no recommendation", `"prior_decision":"none","new_context":"Tests passed",`, ""},
+		{"placeholder prior", `"prior_decision":"TBD",`, "prior_decision"},
+		{"empty change", `"new_context":"",`, "new_context"},
+		{"null prior", `"prior_decision":null,`, "prior_decision"},
+		{"non-text change", `"new_context":42,`, "new_context"},
+		{"placeholder change", `"new_context":"no change",`, "new_context"},
+		{"repeats prior", `"prior_decision":"Ship later","new_context":"Ship LATER!",`, "new_context"},
+		{"repeats question", `"new_context":"Ship NOW!",`, "new_context"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(`{"why_owner":"priority",` + tc.fields + `"questions":[{"question":"Ship now?","options":[{"label":"Ship"},{"label":"Wait"}]}]}`)
+			a, _, _, report := Parse(raw, time.Now())
+			if err := report.Err(); err != nil {
+				t.Fatal(err)
+			}
+			err := Check(t.Context(), raw, a, report, func() error { return nil })
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("Check = %v, want finding %q", err, tc.want)
+			}
+		})
+	}
+}

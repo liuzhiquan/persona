@@ -65,6 +65,9 @@ func TestAPIOwnerDoesNotLetWildcardTakeLiteralRecordingRoute(t *testing.T) {
 	if owner, api := APIOwner("", manager, reporters, lookup, "recordings", http.MethodPut, literal); owner != "" || api != nil {
 		t.Fatalf("wildcard selected literal route: owner=%q api=%+v", owner, api)
 	}
+	if owner, api := APIOwner("", manager, reporters, lookup, "recordings", http.MethodPut, "/api/v1/recordings/%64ay-audio-upload"); owner != "" || api != nil {
+		t.Fatalf("encoded literal bypassed Core route priority: owner=%q api=%+v", owner, api)
+	}
 	if owner, api := APIOwner("", manager, reporters, lookup, "recordings", http.MethodPut, "/api/v1/recordings/rec-1"); owner != manager || api == nil {
 		t.Fatalf("ordinary recording selected owner=%q api=%+v", owner, api)
 	}

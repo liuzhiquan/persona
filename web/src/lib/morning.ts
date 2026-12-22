@@ -32,14 +32,35 @@ export function latestBrief(feeds: readonly (readonly FeedItem[] | undefined)[],
   return best?.body as BriefBody | undefined;
 }
 
-export type RecapRow = { key: string; ok: boolean; title: string; at?: string; why?: string };
+/** `stopped`: a routine run that did not go through while that routine is switched off now. It stays in the list as
+ *  history but is not something to see to, so the page neither counts nor colours it as a failure. */
+export type RecapRow = { key: string; ok: boolean; title: string; at?: string; why?: string; stopped?: boolean };
 
 /** Since yesterday, newest first: the to-dos the brief says were done and what did not go through (a routine, a task's
- *  start). Without a brief, the Today card's: what was done (no times there) and what failed. */
-export function recapRows(brief: BriefBody | undefined, today: TodayBody | undefined): RecapRow[] {
+ *  start). Without a brief, the Today card's: what was done (no times there) and what failed. `routines`, when read,
+ *  marks the failed runs of routines that are off now as `stopped`. */
+export function recapRows(brief: BriefBody | undefined, today: TodayBody | undefined, routines: readonly Pick<Task, "id" | "enabled">[] = []): RecapRow[] {
+  const off = new Set(routines.filter((r) => r.enabled === false).map((r) => r.id));
   const done: RecapRow[] = brief ? brief.done.map((x) => ({ key: `done:${x.id}`, ok: true, title: x.title, at: x.at })) : (today?.done ?? []).map((x) => ({ key: `done:${x.id}`, ok: true, title: x.title }));
-  const failed: RecapRow[] = (brief?.failed ?? today?.failed ?? []).map((x) => ({ key: `failed:${x.kind}:${x.id}:${x.at}`, ok: false, title: x.title, at: x.at, why: x.why?.trim() || undefined }));
+  const failed: RecapRow[] = (brief?.failed ?? today?.failed ?? []).map((x) => ({
+    key: `failed:${x.kind}:${x.id}:${x.at}`,
+    ok: false,
+    title: x.title,
+    at: x.at,
+    why: x.why?.trim() || undefined,
+    ...(x.kind === "routine" && off.has(x.id) ? { stopped: true } : {}),
+  }));
   return [...done, ...failed].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+}
+
+/** Which local day a recap row's moment falls on, against now (the browser's time zone, as its clock is shown):
+ *  the "Since yesterday" list spans two days, so a time alone cannot tell this morning from last night. */
+export function recapDay(at: string | undefined, now: Date): "today" | "yesterday" | "earlier" | undefined {
+  const ms = at ? Date.parse(at) : NaN;
+  if (!Number.isFinite(ms)) return undefined;
+  const d = new Date(ms);
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / DAY_MS);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : "earlier";
 }
 
 export type Due = "overdue" | "today" | "soon" | "later";

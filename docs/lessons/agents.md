@@ -1127,9 +1127,13 @@ Measured with `claude plugin … --json` in throwaway `CLAUDE_CONFIG_DIR`s while
   `claude plugin list --json` plus `claude plugin marketplace list --json` showing that plugin on at the bundled
   version from the node's own folder, whose files are compared with the bundle. The screen is read again right before
   the key goes, so a dialog that changed in between is not answered.
-- The free-text field trap: the question picker's parser reads the choice above "Chat about this" as
-  AskUserQuestion's free-text field with typed text in it (`screen.typedOption`), so "Turn it on" arrives as
-  `Kind: type_something, Text: "Turn it on"` rather than as its label. Matching on the label alone never fired.
+- The free-text field trap: the question picker's parser used to read the choice above "Chat about this" as
+  AskUserQuestion's free-text field with typed text in it by its place alone, so "Turn it on" arrived as
+  `Kind: type_something, Text: "Turn it on"` and the card offered it as a row to type into (#38023). Claude Code asks
+  its own questions with the same picker and no field, so `screen.freeText` now takes that place for the field only
+  when it is labelled "Type something" or the dialog shows it has one (check boxes, the tab bar, the "ctrl+g to edit
+  in Vim" hint). Not captured yet: a one-question, single-choice field with typed text and the cursor elsewhere. If
+  Claude Code shows no hint there, that text reads as a choice, since nothing else on the screen tells it from one.
 
 ## A plugin update reaches only sessions that start again; the inbox can lose a message silently (2026-11-22)
 
@@ -2963,7 +2967,7 @@ Once every conversation ran in a runner, the node's test fixtures had to change 
 ## Cursor CLI panes: hooks, approvals and what herdr sees
 
 Checked against cursor-agent 2026.12.04 and herdr 0.9.5 while linking Persona's Cursor panes to their conversations
-(`server/internal/agentexec/cursor/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
+(`server/internal/node/agentexec/cursor/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
 
 - **A `beforeShellExecution` hook that answers `allow` does not skip Cursor's own allowlist.** Only `skipApproval`
   skips it; `allow` just adds no requirement, `ask` forces the box and `deny` refuses. A hook can be the only gate only
@@ -3047,3 +3051,12 @@ published idle row. Include that change in the session list key even when no rec
   footer changes between versions (2.1.325: `←/→ to adjust · Enter to confirm · s for this session only · Esc to
   cancel`), so recognise it by the `Effort` heading and the `←/→ … adjust … Esc … cancel` footer, not by the keys in
   between.
+
+## A host without colors refuses every colored read (2026-12-22, herdr-core 0.1.16)
+
+A first message held back by Claude Code's trust dialog was never typed after the user answered it: each look at the
+input box was a colored read, which a herdr-core without `resize_notifications` always refuses, and a refused read
+counted as "not ready yet". The session stayed listed as blocked by a dialog no longer on screen, with an empty
+screen card. A send from the phone worked, because it falls back to the plain screen. So a check that waits on
+`readPaneANSI` asks `plainScreen(pane)` first and reads the plain screen there, where any text in the box but the
+new-session tip counts as a draft.

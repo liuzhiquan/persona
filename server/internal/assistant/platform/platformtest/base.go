@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,6 +49,7 @@ var (
 	_ platform.Routes        = (*FakeBase)(nil)
 	_ platform.SessionLookup = (*FakeBase)(nil)
 	_ platform.Request       = (*FakeBase)(nil)
+	_ platform.ModelSource   = (*FakeBase)(nil)
 )
 
 // NewBase is a FakeBase on a new MemStore, in UTC, with no machines, whose run ends with the test and whose log goes
@@ -335,6 +337,11 @@ func (b *FakeBase) NodeSession(machine, id string) (proto.Session, bool) {
 // DecoratedSession is machine's session sid: a fake decorates nothing, so it is the row NodeSession gives.
 func (b *FakeBase) DecoratedSession(machine, sid string) (proto.Session, bool) {
 	return b.NodeSession(machine, sid)
+}
+
+// ConversationModelSource returns an empty attribution source by default; component tests override it as needed.
+func (b *FakeBase) ConversationModelSource(context.Context, string, string) modelhttp.Source {
+	return modelhttp.Source{}
 }
 
 // RequestLang is the language r asks for (its context, then its header), else the user's, as the Service reads it.

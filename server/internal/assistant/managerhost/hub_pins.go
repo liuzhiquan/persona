@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // ExternalHub resolves the hub URL and optional SPKI pin(s) for an assistant process not bound via manager.json.
@@ -348,15 +349,17 @@ func EntryDeadline(ctx context.Context, err error) error {
 	return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
 }
 
-// ServeRelayedHTTP executes a hub-relayed HTTPRequest against handler s and records the HTTPResponse.
+// ServeRelayedHTTP executes a hub-relayed HTTPRequest against handler s and records the HTTPResponse. In the trace
+// the hub's call carried it is a span (telemetry.Relayed, #38442), named by its route once a route answers it.
 func ServeRelayedHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest, withLang func(*http.Request) *http.Request, fallback func(context.Context) i18n.Lang) (assistantwire.HTTPResponse, error) {
 	target := p.Path
 	if p.Query != "" {
 		target += "?" + p.Query
 	}
-	ctx = p.WithContext(ctx)
+	ctx, done := telemetry.Relayed(p.WithContext(ctx), rpc.CallerTrace(ctx))
 	r, err := http.NewRequestWithContext(ctx, p.Method, target, bytes.NewReader(p.Body))
 	if err != nil {
+		done(http.StatusBadRequest)
 		return assistantwire.HTTPResponse{}, &rpc.Error{Code: bus.CodeInvalidParams, Message: err.Error()}
 	}
 	r.Header = p.CanonicalHeader()
@@ -380,6 +383,7 @@ func ServeRelayedHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPR
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
+	done(w.status)
 	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, AssistantShareAuthority: w.assistantShareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}.WithBodyGzip(p.AcceptBodyGzip), nil
 }
 

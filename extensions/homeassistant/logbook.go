@@ -235,13 +235,17 @@ func lastState(hm *home, kept []LogEntry, entity string) string {
 }
 
 func entryState(hm *home, e LogEntry) string {
+	return entryStateL(hm, e, zhTexts)
+}
+
+func entryStateL(hm *home, e LogEntry, t *uiTexts) string {
 	if e.State == "" {
 		return e.Message
 	}
 	s := hm.ByID[e.EntityID]
 	s.EntityID, s.State = e.EntityID, e.State
-	if t := stateText(s); t != "" {
-		return t
+	if st := t.stateText(s); st != "" {
+		return st
 	}
 	return e.State
 }
@@ -281,31 +285,35 @@ func logLine(hm *home, e LogEntry) string {
 // entryStateText is what an entry says happened, in words: a scene's timestamp is 运行, a tracker's last-seen is
 // 位置更新, and Home Assistant's English log messages for automations and scripts read in Chinese.
 func entryStateText(hm *home, e LogEntry) string {
-	st := entryState(hm, e)
+	return entryStateTextL(hm, e, zhTexts)
+}
+
+func entryStateTextL(hm *home, e LogEntry, t *uiTexts) string {
+	st := entryStateL(hm, e, t)
 	if st == "" {
 		return ""
 	}
 	if _, err := time.Parse(time.RFC3339Nano, st); err == nil {
 		switch hm.ByID[e.EntityID].Domain() {
 		case "scene":
-			return "运行"
+			return t.logActionRun
 		case "person", "device_tracker":
-			return "位置更新"
+			return t.logActionLoc
 		}
-		return "更新"
+		return t.logActionUpdated
 	}
 	if s, ok := hm.ByID[e.EntityID]; ok {
 		switch s.Domain() {
 		case "automation":
 			if strings.Contains(strings.ToLower(st), "triggered") {
-				return "被触发"
+				return t.logAutoTriggered
 			}
 		case "script":
 			switch {
 			case strings.Contains(strings.ToLower(st), "started"):
-				return "开始运行"
+				return t.logScriptStart
 			case strings.Contains(strings.ToLower(st), "finished"):
-				return "运行结束"
+				return t.logScriptFinish
 			}
 		}
 	}
@@ -314,8 +322,12 @@ func entryStateText(hm *home, e LogEntry) string {
 
 // logParts is an entry's pieces: who and what ("客厅灯 → 开"), its area, and what made it happen ("由自动化「夜灯」").
 func logParts(hm *home, e LogEntry) (what, where, by string) {
+	return logPartsL(hm, e, zhTexts)
+}
+
+func logPartsL(hm *home, e LogEntry, t *uiTexts) (what, where, by string) {
 	what = logName(hm, e)
-	if st := entryStateText(hm, e); st != "" {
+	if st := entryStateTextL(hm, e, t); st != "" {
 		if e.State != "" {
 			what += " → " + st
 		} else {
@@ -328,11 +340,11 @@ func logParts(hm *home, e LogEntry) (what, where, by string) {
 		if s, ok := hm.ByID[e.ContextEntity]; ok {
 			name = s.Name()
 		}
-		by = "由" + domainName(strings.SplitN(e.ContextEntity, ".", 2)[0]) + "「" + orDash(name) + "」"
+		by = t.logByDomain(strings.SplitN(e.ContextEntity, ".", 2)[0], name)
 	case e.ContextUser != "" && e.ContextDomain != "":
-		by = "有人调用了 " + e.ContextDomain + "." + e.ContextSvc
+		by = t.logByService(e.ContextDomain, e.ContextSvc)
 	case e.ContextUser != "":
-		by = "有人操作"
+		by = t.logManual
 	}
 	return what, hm.areaName(e.EntityID), by
 }

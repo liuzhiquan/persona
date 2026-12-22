@@ -79,6 +79,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  history.replaceState(null, "", "/settings?tab=memory");
   await initI18n("en");
   setToken("synthetic-quality-user");
   vi.mocked(toast).mockClear();
@@ -91,6 +92,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setToken("");
+  history.replaceState(null, "", "/settings");
   vi.unstubAllGlobals();
 });
 
@@ -106,6 +108,42 @@ function buttonWithText(text: string): HTMLButtonElement {
   );
   if (!el) throw new Error(`Missing button containing "${text}"`);
   return el;
+}
+
+function qualityGroup() {
+  const group = host.querySelector<HTMLElement>('[data-settings-group="memory-quality"]');
+  expect(group).not.toBeNull();
+  return group!;
+}
+
+function qualityToggle() {
+  const toggle = qualityGroup().querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]');
+  expect(toggle).not.toBeNull();
+  return toggle!;
+}
+
+function expectQualityOpen(open: boolean) {
+  expect(qualityToggle().getAttribute("aria-expanded")).toBe(String(open));
+  const body = qualityGroup().querySelector(".rounded-card");
+  expect(body).not.toBeNull();
+  expect(body!.closest("[inert]") !== null).toBe(!open);
+}
+
+async function expandQuality() {
+  if (qualityToggle().getAttribute("aria-expanded") !== "true") {
+    await act(async () => qualityToggle().click());
+    await flush();
+  }
+  expectQualityOpen(true);
+}
+
+async function foldQuality() {
+  await act(async () => qualityToggle().click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await flush();
+  expectQualityOpen(false);
 }
 
 describe("MemoryQualityControls", () => {
@@ -148,14 +186,20 @@ describe("MemoryQualityControls", () => {
     );
     await flush();
 
-    // Primary 4 switches start off; secondary switches stay folded until opened.
+    // The expert group starts folded. One outer click reveals every primary and secondary control.
+    expectQualityOpen(false);
+    await expandQuality();
+    expect(qualityGroup().querySelectorAll('button[aria-expanded]')).toHaveLength(1);
+    expect(qualityGroup().querySelector("h3")?.textContent).toBe("More recall and summary options");
+
+    // Primary 4 switches start off; secondary switches are present without a second fold.
     expect(host.textContent).toContain("Long-term memory quality");
     expect(host.textContent).toContain("Default");
     expect(switchByRow("memory-quality-repeat-memory-cooldown").getAttribute("aria-checked")).toBe("false");
     expect(switchByRow("memory-quality-preference-source-evidence").getAttribute("aria-checked")).toBe("false");
     expect(switchByRow("memory-quality-task-outcome-evidence").getAttribute("aria-checked")).toBe("false");
     expect(switchByRow("memory-quality-style-regression-gate").getAttribute("aria-checked")).toBe("false");
-    expect(host.querySelector('[data-settings-row="memory-quality-quality-report"]')).toBeNull();
+    expect(host.querySelector('[data-settings-row="memory-quality-quality-report"]')?.closest("[inert]")).toBeNull();
     expect(reportCalls).toBe(0);
 
     // Toggle a primary switch ON -> full 8-field snapshot sent via PUT.
@@ -169,11 +213,7 @@ describe("MemoryQualityControls", () => {
     expect(host.textContent).toContain("1 on");
     expect(onSettingsChanged).toHaveBeenCalledTimes(1);
 
-    // Expand secondary switches and turn on quality_report -> automatically fetches live replay summary.
-    await act(async () => {
-      buttonWithText("More recall and summary options").click();
-    });
-    await flush();
+    // Turn on quality_report without a second disclosure -> automatically fetch the live replay summary.
     await act(async () => {
       switchByRow("memory-quality-quality-report").click();
     });
@@ -235,6 +275,8 @@ describe("MemoryQualityControls", () => {
     );
     await flush();
     const box = host.querySelector('[data-testid="memory-quality-readonly"]')!;
+    expectQualityOpen(true);
+    expect(box.closest("[inert]")).toBeNull();
     expect(box.textContent).toContain("read-only access");
     expect(host.textContent).toContain("Read-only");
     expect(host.querySelector('[role="switch"]')).toBeNull();
@@ -273,6 +315,7 @@ describe("MemoryQualityControls", () => {
       ),
     );
     await flush();
+    await expandQuality();
 
     // Rapid double-click sends only 1 PUT while in flight.
     const sw = switchByRow("memory-quality-task-outcome-evidence");
@@ -348,7 +391,7 @@ describe("MemoryQualityControls", () => {
       root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
     );
     await flush();
-    await act(async () => buttonWithText("More recall and summary options").click());
+    await expandQuality();
     await act(async () => switchByRow("memory-quality-quality-report").click());
     await flush();
 
@@ -401,6 +444,7 @@ describe("MemoryQualityControls", () => {
       root.render(<MemoryQualityControls manager="beta" owner={owner} readOnly={false} />),
     );
     await flush();
+    await expandQuality();
     expect(switchByRow("memory-quality-style-regression-gate").getAttribute("aria-checked")).toBe("true");
 
     // 3. Switch back to alpha (ABA: resolves quickly with all-off settings).
@@ -408,6 +452,7 @@ describe("MemoryQualityControls", () => {
       root.render(<MemoryQualityControls manager="alpha" owner={owner} readOnly={false} />),
     );
     await flush();
+    await expandQuality();
     expect(switchByRow("memory-quality-preference-source-evidence").getAttribute("aria-checked")).toBe("false");
 
     // 4. Late resolution of the first alpha request must NOT overwrite current alpha state.
@@ -415,6 +460,7 @@ describe("MemoryQualityControls", () => {
       alphaResolvers[0]?.(json(alphaOn));
     });
     await flush();
+    await expandQuality();
     expect(switchByRow("memory-quality-preference-source-evidence").getAttribute("aria-checked")).toBe("false");
 
     // 5. Unmount cleanly without errors.
@@ -476,6 +522,9 @@ describe("MemoryQualityControls", () => {
       ),
     );
     await flush();
+
+    // A report error reveals the folded group without a click.
+    expectQualityOpen(true);
 
     // 503 shows Retry button; retrying into empty report shows empty state.
     expect(host.querySelector('[data-testid="memory-quality-report"]')?.textContent).toContain(
@@ -546,6 +595,7 @@ describe("MemoryQualityControls", () => {
       root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
     );
     await flush();
+    await expandQuality();
 
     const panel = host.querySelector('[data-testid="memory-quality-report"]')!;
     const cards = [...panel.querySelectorAll<HTMLDivElement>(".grid > div")];
@@ -579,8 +629,79 @@ describe("MemoryQualityControls", () => {
       root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
     );
     await flush();
+    await expandQuality();
 
     expect(host.querySelector('[data-testid="memory-quality-report"]')?.textContent).toContain(expected);
+  });
+
+  it.each([
+    "memory-quality",
+    "memory-quality-repeat-memory-cooldown",
+    "memory-quality-quality-report",
+  ])("reveals every quality control for a direct #%s link without a nested fold", async (anchor) => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(DEFAULT_MEMORY_QUALITY_SETTINGS)));
+    history.replaceState(null, "", `/settings?tab=memory#${anchor}`);
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+
+    expectQualityOpen(true);
+    expect(qualityGroup().querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    const target = anchor === "memory-quality"
+      ? qualityGroup().querySelector(".rounded-card")
+      : qualityGroup().querySelector(`[data-settings-row="${anchor}"]`);
+    expect(target).not.toBeNull();
+    expect(target!.closest("[inert]")).toBeNull();
+    expect(switchByRow("memory-quality-quality-report").closest("[inert]")).toBeNull();
+  });
+
+  it("reveals a settings load failure and respects a later manual fold during unrelated renders", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "quality unavailable" }, 503)));
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+    expectQualityOpen(true);
+    expect(qualityGroup().querySelector('[role="alert"]')?.textContent).toContain("Couldn’t load");
+
+    await foldQuality();
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+    expectQualityOpen(false);
+  });
+
+  it("reveals a save failure after a manual fold during the write, then respects the next manual fold", async () => {
+    let releasePut!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(SETTINGS_PATH) && (init?.method ?? "GET") === "PUT") {
+        return new Promise<Response>((resolve) => { releasePut = resolve; });
+      }
+      return json(DEFAULT_MEMORY_QUALITY_SETTINGS);
+    }));
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+    await expandQuality();
+
+    const control = switchByRow("memory-quality-task-outcome-evidence");
+    await act(async () => control.click());
+    expect(control.disabled).toBe(true);
+    await foldQuality();
+    await act(async () => releasePut(json({ error: "save unavailable" }, 503)));
+    await flush();
+    expectQualityOpen(true);
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("save unavailable"), "error");
+
+    await foldQuality();
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+    expectQualityOpen(false);
   });
 
   it("keeps settings-memory-quality lazy in all three locales and off startup catalogs", async () => {
@@ -600,6 +721,7 @@ describe("MemoryQualityControls", () => {
       ),
     );
     await flush();
+    await expandQuality();
     expect(host.textContent).toContain("长期记忆质量增强");
     expect(host.textContent).toContain("减少连续重复提醒");
     expect(host.textContent).toContain("偏好更新需核对原话");
@@ -611,6 +733,7 @@ describe("MemoryQualityControls", () => {
       ),
     );
     await flush();
+    await expandQuality();
     expect(host.textContent).toContain("長期メモリの品質向上");
     expect(host.textContent).toContain("同じメモリの連続表示を抑える");
   });

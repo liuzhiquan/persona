@@ -2,6 +2,7 @@ package externalsourcestore_test
 
 import (
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -238,5 +239,50 @@ func TestListAllExternalWatchesAcrossSpaces(t *testing.T) {
 	}
 	if !foundMain {
 		t.Fatalf("ListAllExternalWatches paused missing %s: %+v", mainWatch.ID, pausedOnly)
+	}
+}
+
+// The creator mark round-trips: an owner rule is the zero pair, and a visitor rule keeps its root so the wake can
+// reopen the same visitor tree.
+func TestExternalWatchCreatorMarkRoundTrips(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ref := ref{Provider: "mail", Channel: "work"}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	ownerID := w.ExternalWatchID("watch_creator_owner_" + suffix)
+	visitorID := w.ExternalWatchID("watch_creator_visitor_" + suffix)
+	t.Cleanup(func() { _ = d.DeleteExternalWatch(ctx, ownerID) })
+	t.Cleanup(func() { _ = d.DeleteExternalWatch(ctx, visitorID) })
+
+	owner, err := d.CreateExternalWatch(ctx, ownerID, w.ExternalWatchInput{
+		Title: "owner", ExternalRef: ref, OnMatch: w.ExternalWatchActionWake,
+		MachineID: "server", SessionID: "main",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.CreatorVisitor || owner.CreatorDMVisitor != "" {
+		t.Fatalf("owner rule mark = (%v, %q), want zero", owner.CreatorVisitor, owner.CreatorDMVisitor)
+	}
+
+	visitor, err := d.CreateExternalWatch(ctx, visitorID, w.ExternalWatchInput{
+		Title: "visitor", ExternalRef: ref, OnMatch: w.ExternalWatchActionWake,
+		MachineID: "server", SessionID: "visitor-chat",
+		CreatorVisitor: true, CreatorDMVisitor: "visitor-full-session",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !visitor.CreatorVisitor || visitor.CreatorDMVisitor != "visitor-full-session" {
+		t.Fatalf("visitor rule mark = (%v, %q)", visitor.CreatorVisitor, visitor.CreatorDMVisitor)
+	}
+
+	got, found, err := d.ExternalWatch(ctx, visitorID)
+	if err != nil || !found {
+		t.Fatalf("read visitor watch: found=%v err=%v", found, err)
+	}
+	if !got.CreatorVisitor || got.CreatorDMVisitor != "visitor-full-session" {
+		t.Fatalf("persisted visitor mark = (%v, %q)", got.CreatorVisitor, got.CreatorDMVisitor)
 	}
 }

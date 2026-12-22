@@ -699,18 +699,19 @@ export class PersonaHubClient {
 
   async addTodo(title) {
     const opId = randomUUID();
-    // Wave 1 (#34278): POST /tasks is the canonical Core create twin. It returns {"task":…};
-    // accept the legacy {"todo":…} envelope too. On an N-1 Hub without the twin, retry once at
-    // /todos only for a verifiable pre-handler route absence — never after a handler business
-    // refusal, which would risk creating the to-do twice (review finding on #34413).
+    // H1 (#34745): "remember a to-do" is an owner personal reminder, so POST the personal-todos
+    // module collection ({"item":…}) first. On a verifiable pre-handler route absence (module off
+    // / N-1 Hub), retry the identical create once at the legacy wide /todos collection with the
+    // same op id. Business 404/403/timeout and every handler refusal never replay, which would
+    // risk creating the to-do twice (review finding on #34413).
     try {
-      const res = await this.request('/api/v1/tasks', 'POST', { title }, opId);
-      const savedTitle = res?.task?.title || res?.todo?.title || title;
+      const res = await this.request('/api/v1/modules/personal-todos/items', 'POST', { title }, opId);
+      const savedTitle = res?.item?.title || res?.task?.title || res?.todo?.title || title;
       return `To-do saved: ${savedTitle}`;
     } catch (err) {
       if (!isLegacyTodoRouteAbsent(err)) throw err;
       const res = await this.request('/api/v1/todos', 'POST', { title }, opId);
-      const savedTitle = res?.todo?.title || res?.task?.title || title;
+      const savedTitle = res?.item?.title || res?.todo?.title || res?.task?.title || title;
       return `To-do saved: ${savedTitle}`;
     }
   }

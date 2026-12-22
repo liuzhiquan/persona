@@ -159,6 +159,8 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		os.Exit(scriptcli.FileSession(ctx, rest, os.Stdout, os.Stderr))
 	case "quiet-send":
 		os.Exit(scriptcli.QuietSend(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
+	case "daemon-alert":
+		os.Exit(scriptcli.DaemonAlert(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
 	case "decision":
 		os.Exit(scriptcli.Decision(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
 	case "ops":

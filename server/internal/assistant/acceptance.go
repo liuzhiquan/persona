@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptexpiry"
+	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -103,6 +104,10 @@ type acceptAsk struct {
 	// Answer is the durable delivery receipt for a round recorded after this change. Its presence makes retries of
 	// the same round idempotent; nil on older answered rounds.
 	Answer *decisionAnswerReceipt `json:"answer_receipt,omitempty"`
+	// Feedback is the owner feedback round currently being recovered for a user_check task. It carries the round key,
+	// text and delivery shape so a failed reopen/pipeline/feed write can resume in the same acceptance round without
+	// duplicating the rework round, feed item or Agent delivery.
+	Feedback *acceptFeedbackRound `json:"feedback_round,omitempty"`
 	// Check: the recurring schedule whose progress check raised this decision (schedule_todo.go, #11587). The option
 	// the owner takes is about the supervisor's approach, so it goes to the task's supervisor, not its Agent
 	// (checkDecided).
@@ -159,6 +164,17 @@ func acceptCardKey(id string, asked time.Time) string {
 func acceptCardDue(a *acceptAsk) bool {
 	return a != nil && !a.AskedAt.IsZero() && a.MessageID == "" && !a.NoCard && (a.AcceptedAt.IsZero() || a.BySupervisor) &&
 		a.RecheckAt.IsZero()
+}
+
+// acceptFeedbackRound is the persisted recovery state of one user_check feedback round.
+type acceptFeedbackRound = acceptfeedback.Round
+
+// pendingUserCheckFeedback returns a copy of the feedback round still awaiting completion for ask a.
+func pendingUserCheckFeedback(a *acceptAsk) *acceptFeedbackRound {
+	if a == nil {
+		return nil
+	}
+	return acceptfeedback.Pending(a.AskedAt, a.AcceptedAt, a.Feedback)
 }
 
 type acceptBook struct {
@@ -369,6 +385,11 @@ func decisionOpen(a *acceptAsk, t Todo) bool {
 // old card. A fresh needs_user review replaces that marker. Non-decision verification asks are unaffected.
 // A ReopenedAt the auto-judge's second close leaves is harmless (the new ask is younger); zero AskedAt is a claim.
 func acceptAskStale(a *acceptAsk, t Todo) bool {
+	// A feedback round with a persisted recovery marker is still open for the same-round retry; its reopened task and
+	// rewritten pipeline are recovery steps, not a new round.
+	if pendingUserCheckFeedback(a) != nil {
+		return false
+	}
 	// A saved rework review supersedes verification even if its work-round write failed.
 	if !a.AskedAt.IsZero() && !decideAsk(a) && !a.Conclusion {
 		if r := triageLatestReview(t.Supervision); r != nil && (r.Verdict != reviewAccepted || r.Cannot) && r.At.After(a.AskedAt) {

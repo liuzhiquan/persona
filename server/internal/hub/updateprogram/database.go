@@ -163,7 +163,7 @@ func AttachActiveManager(ctx context.Context, cfg *DatabaseConfig, hub *db.DB) (
 	if err != nil {
 		return nil, err
 	}
-	return db.Attach(ctx, url, db.ManagerSet)
+	return db.Attach(ctx, url, db.ManagerSet, db.WithMaxConns(1))
 }
 
 // DatabaseConfig is the root Config projection the database inspection reads. It is an alias to the unexported

@@ -137,13 +137,17 @@ func (r *Reader) query(ctx context.Context, db, sql string, out any) error {
 	cmd.Stderr = &stderr
 	raw, err := cmd.Output()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return fmt.Errorf("sqlite3 took too long: %w", ctxErr)
+			}
+			return ctxErr
+		}
 		msg := strings.ToLower(stderr.String())
 		switch {
 		case strings.Contains(msg, "authorization denied"), strings.Contains(msg, "not permitted"),
 			strings.Contains(msg, "unable to open database"):
 			return ErrNoPermission
-		case ctx.Err() != nil:
-			return fmt.Errorf("sqlite3 took too long")
 		}
 		// The error names the database's path at most, never a row.
 		return fmt.Errorf("sqlite3: %s", firstLine(stderr.String(), err))
@@ -199,17 +203,24 @@ func ints(ids []int64) string {
 	return strings.Join(parts, ",")
 }
 
+func isContextErr(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // names are this Mac's contacts, read again every few minutes.
-func (r *Reader) names(ctx context.Context) *contacts {
+func (r *Reader) names(ctx context.Context) (*contacts, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.contacts != nil && time.Since(r.loaded) < 5*time.Minute {
-		return r.contacts
+		return r.contacts, nil
 	}
 	c, err := r.loadContacts(ctx)
 	if err != nil {
+		if isContextErr(ctx, err) {
+			return nil, err
+		}
 		c = &contacts{} // no names: numbers are shown instead
 	}
 	r.contacts, r.loaded = c, time.Now()
-	return c
+	return c, nil
 }

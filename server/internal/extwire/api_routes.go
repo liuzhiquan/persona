@@ -85,7 +85,11 @@ func matchAPIPath(pattern, path string) bool {
 		if isAPIWildcard(segment) {
 			continue
 		}
-		if segment != got[i] {
+		// Compare literal route text after decoding each raw segment exactly once. Splitting happened on raw "/"
+		// above, so an encoded slash remains inside this segment instead of becoming a path separator.
+		wantLiteral, wantErr := url.PathUnescape(segment)
+		gotLiteral, gotErr := url.PathUnescape(got[i])
+		if wantErr != nil || gotErr != nil || wantLiteral != gotLiteral {
 			return false
 		}
 	}

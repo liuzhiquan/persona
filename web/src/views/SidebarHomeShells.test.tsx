@@ -4,6 +4,7 @@
 // label; with an Agent there it is one group holding the Agent and the shells, not two; it is never renamed from here;
 // herdr's own "~" workspace stays an ordinary one; and its shell lights up as the open row on the Terminal page.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
@@ -101,6 +102,7 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   setSidebarTerminals(true);
   reset();

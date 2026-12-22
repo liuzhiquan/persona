@@ -1,5 +1,10 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(Security)
 import Security
+#endif
 import Testing
 @testable import PersonaWire
 
@@ -31,6 +36,7 @@ struct SPKIPinTests {
         try #require(Data(base64Encoded: base64))
     }
 
+    #if canImport(Security)
     private static func makeTrust(der: Data) throws -> SecTrust {
         let cert = try #require(SecCertificateCreateWithData(nil, der as CFData))
         var trust: SecTrust?
@@ -70,6 +76,7 @@ struct SPKIPinTests {
             sender: DummySender()
         )
     }
+    #endif
 
     @Test func extractsAlgorithmAgnosticSPKIFingerprintsMatchingGoAndOpenSSL() throws {
         let vectors: [(String, String, String)] = [
@@ -115,15 +122,14 @@ struct SPKIPinTests {
         // High-tag-number form (0x1F).
         #expect(SPKIPin.extractSPKI(fromCertificateDER: Data([0x3F, 0x01, 0x00])) == nil)
         // Corrupt SPKI BIT STRING unused-bits octet (> 7) rejected.
+        // Locate the BIT STRING header (0x03 0x42 0x00) explicitly rather than the first 0x03 byte in SPKI,
+        // which falls inside the P-256 AlgorithmIdentifier OID (2A 86 48 CE 3D 03 01 07).
         let spki = try #require(SPKIPin.extractSPKI(fromCertificateDER: valid))
-        if let range = valid.range(of: spki), let bitStringIdx = valid[range].firstIndex(of: 0x03) {
-            var badUnusedBits = valid
-            let unusedIdx = bitStringIdx + 2 // tag 0x03, 1-byte length (0x42), then unused-bits octet
-            if unusedIdx < badUnusedBits.endIndex {
-                badUnusedBits[unusedIdx] = 0x08
-                #expect(SPKIPin.extractSPKI(fromCertificateDER: badUnusedBits) == nil)
-            }
-        }
+        let spkiRange = try #require(valid.range(of: spki))
+        let bitStringHeader = try #require(valid[spkiRange].range(of: Data([0x03, 0x42, 0x00])))
+        var badUnusedBits = valid
+        badUnusedBits[bitStringHeader.lowerBound + 2] = 0x08
+        #expect(SPKIPin.extractSPKI(fromCertificateDER: badUnusedBits) == nil)
     }
 
     @Test func validatesCanonicalBase64URLAndCodable() throws {
@@ -193,6 +199,7 @@ struct SPKIPinTests {
         #expect(soaked.applyingAnnouncement(fp: pinA.base64URL, fpNext: nil) == SPKIPinSet(primary: pinA, next: nil))
     }
 
+    #if canImport(Security)
     @Test func evaluatesTrustChallengesWithStrictOriginAndIPv6Support() throws {
         let pinA = try #require(SPKIPin(base64URL: Self.p256ExpectedFP))
         let pinB = try #require(SPKIPin(base64URL: Self.p384ExpectedFP))
@@ -246,6 +253,7 @@ struct SPKIPinTests {
         )
         #expect(basic.0 == .performDefaultHandling && basic.1 == nil)
     }
+    #endif
 
     @Test func sessionCacheReusesPerOriginAndPinSetConcurrentlyWithoutInvalidatingLiveSessions() async throws {
         let pinA = try #require(SPKIPin(base64URL: Self.p256ExpectedFP))

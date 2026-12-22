@@ -201,6 +201,12 @@ func (in *fakeInbox) setModel(m *ai.Client) {
 	in.model = m
 }
 
+func (in *fakeInbox) setPurposeModel(purpose string, m *ai.Client) {
+	in.mu.Lock()
+	in.models[purpose] = m
+	in.mu.Unlock()
+}
+
 // hubModels are the hello's models: model as manager.json's "ai", models' as the connections the purposes' categories
 // fall back to (models.go legacyModelConfig).
 func (in *fakeInbox) hubModels() HubModels {

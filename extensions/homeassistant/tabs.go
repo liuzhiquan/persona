@@ -59,16 +59,16 @@ func tabValue(st pageState, rooms []*Area) string {
 }
 
 // tabItems are the tabs: 家 (全屋 when the rooms follow it), the rooms, 动态, 自动化.
-func tabItems(rooms []*Area, alarms int) []wire.Tab {
+func tabItems(rooms []*Area, alarms int, t *uiTexts) []wire.Tab {
 	var out []wire.Tab
-	for _, c := range tabs {
+	for _, c := range t.tabChoices() {
 		tab := wire.Tab{Value: c.Value, Title: c.Title}
 		if c.Value == "home" {
 			if alarms > 0 {
 				tab.Badge = fmt.Sprint(min(alarms, 99))
 			}
 			if len(rooms) > 0 {
-				tab.Title = "全屋"
+				tab.Title = t.allHomeTab
 			}
 			out = append(out, tab)
 			for _, ar := range rooms {
@@ -117,24 +117,24 @@ func offSelection(area string, targets []State) string {
 
 // scenesRow is the row at the top of 全屋 (ar nil) or a room: 全关 when something is on there, then its scenes and
 // scripts (asking first, as their rows do). ok is false when it has none of them.
-func (a *app) scenesRow(hm *home, reg *Registry, ar *Area) (wire.Component, bool) {
+func (a *app) scenesRow(hm *home, reg *Registry, ar *Area, t *uiTexts) (wire.Component, bool) {
 	var tiles []wire.Tile
-	where, id := "全屋", ""
+	where, id := t.allOffWhereHome, ""
 	if ar != nil {
 		where, id = ar.Name, ar.ID
 	}
 	// the user's own shortcuts first (shortcuts.go), on 全屋
 	mine := map[string]bool{}
 	if ar == nil {
-		tiles = append(tiles, a.shortcutTiles(hm)...)
+		tiles = append(tiles, a.shortcutTiles(hm, t)...)
 		for _, sc := range hm.Shortcuts {
 			mine[sc.entity()] = true
 		}
 	}
 	if on := a.offTargets(hm, reg, ar); len(on) > 0 {
-		tiles = append(tiles, wire.Tile{Key: "alloff", Title: "全关", Subtitle: fmt.Sprintf("%d 个开着", len(on)), Icon: "power", Color: "gray",
+		tiles = append(tiles, wire.Tile{Key: "alloff", Title: t.allOffTitle, Subtitle: t.countOnUnits(len(on)), Icon: "power", Color: "gray",
 			Action: &wire.Action{ID: "alloff", Values: map[string]string{"area": id, "selection": offSelection(id, on)},
-				Confirm: clip(fmt.Sprintf("关掉%s开着的 %d 个灯和开关？", where, len(on)), 200)}})
+				Confirm: t.allOffConfirm(where, len(on))}})
 	}
 	ids := hm.States
 	if ar != nil {
@@ -151,16 +151,16 @@ func (a *app) scenesRow(hm *home, reg *Registry, ar *Area) (wire.Component, bool
 			len(tiles) == scenesMost {
 			continue
 		}
-		row := a.autoRow(s, a.loc())
-		t := wire.Tile{Key: ref("sc:", s.EntityID), Title: clip(shortName(hm, s), 40), Icon: entityIcon(s), Color: "amber",
+		row := a.autoRow(s, a.loc(), t)
+		tile := wire.Tile{Key: ref("sc:", s.EntityID), Title: clip(shortName(hm, s), 40), Icon: entityIcon(s), Color: "amber",
 			Active: d == "script" && s.State == "on", Action: row.Action}
 		if row.Action == nil || !strings.HasPrefix(row.Action.ID, "do") {
-			t.Action = openAction(s.EntityID)
+			tile.Action = openAction(s.EntityID)
 		}
-		tiles = append(tiles, t)
+		tiles = append(tiles, tile)
 	}
 	if ar == nil && a.canMakeShortcuts(hm) {
-		tiles = append(tiles[:min(len(tiles), scenesMost-1)], newShortcutTile())
+		tiles = append(tiles[:min(len(tiles), scenesMost-1)], newShortcutTile(t))
 	}
 	if len(tiles) == 0 {
 		return wire.Component{}, false
@@ -184,10 +184,16 @@ var offPrompts = map[string]struct{ unverified, changed error }{
 }
 
 func (extension *app) allOff(ctx context.Context, request *ext.UIRequest) (string, error) {
-	language, _, _ := strings.Cut(strings.ReplaceAll(request.Locale, "_", "-"), "-")
-	prompts, ok := offPrompts[strings.ToLower(language)]
-	if !ok {
+	t := textsFor(request.Locale)
+	language, _, _ := strings.Cut(strings.ReplaceAll(strings.TrimSpace(request.Locale), "_", "-"), "-")
+	var prompts struct{ unverified, changed error }
+	switch strings.ToLower(language) {
+	case "", "zh":
 		prompts = offPrompts["zh"]
+	case "ja":
+		prompts = offPrompts["ja"]
+	default:
+		prompts = offPrompts["en"]
 	}
 	area, selection := request.Values["area"], request.Values["selection"]
 	client, config, _ := extension.client()
@@ -240,5 +246,5 @@ func (extension *app) allOff(ctx context.Context, request *ext.UIRequest) (strin
 			return "", err
 		}
 	}
-	return fmt.Sprintf("关掉了 %d 个", len(targets)), nil
+	return t.allOffDone(len(targets)), nil
 }

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -620,7 +620,7 @@ type ccPluginPermDoneRequest struct {
 }
 
 // The Claude Code plugin session/delivery state machine lives in
-// agentexec/claude/peer (plugin_registry.go). This node-side wrapper adds the
+// node/agentexec/claude/peer (plugin_registry.go). This node-side wrapper adds the
 // process-long permission ledger (resident.PermLedger) and keeps the historical
 // lowercase names so the Node orchestration and its white-box tests read
 // unchanged. The map/HTTP/ask orchestration stays in ccplugin.go.

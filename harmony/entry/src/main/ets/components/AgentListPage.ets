@@ -3027,6 +3027,13 @@ export struct AgentListPage {
     });
   }
 
+  private foldedUnreadLabel(): string {
+    const reveal = this.workspace.revealAgentIntroducedUnread;
+    const key = this.model.isSelectiveOnlyUnread()
+      ? (reveal ? 'agents_background_unread_shown' : 'agents_background_unread_hidden')
+      : (reveal ? 'agents_agent_introduced_unread_shown' : 'agents_agent_introduced_unread_hidden');
+    return tr(key).replace('{count}', String(this.workspace.agentIntroducedUnreadCount));
+  }
   @Builder agentIntroducedUnreadRow() {
     if (this.model.hideAgentIntroducedUnread || (this.model.hideAgentIntroducedUnreadSupported && !this.model.agentIntroducedUnreadHintDismissed && !this.model.demo)) {
       ListItem() {
@@ -3035,7 +3042,7 @@ export struct AgentListPage {
             Button({ type: ButtonType.Normal }) {
               Row({ space: 10 }) {
                 SymbolGlyph(Symbols.filter).fontSize(Tokens.interfaceFontVp(15, this.environment.fontScale)).fontColor([Colors.secondary])
-                Text(tr(this.workspace.revealAgentIntroducedUnread ? 'agents_agent_introduced_unread_shown' : 'agents_agent_introduced_unread_hidden').replace('{count}', String(this.workspace.agentIntroducedUnreadCount))).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                Text(this.foldedUnreadLabel()).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                 Text(tr(this.workspace.revealAgentIntroducedUnread ? 'agents_agent_introduced_unread_hide' : 'agents_agent_introduced_unread_show')).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontWeight(FontWeight.Medium).fontColor(Colors.link).maxLines(1)
               }.width('100%').padding({ left: 16, right: 16 }).constraintSize({ minHeight: 44 })
             }.width('100%').padding(0).backgroundColor(Color.Transparent).onClick(() => { Haptics.tap(); this.workspace.toggleRevealAgentIntroducedUnread(); }).id('agents.unread.agent_introduced_filter')

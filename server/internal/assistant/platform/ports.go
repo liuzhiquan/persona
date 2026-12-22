@@ -1,9 +1,11 @@
 package platform
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,4 +43,11 @@ type SessionLookup interface {
 type Request interface {
 	// RequestLang is the language r asks for (its context, then its header), else the user's.
 	RequestLang(r *http.Request) i18n.Lang
+}
+
+// ModelSource resolves the attribution source of an existing conversation from manager records.
+// The root's *Service implements it; checkpointfork and sessionreview ask for it.
+type ModelSource interface {
+	// ConversationModelSource is the attribution source of machine's session sid.
+	ConversationModelSource(ctx context.Context, machine, sid string) modelhttp.Source
 }

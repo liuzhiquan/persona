@@ -2,6 +2,7 @@
 // The Agents block's grouping (#2812) against the store: By to-do waits for the first GET /todos instead of drawing every
 // agent under No to-do and moving it, and a hub without todos hides To-dos and shows By machine while keeping the choice.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +115,7 @@ const chooseFold = async (label: string) => {
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   sessionStorage.clear();
   reset();
   // Settings › Agents: the Filter is on for these tests (it is off until the hub says so)

@@ -13,7 +13,6 @@ import { RewoundTailRow } from './BranchHistoryViews';
 import { BeautifulSendStatus } from './BeautifulSendStatus';
 import { BeautifulSendStatusAccessory } from './BeautifulUI';
 import { AssistantCards } from './AssistantCards';
-import { QuestionWorkspace, QuestionSheet } from '../models/QuestionWorkspace';
 import { DelegatedCard } from './DelegateViews';
 import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import { AssistantFeedModel } from '../models/AssistantFeed';
@@ -78,7 +77,6 @@ export struct ConversationTranscriptList {
   @Require @Param issueEchoId: string;
   @Require @Param handPref: NativeHandPreference;
   @Require @Param edgeScrubMarks: EdgeScrubMark[];
-  @Require @Param questions: QuestionWorkspace;
   @Require @Param readingHeader: AgentReadingHeader | undefined;
   @Require @Param headerOwner: string;
   @Event onOpenCard: (itemId: string, kind: string) => void = (): void => {};
@@ -97,18 +95,15 @@ export struct ConversationTranscriptList {
   @Event onPreviewMark: (mark: EdgeScrubMark) => void = (): void => {};
   @Event onPickBranch: () => void = (): void => {};
   @Event onReanswer: (answer: DelegatedAnswer) => void = (): void => {};
-  @Event onQuestionLayout: (ready: boolean) => void = (): void => {};
   @BuilderParam notice: () => void;
   @BuilderParam welcome: () => void;
   @BuilderParam history: () => void;
   @BuilderParam latest: () => void;
-  @BuilderParam questionContent: () => void;
   @BuilderParam unreadSeparatorRow: () => void;
   @BuilderParam message: (entry: RepeatItem<ConversationLine>) => void;
   @BuilderParam questionCard: (entry: RepeatItem<ConversationLine>) => void;
   @BuilderParam workBody: (entry: RepeatItem<ConversationLine>) => void;
   @BuilderParam processHeader: (entry: RepeatItem<ConversationLine>) => void;
-  private presentedQuestion: QuestionSheet | undefined;
 
   private modelChangeReasonLabel(point: ModelChangePoint): string {
     return refusalDividerReason(
@@ -393,18 +388,6 @@ export struct ConversationTranscriptList {
       }.padding({ left: Tokens.page, right: Tokens.page }).id('chat.turn.issue')
     }.cachedCount(this.model.listCachedCount('transcript', this.environment.activePaneCount)).contentEndOffset(this.reading.transcriptEndInset()).width('100%').height('100%').id('chat.transcript')
       .onAreaChange((_old: Area, area: Area): void => this.reading.transcriptViewportChanged(Number(area.height)))
-      .bindSheet(this.questions.shown, this.questionContent(), {
-        title: { title: tr('interaction_question_reopen') }, height: SheetSize.LARGE,
-        keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, showClose: true,
-        onWillAppear: (): void => { this.presentedQuestion = this.questions.beginPresentation(); },
-        onAppear: (): void => this.onQuestionLayout(true),
-        onWillDismiss: (action: DismissSheetAction): void => this.questions.dismiss(this.presentedQuestion, (): void => action.dismiss()),
-        onDisappear: (): void => {
-          this.onQuestionLayout(false);
-          this.questions.endPresentation(this.presentedQuestion);
-          this.presentedQuestion = undefined;
-        }
-      })
       .maintainVisibleContentPosition(!this.reading.atEnd || this.photoOpen)
       .onScrollStart((): void => this.reading.startScroll())
       .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => { this.reading.userScroll(offset, source); this.reading.pullHistory(offset); })

@@ -118,7 +118,7 @@ func counted(s State) bool {
 // state, a player just started) is not offline: the device answers.
 func offline(s State) bool { return s.State == "unavailable" }
 
-func gatherHome(hm *home, reg *Registry) *homeFacts {
+func gatherHome(hm *home, reg *Registry, t *uiTexts) *homeFacts {
 	f := &homeFacts{}
 	devices := func(ar *Area, af *areaFacts) {
 		for _, dr := range deviceRows(hm, reg, ar) {
@@ -169,7 +169,7 @@ func gatherHome(hm *home, reg *Registry) *homeFacts {
 	battery, percent := map[string]bool{}, map[string]bool{}
 	if reg != nil {
 		for _, s := range hm.States {
-			if al, ok := alertOf(s); ok && al.group == "电量" && s.Domain() == "sensor" {
+			if al, ok := t.alertOf(s); ok && al.group == "电量" && s.Domain() == "sensor" {
 				percent[reg.Entities[s.EntityID].DeviceID] = true
 			}
 		}
@@ -184,7 +184,7 @@ func gatherHome(hm *home, reg *Registry) *homeFacts {
 				f.weather = &w
 			}
 		}
-		al, ok := alertOf(s)
+		al, ok := t.alertOf(s)
 		if !ok {
 			continue
 		}
@@ -400,36 +400,36 @@ func kindCounts(ss []State, sep string) string {
 }
 
 // homeStats are the overview's figures: 开着, 温度, 湿度, 室外, 需注意.
-func homeStats(hm *home, f *homeFacts) []wire.Stat {
+func homeStats(hm *home, f *homeFacts, t *uiTexts) []wire.Stat {
 	var stats []wire.Stat
 	if len(f.devices) > 0 {
-		st := wire.Stat{Label: "开着", Value: strconv.Itoa(len(f.on)), Detail: "都关着"}
+		st := wire.Stat{Label: t.statOn, Value: strconv.Itoa(len(f.on)), Detail: t.statAllOff}
 		if len(f.on) > 0 {
-			st.Detail, st.Tone = kindCounts(f.on, " · "), "positive"
+			st.Detail, st.Tone = t.kindCounts(f.on, " · "), "positive"
 		}
 		stats = append(stats, st)
 	}
-	if st, ok := airStat(hm, f, "温度", func(af *areaFacts) []float64 { return af.temp }, tempText); ok {
+	if st, ok := airStat(hm, f, t.statTemp, func(af *areaFacts) []float64 { return af.temp }, tempText, t); ok {
 		stats = append(stats, st)
 	}
-	if st, ok := airStat(hm, f, "湿度", func(af *areaFacts) []float64 { return af.humid }, humidText); ok {
+	if st, ok := airStat(hm, f, t.statHumidity, func(af *areaFacts) []float64 { return af.humid }, humidText, t); ok {
 		stats = append(stats, st)
 	}
 	if w := f.weather; w != nil {
-		t, _ := w.num("temperature")
+		temp, _ := w.num("temperature")
 		unit := w.attr("temperature_unit")
 		if unit == "" {
 			unit = tempUnit(hm)
 		}
-		if c, ok := celsius(t, unit); ok { // °C, as the rooms' are written
-			t = c
+		if c, ok := celsius(temp, unit); ok { // °C, as the rooms' are written
+			temp = c
 		}
-		st := wire.Stat{Label: "室外", Value: tidy(math.Round(t*10)/10) + "°", Detail: weatherNames[w.State]}
+		st := wire.Stat{Label: t.statOutside, Value: tidy(math.Round(temp*10)/10) + "°", Detail: t.weatherNames[w.State]}
 		if st.Detail == "" {
 			st.Detail = clip(w.State, 12)
 		}
 		if h, ok := w.num("humidity"); ok {
-			st.Detail = strings.TrimPrefix(st.Detail+" · 湿度 "+humidText(h), " · ")
+			st.Detail = strings.TrimPrefix(st.Detail+" · "+t.labelHumidity+" "+humidText(h), " · ")
 		}
 		stats = append(stats, st)
 	}
@@ -445,20 +445,20 @@ func homeStats(hm *home, f *homeFacts) []wire.Stat {
 		var parts []string
 		for _, g := range alertGroups {
 			if count[g] > 0 {
-				parts = append(parts, fmt.Sprintf("%d %s", count[g], g))
+				parts = append(parts, t.alertGroupCount(g, count[g]))
 			}
 		}
 		if len(f.offline) > 0 {
-			parts = append(parts, fmt.Sprintf("%d 离线", len(f.offline)))
+			parts = append(parts, t.offlineCountShort(len(f.offline)))
 		}
-		stats = append(stats, wire.Stat{Label: "需注意", Value: strconv.Itoa(n), Detail: strings.Join(parts, " · "), Tone: tone})
+		stats = append(stats, wire.Stat{Label: t.statAttention, Value: strconv.Itoa(n), Detail: strings.Join(parts, " · "), Tone: tone})
 	}
 	return stats
 }
 
 // airStat is the home's temperature or humidity: one area's (named, unless the areas are the device types), or the
 // areas' average with their range.
-func airStat(hm *home, f *homeFacts, label string, of func(*areaFacts) []float64, text func(float64) string) (wire.Stat, bool) {
+func airStat(hm *home, f *homeFacts, label string, of func(*areaFacts) []float64, text func(float64) string, t *uiTexts) (wire.Stat, bool) {
 	var names []string
 	var vals []float64
 	for _, af := range f.areas {
@@ -477,7 +477,7 @@ func airStat(hm *home, f *homeFacts, label string, of func(*areaFacts) []float64
 		return st, true
 	}
 	lo, hi := slices.Min(vals), slices.Max(vals)
-	detail := fmt.Sprintf("%d 个区域", len(vals))
+	detail := t.areaCount(len(vals))
 	if a, b := text(lo), text(hi); a != b {
 		detail += " " + strings.TrimSuffix(strings.TrimSuffix(a, "°"), "%") + "–" + b
 	}
@@ -501,57 +501,57 @@ func statItems(r *ext.UIRequest, stats []wire.Stat) []wire.Component {
 }
 
 // homePage is 家's overview.
-func (a *app) homePage(r *ext.UIRequest, hm *home, reg *Registry, st pageState, v *wire.View) {
-	f := gatherHome(hm, reg)
-	if sec, ok := a.homeSceneSection(r, hm, reg); ok {
+func (a *app) homePage(r *ext.UIRequest, hm *home, reg *Registry, st pageState, v *wire.View, t *uiTexts) {
+	f := gatherHome(hm, reg, t)
+	if sec, ok := a.homeSceneSection(r, hm, reg, t); ok {
 		v.Sections = append(v.Sections, sec)
 	}
 	if r.UIVersion >= 6 {
-		if row, ok := a.scenesRow(hm, reg, nil); ok {
+		if row, ok := a.scenesRow(hm, reg, nil, t); ok {
 			v.Sections = append(v.Sections, wire.Section{Items: []wire.Component{row}})
 		}
 	}
-	if stats := homeStats(hm, f); len(stats) > 0 {
+	if stats := homeStats(hm, f, t); len(stats) > 0 {
 		v.Sections = append(v.Sections, wire.Section{Items: statItems(r, stats)})
 	}
-	if sec := alertSection(r, hm, f, st); len(sec.Items) > 0 {
+	if sec := alertSection(r, hm, f, st, t); len(sec.Items) > 0 {
 		v.Sections = append(v.Sections, sec)
 	}
 	if r.UIVersion >= 6 {
 		if byRoom(hm, f) {
-			a.roomGrids(hm, reg, f, v)
+			a.roomGrids(hm, reg, f, v, t)
 		} else {
-			a.deviceTiles(hm, f, st, v)
+			a.deviceTiles(hm, f, st, v, t)
 		}
-		a.dialSection(hm, f, v)
+		a.dialSection(hm, f, v, t)
 	} else {
-		a.deviceList(r, hm, f, st, v)
+		a.deviceList(r, hm, f, st, v, t)
 	}
 	if hm.Note != "" {
 		v.Sections = append(v.Sections, wire.Section{Items: []wire.Component{{Type: "text", Text: hm.Note, Style: "secondary"}}})
 	}
 	if r.UIVersion >= 6 {
-		areaTiles(r, hm, f, st, v)
+		areaTiles(r, hm, f, st, v, t)
 	} else {
-		areaList(r, hm, f, st, v)
+		areaList(r, hm, f, st, v, t)
 	}
-	v.Sections = append(v.Sections, footer())
+	v.Sections = append(v.Sections, footer(t))
 }
 
 // alertSection is 需要注意: the alarms, then what is left open or running low, then the devices offline (st.Lost
 // unfolds them).
-func alertSection(r *ext.UIRequest, hm *home, f *homeFacts, st pageState) wire.Section {
-	sec := wire.Section{Title: fmt.Sprintf("需要注意 · %d", len(f.alerts)+len(f.offline))}
+func alertSection(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, t *uiTexts) wire.Section {
+	sec := wire.Section{Title: fmt.Sprintf("%s · %d", t.attentionTitle, len(f.alerts)+len(f.offline))}
 	for i, al := range f.alerts {
 		if i == alertsMost {
-			sec.Footer = fmt.Sprintf("只列前 %d 条，其余的在各区域里", alertsMost)
+			sec.Footer = t.alertsTruncFooter(alertsMost)
 			break
 		}
 		color := "orange"
 		if al.tone == "danger" {
 			color = "red"
 		}
-		sec.Items = append(sec.Items, lookRow(r, hm, "a:", al.s, &wire.Badge{Text: al.what, Tone: al.tone}, color))
+		sec.Items = append(sec.Items, lookRow(r, hm, "a:", al.s, &wire.Badge{Text: al.what, Tone: al.tone}, color, t))
 	}
 	off := f.offline
 	switch {
@@ -559,21 +559,21 @@ func alertSection(r *ext.UIRequest, hm *home, f *homeFacts, st pageState) wire.S
 	case len(off) == 1 || st.Lost:
 		for i, s := range off {
 			if i == offMost {
-				sec.Footer = fmt.Sprintf("只列前 %d 个离线的，用搜索找别的", offMost)
+				sec.Footer = t.offlineTruncFooter(offMost)
 				break
 			}
-			sec.Items = append(sec.Items, lookRow(r, hm, "o:", s, &wire.Badge{Text: "离线", Tone: "caution"}, "gray"))
+			sec.Items = append(sec.Items, lookRow(r, hm, "o:", s, &wire.Badge{Text: t.badgeOffline, Tone: "caution"}, "gray", t))
 		}
 		if len(off) > 1 {
-			sec.Items = append(sec.Items, wire.Component{Type: "row", Key: "offline", Title: "收起离线的设备", Action: &wire.Action{ID: "lost"}})
+			sec.Items = append(sec.Items, wire.Component{Type: "row", Key: "offline", Title: t.hideOffline, Action: &wire.Action{ID: "lost"}})
 		}
 	default:
 		var names []string
 		for _, s := range off[:min(4, len(off))] {
 			names = append(names, shortName(hm, s))
 		}
-		row := wire.Component{Type: "row", Key: "offline", Title: fmt.Sprintf("%d 个设备离线", len(off)),
-			Subtitle: clip(strings.Join(names, "、"), 80), Badge: &wire.Badge{Text: "离线", Tone: "caution"}, Action: &wire.Action{ID: "lost"}}
+		row := wire.Component{Type: "row", Key: "offline", Title: t.offlineDevicesTitle(len(off)),
+			Subtitle: clip(strings.Join(names, t.listSep), 80), Badge: &wire.Badge{Text: t.badgeOffline, Tone: "caution"}, Action: &wire.Action{ID: "lost"}}
 		if r.UIVersion >= 6 {
 			row.Icon, row.IconColor = "wifi", "gray"
 		}
@@ -583,10 +583,10 @@ func alertSection(r *ext.UIRequest, hm *home, f *homeFacts, st pageState) wire.S
 }
 
 // lookRow is an entity that needs a look: its name, where it is, the badge; a tap opens it.
-func lookRow(r *ext.UIRequest, hm *home, prefix string, s State, badge *wire.Badge, color string) wire.Component {
+func lookRow(r *ext.UIRequest, hm *home, prefix string, s State, badge *wire.Badge, color string, t *uiTexts) wire.Component {
 	where := hm.areaName(s.EntityID)
 	if where == "" || hm.ByType {
-		where = domainName(s.Domain())
+		where = t.domainName(s.Domain())
 	}
 	row := wire.Component{Type: "row", Key: ref(prefix, s.EntityID), Title: clip(shortName(hm, s), 80), Subtitle: where,
 		Badge: badge, Action: openAction(s.EntityID)}
@@ -620,49 +620,49 @@ func quickList(f *homeFacts, all bool) (shown []State, total int) {
 }
 
 // moreItems are 全部设备 (or 收起) under 设备.
-func moreItems(shown, total int, all bool) ([]wire.Component, string) {
+func moreItems(shown, total int, all bool, t *uiTexts) ([]wire.Component, string) {
 	switch {
 	case shown < total && !all:
-		return []wire.Component{{Type: "row", Key: "more", Title: fmt.Sprintf("全部设备 · %d", total),
-			Subtitle: "现在列的是开着的和前几个", Action: &wire.Action{ID: "more"}}}, ""
+		return []wire.Component{{Type: "row", Key: "more", Title: fmt.Sprintf("%s · %d", t.allDevicesTitle, total),
+			Subtitle: t.allDevicesSub, Action: &wire.Action{ID: "more"}}}, ""
 	case all && total > quickMost:
 		footer := ""
 		if shown < total {
-			footer = fmt.Sprintf("只列前 %d 个，其余的在各区域里", shown)
+			footer = t.devicesTruncFooter(shown)
 		}
-		return []wire.Component{{Type: "row", Key: "more", Title: "只看开着的和前几个", Action: &wire.Action{ID: "more"}}}, footer
+		return []wire.Component{{Type: "row", Key: "more", Title: t.showActiveOnly, Action: &wire.Action{ID: "more"}}}, footer
 	}
 	return nil, ""
 }
 
 // deviceTiles is 设备 on UI version 6: a tile each.
-func (a *app) deviceTiles(hm *home, f *homeFacts, st pageState, v *wire.View) {
+func (a *app) deviceTiles(hm *home, f *homeFacts, st pageState, v *wire.View, t *uiTexts) {
 	shown, total := quickList(f, st.All)
 	if total == 0 {
 		return
 	}
 	tiles := make([]wire.Tile, 0, len(shown))
 	for _, s := range shown {
-		tiles = append(tiles, a.deviceTile(hm, s, true))
+		tiles = append(tiles, a.deviceTileL(hm, s, true, t))
 	}
-	sec := wire.Section{Title: fmt.Sprintf("设备 · %d", total), Items: []wire.Component{{Type: "grid", Key: "devices", Tiles: tiles, MaxColumns: deviceColumns}}}
-	more, footer := moreItems(len(shown), total, st.All)
+	sec := wire.Section{Title: fmt.Sprintf("%s · %d", t.devicesTitle, total), Items: []wire.Component{{Type: "grid", Key: "devices", Tiles: tiles, MaxColumns: deviceColumns}}}
+	more, footer := moreItems(len(shown), total, st.All, t)
 	sec.Items, sec.Footer = append(sec.Items, more...), footer
 	v.Sections = append(v.Sections, sec)
 }
 
 // deviceList is 设备 before UI version 6: a row each, with its area (deviceRow: a light's or a switch's row turns it on
 // or off, unless 点按查看).
-func (a *app) deviceList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View) {
+func (a *app) deviceList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View, t *uiTexts) {
 	shown, total := quickList(f, st.All)
 	if total == 0 {
 		return
 	}
-	sec := wire.Section{Title: fmt.Sprintf("设备 · %d", total)}
+	sec := wire.Section{Title: fmt.Sprintf("%s · %d", t.devicesTitle, total)}
 	var rows []wire.Component
 	quick := false
 	for _, s := range shown {
-		row, q := a.deviceRow(hm, devRow{s: s}, st.Pick)
+		row, q := a.deviceRow(hm, devRow{s: s}, st.Pick, t)
 		quick = quick || q
 		row.Key = ref("h:", s.EntityID)
 		if n := hm.areaName(s.EntityID); n != "" && !hm.ByType {
@@ -672,7 +672,7 @@ func (a *app) deviceList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState,
 	}
 	if quick && r.UIVersion >= 2 {
 		pick := wire.Component{Type: "segmented", Name: "pick", Value: "toggle", Action: &wire.Action{ID: "pick"},
-			Choices: []wire.Choice{{Value: "toggle", Title: "点按开关"}, {Value: "open", Title: "点按查看"}}}
+			Choices: []wire.Choice{{Value: "toggle", Title: t.tapToToggle}, {Value: "open", Title: t.tapToOpen}}}
 		if st.Pick {
 			pick.Value = "open"
 		}
@@ -680,24 +680,24 @@ func (a *app) deviceList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState,
 	}
 	sec.Items = append(sec.Items, rows...)
 	if quick && r.UIVersion < 2 {
-		title := "点设备是打开它"
+		title := t.tapOpensRow
 		if st.Pick {
-			title = "点设备是开关它"
+			title = t.tapTogglesRow
 		}
 		sec.Items = append(sec.Items, wire.Component{Type: "row", Title: title, Action: &wire.Action{ID: "pick"}})
 	}
-	more, footer := moreItems(len(shown), total, st.All)
+	more, footer := moreItems(len(shown), total, st.All, t)
 	sec.Items, sec.Footer = append(sec.Items, more...), footer
 	v.Sections = append(v.Sections, sec)
 }
 
 // dialSection is 调节 (UI version 6): the dials of what is on and of the covers.
-func (a *app) dialSection(hm *home, f *homeFacts, v *wire.View) {
+func (a *app) dialSection(hm *home, f *homeFacts, v *wire.View, t *uiTexts) {
 	list, _ := quickList(f, true)
 	var rows []wire.Component
 	n := 0
 	for _, s := range list {
-		row, ok := a.dialRow(hm, s, true)
+		row, ok := a.dialRow(hm, s, true, t)
 		if !ok {
 			continue
 		}
@@ -708,9 +708,9 @@ func (a *app) dialSection(hm *home, f *homeFacts, v *wire.View) {
 	if n == 0 {
 		return
 	}
-	sec := wire.Section{Title: fmt.Sprintf("调节 · %d", n), Items: rows}
+	sec := wire.Section{Title: fmt.Sprintf("%s · %d", t.controlsTitle, n), Items: rows}
 	if n > dialsMost {
-		sec.Footer = fmt.Sprintf("只列前 %d 个，其余的点开设备调", dialsMost)
+		sec.Footer = t.dialsTruncFooter(dialsMost)
 	}
 	v.Sections = append(v.Sections, sec)
 }
@@ -719,72 +719,76 @@ func (a *app) dialSection(hm *home, f *homeFacts, v *wire.View) {
 // switch does not say (a climate's mode, a cover's state); the figure that matters (brightness, speed, target
 // temperature, position); its switch when it has one and may be written. A tap opens it.
 func (a *app) deviceTile(hm *home, s State, withArea bool) wire.Tile {
+	return a.deviceTileL(hm, s, withArea, zhTexts)
+}
+
+func (a *app) deviceTileL(hm *home, s State, withArea bool, t *uiTexts) wire.Tile {
 	icon, color := lookOf(hm, s)
-	t := wire.Tile{Key: ref("t:", s.EntityID), Title: clip(shortName(hm, s), 40), Icon: icon, Color: color,
+	tile := wire.Tile{Key: ref("t:", s.EntityID), Title: clip(shortName(hm, s), 40), Icon: icon, Color: color,
 		Active: stateTone(s) == "positive", Action: openAction(s.EntityID)}
 	var sub []string
 	if n := hm.areaName(s.EntityID); withArea && n != "" && !hm.ByType {
 		sub = append(sub, n)
 	}
-	state, figure := tileWords(s)
+	state, figure := tileWords(s, t)
 	if offline(s) {
-		t.Badge = &wire.Badge{Text: "离线", Tone: "caution"}
+		tile.Badge = &wire.Badge{Text: t.badgeOffline, Tone: "caution"}
 		state, figure = "", ""
-	} else if t.Control = a.powerControl(s); t.Control == nil && state == "" {
-		state = stateText(s) // no switch to show it
+	} else if tile.Control = a.powerControl(s); tile.Control == nil && state == "" {
+		state = t.stateText(s) // no switch to show it
 	}
 	if state != "" {
 		sub = append(sub, state)
 	}
-	t.Subtitle, t.Value = clip(strings.Join(sub, " · "), 80), clip(figure, 40)
-	return t
+	tile.Subtitle, tile.Value = clip(strings.Join(sub, " · "), 80), clip(figure, 40)
+	return tile
 }
 
 // tileWords are what a device's tile says besides its name: the state its switch does not show, and its figure.
-func tileWords(s State) (state, figure string) {
+func tileWords(s State, t *uiTexts) (state, figure string) {
 	switch s.Domain() {
 	case "light":
 		if b, ok := s.num("brightness"); ok && s.State == "on" {
-			figure = fmt.Sprintf("亮度 %d%%", int(math.Round(b/255*100)))
+			figure = fmt.Sprintf("%s %d%%", t.labelBrightness, int(math.Round(b/255*100)))
 		}
 	case "fan":
 		if p, ok := s.num("percentage"); ok && s.State == "on" && p > 0 {
-			figure = "风速 " + tidy(math.Round(p)) + "%"
+			figure = t.labelSpeed + " " + tidy(math.Round(p)) + "%"
 		}
 	case "humidifier":
 		if h, ok := s.num("humidity"); ok && s.State == "on" {
-			figure = "湿度 " + humidText(h)
+			figure = t.labelHumidity + " " + humidText(h)
 		}
 	case "climate":
-		state = stateText(s)
-		if t, ok := s.num("temperature"); ok && s.State != "off" {
-			figure = "设定 " + tidy(t) + "°"
+		state = t.stateText(s)
+		if temp, ok := s.num("temperature"); ok && s.State != "off" {
+			figure = t.labelTarget + " " + tidy(temp) + "°"
 		} else if c, ok := s.num("current_temperature"); ok {
-			figure = "室温 " + tidy(c) + "°"
+			figure = t.labelRoom + " " + tidy(c) + "°"
 		}
 	case "cover", "valve":
-		state = stateText(s)
+		state = t.stateText(s)
 		if p, ok := s.num("current_position"); ok {
-			figure = "开度 " + tidy(math.Round(p)) + "%"
+			figure = t.labelPosition + " " + tidy(math.Round(p)) + "%"
 		}
 	case "media_player":
-		state = stateText(s)
-		if t := s.attr("media_title"); t != "" && s.State == "playing" {
-			figure = clip(t, 20)
+		state = t.stateText(s)
+		if title := s.attr("media_title"); title != "" && s.State == "playing" {
+			figure = clip(title, 20)
 		}
 	case "vacuum", "lawn_mower":
-		state = stateText(s)
+		state = t.stateText(s)
 		if b, ok := s.num("battery_level"); ok {
-			figure = "电量 " + tidy(math.Round(b)) + "%"
+			figure = t.labelBattery + " " + tidy(math.Round(b)) + "%"
 		}
 	case "water_heater":
-		state = stateText(s)
-		if t, ok := s.num("temperature"); ok {
-			figure = "设定 " + tidy(t) + "°"
+		state = t.stateText(s)
+		if temp, ok := s.num("temperature"); ok {
+			figure = t.labelTarget + " " + tidy(temp) + "°"
 		}
 	case "switch", "input_boolean":
 	default:
-		state = stateText(s)
+		state = t.stateText(s)
 	}
 	return state, figure
 }
@@ -844,7 +848,7 @@ func (a *app) powerControl(s State) *wire.RowControl {
 
 // dialRow is s's dial as a row (UI version 6), or false: a light's brightness and a fan's speed (sliders) when on, a
 // climate's target temperature (a stepper) when on, a cover's position (a slider) when it can be set. A tap opens it.
-func (a *app) dialRow(hm *home, s State, withArea bool) (wire.Component, bool) {
+func (a *app) dialRow(hm *home, s State, withArea bool, t *uiTexts) (wire.Component, bool) {
 	d := s.Domain()
 	if s.Unavailable() || !slices.Contains([]string{"light", "fan", "climate", "cover"}, d) || a.canWrite(d, false) != nil {
 		return wire.Component{}, false
@@ -857,7 +861,7 @@ func (a *app) dialRow(hm *home, s State, withArea bool) (wire.Component, bool) {
 		if s.State != "on" || !ok || !dimmable(s) {
 			return wire.Component{}, false
 		}
-		c, what = slider("bri", s.EntityID, math.Round(b/255*100), 1, 100, 1), "亮度"
+		c, what = slider("bri", s.EntityID, math.Round(b/255*100), 1, 100, 1), t.labelBrightness
 	case "fan":
 		p, ok := s.num("percentage")
 		if s.State != "on" || !ok || features(s)&fanSetSpeed == 0 {
@@ -867,29 +871,29 @@ func (a *app) dialRow(hm *home, s State, withArea bool) (wire.Component, bool) {
 		if ps, ok := s.num("percentage_step"); ok && ps >= 1 && ps <= 100 {
 			step = ps
 		}
-		c, what = slider("pct", s.EntityID, p, 0, 100, step), "风速"
+		c, what = slider("pct", s.EntityID, p, 0, 100, step), t.labelSpeed
 	case "climate":
-		t, ok := s.num("temperature")
+		temp, ok := s.num("temperature")
 		if s.State == "off" || !ok {
 			return wire.Component{}, false
 		}
-		lo, hi := math.Min(s.attrNum("min_temp", 7), t), math.Max(s.attrNum("max_temp", 35), t)
+		lo, hi := math.Min(s.attrNum("min_temp", 7), temp), math.Max(s.attrNum("max_temp", 35), temp)
 		step := s.attrNum("target_temp_step", targetTempDefault)
 		if lo >= hi || step <= 0 {
 			return wire.Component{}, false
 		}
 		name, act := controlOf("temp", s.EntityID)
-		c = &wire.RowControl{Kind: "stepper", Name: name, Value: &t, Min: &lo, Max: &hi, Step: &step, Unit: tempUnit(hm), Action: act}
-		what = stateText(s)
+		c = &wire.RowControl{Kind: "stepper", Name: name, Value: &temp, Min: &lo, Max: &hi, Step: &step, Unit: tempUnit(hm), Action: act}
+		what = t.stateText(s)
 		if cur, ok := s.num("current_temperature"); ok {
-			what += " · 室温 " + tidy(cur) + "°"
+			what += " · " + t.labelRoom + " " + tidy(cur) + "°"
 		}
 	case "cover":
 		p, ok := s.num("current_position")
 		if !ok || !positionable(s) {
 			return wire.Component{}, false
 		}
-		c, what = slider("pos", s.EntityID, p, 0, 100, 1), "开度"
+		c, what = slider("pos", s.EntityID, p, 0, 100, 1), t.labelPosition
 	}
 	var sub []string
 	if n := hm.areaName(s.EntityID); withArea && n != "" && !hm.ByType {
@@ -957,33 +961,33 @@ func splitAreas(areas []*areaFacts) (lively, quiet []*areaFacts) {
 	return lively, quiet
 }
 
-func areasTitle(hm *home, n int) string {
+func areasTitle(hm *home, n int, t *uiTexts) string {
 	if hm.ByType {
-		return fmt.Sprintf("类型 · %d", n)
+		return fmt.Sprintf("%s · %d", t.typesTitle, n)
 	}
-	return fmt.Sprintf("区域 · %d", n)
+	return fmt.Sprintf("%s · %d", t.areasTitle, n)
 }
 
 // areaStatus is an area's line: what kinds are on (2 灯、1 开关开着; a type's, how many: 2 开着), else how many
 // devices it has. With tiles (UI version 6) its remotes are devices too, as its section draws them (#922).
-func areaStatus(hm *home, af *areaFacts, tiles bool) string {
+func areaStatus(hm *home, af *areaFacts, tiles bool, t *uiTexts) string {
 	n := af.devices
 	if tiles {
 		n += af.remotes
 	}
 	switch {
 	case len(af.on) > 0 && hm.ByType:
-		return fmt.Sprintf("%d 开着", len(af.on))
+		return t.countOn(len(af.on))
 	case len(af.on) > 0:
-		return kindCounts(af.on, "、") + "开着"
+		return t.areaOnSummary(af.on)
 	case n > 0:
-		return fmt.Sprintf("%d 个设备", n)
+		return t.deviceCount(n)
 	}
 	return ""
 }
 
 // areaBadge is what in an area needs a look: an alarm, else what is open or low, else what is offline.
-func areaBadge(af *areaFacts) *wire.Badge {
+func areaBadge(af *areaFacts, t *uiTexts) *wire.Badge {
 	for _, al := range af.alerts {
 		if al.tone == "danger" {
 			return &wire.Badge{Text: al.what, Tone: "danger"}
@@ -993,41 +997,41 @@ func areaBadge(af *areaFacts) *wire.Badge {
 	case len(af.alerts) == 1:
 		return &wire.Badge{Text: af.alerts[0].what, Tone: "caution"}
 	case len(af.alerts) > 1:
-		return &wire.Badge{Text: fmt.Sprintf("%d 项", len(af.alerts)), Tone: "caution"}
+		return &wire.Badge{Text: t.areaAlertCount(len(af.alerts)), Tone: "caution"}
 	case af.offline > 0:
-		return &wire.Badge{Text: fmt.Sprintf("%d 离线", af.offline), Tone: "caution"}
+		return &wire.Badge{Text: t.offlineCountShort(af.offline), Tone: "caution"}
 	}
 	return nil
 }
 
 // areaTile is an area as a tile: its icon, its name, what is on, its air; lit when something is on, its badge what
 // needs a look. A tap opens the area.
-func areaTile(hm *home, af *areaFacts) wire.Tile {
+func areaTile(hm *home, af *areaFacts, t *uiTexts) wire.Tile {
 	icon, color := areaLook(hm, af.ar)
-	return wire.Tile{Key: ref("area:", af.ar.ID), Title: clip(af.ar.Name, 40), Subtitle: clip(areaStatus(hm, af, true), 80),
-		Value: clip(airText(af.temp, af.humid), 40), Icon: icon, Color: color, Active: len(af.on) > 0, Badge: areaBadge(af),
+	return wire.Tile{Key: ref("area:", af.ar.ID), Title: clip(af.ar.Name, 40), Subtitle: clip(areaStatus(hm, af, true, t), 80),
+		Value: clip(t.airText(af.temp, af.humid), 40), Icon: icon, Color: color, Active: len(af.on) > 0, Badge: areaBadge(af, t),
 		Action: areaAction(af.ar.ID)}
 }
 
 // areaTiles is 区域 on UI version 6: the lively areas as tiles, the quiet ones after them in a carousel, or, when
 // there are more than a carousel takes, one row that unfolds them (st.Rooms) into tiles. With none lively, all are
 // tiles: they are the way into the areas.
-func areaTiles(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View) {
+func areaTiles(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View, t *uiTexts) {
 	areas := shownAreas(f)
-	sec := wire.Section{Title: areasTitle(hm, len(areas))}
+	sec := wire.Section{Title: areasTitle(hm, len(areas), t)}
 	if len(areas) == 0 {
-		sec.Items = append(sec.Items, emptyItem(r, "还没有区域", "在 Home Assistant 里给设备分好区域，这里就按区域列出"))
+		sec.Items = append(sec.Items, emptyItem(r, t.noAreasTitle, t.noAreasDetail))
 		v.Sections = append(v.Sections, sec)
 		return
 	}
 	lively, quiet := splitAreas(areas)
 	tiles := func(list []*areaFacts) []wire.Tile {
 		if len(list) > tilesMost {
-			list, sec.Footer = list[:tilesMost], fmt.Sprintf("只列前 %d 个，用上面的区域筛选或搜索找别的", tilesMost)
+			list, sec.Footer = list[:tilesMost], t.areasTruncFooter(tilesMost)
 		}
 		out := make([]wire.Tile, 0, len(list))
 		for _, af := range list {
-			out = append(out, areaTile(hm, af))
+			out = append(out, areaTile(hm, af, t))
 		}
 		return out
 	}
@@ -1036,41 +1040,41 @@ func areaTiles(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.V
 		sec.Items = append(sec.Items, wire.Component{Type: "grid", Key: "areas", Tiles: tiles(append(lively, quiet...))})
 	case len(quiet) <= quietMost:
 		sec.Items = append(sec.Items, wire.Component{Type: "grid", Key: "areas", Tiles: tiles(lively)},
-			wire.Component{Type: "carousel", Key: "quiet", Title: quietTitle(hm, len(quiet)), Width: "narrow", Tiles: tiles(quiet)})
+			wire.Component{Type: "carousel", Key: "quiet", Title: quietTitle(hm, len(quiet), t), Width: "narrow", Tiles: tiles(quiet)})
 	case st.Rooms:
 		sec.Items = append(sec.Items, wire.Component{Type: "grid", Key: "areas", Tiles: tiles(lively)},
 			wire.Component{Type: "grid", Key: "quiet", Tiles: tiles(quiet)},
-			wire.Component{Type: "row", Key: "rooms", Title: "收起没开东西的区域", Action: &wire.Action{ID: "rooms"}})
+			wire.Component{Type: "row", Key: "rooms", Title: t.hideQuietAreas, Action: &wire.Action{ID: "rooms"}})
 	default:
-		sec.Items = append(sec.Items, wire.Component{Type: "grid", Key: "areas", Tiles: tiles(lively)}, quietRow(hm, quiet))
+		sec.Items = append(sec.Items, wire.Component{Type: "grid", Key: "areas", Tiles: tiles(lively)}, quietRow(hm, quiet, t))
 	}
 	v.Sections = append(v.Sections, sec)
 }
 
-func quietTitle(hm *home, n int) string {
+func quietTitle(hm *home, n int, t *uiTexts) string {
 	if hm.ByType {
-		return fmt.Sprintf("其他类型 · %d", n)
+		return fmt.Sprintf("%s · %d", t.otherTypesTitle, n)
 	}
-	return fmt.Sprintf("其他区域 · %d", n)
+	return fmt.Sprintf("%s · %d", t.otherAreasTitle, n)
 }
 
 // quietRow is the quiet areas folded into one row: how many, their names; a tap unfolds them (rooms).
-func quietRow(hm *home, quiet []*areaFacts) wire.Component {
+func quietRow(hm *home, quiet []*areaFacts, t *uiTexts) wire.Component {
 	var names []string
 	for _, af := range quiet {
 		names = append(names, af.ar.Name)
 	}
-	return wire.Component{Type: "row", Key: "rooms", Title: quietTitle(hm, len(quiet)),
-		Subtitle: clip("都关着："+strings.Join(names, "、"), 80), Action: &wire.Action{ID: "rooms"}}
+	return wire.Component{Type: "row", Key: "rooms", Title: quietTitle(hm, len(quiet), t),
+		Subtitle: clip(t.allOffPrefix+strings.Join(names, t.listSep), 80), Action: &wire.Action{ID: "rooms"}}
 }
 
 // areaList is 区域 before UI version 6: a row per lively area, the quiet ones one row that unfolds (st.Rooms) when
 // there are more than a few.
-func areaList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View) {
+func areaList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.View, t *uiTexts) {
 	areas := shownAreas(f)
-	sec := wire.Section{Title: areasTitle(hm, len(areas))}
+	sec := wire.Section{Title: areasTitle(hm, len(areas), t)}
 	if len(areas) == 0 {
-		sec.Items = append(sec.Items, emptyItem(r, "还没有区域", "在 Home Assistant 里给设备分好区域，这里就按区域列出"))
+		sec.Items = append(sec.Items, emptyItem(r, t.noAreasTitle, t.noAreasDetail))
 		v.Sections = append(v.Sections, sec)
 		return
 	}
@@ -1079,32 +1083,32 @@ func areaList(r *ext.UIRequest, hm *home, f *homeFacts, st pageState, v *wire.Vi
 	add := func(list []*areaFacts) {
 		for _, af := range list {
 			if rows == tilesMost {
-				sec.Footer = fmt.Sprintf("只列前 %d 个，用上面的区域筛选或搜索找别的", tilesMost)
+				sec.Footer = t.areasTruncFooter(tilesMost)
 				return
 			}
-			sec.Items = append(sec.Items, areaRow(hm, af))
+			sec.Items = append(sec.Items, areaRow(hm, af, t))
 			rows++
 		}
 	}
 	add(lively)
 	fold := len(lively) > 0 && len(quiet) > quietFold
 	if fold && !st.Rooms {
-		sec.Items = append(sec.Items, quietRow(hm, quiet))
+		sec.Items = append(sec.Items, quietRow(hm, quiet, t))
 	} else {
 		add(quiet)
 		if fold {
-			sec.Items = append(sec.Items, wire.Component{Type: "row", Key: "rooms", Title: "收起没开东西的区域", Action: &wire.Action{ID: "rooms"}})
+			sec.Items = append(sec.Items, wire.Component{Type: "row", Key: "rooms", Title: t.hideQuietAreas, Action: &wire.Action{ID: "rooms"}})
 		}
 	}
 	v.Sections = append(v.Sections, sec)
 }
 
 // areaRow is an area as a row: what is on, its air on the right, its badge what needs a look or how many are on.
-func areaRow(hm *home, af *areaFacts) wire.Component {
-	row := wire.Component{Type: "row", Key: ref("area:", af.ar.ID), Title: clip(af.ar.Name, 80), Subtitle: clip(areaStatus(hm, af, false), 120),
-		Value: airText(af.temp, af.humid), Badge: areaBadge(af), Action: areaAction(af.ar.ID)}
+func areaRow(hm *home, af *areaFacts, t *uiTexts) wire.Component {
+	row := wire.Component{Type: "row", Key: ref("area:", af.ar.ID), Title: clip(af.ar.Name, 80), Subtitle: clip(areaStatus(hm, af, false, t), 120),
+		Value: t.airText(af.temp, af.humid), Badge: areaBadge(af, t), Action: areaAction(af.ar.ID)}
 	if row.Badge == nil && len(af.on) > 0 && !hm.ByType { // a type's line already says how many
-		row.Badge = &wire.Badge{Text: fmt.Sprintf("%d 开着", len(af.on)), Tone: "positive"}
+		row.Badge = &wire.Badge{Text: t.countOn(len(af.on)), Tone: "positive"}
 	}
 	return row
 }

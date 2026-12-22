@@ -420,8 +420,8 @@ const settleRecovery=async ctl=>{for(let i=0;i<16&&ctl.busy;i++)await Promise.re
 test('an owned task failure rereads the target and its plan, submits one bodyless Retry, and retains the ordinary to-do',async()=>{
  const {ctl,ctx,calls,todo}=recoveryCase();await settleRecovery(ctl);assert.equal(ctl.state,'ready');assert.equal(ctl.alternative,'codex');
  let next;ctx.nextRead=new Promise(r=>next=r);const p=ctl.act('retry');assert.equal(await ctl.act('retry'),false);next();assert.equal(await p,true);
- assert.deepEqual(calls.map(c=>[c.method,c.path]),[['GET','/api/v1/todos/failed?manager=owner'],['GET','/api/v1/task-plans/plan?manager=owner'],
- ['GET','/api/v1/todos/failed?manager=owner'],['GET','/api/v1/task-plans/plan?manager=owner'],['POST','/api/v1/tasks/failed/retry?manager=owner']]);
+ assert.deepEqual(calls.map(c=>[c.method,c.path]),[['GET','/api/v1/tasks/failed?manager=owner'],['GET','/api/v1/task-plans/plan?manager=owner'],
+ ['GET','/api/v1/tasks/failed?manager=owner'],['GET','/api/v1/task-plans/plan?manager=owner'],['POST','/api/v1/tasks/failed/retry?manager=owner']]);
  assert.equal(calls.at(-1).empty,true);assert.equal(ctl.state,'starting');assert.equal(todo.title,'Alignment');assert.equal(await ctl.act('retry'),false);
 });
 test('a different owner, failed round, revoked write authority or hidden sheet prevents retry and removal',async()=>{
@@ -445,7 +445,7 @@ test('alternative retry requires the advertised launcher on the same attempt, an
  await x.ctl.refresh();assert.equal(await x.ctl.act('retry'),false);assert.equal(x.calls.filter(c=>c.method==='POST').length,1);
  const y=recoveryCase();await settleRecovery(y.ctl);y.ctx.fail=true;assert.equal(await y.ctl.act('retry'),false);assert.equal(y.ctl.error,'request_updated');
  assert.equal(await y.ctl.act('retry'),false);const removed=recoveryCase();await settleRecovery(removed.ctl);assert.equal(await removed.ctl.act('remove'),true);
- assert.deepEqual(removed.calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/api/v1/todos/failed?manager=owner']);
+ assert.deepEqual(removed.calls.filter(c=>c.method==='DELETE').map(c=>c.path),['/api/v1/tasks/failed?manager=owner']);
 });
 
 test('failed task removal asks for confirmation only if an Agent has previously run',async()=>{

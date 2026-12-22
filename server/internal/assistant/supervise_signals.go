@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
 	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
@@ -637,6 +638,13 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 			}
 		}
 	}
+	legacyWakeKeys := agentwait.MigrateLegacyReplyWakeIDs(r.st.SupervisePending, func(g superviseSignal) (string, string, string) { return g.id(), g.Key, g.AgentSendReplyWake.String() },
+		func(old, current superviseSignal) superviseSignal {
+			return s.mergeAgentSendReplyPoliciesLocked(old, current)
+		})
+	if len(legacyWakeKeys) > 0 {
+		s.saveRelayBestEffortLocked()
+	}
 	before := len(r.st.SupervisePending)
 	ackSupervisePendingLocked(r.st.SupervisePending, queued)
 	if len(r.st.SupervisePending) != before {
@@ -657,6 +665,7 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 			w.handled.ObserveWakeKey(g.Key)
 		}
 	}
+	w.handled.ObserveWakeKeys(legacyWakeKeys)
 	w.mu.Unlock()
 	b.mu.Lock()
 	b.init()
@@ -708,7 +717,7 @@ func (s *Service) updateSupervisePending(change func(map[string]superviseSignal)
 // outbox entry. A failed initial write must never turn into a successful send and told receipt before a retry lands it.
 func (s *Service) supervisePendingDurably(list []superviseSignal) bool {
 	for _, g := range list {
-		if !s.agentSendReplyWakeCurrent(g) {
+		if _, valid := s.agentSendReplyStillValid(g, false); !valid {
 			return false
 		}
 	}
@@ -1373,7 +1382,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 	b := &s.supervise
 	b.mu.Lock()
 	b.init()
-	if !s.agentSendReplyWakeCurrent(g) {
+	if _, valid := s.agentSendReplyStillValid(g, false); !valid {
 		b.mu.Unlock()
 		return false // a newer send registered before this completed batch reached the gather
 	}

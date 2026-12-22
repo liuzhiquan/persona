@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 var composerTestCapabilities = []string{"worktree.open-existing-branch.v2-request.v1", "worktree.create.exact-name.v1", "worktree.set.folder-parent.v1",

@@ -465,7 +465,6 @@ internal/assistant/todo_context_handoff_test.go|TestTodoContextHandoffAuthorized
 internal/assistant/todo_context_handoff_test.go|TestTodoContextHandoffSameEngineCrossMachineAutoStart|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/todo_conversation_waiting_test.go|TestTodoConversationIDAndWaitingTools|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/todo_parent_closeout_test.go|TestParentCloseoutRoutingAndPersonalTodoBoundary|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
-internal/assistant/todo_project.go|(*Service).directionForTodo|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/todo_project_test.go|TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/todo_project_test.go|TestDirectionForTodoAndProjectPrecedence|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/todo_project_test.go|TestDirectionForTodoAndProjectPrecedence|Leaders|6c16390e37873fcd|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles

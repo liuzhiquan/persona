@@ -1,6 +1,7 @@
 import type { TranscriptItem } from '../core/Domain';
 import { util } from '@kit.ArkTS';
 import type { ClientModel } from './ClientModel';
+import type { ForwardTransferCleanup } from './ForwardTransferCleanup';
 import { ChatMessage, ResourceRow, Wire } from './Wire';
 import { DraftForwardImage } from './ChatDraftStore';
 import { ChatAttachments } from './ChatAttachments';
@@ -340,24 +341,73 @@ export class PhoneChatForward {
     if(ready.images.length)return '';
     return withSourceContext(note,JSON.stringify(Wire.payload(['contexts'],[ready.refs])),owner.features).trimEnd();
   }
-  /** Only run after the user confirms the normal New Agent form and its start has returned a real session. */
-  async afterNew(owner:ClientModel,row:ResourceRow,note:string):Promise<void> {
-    const ready=this.newFor(owner),source=this.source;
-    if(!ready || !source)return;
-    if(!ready.images.length){this.clearNew();return;}
-    const group=owner.profile.id,scope=owner.scope(),gen=owner.connectionGeneration();
-    const valid=():boolean=>owner.owns(gen,scope) && owner.profile.id===group && this.newFor(owner)===ready;
-    try{
-      await source.receiveForward(row,ready.refs,ready.images,ready.transfer,valid);
-      if(!valid())return;
-      await owner.select(row);
-      if(!valid() || owner.selected.id!==row.id || owner.selected.machine!==row.machine)return;
-      if(note)owner.updateDraft(owner.draft?owner.draft+'\n\n'+note:note);
-      await owner.persistDraft();
-      // A rejected/unknown first send remains in the normal outbox or editable target draft.
+  // An accepted launch may outlive its form. Deliver to that row without selecting
+  // it, reading another form's forward tray or replacing the current chat draft.
+  private async deliverDetached(owner: ClientModel, row: ResourceRow, ready: CompletedForward, note: string,
+    receipt: ForwardTransferCleanup, valid: () => boolean): Promise<void> {
+    if (!valid()) throw new Error('request_updated');
+    const text = note.trim() ? note : tr(ready.refs.length > 1 ? 'chat_forward_several_note' : 'chat_forward_single_note');
+    const images = ready.images.map((image: DraftForwardImage): Object => Wire.payload(['mime', 'data'], [image.mime, image.data]));
+    let prompt: string;
+    try {
+      prompt = withSourceContext(text, JSON.stringify(Wire.payload(['contexts'], [ready.refs])), owner.features);
+    } catch (_) { throw new Error('failed'); }
+    const repo = owner.repo();
+    // HubRepository awaits prepare() after durable journal admission, then runs synchronous valid()
+    // with no yield before transport dispatch. Phase-write errors abort without sending.
+    const prepare = async (recordId: string): Promise<boolean> => {
+      if (!valid() || !recordId) return false;
+      try {
+        await receipt.submitted(recordId);
+      } catch (_) {
+        return false;
+      }
+      return valid();
+    };
+    await repo.send(row, prompt, ready.transfer, '', images, valid, owner.imageLimits(row).requestBytes,
+      '', '', '', false, undefined, prepare);
+  }
+
+  /** An accepted launch owns its first message even after the user leaves the form. */
+  async afterNew(owner: ClientModel, row: ResourceRow, ready: CompletedForward, note: string,
+    ownsConnection: () => boolean, wanted: () => boolean): Promise<void> {
+    const valid = (): boolean => ownsConnection() && owner.canForwardTo(row, true, true, 'created');
+    const visible = (): boolean => valid() && wanted() && this.newDraft === ready;
+    const release = (): void => { if (this.newDraft === ready) this.clearNew(); };
+    if (!ready.images.length) { release(); return; } // Text-only forwards were submitted inline.
+    if (!ownsConnection()) throw new Error('request_updated');
+    if (visible()) {
+      await owner.receiveForward(row, ready.refs, ready.images, ready.transfer, valid, true, 'created');
+      if (visible()) await owner.select(row, true, visible);
+    }
+    if (visible() && owner.selected.id === row.id && owner.selected.machine === row.machine) {
+      if (note) owner.updateDraft(owner.draft ? owner.draft + '\n\n' + note : note);
+      // The ordinary outbox and draft now own retry and cleanup.
       await owner.send(valid);
-    }catch(e){if(valid())owner.reportError(e as Error);}
-    finally{if(this.newDraft===ready)this.clearNew();}
+      release();
+      return;
+    }
+    const receipt = await owner.quarantineForward(row, ready.refs, ready.images, ready.transfer, note, ownsConnection);
+    release();
+    try {
+      await this.deliverDetached(owner, row, ready, note, receipt, (): boolean => valid() && receipt.valid());
+    } catch (error) {
+      const failure = Wire.record(error as Object);
+      // pending_action is the journal's local admission veto, not a receipt for this transfer.
+      if (Wire.text(failure, 'code') !== 'pending_action' &&
+        (Wire.bool(failure, 'resultPending') || Wire.bool(failure, 'resultUnknown'))) {
+        receipt.release(); // The durable record owns recovery, never the form or a second send.
+        if (ownsConnection()) void owner.reconcileForwards().catch((): void => {});
+      } else {
+        try {
+          if (ownsConnection() && owner.canForwardTo(row, true, true, 'recovery')) {
+            await owner.recoverForward(row, receipt, ownsConnection);
+          }
+        } finally { receipt.release(); }
+      }
+      throw error as Error;
+    }
+    await receipt.acknowledge();
   }
   clearNew():void {this.newDraft=undefined;}
 }

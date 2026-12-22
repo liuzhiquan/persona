@@ -8,6 +8,7 @@ import pathlib
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -15,6 +16,8 @@ from unittest import mock
 import zlib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+import host_bash  # noqa: E402
 spec = importlib.util.spec_from_file_location('manifest', REPO / 'scripts/extensions/manifest.py')
 manifest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(manifest)
@@ -163,7 +166,7 @@ class IconTests(unittest.TestCase):
             shutil.copy2(REPO / 'scripts/extensions' / name, self.root / 'scripts/extensions' / name)
         nav_icon = png(256, 256)
         (self.ext / 'assets/nav-icon.png').write_bytes(nav_icon)
-        r = subprocess.run(['bash', 'scripts/extensions/package.sh', 'example'], cwd=self.root, capture_output=True, text=True)
+        r = subprocess.run([host_bash.bash(), 'scripts/extensions/package.sh', 'example'], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with tarfile.open(self.root / 'dist/example-0.1.0.tar.gz') as archive:
             for name in (manifest.NEW, manifest.OLD):

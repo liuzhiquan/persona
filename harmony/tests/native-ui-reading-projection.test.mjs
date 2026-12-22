@@ -500,7 +500,7 @@ test('the dock fits long translated headings before a separate source button and
 
 test('the main plan budgets fixed siblings independently of its own rendered edge', () => {
   const read = file => readFileSync(new URL('../entry/src/main/ets/components/' + file, import.meta.url), 'utf8');
-  const conversation = read('Conversation.ets');
+  const conversation = read('../models/ConversationDecisionDockModel.ets');
   const dockSource = read('AssistantApprovalCard.ets');
   const tokens = { compactStatusInset: 62, gap: 8, page: 16, fine: 4, footer: 4, touch: 44 };
   const harness = (name, file) => new Function('Tokens',
@@ -574,9 +574,9 @@ function conversationLineClass() {
 }
 
 test('completed turns collapse independently; expanding preserves the reply, original order and child work keys', () => {
-  const chat=readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
+  const chat=readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets',import.meta.url),'utf8');
   const Line=conversationLineClass();
-  const methods=chat.slice(chat.indexOf('  private processLines('),chat.indexOf('  private toggleProcess('));
+  const methods=method('processLines',chat);
   const View=new Function('ConversationLine','return '+stripTypeScriptTypes('class View {'+methods+'}'))(Line);
   const view=new View();view.reading={};view.openProcesses=[];view.hiddenProcessAnchors=new Map();view.model={messages:[]};
   const items=[
@@ -605,9 +605,9 @@ test('completed turns collapse independently; expanding preserves the reply, ori
 });
 
 test('steers stay visible when collapsed, and expanding a single batch makes its calls available immediately', () => {
-  const chat=readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
+  const chat=readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets',import.meta.url),'utf8');
   const Line=conversationLineClass();
-  const methods=chat.slice(chat.indexOf('  private processLines('),chat.indexOf('  private toggleProcess('));
+  const methods=method('processLines',chat);
   const View=new Function('ConversationLine','return '+stripTypeScriptTypes('class View {'+methods+'}'))(Line);
   const view=new View();Object.assign(view,{reading:{},openProcesses:[],hiddenProcessAnchors:new Map(),model:{hasMoreMessages:false}});
   const messages=[{id:'q',itemId:'q',role:'user'},{id:'w',role:'work',work:{}},
@@ -622,7 +622,7 @@ test('steers stay visible when collapsed, and expanding a single batch makes its
 });
 
 test('large open disclosures reuse stable virtual batches and closing removes every continuation',()=>{
- const Controller=new Function('ConversationLine','inlineWorkLimit','workBatchSize','return '+stripTypeScriptTypes('class C {'+method('virtualWorkLines',readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8'))+'}'))(
+ const Controller=new Function('ConversationLine','inlineWorkLimit','workBatchSize','return '+stripTypeScriptTypes('class C {'+method('virtualWorkLines',readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets',import.meta.url),'utf8'))+'}'))(
    class Line{constructor(id,message){this.id=id;this.message=message;}},18,6);
  const view=new Controller();Object.assign(view,{expanded:['work'],closedSoloGroups:[],workBatches:new WeakMap()});
  const steps=Array.from({length:240},(_,i)=>({id:'c'+i,kind:'tool'})),message={id:'work',work:{inspectionSteps:steps}};
@@ -644,7 +644,7 @@ test('the native Claude message view keeps a tool-bound text update in progress 
 });
 
 test('a plan on its own has no completed-process toggle; mixed turns retain their plan and tools', () => {
-  const chat=readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
+  const chat=readFileSync(new URL('../entry/src/main/ets/models/ConversationMessages.ets',import.meta.url),'utf8');
   const Line=conversationLineClass();
   const Controller=new Function('ConversationLine','return '+stripTypeScriptTypes('class View {'+method('processLines',chat)+'}'))(Line);
   const view=new Controller();view.reading={};view.hiddenProcessAnchors=new Map();
@@ -690,7 +690,7 @@ test('known plans open as checklists and refill their rows immediately on a seco
 });
 
 test('next-step buttons send once and retain the accepted choice on the original card', async () => {
-  const chat = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
+  const chat = readFileSync(new URL('../entry/src/main/ets/models/ConversationDecisionDockModel.ets', import.meta.url), 'utf8');
   const methods = ['selectedNextStep','nextStepCurrent','canSendNextStep','sendAnchor','useNextStep'].map(name => method(name,chat)).join('\n');
   const View = new Function('return '+stripTypeScriptTypes('class V {'+methods+'}'))();
   for (const outcome of ['accepted','failed','switch','updated','pending','readonly']) {

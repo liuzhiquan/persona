@@ -1015,16 +1015,18 @@ export class AssistantModelSwitchController {
   }
 
   canPinCurrentPick(client: ClientModel, row: ResourceRow): boolean {
-    return this.effectiveSetup.picked &&
+    return this.current(this.sequence) && !this.switchPending && !this.switchUncertain && !this.newSegmentBusy &&
+      this.effectiveSetup.picked &&
       this.sameConversation(client, row) &&
       Array.isArray(client.features) &&
       client.features.includes(ASSISTANT_MODEL_PICK_PIN_FEATURE);
   }
 
-  async setPickPinned(client: ClientModel, row: ResourceRow, pinned: boolean): Promise<boolean> {
+  async setPickPinned(client: ClientModel, row: ResourceRow, pinned: boolean,
+    visible: () => boolean = (): boolean => true): Promise<boolean> {
     const cid = this.conversationId(row);
     const machineId = row.machine || client.mainMachineId;
-    if (!cid || this.saving || !this.canPinCurrentPick(client, row)) return false;
+    if (!cid || this.saving || !visible() || !this.canPinCurrentPick(client, row)) return false;
     if (this.pickPinned === pinned) return false;
     const seq = this.sequence, selection = this.liveSession;
     const before = this.pickPinned;
@@ -1037,7 +1039,7 @@ export class AssistantModelSwitchController {
         'PUT',
         buildModelPickPinBody(pinned, machineId),
         util.generateRandomUUID(),
-        (): boolean => this.current(seq) && this.sameConversation(client, row) && selection === this.liveSession
+        (): boolean => this.current(seq) && visible() && this.canPinCurrentPick(client, row) && selection === this.liveSession
       );
       if (!this.current(seq) || selection !== this.liveSession) return false;
       const pick = Wire.object(resp, 'model_pick');

@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
@@ -30,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -105,7 +105,7 @@ func (n *Node) canResumeAgy(ctx context.Context, h *runtimeConn, launcher, id st
 	if h == nil || h.remoteAgent() || h.isDaemon() || !n.runtimes.owns(h, id) {
 		return false
 	}
-	channel, err := n.agyChannelForRuntime(ctx, h, launcher)
+	channel, err := n.agyChannelForRuntime(n.withSessionAgySource(ctx, id), h, launcher)
 	if err != nil {
 		return false
 	}
@@ -402,13 +402,28 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	var agyChannel *agyChannelSpec
+	var agyScope string
+	defer func() {
+		if agyScope != "" {
+			n.existingSourceProxy().ReleaseScope(agyScope)
+		}
+	}()
+	execMeta, _ := ctx.Value(runtimeCacheExecutionKey{}).(modelExecution)
+	rtSource := assistantModelSource(execMeta)
+	if execMeta.Source.Role == "" && known && st.ModelSource.Role != "" {
+		rtSource = st.ModelSource.Safe()
+	}
 	isAgy := h.agent() == agyAgent
 	localAgy := isAgy && localAgyCompactionRuntime(h)
 	if isAgy {
 		var err error
-		agyChannel, err = n.agyChannelForRuntime(ctx, h, launcher)
+		agyCtx, _ := sourceproxy.WithSessionSource(ctx, rtSource, id, newUUID)
+		agyChannel, err = n.agyChannelForRuntime(agyCtx, h, launcher)
 		if err != nil {
 			return "", err
+		}
+		if startedNew && agyChannel != nil {
+			agyScope = agyChannel.Scope
 		}
 	}
 	orch := runtimeOrchestratorFrom(ctx)
@@ -470,9 +485,8 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if main && isAgy {
 		writeboundary.ApplyRuntimeProfile(turn, writeProfile, h.supportsWriteProfiles())
 	}
-	if memDir != "" {
-		turn["memory_dir"] = memDir
-	}
+	standing := !isGuest && origin != originInbox && h.standingMemory()
+	firstMemory := runtimeextras.ApplyRuntimeMemory(turn, memDir, standing)
 	if environment != nil {
 		turn["env"] = environment
 	}
@@ -508,6 +522,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	if startedNew {
 		startParams := map[string]any{"cwd": cwd, "assistant": true}
+		runtimeextras.CopyStartMemory(startParams, turn)
 		if main && isAgy {
 			writeboundary.ApplyRuntimeProfile(startParams, writeProfile, h.supportsWriteProfiles())
 		}
@@ -645,6 +660,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 			st.AutoDegraded = true
 		}
 		id = s.SessionID
+		if agyScope != "" && id != "" {
+			n.existingSourceProxy().RebindSession(agyScope, id)
+			agyScope = ""
+		}
 		bindCache(id)
 		if localAgy && id != "" {
 			defer n.execution().Writes().Take(id)()
@@ -702,11 +721,16 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	originStateChanged := !deferOriginPersist && (st.Origin != origin || st.OriginKnown != originKnown)
-	if startedNew || !known || !st.RuntimeAssistant || st.IsMain != main || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
+	persistedSource := sourceSession(rtSource, id)
+	sourceChanged := persistedSource.Role != "" && st.ModelSource != persistedSource
+	if startedNew || !known || !st.RuntimeAssistant || st.IsMain != main || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged || sourceChanged || (isGuest && (st.Guest == nil || st.GuestKind == "")) {
 		if st.StartedAt.IsZero() {
 			st.StartedAt = time.Now().UTC()
 		}
 		st.Launcher, st.Cwd = launcher, cwd
+		if persistedSource.Role != "" {
+			st.ModelSource = persistedSource
+		}
 		if !deferOriginPersist {
 			st.Origin, st.OriginKnown = origin, originKnown
 		}
@@ -807,7 +831,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		if !isGuest && st.AwaitingFirstMessage {
 			memoryTools := h.remoteAgent() && origin != originInbox && n.guestOf(id) == nil && cwd != "" && identity.IsAssistantDir(filepath.Clean(cwd))
-			if inst := n.runtimeInstructionsWithTools(cwd, memDir, memoryTools); inst != "" {
+			if inst := n.runtimeInstructionsWithTools(cwd, firstMemory, memoryTools); inst != "" {
 				live = strings.TrimSpace(inst + "\n" + live)
 			}
 		}
@@ -1222,12 +1246,6 @@ func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[
 	return n.listStartedAtGen(h, startGen, res.Session, "")
 }
 
-// runtimeInstructions is the first message's instructions for an assistant on a runtime: the memory it shares with
-// Claude and Codex (memory.go), and the skills' gated commands it runs as tools here.
-func (n *Node) runtimeInstructions(cwd, memDir string) string {
-	return n.runtimeInstructionsWithTools(cwd, memDir, false)
-}
-
 func (n *Node) runtimeInstructionsWithTools(cwd, memDir string, memoryTools bool) string {
 	r := prompts.RuntimeInstructions{Dir: memDir, MemoryTools: memoryTools}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1237,18 +1255,7 @@ func (n *Node) runtimeInstructionsWithTools(cwd, memDir string, memoryTools bool
 			r.Gates = append(r.Gates, prompts.RuntimeGate{Title: g.Title, Command: g.Command, Tool: g.Tool.Name})
 		}
 	}
-	if memDir == "" && len(r.Gates) == 0 {
-		return ""
-	}
-	if memDir != "" {
-		index, _ := os.ReadFile(filepath.Join(memDir, "MEMORY.md"))
-		if len(index) > 24*1024 {
-			r.Index, r.Truncated = strings.TrimLeftFunc(string(index[:24*1024]), unicode.IsSpace), true
-		} else {
-			r.Index = strings.TrimSpace(string(index))
-		}
-	}
-	return prompts.RenderRuntimeInstructions(r)
+	return runtimeextras.FirstTurnInstructions(r)
 }
 
 // assistantRuntimeSkillsForSend refreshes skills only while this process still has the prepare's connector state.

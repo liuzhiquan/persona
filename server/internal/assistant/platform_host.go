@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,6 +29,7 @@ var (
 	_ platform.Routes        = (*Service)(nil)
 	_ platform.SessionLookup = (*Service)(nil)
 	_ platform.Request       = (*Service)(nil)
+	_ platform.ModelSource   = (*Service)(nil)
 )
 
 func (s *Service) Store() Store                                  { return s.store() }
@@ -67,6 +69,9 @@ func (s *Service) DecoratedSession(machine, sid string) (proto.Session, bool) {
 	return s.decoratedSession(machine, sid)
 }
 func (s *Service) RequestLang(r *http.Request) i18n.Lang { return s.requestLang(r) }
+func (s *Service) ConversationModelSource(ctx context.Context, machine, sid string) modelhttp.Source {
+	return s.conversationModelSource(ctx, machine, sid)
+}
 
 // settingsHost connects settings operations to their existing profile and model owners, the Service in a field.
 type settingsHost struct {

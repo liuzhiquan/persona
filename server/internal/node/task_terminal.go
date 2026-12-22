@@ -127,7 +127,7 @@ func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerm
 		return skipped
 	}
 	tail, err := route.Client().PaneRead(ctx, route.PaneID(), "recent", 24)
-	if err != nil || n.writeFinishedTerminalTail(id, target.PaneID, tail) != nil {
+	if err != nil || nodekit.WriteTerminalTail(n.dir, id, target.PaneID, tail, writeFileAtomic) != nil {
 		return skipped
 	}
 	attempted, err := route.Client().PaneCloseIf(ctx, route.PaneID(), func() bool {

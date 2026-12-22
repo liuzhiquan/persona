@@ -3,6 +3,7 @@
 // row stores it in `sessions[mid]` and redirects `/s/` to `/t/`, and a direct `/t/<mid>/<space>/<slot>/<sid>` load
 // keeps the named pane selected even before exact session hydration completes. The data is made up.
 import { act } from "react";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
@@ -119,6 +120,7 @@ beforeAll(() => loadPages(), 60_000);
 
 beforeEach(() => {
   localStorage.clear();
+  writeSidebarDerivedNav(false);
   reset();
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);

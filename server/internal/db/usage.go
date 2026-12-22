@@ -91,6 +91,11 @@ type UsageWrite struct {
 	// for task attribution. It is a split of the parent totals, never extra
 	// counts. Nil means the notification carried no session partition.
 	SessionShards []map[string]proto.UsageCounts
+	// OwnerLookup resolves a session's direction and role for per-session delta
+	// attribution during shard-aware replay. Nil disables shard delta replay.
+	OwnerLookup func(machine, session string, minute int64) devicewire.UsageOwner
+	// DeferOwnership preserves the last confirmed parts and shard checkpoint on a lookup error.
+	DeferOwnership bool
 }
 
 const putUsageSessionShardSQL = `INSERT INTO usage_session_shards (machine_id, ts, model, launcher, agent, dir,
@@ -122,23 +127,36 @@ func queueUsage(b *pgx.Batch, w UsageWrite, prior usageSnapshot) {
 		if i < len(w.Directions) {
 			parts = w.Directions[i]
 		}
+		var shards map[string]proto.UsageCounts
+		if i < len(w.SessionShards) {
+			shards = w.SessionShards[i]
+		}
 		if !w.Add {
 			key := usageKeyOf(x)
 			total := devicewire.UsageTokens{Input: x.Input, CacheWrite: x.CacheWrite, CacheRead: x.CacheRead, Output: x.Output, Requests: x.Requests}
 			old, exists := prior[key]
-			if exists || moved[x.Minute] {
-				parts = old.reconcile(total, parts, moved[x.Minute])
+			if w.DeferOwnership {
+				parts, shards = old.parts, nil
+			} else if exists || moved[x.Minute] {
+				parts = old.reconcileWithShards(w.Machine, x.Minute, total, parts, shards, w.OwnerLookup, moved[x.Minute])
 			}
-			prior[key] = usageCredit{total, parts}
+			nextShards := old.shards
+			if len(shards) > 0 {
+				for session := range old.shards {
+					if _, ok := shards[session]; !ok {
+						b.Queue(`DELETE FROM usage_session_shards WHERE machine_id = $1 AND ts = to_timestamp($2)
+							AND model = $3 AND launcher = $4 AND agent = $5 AND dir = $6 AND session_id = $7`,
+							w.Machine, x.Minute, x.Model, x.Launcher, x.Agent, x.Dir, session)
+					}
+				}
+				nextShards = usageShardTokens(shards)
+			}
+			prior[key] = usageCredit{total: total, parts: parts, shards: nextShards}
 		}
 		b.Queue(sql, w.Machine, x.Minute, x.Model, x.Launcher, x.Agent, x.Input, x.CacheWrite, x.CacheRead, x.Output,
 			x.Requests, x.Dir, parts)
 		// Persist the node's session decomposition as the same transaction's
 		// sibling rows. It is a split of this parent bucket, never extra totals.
-		var shards map[string]proto.UsageCounts
-		if i < len(w.SessionShards) {
-			shards = w.SessionShards[i]
-		}
 		for session, c := range shards {
 			shardSQL := putUsageSessionShardSQL
 			if w.Add {

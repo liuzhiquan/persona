@@ -11,7 +11,7 @@ func TestTemplateAllowlistAndDefaults(t *testing.T) {
 		"contact":          {"phone": L2, "purpose": L1, "email": L2},
 		"address":          {"recipient": L2, "phone": L2, "province": L2, "city": L2, "district": L2, "detail": L2, "postal_code": L2, "address_type": L1},
 		"invoice":          {"title": L1, "tax_id": L2, "company_address": L1, "company_phone": L2, "bank": L1, "bank_account": L3},
-		"bank_card":        {"account_alias": L1, "bank": L1, "branch": L2, "card_type": L1, "holder_name": L2, "card_number": L3},
+		"bank_card":        {"account_alias": L1, "bank": L1, "branch": L2, "card_type": L1, "card_network": L1, "holder_name": L2, "card_number": L3},
 		"document":         {"doc_type": L1, "holder_name": L2, "doc_number": L3, "issuing_authority": L2, "issue_date": L2, "expiry_date": L2},
 		"utility_account":  {"service_type": L1, "provider": L1, "account_number": L2, "note": L2},
 		"emergency_health": {"blood_type": L3, "allergies": L3, "medical_notes": L3, "emergency_contact_name": L2, "emergency_contact_phone": L2, "emergency_relation": L2},

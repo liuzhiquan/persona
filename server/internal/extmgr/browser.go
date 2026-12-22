@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -117,7 +116,7 @@ func (h *Manager) browserOf(m *Machine) *proto.Browser {
 				SetUp:     true,
 				Analytics: "off",
 				Ready:     false,
-				Note:      "Linux Chromium CDP is not configured or has not reported ready yet. Set PERSONA_BROWSER_CDP_PORT or PERSONA_BROWSER_CDP_URL to a loopback Chromium endpoint and recheck.",
+				Note:      i18n.T(i18n.En, "hub-browser.rpc_linux_cdp_unconfigured"),
 			}
 		} else {
 			b.Backend = CDPBrowserBackend
@@ -251,7 +250,7 @@ func (h *Manager) postBrowserJob(w http.ResponseWriter, r *http.Request, m *Mach
 	isLinux := m.info.OS == "linux"
 	m.mu.Unlock()
 	if isLinux {
-		writeErr(w, http.StatusConflict, errors.New("Linux nodes connect to a local loopback Chromium CDP browser (PERSONA_BROWSER_CDP_PORT) and do not support macOS ego lite install, open, or cancel jobs"))
+		writeErr(w, http.StatusConflict, i18n.ErrEnglish("hub-browser.err_linux_cdp_jobs"))
 		return
 	}
 	if !m.isOnline() {

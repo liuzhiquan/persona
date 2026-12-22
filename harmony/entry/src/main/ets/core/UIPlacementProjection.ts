@@ -446,14 +446,7 @@ function presetNarrowVisibilityOverrideScopes(read: UIPlacementRead, regionId: U
   const scopes: string[] = [];
   for (const scope of clientLayers) {
     if (scope === 'global') continue;
-    const hasOverride = read.layout.overrides.some((bucket: UIPlacementBucket) => {
-      if (bucket.scope !== scope || bucket.region_id !== regionId || !Array.isArray(bucket.entries)) return false;
-      return bucket.entries.some((entry: UIPlacementEntry) => {
-        if (entry.id !== entryId || entry.visibility === undefined) return false;
-        return typeof parseUIPlacementVisibility(entry.visibility) === 'string';
-      });
-    });
-    if (hasOverride) scopes.push(scope);
+    if (presetHasVisibilityOverride(read, regionId, entryId, [scope])) scopes.push(scope);
   }
   return scopes;
 }
@@ -613,6 +606,12 @@ export function planPresetApply(read: UIPlacementRead | undefined, formFactor: U
     overrideCount: changes.filter((change: HarmonyPresetChange) => change.overwritesUserOverride).length,
     globalChangeCount: changes.filter((change: HarmonyPresetChange) => change.isGlobalProductSwitch).length,
   };
+}
+
+// Apply only the reviewed snapshot. Scope-specific clears and the global write share one undo marker.
+export function presetApplyPatch(read: UIPlacementRead, plan: HarmonyPresetApplyPlan): UIPlacementPatch | undefined {
+  if (!plan.available || !plan.operations.length || plan.revision !== read.layout.revision) return undefined;
+  return { owner: read.layout.owner, revision: plan.revision, operations: plan.operations, preset_id: plan.presetId };
 }
 
 // Build the single-step protected undo. It carries only the revision and never a preset_id: the server

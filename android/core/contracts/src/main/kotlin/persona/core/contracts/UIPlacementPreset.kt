@@ -103,12 +103,12 @@ fun planCompactFocusPreset(
     if (snapshot == null) return unavailable
     val preset: UIPlacementPreset = snapshot.recommendation.presets
         ?.firstOrNull { it.id == presetId } ?: return unavailable
-    val targetLayers = presetScopeLayers(targetScope)
+    val targetLayers = uiPlacementScopeLayers(targetScope)
     if (targetLayers.isEmpty()) return unavailable
 
     val effectiveByScopeRegion = HashMap<ScopeRegion, MergedBucket>()
     fun effective(layerScope: UIPlacementScope, regionId: UIPlacementRegionID): MergedBucket {
-        val layers = presetScopeLayers(layerScope)
+        val layers = uiPlacementScopeLayers(layerScope)
         val key = ScopeRegion(layerScope, regionId)
         effectiveByScopeRegion[key]?.let { return it }
         val bucket = mergeLayoutBuckets(snapshot, layers, regionId)
@@ -118,7 +118,7 @@ fun planCompactFocusPreset(
 
     val recommendationByScopeRegion = HashMap<ScopeRegion, MergedBucket>()
     fun recommendation(layerScope: UIPlacementScope, regionId: UIPlacementRegionID): MergedBucket {
-        val layers = presetScopeLayers(layerScope)
+        val layers = uiPlacementScopeLayers(layerScope)
         val key = ScopeRegion(layerScope, regionId)
         recommendationByScopeRegion[key]?.let { return it }
         val bucket = mergeRecommendationBuckets(snapshot, layers, regionId)
@@ -165,12 +165,12 @@ fun planCompactFocusPreset(
             // matching a bare "global" scope only checks that the binding has any host, which would accept a
             // legacy web-only global binding as already adopted on Android.
             val hostScope = if (globalSwitch) targetScope else leafScope
-            val leafLayers = presetScopeLayers(leafScope)
+            val leafLayers = uiPlacementScopeLayers(leafScope)
             val rec = recommendation(leafScope, regionId)
             if (!rec.defined) continue
             val recEntry = rec.entries[entryId]
             val recBinding = recEntry?.binding
-            if (recBinding == null || !hostsMatchScope(hostScope, recBinding.hosts)) continue
+            if (recBinding == null || !placementHostsMatchScope(hostScope, recBinding.hosts)) continue
             val allowedVisibilities = combinedEntryChoiceVisibilities(snapshot, regionId, leafLayers, entryId)
             if (allowedVisibilities != null && targetVisibility !in allowedVisibilities) continue
 
@@ -189,7 +189,7 @@ fun planCompactFocusPreset(
             } else {
                 val current = effective(leafScope, regionId)
                 val currentEntry = current.entries[entryId]?.takeIf {
-                    it.binding != null && hostsMatchScope(leafScope, it.binding.hosts)
+                    it.binding != null && placementHostsMatchScope(leafScope, it.binding.hosts)
                 }
                 val currentVisibility = currentEntry?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
                 if (currentVisibility == targetVisibility) continue
@@ -266,7 +266,7 @@ private fun planGlobalSwitchLeaf(
     // effective value while not counting as an adopted Android binding.
     val rawGlobalEntry = globalBucket.entries[entryId]
     val globalEntry = rawGlobalEntry?.takeIf {
-        it.binding != null && hostsMatchScope(targetScope, it.binding.hosts)
+        it.binding != null && placementHostsMatchScope(targetScope, it.binding.hosts)
     }
     val globalVisibility = rawGlobalEntry?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
     val shadows = legacyNarrowVisibilityTargets(snapshot, regionId, entryId)
@@ -336,7 +336,7 @@ private data class MergedBucket(
 )
 
 /** Scope precedence chain for a client scope: global -> shared form -> client. Unknown scopes have no layers. */
-private fun presetScopeLayers(scope: UIPlacementScope): List<UIPlacementScope> {
+internal fun uiPlacementScopeLayers(scope: UIPlacementScope): List<UIPlacementScope> {
     val raw = scope.raw
     if (raw == GlobalScope.raw) return listOf(scope)
     if (raw == "compact" || raw == "regular") return listOf(GlobalScope, scope)
@@ -392,7 +392,7 @@ private fun foldBuckets(
     return MergedBucket(defined = buckets.isNotEmpty(), limit = limit, entries = entries)
 }
 
-private fun hostsMatchScope(scope: UIPlacementScope, hosts: List<String>): Boolean {
+internal fun placementHostsMatchScope(scope: UIPlacementScope, hosts: List<String>): Boolean {
     val separator = scope.raw.indexOf(':')
     return if (separator < 0) hosts.isNotEmpty() else hosts.contains(scope.raw.substring(0, separator))
 }

@@ -3,7 +3,7 @@
 package node
 
 import (
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 
 	"encoding/json"
 	"errors"

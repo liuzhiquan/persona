@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/github/internal/archive"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/connector"
 )
 
@@ -75,8 +76,9 @@ func httpClient(cfg Config) *http.Client {
 	const timeout = 30 * time.Second
 	cl, err := cfg.HTTPClient(timeout)
 	if err != nil {
-		return &http.Client{Timeout: timeout, Transport: refuse{fmt.Errorf("%w: %v", errBadProxy, err)}}
+		return &http.Client{Timeout: timeout, Transport: refuse{fmt.Errorf("%w: %v", errBadProxy, err)}, CheckRedirect: checkGitHubRedirect}
 	}
+	cl.CheckRedirect = checkGitHubRedirect
 	return cl
 }
 
@@ -101,9 +103,15 @@ type Connector struct {
 	// cannot resurrect tokens or repopulate caches.
 	authGen uint64
 	// rateLow: under a tenth of the hour's requests are left (X-RateLimit-Remaining); only notifications are polled
-	// until rateReset.
-	rateLow   bool
-	rateReset time.Time
+	// until rateReset. searchLow is the separate Search API quota. pausedUntil is a named secondary/core-limit pause
+	// that stops requests altogether; all of it is fenced by authGen and cleared on an account switch.
+	rateLow      bool
+	rateReset    time.Time
+	searchLow    bool
+	searchReset  time.Time
+	pausedUntil  time.Time
+	backoffUntil time.Time
+	pauseStep    time.Duration
 
 	inbox inboxState // inbox.go
 	now   func() time.Time
@@ -135,24 +143,125 @@ type Connector struct {
 	hubFetch func(ctx context.Context, machine, host string) (string, error)
 }
 
-// noteRate records how many requests GitHub still allows this hour.
+// noteRate records how many requests GitHub still allows this hour, keeping the core and search quotas apart.
 func (c *Connector) noteRate(h http.Header) {
+	c.mu.Lock()
+	gen := c.authGen
+	c.mu.Unlock()
+	c.noteRateFor(gen, h)
+}
+
+func (c *Connector) noteRateFor(gen uint64, h http.Header) {
 	left, err1 := strconv.Atoi(h.Get("X-RateLimit-Remaining"))
 	limit, err2 := strconv.Atoi(h.Get("X-RateLimit-Limit"))
 	if err1 != nil || err2 != nil || limit <= 0 {
 		return
 	}
 	reset, _ := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
-	c.mu.Lock()
-	c.rateLow, c.rateReset = left*10 < limit, time.Unix(reset, 0)
-	c.mu.Unlock()
-}
-
-// ratesLow says whether to save requests (only notifications are polled).
-func (c *Connector) ratesLow() bool {
+	low, until := left*10 < limit, time.Unix(reset, 0)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.rateLow && time.Now().Before(c.rateReset)
+	if c.authGen != gen {
+		return // an answer from the previous account cannot set the new account's rate state
+	}
+	switch h.Get("X-RateLimit-Resource") {
+	case "", "core":
+		c.rateLow, c.rateReset = low, until
+	case "search":
+		c.searchLow, c.searchReset = low, until
+	}
+}
+
+// ratesLow says whether to save core requests (only notifications are polled).
+func (c *Connector) ratesLow() bool {
+	return !c.limitedUntil(time.Now()).IsZero()
+}
+
+// searchQuotaLow says whether the separate Search API quota is nearly gone.
+func (c *Connector) searchQuotaLow() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.searchLow && time.Now().Before(c.searchReset)
+}
+
+var (
+	pauseFirst   = time.Minute
+	pauseLongest = time.Hour
+)
+
+// notePause records the pause GitHub asks for with a 429 or a rate-limit 403. A credential generation change fences
+// the update: the old account's limit must not pause the newly selected account.
+func (c *Connector) notePause(h http.Header, err error) {
+	c.mu.Lock()
+	gen := c.authGen
+	c.mu.Unlock()
+	c.notePauseFor(gen, h, err)
+}
+
+func (c *Connector) notePauseFor(gen uint64, h http.Header, err error) {
+	if !archive.RateLimited(h, err) {
+		return
+	}
+	usedUp := h.Get("X-RateLimit-Remaining") == "0"
+	if resource := h.Get("X-RateLimit-Resource"); usedUp && resource != "" && resource != "core" && h.Get("Retry-After") == "" {
+		return // another quota (search) is not a connector-wide pause
+	}
+	now := time.Now()
+	var until time.Time
+	if seconds, parseErr := strconv.Atoi(h.Get("Retry-After")); parseErr == nil && seconds > 0 {
+		until = now.Add(time.Duration(seconds) * time.Second)
+	} else if date, parseErr := http.ParseTime(h.Get("Retry-After")); parseErr == nil && date.After(now) {
+		until = date
+	} else if epoch, parseErr := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); parseErr == nil && usedUp && time.Unix(epoch, 0).After(now) {
+		until = time.Unix(epoch, 0)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.authGen != gen {
+		return
+	}
+	if until.IsZero() {
+		if now.Before(c.pausedUntil) {
+			return
+		}
+		step := pauseFirst
+		if c.pauseStep > 0 && now.Before(c.backoffUntil.Add(c.pauseStep)) {
+			step = min(2*c.pauseStep, pauseLongest)
+		}
+		c.pauseStep, c.backoffUntil, until = step, now.Add(step), now.Add(step)
+	}
+	if until.After(c.pausedUntil) {
+		c.pausedUntil = until
+	}
+}
+
+// limitedUntil is when the core quota's low state or the connector-wide pause stops holding requests back, zero
+// when neither is active.
+func (c *Connector) limitedUntil(now time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var until time.Time
+	if c.rateLow && now.Before(c.rateReset) {
+		until = c.rateReset
+	}
+	if c.pausedUntil.After(now) && c.pausedUntil.After(until) {
+		until = c.pausedUntil
+	}
+	return until
+}
+
+// pauseLeft is how long the explicit GitHub-requested pause still holds, independent of the core quota's low state.
+func (c *Connector) pauseLeft() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(time.Until(c.pausedUntil), 0)
+}
+
+func (c *Connector) clearRateStateLocked() {
+	c.rateLow, c.searchLow = false, false
+	c.rateReset, c.searchReset = time.Time{}, time.Time{}
+	c.pausedUntil, c.backoffUntil = time.Time{}, time.Time{}
+	c.pauseStep = 0
 }
 
 // New is the connector for cfg, reading the token of machine (its display name) through fetch.
@@ -166,7 +275,7 @@ func New(cfg Config, machine string, fetch TokenSource) *Connector {
 		waiting, source = notSignedIn, SourceDevice
 	}
 	return &Connector{cfg: cfg, machine: machine, machineID: cfg.Auth.FromMachine, fetch: fetch, source: source, api: api,
-		web: "https://" + cfg.host(), client: httpClient(cfg), opts: cfg.Inbox, now: time.Now,
+		authGen: 1, web: "https://" + cfg.host(), client: httpClient(cfg), opts: cfg.Inbox, now: time.Now,
 		status: connector.Status{State: connector.StateNotSignedIn, Error: waiting}, poke: make(chan struct{}, 1)}
 }
 
@@ -178,10 +287,16 @@ func (c *Connector) Manifest() connector.Manifest {
 	return connector.Manifest{
 		Capabilities: []connector.Capability{connector.CapStatus, connector.CapTools, connector.CapActions, connector.CapEvents,
 			connector.CapInbox, connector.CapSettle, connector.CapArchive, connector.CapLogin, connector.CapOptions, connector.CapThreads,
-			connector.CapMachines, connector.CapFallback},
+			connector.CapMachines, connector.CapCatalog, connector.CapRecall, connector.CapFallback},
 		Hosts:            []string{c.cfg.host()},
 		Kinds:            []string{"review_requested", "mention", "team_mention", "assign", "author", "ci_failed"},
 		KindDescriptions: KindDescriptions,
+		Unlisted:         []string{SnapshotTool},
+		Autolinks:        []string{"#"},
+		VisibleWrites: []connector.VisibleWrite{
+			{Action: "github_comment", Audience: "human_external", Format: "markdown", VisibleTextFields: []string{"body"}},
+			{Action: "github_review", Audience: "human_external", Format: "markdown", VisibleTextFields: []string{"body"}},
+		},
 	}
 }
 
@@ -195,7 +310,10 @@ func (c *Connector) Status(context.Context) connector.Status {
 	case c.source == SourceMachine && c.fetch != nil:
 		st.Via = "来自 " + c.machine + " 的 gh 登录"
 	}
-	if st.State == connector.StateOK && c.rateLow && time.Now().Before(c.rateReset) {
+	if st.State == connector.StateOK && c.pausedUntil.After(time.Now()) {
+		st.State = connector.StateRateLimited
+		st.Error = fmt.Sprintf("GitHub 请求暂时受限，约 %d 分钟后自动重试", int(time.Until(c.pausedUntil).Minutes())+1)
+	} else if st.State == connector.StateOK && c.rateLow && time.Now().Before(c.rateReset) {
 		st.State = connector.StateRateLimited
 		// minutes, not a clock time: the hub's clock is not in the user's time zone
 		st.Error = fmt.Sprintf("这个小时的 GitHub 请求额度快用完了，约 %d 分钟内只看通知", int(time.Until(c.rateReset).Minutes())+1)
@@ -210,14 +328,22 @@ func (c *Connector) signedIn() bool {
 	return c.status.State == connector.StateOK
 }
 
-// MachineOnline: the machine the token comes from just connected, so a token that was missing may be there now.
+// MachineOnline: the selected computer just connected. Its gh login may have changed while it was offline, so drop
+// the cached token and account-scoped state before asking again; another machine does not poke this connector.
 func (c *Connector) MachineOnline(id string) {
 	c.mu.Lock()
 	mine := c.source == SourceMachine && id == c.machineID
+	if mine {
+		c.token = ""
+		c.scopes, c.scopesKnown = nil, false
+		c.status = statusWaiting("正在读取 " + c.machine + " 上的 gh 登录…")
+		c.invalidateAccountLocked()
+	}
 	c.mu.Unlock()
 	if !mine {
 		return
 	}
+	c.clearAccountCaches()
 	select {
 	case c.poke <- struct{}{}:
 	default:
@@ -229,6 +355,17 @@ var (
 	checkOK    = 30 * time.Minute
 	checkRetry = time.Minute
 )
+
+// AuthEpoch identifies the credential/account generation. A page preview is bound to it so switching accounts
+// cannot send words confirmed against one account through another.
+func (c *Connector) AuthEpoch() uint64 { return c.authGeneration() }
+
+type authEpochContextKey struct{}
+
+// WithAuthEpoch binds one external write to the generation its preview was made under.
+func WithAuthEpoch(ctx context.Context, epoch uint64) context.Context {
+	return context.WithValue(ctx, authEpochContextKey{}, epoch)
+}
 
 func (c *Connector) authGeneration() uint64 {
 	c.mu.Lock()
@@ -247,8 +384,7 @@ func (c *Connector) resetAuthState() {
 
 func (c *Connector) invalidateAccountLocked() {
 	c.authGen++
-	c.rateLow = false
-	c.rateReset = time.Time{}
+	c.clearRateStateLocked()
 	c.status.Account = ""
 	c.accountID = 0
 }
@@ -303,19 +439,25 @@ func (c *Connector) check(ctx context.Context) {
 		c.migrateMessageCursors(ctx, user.Login, user.ID, gen)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.authGen != gen {
+		c.mu.Unlock()
 		return
 	}
+	accountChanged := false
 	if err == nil {
 		if c.dataDir != "" && c.status.Account != "" &&
 			(!strings.EqualFold(c.status.Account, user.Login) ||
 				c.accountScope(c.status.Account, c.accountID) != c.accountScope(user.Login, user.ID)) {
 			c.authGen++
+			accountChanged = true
 		}
 		c.scopes, c.scopesKnown = scopesOf(h)
 		c.status = connector.Status{State: connector.StateOK, Account: user.Login, LastSync: time.Now().UTC(), LastEvent: c.status.LastEvent}
 		c.accountID = user.ID
+		c.mu.Unlock()
+		if accountChanged {
+			c.clearAccountCaches()
+		}
 		return
 	}
 	if errors.Is(err, errNoDeviceLogin) || errors.Is(err, errUnauthorized) || errors.Is(err, ErrNotSignedIn) || errors.Is(err, ErrNoMachine) {
@@ -323,6 +465,7 @@ func (c *Connector) check(ctx context.Context) {
 		c.accountID = 0
 	}
 	c.status.State, c.status.Error = c.explain(err)
+	c.mu.Unlock()
 }
 
 // notSignedIn is the status of a GitHub with neither a device sign-in nor a computer's gh login.
@@ -360,6 +503,8 @@ func (c *Connector) explain(err error) (string, string) {
 }
 
 var errUnauthorized = errors.New("GitHub says the token is not valid (401)")
+var ErrAccountChanged = errors.New("the GitHub account changed while the request was in flight")
+var errWritePermission = errors.New("the GitHub token's known scopes do not allow writes")
 
 // currentToken is the token in memory, fetching one only when there is none or (refresh) GitHub refused it: a machine
 // that went offline leaves the one in memory in use.
@@ -430,24 +575,46 @@ func (c *Connector) request(ctx context.Context, method, path string, hdr http.H
 	if err != nil {
 		return 0, nil, err
 	}
+	gen := c.authGeneration()
+	read := method == http.MethodGet || method == http.MethodHead ||
+		(method == http.MethodPost && path == "/graphql" && readOnlyGraphQL(body))
+	if expected, ok := ctx.Value(authEpochContextKey{}).(uint64); ok && expected != gen {
+		return 0, nil, ErrAccountChanged
+	}
 	for attempt := 0; ; attempt++ {
+		if !read {
+			c.mu.Lock()
+			allowed := CanWrite(c.scopes, c.scopesKnown)
+			c.mu.Unlock()
+			if !allowed {
+				return 0, nil, errWritePermission
+			}
+		}
 		resp, err := c.send(ctx, method, path, hdr, body, tok)
+		if err != nil && c.authGeneration() != gen {
+			return 0, nil, ErrAccountChanged
+		}
 		if errors.Is(err, errBadProxy) {
 			return 0, nil, err // names the setting, not the token: nothing to scrub, and explain must see it
 		}
 		if err != nil {
 			return 0, nil, errors.New(Scrub(err.Error()))
 		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+		if c.authGeneration() != gen {
+			resp.Body.Close()
+			return resp.StatusCode, resp.Header, ErrAccountChanged
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && read {
 			resp.Body.Close()
 			// The machine may have signed in again since: ask it once more.
 			if tok, err = c.currentToken(ctx, true); err != nil {
 				return 0, nil, err
 			}
+			gen = c.authGeneration()
 			continue
 		}
 		defer resp.Body.Close()
-		c.noteRate(resp.Header)
+		c.noteRateFor(gen, resp.Header)
 		limit := int64(8 << 20)
 		if _, text := out.(*[]byte); text {
 			limit = 32 << 20 // a job's log, of which the end is kept
@@ -467,7 +634,11 @@ func (c *Connector) request(ctx context.Context, method, path string, hdr http.H
 				Message string `json:"message"`
 			}
 			_ = json.Unmarshal(raw, &e)
-			return code, resp.Header, fmt.Errorf("GitHub %s %s: %d %s", method, path, code, Scrub(e.Message))
+			reqErr := fmt.Errorf("GitHub %s %s: %d %s", method, path, code, Scrub(e.Message))
+			if code == http.StatusTooManyRequests || code == http.StatusForbidden {
+				c.notePauseFor(gen, resp.Header, reqErr)
+			}
+			return code, resp.Header, reqErr
 		}
 		if text, ok := out.(*[]byte); ok {
 			*text = raw

@@ -44,20 +44,20 @@ func TestUsageReplayKeepsCredits(t *testing.T) {
 		{"new owner gets only growth", 10, 12, parts{replayPart(a, 10)}, parts{replayPart(b, 12)}, parts{replayPart(a, 10), replayPart(b, 2)}},
 		{"same owner gets growth", 10, 12, parts{replayPart(a, 10)}, parts{replayPart(a, 12)}, parts{replayPart(a, 12)}},
 		{"legacy growth stays unsplit", 10, 12, parts{replayPart(a, 10)}, nil, parts{replayPart(a, 10)}},
-		{"mixed owners", 10, 12, parts{replayPart(a, 10)}, parts{replayPart(a, 6), replayPart(b, 6)}, parts{replayPart(a, 10), locked(2)}},
-		{"mixed sessions same owner", 10, 12, parts{replayPart(a, 10)}, parts{mixed}, parts{replayPart(a, 10), locked(2)}},
+		{"mixed owners without shards fail closed", 10, 12, parts{replayPart(a, 10)}, parts{replayPart(a, 6), replayPart(b, 6)}, parts{replayPart(a, 10), locked(2)}},
+		{"mixed sessions same owner without shards fail closed", 10, 12, parts{replayPart(a, 10)}, parts{mixed}, parts{replayPart(a, 10), locked(2)}},
 		{"locked balance", 12, 13, parts{replayPart(a, 10), locked(2)}, parts{replayPart(b, 13)}, parts{replayPart(a, 10), locked(2), replayPart(b, 1)}},
 		{"smaller residual", 12, 11, parts{replayPart(a, 10), locked(2)}, parts{replayPart(b, 11)}, parts{replayPart(a, 10), locked(1)}},
 		{"claims no longer fit", 12, 9, parts{replayPart(a, 10), replayPart(b, 2)}, parts{replayPart(b, 9)}, parts{locked(9)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			total := replayTokens(tc.after)
-			old := usageCredit{replayTokens(tc.before), tc.old}
+			old := usageCredit{total: replayTokens(tc.before), parts: tc.old}
 			got := old.reconcile(total, tc.report, false)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
-			again := usageCredit{total, got}.reconcile(total, tc.report, false)
+			again := usageCredit{total: total, parts: got}.reconcile(total, tc.report, false)
 			if !slices.Equal(again, got) {
 				t.Fatalf("second replay changed %+v to %+v", got, again)
 			}
@@ -73,7 +73,7 @@ func TestUsageReplayKeepsCredits(t *testing.T) {
 	} {
 		total := replayTokens(10)
 		reduce(&total)
-		old := usageCredit{replayTokens(10), parts{replayPart(a, 10)}}
+		old := usageCredit{total: replayTokens(10), parts: parts{replayPart(a, 10)}}
 		got := old.reconcile(total, parts{{UsageOwner: b, UsageTokens: total}}, false)
 		if len(got) != 1 || !got[0].Locked || got[0].UsageOwner != unknown || got[0].UsageTokens != total {
 			t.Fatalf("unsafe correction of %+v: %+v", total, got)
@@ -201,4 +201,309 @@ func TestUsageReplayPostgres(t *testing.T) {
 	write(moved)
 	write(moved)
 	check(15, replayPart(devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown}, 15))
+}
+
+func TestUsageReplayShardAttribution(t *testing.T) {
+	a := devicewire.UsageOwner{DirectionID: "dir-a", Role: devicewire.UsageWorker}
+	b := devicewire.UsageOwner{DirectionID: "dir-b", Role: devicewire.UsageWorker}
+	manual := devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageManual}
+	unknown := devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown}
+	locked := func(n int64) devicewire.UsageAllocation {
+		p := replayPart(unknown, n)
+		p.Locked = true
+		return p
+	}
+	counts := func(n int64) proto.UsageCounts { return proto.UsageCounts(replayTokens(n)) }
+	owners := map[string]devicewire.UsageOwner{
+		"s1":     a,
+		"s2":     b,
+		"s3":     a,
+		"cli":    manual,
+		"orphan": unknown,
+	}
+	lookup := func(machine, session string, minute int64) devicewire.UsageOwner {
+		return owners[session]
+	}
+	const minute int64 = 1700000040
+
+	t.Run("shared directory concurrent workers attribute deltas cleanly", func(t *testing.T) {
+		old := usageCredit{
+			total:  replayTokens(10),
+			parts:  []devicewire.UsageAllocation{replayPart(a, 6), replayPart(b, 4)},
+			shards: map[string]devicewire.UsageTokens{"s1": replayTokens(6), "s2": replayTokens(4)},
+		}
+		nextShards := map[string]proto.UsageCounts{"s1": counts(9), "s2": counts(7)}
+		got := old.reconcileWithShards("box", minute, replayTokens(16), nil, nextShards, lookup, false)
+		want := []devicewire.UsageAllocation{replayPart(a, 9), replayPart(b, 7)}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+		// Replaying identical counts after a filing change preserves credited allocations.
+		owners["s1"] = b
+		defer func() { owners["s1"] = a }()
+		again := usageCredit{total: replayTokens(16), parts: got, shards: usageShardTokens(nextShards)}.
+			reconcileWithShards("box", minute, replayTokens(16), nil, nextShards, lookup, false)
+		if !slices.Equal(again, want) {
+			t.Fatalf("replay moved credited tokens: got %+v, want %+v", again, want)
+		}
+		// New growth on the re-filed session goes to the new owner while old credits stay put.
+		grownShards := map[string]proto.UsageCounts{"s1": counts(11), "s2": counts(7)}
+		grown := usageCredit{total: replayTokens(16), parts: got, shards: usageShardTokens(nextShards)}.
+			reconcileWithShards("box", minute, replayTokens(18), nil, grownShards, lookup, false)
+		wantGrown := []devicewire.UsageAllocation{replayPart(a, 9), replayPart(b, 9)}
+		if !slices.Equal(grown, wantGrown) {
+			t.Fatalf("re-filed delta: got %+v, want %+v", grown, wantGrown)
+		}
+	})
+
+	t.Run("mixed sessions same owner no longer lock", func(t *testing.T) {
+		old := usageCredit{
+			total:  replayTokens(10),
+			parts:  []devicewire.UsageAllocation{replayPart(a, 10)},
+			shards: map[string]devicewire.UsageTokens{"s1": replayTokens(6), "s3": replayTokens(4)},
+		}
+		nextShards := map[string]proto.UsageCounts{"s1": counts(8), "s3": counts(7)}
+		got := old.reconcileWithShards("box", minute, replayTokens(15), nil, nextShards, lookup, false)
+		want := []devicewire.UsageAllocation{replayPart(a, 15)}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("manual and unknown stay separate alongside workers", func(t *testing.T) {
+		old := usageCredit{
+			total:  replayTokens(10),
+			parts:  []devicewire.UsageAllocation{replayPart(a, 6), replayPart(manual, 4)},
+			shards: map[string]devicewire.UsageTokens{"s1": replayTokens(6), "cli": replayTokens(4)},
+		}
+		nextShards := map[string]proto.UsageCounts{"s1": counts(9), "cli": counts(6), "orphan": counts(5)}
+		got := old.reconcileWithShards("box", minute, replayTokens(20), nil, nextShards, lookup, false)
+		want := []devicewire.UsageAllocation{replayPart(a, 9), replayPart(manual, 6), replayPart(unknown, 5)}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("single session counter regression fails closed even when total grows", func(t *testing.T) {
+		old := usageCredit{
+			total:  replayTokens(10),
+			parts:  []devicewire.UsageAllocation{replayPart(a, 6), replayPart(b, 4)},
+			shards: map[string]devicewire.UsageTokens{"s1": replayTokens(6), "s2": replayTokens(4)},
+		}
+		regressed := map[string]proto.UsageCounts{"s1": counts(5), "s2": counts(8)}
+		got := old.reconcileWithShards("box", minute, replayTokens(13), nil, regressed, lookup, false)
+		want := []devicewire.UsageAllocation{replayPart(a, 6), replayPart(b, 4), locked(3)}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("missing shard or non-conserving sum fails closed", func(t *testing.T) {
+		old := usageCredit{
+			total:  replayTokens(10),
+			parts:  []devicewire.UsageAllocation{replayPart(a, 6), replayPart(b, 4)},
+			shards: map[string]devicewire.UsageTokens{"s1": replayTokens(6), "s2": replayTokens(4)},
+		}
+		missing := map[string]proto.UsageCounts{"s1": counts(12)}
+		got := old.reconcileWithShards("box", minute, replayTokens(12), nil, missing, lookup, false)
+		want := []devicewire.UsageAllocation{replayPart(a, 6), replayPart(b, 4), locked(2)}
+		if !slices.Equal(got, want) {
+			t.Fatalf("missing shard: got %+v, want %+v", got, want)
+		}
+		badSum := map[string]proto.UsageCounts{"s1": counts(7), "s2": counts(4)}
+		got = old.reconcileWithShards("box", minute, replayTokens(12), nil, badSum, lookup, false)
+		if !slices.Equal(got, want) {
+			t.Fatalf("non-conserving sum: got %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestUsageReplayShardsPostgres(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	now := time.Now().UTC().Truncate(time.Hour).Add(-20 * time.Minute)
+	a := devicewire.UsageOwner{DirectionID: "dir-alpha", Role: devicewire.UsageWorker}
+	b := devicewire.UsageOwner{DirectionID: "dir-beta", Role: devicewire.UsageWorker}
+	manual := devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageManual}
+	unknown := devicewire.UsageOwner{DirectionID: devicewire.UsageUnassigned, Role: devicewire.UsageUnknown}
+	owners := map[string]devicewire.UsageOwner{
+		"worker-a": a,
+		"worker-b": b,
+		"cli-user": manual,
+		"orphan-p": unknown,
+	}
+	lookup := func(machine, session string, minute int64) devicewire.UsageOwner {
+		if machine != "box" {
+			t.Fatalf("unexpected machine %q", machine)
+		}
+		return owners[session]
+	}
+	buildWrite := func(shards map[string]int64, full bool) UsageWrite {
+		var total devicewire.UsageTokens
+		sc := make(map[string]proto.UsageCounts, len(shards))
+		byOwner := map[devicewire.UsageOwner]int{}
+		var parts []devicewire.UsageAllocation
+		for sid, n := range shards {
+			tok := replayTokens(n)
+			total.Input += tok.Input
+			total.CacheWrite += tok.CacheWrite
+			total.CacheRead += tok.CacheRead
+			total.Output += tok.Output
+			total.Requests += tok.Requests
+			sc[sid] = proto.UsageCounts(tok)
+			o := lookup("box", sid, now.Unix())
+			idx, ok := byOwner[o]
+			if !ok {
+				idx = len(parts)
+				byOwner[o] = idx
+				parts = append(parts, devicewire.UsageAllocation{UsageOwner: o, Mixed: len(shards) > 1})
+			}
+			parts[idx].Input += tok.Input
+			parts[idx].CacheWrite += tok.CacheWrite
+			parts[idx].CacheRead += tok.CacheRead
+			parts[idx].Output += tok.Output
+			parts[idx].Requests += tok.Requests
+		}
+		w := UsageWrite{
+			Machine: "box",
+			Buckets: []proto.UsageBucket{{
+				Minute: now.Unix(), Agent: "claude", Model: "model-x", Launcher: "default", Dir: "~/shared-repo",
+				Input: total.Input, CacheWrite: total.CacheWrite, CacheRead: total.CacheRead, Output: total.Output, Requests: total.Requests,
+			}},
+			Directions:    [][]devicewire.UsageAllocation{parts},
+			SessionShards: []map[string]proto.UsageCounts{sc},
+			OwnerLookup:   lookup,
+		}
+		if full {
+			w.ReplaceFrom = now
+		}
+		return w
+	}
+	put := func(shards map[string]int64, full bool) {
+		t.Helper()
+		if rejected, err := d.PutUsages(ctx, []UsageWrite{buildWrite(shards, full)}); err != nil || rejected != nil {
+			t.Fatalf("PutUsages: rejected=%v err=%v", rejected, err)
+		}
+	}
+	assertParts := func(wantTotal int64, want map[devicewire.UsageOwner]int64) {
+		t.Helper()
+		rows, err := d.UsageDirectionSpans(ctx, now.Add(-time.Hour), now.Add(time.Hour))
+		if err != nil || len(rows) != 1 || rows[0].Total != replayTokens(wantTotal) {
+			t.Fatalf("spans: rows=%+v err=%v wantTotal=%d", rows, err, wantTotal)
+		}
+		got := map[devicewire.UsageOwner]devicewire.UsageTokens{}
+		var sum devicewire.UsageTokens
+		for _, p := range rows[0].Parts {
+			got[p.UsageOwner] = p.UsageTokens
+			sum.Input += p.Input
+			sum.CacheWrite += p.CacheWrite
+			sum.CacheRead += p.CacheRead
+			sum.Output += p.Output
+			sum.Requests += p.Requests
+		}
+		if sum != replayTokens(wantTotal) {
+			t.Fatalf("token conservation violated: sum=%+v want=%+v parts=%+v", sum, replayTokens(wantTotal), rows[0].Parts)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("owner count = %d, want %d: %+v", len(got), len(want), got)
+		}
+		for o, n := range want {
+			if got[o] != replayTokens(n) {
+				t.Fatalf("owner %+v = %+v, want %+v", o, got[o], replayTokens(n))
+			}
+		}
+	}
+
+	// Report 1: two concurrent workers + manual CLI session in the same shared repo.
+	put(map[string]int64{"worker-a": 4, "worker-b": 5, "cli-user": 3}, false)
+	assertParts(12, map[devicewire.UsageOwner]int64{a: 4, b: 5, manual: 3})
+
+	// Report 2: all three grow and an unlinked Persona session joins the same shared repo.
+	put(map[string]int64{"worker-a": 10, "worker-b": 9, "cli-user": 5, "orphan-p": 2}, false)
+	assertParts(26, map[devicewire.UsageOwner]int64{a: 10, b: 9, manual: 5, unknown: 2})
+
+	// Report 3: full-window replay after filing change keeps credited totals immutable.
+	owners["worker-a"] = b
+	put(map[string]int64{"worker-a": 10, "worker-b": 9, "cli-user": 5, "orphan-p": 2}, true)
+	assertParts(26, map[devicewire.UsageOwner]int64{a: 10, b: 9, manual: 5, unknown: 2})
+	owners["worker-a"] = a
+
+	// Rollup to 10-minute and 1-hour tiers preserves manual vs unknown role separation.
+	if _, err := d.RollupUsage(ctx, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertParts(26, map[devicewire.UsageOwner]int64{a: 10, b: 9, manual: 5, unknown: 2})
+	if _, err := d.RollupUsageHours(ctx, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertParts(26, map[devicewire.UsageOwner]int64{a: 10, b: 9, manual: 5, unknown: 2})
+}
+
+func TestPersonaStartedSessionsPostgres(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(-90 * 24 * time.Hour)
+
+	mustPut := func(machine, sid string, s NodeSession) {
+		t.Helper()
+		if err := d.PutNodeSession(ctx, machine, sid, s); err != nil {
+			t.Fatalf("PutNodeSession(%s, %s): %v", machine, sid, err)
+		}
+	}
+	mustPut("box", "persona-1", NodeSession{
+		Launcher: "default", Cwd: "/repo/app", StartedAt: now.Add(-5 * time.Minute), LaunchTranscript: "tx-1",
+	})
+	mustPut("box", "ext-resume", NodeSession{
+		Launcher: "default", Cwd: "/repo/app", StartedAt: now.Add(-4 * time.Minute), ExternalResume: true,
+	})
+	mustPut("box", "legacy-obs", NodeSession{
+		UltracodeProcess: []byte(`{"pid":1}`),
+	})
+	mustPut("box", "old-with-creation", NodeSession{
+		Launcher: "default", Cwd: "/repo/app", StartedAt: old, CreationID: "todo_old",
+	})
+	mustPut("box", "old-plain", NodeSession{
+		Launcher: "default", Cwd: "/repo/app", StartedAt: old,
+	})
+	// Backdate both old rows so only the batch session ID can recover their provenance.
+	if _, err := d.pool.Exec(ctx, `UPDATE node_sessions SET updated_at = $1 WHERE machine_id = 'box' AND session_id IN ('old-plain', 'old-with-creation')`, old); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := d.PersonaStartedSessions(ctx, now.Add(-60*24*time.Hour), []string{"box"}, []string{"old-with-creation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, ok := got[[2]string{"box", "persona-1"}]; !ok || !at.Equal(now.Add(-5*time.Minute)) {
+		t.Fatalf("persona-1 = (%v, %v)", at, ok)
+	}
+	if at, ok := got[[2]string{"box", "tx-1"}]; !ok || !at.Equal(now.Add(-5*time.Minute)) {
+		t.Fatalf("launch_transcript tx-1 = (%v, %v)", at, ok)
+	}
+	if _, ok := got[[2]string{"box", "ext-resume"}]; ok {
+		t.Fatal("external_resume session must not be treated as Persona-started")
+	}
+	if _, ok := got[[2]string{"box", "legacy-obs"}]; ok {
+		t.Fatal("legacy unknown-start observation must not be treated as Persona-started")
+	}
+	if _, ok := got[[2]string{"box", "old-with-creation"}]; !ok {
+		t.Fatal("session with creation_id must be included")
+	}
+	if _, ok := got[[2]string{"box", "old-plain"}]; ok {
+		t.Fatal("plain session older than cutoff should be excluded")
+	}
+	all, err := d.PersonaStartedSessions(ctx, time.Time{}, []string{"box"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := all[[2]string{"box", "old-plain"}]; !ok {
+		t.Fatal("zero cutoff lost the scoped old session")
+	}
+	empty, err := d.PersonaStartedSessions(ctx, time.Time{}, nil, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty scope: %+v %v", empty, err)
+	}
+	other, err := d.PersonaStartedSessions(ctx, time.Time{}, []string{"other-box"}, []string{"persona-1"})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("cross-machine session leak: %+v %v", other, err)
+	}
 }

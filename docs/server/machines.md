@@ -383,12 +383,19 @@ The hub relays the request to the manager. Extension tokens and read-only sessio
   The manager resolves the reporting computer and session to a logical conversation. A registered leader takes priority,
   including a separate `main` bucket for the main chat. A worker follows its task during the recorded assignment, then
   the owner's filing if no task applies. A conflicting minute or an unknown owner counts once under `unassigned`
-  with role `unknown`. A shared repository or temporary folder gives no evidence of direction ownership.
-- The manager stores counts per direction and role in `machine_usage.directions` and discards local session keys.
+  with role `unknown` when Persona started the session. Standalone terminal sessions with no Persona launch
+  record use role `manual` under the same `unassigned` direction. A failed provenance query never proves a manual
+  session. A shared repository or temporary folder gives no evidence of direction ownership.
+- The manager stores counts per direction and role in `machine_usage.directions` and keeps session counters in
+  `usage_session_shards` in the same transaction.
   Replaying the 26-hour file window replaces the original totals but preserves credited counts on the same key.
-  Moving a worker to another direction cannot move its past usage. One session accounting for a whole bucket can
-  fill an unclaimed balance or attribute new usage. Mixed sessions, a changed key or decreasing counts can leave
-  an ambiguous balance. The manager marks it `unassigned` permanently. If the original claims exceed any corrected
+  Moving a worker to another direction cannot move its past usage. Valid session shards attribute each session's
+  non-negative counter growth independently, including concurrent workers in a shared directory. One session
+  accounting for a whole bucket can also fill an unclaimed balance after late filing. Manual credits stay manual.
+  On an owner-lookup failure the metered total advances but the confirmed allocation and shard checkpoints stay
+  unchanged, so a later successful replay can attribute the outstanding increments exactly once. Until then the
+  unclaimed balance remains `not_split`. A changed key, decreasing counts or incomplete shards can leave an
+  ambiguous balance. The manager marks that balance `unassigned/unknown` permanently. If the original claims exceed any corrected
   counter, the whole corrected bucket is ambiguous. The manager never prorates a claim.
 - Runtime deltas and the regular ten-minute and hourly rollups sum each owner and role.
   The project view keeps its existing directory key. Pruning a row removes its partition too.
@@ -820,17 +827,23 @@ allowing another claim.
 A preview leaves launch leases intact. For a closed task with no pending start, the Node checks the launch receipt
 under the workspace lock shared with start and resume. A recorded launch requires evidence that its session stopped.
 An unstarted lease requires an idle workspace. A running session, uncertain launch, other use, open terminal or
-unobservable process inventory blocks cleanup. The Manager retires launch leases only on a matching acknowledgement.
+unobservable process inventory blocks cleanup. A cached idle, done or offline session can also be cleared when
+its runtime explicitly confirms closure and the owner and session snapshot remain unchanged. The Node checks
+occupancy again after cache collection. The Manager retires launch leases only on a matching acknowledgement.
 
-For a local source, the primary checkout must still be on the recorded source branch and its tip must contain the
-task checkout's current commit. A newly configured remote cannot supply this evidence. For a repository with a
+For a local source, the primary checkout must still be on the recorded source branch. If its tip does not contain
+the task commit, cleanup requires both histories to contain the prepared base and a direct local branch at the exact
+task commit in the same repository. This keeps even unpushed commits accessible after checkout removal. A newly
+configured remote cannot supply this evidence. For a repository with a
 frozen provider identity, a merged delivery pull request can prove the exact head even after a squash merge and
 source branch removal. Reference links and subsequent local commits do not qualify.
 
 Git must report generated files as ignored. Recognized output includes bundled scripts, styles, HTML, WebAssembly
 and source maps under `dist`, Python bytecode in `__pycache__` and known pytest cache entries. Unseeded
 `node_modules` needs a tracked package manifest and lockfile in its project, with recognizable installed
-packages or package manager metadata. Unrecognized output, other untracked files, index flags that hide edits,
+packages, package manager metadata or known Vite, TypeScript and Node cache files. Extra web build outputs such
+as compressed bundles and hashed fonts also require the tracked Vite configuration. Sensitive names such as
+`.env*`, `*.key` and `*.pem` block removal even in seeded caches. Unrecognized output, other untracked files, index flags that hide edits,
 and staged or unstaged changes block removal. Git performs the removal without force.
 
 These routes coexist with the normal hotspot and cache cleanup routes. The legacy `git-worktrees-prune` action still

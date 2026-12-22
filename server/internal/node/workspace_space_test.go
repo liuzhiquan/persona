@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
-	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
 func TestSpaceWorkspaceSiblingIsolationReuseAndClaudeAccess(t *testing.T) {

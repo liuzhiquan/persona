@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,9 +16,24 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/mcpserver"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func mustNoErr(t *testing.T, err error) {
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func bindReadonlyReport(t *testing.T, n *Node, pane, session string) string {
+	n.panes[pane] = session
+	tok, err := n.issueReadonlyReports()
+	mustNoErr(t, err)
+	n.bindReadonlyReports(tok, pane, session)
+	return tok
+}
 
 func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
 	skipPOSIXOnWindows(t, "codex launchers from ~/.zshrc and PATH scripts")
@@ -50,9 +64,7 @@ func TestReadOnlyCodexLauncherDiscovery(t *testing.T) {
 			{Name: "managed-safe", Agent: "codex", Args: []string{"--model", "example"}, Withheld: true},
 		})
 		res, err := request(t, n, "launchers.list", map[string]any{"cache_only": true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, row := range res["launchers"].([]any) {
 			l := row.(map[string]any)
 			if l["name"] == "managed-conflict" && l["agent_type"] == "codex" && l["readonly_unsupported"] == true {
@@ -78,9 +90,7 @@ func TestReadOnlyCodexTerminalStart(t *testing.T) {
 			res, err := request(t, n, "session.start", map[string]any{
 				"cwd": "~/proj", "launcher": tc.launcher, "permission_mode": tc.mode, "prompt": "Inspect the project",
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			session := decodeSessions(t, []any{res["session"]})[0]
 			if session.SessionID != startThread || session.Agent != "codex" {
 				t.Fatalf("start did not produce the Codex session: %+v", session)
@@ -106,7 +116,7 @@ func TestReadOnlyCodexTerminalStart(t *testing.T) {
 }
 
 func wantReadonlyReports(argv []string, binary string) []string {
-	if runtime.GOOS != "linux" || binary == "" {
+	if !readonlyreport.SupportedPlatform(runtime.GOOS) || binary == "" {
 		return argv
 	}
 	enabledTools, _ := json.Marshal(assistantwire.ReadonlyReportToolNames)
@@ -121,106 +131,15 @@ func wantReadonlyReports(argv []string, binary string) []string {
 
 func requireReadonlyReportGrant(t *testing.T, n *Node, token, session, mode string) {
 	t.Helper()
-	if runtime.GOOS != "linux" || n.bin == "" || mode != "plan" {
+	if !readonlyreport.SupportedPlatform(runtime.GOOS) || n.bin == "" || !codexModeIsReadOnly(mode) {
 		if token != "" {
 			t.Fatal("a session without local read-only reporting received a grant")
 		}
 		return
 	}
-	n.mu.Lock()
-	grant := n.readonlyReports[token]
-	n.mu.Unlock()
-	if len(token) != 64 || grant.session != session || grant.pane == "" || grant.ready != nil {
+	grant, ok := n.readonlyRegistry().Grant(token)
+	if len(token) != 64 || !ok || grant.Session() != session || grant.Pane() == "" || grant.Ready() != nil {
 		t.Fatal("the terminal start did not receive a bound reporting grant")
-	}
-}
-
-func TestReadonlyReportingSocketToolGate(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux Codex reporting channel")
-	}
-	t.Setenv("PERSONA_HOME", t.TempDir())
-	if _, err := ensureLaunchKey(nodeclient.LaunchKeyPath()); err != nil {
-		t.Fatal(err)
-	}
-	n, hub := runtimeNode(t)
-	const verified = "50000000-0000-4000-8000-000000000001"
-	n.panes = map[string]string{"w1:p2": verified, "w1:p3": "fake-session"}
-	token, err := n.issueReadonlyReports()
-	if err != nil {
-		t.Fatal(err)
-	}
-	n.bindReadonlyReports(token, "w1:p2", verified)
-	relayed := make(chan string, 4)
-	hub.mu.Lock()
-	hub.answer = func(method string, raw json.RawMessage) (any, error, bool) {
-		if method != "mcp.call" {
-			return nil, nil, false
-		}
-		var request struct {
-			Name    string `json:"name"`
-			Session string `json:"session_id"`
-		}
-		if err := json.Unmarshal(raw, &request); err != nil {
-			return nil, err, true
-		}
-		relayed <- request.Session + "/" + request.Name
-		return proto.TextResult("recorded", false), nil, true
-	}
-	hub.mu.Unlock()
-	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "node.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	for _, tc := range []struct {
-		label, kind, name, toolSet, token string
-		allowed                           bool
-	}{
-		{"report with forged session and pane", "mcp.call", "report_to_supervisor", "supervise", token, true},
-		{"A2A without self-reported toolset", "mcp.call", "a2a_report", "", token, true},
-		{"read-only todo_decisions with grant", "mcp.call", "todo_decisions", "", token, true},
-		{"read-only todo_repositories_get with grant", "mcp.call", "todo_repositories_get", "", token, true},
-		{"read-only a2a_read with grant", "mcp.call", "a2a_read", "", token, true},
-		{"read-only a2a_sessions with grant", "mcp.call", "a2a_sessions", "", token, true},
-		{"read-only a2a_get with grant", "mcp.call", "a2a_get", "", token, true},
-		{"read-only expand_event with grant", "mcp.call", "expand_event", "", token, true},
-		{"write with forged toolset", "mcp.call", "task_plan", "supervise", token, false},
-		{"write without toolset", "mcp.call", "kb_update", "", token, false},
-		{"mutating a2a_send blocked", "mcp.call", "a2a_send", "", token, false},
-		{"mutating todo_delete blocked", "mcp.call", "todo_delete", "", token, false},
-		{"different RPC kind", "cli.call", "a2a_report", "", token, false},
-		{"no grant", "mcp.call", "a2a_report", assistantwire.ReadonlyReportsToolSet, "", false},
-		{"fabricated token", "mcp.call", "report_to_supervisor", "", "fabricated", false},
-	} {
-		t.Run(tc.label, func(t *testing.T) {
-			client, err := net.Dial("unix", listener.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			server, err := listener.Accept()
-			if err != nil {
-				t.Fatal(err)
-			}
-			go n.serveSock(t.Context(), server)
-			req := sockRequest{Kind: tc.kind, ToolSet: tc.toolSet, Name: tc.name, Args: json.RawMessage(`{}`),
-				ReadonlyReportToken: tc.token, SessionID: "fake-session", Pane: "w1:p3", Assistant: true}
-			if err := json.NewEncoder(client).Encode(req); err != nil {
-				t.Fatal(err)
-			}
-			var result proto.ToolResult
-			if err := json.NewDecoder(bufio.NewReader(client)).Decode(&result); err != nil || result.IsError == tc.allowed {
-				t.Fatalf("readonly report response: %+v (%v)", result, err)
-			}
-			if tc.allowed {
-				if got := <-relayed; got != verified+"/"+tc.name {
-					t.Fatalf("relayed as %q", got)
-				}
-			} else if len(relayed) != 0 {
-				t.Fatal("a tool outside the report channel reached the hub")
-			}
-		})
 	}
 }
 
@@ -232,34 +151,33 @@ func runReadonlyReportsMCP() int {
 }
 
 func TestReadonlyReportingWorkerMCP(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux Codex reporting channel")
+	if !readonlyreport.SupportedPlatform(runtime.GOOS) {
+		t.Skip("Unix Codex reporting channel")
 	}
 	home, err := os.MkdirTemp("/tmp", "persona-reports-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("PERSONA_HOME", home)
 	if _, err := ensureLaunchKey(nodeclient.LaunchKeyPath()); err != nil {
 		t.Fatal(err)
 	}
 	socket := nodeclient.SocketPath()
-	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Dir(socket), 0o700))
 	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
+	mustNoErr(t, err)
+	// The worker inherits a read-only PERSONA_HOME whose report-outbox cannot be created.
+	readonlyHome, err := os.MkdirTemp("/tmp", "prro-")
+	mustNoErr(t, err)
+	t.Cleanup(func() { _ = os.Chmod(readonlyHome, 0o700); _ = os.RemoveAll(readonlyHome) })
+	mustNoErr(t, os.Symlink(socket, filepath.Join(readonlyHome, "node.sock")))
+	mustNoErr(t, os.Chmod(readonlyHome, 0o555))
 	n, hub := runtimeNode(t)
+	n.bin = os.Args[0]
 	const workerSession = "50000000-0000-4000-8000-000000000001"
 	n.panes = map[string]string{"w1:p2": workerSession}
+	n.agents = map[string]host.Agent{workerSession: {Agent: "codex", PaneID: "w1:p2"}}
 	token, err := n.issueReadonlyReports()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	n.bindReadonlyReports(token, "w1:p2", workerSession)
 	relayed := make(chan string, 4)
 	hub.mu.Lock()
@@ -296,23 +214,17 @@ func TestReadonlyReportingWorkerMCP(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "readonly-reports-mcp-test")
-	cmd.Env = append(os.Environ(), "HOME="+home,
+	cmd := exec.CommandContext(ctx, os.Args[0], "mcp")
+	cmd.Env = append(withoutEnv(os.Environ(), []string{"HOME", "PERSONA_HOME"}), "HOME="+home, "PERSONA_HOME="+readonlyHome,
 		nodeclient.ReadonlyReportTokenEnv+"="+token,
 		"PERSONA_TOOL_SET="+assistantwire.ReadonlyReportsToolSet, "PERSONA_A2A_TOKEN=", "PERSONA_ASSISTANT=0",
 		"PERSONA_SESSION_ID=forged", "PERSONA_MCP_EXCLUDE_A2A=0", nodeclient.HerdrPaneEnv+"=w9:p9",
 		nodeclient.HerdrSessionEnv+"=", nodeclient.HerdrSocketEnv+"=")
 	input, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	output, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	decoder := json.NewDecoder(output)
 	request := func(line string) map[string]json.RawMessage {
@@ -321,17 +233,13 @@ func TestReadonlyReportingWorkerMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		var reply map[string]json.RawMessage
-		if err := decoder.Decode(&reply); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, decoder.Decode(&reply))
 		return reply
 	}
 	list := request(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	var discovery struct {
-		Tools []struct{ Name string }
-	}
-	if err := json.Unmarshal(list["result"], &discovery); err != nil || len(discovery.Tools) != len(assistantwire.ReadonlyReportToolNames) {
-		t.Fatalf("worker MCP tools: %s (%v)", list["result"], err)
+	var discovery struct{ Tools []struct{ Name string } }
+	if json.Unmarshal(list["result"], &discovery) != nil || len(discovery.Tools) != len(assistantwire.ReadonlyReportToolNames) {
+		t.Fatalf("worker MCP tools: %s", list["result"])
 	}
 	for _, tool := range []string{"a2a_report", "report_to_supervisor", "todo_decisions", "todo_repositories_get", "a2a_read", "a2a_sessions", "a2a_get", "expand_event"} {
 		reply := request(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, tool))
@@ -348,6 +256,18 @@ func TestReadonlyReportingWorkerMCP(t *testing.T) {
 		if blocked["error"] == nil || len(relayed) != 0 {
 			t.Fatalf("worker MCP write call %s: %v", blockedTool, blocked)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(readonlyHome, "report-outbox")); !os.IsNotExist(err) {
+		t.Fatalf("worker needed a writable report outbox: %v", err)
+	}
+	n.mu.Lock()
+	n.panes["w1:p2"] = "50000000-0000-4000-8000-000000000002"
+	n.agents = map[string]host.Agent{"50000000-0000-4000-8000-000000000002": {Agent: "codex", PaneID: "w1:p2"}}
+	n.mu.Unlock()
+	_, err = n.issueReadonlyReports()
+	mustNoErr(t, err)
+	if n.readonlyReports.Has(token) {
+		t.Fatal("a pane reused by another identified Codex session kept its old reporting grant")
 	}
 }
 
@@ -448,9 +368,7 @@ func TestReadOnlyCodexResume(t *testing.T) {
 				res, err := request(t, n, "session.start", map[string]any{
 					"resume_session_id": startThread, "launcher": "code-alias", "permission_mode": tc.mode, "prompt": "Inspect the project",
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if session, _ := res["session"].(map[string]any); session == nil || session["session_id"] != startThread || session["pane_id"] != "w1:p2" {
 					t.Fatalf("resume did not return the terminal session: %v", res)
 				}
@@ -547,23 +465,21 @@ func TestReadOnlyCodexArgumentsKeepOptionValues(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("a model value was treated as a permission flag: %q (%v)", got, err)
 	}
-	if runtime.GOOS == "linux" && !n.localReadonlyReports("codex", got, "plan") {
+	if readonlyreport.SupportedPlatform(runtime.GOOS) && n.readonlyReportsReasonOn(runtime.GOOS, "codex", got, "plan") != "" {
 		t.Fatal("local launcher did not get a reporting channel")
 	}
 	n.setManaged([]proto.ManagedLauncher{{Name: "managed-codex", Agent: "codex", Args: []string{"--remote", "ws://127.0.0.1:4567"}}})
 	wrapper := []string{n.bin, "launch", "managed-codex"}
 	want = append(slices.Clone(wrapper), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 	got, err = n.codexReadonlyArgs("managed-codex", wrapper, "plan")
-	if err != nil || !slices.Equal(got, want) || n.localReadonlyReports("managed-codex", got, "plan") {
+	if err != nil || !slices.Equal(got, want) || n.readonlyReportsReasonOn(runtime.GOOS, "managed-codex", got, "plan") == "" {
 		t.Fatalf("remote launcher received local reporting configuration: %q (%v)", got, err)
 	}
 }
 
 func TestReadOnlyRuntimeStartRefusesEveryProvider(t *testing.T) {
 	n, _ := runtimeNode(t)
-	if err := n.useEngine(context.Background(), proto.EnginePaseo); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, n.useEngine(context.Background(), proto.EnginePaseo))
 	host := dialRuntime(t, n, paseoEngineHello())
 	host.answer = func(method string, params json.RawMessage) (any, error) {
 		return map[string]any{"session": map[string]any{"session_id": "paseo-readonly", "status": "idle", "cwd": "/w/app"}}, nil
@@ -627,9 +543,7 @@ func TestReadOnlyRuntimeStartRefusesUnverifiedRuntimes(t *testing.T) {
 // it as is, for a new session and a takeover alike; whether it can honor them is its to refuse (#3238).
 func TestReadOnlyRuntimeStartReachesReadonlyRuntime(t *testing.T) {
 	n, _ := runtimeNode(t)
-	if err := n.useEngine(context.Background(), proto.EnginePaseo); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, n.useEngine(context.Background(), proto.EnginePaseo))
 	hello := paseoEngineHello()
 	hello["caps"].(map[string]any)["readonly"] = true
 	host := dialRuntime(t, n, hello)

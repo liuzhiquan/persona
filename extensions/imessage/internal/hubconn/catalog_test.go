@@ -158,10 +158,11 @@ func TestCatalogParityGolden(t *testing.T) {
 	}
 	assertJSONEqual(t, json.RawMessage(cr.Text), g.InboxThings)
 
-	// The same rows the catalog answered are the Collect memory the look kept.
+	// The same rows the catalog answered are the Collect memory the look kept. Collect uses the connector RPC
+	// shape, which omits the subscription-only zero started_at.
 	things := c.Collect(ctx)
-	gotCollect, _ := json.Marshal(map[string]any{"things": things})
-	assertJSONEqual(t, gotCollect, g.InboxThings)
+	gotCollect, _ := json.Marshal(things)
+	assertJSONEqual(t, gotCollect, inbox.Things)
 }
 
 // TestCatalogAdmissionAndRouting covers the host's catalog admission rule and the read-tool routing.

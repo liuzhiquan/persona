@@ -104,23 +104,6 @@ export function todoVerifyRow(todo: Record<string, Object>): Record<string, Obje
   );
 }
 
-export function todoReturnCriteria(todo: Record<string, Object>): Record<string, string>[] {
-  const sup = Wire.object(todo, 'supervision');
-  const criteria = Wire.rows(sup, 'criteria');
-  const out: Record<string, string>[] = [];
-  for (let i = 0; i < criteria.length; i++) {
-    const c = Wire.text(criteria[i], 'criterion').trim();
-    const rev = Wire.text(criteria[i], 'revision').trim();
-    if (c && rev) {
-      const rec: Record<string, string> = {};
-      rec['criterion'] = c;
-      rec['revision'] = rev;
-      out.push(rec);
-    }
-  }
-  return out;
-}
-
 export function todoAcceptanceRecheckWaiting(feed: AssistantFeedModel, entry: TaskTrayRow, todo: Record<string, Object>): boolean {
   if (parseAcceptanceRecheck(todo)) return true;
   const key = feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
@@ -964,7 +947,6 @@ export struct AssistantTrayPanel {
   @BuilderParam blockedButtons: (entry: TaskTrayRow, todo: Record<string, Object>) => void;
   @BuilderParam decisionButtons: (entry: TaskTrayRow, todo: Record<string, Object>, confirmationKey: string) => void;
   @BuilderParam replyButtons: (entry: TaskTrayRow, todo: Record<string, Object>) => void;
-  @BuilderParam criterionButtons: (entry: TaskTrayRow, todo: Record<string, Object>) => void;
   @BuilderParam returnButtons: (entry: TaskTrayRow, todo: Record<string, Object>) => void;
   @BuilderParam verifyButtons: (entry: TaskTrayRow, todo: Record<string, Object>) => void;
   @BuilderParam expandedTaskButtons: (entry: TaskTrayRow) => void;
@@ -1398,16 +1380,6 @@ export struct AssistantTrayPanel {
           .width('100%')
       } else if (this.feed.isVerifyReturnOpen(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
         Column({ space: Tokens.spaceXs }) {
-          if (todoReturnCriteria(todo).length > 1) {
-            Flex({
-              wrap: FlexWrap.Wrap,
-              alignItems: ItemAlign.Center,
-              alignContent: FlexAlign.Center,
-              space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
-            }) {
-              this.criterionButtons(entry, todo)
-            }.width('100%')
-          }
           TextArea({
             text: this.feed.verifyReturnDraft(this.feed.verifyReturnKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))),
             placeholder: tr('card_action_verify_return_placeholder')

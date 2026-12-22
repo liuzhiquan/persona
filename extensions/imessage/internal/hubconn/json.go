@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessage"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 type chatJSON struct {
@@ -129,4 +130,27 @@ func rfc3339(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// subscriptionExtra keeps the existing inbox_things feed shape: started_at is present even at its zero time, while
+// the SDK's connector RPC omits it. Only the two fields Messages uses are exposed.
+type subscriptionExtra struct {
+	StartedAt time.Time `json:"started_at"`
+	RuleTier  string    `json:"rule_tier,omitempty"`
+}
+
+type subscriptionRow struct {
+	wire.ConnectorInboxThing
+	Extra *subscriptionExtra `json:"extra,omitempty"`
+}
+
+func subscriptionRows(things []wire.ConnectorInboxThing) []subscriptionRow {
+	rows := make([]subscriptionRow, len(things))
+	for i, t := range things {
+		rows[i].ConnectorInboxThing = t
+		if t.Extra != nil {
+			rows[i].Extra = &subscriptionExtra{StartedAt: t.Extra.StartedAt, RuleTier: t.Extra.RuleTier}
+		}
+	}
+	return rows
 }

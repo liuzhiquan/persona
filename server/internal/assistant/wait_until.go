@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/deployverify"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/parkwaitguard"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
@@ -181,7 +182,7 @@ func (s *Service) toolWaitUntil(ctx context.Context, machine, session string, ra
 			return "", errors.New("background wait unavailable or job not bound to this task")
 		}
 	}
-	p, err := s.waitUntilPark(a, now)
+	p, err := s.waitUntilPark(ctx, a, now)
 	if err != nil {
 		return "", waitUntilArgumentError(a, err)
 	}
@@ -232,17 +233,21 @@ func (s *Service) resolveWaitMachine(ctx context.Context, caller, requested stri
 	return dc.ResolveWaitMachine(caller, requested, s.canonical, func(id string) bool { _, ok := s.fleetMachineByID(id, true); return ok }, s.devs, s.logicalHistory().PhysicalDevices())
 }
 
-func (s *Service) waitUntilPark(a waitUntilArgs, now time.Time) (Parked, error) {
+func (s *Service) waitUntilPark(ctx context.Context, a waitUntilArgs, now time.Time) (Parked, error) {
 	if a.Background != "" {
 		p, err := dc.BuildBackgroundPark(dc.NewBackgroundParkArgs(a.Background, a.Reason, a.Until, defaultAgentWait, now, clipOneLine, parseParkUntil))
 		return Parked{Reason: p.Reason(), Until: p.Until(), WaitingOn: parkExternalEvent, Evidence: &ParkEvidence{Kind: "external_event", Target: p.Target(), Wake: p.Evidence(), NextActor: nextActorExternal}}, err
 	}
 	watchMachine, deployCommit := "", ""
+	var deployAdmission parkDeploymentAdmission
 	if a.Watch != nil {
 		watchMachine = a.Watch.Machine
 	}
-	if a.DeployContains != nil {
-		deployCommit = a.DeployContains.Commit
+	if d := a.DeployContains; d != nil {
+		deployCommit = d.Commit
+		cfg, ok := s.savedSettings(ctx)
+		verifier, _ := s.ext.(deployverify.Verifier)
+		deployAdmission = deployverify.AdmitWait(ctx, verifier, *d, ok && deployverify.Enabled(cfg.ExternalDeployVerifiers))
 	}
 	target, err := taskapp.ValidateWaitUntilCondition(a.Watch != nil, watchMachine, a.URL, a.PREvent,
 		githubIssueURL(a.URL) != "", a.DeployContains != nil, deployCommit, a.Target)
@@ -257,10 +262,8 @@ func (s *Service) waitUntilPark(a waitUntilArgs, now time.Time) (Parked, error) 
 	if strings.TrimSpace(a.Until) == "" {
 		a.Until = defaultAgentWait.String()
 	}
-	return readPark(a.Reason, a.Until, parkExternalEvent, e, now)
+	return readParkInput(a.Reason, a.Until, parkExternalEvent, e, now, false, deployAdmission)
 }
-
-func waitUntilString(v string) *string { return &v }
 
 // waitUntilWorkerBound reports whether machine/session is an active execution Agent of t.
 func (s *Service) waitUntilWorkerBound(t Todo, machine, session string) bool {
@@ -343,7 +346,7 @@ func (s *Service) admitAgentWait(ctx context.Context, t Todo, p Parked, w *agent
 	if on == "" {
 		on = p.Reason
 	}
-	if _, err := s.editTodo(ctx, t.ID, db.TodoEdit{WaitingKind: waitUntilString(db.WaitingKindExternal), WaitingOn: waitUntilString(clipOneLine(on, 500))}); err != nil {
+	if _, err := s.editTodo(ctx, t.ID, db.TodoEdit{WaitingKind: new(db.WaitingKindExternal), WaitingOn: new(clipOneLine(on, 500))}); err != nil {
 		s.logf("wait_until: task %s: set coarse waiting state: %v", t.ID, err)
 	}
 	if _, err := s.updateTaskRuntime(ctx, t.ID, func(_ Todo, st *todoStage) (bool, error) {
@@ -472,15 +475,21 @@ func (s *Service) interceptAgentWaitReview(g superviseSignal) bool {
 // sweepAgentWaits performs timeout fan-out and retries the exact worker wake without holding the supervision lock
 // across a node RPC. It runs from the existing minute watch, so no model call and no new scheduler is involved.
 func (s *Service) startAgentWaitSweep(ctx context.Context, now time.Time) {
-	if s.stopping.Load() || ctx.Err() != nil || !s.agentWaitSweep.TryLock() {
+	if ctx.Err() != nil || s.tasks.turns.judging.Stopped() {
 		return
 	}
-	s.agentWaitWg.Go(func() {
+	s.supervise.mu.Lock()
+	if s.supervise.stopped || s.stopping.Load() || !s.agentWaitSweep.TryLock() {
+		s.supervise.mu.Unlock()
+		return
+	}
+	s.agentWaitWg.Add(1)
+	s.supervise.mu.Unlock()
+	go func() {
+		defer s.agentWaitWg.Done()
 		defer s.agentWaitSweep.Unlock()
-		bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-		defer cancel()
-		s.sweepAgentWaits(bounded, now)
-	})
+		s.tasks.turns.judging.RunTimeout(context.WithoutCancel(ctx), "", 5*time.Minute, func(bounded context.Context) { s.sweepAgentWaits(bounded, now) })
+	}()
 }
 
 func (s *Service) sweepAgentWaits(ctx context.Context, now time.Time) {

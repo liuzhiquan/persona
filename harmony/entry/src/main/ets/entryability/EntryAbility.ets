@@ -29,6 +29,7 @@ import {
   registerNativeCoreProjections
 } from '../platform/NativeCore';
 import { registerNativeScreenVideoDecoder } from '../platform/NativeScreenVideoAdapter';
+import * as perf from '../platform/HarmonyPerfMonitor';
 import { nativeMemoryOptimizer } from '../platform/NativeMemoryOptimizer';
 import { KnowledgeRecording } from '../models/KnowledgeRecording';
 import { activeRecordingsStore } from '../models/ActiveRecordingsStore';
@@ -43,6 +44,7 @@ import {
   parseMeetingGuardOpenRequest
 } from '../core/MeetingGuard';
 import { packTranscriptSnapshot } from '../platform/TranscriptSnapshotWorker';
+import { harmonyNetworkTelemetry } from '../platform/HarmonyNetworkTelemetry';
 import { nativeNetResilience } from '../platform/NativeNetResilience';
 import type { NetResilienceEvent } from '../platform/NativeNetResilience';
 import { nativeBackgroundContinuity } from '../platform/NativeBackgroundContinuity';
@@ -54,7 +56,6 @@ import type { PushInvalidationHost, PushInvalidationOwner, PushInvalidationScope
 import { deviceLook } from '../models/DeviceLook';
 import { NativeDictation } from '../platform/NativeDictation';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
-import { parseShortcutWant, resolveShortcutRoute } from '../core/NativeShortcuts';
 import {
   SHORTCUT_ACTION_OPEN_CHAT,
   encodeHomeShortcutRoute,
@@ -81,7 +82,7 @@ import { nativeDesktopStatusBar } from '../platform/NativeDesktopStatusBar';
 import { nativeFloatWindow } from '../platform/NativeFloatWindow';
 import type { DesktopQuickMenuActionId } from '../core/MultiWindowState';
 import { extractShareHandoffTokenFromWant } from '../core/ShareExtensionFlow';
-import { consumePendingShareHandoff, purgeShareHandoffsForHub } from '../platform/ShareHandoffStore';
+import { claimPendingShareHandoff, purgeShareHandoffsForHub } from '../platform/ShareHandoffStore';
 
 class WidgetCallParcelable implements rpc.Parcelable {
   marshalling(_dataOut: rpc.MessageSequence): boolean { return true; }
@@ -115,6 +116,7 @@ export default class EntryAbility extends UIAbility {
   private pendingXiaoYiRoute: string = '';
   private pendingShareHandoffToken: string = '';
   private consumingShareHandoff: boolean = false;
+  private shareLeaseTimer: number = -1;
   private pendingShareHandoffRecheck: boolean = false;
   private drainingWidgetToggles: boolean = false;
   private reconcilingBackgroundFlag: boolean = false;
@@ -123,6 +125,7 @@ export default class EntryAbility extends UIAbility {
   private unsubscribeNet: (() => void) | undefined;
   private unsubscribeTaskCancel: (() => void) | undefined;
   private stage: window.WindowStage | undefined;
+  private contentLoadToken: number = 0;
   private mockWindow: ClientModel | undefined;
   private normalStarted: boolean = false;
   private normalActivationDeferred: boolean = false;
@@ -157,17 +160,24 @@ export default class EntryAbility extends UIAbility {
   private loadIndex(stage: window.WindowStage): void {
     this.stage = stage;
     const model = this.mockWindow;
+    const token = ++this.contentLoadToken;
+    let generation: number | undefined;
+    try { generation = perf.harmonyPerfMonitor.markContentLoading(); } catch (_) {}
     try {
       stage.loadContent('pages/Index', (error) => {
-        if (this.destroyed || model !== this.mockWindow) return;
+        if (this.destroyed || this.contentLoadToken !== token || model !== this.mockWindow) return;
         if (error.code) { (model || client).error = 'failed'; return; }
         if (model) this.applyAppearance(model);
+        try {
+          perf.harmonyPerfMonitor.onContentLoaded(stage.getMainWindowSync().getUIContext(), !!model || client.ready, generation);
+        } catch (_) {}
       });
     } catch (_) { (model || client).error = 'failed'; }
   }
 
   coldStartElapsedMs(): number { return this.lastColdStartMs; }
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    try { perf.harmonyPerfMonitor.markAbilityCreate(); } catch (_) {}
     // Sessions from an older manager get their five-phase view from the shared core (#15397).
     AgentViewCore.fallback = nativeAgentViews;
     registerNativeCoreProjections();
@@ -279,7 +289,7 @@ export default class EntryAbility extends UIAbility {
       !this.pendingMeetingGuardEnd && !parseMeetingGuardOpenRequest(Wire.record(want.parameters))) {
       const wantParams = Wire.record(want.parameters);
       if (want.action === LIVE_VIEW_ACTION) {
-        const decision = parseLiveViewOpenRoute(wantParams);
+        const decision = parseLiveViewOpenRoute(wantParams, want.uri);
         if (decision.kind === 'route') {
           this.pendingNotification = undefined;
           this.pendingXiaoYiRoute = decision.routeJson;
@@ -297,9 +307,15 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       this.activateNormalWindow();
-    }).catch(() => { client.error = 'failed'; client.ready = true; });
+    }).catch(() => {
+      client.error = 'failed'; client.ready = true;
+      if (!this.destroyed) {
+        try { perf.harmonyPerfMonitor.onModelReady(this.stage); } catch (_) {}
+      }
+    });
   }
   private activateNormalWindow(): void {
+    try { perf.harmonyPerfMonitor.onModelReady(this.stage); } catch (_) {}
     // Closing a mock window has already restored the normal color mode.
     if (this.visible && !this.normalActivationDeferred) this.applyAppearance(client);
     this.normalActivationDeferred = false;
@@ -388,12 +404,7 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       this.shareGeneration++;
-      const shortcutId = parseShortcutWant(params);
-      if (shortcutId) {
-        const decided = resolveShortcutRoute(shortcutId);
-        this.pendingXiaoYiRoute = JSON.stringify(Wire.payload(['dest'], [decided.dest]));
-        return;
-      }
+      // Legacy shortcuts also go through the shared card alias checks in parseHomeLaunchWant.
       const cachedRecents = readCachedRecentChatShortcutsSync(this.context);
       const rawShortcutAction = Wire.text(params, 'personaShortcutAction') || (want.action || '');
       if (
@@ -404,7 +415,7 @@ export default class EntryAbility extends UIAbility {
         const gen = ++this.shareGeneration;
         nativeHomeShortcuts.loadRecentChats(this.context).then((loaded) => {
           if (gen !== this.shareGeneration || this.destroyed) return;
-          const resolved = parseHomeLaunchWant(want.action, params, loaded);
+          const resolved = parseHomeLaunchWant(want.action, params, loaded, undefined, uri);
           if (resolved) {
             this.pendingXiaoYiRoute = encodeHomeShortcutRoute(resolved);
             this.dispatchXiaoYiRoute();
@@ -412,7 +423,8 @@ export default class EntryAbility extends UIAbility {
         }).catch(() => {});
         return;
       }
-      const homeRoute = parseHomeLaunchWant(want.action, params, cachedRecents);
+      const homeRoute = parseHomeLaunchWant(want.action, params, cachedRecents,
+        (): boolean => nativeHomeShortcuts.verifiedQuickRecordLaunch(this.context, uri, params), uri);
       if (homeRoute) {
         this.pendingXiaoYiRoute = encodeHomeShortcutRoute(homeRoute);
         return;
@@ -480,7 +492,7 @@ export default class EntryAbility extends UIAbility {
       !this.pendingMeetingGuardEnd && !parseMeetingGuardOpenRequest(Wire.record(want.parameters))) {
       const wantParams = Wire.record(want.parameters);
       if (want.action === LIVE_VIEW_ACTION) {
-        const decision = parseLiveViewOpenRoute(wantParams);
+        const decision = parseLiveViewOpenRoute(wantParams, want.uri);
         if (decision.kind === 'route') {
           this.pendingNotification = undefined;
           this.pendingXiaoYiRoute = decision.routeJson;
@@ -521,6 +533,7 @@ export default class EntryAbility extends UIAbility {
     return AbilityConstant.OnContinueResult.AGREE;
   }
   onWindowStageRestore(stage: window.WindowStage): void {
+    try { perf.harmonyPerfMonitor.markWindowStageCreate(); } catch (_) {}
     nativeEnvironment.bindWindow(stage.getMainWindowSync());
     nativeFloatWindow.bindWindowStage(stage, this.context);
     this.loadIndex(stage);
@@ -623,15 +636,27 @@ export default class EntryAbility extends UIAbility {
       this.pendingShareHandoffRecheck = true;
       return;
     }
-    if (typeof consumePendingShareHandoff !== 'function') return;
+    if (typeof claimPendingShareHandoff !== 'function') return;
     this.consumingShareHandoff = true;
     const expected = this.pendingShareHandoffToken;
     this.pendingShareHandoffToken = '';
-    consumePendingShareHandoff(this.context, expected).then((envelope): void => {
-      if (this.destroyed) return;
-      if (envelope && typeof client.receiveShareHandoff === 'function') {
-        client.receiveShareHandoff(envelope);
+    const paired = !client.demo && !client.profile.debugMock && !!client.profile.id &&
+      client.profiles.some(profile => profile.id === client.profile.id) &&
+      client.workspaceStatus(client.profile) !== 'workspace_pair_again';
+    claimPendingShareHandoff(this.context, expected, {
+      profileId: paired ? client.profile.id : '',
+      managerId: client.profile.manager,
+      retryAt: (deadline: number): void => {
+        if (this.destroyed || !this.visible) return;
+        clearTimeout(this.shareLeaseTimer);
+        this.shareLeaseTimer = setTimeout((): void => {
+          this.shareLeaseTimer = -1;
+          this.consumeShareHandoffOnResume();
+        }, Math.max(1, deadline - Date.now()));
       }
+    }).then(async (claim): Promise<void> => {
+      if (!claim) return;
+      if (this.destroyed || !client.receiveShareHandoff(claim)) await claim.release();
     }).catch(() => {}).finally((): void => {
       this.consumingShareHandoff = false;
       if (this.pendingShareHandoffRecheck) {
@@ -641,6 +666,7 @@ export default class EntryAbility extends UIAbility {
     });
   }
   onWindowStageCreate(stage: window.WindowStage): void {
+    try { perf.harmonyPerfMonitor.markWindowStageCreate(); } catch (_) {}
     nativeEnvironment.bindWindow(stage.getMainWindowSync());
     nativeFloatWindow.bindWindowStage(stage, this.context);
     this.loadIndex(stage);
@@ -852,6 +878,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    try { perf.harmonyPerfMonitor.onMemoryLevel(level); } catch (_) {}
     // client.trimMemory(level) invokes the registered memory trim hook (clearAgentListSortCaches + clearNativeCoreCaches).
     client.trimMemory(level);
     nativeMemoryOptimizer.handleMemoryLevel(
@@ -865,6 +892,8 @@ export default class EntryAbility extends UIAbility {
     );
   }
   onWindowStageDestroy(): void {
+    this.contentLoadToken++;
+    try { perf.harmonyPerfMonitor.markContentLoading(); } catch (_) {}
     this.stage = undefined;
     nativeFloatWindow.closeAllSubWindows().catch(() => {});
     nativeFloatWindow.unbindWindowStage();
@@ -884,8 +913,10 @@ export default class EntryAbility extends UIAbility {
     nativeHarmonyShare.resume();
   }
   onBackground(): void {
+    try { perf.harmonyPerfMonitor.onBackground(); } catch (_) {}
     nativeEnvironment.foreground = false;
     if (this.mockWindow) return;
+    try { harmonyNetworkTelemetry.onBackground(); } catch (_) {}
     this.suspendNormalInputs();
     if (client.ready && !client.demo && client.profile.id) {
       if (typeof nativeWorkScheduler.scheduleAdaptiveRefresh === 'function') {
@@ -895,6 +926,8 @@ export default class EntryAbility extends UIAbility {
       }
     }
     this.visible = false;
+    clearTimeout(this.shareLeaseTimer);
+    this.shareLeaseTimer = -1;
     this.lifecycle++;
     const keepRecordingAlive = KnowledgeRecording.hasActiveCapture() && nativeBackgroundContinuity.hasActiveMode('audio_recording');
     const keepVoiceAlive = (deviceFeatures.voiceActive || urgentCallCenter.hasActiveCall()) && nativeBackgroundContinuity.hasActiveMode('voip');
@@ -910,8 +943,10 @@ export default class EntryAbility extends UIAbility {
     }).catch(() => {});
   }
   onForeground(): void {
+    try { perf.harmonyPerfMonitor.onForeground(this.stage); } catch (_) {}
     nativeEnvironment.foreground = true;
     if (this.mockWindow) return;
+    try { harmonyNetworkTelemetry.onForeground(); } catch (_) {}
     this.resumeNormalInputs();
     nativeMeetingServices.initialize(this.context).catch(() => {});
     nativeEnvironment.update(this.context.config);
@@ -933,6 +968,7 @@ export default class EntryAbility extends UIAbility {
     deviceFeatures.foreground().catch(() => {});
   }
   onDestroy(): void {
+    try { perf.harmonyPerfMonitor.dispose(); } catch (_) {}
     this.destroyed = true;
     if (this.mockWindow) this.closeMockWindow();
     this.shareGeneration++;
@@ -968,6 +1004,8 @@ export default class EntryAbility extends UIAbility {
     nativeDesktopStatusBar.shutdown().catch(() => {});
     nativeFloatWindow.shutdown().catch(() => {});
     this.visible = false;
+    clearTimeout(this.shareLeaseTimer);
+    this.shareLeaseTimer = -1;
     this.lifecycle++;
     this.pendingNotification = undefined;
     this.pendingMeetingGuardEnd = undefined;

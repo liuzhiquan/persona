@@ -203,7 +203,11 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 	}
 	req, err := http.NewRequestWithContext(ctx, method, h.base+path, rd)
 	if err != nil {
-		return nil, "", fmt.Errorf("Home Assistant 的地址不对：%w", err)
+		return nil, "", &locErr{
+			zh:    fmt.Sprintf("Home Assistant 的地址不对：%v", err),
+			en:    fmt.Sprintf("Invalid Home Assistant address: %v", err),
+			cause: err,
+		}
 	}
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Content-Type", "application/json")
@@ -212,7 +216,12 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		} else {
-			err = fmt.Errorf("连不上 Home Assistant（%s）：%w", h.host(), unwrapURL(err))
+			uerr := unwrapURL(err)
+			err = &locErr{
+				zh:    fmt.Sprintf("连不上 Home Assistant（%s）：%v", h.host(), uerr),
+				en:    fmt.Sprintf("Could not reach Home Assistant (%s): %v", h.host(), uerr),
+				cause: uerr,
+			}
 		}
 		h.note(err)
 		return nil, "", err
@@ -221,15 +230,31 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHAResponse+1))
 	switch {
 	case err != nil:
-		err = fmt.Errorf("读 Home Assistant 的回答出错：%w", err)
+		err = &locErr{
+			zh:    fmt.Sprintf("读 Home Assistant 的回答出错：%v", err),
+			en:    fmt.Sprintf("Failed to read Home Assistant response: %v", err),
+			cause: err,
+		}
 	case len(raw) > maxHAResponse:
 		raw = nil
-		err = fmt.Errorf("Home Assistant 的回答太大（超过 %d MB）", maxHAResponse>>20)
+		err = &locErr{
+			zh: fmt.Sprintf("Home Assistant 的回答太大（超过 %d MB）", maxHAResponse>>20),
+			en: fmt.Sprintf("Home Assistant response too large (over %d MB)", maxHAResponse>>20),
+		}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		where, _, _ := strings.Cut(path, "?")
-		err = fmt.Errorf("%w。被拒的是 %s %s（HTTP %d）", errUnauthorized, method, where, resp.StatusCode)
 		if !tokenLooksRight(h.token) {
-			err = fmt.Errorf("%w。填的令牌看起来不完整（%s）：长期访问令牌是一长串（一百多个字符）、eyJ 开头、中间有两个点；重新复制一次，整段粘贴", errUnauthorized, tokenShape(h.token))
+			err = &locErr{
+				zh:    fmt.Sprintf("%s。填的令牌看起来不完整（%s）：长期访问令牌是一长串（一百多个字符）、eyJ 开头、中间有两个点；重新复制一次，整段粘贴", errUnauthorized, tokenShape(h.token)),
+				en:    fmt.Sprintf("%s. The token looks incomplete (%s): a long-lived access token is a long string (100+ characters) starting with eyJ with two dots; copy and paste the whole token again", enTexts.errUnauth, tokenShapeEN(h.token)),
+				cause: errUnauthorized,
+			}
+		} else {
+			err = &locErr{
+				zh:    fmt.Sprintf("%s。被拒的是 %s %s（HTTP %d）", errUnauthorized, method, where, resp.StatusCode),
+				en:    fmt.Sprintf("%s. Rejected %s %s (HTTP %d)", enTexts.errUnauth, method, where, resp.StatusCode),
+				cause: errUnauthorized,
+			}
 		}
 	case resp.StatusCode == http.StatusNotFound:
 		err = errNoEntity
@@ -241,7 +266,11 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 		if json.Unmarshal(raw, &m) == nil && m.Message != "" {
 			msg = m.Message
 		}
-		err = fmt.Errorf("Home Assistant 回了 HTTP %d：%s", resp.StatusCode, clip(oneLine(msg), 200))
+		short := clip(oneLine(msg), 200)
+		err = &locErr{
+			zh: fmt.Sprintf("Home Assistant 回了 HTTP %d：%s", resp.StatusCode, short),
+			en: fmt.Sprintf("Home Assistant returned HTTP %d: %s", resp.StatusCode, short),
+		}
 	}
 	h.note(err)
 	return raw, resp.Header.Get("Content-Type"), err
@@ -254,7 +283,11 @@ func (h *ha) do(ctx context.Context, method, path string, body, out any) error {
 		return err
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("Home Assistant 的回答读不懂：%w", err)
+		return &locErr{
+			zh:    fmt.Sprintf("Home Assistant 的回答读不懂：%v", err),
+			en:    fmt.Sprintf("Could not parse Home Assistant response: %v", err),
+			cause: err,
+		}
 	}
 	return nil
 }
@@ -338,7 +371,11 @@ func (h *ha) Areas(ctx context.Context) ([]Area, error) {
 	}
 	var rows [][]json.RawMessage
 	if err := json.Unmarshal(text, &rows); err != nil {
-		return nil, fmt.Errorf("Home Assistant 的区域读不懂：%w", err)
+		return nil, &locErr{
+			zh:    fmt.Sprintf("Home Assistant 的区域读不懂：%v", err),
+			en:    fmt.Sprintf("Could not parse Home Assistant areas: %v", err),
+			cause: err,
+		}
 	}
 	var out []Area
 	for _, r := range rows {

@@ -5,15 +5,15 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // The pure Claude-ready screen classification and key selection live in
-// agentexec/claude/readyscreen.go; the polling state machine (waitReady's
-// look/count/retry/transition loop) now lives in agentexec/claude/readyflow.go.
+// node/agentexec/claude/readyscreen.go; the polling state machine (waitReady's
+// look/count/retry/transition loop) now lives in node/agentexec/claude/readyflow.go.
 // This file keeps the node-owned timing knobs, the Port/Probe/Exit adapters and
 // the same-name wrappers so the start path and white-box tests are stable.
 

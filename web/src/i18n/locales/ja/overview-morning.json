@@ -92,5 +92,8 @@
   "live_now": "リアルタイム",
   "live_tps": "{n} tok/s",
   "live_rpm": "約 {n} 件/分",
-  "live_sessions_other": "アクティブ {count} 件"
+  "live_sessions_other": "アクティブ {count} 件",
+  "recap_today": "今日",
+  "recap_yesterday": "昨日",
+  "recap_routine_off": "このルーティンは現在オフです。履歴として残しています。"
 }

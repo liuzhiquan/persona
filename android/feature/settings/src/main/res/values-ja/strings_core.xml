@@ -532,6 +532,25 @@
     <string name="settings_layout_preset_compact_focus_confirm_global">「バックグラウンド活動」は全体設定です。すべてのデバイスとプラットフォームで変更され、旧値を維持する古い画面サイズ別の上書きは削除されます。</string>
     <string name="settings_layout_preset_compact_focus_apply">適用</string>
     <string name="settings_layout_preset_compact_focus_applied">「コンパクト集中」は適用済みです</string>
+    <string name="settings_layout_recommendation_update_title">おすすめのレイアウト更新</string>
+    <string name="settings_layout_recommendation_update_summary">この画面サイズで利用できる変更（%1$d 件）を確認します。</string>
+    <string name="settings_layout_recommendation_update_ignore">このバージョンの更新を無視</string>
+    <string name="settings_layout_recommendation_update_dialog_title">レイアウト更新を確認</string>
+    <string name="settings_layout_recommendation_update_dialog_body">安全な更新はすでに選択されています。手動で設定した内容を置き換える変更は、明示的に選択しない限り適用されません。</string>
+    <string name="settings_layout_recommendation_update_override">カスタム設定を置き換えます</string>
+    <string name="settings_layout_recommendation_update_apply">選択した変更を適用</string>
+    <string name="settings_layout_recommendation_update_none">変更を1件以上選択してください。</string>
+    <string name="settings_layout_recommendation_update_too_many">選択した変更が多すぎます。一部の選択を解除してから適用してください。</string>
+    <string name="settings_layout_recommendation_leaf_binding">レイアウトに追加</string>
+    <string name="settings_layout_recommendation_change_title">%1$s · %2$s</string>
+    <string name="settings_layout_recommendation_leaf_visibility">表示</string>
+    <string name="settings_layout_recommendation_leaf_order">順序</string>
+    <string name="settings_layout_recommendation_leaf_limit">固定件数の上限</string>
+    <string name="settings_layout_recommendation_leaf_variant">領域のスタイル</string>
+    <string name="settings_layout_recommendation_leaf_slot">配置</string>
+    <string name="settings_layout_recommendation_leaf_entry_variant">操作スタイル</string>
+    <string name="settings_layout_recommendation_leaf_indent">インデント</string>
+    <string name="settings_layout_recommendation_item">レイアウト項目</string>
     <string name="settings_layout_move_up">上へ移動</string>
     <string name="settings_layout_move_down">下へ移動</string>
 </resources>

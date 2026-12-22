@@ -8,7 +8,7 @@ import { refreshTodos, useStore } from "../../lib/store";
 import type { RolePipelineSummary } from "../../lib/task-core-wire";
 import { cx, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { useStoppedStage, type StoppedStage } from "./role-pipeline-status";
+import { normalizeRolePipelineSummary, rolePipelineEffectiveState, rolePipelineStateWord, rolePipelineTone, useStoppedStage, type StoppedStage } from "./role-pipeline-status";
 import { VerifySeatPills } from "./role-pipeline-seats";
 
 const stageTone = (done: boolean, current: boolean, sentBack: boolean, rework: boolean, stopped?: StoppedStage) =>
@@ -53,31 +53,39 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
     }).catch((err) => toast(errorText(err), "error")).finally(() => setBusy(false));
   }, [menu, todo.id, todo.manager]);
 
-  // A stage whose Agent stopped without a receipt shows the task's own status, as the stage line does (#33033).
-  const stopped = useStoppedStage(todo.id, todo.manager, summary?.state);
+  // The server's effective_state is authoritative; only an older manager without it falls back to the task status.
+  const stopped = useStoppedStage(todo.id, todo.manager, summary);
   if (!on || !summary) return null;
-  const rework = summary.state === "rework" || summary.state === "needs_user";
-  const active = summary.state === "running" || summary.state === "rework";
-  const parallelCurrent = (summary.stages[summary.current]?.verify_seats?.length ?? 0) > 1;
+  const data = normalizeRolePipelineSummary(summary);
+  const state = rolePipelineEffectiveState(data)!;
+  const seatsLive = state === "running" || state === "rework";
+  const tone = rolePipelineTone(state, stopped);
+  const blocked = state === "blocked";
+  const rework = state === "rework" || state === "needs_user";
+  const attention = rework || blocked;
+  const active = state === "running" || state === "rework" || stopped !== undefined && state !== "task_waiting" && state !== "closed";
+  const parallelCurrent = (data.stages[data.current]?.verify_seats?.length ?? 0) > 1;
+  const currentActive = state === "ready" || state === "running" || attention || stopped !== undefined;
   // A review that already passed must not keep painting the old sent-back state orange. The projection clears these
   // while it is not actively reworking, and this guard keeps an older manager's summary from doing it too.
   const finding = rework
-    ? summary.last_finding || (summary.last_swap ? `${summary.last_swap.from_role} → ${summary.last_swap.to_role}` : "")
-    : "";
-  const swapTag = !rework && summary.last_swap ? `${summary.last_swap.from_role} → ${summary.last_swap.to_role}` : "";
+    ? data.last_finding || (data.last_swap ? `${data.last_swap.from_role} → ${data.last_swap.to_role}` : "")
+    : blocked ? data.last_finding || "" : "";
+  const swapTag = !attention && data.last_swap ? `${data.last_swap.from_role} → ${data.last_swap.to_role}` : "";
   return (
-    <section data-role-pipeline-mini={summary.state} aria-label={t("role-pipeline.mini_title")} className={cx("mt-1 flex min-w-0 flex-col gap-1", className)}>
+    <section data-role-pipeline-mini={state} aria-label={t("role-pipeline.mini_title")} className={cx("mt-1 flex min-w-0 flex-col gap-1", className)}>
       <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
         <Icon name="workflow" size={12} className="shrink-0 text-ink-3" />
-        {summary.stages.map((stage, i) => {
-          const halted = stage.current ? stopped : undefined;
+        {data.stages.map((stage, i) => {
+          const isCurrent = (!!stage.current || i === data.current) && currentActive;
+          const halted = isCurrent ? stopped : undefined;
           return (
             <span key={`${stage.id}-${i}`} className="flex items-center gap-1">
               <span data-mini-stage={i} data-mini-stage-stopped={halted?.stop}
-                className={cx("whitespace-nowrap rounded-full border px-1.5 py-px", stageTone(!!stage.done, !!stage.current, rework && !!stage.sent_back, rework, halted))}>
-                {(rework && stage.sent_back) || halted ? "!" : stage.done ? "✓" : stage.current ? "●" : "○"} {stage.role}
+                className={cx("whitespace-nowrap rounded-full border px-1.5 py-px", stageTone(!!stage.done, isCurrent, rework && !!stage.sent_back, attention, halted))}>
+                {(rework && stage.sent_back) || (blocked && isCurrent) || halted ? "!" : stage.done ? "✓" : isCurrent ? "●" : "○"} {stage.role}
               </span>
-              {i < summary.stages.length - 1 && <span className="text-ink-3" aria-hidden>→</span>}
+              {i < data.stages.length - 1 && <span className="text-ink-3" aria-hidden>→</span>}
             </span>
           );
         })}
@@ -87,9 +95,16 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
             {stopped.label}
           </span>
         )}
-        {summary.state === "rework" && summary.max_rework_rounds > 0 && (
+        {(state === "task_waiting" || state === "closed" || blocked) && (
+          <span data-role-pipeline-mini-state={state}
+            className={cx("whitespace-nowrap rounded-full border px-1.5 py-px font-medium",
+              tone === "orange" ? "border-orange/40 bg-orange-tint text-orange" : "border-line bg-field text-ink-3")}>
+            {rolePipelineStateWord(state)}
+          </span>
+        )}
+        {state === "rework" && data.max_rework_rounds > 0 && (
           <span data-role-pipeline-mini-rework className="whitespace-nowrap rounded-full border border-orange/50 bg-orange-tint px-1.5 py-px font-medium text-orange">
-            {t("role-pipeline.rework_count", { count: summary.rework_rounds, max: summary.max_rework_rounds })}
+            {t("role-pipeline.rework_count", { count: data.rework_rounds, max: data.max_rework_rounds })}
           </span>
         )}
         {active && (
@@ -99,17 +114,17 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
           </button>
         )}
       </div>
-      {summary.stages.map((stage, i) => (stage.verify_seats?.length ?? 0) > 1 ? (
+      {data.stages.map((stage, i) => (stage.verify_seats?.length ?? 0) > 1 ? (
         <div key={`seats-${stage.id}-${i}`} data-role-pipeline-mini-seats={i} className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
           <span className="shrink-0 text-ink-3">{t("role-pipeline.parallel_label")}</span>
-          <VerifySeatPills seats={stage.verify_seats!} />
+          <VerifySeatPills seats={stage.verify_seats!} live={seatsLive && i === data.current} />
         </div>
       ) : null)}
-      {(summary.last_head || summary.last_artifact || finding || swapTag) && (
+      {(data.last_head || data.last_artifact || finding || swapTag) && (
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
-          {summary.last_head && <span className="shrink-0 font-mono">{shortHead(summary.last_head)}</span>}
-          {summary.last_artifact && <span className="max-w-[45%] shrink-0 truncate">{summary.last_artifact}</span>}
-          {finding && <span data-role-pipeline-mini-finding className={cx("min-w-0 truncate", rework && "text-orange")}>{finding}</span>}
+          {data.last_head && <span className="shrink-0 font-mono">{shortHead(data.last_head)}</span>}
+          {data.last_artifact && <span className="max-w-[45%] shrink-0 truncate">{data.last_artifact}</span>}
+          {finding && <span data-role-pipeline-mini-finding className={cx("min-w-0 truncate", attention && "text-orange")}>{finding}</span>}
           {swapTag && <span data-role-pipeline-mini-swap-tag className="min-w-0 truncate">{swapTag}</span>}
         </div>
       )}
@@ -118,7 +133,7 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
           key: role.role,
           label: `${role.role} · ${role.name}`,
           detail: [role.capability, role.readonly ? t("role-pipeline.readonly") : role.worktree ? t("role-pipeline.worktree") : ""].filter(Boolean).join(" · "),
-          checked: summary.stages[summary.current]?.role === role.role,
+          checked: data.stages[data.current]?.role === role.role,
           onSelect: () => swapTo(role.role),
         }))} />
       )}

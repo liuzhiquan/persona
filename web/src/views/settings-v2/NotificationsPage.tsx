@@ -64,6 +64,14 @@ const DONE: readonly { v: DonePref; key: string }[] = [
   { v: "always", key: "settings-notifications.done_always" },
 ];
 
+const SOUND_QUIET_HASHES = new Set([
+  "notify-sound-quiet",
+  "notify-sound",
+  "notify-quiet",
+  "notify-quiet-start",
+  "notify-quiet-end",
+]);
+
 type UrgentSettings = Record<string, unknown> & { ring_computers?: boolean };
 type LowDistractionState = "loading" | "unsupported" | { on: boolean } | { error: string };
 
@@ -219,6 +227,13 @@ export function NotificationsPage() {
   const pushActive = !!push.status?.subscribed;
   const browserActive = systemActive || pushActive;
   const quiet = prefs.quiet ?? DEFAULT_QUIET;
+  const revealSoundQuiet =
+    sound ||
+    quiet.enabled ||
+    quiet.start !== DEFAULT_QUIET.start ||
+    quiet.end !== DEFAULT_QUIET.end ||
+    typeof state === "object" ||
+    (typeof window !== "undefined" && SOUND_QUIET_HASHES.has(window.location.hash.slice(1)));
   const saveQuiet = (patch: Partial<QuietHours>) =>
     void save({ quiet: { ...quiet, tz: browserZone(), ...patch } });
   const long = durationText(prefs.long_turn_seconds, {
@@ -281,7 +296,12 @@ export function NotificationsPage() {
         <DesktopIslandRow />
       </Group>
 
-      <Group title={t("settings-v2.section_notify_sound_quiet")} anchor="notify-sound-quiet">
+      <Group
+        title={t("settings-v2.section_notify_sound_quiet")}
+        anchor="notify-sound-quiet"
+        collapsible
+        reveal={revealSoundQuiet}
+      >
         <Row
           icon="volume"
           anchor="notify-sound"

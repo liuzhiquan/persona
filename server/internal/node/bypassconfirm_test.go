@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -250,6 +251,59 @@ func TestHeldFirstMessageRechecksTheBoxUnderTheTypingLock(t *testing.T) {
 	n.dialogWait.Wait()
 	if got := f.trace("agent.prompt"); len(got) != 0 {
 		t.Errorf("held first message typed after another one: %v", got)
+	}
+}
+
+// A herdr-core that cannot stream a terminal to a watcher (0.1.16) gives its screen without colors only. The held
+// first message still goes in, once, when the trust dialog is answered: every look asked for a colored screen, was
+// refused, and the session stayed listed as blocked by a dialog no longer there. A draft keeps it out as with colors.
+func TestHeldFirstMessageGoesInWithoutColoredReads(t *testing.T) {
+	withFirstAfterDialog(t, 10*time.Second, 20*time.Millisecond)
+	n, _, hc, home := hcNode(t)
+	writeClaudePID(t, home, 4242, sidA)
+	hc.handle("terminal.send", func(p map[string]any) any {
+		writeUserLine(t, home, hcCwd, sidA, str(p["text"])) // a new session's transcript starts with it
+		return map[string]any{}
+	})
+	polls := func(method string) {
+		t.Helper()
+		from := len(hc.trace(method))
+		for deadline := time.Now().Add(5 * time.Second); len(hc.trace(method)) < from+3; runtime.Gosched() {
+			if time.Now().After(deadline) {
+				t.Fatalf("the held first message made no %s calls", method)
+			}
+		}
+	}
+	show := func(state, fixture string) {
+		hc.setScreen("t1", screenFixture(t, fixture))
+		hc.setTerminals(hcTerminal("t1", "claude-code", state, 4242, "claude", hcCwd, "", "", ""))
+	}
+
+	show("blocked", "claude-2.1.312-trust-162.txt")
+	blocked := &host.Agent{Agent: "claude", AgentStatus: proto.StatusBlocked}
+	if err := n.firstPrompt(t.Context(), "herdr-core:t1", sidA, "fix the build", blocked, ""); err != nil {
+		t.Fatal(err)
+	}
+	polls("terminal.get")
+	show("idle", "claude-2.1.312-typed-162.txt") // answered, and a draft typed at the computer
+	polls("terminal.read")
+	if got := hc.trace("terminal.send", "terminal.keys"); len(got) != 0 {
+		t.Fatalf("typed or pressed over the dialog or the draft: %v", got)
+	}
+	if l := byID(listSessions(t, n))[sidA]; l.Status != proto.StatusBlocked || l.AttentionReason != lostDialogHeld {
+		t.Fatalf("held session listed as %s: %s", l.Status, l.AttentionReason)
+	}
+
+	show("idle", "claude-2.1.312-empty-162.txt") // the box shows the new-session tip only
+	n.dialogWait.Wait()
+	assertTrace(t, hc.trace("terminal.send", "terminal.keys"), []string{
+		call("terminal.send", map[string]any{"terminal": "t1", "text": "fix the build"}),
+	})
+	if p, ok := n.lostFirst.get(sidA); ok {
+		t.Errorf("still marked lost: %s", p.why)
+	}
+	if l := byID(listSessions(t, n))[sidA]; l.Status == proto.StatusBlocked {
+		t.Errorf("still listed as blocked: %s", l.AttentionReason)
 	}
 }
 

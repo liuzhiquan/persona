@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // paneEnvOfPID reads the engine pane variables from a process environment (per platform claudeenv_*.go); nil where

@@ -56,7 +56,7 @@ func MergeShellLaunchers(runtime, shell []proto.Launcher) []proto.Launcher {
 		if i, exists := names[l.Name]; exists {
 			if shell[i].RuntimeFallback || PathWrapperOf(shell[i], l) {
 				merged := l
-				if shell[i].RunHere && (merged.Agent == "" || merged.Agent == shell[i].Agent) {
+				if shell[i].RunHere && merged.Agent == shell[i].Agent {
 					merged.RunHere = true
 				}
 				out[i] = merged

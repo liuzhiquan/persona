@@ -78,6 +78,7 @@ test('git diff summary and status badge helpers accurately count hunks/lines and
 test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyOS NEXT craft across Markdown, Welcome, Tray, Decisions, and SessionTools', () => {
   const markdown = read('components/MarkdownText.ets');
   const conversation = read('components/Conversation.ets');
+  const messageRow = read('components/ConversationMessageRow.ets');
   const cards = read('components/AssistantCards.ets');
   const tray = read('components/AssistantTrayPanel.ets');
   const welcome = read('components/AssistantWelcome.ets');
@@ -87,6 +88,8 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   // Raw 4-dot Image(Symbols.more) is completely removed from owned chat components.
   for (const [name, src] of [
     ['Conversation.ets', conversation],
+    ['ConversationMessageRow.ets', messageRow],
+    ['ConversationStreamOverlay.ets', read('components/ConversationStreamOverlay.ets')],
     ['AssistantCards.ets', cards],
     ['AssistantApprovalCard.ets', read('components/AssistantApprovalCard.ets')],
     ['AssistantTrayPanel.ets', tray],
@@ -111,7 +114,7 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.doesNotMatch(markdown, /#2EFFFFFF/);
 
   // Conversation MessageSurface aligns with iOS ChatBox.persona (#F0F0F3 / #2A2A2E via Colors.messageSurfaceOwn) and borderless/shadowless Glass bubbles.
-  const surface = conversation.slice(conversation.indexOf('struct MessageSurface'), conversation.indexOf('struct RunningTurnLabel'));
+  const surface = messageRow.slice(messageRow.indexOf('struct MessageSurface'), messageRow.indexOf('struct RunningTurnLabel'));
   assert.doesNotMatch(surface, /Colors\.control/);
   assert.ok(surface.includes('Colors.messageSurfaceOwn'));
   assert.ok(surface.includes('PhoneStyle.cardBorder'));
@@ -122,7 +125,9 @@ test('chat components remove raw Image(Symbols.more) and apply flagship HarmonyO
   assert.match(darkColors, /"persona_message_surface_own"[\s\S]{0,60}"#2A2A2E"/);
 
   // Floating composer and glass controls use PhoneStyle floating elevation/border and COMPONENT_THICK blur; demo leading control uses +.
-  const composerBlock = conversation.slice(conversation.indexOf('private composerSurface('), conversation.indexOf('@Builder taskDock('));
+  const end = conversation.indexOf('@LocalBuilder taskDock(');
+  assert.ok(end > conversation.indexOf('private composerSurface('));
+  const composerBlock = conversation.slice(conversation.indexOf('private composerSurface('), end);
   assert.ok(composerBlock.includes('PhoneStyle.floatingElevation'));
   assert.ok(composerBlock.includes('PhoneStyle.floatingBorder'));
   assert.ok(composerBlock.includes('BlurStyle.COMPONENT_THICK'));

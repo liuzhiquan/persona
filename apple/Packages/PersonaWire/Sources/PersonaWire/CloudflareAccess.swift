@@ -1,5 +1,10 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(os)
 import os
+#endif
 
 /// A Cloudflare Access service token for one paired hub (docs/operations/network.md "Behind Cloudflare Access"): the hub
 /// is published through Cloudflare Tunnel with Access in front, which lets the apps through only with these two values as
@@ -142,7 +147,11 @@ open nonisolated class HubRedirects: NSObject, URLSessionTaskDelegate, @unchecke
         var measured: (@Sendable (URLSessionTask, URLSessionTaskMetrics) -> Void)?
     }
 
+    #if canImport(os)
     private static let observer = OSAllocatedUnfairLock(initialState: Observer())
+    #else
+    private static let observer = LinuxStateLock(initialState: Observer())
+    #endif
 
     open func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         Self.finished?(task, metrics)

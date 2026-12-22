@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Test the Codex policy before the approval callback as well as the callback itself (#38497).
+  With a read-only sandbox and approvals disabled, Codex can reject an unannotated tool before the
+  node sees it. Exercise a real app-server with a local fixture and check both a permitted report and
+  an unrelated call. A grant on a dispatcher would cover every tool it can invoke.
+
 - An empty Codex start can have a thread ID before it has a rollout. Recording the owner after
   `assistant.send` returns can add `extension_discover` to the catalog. Check resumability before
   replacing that live process for a catalog change. Keep its original digest so an idle send after

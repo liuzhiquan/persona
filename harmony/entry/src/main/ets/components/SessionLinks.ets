@@ -9,6 +9,8 @@ import { ToolGlyph } from '../design/ToolGlyph';
 import { tr } from '../design/Strings';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { SideSessionsChip } from './SideSessionsViews';
+import type { SwarmCompact } from '../models/SwarmCompact';
+import { SwarmBoardPanel } from './SwarmBoardPanel';
 
 @ComponentV2
 export struct SessionLinks {
@@ -17,6 +19,8 @@ export struct SessionLinks {
   @Param sides: SideSessionsState = new SideSessionsState();
   @Event navigate: (row: ResourceRow) => void = () => {};
   @Event onOpenSides: () => void = () => {};
+  @Param swarm: SwarmCompact | undefined = undefined;
+  @Event onSwarmWorker: (row: ResourceRow) => void = () => {};
   @Local sheet: boolean = false;
   private sheetOwner: string = '';
 
@@ -61,15 +65,30 @@ export struct SessionLinks {
       },(child: ResourceRow) => JSON.stringify([child.key(), child.title, child.state]))
     }
   }
+  @Computed get swarmExpanded(): boolean {
+    return this.active && !!this.swarm?.expanded && !!this.swarm.counts(this.model);
+  }
+
+  private openWorker(row: ResourceRow): void {
+    if (!this.swarmExpanded || !this.swarm || row.group !== this.model.profile.id || row.manager !== this.model.profile.manager) return;
+    this.swarm.collapse(this.model);
+    this.onSwarmWorker(row);
+  }
+
   @Builder list() {
     Scroll() {
       Column() {
-        this.section('relation_side',this.children.filter(row => this.graph.kind(row) === 'side'))
-        this.section('relation_task',this.children.filter(row => this.graph.kind(row) === 'subtask'))
+        if (this.swarmExpanded && this.swarm) {
+          SwarmBoardPanel({ swarmModel: this.swarm.model, compact: true, owner: this.model,
+            onOpenSession: (row: ResourceRow): void => this.openWorker(row) })
+        } else if (this.sheet) {
+          this.section('relation_side',this.children.filter(row => this.graph.kind(row) === 'side'))
+          this.section('relation_task',this.children.filter(row => this.graph.kind(row) === 'subtask'))
+        }
       }.width('100%').padding({left:Tokens.page,right:Tokens.page,bottom:Tokens.section})
     }.width('100%').align(Alignment.Top)
   }
-  build() {
+  @Builder links() {
     if (this.parent || this.children.length || !this.sides.isEmpty) {
       Row({ space: Tokens.gap }) {
         if (this.parent) {
@@ -99,7 +118,19 @@ export struct SessionLinks {
           SideSessionsChip({ sides: this.sides, onOpen: () => this.onOpenSides() })
         }
       }.width('100%').padding({left:Tokens.page,right:Tokens.page}).alignItems(VerticalAlign.Center)
-        .bindSheet($$this.sheet,this.list(),{title:{title:tr('relation_chats')},height:SheetSize.MEDIUM,showClose:true})
     }
+  }
+
+  build() {
+    Column() { this.links() }
+      .bindSheet(this.sheet || this.swarmExpanded, this.list(), {
+        title: { title: tr(this.swarmExpanded ? 'swarm_board_title' : 'relation_chats') },
+        height: this.swarmExpanded ? SheetSize.LARGE : SheetSize.MEDIUM, showClose: true,
+        onWillDismiss: (action: DismissSheetAction): void => {
+          if (this.swarmExpanded) this.swarm?.collapse(this.model);
+          this.sheet = false;
+          action.dismiss();
+        }
+      })
   }
 }

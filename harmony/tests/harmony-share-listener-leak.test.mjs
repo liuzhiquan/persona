@@ -39,6 +39,7 @@ globalThis.__hsShareHooks = {
 };
 
 const stubs = new Map([
+  ['@kit.CoreFileKit', 'export const fileIo = {};'],
   ['@kit.ArkData', 'export const uniformTypeDescriptor = { UniformDataType: { PLAIN_TEXT: "general.plain-text" } };'],
   ['@kit.ShareKit', `export const harmonyShare = {
     SharableErrorCode: { NO_CONTENT_ERROR: 1 },

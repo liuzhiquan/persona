@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -547,6 +548,8 @@ func TestAttachReplacementPreservesSessionOwnership(t *testing.T) {
 	if err := d.Deliveries().Once("accepted", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	tok := bindReadonlyReport(t, old, "w1:p2", sidA)
+	old.agents = map[string]host.Agent{sidA: {Agent: "codex", PaneID: "w1:p2"}}
 	m, c := net.Pipe()
 	defer m.Close()
 	r.extra <- c
@@ -567,6 +570,13 @@ func TestAttachReplacementPreservesSessionOwnership(t *testing.T) {
 	}
 	if next.execution() != d {
 		t.Fatal("replacement lost the resident session directory")
+	}
+	next.mu.Lock()
+	next.panes, next.agents = old.panes, old.agents
+	_, status := next.readonlyReports.Check(tok, next.readonlyPresenceLocked())
+	next.mu.Unlock()
+	if next.readonlyReports != old.readonlyReports || status != "live" {
+		t.Fatalf("replacement lost the carried reporting grant: status=%s", status)
 	}
 	if err := next.execution().Deliveries().Once("accepted", func() error { t.Fatal("resent accepted input"); return nil }); err != nil {
 		t.Fatal(err)
