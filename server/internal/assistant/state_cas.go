@@ -157,7 +157,9 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 	}
 	saved, newRev, err := reconcile.RunSettingCAS(ctx, cas, relayKey, maxSettingCASAttempts, b.rev, initial, s.observeStoreWriteErr, func(fresh relayState) (relayState, error) {
 		normalizeRelayStateMaps(&fresh)
-		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, b.draining) })
+		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, func(base, target, cur relayState) relayState {
+			return mergeRelayStateDelta(base, target, cur, b.draining)
+		})
 		if ls != nil {
 			if len(fresh.Later) > 0 || len(fresh.LaterSends) > 0 {
 				var err error
@@ -219,7 +221,9 @@ func (s *Service) admitRelayRowsLocked(to, from string, durable bool, apply func
 			staged = len(next.Queue[to])
 			return base, next
 		},
-		func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, b.draining) })
+		func(base, target, cur relayState) relayState {
+			return mergeRelayStateDelta(base, target, cur, b.draining)
+		})
 	if errors.Is(err, relayrows.ErrNotReady) {
 		if _, err = s.commitRelayUpdateLocked(ctx, apply); err == nil {
 			b.retry.Clear()

@@ -138,10 +138,10 @@ type fakeEntry struct {
 }
 
 type fakeStore struct {
-	mu                sync.Mutex
-	entries           map[string]fakeEntry
-	onCompare         func(key string, expected int64, value any) (handled bool, rev int64, saved bool, err error)
-	onAfterBatchRead  func()
+	mu               sync.Mutex
+	entries          map[string]fakeEntry
+	onCompare        func(key string, expected int64, value any) (handled bool, rev int64, saved bool, err error)
+	onAfterBatchRead func()
 }
 
 func newFakeStore() *fakeStore {
