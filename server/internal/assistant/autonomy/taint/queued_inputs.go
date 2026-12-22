@@ -20,7 +20,7 @@ import (
 // owner nothing more.
 //
 // Only the node's answer to an input's send takes its place out of the line before a turn start takes it: answered as
-// not queued (the runtime took it at once) or as a duplicate (nothing new went in). What a list shows never makes a
+// not queued (the runtime took it at once, a repeat's first send too). What a list shows never makes a
 // mark go sooner (fail closed): the places ahead of a mark stay until turn starts take them, so a runtime that takes
 // queued input into the running turn, or into one turn, leaves the mark one turn longer for each; a list that shows the
 // queue shorter ends only the places behind the line's last mark, whose inputs left the queue; and a turn end while the
@@ -50,10 +50,11 @@ type pendingSends struct {
 
 // TrackInputQueued records the node's answer res to the send p of an input with no third-party content (the owner's
 // message, a wake), whose place its send gave it (placeInputLocked): answered queued, the place stays, and an input
-// with none gets one (placeQueuedLocked); answered not queued (an answer that says so: the runtime took it at once) or
-// as a duplicate (nothing new went in), its place goes, and the start it waited out passes to what stood behind it; an
-// answer that does not say leaves it (the input may wait behind a turn). Words sent again with no id are answered in
-// the order they went: an answer is the oldest send's still waiting for one, kept (pendLocked) or in the line.
+// with none gets one (placeQueuedLocked); answered not queued (an answer that says so: the runtime took it at once),
+// its place goes, and the start it waited out passes to what stood behind it; an answer that does not say leaves it (the
+// input may wait behind a turn). A repeat's answer (duplicate: nothing new went in) is its first send's: queued, that
+// one may still wait, and takes the place its lost answer would have given it. Words sent again with no id are answered
+// in the order they went: an answer is the oldest send's still waiting for one, kept (pendLocked) or in the line.
 func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.RawMessage, now time.Time) {
 	if e == nil || p == nil {
 		return
@@ -82,17 +83,18 @@ func (e *Tracker) TrackInputQueued(machine string, p map[string]any, res json.Ra
 	if i >= 0 && e.pendingBeforeLocked(ranKey{session: session, id: key}, line[i].sent, now) {
 		i = -1 // the same words sent before, while no turn was seen running, are answered first: this answer is theirs
 	}
+	k := ranKey{session: session, id: key}
 	switch queued := answer.Queued != nil && *answer.Queued; {
-	case (answer.Duplicate || answer.Queued != nil && !queued) && i >= 0:
+	case answer.Queued != nil && !queued && i >= 0:
 		line = dropPlace(line, i)
-	case answer.Duplicate || answer.Queued != nil && !queued:
-		e.pendingLocked(ranKey{session: session, id: key}, now) // the send is answered: not pending any more
 	case i >= 0:
 		line[i].tried = true
+	case answer.Queued != nil && !queued, answer.Duplicate && !e.pendingBeforeLocked(k, e.extDataSeq+1, now):
+		e.pendingLocked(k, now) // the send is answered: not pending any more, and a repeat's first send was before
 	case queued && (!strings.HasPrefix(key, "id:") || !slices.ContainsFunc(line, func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) })):
 		line = e.placeQueuedLocked(machine, session, key, line, true, now) // a text sent again is another input
 	default:
-		e.pendingLocked(ranKey{session: session, id: key}, now) // answered: the send is not pending any more
+		e.pendingLocked(k, now) // answered: the send is not pending any more
 	}
 	e.setLineLocked(session, line, now)
 }

@@ -148,8 +148,8 @@ type handledHumanMsgEntry struct {
 //     share's mark never takes the place of a tool's, nor of another message's mark under the same id. An input with
 //     no third-party content (the owner's message, a wake, an app's message to an Agent) takes a place in the line
 //     that marks nothing (queued_inputs.go): sent while a turn is seen running, or answered or reported queued, where
-//     it was sent; so a message queued behind it waits for its own turn. The node's answer that it was not queued, or
-//     a duplicate, takes the place out. An answer that it was queued may come after turn starts took the marks of
+//     it was sent; so a message queued behind it waits for its own turn. The node's answer that it was not queued
+//     takes the place out. An answer that it was queued may come after turn starts took the marks of
 //     messages sent after it: the last mark they took comes back to the head of the line, from the running turn or
 //     from one that ended, since the message of that mark has not run yet or runs now (takenAfterLocked).
 //   - Answered (TrackSendAnswer): queued: true, the message waits behind a running turn; queued: false, no turn runs
