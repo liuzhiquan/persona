@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// A model write whose response never arrives cannot leave Apply busy forever. Its result is uncertain, so the optimistic
-// pick stays visible for the session push instead of being rolled back as though the hub had refused it.
+// A model write whose response never arrives cannot leave Apply busy or turn a guess into a confirmed value.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { pastHub, setToken } from "../../lib/api";
@@ -37,7 +36,18 @@ it("rolls back an optimistic pick when the hub explicitly refuses it", async () 
   expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("may have been applied"), "error");
 });
 
-it("ends an unconfirmed model write with a reason without rolling back a change that may have run", async () => {
+it.each([{ applied: "queued" }, { queued: true }])("retains both confirmed values on a deferred Codex reply %o", async (answer) => {
+  const s = { machine_id: "m", session_id: "s", agent: "codex", model: "original", effort: "high" } as Session;
+  upsertSession(s);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(answer)).mockResolvedValueOnce(Response.json({ applied: "now" })));
+  const next = { model: "other", effort: "low" };
+  await applyModes(() => s, next);
+  expect(getSession("m", "s")).toMatchObject({ model: "original", effort: "high", pending_model: next });
+  await applyModes(() => s, { model: "original", effort: "high" });
+  expect(getSession("m", "s")?.pending_model).toBeUndefined();
+});
+
+it("keeps the last confirmed model visible on an unconfirmed write", async () => {
   const session = { machine_id: "m", session_id: "s", title: "Probe", status: "idle", model: "old-model" } as Session;
   upsertSession(session);
   let result: boolean | "pending" = "pending";
@@ -46,7 +56,7 @@ it("ends an unconfirmed model write with a reason without rolling back a change 
   expect(result).toBe("pending");
   await vi.advanceTimersByTimeAsync(1);
   expect(result).toBe(false);
-  expect(getSession("m", "s")?.model).toBe("new-model");
+  expect(getSession("m", "s")?.model).toBe("old-model");
   expect(toast).toHaveBeenCalledWith("The Persona server didn't confirm the change within 95 seconds. It may have been applied; check the current settings before trying again.", "error");
 });
 
@@ -100,4 +110,81 @@ it("draws a queued pick the session took at once (no queued in the answer) as it
   await expect(applyModes(() => getSession("m", "s")!, { model: "new-model", queue: true })).resolves.toBe(true);
   expect(getSession("m", "s")).toMatchObject({ model: "new-model" });
   expect(getSession("m", "s")?.pending_model).toBeUndefined();
+});
+
+
+it("serializes an elevation and its cancellation without touching the approval or the next model", async () => {
+  const s = { machine_id: "m", session_id: "approval", agent: "claude", pane_id: "p1", state: "needs_you", status: "blocked",
+    permission_mode: "default", pending_interactions: 1, pending_model: { model: "next", effort: "high" } } as Session;
+  upsertSession(s);
+  const latest = () => getSession("m", "approval")!;
+  let first!: (response: Response) => void;
+  const calls: object[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    if (calls.length === 1) return new Promise<Response>((resolve) => { first = resolve; });
+    return Response.json({ applied: "now" });
+  }));
+  const elevate = applyModes(latest, { permission_mode: "bypassPermissions" });
+  const cancel = applyModes(latest, { permission_mode: "default" });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(calls).toEqual([{ permission_mode: "bypassPermissions" }]);
+  expect(latest().permission_mode).toBe("default");
+  first(Response.json({ applied: "restart" }));
+  await Promise.all([elevate, cancel]);
+  expect(calls).toEqual([{ permission_mode: "bypassPermissions" }, { permission_mode: "default" }]);
+  expect(latest()).toMatchObject({ permission_mode: "default", pending_interactions: 1, pending_model: s.pending_model });
+  expect(latest().pending_permission_mode).toBeUndefined();
+  expect(latest().bypass_pending).toBeFalsy();
+});
+
+it("keeps the real mode and effort after queued replies and after a failed replacement", async () => {
+  const s = { machine_id: "m", session_id: "busy", agent: "claude", pane_id: "p1", state: "needs_you", status: "blocked",
+    permission_mode: "bypassPermissions", bypass_available: true, effort: "low", pending_interactions: 1 } as Session;
+  upsertSession(s);
+  const latest = () => getSession("m", "busy")!;
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ applied: "queued", permission_mode: "bypassPermissions" }))
+    .mockResolvedValueOnce(Response.json({ pending_effort: "high" }))
+    .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await applyModes(latest, { permission_mode: "default" })).toBe(true);
+  expect(await applyModes(latest, { effort: "high" })).toBe(true);
+  expect(await applyModes(latest, { permission_mode: "auto" })).toBe(false);
+  expect(latest()).toMatchObject({ permission_mode: "bypassPermissions", pending_permission_mode: "default", effort: "low", pending_effort: "high", pending_interactions: 1 });
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ effort: "high", queue_effort: true });
+});
+
+
+it("discards unsent elevations behind a slow effort change and clears all resolved targets on refresh", async () => {
+  const s = { machine_id: "m", session_id: "repeat", agent: "claude", pane_id: "p", state: "needs_you", status: "blocked",
+    permission_mode: "default", effort: "low", pending_interactions: 1 } as Session;
+  upsertSession(s);
+  const latest = () => getSession("m", "repeat")!;
+  let finish!: (value: Response) => void;
+  const fetch = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json({ applied: "queued" }));
+  vi.stubGlobal("fetch", fetch);
+  const first = applyModes(latest, { effort: "high" });
+  const edits = ["bypassPermissions", "default", "bypassPermissions", "acceptEdits"].map(permission_mode => applyModes(latest, { permission_mode }));
+  finish(Response.json({ pending_effort: "high" }));
+  await expect(Promise.all([first, ...edits])).resolves.toEqual([true, false, false, false, true]);
+  expect(fetch.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([{ effort: "high", queue_effort: true }, { permission_mode: "acceptEdits" }]);
+  expect(latest()).toMatchObject({ pending_permission_mode: "acceptEdits", permission_mode: "default", pending_effort: "high", pending_interactions: 1 });
+  upsertSession({ ...latest(), permission_change_failed: true, pending_model: { model: "target" } });
+  upsertSession({ ...s, permission_mode: "acceptEdits", model: "target", effort: "high" }, { undelivered: true });
+  for (const key of ["pending_permission_mode", "permission_change_failed", "pending_model", "pending_effort", "bypass_pending"] as const) expect(latest()[key]).toBeUndefined();
+});
+
+it("does not revive a deferred elevation on a late reply after the authoritative row has dropped it", async () => {
+  const s = { machine_id: "m", session_id: "late", agent: "claude", pane_id: "p", state: "needs_you", status: "blocked",
+    permission_mode: "default", pending_interactions: 1 } as Session;
+  upsertSession(s);
+  let finish!: (value: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { finish = resolve; }));
+  const submit = applyModes(() => s, { permission_mode: "bypassPermissions" });
+  upsertSession(s, { undelivered: true });
+  finish(Response.json({ applied: "restart" }));
+  await submit;
+  expect(getSession("m", "late")?.bypass_pending).toBeUndefined();
+  expect(getSession("m", "late")?.permission_mode).toBe("default");
 });

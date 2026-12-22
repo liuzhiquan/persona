@@ -29,7 +29,7 @@ import { usePhoneNavMode } from "../../../lib/phone-nav";
 import { backgroundPanelOf, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, WORKFLOWS_COMMAND } from "../../../lib/background-panel";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
 import { sidebarRail, sidebarShown, useLayout } from "../../../lib/layout";
-import { hasModes, isMuted, listedModesOf, toggleMute } from "../../../lib/session-actions";
+import { hasModes, isMuted, listedModesOf, nativeCodexModes, toggleMute } from "../../../lib/session-actions";
 import { detectAutoClassifierFailure } from "../../../lib/auto-classifier-failure";
 import { canMarkAgentSeen } from "../../../lib/seen-outbox";
 import { interruptAgent } from "../../../lib/interrupt-agent";
@@ -205,6 +205,7 @@ import { dayRowKey, withDayDividers } from "../../chat/day-dividers";
 import type { AutoFreshSection } from "../../chat/AutoFreshSegmentNotice";
 import type { ChatRowWithModes, ModeChanges } from "../../chat/mode-changes";
 import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDialog, SessionInfoDialog, SideChatDialog, useTitleEditor } from "../../chat/SessionDialogs";
+import { SessionChangeStatus } from "../../chat/SessionChangeStatus";
 import { PermissionPicker, usePlanMode } from "../../chat/PermissionPicker";
 import { stoppedClaudeModes } from "../../../lib/model-switch";
 import { permissionsCommand } from "../../../lib/permissions-command";
@@ -4768,7 +4769,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const autoClassifierFailure = useMemo(() => detectAutoClassifierFailure(session, live.items), [session, live.items]);
   const [dismissedClassifierId, setDismissedClassifierId] = useState<string | null>(null);
   const showAutoClassifierBanner = Boolean(session && autoClassifierFailure && dismissedClassifierId !== autoClassifierFailure.id);
-  const listedOn = Boolean(session) && !isAssistantChat && Boolean(listedModesOf(session)) && activityOf(session!) !== "offline";
+  const listedOn = Boolean(session) && !isAssistantChat && (Boolean(listedModesOf(session)) || nativeCodexModes(session!)) && activityOf(session!) !== "offline";
   const leading = useMemo(() => (session && (modesOn || listedOn) ? <PermissionPicker session={session} assistant={isAssistantChat} /> : null), [session, modesOn, listedOn, isAssistantChat]);
   const planMode = usePlanMode(modesOn ? session : undefined, isAssistantChat);
   // the model pill: an Agent's (#5032), a Persona conversation's (#5033, its pick kept for the conversation)
@@ -5074,6 +5075,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const compactBlocked = isAssistant ? Boolean(gate.blocked) : agentCompactBlocked;
   const childReadOnly = !footerTakeover && !assistant && !offlineLine && !refusedNoRow && session && !canCompose && childChat;
   const showComposerControls = !readOnlySession && !readOnlyContinue && !childReadOnly;
+  // Move the same controls out of the hidden editor, not the draft or the queue. Respect More, hidden and bottom-bar placements.
+  const foldedSettings = session?.agent === "claude" || session?.agent === "codex";
+  const foldPermission = foldedSettings && composerLayout.inComposer.some(({ id }) => id === "core/composer.permission-mode");
+  const foldModel = foldedSettings && composerLayout.inComposer.some(({ id }) => id === "core/composer.model");
   const statusProps = !stoppedLine && !readOnlyTakeover && session ? {
     session, assistant: isAssistant, items: earlier.liveItems, onJumpToItem: jumpToTopicItem, compactBlocked,
     onCompact: isAssistant || agentCompactBlocked ? undefined : compactSession, showSource: !readOnlyContinue,
@@ -5797,6 +5802,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         {!picker && reCtl?.readOnlyComposer}
         {/* kept while a call or history view is on (its draft, attachments and quotes stay), the bar in its place */}
         <div ref={composerBox} className="shrink-0" hidden={takeover || Boolean(picker) || composerLockedByHistory}>
+        {session && (session.pending_permission_mode || session.bypass_pending || session.pending_effort || session.pending_model ||
+          (session.model_pick && composerLayout.visibility["core/composer.model"] !== "hidden") ||
+          (leading && nativeCodexModes(session) && !listedModesOf(session) && composerLayout.visibility["core/composer.permission-mode"] !== "hidden")) &&
+          <SessionChangeStatus session={session} />}
         {(commandQueueHeld || docked.some((request) => request.tool_name === "command_input")) && !stoppedLine && canCompose && (
           <Suspense fallback={null}>
             <CommandWaitingNotice interactions={docked} mid={mid} sid={sid} queueHeld={commandQueueHeld} dock={dockAbove}
@@ -5847,7 +5856,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           hideTopWhenCollapsed={!hasQueue}
           collapsedAction={!isAssistantMode && foregroundWorking && canStopForeground
             ? <StopButton stopping={stopping} onStop={interrupt} /> : undefined}
-          modelSummary={session && composerLayout.visibility["core/composer.model"] !== "hidden" ? <CollapsedComposerModel session={session} isAssistantChat={isAssistantChat} /> : undefined}
+          foldedPermission={foldPermission ? leading : undefined}
+          foldedModel={foldModel ? trailing : undefined}
+          modelSummary={!foldedSettings && session && composerLayout.visibility["core/composer.model"] !== "hidden" ? <CollapsedComposerModel session={session} isAssistantChat={isAssistantChat} /> : undefined}
         >
           {({ autoFocus, top, collapsed }) => (
             <Composer
@@ -5880,8 +5891,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               carryDraft={Boolean(assistant)}
               onFocusChange={setTyping}
               blocked={composerBlocked}
-              leading={leading}
-              trailing={trailing}
+              leading={collapsed && foldPermission ? null : leading}
+              trailing={collapsed && foldModel ? null : trailing}
               planMode={planMode}
               action={composerAction.action}
               top={top}

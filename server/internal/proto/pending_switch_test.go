@@ -54,3 +54,49 @@ func TestPendingModelWire(t *testing.T) {
 		t.Fatalf("merge affected a shared row: decoded=%+v previous=%+v", back.SessionPending, before.SessionPending)
 	}
 }
+
+func TestPendingPermissionAlone(t *testing.T) {
+	var row Session
+	row.SetPendingPermission(ModeDefault, false)
+	body, err := json.Marshal([]Session{row})
+	var list []Session
+	if err != nil || json.Unmarshal(body, &list) != nil || len(list) != 1 {
+		t.Fatalf("list: %s %v", body, err)
+	}
+	previous := list[0]
+	if err := json.Unmarshal([]byte(`{"pending_permission_mode":"plan"}`), &list[0]); err != nil {
+		t.Fatal(err)
+	}
+	if target, failed := previous.PendingPermission(); target != ModeDefault || failed {
+		t.Fatalf("lost permission-only snapshot: %s", body)
+	}
+	if target, _ := list[0].PendingPermission(); target != ModePlan {
+		t.Fatalf("updated target: %q", target)
+	}
+}
+
+func TestPendingPermissionWireAndCopies(t *testing.T) {
+	s := Session{PermissionMode: ModeBypass, BypassPending: true}
+	s.SetPendingChanges(nil, &QueuedModel{Model: "next", Effort: "low"})
+	copy := s
+	s.SetPendingPermission(ModeDefault, true)
+	if s.BypassPending || !copy.BypassPending || copy.PendingPermissionMode != nil {
+		t.Fatal("conflicting target or mutation of an earlier snapshot")
+	}
+	body, err := json.Marshal(s)
+	var back Session
+	if err != nil || json.Unmarshal(body, &back) != nil {
+		t.Fatalf("wire: %s %v", body, err)
+	}
+	if target, failed := back.PendingPermission(); target != ModeDefault || !failed || back.PermissionMode != ModeBypass || back.PendingModelValue().Effort != "low" {
+		t.Fatalf("wire: %s", body)
+	}
+	back.SetPendingChanges(nil, nil)
+	if target, failed := back.PendingPermission(); target != ModeDefault || !failed {
+		t.Fatal("model change lost permission state")
+	}
+	back.SetPendingPermission("", false)
+	if back.SessionPending != nil {
+		t.Fatal("cleared targets kept a pending group")
+	}
+}

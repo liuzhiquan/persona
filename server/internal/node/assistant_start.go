@@ -383,6 +383,14 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 			prefix = "$env:PATH = " + powerShellQuote(bin+string(os.PathListSeparator)) + " + $env:PATH; "
 		}
 	}
+	// Clear the shell default after login scripts as well as in the runner
+	// environment. A forced effort otherwise overrides every session control.
+	env = withoutEnv(env, []string{assistantEffortEnv})
+	if runtime.GOOS == "windows" {
+		prefix += "$env:CLAUDE_CODE_EFFORT_LEVEL = $null; "
+	} else {
+		prefix += "unset CLAUDE_CODE_EFFORT_LEVEL; "
+	}
 	argv := append([]string{shell, shellFlag(shell), prefix + `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
 	if runtime.GOOS == "windows" {
 		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
@@ -540,6 +548,14 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		settings, settingsErr = n.claudeWriteBoundarySettings(cwd, settings)
 		if settingsErr != nil {
 			return nil, settingsErr
+		}
+	}
+	var fixedEffort string
+	if !guest && !proto.IsExternalLauncher(launcher) {
+		fixedEffort = n.fixedAssistantEffort(cwd, configPath, settings, compaction)
+		_, wanted := n.tuiStartModes(id, "", execution)
+		if err := checkFixedAssistantEffort(fixedEffort, wanted); err != nil {
+			return nil, err
 		}
 	}
 	if settings != "" {
@@ -726,7 +742,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// Effort is deliberately unconfirmed here: --effort cannot express auto and
 	// launcher environment/policy can override a flag. syncAssistantModes must
 	// receive its ACK before the user's first input, just as for live changes.
-	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
+	p := &assistantProc{fixedEffort: fixedEffort, runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
 		catalogDigest: catalog, instructions: instructions, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		writeLaunchPolicy: writePolicy,

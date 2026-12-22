@@ -26,7 +26,7 @@ func NewModelEfforts(levels []string, def string, tiers []proto.ServiceTier) Mod
 	return ModelEfforts{levels: levels, def: def, tiers: tiers}
 }
 
-// Levels returns the offered efforts, weakest first; empty means the model takes none.
+// Levels returns the offered efforts, weakest first; nil means unreported and an explicit empty list means none.
 func (m ModelEfforts) Levels() []string { return m.levels }
 
 // Default returns what the model runs with when the thread sets no effort.

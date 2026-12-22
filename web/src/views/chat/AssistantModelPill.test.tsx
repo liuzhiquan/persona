@@ -30,7 +30,7 @@ vi.mock("../../ui/model-panel/ModelPanel", async (importOriginal) => {
   return {
     ModelPanel: (p: ModelPanelProps) => {
       panel.props = p;
-      if (panel.renderRows) return <ModelPanel {...p} />;
+      if (panel.renderRows || p.effortFocus) return <ModelPanel {...p} />;
       return <div data-testid="panel">{p.header}</div>;
     },
   };
@@ -1263,4 +1263,20 @@ describe("the model pill on a cold main conversation", () => {
     await release();
     expect(launcherReads()).toEqual([]);
   });
+});
+
+
+it.each(["working", "needs_you"] as const)("sets only this chat's effort through the existing pick while %s", async (state) => {
+  await show(chat({ state, model_pick: { launcher: "claude", model: "haiku", effort: "high" } }));
+  expect(host.querySelectorAll("button[data-model-pill]")).toHaveLength(1);
+  const button = host.querySelector<HTMLElement>("button[data-model-pill] [data-effort-picker]")!;
+  await act(async () => button.click());
+  await act(async () => vi.dynamicImportSettled());
+  await flush();
+  expect(document.querySelector("[data-panel-row]")).toBeNull();
+  const levels = [...document.querySelectorAll<HTMLButtonElement>("[data-panel-level]")];
+  expect(levels).toHaveLength(2);
+  await act(async () => levels[0].click());
+  expect(sent("PUT")).toEqual([{ launcher: "claude", model: "haiku", effort: "low", machine_id: mid(), change: "effort" }]);
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
 });

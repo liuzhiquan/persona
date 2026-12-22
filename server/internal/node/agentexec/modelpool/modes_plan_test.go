@@ -87,6 +87,9 @@ func (f *liveModeUpdateFake) DropModeRestart(string, string) bool { return false
 func (f *liveModeUpdateFake) InputTurn(context.Context, string) (func(), error) {
 	return func() {}, nil
 }
+func (f *liveModeUpdateFake) DeferTerminalMode(context.Context, string, string, string, bool) (string, error) {
+	return "", nil
+}
 func (f *liveModeUpdateFake) TakeModesInput(string) func() { return func() {} }
 func (f *liveModeUpdateFake) DriveModes(string) func()     { return func() {} }
 func (f *liveModeUpdateFake) TuiSetMode(_ context.Context, _, _, mode string) (bool, error) {

@@ -48,6 +48,9 @@ type codexConn struct {
 
 	mu                  sync.Mutex
 	policy              nodekit.CodexPolicy
+	permissions         codexThreadPermissions
+	permissionControl   bool
+	configuredEffort    string
 	pending             map[int64]chan codexReply
 	asks                map[string]context.CancelFunc // server request id → the phone question waiting for it
 	turnID              string                        // the turn running, "" when idle

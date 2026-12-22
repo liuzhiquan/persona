@@ -27,7 +27,7 @@ import { UltracodeSwitchRow } from "./UltracodeControls";
 /** The panel for an Agent's chat: its computer's launchers as providers, picks applied through POST …/modes one at a
  *  time (a waiting switch dropped, the model, then the effort, then the speed; or one switch to another launcher), each
  *  drawn at once and put back if it fails. */
-export function SessionModelPanel({ session, displayModel, anchor, onClose }: { session: Session; displayModel?: string; anchor: HTMLElement; onClose: () => void }) {
+export function SessionModelPanel({ session, displayModel, anchor, onClose, effortOnly }: { effortOnly?: boolean; session: Session; displayModel?: string; anchor: HTMLElement; onClose: () => void }) {
   const version = useModelLists();
   const { set, latest, switchLauncher } = useModeSet(session);
   const mid = session.machine_id;
@@ -114,7 +114,7 @@ export function SessionModelPanel({ session, displayModel, anchor, onClose }: { 
   const onApplyCurrent = async (patch: PanelOverride) => {
     const s = latest.current;
     const steps: ModeStep[] = [];
-    if (patch.effort && patch.effort !== s.effort) steps.push({ effort: patch.effort });
+    if (patch.effort && (patch.effort !== s.effort || s.pending_effort)) steps.push({ effort: patch.effort });
     const speed = speedStep(s, patch.speed, true);
     if (patch.speed && !speed) return false;
     if (speed) steps.push(speed);
@@ -128,6 +128,7 @@ export function SessionModelPanel({ session, displayModel, anchor, onClose }: { 
   return (
     <>
       <ModelPanel
+        effortFocus={effortOnly ? {} : undefined}
         anchor={anchor}
         onClose={onClose}
         providers={providers}

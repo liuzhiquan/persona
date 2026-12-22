@@ -354,3 +354,26 @@ func TestRuntimeObservedModeIsRecordedWithoutNoise(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedPermissionAuditKeepsRequestedAndEffectiveModesSeparate(t *testing.T) {
+	d := newTestDevices(t)
+	st := &modeChangesStore{memStore: newMemStore()}
+	d.opts.Store = st
+	m := modesMachine(t, d, func() (any, error) { return map[string]any{"applied": "queued", "permission_mode": "acceptEdits"}, nil })
+	actor := &devicewire.Actor{Kind: "device", DeviceID: "d1"}
+	for i, tc := range []struct{ outcome, reason, kind string }{
+		{proto.ModeRestartDropped, proto.ModeRestartReasonCancelled, db.ModeChangeRestartDropped},
+		{proto.ModeRestartFailed, "", db.ModeChangeRestartFailed},
+		{proto.ModeRestartDone, "", db.ModeChangeRestartDone},
+	} {
+		if err := modesCall(d, `{"session_id":"s1","permission_mode":"default"}`, actor); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(proto.ModeRestartEvent{SessionID: "s1", Mode: "default", Outcome: tc.outcome, Reason: tc.reason})
+		m.onEvent(proto.EventModeRestart, b)
+		rows := st.recorded()[2*i:]
+		if len(rows) != 2 || rows[0].Applied != db.ModeAppliedQueued || rows[0].From != "acceptEdits" || rows[0].To != "default" || rows[0].DeviceID != "d1" || rows[1].Kind != tc.kind || rows[1].Reason != tc.reason {
+			t.Fatalf("audit = %+v", rows)
+		}
+	}
+}

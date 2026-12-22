@@ -1,7 +1,6 @@
 package models
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -20,8 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -70,6 +69,8 @@ func (p ModelPick) ProtoPick() *proto.ModelPick {
 // guards m and loaded, write makes changes one at a time and is held over the database write, which readers (every
 // snapshot, every message) never wait on.
 type ModelPickBook struct {
+	// Serialize edits including discovery per conversation, not across the whole book.
+	edits  sessionexec.Queue
 	mu     sync.Mutex
 	Write  sync.Mutex `json:"-"`
 	loaded bool
@@ -457,25 +458,40 @@ func (c *Component) pickEffortSet(ctx context.Context, machine, sid, effort stri
 	}
 }
 
-// NodeCallDone sees a node call the hub made through this manager's devices (devices.call, params) once it went
-// through: an effort set on a conversation with a pick (session.modes) becomes the pick's (pickEffortSet). Anything else
-// is left alone, without being decoded.
-func (s *Component) NodeCallDone(ctx context.Context, params json.RawMessage) {
-	if !bytes.Contains(params, []byte(`"session.modes"`)) {
-		return
-	}
-	var c devicewire.NodeCall
-	if json.Unmarshal(params, &c) != nil || c.Method != "session.modes" {
-		return
-	}
+// BeginPickEffort orders a legacy session.modes effort with PUTs before
+// dispatch, not by ACK arrival. Logical calls write their own active segment;
+// only a successful physical call needs the ordinary pick write-back.
+func (c *Component) BeginPickEffort(ctx context.Context, machine string, params json.RawMessage) (release, commit func(), err error) {
 	var m struct {
 		SessionID string `json:"session_id"`
 		Effort    string `json:"effort"`
 	}
-	if json.Unmarshal(c.Params, &m) != nil || m.SessionID == "" || m.Effort == "" {
-		return
+	if json.Unmarshal(params, &m) != nil || m.SessionID == "" || m.Effort == "" || !c.KeepsPickOn(ctx, m.SessionID, machine) {
+		return nil, nil, nil
 	}
-	s.pickEffortSet(ctx, c.MachineID, m.SessionID, m.Effort)
+	release, err = c.modelPicks.edits.Enter(ctx, m.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	pick, has, readErr := c.ReadModelPick(ctx, machine, m.SessionID)
+	if readErr != nil {
+		release()
+		return nil, nil, readErr
+	}
+	model := pick.Model
+	if !has {
+		if row, known := c.host.Session(ctx, machine, m.SessionID); known && (row.Agent == "claude" || row.Agent == "") {
+			model = row.Model
+			if row.RequestedModel != nil && *row.RequestedModel != "" {
+				model = *row.RequestedModel
+			}
+		}
+	}
+	if !claudePickEffortSupported(model, m.Effort) {
+		release()
+		return nil, nil, RefusePick(http.StatusBadRequest, i18n.Err("assistant-models.err_effort_unsupported"))
+	}
+	return release, func() { c.pickEffortSet(ctx, machine, m.SessionID, m.Effort) }, nil
 }
 
 // PickError is a refused pick with the status the route answers.
@@ -554,7 +570,7 @@ func (c *Component) PickModelWithSource(ctx context.Context, sid, machine string
 	if err := c.privateProfilePickRefusal(ctx, machine, sid, in); err != nil {
 		return ModelPick{}, err // explicit_switch_required with its non-delivery receipt, as on a switched conversation
 	}
-	if in.Model != "" && !external {
+	if (in.Model != "" || in.Effort != "") && !external {
 		model := in.Model // the launcher lists the upstream's ids: a spec's canonical model is checked as it goes out
 		if out, ok := c.ExecDecl(WithLauncherPurpose(ctx, "assistant")).ExecTurnOn(proto.ExecutionSpec{Runtime: in.Runtime, Channel: in.Channel, Model: in.Model, Effort: in.Effort}, launcherMachine); ok && out.Turn.WireModel != "" {
 			model = out.Turn.WireModel
@@ -804,6 +820,21 @@ func (c *Component) ResolvePickedModelEffort(ctx context.Context, machine, launc
 	defer cancel()
 	match, res, err := c.ResolveLauncherModelEffort(cctx, machine, launcher, model, effort,
 		proto.CatalogResolveOptions{AllowDefaultEffort: true, AllowAliasMatch: true})
+	// A CLI match with no levels does not prove support. Claude can ACK a
+	// flag and silently omit or downgrade it. Check the resolved version too.
+	if !match.Folded && effort != "" && effort != "auto" && (res.Agent == "claude" || res.Agent == "") {
+		if !claudePickEffortSupported(model, effort) {
+			return empty, i18n.Err("assistant-models.err_effort_unsupported")
+		}
+		for _, row := range res.Models {
+			if match.Matched && proto.TrimModelWindow(row.ID) == proto.TrimModelWindow(match.ConcreteModel) && !row.Custom {
+				if !claudePickEffortSupported(row.ID, effort) || !claudePickEffortSupported(row.Resolved, effort) {
+					return empty, i18n.Err("assistant-models.err_effort_unsupported")
+				}
+				break
+			}
+		}
+	}
 	switch {
 	case err != nil || res.Locked == "" && res.Agent == "" && len(res.Models) == 0:
 		return empty, c.managedFixedChannelModelRefusal(ctx, machine, launcher, model)
@@ -1446,7 +1477,8 @@ func (c *Component) ModelPickRoutes() {
 			MachineID string `json:"machine_id"` // "": the conversation's machine, found (conversationMachine)
 			// Pinned pins (true) or unpins (false) the pick (model_pick_pins.go); absent keeps the pin as it is, so an
 			// app that knows no pins changes none. It shadows the embedded pick's output-only field.
-			Pinned *bool `json:"pinned"`
+			Pinned *bool  `json:"pinned"`
+			Change string `json:"change"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -1458,9 +1490,15 @@ func (c *Component) ModelPickRoutes() {
 			p   ModelPick
 			err error
 		)
-		if in.Launcher == "" && in.Runtime == "" && in.Channel == "" && in.Model == "" && in.Effort == "" && in.Pinned != nil {
+		release, err := c.modelPicks.edits.Enter(ctx, id)
+		if err != nil {
+			apierr.Write(w, http.StatusRequestTimeout, err)
+			return
+		}
+		defer release()
+		if in.Change == "" && in.Launcher == "" && in.Runtime == "" && in.Channel == "" && in.Model == "" && in.Effort == "" && in.Pinned != nil {
 			p, err = c.pinOnly(ctx, id, in.MachineID, *in.Pinned)
-		} else if p, err = c.PickModel(ctx, id, in.MachineID, in.ModelPick, c.host.RequestLang(r)); err == nil {
+		} else if p, err = c.editPick(ctx, id, in.MachineID, in.Change, in.ModelPick, c.host.RequestLang(r)); err == nil {
 			if in.Pinned != nil {
 				err = c.SetConversationPin(ctx, id, p, *in.Pinned)
 			} else {
@@ -1494,6 +1532,12 @@ func (c *Component) ModelPickRoutes() {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-model_pick.err_invalid_id"))
 			return
 		}
+		release, err := c.modelPicks.edits.Enter(r.Context(), id)
+		if err != nil {
+			apierr.Write(w, http.StatusRequestTimeout, err)
+			return
+		}
+		defer release()
 		if err := c.ResetConversationPick(r.Context(), id); err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
@@ -1514,4 +1558,55 @@ func (c *Component) ResetConversationPick(ctx context.Context, id string) error 
 	}
 	c.pickDroppedUnpin(ctx, id, dropped, had)
 	return nil
+}
+
+// editPick keeps PUT replacement semantics for old clients. A field edit may
+// include a full fallback for an older server; never replay its stale sibling.
+func (c *Component) editPick(ctx context.Context, sid, machine, change string, in proto.ModelPick, lang i18n.Lang) (ModelPick, error) {
+	if change == "" {
+		return c.PickModel(ctx, sid, machine, in, lang)
+	}
+	if change != "model" && change != "effort" || change == "effort" && strings.TrimSpace(in.Effort) == "" {
+		return ModelPick{}, RefusePick(http.StatusBadRequest, i18n.Err("assistant-models_catalog_routes.err_bad_request"))
+	}
+	machine = c.host.ConversationMachine(ctx, sid, machine)
+	prev, ok, err := c.ReadModelPick(ctx, machine, sid)
+	if err != nil {
+		return ModelPick{}, err
+	}
+	if !ok {
+		if row, known := c.host.Session(ctx, machine, sid); known && row.Launcher != "" {
+			prev.Launcher, prev.Model, prev.Effort = row.Launcher, row.Model, row.Effort
+			if row.RequestedModel != nil {
+				prev.Model = *row.RequestedModel
+			}
+			if !proto.ValidModelID(prev.Model) {
+				prev.Model = ""
+			}
+			if row.PendingEffort != nil && !row.EffortChangeFailed {
+				prev.Effort = *row.PendingEffort
+			}
+		} else if c.host.Settings(ctx).main == sid {
+			l, spec := c.chatDefault(ctx, c.ExecDecl(WithLauncherPurpose(ctx, "assistant")), machine, nil)
+			prev.Launcher, prev.Model, prev.Effort, prev.Runtime, prev.Channel = l, spec.Model, spec.Effort, spec.Runtime, spec.Channel
+		}
+	}
+	if change == "effort" {
+		prev.Effort = in.Effort
+		in = *prev.ProtoPick()
+	} else {
+		if in.Launcher == "" && in.Runtime == "" && in.Channel == "" {
+			in.Launcher, in.Runtime, in.Channel = prev.Launcher, prev.Runtime, prev.Channel
+		}
+		in.Effort = prev.Effort
+	}
+	return c.PickModel(ctx, sid, machine, in, lang)
+}
+
+func claudePickEffortSupported(model, effort string) bool {
+	if effort == "" || effort == "auto" || !strings.HasPrefix(normalizeCatalogID(model), "claude-") {
+		return true
+	}
+	row, ok := CatalogModel(model)
+	return !ok || row.InheritedFrom != "" || !row.NoEffort && (len(row.Efforts) == 0 || slices.Contains(row.Efforts, effort))
 }

@@ -16,8 +16,8 @@ import (
 
 // The record of permission mode changes (#10297, docs/protocol/protocol.md「Session mode changes」). A mode picked
 // through the hub's /modes route or by the assistant reaches the node as session.modes with a trusted actor: the manager keeps who
-// asked, from which mode to which, and whether it took effect at once or by a restart into Full access that waits for
-// the turn to end (the node's restart_queued). What became of such a restart comes as the node's session.mode_restart
+// asked, from which mode to which, and whether it took effect at once, was saved for resume or waits for a safe
+// boundary. What became of a deferred change or restart comes as the node's session.mode_restart
 // event (node/mode_restart.go). The apps read one session's rows to draw a line in its chat.
 
 // errModeChangesRole: the record is the owner's devices' to read, not a watch's or an extension's.
@@ -52,7 +52,7 @@ func (m *Machine) modeSetFrom(p devicewire.NodeCall, params json.RawMessage) (si
 }
 
 // recordModeSet keeps a session.modes call the node took: who asked, from and to, and how it took effect (its answer's
-// applied: "now" or "restart"; an older node says neither, kept as ""). A pick of the mode the session runs in already
+// applied: "now", "queued", "restart" or "resume"; older nodes omit it). A pick of the mode the session runs in already
 // changed nothing and is not kept: with a restart into Full access waiting, it called that off, and the node's
 // session.mode_restart event (cancelled) is the record of it (#11089).
 func (m *Machine) recordModeSet(actor *devicewire.Actor, sid, from, to string, out json.RawMessage) {
@@ -65,14 +65,14 @@ func (m *Machine) recordModeSet(actor *devicewire.Actor, sid, from, to string, o
 		PermissionMode string `json:"permission_mode"`
 	}
 	_ = json.Unmarshal(out, &answer)
-	if effective := strings.TrimSpace(answer.PermissionMode); effective != "" {
+	if effective := strings.TrimSpace(answer.PermissionMode); effective != "" && answer.Applied != db.ModeAppliedQueued && answer.Applied != db.ModeAppliedRestart {
 		to = effective
 	}
 	applied := ""
-	if answer.Applied == db.ModeAppliedNow || answer.Applied == db.ModeAppliedRestart || answer.Applied == db.ModeAppliedResume {
+	if answer.Applied == db.ModeAppliedQueued || answer.Applied == db.ModeAppliedNow || answer.Applied == db.ModeAppliedRestart || answer.Applied == db.ModeAppliedResume {
 		applied = answer.Applied
 	}
-	if from != "" && from == to && applied != db.ModeAppliedRestart && applied != db.ModeAppliedResume {
+	if from != "" && from == to && applied != db.ModeAppliedQueued && applied != db.ModeAppliedRestart && applied != db.ModeAppliedResume {
 		return
 	}
 	c := db.SessionModeChange{MachineID: m.cfg.ID, SessionID: sid, Kind: db.ModeChangeSet, From: from, To: to, Applied: applied,
@@ -87,7 +87,7 @@ func (m *Machine) recordModeSet(actor *devicewire.Actor, sid, from, to string, o
 	}
 }
 
-// onModeRestart keeps what became of a queued restart into Full access (the node's session.mode_restart event).
+// onModeRestart keeps what became of a queued permission edit or restart (the node's session.mode_restart event).
 func (m *Machine) onModeRestart(params json.RawMessage) {
 	st, ok := m.d.opts.Store.(modeChangeStore)
 	if !ok {

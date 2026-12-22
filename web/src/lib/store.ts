@@ -1937,6 +1937,15 @@ export function upsertSession(s: Session, opts: { undelivered?: boolean } = {}) 
     // A Persona chat's row leaves the kept messages out once none is left (#10194): not kept from the old row then.
     if (s.assistant) merged.undelivered = s.undelivered;
     else if (!x.assistant) merged.undelivered = opts.undelivered ? s.undelivered : x.undelivered; // an Agent's (#10661)
+    // A completed or cancelled change disappears from the next snapshot (omitempty).
+    // Local writes spread the current row, so unrelated edits keep the other pending fields.
+    merged.pending_permission_mode = s.pending_permission_mode;
+    merged.permission_change_failed = s.permission_change_failed;
+    merged.bypass_pending = s.bypass_pending;
+    merged.pending_effort = s.pending_effort;
+    merged.effort_change_failed = s.effort_change_failed;
+    merged.pending_model = s.pending_model;
+    if (s.agent === "codex") merged.permission_mode = s.permission_mode;
     merged.background_working = s.background_working;
     merged.background_waiting = s.background_waiting;
     merged.background_stalled_since = s.background_stalled_since;

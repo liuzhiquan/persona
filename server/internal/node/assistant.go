@@ -86,6 +86,8 @@ var errAssistantOriginUnknown = errors.New(assistantwire.OriginUnavailableMessag
 var errAssistantOriginBusy = errors.New("conversation origin changed while the previous assistant process is busy")
 
 type assistantProc struct {
+	fixedEffort string // immutable launcher or settings override for this Claude process
+
 	cacheProxy assistantCacheProxy
 	runner     *runnerProcess
 	id         string
@@ -762,6 +764,15 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	restartForRecovery := recovery != nil && restart
 	resume := id != ""
+	if resume && recovery == nil {
+		// Never replay a refused target from a logical segment or a stale pick.
+		if pendingMode, pendingEffort, failed := n.assistantExec().PendingModes(id); failed && (pendingMode != "" && mode == pendingMode || pendingEffort != "" && effort == pendingEffort) {
+			return "", refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"), map[string]any{"delivered": "none"})
+		}
+		if err := n.flushConversationEdit(ctx, id); err != nil {
+			return "", err
+		}
+	}
 	st, _ := n.state.get(id)
 	if resume && cwd == "" && st.Cwd == "" {
 		cwd = n.resolvedCodexAssistantDir(id, st, nil)
@@ -1523,7 +1534,17 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			n.mu.Unlock()
 		}
 	}
-	// The mode this message runs in: its own, or the one the app set (persisted, it outlives the node).
+	// A follow-up may carry the next segment's settings while the current
+	// process is still answering or waiting for approval. Keep its controls
+	// and authorization unchanged; the manager keeps the next model pick.
+	keepSettings := p != nil && p.alive() && (p.agent == "claude" || p.agent == "codex") && !restartForRecovery && n.conversationEditBlocked(id, p)
+	if keepSettings {
+		mode, effort = "", ""
+	} else if p != nil && p.launcher == launcher && p.alive() && p.fixedEffort != "" {
+		if err := checkFixedAssistantEffort(p.fixedEffort, cmp.Or(effort, execution.Effort)); err != nil {
+			return "", err
+		}
+	}
 	want := mode
 	if want == "" && p != nil {
 		want, _ = n.modesOf(id)
@@ -1579,7 +1600,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		writePolicyStale = !p.writeLaunchPolicy.Equal(launchPolicy)
 	}
-	if p != nil && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
+	if !keepSettings && p != nil && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
 		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
 	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution) || n.tuiEffortStale(p, execution))
@@ -1650,7 +1671,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			// the conversation permanently deadlocked (HTTP 409) with no Stop action and no way to send a turn to end it.
 			active = false
 		}
-		active = active || mcpSchemaStale && (p.workingLocked() || p.releaseCompaction) || roleChanged && (pendingAsks || turnRunning)
+		active = active || keepSettings && (executionChanged || p.needsRestartForLocked(want)) || mcpSchemaStale && (p.workingLocked() || p.releaseCompaction) || roleChanged && (pendingAsks || turnRunning)
 		cleanCodexTasks := p.cx != nil && len(p.tasks) > 0
 		tasksRevision, tasksEmpty := p.tasksRevision, p.tasksEmptyLocked()
 		p.mu.Unlock()
@@ -1940,7 +1961,11 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if p.agent == "claude" {
 		modec = make(chan error, 1)
 		modesCtx := preparationSpent(ctx, timing.Start())
-		go func() { modec <- n.syncAssistantModes(modesCtx, p) }()
+		if keepSettings && !fresh {
+			modec <- nil
+		} else {
+			go func() { modec <- n.syncAssistantModes(modesCtx, p) }()
+		}
 	}
 	var live string
 	var stoppedNote string

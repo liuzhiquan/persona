@@ -399,7 +399,10 @@ describe("host-protected background Stop fallback (#33413)", () => {
     const { clickStop } = await openRound({ embedded: true, session: { assistant: false, agent: "claude", model: "example" } });
     const bar = host.querySelector("[data-composer-collapsed-bar]");
     expect(visible(bar)).toBe(true);
-    expect(Boolean(bar?.querySelector("[data-collapsed-model]"))).toBe(mode !== "hidden");
+    expect(bar?.querySelector("[data-collapsed-model]")).toBeNull();
+    const controls = bar?.parentElement;
+    expect(Boolean(controls?.querySelector("[data-model-pill]"))).toBe(mode !== "hidden");
+    expect(host.querySelectorAll("[data-model-pill]").length).toBe(mode === "hidden" ? 0 : 1);
     await clickStop();
   });
 

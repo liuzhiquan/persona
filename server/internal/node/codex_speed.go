@@ -37,7 +37,9 @@ func (n *Node) codexSpeedRow(s *proto.Session) {
 	}
 	c.mu.Lock()
 	tiers := c.models[n.codexModelNow(s.SessionID, c, thread, s.Model)].tiers
+	unmanaged := c.unmanaged
 	c.mu.Unlock()
+	n.codexPermissionRow(s, thread, unmanaged)
 	if thread.serviceTier != "" {
 		s.ServiceTier = thread.serviceTier
 	}

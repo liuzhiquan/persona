@@ -191,7 +191,14 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	n.state.put(other, sessionState{Launcher: "cx_test", Cwd: cwd, AppMode: "plan"})
 	untouched, _ := n.state.get(other)
 	p, c, f := newFakeCodex(t, n, cwd)
-	p.id, c.threadID, c.turnID = testThread, testThread, "active-turn"
+	assistantPermissionUpdates(t, f)
+	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": codexSandboxPolicy(proto.ModeDefault, "")}
+	if err := c.start(t.Context(), "", cwd, false); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.turnID = "active-turn"
+	c.mu.Unlock()
 	n.processes.Register(testThread, "", p)
 	var saved []byte
 	n.state.persist = func(id string, st sessionState) {
@@ -232,7 +239,9 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	c.mu.Lock()
 	c.turnID = ""
 	c.mu.Unlock()
-	f.results["thread/resume"] = map[string]any{"thread": map[string]any{"id": testThread, "path": rollout}}
+	f.mu.Lock()
+	f.results["thread/resume"] = map[string]any{"thread": map[string]any{"id": testThread, "path": rollout}, "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": codexSandboxPolicy(proto.ModeBypass, "")}
+	f.mu.Unlock()
 	if err := c.start(context.Background(), testThread, cwd, true); err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +265,9 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		approval, _ := codexPolicy(mode)
+		if mode == proto.ModeDefault {
+			approval = "on-request"
+		} // Resume in full access has no workspace snapshot.
 		if turn.ApprovalPolicy != approval {
 			t.Fatalf("%s next turn used %s", mode, turn.ApprovalPolicy)
 		}
@@ -344,5 +356,188 @@ func TestCodexFullAccessManagedRefusalIsReturned(t *testing.T) {
 		if len(f.sent(method)) != 1 {
 			t.Fatalf("%s retried a refused policy", method)
 		}
+	}
+}
+
+func TestCodexAssistantValidateEffectiveTurn(t *testing.T) {
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	p, c, f := newFakeCodex(t, n, t.TempDir())
+	p.id, c.threadID = testThread, testThread
+	p.model = modelExecution{Model: "selected", UseEffort: true, Effort: "low"}
+	c.speedModel = "prior"
+	c.models = map[string]codexModelEfforts{"selected": {levels: []string{"low", "high"}}, "prior": {levels: []string{"minimal"}}}
+	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true, AppMode: proto.ModeDefault})
+	n.processes.Register(testThread, "", p)
+	if err := n.setModes(t.Context(), testThread, proto.ModeBypass, "minimal"); err == nil {
+		t.Fatal("accepted another model's effort")
+	}
+	if got := n.codexPermissionMode(testThread); got != proto.ModeDefault {
+		t.Fatalf("invalid combination changed permissions: %s", got)
+	}
+	for i, mode := range []string{proto.ModeBypass, proto.ModeDefault} {
+		if err := n.setModes(t.Context(), testThread, mode, "high"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.deliver(t.Context(), "", "next", nil); err != nil {
+			t.Fatal(err)
+		}
+		turns := f.sent("turn/start")
+		if len(turns) != i+1 {
+			t.Fatalf("turns: %d", len(turns))
+		}
+		var turn struct {
+			ThreadID, ApprovalPolicy, Model, Effort string
+			SandboxPolicy                           struct{ Type string }
+		}
+		if err := json.Unmarshal(turns[i].Params, &turn); err != nil {
+			t.Fatal(err)
+		}
+		policy := codexPolicySpec(mode)
+		if turn.ThreadID != testThread || turn.Model != "selected" || turn.Effort != "high" || turn.ApprovalPolicy != policy.approval || turn.SandboxPolicy.Type != policy.turnType {
+			t.Fatalf("wrong effective turn: %+v", turn)
+		}
+	}
+	p.mu.Lock()
+	p.model.Model = "prior"
+	p.mu.Unlock()
+	if err := c.deliver(t.Context(), "", "invalid", nil); err == nil || len(f.sent("turn/start")) != 2 {
+		t.Fatal("stale effort applied after model change")
+	}
+	n.state.update(testThread, func(st *sessionState) bool { st.DispatchReadonly = true; return true })
+	if err := n.setModes(t.Context(), testThread, proto.ModeBypass, ""); err == nil {
+		t.Fatal("read-only dispatch was elevated")
+	}
+}
+
+func assistantPermissionUpdates(t *testing.T, f *fakeAppServer) {
+	t.Helper()
+	f.results["configRequirements/read"] = map[string]any{"requirements": nil}
+	f.onCall = func(method string, raw json.RawMessage) (any, *codexError, bool) {
+		if method != "thread/settings/update" {
+			return nil, nil, false
+		}
+		var params map[string]any
+		if err := json.Unmarshal(raw, &params); err != nil {
+			t.Error(err)
+		}
+		if len(params) == 1 {
+			return map[string]any{}, nil, true
+		}
+		params["approvalsReviewer"] = "user"
+		if params["model"] == nil {
+			params["model"] = "example"
+		}
+		if err := f.push(map[string]any{"method": "thread/settings/updated", "params": map[string]any{"threadId": testThread, "threadSettings": params}}); err != nil {
+			t.Error(err)
+		}
+		return nil, nil, true
+	}
+}
+
+func TestCodexAssistantPermissionWhileAwaitingApproval(t *testing.T) {
+	n := codexTestNode(t)
+	withFakeHub(t, n)
+	p, c, f := newFakeCodex(t, n, t.TempDir())
+	workspace := codexSandboxPolicy("auto", t.TempDir())
+	workspace["excludeSlashTmp"], workspace["excludeTmpdirEnvVar"] = true, true
+	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "model": "example", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": workspace}
+	f.results["thread/queue/add"] = map[string]any{"queuedSubmission": map[string]any{"id": "queued"}}
+	assistantPermissionUpdates(t, f)
+	if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+		t.Fatal(err)
+	}
+	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true, AppMode: proto.ModeDefault})
+	n.processes.Register(testThread, "", p)
+	c.mu.Lock()
+	c.turnID = "existing"
+	c.asks["waiting"] = func() {}
+	c.mu.Unlock()
+	for _, mode := range []string{proto.ModeBypass, proto.ModeDefault} {
+		if err := n.setModes(t.Context(), testThread, mode, "high"); err != nil {
+			t.Fatal(err)
+		}
+		rows := n.assistantSessions()
+		if len(rows) != 1 || rows[0].Capabilities == nil || !rows[0].Capabilities.PermissionModes.Has(mode) || rows[0].PermissionMode != mode {
+			t.Fatalf("missing native assistant mode: %+v", rows)
+		}
+	}
+	if err := c.deliver(t.Context(), "", "queued follow-up", nil); err != nil {
+		t.Fatal(err)
+	}
+	queued := f.sent("thread/queue/add")
+	var submission map[string]any
+	if len(queued) != 1 || json.Unmarshal(queued[0].Params, &submission) != nil || submission["threadId"] != testThread || submission["approvalPolicy"] != nil || submission["sandboxPolicy"] != nil {
+		t.Fatal("follow-up must use the same thread queue without overriding its settings")
+	}
+	if len(f.sent("thread/settings/update")) != 3 || len(f.sent("turn/start"))+len(f.sent("turn/steer"))+len(f.sent("turn/interrupt")) != 0 {
+		t.Fatal("changes did not stay on the thread settings channel")
+	}
+	c.mu.Lock()
+	if c.turnID != "existing" || len(c.asks) != 1 || c.permissions.current.mode() != proto.ModeDefault {
+		t.Error("approval, turn, or restored policy lost")
+	}
+	delete(c.asks, "waiting")
+	c.turnID = ""
+	c.mu.Unlock()
+	if err := c.deliver(t.Context(), "", "next", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"thread/settings/update", "turn/start"} {
+		calls := f.sent(method)
+		var params struct {
+			ApprovalPolicy, Effort string
+			SandboxPolicy          json.RawMessage
+		}
+		if len(calls) == 0 || json.Unmarshal(calls[len(calls)-1].Params, &params) != nil {
+			t.Fatal(method)
+		}
+		want, _ := json.Marshal(workspace)
+		if params.ApprovalPolicy != "on-request" || params.Effort != "high" || string(params.SandboxPolicy) != string(want) {
+			t.Fatalf("%s did not preserve workspace: %+v", method, params)
+		}
+	}
+}
+
+func TestCodexAssistantPermissionUnproven(t *testing.T) {
+	for _, kind := range []string{"missing", "incomplete", "reviewer", "profile", "managed", "readOnly", "unsupported"} {
+		t.Run(kind, func(t *testing.T) {
+			n := codexTestNode(t)
+			withFakeHub(t, n)
+			p, c, f := newFakeCodex(t, n, t.TempDir())
+			reply := map[string]any{"thread": map[string]any{"id": testThread}, "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": codexSandboxPolicy("auto", "")}
+			f.results["configRequirements/read"] = map[string]any{"requirements": nil}
+			switch kind {
+			case "unsupported":
+				f.errors = map[string]string{"thread/settings/update": "unsupported"}
+			case "missing":
+				delete(reply, "sandbox")
+			case "incomplete":
+				reply["sandbox"] = map[string]any{"type": "workspaceWrite"}
+			case "reviewer":
+				delete(reply, "approvalsReviewer")
+			case "profile":
+				reply["activePermissionProfile"] = map[string]any{"id": "custom"}
+			case "managed":
+				f.results["configRequirements/read"] = map[string]any{"requirements": map[string]any{}}
+			case "readOnly":
+				reply["sandbox"] = codexSandboxPolicy(proto.ModePlan, "")
+			}
+			f.results["thread/start"] = reply
+			if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+				t.Fatal(err)
+			}
+			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true})
+			n.processes.Register(testThread, "", p)
+			if err := n.setModes(t.Context(), testThread, proto.ModeBypass, ""); refusalCode(err) != proto.CodeModesUnsupported || n.codexPermissionMode(testThread) != "" {
+				t.Fatalf("unproven permission: %v", err)
+			}
+			for _, call := range f.sent("thread/settings/update") {
+				var params map[string]any
+				if json.Unmarshal(call.Params, &params) != nil || len(params) != 1 || params["threadId"] != testThread {
+					t.Fatal("modified an unsupported thread")
+				}
+			}
+		})
 	}
 }

@@ -62,14 +62,14 @@ const (
 // DecideTuiModeStep classifies one read of the TUI during tuiSetMode. dialogHead carries the dialog title for the
 // refusal's data when the step is TuiModeStepDialog.
 func DecideTuiModeStep(screenText, target string) (step string, dialogHead string) {
+	if screen.Choosing(screenText) || screen.ParseDialog(screenText) != nil {
+		return TuiModeStepDialog, screen.DialogHead(screenText)
+	}
 	cur := TuiMode(screenText)
 	if cur == target {
 		return TuiModeStepDone, ""
 	}
 	if cur == "" {
-		if screen.ParseDialog(screenText) != nil || screen.Choosing(screenText) {
-			return TuiModeStepDialog, screen.DialogHead(screenText)
-		}
 		return TuiModeStepNoComposer, ""
 	}
 	return TuiModeStepPress, ""

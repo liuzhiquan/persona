@@ -1201,6 +1201,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		return out, err
 	}
 	if d := b.opts.Devices; d != nil {
+		var commitEffort func()
 		if method == devicewire.MethodCall || method == devicewire.MethodReadCall || method == devicewire.MethodRetireCall {
 			var p devicewire.NodeCall
 			if err := json.Unmarshal(params, &p); err != nil {
@@ -1222,6 +1223,16 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				defer cancel()
 			}
 			machine := d.Canonical(p.MachineID)
+			if method == devicewire.MethodCall && p.Method == "session.modes" {
+				release, commit, err := s.models().BeginPickEffort(pre, machine, p.Params)
+				if err != nil {
+					return nil, entryDeadline(pre, err)
+				}
+				if release != nil {
+					defer release()
+					commitEffort = commit
+				}
+			}
 			check := func() error {
 				if p.Method == "session.unwatch" {
 					return nil
@@ -1330,8 +1341,8 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					}
 				}
 			}
-			if err == nil && method == devicewire.MethodCall {
-				s.models().NodeCallDone(ctx, params) // an effort set on a conversation with a model pick (model_pick.go)
+			if err == nil && commitEffort != nil {
+				commitEffort()
 			}
 			return out, err
 		}

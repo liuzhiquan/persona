@@ -253,7 +253,7 @@ func (n *Node) typeCodexSettings(ctx context.Context, id string, t codexTerminal
 	var once sync.Once
 	release := func() { once.Do(unlock) }
 	defer release()
-	if err := n.codexReady(ctx, t.pane, target.tier != ""); err != nil {
+	if err := n.codexReady(ctx, t.pane, true); err != nil {
 		return err // a draft in the box, a dialog on the screen, the agent gone: nothing typed
 	}
 	before, _ := n.readPane(ctx, t.pane, "visible", 60)

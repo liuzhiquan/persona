@@ -497,7 +497,7 @@ export function pendingView(s: Session, listOf: (launcher: string) => ModelList)
     const own = sessionLauncher(s);
     // the model's name and the effort its id carries (an Antigravity variant), as the pill draws the one it runs
     const shown = pillModel(currentModelRow(listOf(own).list?.models ?? [], queued.model), queued.model);
-    const out: PillSetup = { engine: sessionEngine(s), provider: own, model: shown.model, queued: true };
+    const out: PillSetup = { engine: sessionEngine(s), provider: own, model: queued.model === "default" ? t("chat-modelpill.default_model") : shown.model, queued: s.agent !== "codex" };
     if (s.agent_label) out.engineLabel = s.agent_label; // named as the pill names the one it runs ("Antigravity", not "agy")
     const effort = queued.effort || shown.effort;
     if (effort && effort !== AUTO_EFFORT) out.effort = effort;

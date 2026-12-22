@@ -1,4 +1,5 @@
 {
+  "settings_next_message": "从下一条消息起生效。",
   "other_provider": "运行中的 Agent 暂不支持切换模型供应商。",
   "other_engine": "从 {from} 切换至 {to} 需要新建对话。",
   "model_fixed": "运行中的 {agent} 会话无法切换模型。",
@@ -13,6 +14,7 @@
   "engine_dialog_skip": "下次不再提醒",
   "engine_dialog_switch": "切换 Agent",
   "engine_dialog_keep": "保留当前 Agent",
+  "effort_failed": "无法应用「{effort}」，请重新选择思考强度。",
   "effort_next_turn": "思考强度更改将于下一轮生效，不会中断当前回复。",
   "effort_offline": "当前会话已离线，重新打开后才能调整思考强度。",
   "effort_parent": "此会话的思考强度由父 Agent 控制。",

@@ -19,6 +19,7 @@ func TestTimelineModeChangesSafetyAndAnchors(t *testing.T) {
 	}{
 		{name: "applied now", change: db.SessionModeChange{Kind: db.ModeChangeSet, To: "plan", Applied: db.ModeAppliedNow}, class: timelinewire.TimelineEntryClassModeChange},
 		{name: "restart waits", change: db.SessionModeChange{Kind: db.ModeChangeSet, To: "bypassPermissions", Applied: db.ModeAppliedRestart}, class: timelinewire.TimelineEntryClassModeChange, reason: timelinewire.TimelineLockReasonPending},
+		{name: "permission waits", change: db.SessionModeChange{Kind: db.ModeChangeSet, To: "default", Applied: db.ModeAppliedQueued}, class: timelinewire.TimelineEntryClassModeChange, reason: timelinewire.TimelineLockReasonPending},
 		{name: "resume waits", change: db.SessionModeChange{Kind: db.ModeChangeSet, To: "plan", Applied: db.ModeAppliedResume}, class: timelinewire.TimelineEntryClassModeChange, reason: timelinewire.TimelineLockReasonPending},
 		{name: "older node omitted applied", change: db.SessionModeChange{Kind: db.ModeChangeSet, To: "plan"}, class: timelinewire.TimelineEntryClassModeChange, reason: timelinewire.TimelineLockReasonUnconfirmed},
 		{name: "restart done", change: db.SessionModeChange{Kind: db.ModeChangeRestartDone, To: "bypassPermissions"}, class: timelinewire.TimelineEntryClassModeChange},

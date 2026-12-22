@@ -366,6 +366,7 @@ func (n *Node) roundSettled(p *assistantProc) {
 	p.settleArmed = false
 	retire := p.retire
 	p.mu.Unlock()
+	n.settleConversationEdit(p)
 	if retire {
 		unlock := n.assistantExec().Life().Take(p.id)
 		// A send may have replaced p while this waited for the lock: stopSettled says true for p having exited then

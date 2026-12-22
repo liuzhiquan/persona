@@ -299,6 +299,21 @@ func TestCodexTerminalModesRefused(t *testing.T) {
 			t.Fatalf("typed %q", typed)
 		}
 	})
+	t.Run("no permission or unknown screen input", func(t *testing.T) {
+		n, f, _ := cxTerminalNode(t, proto.StatusIdle, "0.169.1", "gpt-a", "medium")
+		for _, mode := range []string{proto.ModeDefault, proto.ModeBypass} {
+			if err := cxModes(t, n, map[string]any{"permission_mode": mode, "model": "gpt-a", "effort": "high"}); err == nil {
+				t.Fatalf("accepted %s", mode)
+			}
+		}
+		f.setScreen(cxPane, "unknown prompt")
+		if err := cxModes(t, n, map[string]any{"effort": "high"}); refusalCode(err) != screen.DialogOpen {
+			t.Fatalf("unknown screen: %v", err)
+		}
+		if typed := cxTyped(f); len(typed) != 0 {
+			t.Fatalf("typed %q", typed)
+		}
+	})
 	t.Run("level the model does not take", func(t *testing.T) {
 		n, f, _ := cxTerminalNode(t, proto.StatusIdle, "0.169.1", "gpt-a", "medium")
 		if err := cxModes(t, n, map[string]any{"effort": "max"}); err == nil || !strings.Contains(err.Error(), "low / medium / high") {

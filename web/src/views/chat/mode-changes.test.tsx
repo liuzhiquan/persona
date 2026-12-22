@@ -54,6 +54,12 @@ describe("modeChangesOf", () => {
 });
 
 describe("ModeChangeDivider", () => {
+  it("keeps deferred permission requests distinct from grants and their outcomes", () => {
+    expect(modeChangeLabel(change(1, { applied: "queued" }))).toContain("尚未生效");
+    expect(modeChangeLabel(change(1, { kind: "restart_done" }))).toBe("已切换至「允许编辑」");
+    expect(modeChangeLabel(change(1, { kind: "restart_failed" }))).toContain("未能切换");
+    expect(modeChangeLabel(change(1, { kind: "restart_dropped", reason: "cancelled" }))).toContain("已撤销");
+  });
   it("says who changed what in quotes, and how a restart went and why (tests run in zh-Hans)", () => {
     expect(modeChangeLabel(change(1, { to: "bypassPermissions", applied: "restart" }))).toBe("Phone 选择了「完全访问」，本轮结束后将重启会话并切换至该模式");
     expect(modeChangeLabel(change(1, { to: "bypassPermissions", applied: "resume" }))).toBe("Phone 已将权限模式保存为「完全访问」，下次启动时生效");

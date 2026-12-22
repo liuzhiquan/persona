@@ -139,6 +139,10 @@ func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if p := s.SessionPending; p != nil {
 		// Decode into copies so merging a row cannot change another copy of it.
 		cp := *p
+		if p.PendingPermissionMode != nil {
+			mode := *p.PendingPermissionMode
+			cp.PendingPermissionMode = &mode
+		}
 		if p.PendingSwitch != nil {
 			sw := *p.PendingSwitch
 			cp.PendingSwitch = &sw
@@ -161,7 +165,7 @@ func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if s.Hierarchy = in.SessionHierarchy; s.Hierarchy != nil && s.Hierarchy.empty() {
 		s.Hierarchy = nil
 	}
-	if p := s.SessionPending; p != nil && p.PendingSwitch == nil && p.PendingModel == nil {
+	if p := s.SessionPending; p != nil && *p == (SessionPending{}) {
 		s.SessionPending = nil
 	}
 	key := in.LegacyStarted

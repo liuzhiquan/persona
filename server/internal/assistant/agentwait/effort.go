@@ -109,8 +109,14 @@ func FormatAgentModesChanges(fromPerm, model, effort, perm string) string {
 // Agent's runtime queued for after its turn (queued: docs/protocol/protocol.md "Queuing a model change").
 func AgentModesNotes(applied, pendingEffort string, queued bool) []string {
 	var notes []string
+	if applied == "queued" && queued {
+		// App-server fallback: the next turn/start, not a terminal restart or a permission grant.
+		return []string{"model or effort queued for the next message, not yet effective"}
+	}
 	if applied == "restart" {
 		notes = append(notes, "permission_mode restart queued for the end of the current turn")
+	} else if applied == "queued" {
+		notes = append(notes, "permission_mode queued, not yet effective")
 	} else if applied == "resume" {
 		notes = append(notes, "saved to take effect on next start")
 	}

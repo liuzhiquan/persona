@@ -4,14 +4,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { clock } from "../../lib/format";
-import { listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
+import { sessionModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import type { ModeChange } from "./mode-changes";
 
 /** A mode's name as the session's own menu calls it (a session that lists its modes names them its way). */
 function modeName(id: string | undefined, session: Session | undefined): string {
   if (!id) return "";
-  return listedModesOf(session)?.includes(id) ? listedModeOption(id).title : modeTitle(id);
+  return listedModesOf(session)?.includes(id) ? sessionModeOption(id, session).title : modeTitle(id);
 }
 
 /** Who made the change: the device by its name, the hub's own token, an extension by its name. */
@@ -37,6 +37,12 @@ function why(c: ModeChange): string {
 export function modeChangeLabel(c: ModeChange, session?: Session): string {
   const to = modeName(c.to, session);
   const because = why(c);
+  if (c.applied === "queued") return t("chat-modes.queued", { who: who(c), to });
+  if (c.to !== "bypassPermissions" || session?.assistant || session?.bypass_available) {
+    if (c.kind === "restart_done") return t("chat-modes.queue_done", { to });
+    if (c.kind === "restart_failed") return t("chat-modes.queue_failed", { to });
+    if (c.kind === "restart_dropped") return t("chat-modes.queue_cancelled", { to });
+  }
   switch (c.kind) {
     case "restart_done":
       return t(c.reason === "already_in" ? "chat-modes.restart_already" : "chat-modes.restart_done", { to });

@@ -257,3 +257,29 @@ func effortSlider330Migrated(footer string) string {
 	return "❯ /effort\n\n  Effort\n  ──────────▲\n  low     medium     high     xhigh      max     ultracode\n  " + EffortPickerDefaultHint +
 		"\n\n" + footer + "\n"
 }
+
+func TestTerminalStaleEffortPickerCannotConfirmAnotherDialog(t *testing.T) {
+	for _, stale := range []string{
+		"Effort\nlow medium high\nEnter to set as default · s for this session only · Esc to cancel",
+		"Effort\n←/→ to adjust · Enter to confirm · Esc to cancel",
+	} {
+		if EffortPicker(stale) == "" || EffortPicker(stale+"\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n") != "" {
+			t.Fatalf("could not distinguish the active picker from scrollback: %q", stale)
+		}
+	}
+}
+
+func TestTerminalEffortUsesPickerLevelsAndLatestEvidence(t *testing.T) {
+	levels := pickerLevels("Effort\n low medium high max ultracode\n")
+	if slices.Contains(levels, "xhigh") || len(pickerKeys(levels, "max")) != 9 {
+		t.Fatalf("slider without xhigh = %v", levels)
+	}
+	if levels := pickerLevels("Effort\n low medium high\n"); slices.Contains(levels, "max") {
+		t.Fatalf("three-level slider = %v", levels)
+	}
+	for _, text := range []string{"◈ max · /effort\n◐ medium · /effort", "Set effort level to max\nSet effort level to low", "Set effort level to max\nCLAUDE_CODE_EFFORT_LEVEL=low overrides", "CLAUDE_CODE_EFFORT_LEVEL="} {
+		if err := EffortOutcome(text, "max"); err == nil {
+			t.Errorf("accepted masked effort in %q", text)
+		}
+	}
+}

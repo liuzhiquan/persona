@@ -792,3 +792,34 @@ func TestListsModelRememberedCustom(t *testing.T) {
 		t.Fatal("a remembered entry must not advertise variants")
 	}
 }
+
+func TestCustomModelEffortUsesExactCatalog(t *testing.T) {
+	ctx := context.Background()
+	s, f, _ := modelService(t)
+	f.agentModels = map[string][]proto.AgentModel{"work": {{ID: "opus"}}}
+	const id = "claude-sonnet-4-6"
+	s.ModelUsed(ctx, assistantwire.ModelUsed{MachineID: "server", Launcher: "work", Model: id})
+	for _, row := range machineModels(t, s, "server", "work").Models {
+		if row.ID == id && row.Custom {
+			if slices.Contains(row.Efforts, "xhigh") || !slices.Contains(row.Efforts, "high") {
+				t.Fatalf("levels: %v", row.Efforts)
+			}
+			return
+		}
+	}
+	t.Fatal("missing custom model")
+}
+
+func TestLauncherLevelsKeepEffectiveClaudeChoices(t *testing.T) {
+	s, f, _ := modelService(t)
+	levels := []string{"high", "xhigh", "max"}
+	f.agentModels = map[string][]proto.AgentModel{"work": {
+		{ID: "sonnet", Resolved: "claude-sonnet-4-6", Efforts: levels, DefaultEffort: "xhigh"},
+		{ID: "claude-haiku-4-5", Efforts: levels},
+		{ID: "claude-sonnet-4-7", Efforts: levels},
+	}}
+	rows := machineModels(t, s, "server", "work").Models
+	if len(rows) != 3 || !slices.Equal(rows[0].Efforts, []string{"high", "max"}) || rows[0].DefaultEffort != "" || !rows[1].NoEffort || len(rows[1].Efforts) != 0 || !slices.Equal(rows[2].Efforts, levels) {
+		t.Fatalf("effective Claude choices: %+v", rows)
+	}
+}

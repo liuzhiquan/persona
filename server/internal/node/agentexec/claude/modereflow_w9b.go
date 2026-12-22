@@ -671,6 +671,9 @@ func RestartInMode(ctx context.Context, p ModeReflowPort, id, mode string) error
 	defer cancel()
 	p.Logf("session %s: restarting in %s on launcher %s in %s", id, mode, own, a.PaneID)
 	if quit, err := p.QuitAgent(wctx, id, a.PaneID); err != nil || !quit {
+		if errors.Is(err, ErrRestartLater) {
+			return err
+		}
 		return p.Refusal(proto.CodeSwitchNotStopped, fmt.Sprintf("the agent did not quit (%v); it runs on as before", err))
 	}
 	shells, dir, err := p.ShellAfterQuit(wctx, id, "claude", a, h, ref)

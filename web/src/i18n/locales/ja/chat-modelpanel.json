@@ -1,4 +1,5 @@
 {
+  "settings_next_message": "次のメッセージから適用されます。",
   "other_provider": "実行中のエージェントでは、まだプロバイダーを切り替えられません",
   "other_engine": "{from} から {to} への切り替えには新しい会話が必要です",
   "model_fixed": "実行中の {agent} セッションではモデルを変更できません",
@@ -13,6 +14,7 @@
   "engine_dialog_skip": "次回から表示しない",
   "engine_dialog_switch": "Agent を切り替える",
   "engine_dialog_keep": "現在の Agent を維持",
+  "effort_failed": "「{effort}」を適用できませんでした。強さを選び直してください。",
   "effort_next_turn": "思考レベルの変更は次のターンから適用され、進行中のターンは中断しません。",
   "effort_offline": "このセッションはオフラインです。開き直すと、思考レベルを変更できます。",
   "effort_parent": "このセッションの思考レベルは親 Agent が管理しています。",

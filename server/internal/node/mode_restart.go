@@ -523,11 +523,12 @@ func (n *Node) dropGoneRestart(id string) bool {
 
 // modeRestartRow marks a row whose agent waits for a restart in Allow All, and starts it once the row is idle.
 func (n *Node) modeRestartRow(s *proto.Session) {
+	n.terminalPermissionRow(s)
 	mode := n.switches().restartMode(s.SessionID)
 	if mode == "" {
 		return
 	}
-	if s.PermissionMode == mode && s.BypassAvailable {
+	if s.PermissionMode == mode && s.BypassAvailable && !n.switches().restartApplying(s.SessionID) {
 		n.switches().setRestart(s.SessionID, "", time.Time{}, 0, "") // in it already (set at the computer)
 		n.reportModeRestart(s.SessionID, mode, proto.ModeRestartDone, proto.ModeRestartReasonAlreadyIn)
 		return
@@ -560,15 +561,31 @@ func (n *Node) runModeRestart(ctx context.Context, id, mode string) error {
 	if why, code := n.restartGoneCtx(ctx, id); why != "" {
 		return claude.NewRestartGoneError(why, code) // the claude it was picked for is gone: a later one is never restarted by it (#10296)
 	}
-	if why := n.switchBusy(ctx, id); why != "" {
+	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest || n.isDispatchReadonly(id) {
+		return errGuestAgent
+	}
+	if why := n.switchBusy(ctx, id); why != "" || n.terminalAwaitingInput(id) {
 		return errRestartLater
 	}
 	pane, err := n.paneFor(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{}); err != nil {
-		return errRestartLater // a draft or a dialog: nothing typed over it
+	// Drain picks against the original, verified process. Resuming consumes
+	// the confirmed settings; never retarget a stale pick to a different PID.
+	if q := n.queuedModelOf(id); q != nil && q.Error == "" {
+		n.applyQueuedModelLocked(ctx, id)
+		if q := n.queuedModelOf(id); q != nil && q.Error == "" {
+			return errRestartLater
+		}
+	}
+	defer n.switches().modesInput.Take(id)()
+	n.applyTerminalEffort(ctx, id)
+	if c := n.switches().effortChange(id); c.target != "" && !c.failed {
+		return errRestartLater
+	}
+	if err := n.restartInputReady(ctx, id, pane); err != nil {
+		return err
 	}
 	return n.restartInMode(ctx, id, mode)
 }
@@ -707,6 +724,7 @@ func (p modePort) SettleRestart(id, mode string, err error, now time.Time) bool 
 }
 
 func (p modePort) SetRestartFor(id, mode string, now time.Time, proc claude.LiveProc) {
+	p.n.dropTerminalPermission(id, mode)
 	p.n.switches().setRestartFor(id, mode, now, liveClaudeProc{
 		pid:     proc.PID(),
 		start:   proc.Start(),
@@ -772,8 +790,35 @@ func (p modePort) EndSwitch(id string) {
 
 func (p modePort) SwitchBudget() time.Duration { return switchBudget }
 
+func (n *Node) restartInputReady(ctx context.Context, id, pane string) error {
+	if n.terminalAwaitingInput(id) || n.agentsListRefusal(id) != nil || n.isDriving(id) {
+		return errRestartLater
+	}
+	a, err := n.refreshQueuedModelAgent(ctx, id, pane)
+	if err != nil || !modelAtRest(a.AgentStatus) {
+		return errRestartLater
+	}
+	if why, code := n.restartGoneCtx(ctx, id); why != "" {
+		return claude.NewRestartGoneError(why, code)
+	}
+	if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{readBox: true}); err != nil {
+		return errRestartLater
+	}
+	text, err := n.readPane(ctx, pane, "visible", 60)
+	if err != nil || terminalInputHeld(text) || n.terminalAwaitingInput(id) {
+		return errRestartLater
+	}
+	return nil
+}
+
 func (p modePort) QuitAgent(ctx context.Context, id, pane string) (bool, error) {
-	return p.n.quitAgent(ctx, id, pane)
+	return p.n.quitAgentChecked(ctx, id, pane, func() error {
+		text, err := p.n.readPane(ctx, pane, "visible", 60)
+		if err != nil || terminalInputHeld(text) || p.n.terminalAwaitingInput(id) {
+			return errRestartLater
+		}
+		return nil
+	})
 }
 
 func (p modePort) ShellAfterQuit(ctx context.Context, id, engine string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {

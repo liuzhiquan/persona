@@ -37,7 +37,7 @@ func timelineModeChangeFacts(change db.SessionModeChange) (timelinewire.Timeline
 	case db.ModeChangeSet:
 		switch change.Applied {
 		case db.ModeAppliedNow:
-		case db.ModeAppliedRestart, db.ModeAppliedResume:
+		case db.ModeAppliedQueued, db.ModeAppliedRestart, db.ModeAppliedResume:
 			facts.Pending = true
 		case "":
 			// An older node omitted applied; the hub cannot prove the switch completed.

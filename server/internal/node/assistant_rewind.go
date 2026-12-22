@@ -420,6 +420,14 @@ func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *code
 		s.Capabilities = &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true}
 	}
 	s.Capabilities.RewindCode = proto.Bool(false)
+	mode, effort, failed := n.assistantExec().PendingModes(s.SessionID)
+	if mode != "" {
+		s.SetPendingPermission(mode, failed)
+	}
+	if effort != "" {
+		s.PendingEffort = &effort
+		s.EffortChangeFailed = failed
+	}
 	agent := cmp.Or(s.Agent, "claude")
 	if s.IsSubagent || s.Archived {
 		s.Capabilities.Rewind = proto.Bool(false)

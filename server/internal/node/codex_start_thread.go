@@ -256,10 +256,8 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 		Thread      remoteThreadData
 		ServiceTier json.RawMessage `json:"serviceTier"`
 		Model       string
-		Effort      string          `json:"reasoningEffort"`
-		Sandbox     json.RawMessage `json:"sandbox"`
-
-		ApprovalPolicy json.RawMessage `json:"approvalPolicy"`
+		Effort      string `json:"reasoningEffort"`
+		codexPolicyReply
 	}
 	err := c.wire.call(ctx, "thread/start", params, &reply)
 	var re *codexError
@@ -384,6 +382,9 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	thread.id, thread.publicID, thread.cwd, thread.path = t.raw, t.public, cwd, threadPath
 	thread.model, thread.effort, thread.joined, thread.status = reply.Model, effort, true, proto.StatusDone
 	thread.serviceTier = tier
+	if thread.permissions.revision == 0 {
+		thread.permissions.observe(reply.codexPolicyReply, reply.Sandbox)
+	}
 	thread.created = time.Now()
 	thread.revision++
 	if thread.files == nil {
@@ -391,6 +392,7 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	}
 	c.threads[t.raw] = thread
 	c.mu.Unlock()
+	c.checkPermissionSupport(ctx, thread)
 	keep = true
 	return t, nil
 }

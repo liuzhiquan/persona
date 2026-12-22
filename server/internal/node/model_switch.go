@@ -229,6 +229,20 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *queuedMod
 			return err
 		}
 	}
+	if queued != nil && queued.ConfirmationOffset != nil {
+		// The CLI asked the user about invalidating the prompt cache. Only
+		// fresh evidence from this command can advance the merged effort.
+		offset := *queued.ConfirmationOffset
+		recorded := false
+		if offset >= 0 {
+			recorded, _ = modelRecorded(record, offset, model)
+		}
+		if !recorded && modelswitch.ClassifyModelScreen(before, model, cmd, "", true, false) != modelswitch.PollConfirmed {
+			return modelOutcome("", model)
+		}
+		n.noteModel(id, model, from)
+		return nil
+	}
 	if err := n.prompt(ctx, pane, cmd); err != nil {
 		if r := deliveryRefusal(err); r != nil {
 			return r
@@ -255,8 +269,18 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *queuedMod
 			}
 			continue
 		}
+		if queued != nil && strings.Contains(s, "Switch model?") && strings.Contains(s, "Yes, switch to") && strings.Contains(s, "No, go back") {
+			if record == "" {
+				recordFrom = -1
+			}
+			queued.ConfirmationOffset = &recordFrom
+			return dialogRefusal(s)
+		}
 		switch modelswitch.ClassifyModelScreen(s, model, cmd, before, queued != nil, false) {
 		case modelswitch.PollPicker:
+			if n.terminalAwaitingInput(id) || terminalInputHeld(s) {
+				return dialogRefusal(s)
+			}
 			_ = n.sendKeys(ctx, pane, "esc")
 			return fmt.Errorf("Claude Code 打开了模型选择器而没有直接切换，已取消")
 		case modelswitch.PollConfirmed:
@@ -281,6 +305,11 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *queuedMod
 		}
 	}
 	if !recorded && !confirmed {
+		// A previous /model acknowledgement in scrollback is not evidence
+		// for a queued command that never appeared on the screen.
+		if queued != nil && (last == before || !strings.Contains(strings.Join(strings.Fields(last), " "), cmd)) {
+			last = ""
+		}
 		if err := modelOutcome(last, model); err != nil {
 			if errors.As(err, &modelUnconfirmed{}) && record != "" {
 				// Typed, and Claude Code may yet run it: its record, when it comes, is taken up (takeAwaitedModel).
@@ -307,17 +336,12 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
-		if c, t, ok := n.codexEffortThread(id); ok {
-			if err := n.switchingRefusal(id); err != nil {
-				return false, false, "", err
+		if c, t, ok := n.codexEffortThreadCtx(ctx, id); ok {
+			wait, err := n.setCodexSettings(ctx, id, c, t, model, mode, effort)
+			if wait {
+				return effort != "", false, "queued", nil
 			}
-			if mode != "" {
-				return false, false, "", refusal(proto.CodeModesUnsupported, "Codex 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改", map[string]any{"delivered": "none"})
-			}
-			if err := n.setCodexSettings(ctx, id, c, t, model, effort); err != nil {
-				return false, false, "", err
-			}
-			return false, strings.TrimSpace(model) != "" || strings.TrimSpace(effort) != "", "", nil
+			return false, err == nil && (mode != "" || strings.TrimSpace(model) != "" || strings.TrimSpace(effort) != ""), "", err
 		}
 		if src, found := n.codexSource(id); found && codexDesktopChat(src) {
 			if err := n.switchingRefusal(id); err != nil {
@@ -397,7 +421,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 		return false, changed, "", nil
 	}
 	var pendingPtr *bool
-	if queueEffort {
+	if queueEffort || queued == nil && model == "" && mode == "" && effort != "" && !isGuest && !n.isAssistantSession(id) {
 		pendingPtr = &pending
 	}
 	var modesChanged bool

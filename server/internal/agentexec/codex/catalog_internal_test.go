@@ -53,3 +53,12 @@ func TestReadModelsCallError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestReadModelsMissingAndEmptyEfforts(t *testing.T) {
+	models, err := ReadModels(t.Context(), func(_ context.Context, _ string, _ any, out any) error {
+		return json.Unmarshal([]byte(`{"data":[{"model":"unspecified"},{"model":"plain","supportedReasoningEfforts":[]}]}`), out)
+	})
+	if err != nil || len(models) != 2 || models["unspecified"].Levels() != nil || models["plain"].Levels() == nil || len(models["plain"].Levels()) != 0 {
+		t.Fatalf("missing and empty effort metadata conflated: %+v, %v", models, err)
+	}
+}

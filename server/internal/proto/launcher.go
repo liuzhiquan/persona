@@ -333,8 +333,9 @@ type AgentModel struct {
 	ServiceTiers []ServiceTier `json:"service_tiers,omitempty"`
 	// Custom: an id the user typed that the agent's own list does not have, remembered on the hub for this machine
 	// and launcher after it ran (#1644, assistant/models/models_custom.go); listed after the agent's own, most recent first.
-	// Its efforts are not known, so none are given.
-	Custom bool `json:"custom,omitempty"`
+	// Known typed IDs can carry catalog levels. NoEffort distinguishes a known empty set from an unknown ID.
+	Custom   bool `json:"custom,omitempty"`
+	NoEffort bool `json:"no_effort,omitempty"`
 	// Price is the built-in catalog's exact-entry reference price; nil when unknown or inherited from another model.
 	Price *ModelPrice `json:"price,omitempty"`
 	// Aliases: the other spellings the manager folded into this row because they run the same model with the same

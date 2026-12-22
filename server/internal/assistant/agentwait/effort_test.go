@@ -482,6 +482,8 @@ func TestAgentModesNotes(t *testing.T) {
 		want                   []string
 	}{
 		{"now", "", false, nil},
+		{"queued", "high", true, []string{"model or effort queued for the next message, not yet effective"}},
+		{"queued", "", false, []string{"permission_mode queued, not yet effective"}},
 		{"restart", "", false, []string{"permission_mode restart queued for the end of the current turn"}},
 		{"resume", "", false, []string{"saved to take effect on next start"}},
 		{"", "high", false, []string{"effort high queued for the end of the current turn"}},

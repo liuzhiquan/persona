@@ -64,6 +64,7 @@ type remoteThread struct {
 	ended string
 	// model and effort are what the app-server says the thread is configured with (codex_effort.go); "" unknown / unset.
 	model, effort       string
+	permissions         codexThreadPermissions
 	serviceTier         string
 	serviceTierRevision uint64
 	// failure / failureKind: the latest turn failed, as turn/completed said it (status failed, its error, #2185);
@@ -119,6 +120,9 @@ type codexRemote struct {
 	threads               map[string]remoteThread
 	asks                  map[string]*remoteAsk
 	joins                 sessionexec.Queue
+	settings              sessionexec.Queue
+	unmanaged             bool
+	settingsUnsupported   bool
 	finished              map[string]bool
 	ready                 bool
 	userAgent, platformOs json.RawMessage
@@ -770,6 +774,7 @@ dispatch:
 	for raw, t := range next {
 		if old, ok := c.threads[raw]; ok {
 			t.personaTurn, t.startingPersonaTurn, t.externalTurn = old.personaTurn, old.startingPersonaTurn, old.externalTurn
+			t.permissions = old.permissions
 			t.plan = old.plan
 			t.checklist = old.checklist
 			if old.revision != seenRevision[raw] || old.provisional {
@@ -1045,6 +1050,7 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 	}
 
 	var reply struct {
+		codexPolicyReply
 		Thread      remoteThreadData `json:"thread"`
 		Model       string           `json:"model"`
 		Effort      string           `json:"reasoningEffort"`
@@ -1073,6 +1079,9 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 	t.provisional = false
 	t.ready = nil
 	t.pinnedSeq = doneSeq
+	if t.permissions.revision == existing.permissions.revision {
+		t.permissions.observe(reply.codexPolicyReply, reply.Sandbox)
+	}
 	if title := firstNonEmpty(d.Name, d.Preview); title != "" {
 		t.title = title
 	}
@@ -1122,6 +1131,7 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 	c.mu.Unlock()
 	c.n.cx.forgetChildApprovals(c, id)
 	closeReady()
+	c.checkPermissionSupport(ctx, t)
 	c.n.codices.mu.Lock()
 	if c.n.codices.config.Joined == nil {
 		c.n.codices.config.Joined = map[string]string{}
@@ -1157,6 +1167,7 @@ func (c *codexRemote) join(ctx context.Context, id string, remember bool) error 
 	}
 	// Subscribe to the loaded thread with its existing runtime configuration.
 	var reply struct {
+		codexPolicyReply
 		Thread      remoteThreadData `json:"thread"`
 		Model       string           `json:"model"`
 		Effort      string           `json:"reasoningEffort"`
@@ -1190,6 +1201,9 @@ func (c *codexRemote) join(ctx context.Context, id string, remember bool) error 
 	current, ok := c.threads[t.id]
 	if ok {
 		current.joined = true
+		if current.permissions.revision == t.permissions.revision {
+			current.permissions.observe(reply.codexPolicyReply, reply.Sandbox)
+		}
 		if tier := codexServiceTier(reply.ServiceTier); tier != "" && current.serviceTier == "" {
 			current.serviceTier = tier
 			current.serviceTierRevision++
@@ -1214,6 +1228,7 @@ func (c *codexRemote) join(ctx context.Context, id string, remember bool) error 
 	c.mu.Unlock()
 	if ok {
 		c.n.cx.forgetChildApprovals(c, id)
+		c.checkPermissionSupport(ctx, current)
 	}
 	if remember && ok {
 		c.n.codices.mu.Lock()
@@ -1359,6 +1374,11 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		input = append(input, map[string]any{"type": "localImage", "path": p})
 	}
 	previous := c
+	release, err := c.settings.Enter(ctx, t.id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	c, t, err = n.codexOwnerCtx(ctx, id)
 	if planDecision && (err != nil || decision.owner != c) {
 		return errCodexPlanSuperseded
@@ -1369,6 +1389,10 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 	if len(selected) > 0 && c != previous {
 		return skillSelectionError(assistantskills.ErrReference)
 	}
+	if c != previous || t.permissions.uncertain {
+		return codexSettingsUnknown(ctx)
+	}
+
 	params := map[string]any{"threadId": t.id, "input": input}
 	if t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
 		if planDecision {
@@ -1657,9 +1681,11 @@ func (c *codexRemote) message(m codexMessage) {
 		} `json:"turn"`
 		Item     remoteEventItem `json:"item"`
 		Settings struct {
-			Model       string          `json:"model"`
-			Effort      string          `json:"effort"`
-			ServiceTier json.RawMessage `json:"serviceTier"`
+			codexPolicyReply
+			SandboxPolicy json.RawMessage `json:"sandboxPolicy"`
+			Model         string          `json:"model"`
+			Effort        string          `json:"effort"`
+			ServiceTier   json.RawMessage `json:"serviceTier"`
 		} `json:"threadSettings"`
 		Status     remoteThreadStatus `json:"status"`
 		ThreadName *string            `json:"threadName"`
@@ -1718,6 +1744,8 @@ func (c *codexRemote) message(m codexMessage) {
 		}
 		refresh = true
 	case "thread/archived":
+		t.permissions.observe(codexPolicyReply{}, nil)
+		t.permissions.supported = false
 		t.ended = firstNonEmpty(t.turn, t.ended)
 		t.status, t.turn, t.partial, t.buffer = proto.StatusIdle, "", "", nil
 		t.externalTurn, t.personaTurn, t.startingPersonaTurn, t.interrupted = false, "", false, false
@@ -1727,6 +1755,8 @@ func (c *codexRemote) message(m codexMessage) {
 		t.archived = false
 		refresh = true
 	case "thread/closed":
+		t.permissions.observe(codexPolicyReply{}, nil)
+		t.permissions.supported = false
 		t.ended = firstNonEmpty(t.turn, t.ended)
 		t.status, t.turn, t.partial, t.buffer = proto.StatusDone, "", "", nil
 		if t.archived {
@@ -1828,7 +1858,11 @@ func (c *codexRemote) message(m codexMessage) {
 			t.lastDelta = time.Now()
 		}
 	case "thread/settings/updated": // the thread's settings changed: on the computer, or from here (codex_effort.go)
+		if t.permissions.changed != nil && ev.Settings.Model == "" {
+			ev.Settings.SandboxPolicy = nil // Cannot attest a combined request from a partial event.
+		}
 		t.model, t.effort = firstNonEmpty(ev.Settings.Model, t.model), ev.Settings.Effort
+		t.permissions.settings(ev.Settings.codexPolicyReply, ev.Settings.SandboxPolicy)
 		if tier := codexServiceTier(ev.Settings.ServiceTier); tier != "" {
 			t.serviceTier = tier
 			t.serviceTierRevision++

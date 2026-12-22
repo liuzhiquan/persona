@@ -10,7 +10,7 @@ import (
 // The kinds of a SessionModeChange (#10297).
 const (
 	ModeChangeSet            = "set"             // a mode picked through the hub's /modes route
-	ModeChangeRestartDone    = "restart_done"    // a queued restart into Full access ran: the agent runs in it now
+	ModeChangeRestartDone    = "restart_done"    // a deferred edit or restart completed: the agent runs in it now
 	ModeChangeRestartFailed  = "restart_failed"  // it ran and did not come up in the mode (the agent is as before, or stopped)
 	ModeChangeRestartDropped = "restart_dropped" // it never ran: another mode picked, its process gone, too old
 	// ModeChangeRuntimeObserved: the runtime reported an effective mode different from the requested one. No actor
@@ -22,6 +22,7 @@ const (
 // How a ModeChangeSet took effect.
 const (
 	ModeAppliedNow     = "now"     // the agent runs in it already (shift+tab, or the next message of an assistant chat)
+	ModeAppliedQueued  = "queued"  // accepted but not effective; keep the original permission
 	ModeAppliedRestart = "restart" // a restart into it waits for the turn to end (node/mode_restart.go)
 	ModeAppliedResume  = "resume"  // recorded on a stopped session to take effect on its next Resume (node/modes.go)
 )

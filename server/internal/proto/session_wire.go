@@ -162,6 +162,12 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 	if s.UltracodeLostAt != nil {
 		w.time(`"ultracode_lost_at":`, *s.UltracodeLostAt)
 	}
+	if s.SessionPending != nil {
+		if s.PendingPermissionMode != nil {
+			w.str(`"pending_permission_mode":`, *s.PendingPermissionMode, false)
+		}
+		w.boolean(`"permission_change_failed":`, s.PermissionChangeFailed, true)
+	}
 	if pending := s.PendingSwitchValue(); pending != nil {
 		w.value(`"pending_switch":`, pending)
 	}

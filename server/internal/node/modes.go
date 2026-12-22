@@ -384,20 +384,18 @@ func (d updateDeps) GuestToolsRefusal(kind string, tools []string, isRoom bool) 
 func (d updateDeps) IsAssistantSession(id string) bool { return d.n.isAssistantSession(id) }
 func (d updateDeps) SwitchingRefusal(id string) error  { return d.n.switchingRefusal(id) }
 func (d updateDeps) TryCodexEffort(ctx context.Context, id, mode, effort string) (bool, bool, error) {
-	c, t, ok := d.n.codexEffortThread(id)
+	if d.n.isAssistantSession(id) {
+		if err := d.n.checkCodexAssistantPick(ctx, id, mode, effort); err != nil {
+			return true, false, err
+		}
+		return false, false, nil
+	}
+	c, t, ok := d.n.codexEffortThreadCtx(ctx, id)
 	if !ok {
 		return false, false, nil
 	}
-	if mode != "" {
-		return true, false, refusal(proto.CodeModesUnsupported, "Codex 的会话在手机上只能改思考强度和模型，权限模式要在电脑上改", map[string]any{"delivered": "none"})
-	}
-	if effort == "" {
-		return true, false, nil
-	}
-	if err := d.n.setCodexEffort(ctx, id, c, t, effort); err != nil {
-		return true, false, err
-	}
-	return true, true, nil
+	wait, err := d.n.setCodexSettings(ctx, id, c, t, "", mode, effort)
+	return true, err == nil && !wait, err
 }
 func (d updateDeps) ValidAssistantSessionModes(ctx context.Context, id, mode, effort string) error {
 	return d.n.validAssistantSessionModes(ctx, id, mode, effort)

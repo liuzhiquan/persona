@@ -1,4 +1,8 @@
 {
+  "queued": "{who}选择了「{to}」，尚未生效。",
+  "queue_done": "已切换至「{to}」",
+  "queue_failed": "未能切换至「{to}」",
+  "queue_cancelled": "已撤销切换至「{to}」的请求",
   "changed_from": "{who}将权限模式从「{from}」更改为「{to}」",
   "changed_to": "{who}将权限模式更改为「{to}」",
   "restart_queued": "{who}选择了「{to}」，本轮结束后将重启会话并切换至该模式",

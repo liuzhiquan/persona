@@ -149,6 +149,8 @@ export interface PanelState {
   current: PanelConfig | null;
   /** The Model settings effort is display only for all picks or for AGY picks. */
   currentEffortDisplayOnly?: "all" | "agy";
+  /** An independent effort chosen while this turn is running, not yet effective. */
+  pendingEffort?: string;
   /** A switch accepted for the next message (#5035, #5033). */
   pending?: PanelConfig | null;
   /** Providers whose models switch without a restart: the Recommended group is the current model, then their other models. */
@@ -299,13 +301,14 @@ const takes = (model: Pick<PanelModel, "efforts">, effort: string | undefined) =
  * else none: the model's own default (a start's draft, #13764). New agy starts use their native effort unless the user picks one. Speed comes from the
  * override when offered.
  */
-export function rowSetup(provider: Pick<PanelProvider, "id" | "models" | "runtime" | "channel"> & { engine?: string }, model: PanelModel, state: Pick<PanelState, "current" | "currentEffortDisplayOnly" | "starting">, override?: PanelOverride): PanelConfig {
+export function rowSetup(provider: Pick<PanelProvider, "id" | "models" | "runtime" | "channel"> & { engine?: string }, model: PanelModel, state: Pick<PanelState, "current" | "currentEffortDisplayOnly" | "starting" | "pendingEffort">, override?: PanelOverride): PanelConfig {
   const current = state.current;
   const now = runsNow(provider, model, current);
   const displayOnly = state.currentEffortDisplayOnly === "all" || (state.currentEffortDisplayOnly === "agy" && provider.engine === "agy");
   const currentEffort = displayOnly ? undefined : current?.effort;
   // a running conversation's switch keeps its effort (#26534); a start's draft keeps none (#13764: a model starts at its own)
-  const kept = state.starting || currentEffort === AUTO_EFFORT ? undefined : currentEffort;
+  const selected = state.pendingEffort ?? currentEffort;
+  const kept = state.starting || selected === AUTO_EFFORT ? undefined : selected;
   const effort = now ? (state.starting ? takes(model, currentEffort) : currentEffort) : takes(model, override?.effort) ?? takes(model, kept);
   const speed = now && !state.starting ? current?.speed : takesSpeed(model, now ? current?.speed : override?.speed);
   const route = now && (current?.runtime || current?.channel) ? current : undefined;

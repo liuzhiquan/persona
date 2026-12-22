@@ -45,8 +45,8 @@ describe("header mode", () => {
     expect(modeConfirmation(claude("bypassPermissions", { bypass_available: true }), "plan")).toBeNull();
     expect(modeConfirmation(claude("default"), "plan")).toBeNull();
     expect(modeConfirmation(claude("plan"), "plan")).toBeNull();
-    // an assistant conversation, and Antigravity, switch without asking
-    expect(modeConfirmation(claude("default", { assistant: true }), "bypassPermissions")).toBeNull();
+    // Entering Full access asks in Assistant too; leaving a reversible mode does not.
+    expect(modeConfirmation(claude("default", { assistant: true }), "bypassPermissions")).toBe("allow");
     expect(modeConfirmation(claude("bypassPermissions", { agent: "agy" }), "plan")).toBeNull();
   });
 
@@ -88,6 +88,17 @@ describe("the modes a session lists", () => {
     expect(rows.map((r) => [r.key, r.label, r.checked])).toEqual([["default", "跟随启动器", true], ["bypassPermissions", "完全访问", false]]);
     expect(modeMenuItems(grok("bypassPermissions"), () => {}).map((r) => r.checked)).toEqual([false, true]);
     expect(listedModeNow(grok("plan"), ["default", "bypassPermissions"])).toBe("default");
+  });
+
+  it("never resubmits a checked Full access row without a confirmation", () => {
+    for (const session of [grok("bypassPermissions"), claude("bypassPermissions")]) {
+      const picks: string[] = [];
+      const row = (s: Session) => modeMenuItems(s, (id) => picks.push(id)).find((r) => r.key === "bypassPermissions")!;
+      row(session).onSelect();
+      expect(picks).toEqual([]);
+      const cancel = row({ ...session, pending_permission_mode: "default" });
+      expect(cancel.confirmDanger && cancel.confirm).toBeTruthy();
+    }
   });
 
   it("ask first only into Full access, and leave it freely", () => {

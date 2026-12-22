@@ -1,4 +1,8 @@
 {
+  "queued": "{who} requested “{to}”. Not yet applied.",
+  "queue_done": "Switched to “{to}”",
+  "queue_failed": "Could not switch to “{to}”",
+  "queue_cancelled": "Cancelled the switch to “{to}”",
   "changed_from": "{who} changed the permission mode from “{from}” to “{to}”",
   "changed_to": "{who} changed the permission mode to “{to}”",
   "restart_queued": "{who} picked “{to}”: the session restarts in it once this turn ends",

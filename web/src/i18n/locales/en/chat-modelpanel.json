@@ -1,4 +1,5 @@
 {
+  "settings_next_message": "Takes effect on your next message.",
   "other_provider": "Switching providers in a running Agent isn't available yet",
   "other_engine": "Switching from {from} to {to} needs a new conversation",
   "model_fixed": "{agent} can't change the model of a running session",
@@ -13,6 +14,7 @@
   "engine_dialog_skip": "Don't remind me again",
   "engine_dialog_switch": "Switch Agent",
   "engine_dialog_keep": "Keep Current Agent",
+  "effort_failed": "Could not apply {effort}. Choose a level to retry.",
   "effort_next_turn": "Thinking effort changes apply to the next turn, without interrupting the current turn.",
   "effort_offline": "This session is offline. Reopen it to change thinking effort.",
   "effort_parent": "The parent Agent controls this session's thinking effort.",

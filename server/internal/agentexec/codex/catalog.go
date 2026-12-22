@@ -48,7 +48,12 @@ func ReadModels(ctx context.Context, call ModelCall) (map[string]ModelEfforts, e
 			return nil, err
 		}
 		for _, m := range res.Data {
-			e := []string{}
+			// A speed-only entry omits effort metadata. An explicit empty
+			// list, in contrast, rules out any reasoning override.
+			var e []string
+			if m.Efforts != nil {
+				e = make([]string, 0, len(m.Efforts))
+			}
 			for _, x := range m.Efforts {
 				if x.Effort != "" && !slices.Contains(e, x.Effort) {
 					e = append(e, x.Effort)

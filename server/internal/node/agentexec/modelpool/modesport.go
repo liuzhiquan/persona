@@ -75,6 +75,7 @@ func NoWait(time.Duration) {}
 // its pane/host calls and refusal/i18n projection; the engine owns the loop
 // and decision order. This package never imports internal/node.
 type PaneDriver interface {
+	AwaitingInput(pane string) bool
 	// ReadPane reads the visible pane text (the node adapter binds its kind/limit).
 	ReadPane(ctx context.Context, pane string) (string, error)
 	// SendKeys sends one or more key sequences to the pane.
@@ -518,6 +519,9 @@ func DriveTuiMode(ctx context.Context, d PaneDriver, id, pane, target string) (b
 		case TuiModeStepNoComposer:
 			return changed, d.Refuse(proto.CodeModesNoComposer, "终端里没看到 Claude Code 的输入框（可能有对话框挡着）", rawJSON(refusalData{Delivered: "none", Retryable: boolPtr(true)}))
 		}
+		if d.AwaitingInput(pane) {
+			return changed, d.Refuse(screen.DialogOpen, i18n.T(i18n.From(ctx), "model-queue.busy"), rawJSON(refusalData{Delivered: "none"}))
+		}
 		if err := d.SendKeys(ctx, pane, "shift+tab"); err != nil {
 			if d.PaneGone(err) {
 				return changed, d.NoPaneForModes(id)
@@ -534,6 +538,10 @@ func DriveTuiMode(ctx context.Context, d PaneDriver, id, pane, target string) (b
 		return changed, d.Refuse(proto.CodeModesBypassUnavailable, "「全部放行」只能在新开 Agent 时选，运行中切不过去", rawJSON(refusalData{Delivered: "none"}))
 	}
 	return changed, d.Refuse(proto.CodeModesTUIFailed, fmt.Sprintf("切换权限模式没成功：终端里循环一圈也没出现 %s", target), rawJSON(refusalData{Mode: target, Retryable: boolPtr(true)}))
+}
+
+func effortDialog(ctx context.Context, d PaneDriver) error {
+	return d.Refuse(screen.DialogOpen, i18n.T(i18n.From(ctx), "model-queue.busy"), rawJSON(refusalData{Delivered: "none"}))
 }
 
 // DriveEffort opens /effort, moves to level and follows the picker's
@@ -555,6 +563,9 @@ func DriveEffort(ctx context.Context, d PaneDriver, pane, effort string) (err er
 	if box.Draft() {
 		return d.DraftRefusal(box)
 	}
+	if d.AwaitingInput(pane) {
+		return effortDialog(ctx, d)
+	}
 	if !d.CanTypeText(pane) { // a host that types only whole submissions (herdr-core): the command is one
 		if err := d.HostPrompt(ctx, pane, "/effort"); err != nil {
 			if r := d.DeliveryRefusal(err); r != nil {
@@ -567,6 +578,13 @@ func DriveEffort(ctx context.Context, d PaneDriver, pane, effort string) (err er
 			return err
 		}
 		d.Wait(300 * time.Millisecond)
+		s, err := d.ReadPane(ctx, pane)
+		if err != nil {
+			return err
+		}
+		if d.AwaitingInput(pane) || screen.Choosing(s) || screen.ParseDialog(s) != nil {
+			return effortDialog(ctx, d)
+		}
 		if err := d.SendKeys(ctx, pane, "enter"); err != nil {
 			return err
 		}
@@ -582,41 +600,44 @@ func DriveEffort(ctx context.Context, d PaneDriver, pane, effort string) (err er
 		}
 	}()
 	var picker string
-	var refreshConfirmKey bool
+	var levels []string
 	for range 15 {
 		d.Wait(200 * time.Millisecond)
 		if s, err := d.ReadPane(ctx, pane); err == nil {
 			if picker = EffortPicker(s); picker != "" {
-				refreshConfirmKey = EffortSliderConfirmKey(s) != ""
+				levels = pickerLevels(s)
 				break
 			}
 		}
 	}
 	if picker == "" {
-		_ = d.SendKeys(ctx, pane, "esc") // as before; the picker may still come up, and is watched for below
 		return ErrEffortPickerNotOpen
+	}
+	if d.AwaitingInput(pane) {
+		return effortDialog(ctx, d)
 	}
 	if effort == EffortAuto {
 		if err := PickDefaultEffort(ctx, d, pane); err != nil {
 			return err
 		}
-	} else if err := d.SendKeys(ctx, pane, EffortPickerKeys(effort)...); err != nil {
+	} else if !slices.Contains(levels, effort) {
+		return d.Refuse("bad_request", i18n.T(i18n.From(ctx), "assistant-execution.refusal_effort_unsupported", i18n.Args{"runtime": "Claude Code", "effort": effort, "supported": strings.Join(levels, ", ")}), rawJSON(refusalData{Delivered: "none"}))
+	} else if err := d.SendKeys(ctx, pane, pickerKeys(levels, effort)...); err != nil {
 		return err
 	}
 	d.Wait(150 * time.Millisecond)
-	confirm, _ := EffortConfirmKey(picker, false, "")
-	if refreshConfirmKey {
-		// The binding can change with the selected level in Claude Code 2.1.330 and later.
-		s, err := d.ReadPane(ctx, pane)
-		if err != nil {
-			return err
-		}
-		var confirmNotOpen bool
-		confirm, confirmNotOpen = EffortConfirmKey(picker, true, s)
-		if confirmNotOpen {
-			return ErrEffortPickerNotOpen
-		}
+	s, err := d.ReadPane(ctx, pane)
+	if err != nil {
+		return err
 	}
+	if d.AwaitingInput(pane) {
+		return effortDialog(ctx, d)
+	}
+	selected := EffortPicker(s)
+	if selected == "" || selected != picker && (selected == "list" || picker == "list") {
+		return ErrEffortPickerNotOpen
+	}
+	confirm, _ := EffortConfirmKey(selected, false, "")
 	if err := d.SendKeys(ctx, pane, confirm); err != nil {
 		return err
 	}
@@ -648,6 +669,9 @@ func PickDefaultEffort(ctx context.Context, d PaneDriver, pane string) error {
 		s, err := d.ReadPane(ctx, pane)
 		if err != nil {
 			return err
+		}
+		if d.AwaitingInput(pane) || EffortPicker(s) == "" {
+			return ErrEffortPickerNotOpen
 		}
 		if strings.Contains(s, EffortPickerDefaultHint) {
 			return nil
@@ -932,6 +956,7 @@ type UpdatePorts interface {
 	PaneProcessStopped(ctx context.Context, id, pane string) bool
 	SaveStopped(ctx context.Context, id, model, mode, effort string) (saved, changed bool, err error)
 	DropModeRestart(id, mode string) bool
+	DeferTerminalMode(ctx context.Context, id, pane, mode string, cancelled bool) (string, error)
 	InputTurn(ctx context.Context, id string) (unlock func(), err error)
 	TakeModesInput(id string) func()
 	DriveModes(id string) func()
@@ -1014,6 +1039,35 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 	if p.IsAssistantSession(id) || isGuest {
 		if err := p.ValidAssistantSessionModes(ctx, id, mode, effort); err != nil {
 			return err
+		}
+		// User edits share the input queue with headless sends. Internal launcher
+		// restoration already owns its lifecycle and has no delivery receipt.
+		if appliedKind != nil && !isGuest && !p.RuntimeAssistant(id) && p.AssistantOrigin(id) != "inbox" {
+			if edits, ok := p.(interface {
+				EditConversationModes(context.Context, string, string, string) (string, error)
+			}); ok {
+				kind, err := edits.EditConversationModes(ctx, id, mode, effort)
+				if err != nil {
+					return err
+				}
+				if kind != "" {
+					*appliedKind = kind
+					if pending != nil && kind == "queued" && effort != "" {
+						*pending = true
+					}
+					markChanged()
+					return nil
+				}
+			}
+		}
+		if !isGuest && !p.RuntimeAssistant(id) && p.ConversationAgent(id) == "codex" {
+			if proc := p.SessionProc(id); proc != nil && p.ProcAgent(proc) == "codex" {
+				p.LockProcSettings(proc)
+				defer p.UnlockProcSettings(proc)
+			}
+			if _, _, err := p.TryCodexEffort(ctx, id, mode, effort); err != nil {
+				return err
+			}
 		}
 		isInbox := p.AssistantOrigin(id) == "inbox" && !isGuest
 		if isInbox && mode == "plan" && p.ConversationAgent(id) == "traex" {
@@ -1199,7 +1253,7 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 	if p.HasCodexPath(id) || p.HasTraexPath(id) { // not driven through an app-server: no way to set either
 		return p.Refuse("modes_unsupported", "Codex / TRAE CLI 的会话不支持在手机上改权限模式和思考强度", rawJSON(refusalData{Delivered: "none"}))
 	}
-	if mode == "plan" && p.IsDispatchReadonly(id) {
+	if mode != "" && p.IsDispatchReadonly(id) {
 		return p.RefuseI18n(ctx, "modes_unsupported", "rpc-errors.session_modes_unavailable",
 			rawJSON(refusalData{Delivered: "none", Reason: "session_modes_unavailable"}))
 	}
@@ -1213,6 +1267,14 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 			markChanged()
 			return nil
 		}
+	}
+	if queued == nil {
+		unlock, err := p.InputTurn(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		defer p.TakeModesInput(id)()
 	}
 	applied := false
 	if mode != "" {
@@ -1244,6 +1306,9 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 							}
 							return err
 						}
+						if appliedKind != nil {
+							*appliedKind = "restart"
+						}
 						applied = true
 						mode = ""
 						if effort == "" {
@@ -1268,20 +1333,6 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 		} else if p.DropModeRestart(id, mode) {
 			applied = true
 		}
-	}
-	if effort != "" && queued == nil {
-		unlock, err := p.InputTurn(ctx, id)
-		if err != nil {
-			if applied {
-				return p.PartialErr(err)
-			}
-			return err
-		}
-		defer unlock()
-	}
-	if queued == nil {
-		unlockModes := p.TakeModesInput(id)
-		defer unlockModes()
 	}
 	pane, err := p.PaneFor(ctx, id)
 	if err != nil {
@@ -1314,6 +1365,18 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 				markChanged()
 			}
 			return nil
+		}
+	}
+	if mode != "" && queued == nil {
+		kind, err := p.DeferTerminalMode(ctx, id, pane, mode, applied)
+		if err != nil {
+			return err
+		}
+		if kind != "" {
+			if appliedKind != nil {
+				*appliedKind = kind
+			}
+			applied, mode = true, ""
 		}
 	}
 	if mode != "" {

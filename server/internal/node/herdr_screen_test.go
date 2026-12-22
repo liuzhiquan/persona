@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // Characterization tests of the TUI driving (session.modes: permission mode, effort) and the screen reads
@@ -26,22 +27,23 @@ func TestHerdrTUISetModePressesShiftTabUntilTheFooterShowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTrace(t, f.trace(), []string{
+		readVisible("w1:p1"), // check for an approval before entering the mode cycle
 		readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"),
 		readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"),
 		readVisible("w1:p1"),
 	})
 
-	// Already there: one read.
+	// Already there: preflight and footer, no keys.
 	f.reset()
 	if err := setModes(t, n, sidA, "plan", ""); err != nil {
 		t.Fatal(err)
 	}
-	assertTrace(t, f.trace(), []string{readVisible("w1:p1")})
+	assertTrace(t, f.trace(), []string{readVisible("w1:p1"), readVisible("w1:p1")})
 
 	// No footer (a dialog in front): refused after one read, nothing pressed.
 	f.reset()
 	f.setScreen("w1:p2", screenFixture(t, "claude-2.1.312-trust-162.txt"))
-	if err := setModes(t, n, sidB, "plan", ""); err == nil || !strings.Contains(err.Error(), "输入框") {
+	if err := setModes(t, n, sidB, "plan", ""); rpcCode(err) != screen.DialogOpen {
 		t.Fatalf("err %v", err)
 	}
 	assertTrace(t, f.trace(), []string{readVisible("w1:p2")})
@@ -57,7 +59,7 @@ func TestHerdrTUISetModeGivesUpOnBypass(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "全部放行") {
 		t.Fatalf("err %v", err)
 	}
-	var want []string
+	want := []string{readVisible("w1:p1")}
 	for range 6 { // a full TUI mode cycle plus one extra shift+tab
 		want = append(want, readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"))
 	}
@@ -70,11 +72,15 @@ func effortSent(pane string, rights int) []string {
 		keys = append(keys, "right")
 	}
 	return []string{
-		readANSI(pane), // the box, colored: Claude's grey suggestion is not a draft
+		call("session.snapshot", nil),
+		readVisible(pane), // approval can precede the host status
+		readANSI(pane),    // the box, colored: Claude's grey suggestion is not a draft
 		call("pane.send_text", map[string]any{"pane_id": pane, "text": "/effort"}),
+		readVisible(pane), // no dialog before Enter
 		sendKeys(pane, "enter"),
 		readVisible(pane), // the picker
 		sendKeys(pane, keys...),
+		readVisible(pane), // confirm only if the picker is still visible
 	}
 }
 
@@ -118,20 +124,20 @@ func TestHerdrTUISetEffortWithThe330Slider(t *testing.T) {
 			n, f, _ := herdrNode(t)
 			seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, pane, "w1:t1", "w1", "/tmp/e", ""))
 			empty := screenFixture(t, "claude-2.1.312-empty-162.txt")
-			done := "  " + tt.outcome + "\n" + empty
+			done := empty + "\n  " + tt.outcome + "\n"
 			f.screenSteps(pane, isKeys(), empty, tt.opened, tt.selected, done)
 			if err := setModes(t, n, sidA, "", tt.effort); err != nil {
 				t.Fatal(err)
 			}
 			assertTrace(t, f.trace(), append(effortSent(pane, tt.rights),
-				readVisible(pane), sendKeys(pane, tt.key), readVisible(pane)))
+				sendKeys(pane, tt.key), readVisible(pane)))
 		})
 	}
 }
 
-// A draft in the box: refused after one read. A picker that never opens: 15 reads, then esc, then the screen is watched
+// A draft in the box: refused after one read. A picker that never opens: 15 reads, then the screen is watched
 // for a picker that comes up late (#34199): only reads, nothing more pressed while none shows.
-func TestHerdrTUISetEffortRefusesADraftAndEscapesWithoutAPicker(t *testing.T) {
+func TestHerdrTUISetEffortRefusesADraftAndNeverEscapesWithoutAPicker(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f,
 		claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/e", ""),
@@ -140,19 +146,18 @@ func TestHerdrTUISetEffortRefusesADraftAndEscapesWithoutAPicker(t *testing.T) {
 	if err := setModes(t, n, sidA, "", "low"); err == nil {
 		t.Fatal("typed /effort after a draft")
 	}
-	assertTrace(t, f.trace(), []string{readANSI("w1:p1")})
+	assertTrace(t, f.trace(), []string{call("session.snapshot", nil), readVisible("w1:p1"), readANSI("w1:p1")})
 
 	f.reset()
 	f.setScreen("w1:p2", screenFixture(t, "claude-2.1.312-empty-162.txt"))
 	if err := setModes(t, n, sidB, "", "low"); err == nil || !strings.Contains(err.Error(), "/effort") {
 		t.Fatalf("err %v", err)
 	}
-	want := []string{readANSI("w1:p2"),
-		call("pane.send_text", map[string]any{"pane_id": "w1:p2", "text": "/effort"}), sendKeys("w1:p2", "enter")}
+	want := effortSent("w1:p2", 0)[:6]
 	for range 15 {
 		want = append(want, readVisible("w1:p2"))
 	}
-	want = append(want, sendKeys("w1:p2", "esc"))
+
 	got := f.trace()
 	if len(got) <= len(want) {
 		t.Fatalf("no watch for a late picker: %v", got)
@@ -191,7 +196,7 @@ func TestHerdrTUISetEffortOverASuggestion(t *testing.T) {
 	if err := setModes(t, n, sidB, "", "low"); err == nil || !strings.Contains(err.Error(), "还没发出的文字") {
 		t.Fatalf("err %v", err)
 	}
-	assertTrace(t, f.trace(), []string{readANSI("w1:p2")})
+	assertTrace(t, f.trace(), []string{call("session.snapshot", nil), readVisible("w1:p2"), readANSI("w1:p2")})
 }
 
 // While Persona drives the effort picker herdr reports the agent blocked; the list shows it idle until the change is
@@ -228,25 +233,17 @@ func TestHerdrTUIDrivingShowsBlockedAsIdle(t *testing.T) {
 	}
 }
 
-// While the agent works or waits on a dialog the effort is queued, not typed: the node refreshes herdr's snapshot, and
-// for a blocked agent reads its screen (a /effort picker left open would be closed, #34199) but presses nothing. Without
-// queueing, a working agent is refused as busy and a blocked one as the dialog it waits on, never as working. Codex and
-// compatible variants sessions and unknown modes are refused without a herdr call.
+// Both a standalone effort and a legacy explicit queue request wait while
+// Claude is busy or blocked. Neither touches the dialog.
 func TestHerdrModesRefusals(t *testing.T) {
 	n, f, home := herdrNode(t)
 	writeRollout(t, home, sidC, "/tmp/x", time.Now(), time.Now())
 	seedAgents(t, n, f,
 		claudeAgent(sidA, proto.StatusWorking, "w1:p1", "w1:t1", "w1", "/tmp/e", ""),
 		claudeAgent(sidB, proto.StatusBlocked, "w1:p2", "w1:t2", "w1", "/tmp/e", ""))
-	if err := setModes(t, n, sidA, "", "high"); err == nil || !strings.Contains(err.Error(), "Agent 正在工作") {
-		t.Errorf("working: legacy busy refusal = %v", err)
-	}
-	if code, _ := refusalOf(t, setModes(t, n, sidB, "", "high")); code != "dialog_open" {
-		t.Errorf("blocked: refusal %q, want dialog_open", code)
-	}
 	for _, id := range []string{sidA, sidB} {
-		if got := n.switches().effortChange(id).target; got != "" {
-			t.Errorf("%s: legacy request queued %q", id, got)
+		if err := setModes(t, n, id, "", "low"); err != nil || n.switches().effortChange(id).target != "low" {
+			t.Fatalf("standalone effort did not queue: %v", err)
 		}
 		reply, err := request(t, n, "session.modes", map[string]any{"session_id": id, "effort": "high", "queue_effort": true})
 		if err != nil || reply["pending_effort"] != "high" {
@@ -259,8 +256,9 @@ func TestHerdrModesRefusals(t *testing.T) {
 	if err := setModes(t, n, sidA, "sideways", ""); err == nil {
 		t.Error("unknown mode")
 	}
-	assertTrace(t, f.trace(), []string{readVisible("w1:p2"), readVisible("w1:p2"),
-		call("session.snapshot", nil), call("session.snapshot", nil), readVisible("w1:p2")})
+	if got := drove(f); len(got) != 0 {
+		t.Fatalf("touched terminal: %v", got)
+	}
 	for _, id := range []string{sidA, sidB} {
 		if got := n.switches().effortChange(id).target; got != "high" {
 			t.Errorf("%s: pending effort %q", id, got)

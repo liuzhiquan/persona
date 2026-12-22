@@ -440,6 +440,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 				return err
 			}
 		}
+		if err := n.terminalPermissionBarrier(ctx, id); err != nil {
+			return err
+		}
 	}
 	if kind == "claude" {
 		// A queued ultracode switch goes in before this message while Claude rests; at work, the message joins Claude's

@@ -82,10 +82,9 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	var ev struct {
 		ThreadID string `json:"threadId"`
 		Settings struct {
-			Approval      json.RawMessage `json:"approvalPolicy"`
+			codexPolicyReply
+			Effort        string          `json:"effort"`
 			SandboxPolicy json.RawMessage `json:"sandboxPolicy"`
-			SandboxRaw    json.RawMessage `json:"sandbox"`
-			Permissions   json.RawMessage `json:"permissions"`
 			Model         string          `json:"model"`
 			ServiceTier   json.RawMessage `json:"serviceTier"`
 		} `json:"threadSettings"`
@@ -145,12 +144,25 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		c.checklist = codexChecklist{}
 		c.mu.Unlock()
 		n.notifyCodex()
+	case "thread/closed", "thread/archived":
+		c.mu.Lock()
+		if ev.ThreadID != "" && ev.ThreadID == c.threadID {
+			c.policy = nodekit.CodexPolicy{}
+			c.permissionControl = false
+			c.permissions.observe(codexPolicyReply{}, nil)
+		}
+		c.mu.Unlock()
+		n.notifyCodex()
 	case "thread/settings/updated":
 		c.mu.Lock()
 		// An out-of-band policy change invalidates the thread acknowledgement.
-		hasAny := ev.Settings.Approval != nil || ev.Settings.SandboxPolicy != nil || ev.Settings.SandboxRaw != nil || ev.Settings.Permissions != nil
+		hasAny := ev.Settings.ApprovalPolicy != nil || ev.Settings.SandboxPolicy != nil || ev.Settings.Sandbox != nil || ev.Settings.Permissions != nil || ev.Settings.Profile != nil || ev.Settings.Reviewer != ""
 		if hasAny {
 			c.policy = nodekit.CodexPolicy{}
+			if ev.ThreadID != "" && ev.ThreadID == c.threadID {
+				c.permissions.settings(ev.Settings.codexPolicyReply, ev.Settings.SandboxPolicy)
+				c.configuredEffort = ev.Settings.Effort
+			}
 		}
 		c.speedModel = firstNonEmpty(ev.Settings.Model, c.speedModel)
 		if tier := codexServiceTier(ev.Settings.ServiceTier); tier != "" {

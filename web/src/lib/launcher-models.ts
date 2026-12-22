@@ -60,6 +60,7 @@ export interface AgentModel {
   /** An ID the user typed before that ran here, remembered on the hub for this computer and launcher (#1644): listed
    *  after the agent's own, most recent first, with no efforts (not known). It can be forgotten. */
   custom?: boolean;
+  no_effort?: boolean;
   /** Exact catalog reference price in USD per one million tokens, when the hub knows it. */
   price?: PanelPrice;
   /** The other spellings the hub folded into this row: they run the same model with the same context window here (Claude
@@ -365,11 +366,12 @@ export function effortChoices(
   const id = model || followed.model;
   const m = (id ? listedModel(list.models, id) : undefined) ?? (id ? undefined : defaultModel(list.models));
   // Server-supplied effort_options are authoritative and rendered verbatim without per-agent filtering.
-  if (m && !m.custom && m.effort_options !== undefined) {
+  if (m?.no_effort) return [];
+  if (m && m.effort_options !== undefined) {
     return m.effort_options.map((o) => o.id);
   }
   // a typed ID (listed as typed before, or not at all): what it takes is not known
-  const raw = m && !m.custom ? (m.efforts ?? []) : unknown;
+  const raw = m && (!m.custom || m.efforts?.length) ? (m.efforts ?? []) : unknown;
   if (descEfforts?.length) {
     const allowed = new Set<string>(descEfforts);
     return raw.filter((e) => allowed.has(e));

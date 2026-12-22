@@ -345,3 +345,15 @@ func TestRuntimeSummaryOriginCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeSummaryKeepsPermissionTargetSeparate(t *testing.T) {
+	s := proto.Session{PermissionMode: proto.ModeBypass, PendingInteractions: 1}
+	s.SetPendingPermission(proto.ModeDefault, true)
+	s.SetPendingChanges(nil, &proto.QueuedModel{Model: "next"})
+	b, err := json.Marshal(RuntimeSummary(s))
+	for _, fragment := range []string{`"permission_mode":"bypassPermissions"`, `"pending_permission_mode":"default"`, `"permission_change_failed":true`, `"pending_model":`, `"pending_interactions":1`} {
+		if err != nil || !strings.Contains(string(b), fragment) {
+			t.Fatalf("missing %s: %s %v", fragment, b, err)
+		}
+	}
+}

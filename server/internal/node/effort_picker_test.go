@@ -139,9 +139,9 @@ func TestTuiSetEffortClosesAPickerThatComesUpLate(t *testing.T) {
 	if open {
 		t.Fatal("the late picker was left open")
 	}
-	// The Esc sent when the picker was not seen reached the box; the second one closed the picker once it showed.
-	if !slices.EqualFunc(keys, [][]string{{"esc"}, {"esc"}}, slices.Equal[[]string]) {
-		t.Fatalf("keys %v, want the Esc as before, and one more once the picker showed", keys)
+	// Only a visible picker, never an unseen dialog, receives Esc.
+	if !slices.EqualFunc(keys, [][]string{{"esc"}}, slices.Equal[[]string]) {
+		t.Fatalf("keys %v, want one Esc once the picker showed", keys)
 	}
 }
 

@@ -590,7 +590,7 @@ on-demand model panel, not the everyday Assistant home (#6887).
   hover, keyboard focus, and touch. The strip takes up no room when empty. `FileTiles` loads its tile body on the
   first remote attachment.
 - Web bottom row (#5324, cindy's toolbar at the owner's request; cindy wins over this section's earlier rules for it):
-  `[+][permission picker] … [model pill][Stop][voice][send / queue / stop]`. The + and the picker are bare 30 px round
+  `[+][permission picker] … [model pill including effort where supported][Stop][voice][send / queue / stop]`. The + and the picker are bare 30 px round
   controls that show the model pill's frame (`line-strong` border, `hover` fill) on hover or while open; the action is one
   dark 28 px circle (`ink` fill, `surface` icon, 40% when it can't be pressed): a filled plane for Send (**Queue message**
   while the Agent works or needs you), a 10 px square for Stop (never red), round voice in an idle empty box, the main
@@ -610,7 +610,7 @@ on-demand model panel, not the everyday Assistant home (#6887).
   The Assistant panel lists other directions under Directions when their conversation or linked Agent is known (#29051).
   A pick inserts the same inline chip as a session reference and sends it with the user's words and attachments to their current chat.
 - Web permission picker (#5324, `PermissionPicker.tsx`): the mode's symbol (14 px), its name (13 px, truncates) and a
-  chevron; Full access tints the words `red`, Auto-review `mode-acts`; under a 300 px composer (a 320 px phone) only
+  chevron; Full access at rest stays neutral, a pending change or failure uses `red`, Auto-review `mode-acts`; under a 300 px composer (a 320 px phone) only
   the symbol. A mode not reported yet is named by no value: the raised hand and "Permission mode", no tooltip (#5756). Its menu is the shared `Menu` (300 px) with each mode's symbol, name and check; descriptions are tooltips
   (`MenuItem.tip`), except a disabled row's reason and a row asking again, which stay under the name.
 - Permission mode names on every client (#10363) come from `spec/fixtures/permission-modes/names.json`: Default
@@ -2176,8 +2176,13 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   effort; the engine's name in its place when the engine changes; the tooltip "Current: …" over "Next message: …"),
   disabled (50% opacity, no pointer), and a label (not a button) where nothing can be switched. The click keeps the caret
   in the message box. The name omits a parenthetical effort already shown by the pill and retains context sizes.
+- Existing Claude Code and Codex conversations and Agents use one model pill: the model opens the full panel;
+  tapping effort or pressing Arrow Down opens just its level column. An explicit compact placement keeps
+  the combined presentation. On narrow cards, keep the engine mark or pending clock and prioritize the model and
+  effort over a repeated launcher label. Keep the actual permission on the left; confirm Full access separately.
+  A pending or failed downgrade must name the permission still in effect above the composer, even on touch screens.
 - Agent launcher label (#10248): when the session reports its launcher, the existing pill says **launcher · model**,
-  using the same launcher name as its model-panel row. Both the launcher and abbreviated model stay visible at phone
+  using the same launcher name as its model-panel row. Outside the split presentation, both the launcher and abbreviated model stay visible at phone
   width, truncating within the existing capsule; the full names remain in its tooltip and spoken label. The existing
   engine mark stays. A queued switch shows its target launcher with the clock, while the tooltip retains current and
   next setups. An unknown launcher keeps the model-only label and compact fallback. This label correction applies to

@@ -13,6 +13,7 @@ import (
 )
 
 type Sessions struct {
+	edits     sync.Map // session id -> modeEdit; mutations under Execution().Writes()
 	execution *sessionexec.Directory
 	execOnce  sync.Once
 	life      sessionexec.Queue

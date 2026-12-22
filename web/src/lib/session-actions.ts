@@ -136,8 +136,15 @@ function launcherDefault(): ModeOption {
  *  fewer than two, for a Persona conversation, and where Claude Code's chips stand (`hasModes`). */
 export function listedModesOf(s: Session | undefined): string[] | undefined {
   const modes = s?.capabilities?.permission_modes;
+  if (s && nativeCodexModes(s)) return modes?.length ? modes : undefined;
   if (!s || s.assistant || hasModes(s) || !modes || modes.length < 2) return undefined;
   return modes;
+}
+
+// Unlike a launcher-backed provider, the native app-server restores a restricted workspace.
+// A single advertised choice can restore that boundary when the last change is unconfirmed.
+export function nativeCodexModes(s: Session): boolean {
+  return s.agent === "codex" && s.source_kind !== "runtime";
 }
 
 /** The listed mode `s` runs in: the one it reports when listed, else its own (`default`): no mode reported is its own. */
@@ -147,6 +154,13 @@ export function listedModeNow(s: Session, listed: string[]): string {
 
 /** A listed mode's name and description: its own approval is "Launcher default", Full access says it can be switched
  *  back (a switch, unlike Claude Code's start-only Full access), the rest as Claude Code names them. */
+export function sessionModeOption(id: string, session?: Session): ModeOption {
+  if (id === "default" && session && nativeCodexModes(session)) {
+    return { id, title: t("chat-sessiondialogs.permission_workspace"), detail: t("chat-sessiondialogs.permission_workspace_detail") };
+  }
+  return listedModeOption(id);
+}
+
 export function listedModeOption(id: string): ModeOption {
   if (id === "default") return launcherDefault();
   if (id === BYPASS_MODE) return { id, title: t("lib-session-actions.mode_bypass_permissions"), detail: t("lib-session-actions.mode_bypass_listed_detail") };

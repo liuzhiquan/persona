@@ -4,8 +4,10 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -65,7 +67,7 @@ func TestCodexEffortOnAJoinedPane(t *testing.T) {
 	if !slices.Equal(s.Efforts, codexEffortLevels) || s.PermissionMode != "" {
 		t.Fatalf("joined: efforts %v mode %q", s.Efforts, s.PermissionMode)
 	}
-	if err := n.setModes(ctx, remoteRaw, "plan", ""); err == nil || !strings.Contains(err.Error(), "只能改思考强度") {
+	if err := n.setModes(ctx, remoteRaw, "plan", ""); refusalCode(err) != proto.CodeModesUnsupported {
 		t.Fatalf("a permission mode: %v", err)
 	}
 	if err := n.setModes(ctx, remoteRaw, "plan", "high"); err == nil {
@@ -120,8 +122,8 @@ func TestCodexEffortPendingGoesWithTheNextTurn(t *testing.T) {
 	if f.count("thread/settings/update") != 1 || pendingOf(n, remoteRaw) != "low" {
 		t.Fatalf("not pending: %d %q", f.count("thread/settings/update"), pendingOf(n, remoteRaw))
 	}
-	if s := paneRow(t, n, remoteRaw); s.Effort != "low" {
-		t.Fatalf("row effort %q", s.Effort)
+	if s := paneRow(t, n, remoteRaw); s.Effort == "low" || s.PendingEffort == nil || *s.PendingEffort != "low" {
+		t.Fatalf("row effort %q pending %v", s.Effort, s.PendingEffort)
 	}
 	if err := n.send(ctx, remoteRaw, "while it works", nil, sendOpts{}); err != nil {
 		t.Fatal(err)
@@ -474,11 +476,11 @@ func TestCodexAppServerModelSwitchAndPendingFallback(t *testing.T) {
 	if _, _, _, err := n.setModelAndModes(ctx, remoteRaw, "beta/gpt-5-pro", "", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := n.setModelAndModes(ctx, remoteRaw, "", "", "xhigh", false, nil); err != nil {
-		t.Fatal(err)
+	if reply, err := request(t, n, "session.modes", map[string]any{"session_id": remoteRaw, "effort": "xhigh"}); err != nil || reply["applied"] != "queued" || reply["pending_effort"] != "xhigh" {
+		t.Fatalf("pending receipt: %v %v", reply, err)
 	}
-	if s := paneRow(t, n, remoteRaw); s.Model != "beta/gpt-5-pro" || s.Effort != "xhigh" {
-		t.Fatalf("pending row: model=%q effort=%q", s.Model, s.Effort)
+	if s := paneRow(t, n, remoteRaw); s.Model != "acme/gpt-5-pro" || s.Effort != "medium" || s.PendingModelValue() == nil || s.PendingModelValue().Model != "beta/gpt-5-pro" || s.PendingEffort == nil || *s.PendingEffort != "xhigh" {
+		t.Fatalf("pending row: model=%q effort=%q pending=%+v", s.Model, s.Effort, s.PendingModelValue())
 	}
 	if err := n.send(ctx, remoteRaw, "run next turn", nil, sendOpts{}); err != nil {
 		t.Fatal(err)
@@ -526,7 +528,194 @@ func TestCodexAppServerPendingNoEffortModelClearsThreadEffort(t *testing.T) {
 	if _, _, _, err := n.setModelAndModes(ctx, remoteRaw, "gamma/o4", "", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s := paneRow(t, n, remoteRaw); s.Model != "gamma/o4" || s.Effort != "medium" {
-		t.Fatalf("row after switching from no-effort model to gamma/o4: model=%q effort=%q, want gamma/o4 / medium", s.Model, s.Effort)
+	if s := paneRow(t, n, remoteRaw); s.Model != "no-effort-model" || s.Effort != "" || s.PendingModelValue() == nil || s.PendingModelValue().Model != "gamma/o4" {
+		t.Fatalf("queued gamma/o4 replaced active model=%q effort=%q", s.Model, s.Effort)
+	}
+}
+
+func permissionPane(t *testing.T) (*Node, *remoteFixture, *codexRemote) {
+	t.Helper()
+	n, f, c := effortPane(t)
+	connectPermissionThread(t, f, c, remoteRaw)
+	return n, f, c
+}
+
+func connectPermissionThread(t *testing.T, f *remoteFixture, c *codexRemote, id string) {
+	t.Helper()
+	f.mu.Lock()
+	f.response = func(method string, p map[string]any) (any, bool) {
+		switch method {
+		case "configRequirements/read":
+			return map[string]any{"requirements": nil}, true
+		case "thread/resume":
+			return map[string]any{"thread": map[string]any{"id": p["threadId"]}, "model": "first", "reasoningEffort": "low", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "workspaceWrite", "networkAccess": false, "writableRoots": []string{f.home}, "excludeSlashTmp": true, "excludeTmpdirEnvVar": true}}, true
+		case "thread/settings/update":
+			if len(p) == 1 {
+				return map[string]any{}, true
+			}
+			f.push(map[string]any{"method": "thread/settings/updated", "params": map[string]any{"threadId": p["threadId"], "threadSettings": map[string]any{"model": "second", "effort": "high", "approvalPolicy": p["approvalPolicy"], "approvalsReviewer": "user", "sandboxPolicy": p["sandboxPolicy"]}}})
+		}
+		return nil, false
+	}
+	f.mu.Unlock()
+	if err := c.join(t.Context(), id, true); err != nil {
+		t.Fatal(err)
+	}
+	if owner, thread, ok := c.n.codexEffortThread(id); !ok || owner != c || !thread.permissions.supported {
+		t.Fatal("native support not established")
+	}
+}
+
+func permissionWrites(f *remoteFixture) []map[string]any {
+	var writes []map[string]any
+	for _, params := range f.sent("thread/settings/update") {
+		if len(params) > 1 {
+			writes = append(writes, params)
+		}
+	}
+	return writes
+}
+
+func TestCodexAgentPermissionExternalIsolation(t *testing.T) {
+	n := remoteTestNode(t)
+	n.modes = map[string]sessionModes{}
+	home := t.TempDir()
+	f, c := connectRemoteFixture(t, n, home, "one", remoteRaw, remoteOther)
+	id := n.registerCodex(home, remoteRaw, "")
+	other := n.registerCodex(home, remoteOther, "")
+	connectPermissionThread(t, f, c, id)
+	connectPermissionThread(t, f, c, other)
+	before := threadOf(c, remoteOther).permissions
+	if _, err := request(t, n, "session.modes", map[string]any{"session_id": id, "permission_mode": proto.ModeBypass, "model": "second", "effort": "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if current := threadOf(c, remoteRaw); current.permissions.current.mode() != proto.ModeBypass || current.model != "second" || current.effort != "high" {
+		t.Fatal("native settings not confirmed on selected thread")
+	}
+	if _, err := request(t, n, "session.modes", map[string]any{"session_id": id, "permission_mode": proto.ModeDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if got := threadOf(c, remoteOther).permissions; !got.current.matches(before.current) || got.revision != before.revision || got.current.mode() != proto.ModeDefault {
+		t.Fatal("other thread was affected")
+	}
+	if calls := permissionWrites(f); len(calls) != 2 || calls[0]["threadId"] != remoteRaw || calls[1]["threadId"] != remoteRaw {
+		t.Fatalf("updates=%v", calls)
+	}
+
+}
+
+func TestCodexAgentPermissionRoundTrip(t *testing.T) {
+	n, f, c := permissionPane(t)
+	before := threadOf(c, remoteRaw).permissions.current
+	if row := paneRow(t, n, remoteRaw); row.PermissionMode != proto.ModeDefault || row.Capabilities.PermissionModes != proto.PermissionModeSetOf(proto.ModeDefault, proto.ModeBypass) {
+		t.Fatalf("missing native permission choices: %+v mode=%q", row.Capabilities, row.PermissionMode)
+	}
+	c.mu.Lock()
+	c.asks["waiting"] = &remoteAsk{thread: remoteRaw, cancel: func() {}}
+	active := c.threads[remoteRaw]
+	active.turn = "existing"
+	active.status = proto.StatusBlocked
+	c.threads[remoteRaw] = active
+	c.mu.Unlock()
+	_, err := request(t, n, "session.modes", map[string]any{"session_id": remoteRaw, "permission_mode": proto.ModeBypass, "model": "second", "effort": "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := paneRow(t, n, remoteRaw); row.PermissionMode != proto.ModeBypass || row.Model != "second" || row.Effort != "high" {
+		t.Fatalf("confirmed settings missing: %s %s %s", row.PermissionMode, row.Model, row.Effort)
+	}
+	if err := n.setModes(t.Context(), remoteRaw, proto.ModeDefault, ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := permissionWrites(f)
+	if len(calls) != 2 || calls[0]["threadId"] != remoteRaw || calls[0]["model"] != "second" || calls[0]["effort"] != "high" || calls[0]["approvalPolicy"] != "never" || !reflect.DeepEqual(calls[0]["sandboxPolicy"], map[string]any{"type": "dangerFullAccess"}) {
+		t.Fatalf("upgrade: %v", calls)
+	}
+	if len(calls[1]) != 3 || calls[1]["approvalPolicy"] != before.approval || !reflect.DeepEqual(calls[1]["sandboxPolicy"], before.sandbox) || !threadOf(c, remoteRaw).permissions.current.matches(before) {
+		t.Fatalf("failed to restore exact sandbox: %v", calls[1])
+	}
+	if !c.hasThreadAsk(remoteRaw) || threadOf(c, remoteRaw).turn != "existing" || f.count("turn/start")+f.count("turn/steer")+f.count("turn/interrupt")+f.count("turn/settings/update") != 0 {
+		t.Fatal("changing settings interfered with approval or current turn")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.replies) != 0 {
+		t.Fatal("answered an approval")
+	}
+}
+
+func TestCodexAgentPermissionUnconfirmed(t *testing.T) {
+	n, f, c := permissionPane(t)
+	f.mu.Lock()
+	f.response = func(method string, p map[string]any) (any, bool) {
+		return map[string]any{"requirements": nil}, method == "configRequirements/read"
+	}
+	f.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := n.setModes(ctx, remoteRaw, proto.ModeBypass, ""); refusalCode(err) != proto.CodeModesCodexUnconfirmed {
+		t.Fatalf("empty response was not proof: %v", err)
+	}
+	if !threadOf(c, remoteRaw).permissions.uncertain || n.sendCodex(t.Context(), remoteRaw, "next", nil) == nil || f.count("turn/start") != 0 {
+		t.Fatal("unverified permissions allowed a turn")
+	}
+}
+
+func TestCodexAgentPermissionGuards(t *testing.T) {
+	for _, name := range []string{"managed", "readonly", "subagent", "missing", "sandbox", "profile", "unsupported"} {
+		t.Run(name, func(t *testing.T) {
+			n, f, c := permissionPane(t)
+			switch name {
+			case "managed":
+				f.mu.Lock()
+				f.response = func(method string, p map[string]any) (any, bool) {
+					return map[string]any{"requirements": map[string]any{"allowedSandboxModes": []string{"workspace-write"}}}, method == "configRequirements/read"
+				}
+				f.mu.Unlock()
+			case "readonly":
+				n.state.put(remoteRaw, sessionState{DispatchReadonly: true})
+			case "unsupported":
+				f.mu.Lock()
+				f.reject = "thread/settings/update"
+				f.rejectCode = -32601
+				f.mu.Unlock()
+			default:
+				c.mu.Lock()
+				th := c.threads[remoteRaw]
+				switch name {
+				case "missing":
+					th.permissions = codexThreadPermissions{}
+				case "subagent":
+					th.parent = remoteOther
+				case "sandbox":
+					th.permissions.current = codexNativePolicy{approval: "never", sandbox: map[string]any{"type": "readOnly"}}
+				case "profile":
+					th.permissions.observe(codexPolicyReply{Reviewer: "user", ApprovalPolicy: json.RawMessage(`"on-request"`), Profile: json.RawMessage(`{"id":"managed"}`)}, json.RawMessage(`{"type":"workspaceWrite"}`))
+				}
+				c.threads[remoteRaw] = th
+				c.mu.Unlock()
+			}
+			_, _, _, err := n.setModelAndModes(t.Context(), remoteRaw, "second", proto.ModeBypass, "high", false, nil)
+			if err == nil || pendingOf(n, remoteRaw) != "" || name != "unsupported" && len(permissionWrites(f)) != 0 {
+				t.Fatalf("unsafe request: %v, %v", err, permissionWrites(f))
+			}
+			if row := paneRow(t, n, remoteRaw); row.Capabilities != nil && row.Capabilities.PermissionModes != 0 {
+				t.Fatalf("unsafe capabilities: %+v", row.Capabilities)
+			}
+		})
+	}
+}
+
+func TestCodexSettingsReadbackMismatch(t *testing.T) {
+	n, f, _ := permissionPane(t)
+	f.mu.Lock()
+	f.response = func(method string, p map[string]any) (any, bool) {
+		return map[string]any{"thread": map[string]any{"id": remoteRaw, "model": "first", "reasoningEffort": "low"}}, method == "thread/read"
+	}
+	f.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, _, _, err := n.setModelAndModes(ctx, remoteRaw, "second", "", "high", false, nil); refusalCode(err) != proto.CodeModesCodexUnconfirmed {
+		t.Fatalf("ack without application: %v", err)
 	}
 }

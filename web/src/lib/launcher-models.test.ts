@@ -190,6 +190,9 @@ describe("思考强度", () => {
   });
 
   it("goes back to 跟随启动器 when the pick doesn't take it", () => {
+    const custom = { ...claude, models: [{ id: "known", name: "Known", custom: true, efforts: ["high"] }, { id: "fixed", name: "Fixed", custom: true, no_effort: true }] };
+    expect(effortChoices(custom, "known")).toEqual(["high"]);
+    expect(effortChoices(custom, "fixed")).toEqual([]);
     expect(fitEffort("max", effortChoices(claude, "gateway/glm-5.3"))).toBe("");
     expect(fitEffort("high", effortChoices(claude, "gateway/glm-5.3"))).toBe("high");
     expect(fitEffort("", all)).toBe("");

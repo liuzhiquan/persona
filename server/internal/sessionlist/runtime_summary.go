@@ -121,7 +121,7 @@ func RuntimeSummary(s proto.Session) runtimeRowSummary {
 		TurnError: proto.BoundedListText(s.TurnError, 180), TurnErrorKind: s.TurnErrorKind, TurnErrorCode: s.TurnErrorCode,
 		TurnErrorResetsAt: s.TurnErrorResetsAt, TurnErrorResumes: s.TurnErrorResumes,
 		PendingInteractions: s.PendingInteractions, UnseenResult: s.UnseenResult, Rev: s.Rev, Quiet: s.Quiet,
-		Model: s.Model, RequestedModel: s.RequestedModel, Effort: s.Effort, PendingEffort: s.PendingEffort, EffortChangeFailed: s.EffortChangeFailed,
+		PermissionMode: s.PermissionMode, BypassAvailable: s.BypassAvailable, Model: s.Model, RequestedModel: s.RequestedModel, Effort: s.Effort, Efforts: s.Efforts, PendingEffort: s.PendingEffort, EffortChangeFailed: s.EffortChangeFailed,
 		ContextTokens: s.ContextTokens, ContextWindow: s.ContextWindow,
 		ContextRestartRecommended: s.ContextRestartRecommended,
 		Hierarchy:                 s.Hierarchy, // folded_under, children, started_at: the child cards and the parent's state (#5120)
@@ -137,6 +137,9 @@ func RuntimeSummary(s proto.Session) runtimeRowSummary {
 		out.Hierarchy = &hierarchy
 	}
 	out.SetPendingChanges(nil, s.PendingModelValue())
+	if mode, failed := s.PendingPermission(); mode != "" {
+		out.SetPendingPermission(mode, failed)
+	}
 	if s.Work != nil {
 		out.Work = &proto.WorkState{Phase: s.Work.Phase, On: s.Work.On, Line: proto.BoundedListText(s.Work.Line, 180),
 			Running: s.Work.Running, NeedsYou: s.Work.NeedsYou, Failed: s.Work.Failed, DoneRecent: s.Work.DoneRecent,

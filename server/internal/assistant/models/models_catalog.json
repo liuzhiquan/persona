@@ -264,6 +264,7 @@
   },
   {
    "id": "claude-haiku-4-5",
+   "no_effort": true,
    "name": "Haiku 4.5",
    "context_window": 200000,
    "price": {

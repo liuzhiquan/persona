@@ -92,6 +92,14 @@ describe("actual Codex session effort and control availability", () => {
     expect(shownEffort(rowSetup(providers[0], model, state), model)).toBe("");
   });
 
+  it("sends a Codex model and its supported effort together, never an intermediate unsupported pair", () => {
+    const next = { ...catalog, models: [...catalog.models, { id: "other", name: "Other", efforts: ["low"] }] };
+    const s = { ...live, state: "needs_you", pending_interactions: 1, capabilities: { ...live.capabilities, model: true } } as Session;
+    expect(pickPlan(s, { provider: "cx", model: "other", effort: "low" }, () => next)).toEqual([{ model: "other", effort: "low" }]);
+    const waiting = { ...s, pending_model: { model: "other", effort: "low" } };
+    expect(pickPlan(waiting, { provider: "cx", model: "gpt-5.5", effort: "max" }, () => next)).toEqual([{ model: "gpt-5.5", effort: "max" }]);
+  });
+
   it("offers supported effort changes while Codex is working and explains next-turn scope", () => {
     const s = { ...live, state: "working", status: "working" } as Session;
     const { providers, state } = panelOf(s);
@@ -392,6 +400,16 @@ describe("a launcher of the other engine", () => {
 describe("a model picked while the Agent works (capabilities.model_queue, #38181)", () => {
   const caps = { read: true, send: true, model: true, model_queue: true };
   const working = (x: Partial<Session> = {}) => session({ status: "working", state: "working", capabilities: caps, ...x });
+  it("carries the latest effort to a compatible model without changing the active value", () => {
+    const s = working({ effort: "high", pending_effort: "low" });
+    const { providers, state } = sessionPanel(s, launchers, listOf);
+    const own = providers.find((p) => p.id === "claude")!;
+    const other = { id: "other", name: "Other", efforts: ["low", "high"] };
+    expect(state.current?.effort).toBe("high");
+    expect(rowSetup(own, other, state).effort).toBe("low");
+    expect(rowSetup(own, { ...other, efforts: ["high"] }, state).effort).toBeUndefined();
+    expect(rowSetup(own, other, state, { effort: "high" }).effort).toBe("high");
+  });
   it("waits for the turn to end: one queued request, and the panel takes picks", () => {
     expect(pickPlan(working(), { provider: "claude", model: "haiku", effort: "low" }, raw)).toEqual([{ model: "haiku", effort: "low", queue: true }]);
     expect(sessionPanel(working(), launchers, listOf).state.busy).toBeUndefined();

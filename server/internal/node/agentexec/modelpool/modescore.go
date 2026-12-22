@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/agentexec/builtin"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -268,8 +269,30 @@ var EffortPickerLevels = proto.EffortLevels
 // EffortPickerKeys moves the /effort picker from wherever it opened to a level: all the way left, then right.
 // From the left end (low) one stop right per level; the slider has stops past max (ultracode), so 6 lefts reach low.
 func EffortPickerKeys(effort string) []string {
+	return pickerKeys(EffortPickerLevels, effort)
+}
+
+// The actual slider may skip xhigh or stop at high. A narrow terminal can
+// truncate every label; use the legacy walk only without a readable row.
+func pickerLevels(text string) []string {
+	if i := strings.LastIndex(text, "Effort"); i >= 0 {
+		text = text[i:]
+	}
+	var levels []string
+	for _, word := range strings.Fields(text) {
+		if slices.Contains(EffortPickerLevels, word) && !slices.Contains(levels, word) {
+			levels = append(levels, word)
+		}
+	}
+	if len(levels) >= 3 && slices.Equal(levels[:3], EffortPickerLevels[:3]) {
+		return levels
+	}
+	return EffortPickerLevels
+}
+
+func pickerKeys(levels []string, effort string) []string {
 	keys := []string{"left", "left", "left", "left", "left", "left"}
-	for range slices.Index(EffortPickerLevels, effort) {
+	for range slices.Index(levels, effort) {
 		keys = append(keys, "right")
 	}
 	return keys
@@ -305,6 +328,12 @@ func EffortSliderConfirmKey(screenText string) string {
 // would save the level as the default, and Enter itself says "use this session only" when that is all it does (no
 // "s" then). A narrow pane wraps the footer, so it is read with the lines joined.
 func EffortPicker(screenText string) string {
+	// Narrow panes can put the workspace name in a rule under the footer.
+	// Only skip that final rule, never a question or a new input box.
+	screenText = strings.TrimSpace(screenText)
+	if i := strings.LastIndexByte(screenText, '\n'); i >= 0 && strings.HasPrefix(strings.TrimSpace(screenText[i+1:]), "──") {
+		screenText = screenText[:i]
+	}
 	switch EffortSliderConfirmKey(screenText) {
 	case "s":
 		return "session-slider"
@@ -314,15 +343,16 @@ func EffortPicker(screenText string) string {
 
 	flat := strings.Join(strings.Fields(screenText), " ")
 	switch {
-	case strings.Contains(flat, "for this session only"):
+	case strings.Contains(strings.ToLower(flat), "effort") && (strings.HasSuffix(flat, "for this session only · Esc to cancel") || strings.HasSuffix(flat, "for this session only (s)")):
 		return "list"
-	case strings.Contains(flat, "Effort") && strings.Contains(flat, "adjust") && strings.Contains(flat, "Enter to confirm"):
+	case strings.Contains(flat, "Effort") && strings.Contains(flat, "adjust") && strings.HasSuffix(flat, "Enter to confirm · Esc to cancel"):
 		return "slider"
 	}
 	return ""
 }
 
 // effortStatusRe matches Claude's effort indicator above the input box, even if the result text scrolled off.
+var effortAckRe = lazyre.New(`effort level to (low|medium|high|xhigh|max)\b`)
 var effortStatusRe = lazyre.New(`(?m)^[\t ]*[○◐●◉◈][\t ]+(low|medium|high|xhigh|max)[\t ]+·[\t ]+/effort[\t ]*\r?$`)
 
 // EffortOutcome reads what Claude Code printed once the picker closed. An effort set in the environment
@@ -331,20 +361,34 @@ var effortStatusRe = lazyre.New(`(?m)^[\t ]*[○◐●◉◈][\t ]+(low|medium|h
 func EffortOutcome(screenText, effort string) error {
 	flat := strings.Join(strings.Fields(screenText), " ")
 	if i := strings.LastIndex(flat, "CLAUDE_CODE_EFFORT_LEVEL="); i >= 0 {
-		v := strings.TrimRight(strings.Fields(flat[i+len("CLAUDE_CODE_EFFORT_LEVEL="):] + " ")[0], ".,;:")
+		fields := strings.Fields(flat[i+len("CLAUDE_CODE_EFFORT_LEVEL="):])
+		if len(fields) == 0 {
+			return i18n.ErrEnglish("assistant-models.err_effort_unsupported")
+		}
+		v := strings.TrimRight(fields[0], ".,;:")
 		if v != effort && strings.Contains(flat[i:], "overrides") {
+			if !slices.Contains(EffortPickerLevels, v) {
+				return i18n.ErrEnglish("assistant-models.err_effort_unsupported")
+			}
 			return fmt.Errorf("这台电脑设了 CLAUDE_CODE_EFFORT_LEVEL=%s（Claude 的 settings.json 的 env 或启动器里），它优先于会话里改的值，要改得先去掉它", v)
 		}
 	}
-	if status := effortStatusRe.FindStringSubmatch(screenText); status != nil && (effort == EffortAuto || status[1] == effort) {
-		return nil
+	// A new CLI acknowledgement may appear below the previous footer (or
+	// a newer footer below an older acknowledgement). Trust the last one.
+	acks := effortAckRe.FindAllStringSubmatchIndex(screenText, -1)
+	statuses := effortStatusRe.FindAllStringSubmatchIndex(screenText, -1)
+	var last []int
+	if len(acks) != 0 {
+		last = acks[len(acks)-1]
 	}
-	if effort == EffortAuto {
-		if strings.Contains(flat, "effort level to ") {
+	if len(statuses) != 0 && (last == nil || statuses[len(statuses)-1][0] > last[0]) {
+		last = statuses[len(statuses)-1]
+	}
+	if last != nil {
+		if effort == EffortAuto || screenText[last[2]:last[3]] == effort {
 			return nil
 		}
-	} else if strings.Contains(flat, "effort level to "+effort) || strings.Contains(flat, "● "+effort+" ") || strings.Contains(flat, "◈ "+effort+" ") {
-		return nil
+		return i18n.ErrEnglish("assistant-models.err_effort_unsupported")
 	}
 	return fmt.Errorf("思考强度可能没改成 %s，请在终端里确认", effort)
 }

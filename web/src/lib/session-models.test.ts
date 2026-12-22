@@ -148,8 +148,7 @@ describe("the providers of an Agent's chat", () => {
     expect(state.recommended).toEqual(["cx"]);
     expect(state.busy).toBeUndefined();
     expect(pickPlan(s, { provider: "cx", model: "beta/gpt-5-pro", effort: "xhigh" }, () => multiCodex)).toEqual([
-      { model: "beta/gpt-5-pro" },
-      { effort: "xhigh" },
+      { model: "beta/gpt-5-pro", effort: "xhigh" },
     ]);
   });
 });

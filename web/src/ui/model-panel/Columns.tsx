@@ -238,9 +238,12 @@ export function LauncherColumn({
   );
 }
 
-export function LevelColumn({ row, disabled, onLevel, all, showPrice, waiting }: {
+export function LevelColumn({ focused, queued, note: context, row, disabled, onLevel, all, showPrice, waiting }: {
   /** The model under the pointer, else the one that runs, else the list's first; none: nothing to show. */
-  row?: PanelRow;
+  row?: Pick<PanelRow, "model" | "setup">;
+  focused?: boolean;
+  queued?: boolean;
+  note?: string;
   disabled: boolean;
   onLevel: (effort: string) => void;
   /** Every level the engine and channel offer (four-dimension picker): the ones this model doesn't take are listed greyed with why. */
@@ -256,14 +259,14 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice, waiting }:
   const levels = model && own.length && !model.variants && all?.some((e) => !own.includes(e)) ? [...own, ...all.filter((e) => !own.includes(e))] : own;
   const shown = row && model ? shownEffort(row.setup, model) : "";
   // "auto" is no effort of its own: the model decides, as before one was set (#26534)
-  const now = shown === AUTO_EFFORT ? "" : shown;
-  const note = model?.effortUnavailable || model?.effortNote;
+  const now = queued || shown === AUTO_EFFORT ? "" : shown;
+  const note = context || model?.effortUnavailable || model?.effortNote;
   // with no effort set and none the model recommends, the current choice is the model's own default: said and ticked
-  const unset = Boolean(model && levels.length > 0 && !model.variants && !model.defaultEffort);
+  const unset = Boolean(!focused && model && levels.length > 0 && !model.variants && !model.defaultEffort);
   return (
     // the levels' group and, after it, the model's price: they keep their height (*:shrink-0), so a model with more
     // levels and a price than the column holds scrolls rather than squeezing a level's reason line over the next entry
-    <div data-panel-levels className="flex w-[156px] shrink-0 flex-col overflow-y-auto overscroll-contain border-l border-line p-1.5 *:shrink-0">
+    <div data-panel-levels className={cx("flex shrink-0 flex-col overflow-y-auto overscroll-contain p-1.5 *:shrink-0", focused ? "w-full" : "w-[156px] border-l border-line")}>
       <div role="group" aria-label={t("ui-modelpanel.effort")} className="flex flex-col gap-px">
         {/* the title on a line of its own, and under it the model the levels are for (a provider's Default row: the
             model it runs), never cut into "Thinking effort see…" (#26534) */}

@@ -2198,7 +2198,11 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 			}
 			// And the effort it runs, so follow-up turns do not silently clear it to "".
 			if e, _ := p["effort"].(string); strings.TrimSpace(e) == "" {
-				if effort := strings.TrimSpace(c.Effort); effort != "" {
+				// A mode-only edit without a model pick lives on the node. Do not
+				// echo the old active effort over it as the next turn is admitted.
+				if c.PendingEffort != nil && !c.EffortChangeFailed {
+					p["effort"] = *c.PendingEffort
+				} else if effort := strings.TrimSpace(c.Effort); effort != "" {
 					p["effort"] = effort
 				}
 			}

@@ -395,6 +395,10 @@ export interface Session {
   pending_switch?: PendingSwitch;
   /** A model picked while it works, for after this turn (`capabilities.model_queue`, #38181). */
   pending_model?: QueuedModel;
+  pending_permission_mode?: string;
+  permission_change_failed?: boolean;
+  pending_effort?: string;
+  effort_change_failed?: boolean;
   /** The model its transcript says answered, which a gateway may name otherwise than the one asked for. */
   model?: string;
   /** A Persona-managed session: the last model ID its process was started with, "" its launcher's default; absent from

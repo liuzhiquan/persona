@@ -64,6 +64,9 @@ func (n *Node) closeEffortPicker(ctx context.Context, pane string) error {
 			return err
 		}
 		if effortPickerShown(screen.Plain(s)) {
+			if (modesPaneDriver{n: n}).AwaitingInput(pane) {
+				return dialogRefusal(screen.Plain(s))
+			}
 			gone = time.Time{}
 			if err := n.sendKeys(cctx, pane, "esc"); err != nil {
 				return err

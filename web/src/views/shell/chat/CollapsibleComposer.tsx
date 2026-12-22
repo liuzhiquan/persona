@@ -24,6 +24,7 @@ import { onDraftEvent, useLeftDraft, useQuotes } from "../../../lib/drafts";
 import { draftText } from "../../../lib/inline-mentions";
 import { useContexts } from "../../../lib/links";
 import { NARROW, useMedia } from "../../../lib/viewport";
+import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 
 export interface CollapsibleComposerProps {
@@ -42,6 +43,8 @@ export interface CollapsibleComposerProps {
    * have a resolved model; the summary itself returns null when the model is unknown.
    */
   modelSummary?: ReactNode;
+  foldedPermission?: ReactNode;
+  foldedModel?: ReactNode;
   collapsedAction?: ReactNode;
   children: (ctx: { collapsed: boolean; autoFocus: boolean; top: ReactNode }) => ReactNode;
 }
@@ -57,6 +60,8 @@ export function CollapsibleComposer({
   top,
   hideTopWhenCollapsed,
   modelSummary,
+  foldedPermission,
+  foldedModel,
   collapsedAction,
   children,
 }: CollapsibleComposerProps) {
@@ -322,6 +327,7 @@ export function CollapsibleComposer({
     </div>
   ), [collapsible, hideTop, loadingDraft, top]);
 
+  const hasSettings = Boolean(foldedModel || foldedPermission);
   return (
     <div
       data-collapsible-composer
@@ -350,19 +356,25 @@ export function CollapsibleComposer({
       )}
       {collapsible && topSlot}
       {effectiveCollapsed && (
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 py-1">
+        <div className="@container/composer mx-auto flex w-full max-w-3xl items-center gap-1 py-1">
           <button
             type="button"
             data-composer-collapsed-bar
+            aria-label={hasSettings ? t("chat-composer.expand_composer") : undefined}
             disabled={disabled}
             onClick={() => expand(true)}
-            className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-card border border-line bg-surface px-3 text-left text-xs text-ink-3 shadow-hairline transition-colors hover:border-line-2 hover:bg-hover hover:text-ink disabled:opacity-60"
+            className={cx("flex h-9 min-w-0 items-center gap-2 rounded-card border border-line bg-surface text-left text-xs text-ink-3 shadow-hairline transition-colors hover:border-line-2 hover:bg-hover hover:text-ink disabled:opacity-60",
+              hasSettings ? "w-9 flex-none justify-center" : "flex-1 px-3")}
           >
-            <Icon name="edit" size={13} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 flex-1 truncate">{placeholder?.trim() || t("chat-composer.expand_composer")}</span>
-            {modelSummary}
-            <Icon name="chevronUp" size={13} className="shrink-0 text-ink-3" />
+            <Icon name="pencil" size={15} className="shrink-0 text-ink-3" />
+            {!hasSettings && <>
+              <span className="min-w-0 flex-1 truncate">{placeholder?.trim() || t("chat-composer.expand_composer")}</span>
+              {modelSummary}
+              <Icon name="chevronUp" size={13} className="shrink-0 text-ink-3" />
+            </>}
           </button>
+          {foldedPermission}
+          {foldedModel && <span className="ml-auto flex min-w-0 items-center gap-1">{foldedModel}</span>}
           {collapsedAction}
         </div>
       )}

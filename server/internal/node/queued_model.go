@@ -34,6 +34,24 @@ type queuedModel struct {
 	PID          int    `json:"pid,omitempty"`
 	ProcessStart string `json:"process_start,omitempty"`
 	ModelApplied bool   `json:"model_applied,omitempty"`
+	// Non-nil after /model opened its own confirmation. Never type it twice
+	// or answer the question. A negative offset means there was no transcript.
+	ConfirmationOffset *int64 `json:"confirmation_offset,omitempty"`
+}
+
+func (q *queuedModel) activeOn(n *Node, id, pane string) bool {
+	return q.Error == "" && time.Since(q.At) <= switchMaxAge && q.Pane == pane && n.sameTerminalProcess(id, q.PID, q.ProcessStart)
+}
+
+func (n *Node) sameTerminalProcess(id string, pid int, start string) bool {
+	if pid <= 0 {
+		return true
+	}
+	if !processAlive(pid, start) {
+		return false
+	}
+	hooked, mark := n.hooks.Process(id)
+	return hooked <= 0 || hooked == pid && (mark == "" || start == "" || start == mark)
 }
 
 func (q *queuedModel) failed(reason string) *queuedModel {
@@ -150,26 +168,67 @@ func (n *Node) queuedModelModes(ctx context.Context, id, model, effort string, c
 	}
 	st, _ := n.state.get(id)
 	current := cmp.Or(n.shownModel(id, n.transcriptModel(id)), st.Model)
-	if current != "" && (current == model || current == n.claudeModelArg(st.Launcher, model)) {
-		return n.cancelQueuedModel(id, pending), nil
+	resolved, err := n.resolveClaudeModelArg(ctx, st.Launcher, model)
+	if err != nil {
+		return nil, err
 	}
-	q := &queuedModel{QueuedModel: proto.QueuedModel{Model: model, Effort: effort, At: time.Now().UTC()}, Pane: a.PaneID}
+	q := &queuedModel{QueuedModel: proto.QueuedModel{Model: model, At: time.Now().UTC()}, Pane: a.PaneID}
 	q.PID, q.ProcessStart = n.liveClaudeProcess(ctx, id)
-	if modelAtRest(a.AgentStatus) && !n.isDriving(id) && !n.restarting(id) {
+	// Field-wise replacement. Never inherit a failed request, or a pick made
+	// for another Claude that happened to run in the same pane.
+	if pending != nil && pending.activeOn(n, id, a.PaneID) {
+		effort = cmp.Or(effort, pending.Effort)
+		if pending.Model == model && (pending.ConfirmationOffset != nil || pending.ModelApplied) {
+			// A submitted command stays bound to its original process. An
+			// updated effort must not replay the model or its confirmation.
+			q.ConfirmationOffset = pending.ConfirmationOffset
+			q.ModelApplied = pending.ModelApplied
+			q.PID, q.ProcessStart = pending.PID, pending.ProcessStart
+		}
+	}
+	share := n.switches()
+	change := share.effortChange(id)
+	if !change.failed && change.pane == a.PaneID && change.sameProcess(n, id) {
+		effort = cmp.Or(effort, change.target)
+	}
+	if err := n.validateTerminalEffort(ctx, id, resolved, effort); err != nil {
+		return nil, err
+	}
+	q.Effort = effort
+	if current != "" && (current == model || current == resolved) {
+		if effort == "" {
+			return n.cancelQueuedModel(id, pending), nil
+		}
+		// Reselecting the current model cancels only the model dimension.
+		n.cancelQueuedModel(id, pending)
+		var waits bool
+		if err := n.setTerminalEffort(ctx, id, a.PaneID, effort, &waits, false); err != nil {
+			return nil, err
+		}
+		n.notifySessionsSoon()
+		if waits {
+			return map[string]any{"queued": true, "pending_effort": effort}, nil
+		}
+		return map[string]any{"ok": true, "changed": true}, nil
+	}
+	share.setEffortChange(id, effortChange{})
+	if modelAtRest(a.AgentStatus) && !n.isDriving(id) && !n.restarting(id) && !n.terminalAwaitingInput(id) {
+		if q.ModelApplied {
+			model = ""
+		}
 		_, changed, applied, err := n.setModelAndModes(ctx, id, model, "", effort, false, q)
-		if changed || err == nil {
+		if !queuedModelWaits(err) {
 			n.putQueuedModel(id, nil)
 			n.clearQueuedModelRetry(id)
 			n.notifySessionsSoon()
-		}
-		if err == nil {
+			if err != nil {
+				return nil, err
+			}
 			answer := n.modesAnswer(id, "", applied)
 			answer["changed"] = changed
 			return answer, nil
 		}
-		if changed || rpcCode(err) != "agent_busy" {
-			return nil, err
-		}
+		q.ModelApplied = q.ModelApplied || changed
 	}
 	n.putQueuedModel(id, q)
 	s := n.switches()
@@ -286,6 +345,11 @@ func (n *Node) refreshQueuedModelAgent(ctx context.Context, id, pane string) (ho
 	return a, nil
 }
 
+func terminalInputHeld(text string) bool {
+	hint, _ := nodekit.SendNowOffer(text)
+	return hint != "" || strings.Contains(text, "Press up to edit queued messages") || screen.Choosing(text) || screen.ParseDialog(text) != nil
+}
+
 func (n *Node) queuedModelInputReady(ctx context.Context, id, pane string, q *queuedModel) (string, error) {
 	if q.Pane != pane || q.PID > 0 && !processAlive(q.PID, q.ProcessStart) {
 		return "", errQueuedModelGone
@@ -297,7 +361,7 @@ func (n *Node) queuedModelInputReady(ctx context.Context, id, pane string, q *qu
 	if err != nil {
 		return "", unreadBoxRefusal()
 	}
-	if screen.Choosing(text) {
+	if n.terminalAwaitingInput(id) || screen.Choosing(text) || screen.ParseDialog(text) != nil {
 		return "", dialogRefusal(text)
 	}
 	a, live := n.agent(id)
@@ -305,9 +369,7 @@ func (n *Node) queuedModelInputReady(ctx context.Context, id, pane string, q *qu
 		pid > 0 && q.PID > 0 && (pid != q.PID || q.ProcessStart != "" && start != "" && start != q.ProcessStart) {
 		return "", errQueuedModelGone
 	}
-	hint, _ := nodekit.SendNowOffer(text)
-	if !modelAtRest(a.AgentStatus) || n.isDriving(id) || n.restarting(id) || n.agentsListRefusal(id) != nil || hint != "" ||
-		strings.Contains(text, "Press up to edit queued messages") {
+	if !modelAtRest(a.AgentStatus) || n.isDriving(id) || n.restarting(id) || n.agentsListRefusal(id) != nil || terminalInputHeld(text) {
 		return "", errQueuedModelBusy()
 	}
 	return text, ctx.Err()
@@ -320,6 +382,7 @@ func (n *Node) applyQueuedModelLocked(ctx context.Context, id string) error {
 		return nil
 	}
 	defer n.switches().modesInput.Take(id)()
+	n.applyTerminalPermission(ctx, id)
 	q := n.queuedModelOf(id)
 	if q == nil || ctx.Err() != nil {
 		return nil
@@ -347,13 +410,19 @@ func (n *Node) applyQueuedModelLocked(ctx context.Context, id string) error {
 		n.backoffQueuedModel(id, q)
 		return nil
 	}
-	if !modelAtRest(a.AgentStatus) || n.agentsListRefusal(id) != nil {
+	if !modelAtRest(a.AgentStatus) || n.agentsListRefusal(id) != nil || n.terminalAwaitingInput(id) {
 		n.backoffQueuedModel(id, q)
 		return nil
+	}
+	if err := n.validateTerminalEffort(ctx, id, q.Model, q.Effort); err != nil {
+		n.settleQueuedModel(id, q, false, err)
+		return err
 	}
 	// Claim the pick before typing. A cancel that acquires the lock after a
 	// successful application sees no queued change.
 	n.putQueuedModel(id, nil)
+	attempt := *q // a command may add a confirmation offset; published picks are immutable
+	q = &attempt
 	model := q.Model
 	if q.ModelApplied {
 		model = ""
@@ -379,6 +448,9 @@ func (n *Node) settleQueuedModel(id string, q *queuedModel, changed bool, err er
 }
 
 func queuedModelWaits(err error) bool {
+	if err == nil {
+		return false
+	}
 	switch rpcCode(err) {
 	case screen.InputDraft, screen.DialogOpen, "agent_busy":
 		return true

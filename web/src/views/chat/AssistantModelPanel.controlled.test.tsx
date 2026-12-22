@@ -99,7 +99,8 @@ vi.mock("../../lib/conversation-switch", async (importOriginal) => ({
   prepareConversationSwitch: (...args: unknown[]) => mocks.prepareConversationSwitch(...args),
   submitConversationSwitch: (...args: unknown[]) => mocks.submitConversationSwitch(...args),
 }));
-vi.mock("./SessionDialogs", () => ({
+vi.mock("./SessionDialogs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./SessionDialogs")>()),
   setServiceTier: (...args: unknown[]) => mocks.setServiceTier(...args),
 }));
 
@@ -683,6 +684,9 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     expect(mocks.assistantSetup).toHaveBeenCalled();
     expect(mocks.conversationSwitchState).toHaveBeenCalledWith({ machine_id: "example-machine", session_id: "example-conv" });
 
+    // The real store exposes the optimistic row until a newer server snapshot replaces it.
+    mocks.upsertSession.mockImplementationOnce((row: Session) => { mocks.getSession.mockReturnValue(row); });
+    mocks.upsertSession.mockImplementationOnce((row: Session) => { mocks.getSession.mockReturnValue(row); });
     // Default keepPick error rolls back session and toasts
     await expect(mocks.panelProps!.onPick({ provider: "claude", model: "opus", effort: "high" })).resolves.toBe(false);
     expect(mocks.api).toHaveBeenCalledWith("/assistant/conversations/example-conv/model", {

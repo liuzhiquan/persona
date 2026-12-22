@@ -360,6 +360,7 @@ func (n *Node) linkCodexSidesIn(list []proto.Session, pass *codexListPass) {
 		}
 	}
 	linkSideSessions(list, parents)
+	n.codexPendingRows(list)
 }
 
 // querySQLite runs q against a SQLite database with the system sqlite3 and decodes the json rows into into

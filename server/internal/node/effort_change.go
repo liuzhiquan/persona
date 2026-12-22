@@ -1,8 +1,11 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -16,6 +19,12 @@ type effortChange struct {
 	target string
 	pane   string
 	failed bool
+	pid    int
+	start  string
+}
+
+func (c effortChange) sameProcess(n *Node, id string) bool {
+	return n.sameTerminalProcess(id, c.pid, c.start)
 }
 
 type terminalEffort struct {
@@ -81,26 +90,40 @@ func (n *Node) setTerminalEffort(ctx context.Context, id, pane, effort string, p
 			return n.noPaneForModes(id)
 		}
 		share := n.switches()
+		if q := n.queuedModelOf(id); q != nil && q.activeOn(n, id, pane) {
+			if err := n.validateTerminalEffort(ctx, id, q.Model, effort); err != nil {
+				return err
+			}
+			next := *q
+			next.Effort, next.At = effort, time.Now().UTC()
+			n.putQueuedModel(id, &next)
+			share.setEffortChange(id, effortChange{})
+			*pending = true
+			return nil
+		}
 		if change := share.effortChange(id); change.target != "" {
 			if _, current := n.modesOf(id); current == effort {
 				share.setEffortChange(id, effortChange{})
 				return nil
 			}
 		}
-		// A /effort picker left open holds the terminal (blocked): closed here, the change goes in now instead of
-		// waiting for a turn that is not running.
-		if a.AgentStatus == proto.StatusBlocked {
-			if closed, err := n.strayEffortPicker(ctx, pane); err != nil {
+		if err := n.validateTerminalEffort(ctx, id, "", effort); err != nil {
+			return err
+		}
+		wait := !modelAtRest(a.AgentStatus) || n.restarting(id)
+		if !wait {
+			wait, err = n.terminalDialog(ctx, id, pane)
+			if err != nil {
 				return err
-			} else if closed {
-				a.AgentStatus = proto.StatusIdle
 			}
 		}
-		if a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone {
-			share.setEffortChange(id, effortChange{target: effort, pane: pane})
+		if wait {
+			pid, start := n.agentProcess(id)
+			share.setEffortChange(id, effortChange{target: effort, pane: pane, pid: pid, start: start})
 			*pending = true
 			return nil
 		}
+		share.setEffortChange(id, effortChange{})
 	} else if live && a.AgentStatus == proto.StatusBlocked {
 		if queuedModel {
 			return errQueuedModelBusy() // a queued pick waits for the dialog to go (queued_model.go)
@@ -119,6 +142,9 @@ func (n *Node) setTerminalEffort(ctx context.Context, id, pane, effort string, p
 		return fmt.Errorf("Agent 正在工作，这一轮结束后再改思考强度")
 	}
 
+	if n.terminalAwaitingInput(id) {
+		return errQueuedModelBusy()
+	}
 	if err := n.driveTerminalEffort(ctx, id, pane, effort); err != nil {
 		return err
 	}
@@ -127,10 +153,13 @@ func (n *Node) setTerminalEffort(ctx context.Context, id, pane, effort string, p
 		share.confirmTerminalEffort(id, pane, effort)
 		if n.state != nil {
 			n.state.update(id, func(st *sessionState) bool {
-				if st.AppEffort == "" || st.AppEffort == effort {
+				if st.ModelEffort == effort && (st.AppEffort == "" || st.AppEffort == effort) {
 					return false
 				}
-				st.AppEffort, st.ModelEffort = effort, effort
+				st.ModelEffort = effort
+				if st.AppEffort != "" {
+					st.AppEffort = effort
+				}
 				return true
 			})
 		}
@@ -175,7 +204,7 @@ func (n *Node) effortPaneStillLive(ctx context.Context, id, pane string) bool {
 
 func (n *Node) wakeEffortChange(s *proto.Session) {
 	if s.PendingEffort != nil && !s.Starting && (s.PaneID == "" ||
-		!s.EffortChangeFailed && (s.Status == proto.StatusIdle || s.Status == proto.StatusDone)) {
+		!s.EffortChangeFailed && modelAtRest(s.Status)) {
 		go n.tryEffortChange(s.SessionID)
 	}
 }
@@ -192,12 +221,17 @@ func (n *Node) tryEffortChange(id string) {
 		return
 	}
 	defer unlockEffort()
+	ctx, cancel := context.WithTimeout(context.Background(), switchProbeWait)
+	defer cancel()
+	n.applyTerminalEffort(ctx, id)
+}
+
+func (n *Node) applyTerminalEffort(ctx context.Context, id string) {
+	share := n.switches()
 	change := share.effortChange(id)
 	if change.target == "" || share.inFlight(id) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), switchProbeWait)
-	defer cancel()
 	h, _, err := n.paneHost(change.pane)
 	if err != nil {
 		share.setEffortChange(id, effortChange{})
@@ -209,23 +243,28 @@ func (n *Node) tryEffortChange(id string) {
 	}
 	a, live := n.agent(id)
 	switch {
-	case !live || a.PaneID != change.pane || a.Agent != "claude":
+	case !live || a.PaneID != change.pane || a.Agent != "claude" || !change.sameProcess(n, id):
 		share.setEffortChange(id, effortChange{})
 		n.notifyEffortChange()
 		return
-	case change.failed || a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone:
+	case change.failed || !modelAtRest(a.AgentStatus) || n.terminalAwaitingInput(id) || n.agentsListRefusal(id) != nil:
 		return
-	case n.checkPaneFor(ctx, change.pane, "claude", sendOpts{readBox: true, boxByCaller: true}) != nil: // tuiSetEffort reads the box
-		err = fmt.Errorf("Claude Code's prompt is not available")
 	default:
-		err = n.driveTerminalEffort(ctx, id, change.pane, change.target)
+		err = n.checkPaneFor(ctx, change.pane, "claude", sendOpts{readBox: true, boxByCaller: true})
+		if err == nil {
+			err = n.validateTerminalEffort(ctx, id, "", change.target)
+		}
+		if err == nil {
+			err = n.setTerminalEffort(ctx, id, change.pane, change.target, nil, true)
+		}
+		if rpcCode(err) == screen.DialogOpen || rpcCode(err) == "agent_busy" {
+			return
+		}
 	}
 	if err != nil {
 		n.logf("session %s: queued effort change failed: %v", id, err)
 		change.failed = true
 		share.setEffortChange(id, change)
-	} else {
-		share.confirmTerminalEffort(id, change.pane, change.target)
 	}
 	n.notifyEffortChange()
 }
@@ -262,4 +301,83 @@ func (n *Node) paneDialogRefusal(ctx context.Context, pane string) error {
 		return dialogRefusal(screen.Plain(s))
 	}
 	return refusal(screen.DialogOpen, dialogMessage, map[string]any{"delivered": "none"})
+}
+
+// The target model (not the one still running) determines the permitted levels.
+// A CLI without a catalog is checked against the picker it actually opens.
+func (n *Node) validateTerminalEffort(ctx context.Context, id, model, effort string) error {
+	if effort == "" {
+		return nil
+	}
+	unsupported := func(runtime string, levels []string) error {
+		return refusal("bad_request", i18n.T(i18n.From(ctx), "assistant-execution.refusal_effort_unsupported", i18n.Args{
+			"runtime": runtime, "effort": effort, "supported": strings.Join(levels, ", "),
+		}), nil)
+	}
+	if pid, _ := n.agentProcess(id); pid > 0 {
+		const key = "CLAUDE_CODE_EFFORT_LEVEL"
+		if forced := managedLauncherProcessEnv(pid)[key]; forced != "" && forced != effort {
+			if !slices.Contains(proto.EffortLevels, forced) {
+				return unsupported(key, nil)
+			}
+			return unsupported(key, []string{forced})
+		}
+	}
+	st, _ := n.state.get(id)
+	if model == "" {
+		model = cmp.Or(n.shownModel(id, n.transcriptModel(id)), st.Model)
+	}
+	launcher := cmp.Or(st.Launcher, "claude")
+	trim := func(id string) string { return strings.TrimSuffix(id, "[1m]") }
+	model = trim(n.claudeModelArg(launcher, model))
+	missing := func(levels []string) bool {
+		return effort != effortAuto && len(levels) != 0 && !slices.Contains(levels, effort)
+	}
+	if l, ok := n.managedLauncher(launcher); ok {
+		model = cmp.Or(model, trim(l.Model))
+		for _, m := range l.Models {
+			if trim(m.ID) == model && (m.NoEffort || missing(m.Efforts)) {
+				return unsupported(model, m.Efforts)
+			}
+		}
+	}
+	// Claude Code 2.1.347 lists and acknowledges xhigh on Sonnet 4.6 but
+	// actually sends high. Neither an empty catalog nor that acknowledgement
+	// establishes support. Check the resolved id as well as literal picks.
+	checkCLI := func(id string) error {
+		if effort == effortAuto {
+			return nil
+		}
+		switch trim(id) {
+		case "claude-sonnet-4-6", "claude-opus-4-6":
+			if effort == "xhigh" {
+				return unsupported(model, []string{"low", "medium", "high", "max"})
+			}
+		case "claude-opus-4-5":
+			if effort == "xhigh" || effort == "max" {
+				return unsupported(model, []string{"low", "medium", "high"})
+			}
+		case "claude-haiku-4-5":
+			return unsupported(model, nil)
+		}
+		return nil
+	}
+	if err := checkCLI(model); err != nil {
+		return err
+	}
+	// Never launch a catalog probe while holding the terminal input lock.
+	if catalog, ok := n.cachedLauncherModels(launcher, "claude"); ok && model != "" {
+		for _, m := range catalog.Models {
+			if trim(m.ID) != model && trim(m.Resolved) != model {
+				continue
+			}
+			if err := checkCLI(m.Resolved); err != nil {
+				return err
+			}
+			if missing(m.Efforts) {
+				return unsupported(model, m.Efforts)
+			}
+		}
+	}
+	return nil
 }

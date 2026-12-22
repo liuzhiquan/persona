@@ -102,10 +102,12 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 
 	appliedChanges := agentwait.FormatAgentModesChanges(c.PermissionMode, a.Model, a.Effort, effPerm)
 	s.logf("agent_modes %s on %s: %s (from %s)", short(c.SessionID), am.ID, appliedChanges, short(self))
-	if reply.Changed != nil && !*reply.Changed && reply.Applied != "restart" && reply.PendingEffort == "" && !reply.Queued {
+	if reply.Changed != nil && !*reply.Changed && reply.Applied != "restart" && reply.Applied != "queued" && reply.PendingEffort == "" && !reply.Queued {
 		return fmt.Sprintf("%s on %s already matched (%s): nothing changed.", agentLabel(c), am.Name, appliedChanges), nil
 	}
-	if notes := agentwait.AgentModesNotes(reply.Applied, reply.PendingEffort, reply.Queued); len(notes) > 0 {
+	// A Codex pane can acknowledge a next-turn selection with applied alone.
+	queuedPick := reply.Queued || (reply.Applied == "queued" && effPerm == "" && c.Agent == "codex")
+	if notes := agentwait.AgentModesNotes(reply.Applied, reply.PendingEffort, queuedPick); len(notes) > 0 {
 		return fmt.Sprintf("Updated %s on %s: %s (%s).", agentLabel(c), am.Name, appliedChanges, strings.Join(notes, "; ")), nil
 	}
 	return fmt.Sprintf("Updated %s on %s: %s.", agentLabel(c), am.Name, appliedChanges), nil

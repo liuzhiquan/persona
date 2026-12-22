@@ -58,13 +58,14 @@ type switchShare struct {
 	// Node whose state has loaded takes them (to); delivering while drain gives them to it, one batch after another,
 	// so a record written meanwhile goes after the ones before it.
 	// restarts: the restarts in another permission mode waiting for a session's turn to end (mode_restart.go).
-	restarts   map[string]*modeRestart
-	efforts    map[string]effortChange   // queued terminal effort changes (effort_change.go)
-	confirmed  map[string]terminalEffort // last confirmed effort of a managed Claude pane
-	modesInput sessionexec.Queue         // serializes terminal mode and effort changes across hub connections
-	held       map[string]sessionState
-	to         sessionexec.ConnectionRef[switchEndpoint]
-	delivering bool
+	restarts    map[string]*modeRestart
+	permissions map[string]terminalPermission
+	efforts     map[string]effortChange   // queued terminal effort changes (effort_change.go)
+	confirmed   map[string]terminalEffort // last confirmed effort of a managed Claude pane
+	modesInput  sessionexec.Queue         // serializes terminal mode and effort changes across hub connections
+	held        map[string]sessionState
+	to          sessionexec.ConnectionRef[switchEndpoint]
+	delivering  bool
 }
 
 // lateSwitch: its session's row, its stretch's id in the thread's history (an Antigravity pane's names its conversation).

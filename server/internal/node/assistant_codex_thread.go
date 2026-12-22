@@ -128,13 +128,11 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		params["developerInstructions"] = dev
 	}
 	var res struct {
-		Model          string          `json:"model"`
-		ServiceTier    json.RawMessage `json:"serviceTier"`
-		ApprovalPolicy json.RawMessage `json:"approvalPolicy"`
-		Sandbox        struct {
-			Type string `json:"type"`
-		} `json:"sandbox"`
-		Thread struct {
+		Model       string          `json:"model"`
+		ServiceTier json.RawMessage `json:"serviceTier"`
+		codexPolicyReply
+		ReasoningEffort string `json:"reasoningEffort"`
+		Thread          struct {
 			ID   string `json:"id"`
 			Path string `json:"path"`
 		} `json:"thread"`
@@ -167,6 +165,8 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			return err
 		}
 	}
+	var sandbox struct{ Type string }
+	_ = json.Unmarshal(res.Sandbox, &sandbox)
 	if writeBoundary {
 		if res.Thread.ID == "" {
 			return errors.New("Codex did not return a thread id for the main conversation write hook")
@@ -180,7 +180,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		if err := json.Unmarshal(res.ApprovalPolicy, &approval); err != nil || approval != "on-request" {
 			return errors.New("Codex did not attest the main conversation's approval policy")
 		}
-		if params["sandbox"] == "workspace-write" && res.Sandbox.Type != "workspaceWrite" {
+		if params["sandbox"] == "workspace-write" && sandbox.Type != "workspaceWrite" {
 			return errors.New("Codex did not attest the main conversation's workspace sandbox")
 		}
 	}
@@ -210,7 +210,12 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			return err
 		}
 	}
+	control := (!resume || rawID == res.Thread.ID) && c.p.agent == "codex" && !c.p.guest && c.p.origin != originInbox && !writeBoundary && res.native(res.Sandbox).mode() != "" && c.unmanagedPermissions(ctx) && c.supportsThreadSettings(ctx, res.Thread.ID)
 	c.mu.Lock()
+	c.permissions = codexThreadPermissions{}
+	c.permissions.observe(res.codexPolicyReply, res.Sandbox)
+	c.permissionControl = control
+	c.configuredEffort = res.ReasoningEffort
 	c.threadID = res.Thread.ID
 	if !resume && c.p.agent == "codex" {
 		c.title = nodekit.NewCodexThreadTitle(c.threadID, c.call)
@@ -219,7 +224,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	c.policy = nodekit.CodexPolicy{}
 	if !resume || rawID == res.Thread.ID {
 		spec := codexPolicySpec(mode)
-		c.policy = nodekit.ConfirmThread(sessionID, c.threadID, mode, spec.approval, spec.turnType, res.ApprovalPolicy, res.Sandbox.Type)
+		c.policy = nodekit.ConfirmThread(sessionID, c.threadID, mode, spec.approval, spec.turnType, res.ApprovalPolicy, sandbox.Type)
 	}
 	c.speedModel = res.Model
 	c.serviceTier = codexServiceTier(res.ServiceTier)
@@ -289,6 +294,134 @@ func codexSandboxPolicy(mode, memDir string) map[string]any {
 	return codexPolicySpec(mode).sandboxPolicy(memDir)
 }
 
+// Validate the live Codex model, not the launcher's name or the model of
+// the previous rollout. A stopped conversation is checked again at delivery.
+func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort string) error {
+	n.mu.Lock()
+	p := n.processes.Session(id)
+	n.mu.Unlock()
+	st, _ := n.state.get(id)
+	if mode != "" && (st.DispatchReadonly || st.IsSubagent || st.Guest != nil || st.Origin == originInbox || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode)) {
+		return codexPermissionUnavailable(ctx)
+	}
+	if p == nil || p.agent != "codex" || p.cx == nil || !p.alive() {
+		if mode == proto.ModeBypass || mode == proto.ModeDefault {
+			return codexPermissionUnavailable(ctx)
+		}
+		return nil
+	}
+	p.mu.Lock()
+	execution := p.model
+	p.mu.Unlock()
+	if mode != "" && (p.guest || p.origin == originInbox || (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.writeLaunchPolicy)) {
+		return codexPermissionUnavailable(ctx)
+	}
+	if err := p.cx.checkModelEffort(execution.Model, effort); err != nil {
+		return err
+	}
+	if mode == proto.ModeBypass || mode == proto.ModeDefault || mode == "" && effort != "" {
+		return p.cx.setAssistantPermission(ctx, mode, effort, execution.Model)
+	}
+	return nil
+}
+
+// A native queue can start the next turn without a Persona turn/start.
+// Set its policy before recording a pick, never by steering or answering a card.
+func (c *codexConn) setAssistantPermission(ctx context.Context, mode, effort, model string) error {
+	c.mu.Lock()
+	thread, control, prior := c.threadID, c.permissionControl, c.permissions
+	active := c.turnID != "" || len(c.asks) > 0
+	closed := c.closed
+	c.mu.Unlock()
+	if closed || prior.uncertain && mode != proto.ModeDefault {
+		return codexPermissionUnavailable(ctx)
+	}
+	if !control {
+		// An idle process before its first handshake can still receive its
+		// launch settings. An incomplete native reply is not a launch.
+		if mode != "" && (prior.revision != 0 || active) {
+			return codexPermissionUnavailable(ctx)
+		}
+		return nil
+	}
+	if thread == "" || prior.current.mode() == "" || effort == effortAuto {
+		return codexPermissionUnavailable(ctx)
+	}
+	if mode != "" && !c.unmanagedPermissions(ctx) {
+		c.mu.Lock()
+		c.permissionControl = false
+		c.mu.Unlock()
+		return codexPermissionUnavailable(ctx)
+	}
+	target := prior.current
+	if mode != "" {
+		target = prior.target(mode)
+	}
+	c.mu.Lock()
+	if c.closed || c.threadID != thread || c.permissions.revision != prior.revision || c.permissions.changed != nil {
+		c.mu.Unlock()
+		return codexPermissionUnavailable(ctx)
+	}
+	if !prior.uncertain && prior.current.matches(target) && (effort == "" || effort == c.configuredEffort && (model == "" || model == c.speedModel)) {
+		if mode != "" {
+			c.permissions.picked = mode
+		}
+		c.mu.Unlock()
+		return nil
+	}
+	changed := make(chan struct{})
+	c.permissions.changed = changed
+	c.mu.Unlock()
+	params := map[string]any{"threadId": thread}
+	if mode != "" {
+		params["approvalPolicy"], params["sandboxPolicy"] = target.approval, target.sandbox
+	}
+	if effort != "" {
+		params["effort"] = effort
+		if model != "" {
+			params["model"] = model
+		}
+	}
+	call, cancel := context.WithTimeout(ctx, codexEffortTimeout)
+	defer cancel()
+	err := c.updateAndWait(call, params, changed, c.p.exited)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.permissions.changed = nil
+	var rejected *codexError
+	if errors.As(err, &rejected) {
+		if !c.permissions.current.matches(prior.current) {
+			c.permissions.uncertain = true
+			return codexSettingsUnknown(ctx)
+		}
+		if rejected.Code == -32601 {
+			c.permissionControl = false
+		}
+		return refusal("codex_refused", rejected.Error(), nil)
+	}
+	c.permissions.uncertain = err != nil || c.threadID != thread || c.closed || !c.permissions.current.matches(target) || (effort != "" && (c.configuredEffort != effort || model != "" && model != c.speedModel))
+	if c.permissions.uncertain {
+		return codexSettingsUnknown(ctx)
+	}
+	if mode != "" {
+		c.permissions.picked = mode
+	}
+	return nil
+}
+
+func (c *codexConn) checkModelEffort(model, effort string) error {
+	if effort == "" || effort == effortAuto {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	model = firstNonEmpty(model, c.speedModel)
+	if c.models[model].levels == nil {
+		return codexEffortRefusal(codexEffortLevels, effort)
+	}
+	return checkCodexStartEffort(c.models, model, effort)
+}
+
 // deliver starts an idle thread or sends a follow-up to the active thread.
 // live is the optional <persona-context> block (assistant_context.go).
 func (c *codexConn) deliver(ctx context.Context, live, text string, images []proto.Image, skills ...assistantskills.Entry) error {
@@ -311,6 +444,10 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	for _, p := range paths {
 		input = append(input, map[string]any{"type": "localImage", "path": p})
 	}
+	if c.p.agent == "codex" {
+		c.p.settingsMu.Lock()
+		defer c.p.settingsMu.Unlock()
+	}
 	c.p.mu.Lock()
 	sessionID := c.p.id
 	execution := c.p.model
@@ -321,8 +458,18 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	c.mu.Lock()
 	thread, turn := c.threadID, c.turnID
 	waiting := len(c.asks) != 0
+	permissions := c.permissions
 	c.mu.Unlock()
+	if permissions.uncertain {
+		return codexSettingsUnknown(ctx)
+	}
 	mode := n.codexPermissionMode(sessionID)
+	if permissions.picked != "" && mode == permissions.picked && permissions.current.mode() != mode {
+		return codexSettingsUnknown(ctx)
+	}
+	if c.p.agent == "codex" && n.isDispatchReadonly(sessionID) && !codexModeIsReadOnly(mode) {
+		return codexPermissionUnavailable(ctx)
+	}
 	if c.p.agent == "codex" && c.p.codexRoutine != execution.codexRoutineScope(mode) {
 		return errAssistantOriginBusy
 	}
@@ -357,6 +504,10 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	if mode != "" {
 		approval, _ := codexPolicy(mode)
 		params["approvalPolicy"], params["sandboxPolicy"] = approval, codexSandboxPolicy(mode, c.memDir)
+		// Do not widen a restored workspace on the first Persona-started turn.
+		if mode == permissions.picked {
+			params["approvalPolicy"], params["sandboxPolicy"] = permissions.current.approval, permissions.current.sandbox
+		}
 	}
 	if writeBoundary && !codexModeIsReadOnly(mode) { // a read-only turn writes nothing: no roots to look up
 		params["approvalPolicy"], params["approvalsReviewer"] = "on-request", "user"
@@ -370,6 +521,11 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	}
 	if model != "" {
 		params["model"] = model
+	}
+	if c.p.agent == "codex" {
+		if err := c.checkModelEffort(model, effort); err != nil {
+			return err
+		}
 	}
 	if effort != "" && effort != effortAuto { // auto: the model's own default, which is no effort at all for Codex
 		params["effort"] = effort

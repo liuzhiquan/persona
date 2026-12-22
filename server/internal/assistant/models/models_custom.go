@@ -174,7 +174,7 @@ func ListsModel(res proto.LauncherModels, model string) bool {
 }
 
 // WithCustomModels adds the ids remembered for launcher name on machine to its /model list, after its own entries
-// and without the ones it lists itself (custom: true; no efforts: they are not known). A list of a launcher that takes
+// and without the ones it lists itself (custom: true; exact catalog levels when known). A list of a launcher that takes
 // no typed model is left as it is.
 func (c *Component) WithCustomModels(ctx context.Context, machine, name string, res proto.LauncherModels) proto.LauncherModels {
 	if proto.IsExternalLauncher(name) || !takesTypedModel(res) {
@@ -199,7 +199,15 @@ func (c *Component) WithCustomModels(ctx context.Context, machine, name string, 
 	for _, id := range custom {
 		if !seen[id] {
 			seen[id] = true
-			models = append(models, proto.AgentModel{ID: id, Name: id, Description: desc, Custom: true})
+			m := proto.AgentModel{ID: id, Name: id, Description: desc, Custom: true}
+			// A manually entered ID can still name a known model. Do not infer a restriction from an older generation.
+			if res.Agent == "" || res.Agent == "claude" {
+				if row, ok := CatalogModel(id); ok && row.InheritedFrom == "" {
+					m.Efforts = catalogClaudeEfforts(id)
+					m.NoEffort = row.NoEffort
+				}
+			}
+			models = append(models, m)
 		}
 	}
 	res.Models = models
