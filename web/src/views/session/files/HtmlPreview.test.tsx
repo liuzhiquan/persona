@@ -274,4 +274,21 @@ describe("HtmlPreview with scripts and network on", () => {
     expect(frame()?.getAttribute("srcdoc")).toContain('href="../../notes/a.css"');
     expect(host.textContent).toContain(t("session-files-htmlpreview.missing", { count: 1 }));
   });
+
+  it("reads a file again without within, on purpose, when the computer cannot confine the read", async () => {
+    const page = '<html><head><link rel="stylesheet" href="../css/x.css"></head><body>hi</body></html>';
+    const fetched = vi.fn(async (input: RequestInfo | URL) => String(input).includes("within=")
+      ? new Response(JSON.stringify({ error: "needs a redeploy", code: "node_outdated" }), { status: 409, headers: { "Content-Type": "application/json" } })
+      : new Response("h1 { color: green }", { headers: { "Content-Type": "text/css" } }));
+    vi.stubGlobal("fetch", fetched);
+    act(() => root.render(<HtmlPreview html={page} title="page" mid="m1" path="/home/user/project/site/index.html"
+                                       cwd="/home/user/project" home="/home/user" />));
+    const chip = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === t(label))!;
+    await act(async () => chip("session-files-htmlpreview.scripts").click());
+    await act(async () => chip("session-files-htmlpreview.network").click());
+    for (let i = 0; i < 50 && !frame()?.getAttribute("srcdoc")?.includes("green"); i++) await flush();
+    const urls = fetched.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("x.css"));
+    expect(urls.slice(-2).map((u) => u.includes("within="))).toEqual([true, false]);
+    expect(frame()?.getAttribute("srcdoc")).toContain("color: green");
+  });
 });

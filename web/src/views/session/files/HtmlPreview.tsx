@@ -65,7 +65,14 @@ export function HtmlPreview({
       const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
       const signal = AbortSignal.any([closed.signal, timeout.signal]);
       try {
-        const res = await fetchWithAuth(fileDownloadURL(mid, p, "", { within: scope?.roots.map((root) => root.folder) }), { signal });
+        const within = scope?.roots.map((root) => root.folder);
+        let res = await fetchWithAuth(fileDownloadURL(mid, p, "", { within }), { signal });
+        // On purpose: a computer whose Persona cannot confine the read answers 409 node_outdated, and the file is read
+        // as before. The preview never takes a read as confined: an older Persona server drops `within` without a word,
+        // so the read scope above decides what is asked for either way.
+        if (within && res.status === 409 && (await res.clone().json().catch(() => null))?.code === "node_outdated") {
+          res = await fetchWithAuth(fileDownloadURL(mid, p, ""), { signal });
+        }
         if (!res.ok) {
           await res.body?.cancel();
           return null;
