@@ -6,6 +6,7 @@ import Foundation
 /// left as they are, and so is a module script (`type="module"`): its own relative `import`s would resolve against a
 /// data: URL, so it loads from the page's address instead (`HTMLPageSite`, #38241). At most `maxFiles` files, each up to
 /// `maxFileBytes`, `maxTotalBytes` in all; what is past that, missing or unreadable stays a reference that does not load.
+/// With the page's scripts and network both on, only what its `HTMLReadScope` allows is read; the rest stays as written.
 public nonisolated enum HTMLResources {
     public static let maxFiles = 64
     public static let maxFileBytes = 8 << 20
@@ -82,9 +83,10 @@ public nonisolated enum HTMLResources {
         }
     }
 
-    /// The page with its files beside it read in; `dir` is the page's folder on the machine.
-    public static func inline(_ html: String, dir: String, fetch: @escaping Fetch) async -> Result {
-        let reader = Reader(fetch: fetch)
+    /// The page with its files beside it read in; `dir` is the page's folder on the machine. `scope`: only the files it
+    /// allows are read (scripts and network both on); nil reads any file beside the page, as with either switch off.
+    public static func inline(_ html: String, dir: String, scope: HTMLReadScope? = nil, fetch: @escaping Fetch) async -> Result {
+        let reader = Reader(fetch: fetch, scope: scope)
         var out = html
         // Style sheets first (a <link> becomes a <style> with its own references read in), then the attributes.
         for (tag, href) in matches(#"<link\b[^>]*>"#, in: out).compactMap({ t in attribute("href", in: t).map { (t, $0) } })
@@ -124,17 +126,24 @@ public nonisolated enum HTMLResources {
         return out
     }
 
-    /// Reads each file once, within the limits.
+    /// Reads each file once, within the limits and the scope.
     private actor Reader {
         let fetch: Fetch
+        let scope: HTMLReadScope?
         var cache: [String: Data?] = [:]
+        /// Paths the scope does not allow: never read, counted missing once, outside the file budget.
+        var refused: Set<String> = []
         var total = 0
         var loaded = 0
         var missing = 0
-        init(fetch: @escaping Fetch) { self.fetch = fetch }
+        init(fetch: @escaping Fetch, scope: HTMLReadScope?) { self.fetch = fetch; self.scope = scope }
 
         func data(_ path: String) async -> Data? {
             if let hit = cache[path] { return hit }
+            if let scope, !scope.reads(path) {
+                if refused.insert(path).inserted { missing += 1 }
+                return nil
+            }
             guard cache.count < HTMLResources.maxFiles, total < HTMLResources.maxTotalBytes else {
                 missing += 1
                 return nil

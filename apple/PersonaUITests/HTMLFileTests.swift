@@ -91,6 +91,32 @@ final class HTMLFileTests: XCTestCase {
         expectOn("opened again")
     }
 
+    /// A page in a subfolder that uses the style sheet and picture one folder up, inside the conversation's folder: with
+    /// scripts and network both on it reads them in as with both off, and looks the same.
+    @MainActor func testPageReadsFilesAboveItInsideTheConversationFolder() {
+        let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"]!
+        app = XCUIApplication()
+        let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        app.launchArguments = ["-pairURL", pair, "-tab", "dev", "-openSession", "macbook/a1f3c2d4-0000-4000-8000-000000000001",
+                               "-openFilePath", "docs/站点/首页.html", "-forgetHTMLPreviewChoices", "YES"]
+        app.launchPinned()
+        XCTAssertTrue(app.descendants(matching: .any)["file-html"].waitForExistence(timeout: 25), "the page did not open")
+        let read = NSPredicate(format: "label CONTAINS %@", "读入了同目录的 2 个文件")
+        XCTAssertTrue(app.staticTexts.matching(read).firstMatch.waitForExistence(timeout: 10), "the files one folder up were not read in")
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["站点首页"].waitForExistence(timeout: 10), "the page did not show")
+        sleep(1)
+        shot("above off")
+        allow("允许运行脚本")
+        allow("允许联网")
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["脚本运行了"].waitForExistence(timeout: 15), "the script did not run")
+        let on = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "脚本和网络都已打开")).firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 5), "the switches are not both on")
+        XCTAssertTrue(app.staticTexts.matching(read).firstMatch.waitForExistence(timeout: 10),
+                      "with scripts and network on, the files one folder up inside the conversation's folder were not read in")
+        sleep(1)
+        shot("above on")
+    }
+
     /// Turns a switch in the ⋯ menu on.
     @MainActor private func allow(_ name: String) {
         app.buttons["更多"].firstMatch.tap()

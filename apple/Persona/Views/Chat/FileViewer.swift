@@ -55,10 +55,10 @@ nonisolated extension APIClient {
     }
 
     /// A whole file's bytes (`/file/download`), for what is drawn from memory (images, PDFs); `maxBytes`: a bigger file
-    /// stops downloading there and fails.
-    func fileBytes(machine: String, path: String, cwd: String?, maxBytes: Int? = nil) async throws -> Data {
-        try await request("GET", "/api/v1/machines/\(machine)/file/download", query: ["path": path, "cwd": cwd ?? ""], timeout: 120,
-                          maxResponseBytes: maxBytes)
+    /// stops downloading there and fails. `within`: folders the computer confines the read to (an HTML page's files).
+    func fileBytes(machine: String, path: String, cwd: String?, within: [String] = [], maxBytes: Int? = nil) async throws -> Data {
+        try await request("GET", "/api/v1/machines/\(machine)/file/download", query: ["path": path, "cwd": cwd ?? ""],
+                          repeated: within.map { URLQueryItem(name: "within", value: $0) }, timeout: 120, maxResponseBytes: maxBytes)
     }
 }
 
@@ -429,8 +429,9 @@ struct FileViewer: View {
                 }
                 .themedPage()
             case .html where !page.showSource:
-                HTMLFileView(html: page.text ?? "", path: file.path, fetch: page.fetch,
-                             scripts: page.htmlScripts, network: page.htmlNetwork, onLink: openLink)
+                HTMLFileView(html: page.text ?? "", path: file.path, fetch: page.fetch(within:), cwd: ref.cwd,
+                             home: model.machine(ref.machineRef)?.home, scripts: page.htmlScripts, network: page.htmlNetwork,
+                             onLink: openLink)
             case .notebook where !page.showSource && page.notebook != nil:
                 if let notebook = page.notebook { NotebookFileView(notebook: notebook) }
             case .table where !page.showSource:
@@ -963,12 +964,13 @@ final class FileViewerModel {
 
     var text: String? { text_.isEmpty ? nil : text_.joined() }
     /// A file on the same machine by its absolute path (an HTML page's pictures and style sheets, `HTMLResources`, and
-    /// what its script asks for, `HTMLPageServer`), up to `HTMLResources.maxFileBytes`.
-    var fetch: HTMLResources.Fetch {
+    /// what its script asks for, `HTMLPageServer`), up to `HTMLResources.maxFileBytes`; the computer reads it only inside
+    /// `within` when that is not empty (`file/download`'s within; a computer that predates it reads it as before).
+    func fetch(within: [String]) -> HTMLResources.Fetch {
         let api = api, machine = ref.machineID, cwd = ref.cwd, inArchive = ref.entry != nil
         // A page from an archive: what it refers to is in the archive, not on the computer.
         return { path in
-            inArchive ? nil : try? await api?.fileBytes(machine: machine, path: path, cwd: cwd, maxBytes: HTMLResources.maxFileBytes)
+            inArchive ? nil : try? await api?.fileBytes(machine: machine, path: path, cwd: cwd, within: within, maxBytes: HTMLResources.maxFileBytes)
         }
     }
 

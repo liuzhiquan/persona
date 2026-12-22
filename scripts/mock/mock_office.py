@@ -346,6 +346,17 @@ SAMPLES = {
                          '<p><img src="https://example.com/chart.png" alt="远程图片（不会加载）" width="160" height="80"></p>'
                          '<p><a href="https://example.com/rain">详细数据</a></p>'
                          '<script>document.getElementById("state").textContent = "脚本运行了";</script></body></html>'),
+    # A page in a subfolder that uses the style sheet and picture one folder up: read in with scripts and network on too,
+    # since they are inside the conversation's folder (docs/apple/ios.md "File viewer").
+    "站点/首页.html": lambda: ('<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>站点首页</title>'
+                             '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                             '<link rel="stylesheet" href="../报告.css">'
+                             '<style>body{font:16px -apple-system,sans-serif;margin:20px;color:#1c1c1e}'
+                             '@media (prefers-color-scheme: dark){body{color:#eee;background:#111}}</style></head>'
+                             '<body><h1>站点首页</h1><p id="state">脚本没有运行</p>'
+                             '<p>标题的蓝色下划线来自上一级目录的样式表。</p>'
+                             '<p><img src="../雨.png" alt="上一级目录的图片" width="160" height="72"></p>'
+                             '<script>document.getElementById("state").textContent = "脚本运行了";</script></body></html>'),
     # A page its script builds (#38241): the rows from a JSON file, pictures set by the script, a module's relative import,
     # the chosen tab kept in localStorage; one check reads a file outside the page's folder, which must stay unreadable.
     "改版对比.html": lambda: COMPARE_PAGE,

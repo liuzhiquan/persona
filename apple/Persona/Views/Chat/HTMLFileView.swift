@@ -7,15 +7,28 @@ import WebKit
 /// opened the app's way instead). Files next to it (pictures, style sheets, fonts, scripts) are read from the machine
 /// through the hub and put into the page first (`HTMLResources`), so they show with the network off. The page is shown
 /// at an address of its own (`HTMLPageSite`, #38241), where what its script asks for beside it is read the same way.
+/// With scripts and network both on, only the files its `HTMLReadScope` allows are read, and the computer confines each
+/// read to those folders again (`within`); the page read in for other switches is never shown with these.
 struct HTMLFileView: View {
     let html: String
-    /// The page's path on the machine, and how to read a file there.
+    /// The page's path on the machine, and how to read a file there: confined to `within` (folders) when not empty.
     let path: String
-    let fetch: HTMLResources.Fetch
+    let fetch: (_ within: [String]) -> HTMLResources.Fetch
+    /// The conversation's folder and the computer's home folder, for `HTMLReadScope`.
+    var cwd: String? = nil
+    var home: String? = nil
     let scripts: Bool
     let network: Bool
     var onLink: (URL) -> Void
-    @State private var page: HTMLResources.Result?
+    @State private var page: Shown?
+
+    /// The page with its files read in, and whether that was for scripts and network both on.
+    private struct Shown {
+        let result: HTMLResources.Result
+        let open: Bool
+    }
+
+    private var open: Bool { scripts && network }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,15 +39,19 @@ struct HTMLFileView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Theme.Space.page)
                 .padding(.vertical, Theme.Space.s)
-            if let page {
-                IsolatedWebView(html: page.html, scripts: scripts, network: network, site: site, onLink: onLink)
+            if let page, page.open == open {
+                IsolatedWebView(html: page.result.html, scripts: scripts, network: network, site: site, onLink: onLink)
                     .id([String(scripts), String(network), path]) // the settings apply when a web view is made
                     .accessibilityIdentifier("file-html")
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: html) { page = await HTMLResources.inline(html, dir: dir, fetch: fetch) }
+        .task(id: [html, String(open)]) {
+            let scope = open ? HTMLReadScope(page: path, cwd: cwd, home: home) : nil
+            let result = await HTMLResources.inline(html, dir: dir, scope: scope, fetch: fetch(scope?.roots ?? []))
+            page = Shown(result: result, open: scope != nil)
+        }
     }
 
     private var dir: String { (path as NSString).deletingLastPathComponent }
@@ -42,7 +59,8 @@ struct HTMLFileView: View {
     private var site: HTMLPageServer.Site? {
         let folder = HTMLResources.resolve(dir, ".")
         let name = (path as NSString).lastPathComponent
-        return HTMLPageSite.address(of: (folder == "/" ? "" : folder) + "/" + name).map { .init(address: $0, folder: folder, fetch: fetch) }
+        return HTMLPageSite.address(of: (folder == "/" ? "" : folder) + "/" + name)
+            .map { .init(address: $0, folder: folder, fetch: fetch(open ? [folder] : [])) }
     }
 
     private var note: String {
@@ -52,7 +70,7 @@ struct HTMLFileView: View {
         case (false, true): String(localized: "Network on, scripts still off")
         case (true, true): String(localized: "Scripts and network are on")
         }
-        guard let page, page.loaded + page.missing > 0 else { return base }
+        guard let page = page?.result, page.loaded + page.missing > 0 else { return base }
         return page.missing > 0 ? String(localized: "\(base) · \(page.loaded) files from the same folder loaded, \(page.missing) missing")
             : String(localized: "\(base) · loaded \(page.loaded) files from the same folder")
     }
