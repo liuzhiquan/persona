@@ -84,31 +84,10 @@ func (s *Service) reviewWorktree(machine, cwd string) bool {
 	return false
 }
 
-// (docs/assistant/agent-work.md "Closeout"). A claim the hub disproved comes first, naming the claim; else what the
-// agent says is missing (else what it waits for, else what it did), behind "Not finished". In lang, the user's.
-func closeoutLine(c proto.Closeout, lang i18n.Lang) string {
-	if k := c.Checked; k != nil {
-		if c.Merged == proto.CloseoutYes && k.Merged == proto.CloseoutNo {
-			return i18n.T(lang, "assistant-agents_triage.closeout_not_merged")
-		}
-		if c.Deployed == proto.CloseoutYes && k.Deployed == proto.CloseoutNo {
-			return i18n.T(lang, "assistant-agents_triage.closeout_not_deployed")
-		}
-	}
-	text := cmpOr(c.Missing, c.Waiting)
-	if text == "" && len(c.Did) > 0 {
-		text = c.Did[0]
-	}
-	if text = oneLine(text); text == "" {
-		return i18n.T(lang, "assistant-agents_triage.closeout_not_finished")
-	}
-	return clip(i18n.T(lang, "assistant-agents_triage.closeout_not_finished_text", i18n.Args{"text": text}), 60)
-}
-
 // unfinished gives a work state that has a closeout and no phase its list line; any other state is returned as it is.
 func unfinished(w *proto.WorkState, lang i18n.Lang) *proto.WorkState {
 	if w != nil && w.Phase == "" && w.Closeout != nil {
-		w.Line = closeoutLine(*w.Closeout, lang)
+		w.Line = closeout.Line(*w.Closeout, lang)
 	}
 	return w
 }
@@ -120,24 +99,7 @@ func workShown(w *proto.WorkState) bool {
 	return w.Phase != "" || w.Closeout != nil
 }
 
-// snapshotCloseout is the tail of an agent's line in the live snapshot: what its closeout claims of merging and
-// deploying, and what the hub found where that differs. nil when there is nothing to say.
+// snapshotCloseout is the tail of an agent's line in the live snapshot.
 func snapshotCloseout(w *proto.WorkState) *prompts.SnapshotAgentCloseout {
-	if w == nil || w.Closeout == nil {
-		return nil
-	}
-	c := w.Closeout
-	out := prompts.SnapshotAgentCloseout{Merged: c.Merged, Deployed: c.Deployed}
-	if k := c.Checked; k != nil {
-		if k.Merged != "" && k.Merged != c.Merged {
-			out.FoundMerged = k.Merged
-		}
-		if k.Deployed != "" && k.Deployed != c.Deployed {
-			out.FoundDeployed = k.Deployed
-		}
-	}
-	if out == (prompts.SnapshotAgentCloseout{}) {
-		return nil
-	}
-	return &out
+	return closeout.Snapshot(w)
 }

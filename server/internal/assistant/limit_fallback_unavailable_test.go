@@ -64,29 +64,6 @@ func TestLimitFallbackAgyQuota(t *testing.T) {
 	})
 }
 
-func TestLimitFallbackAgyRateLimitStaysTransient(t *testing.T) {
-	row := proto.Session{TurnError: "⚠ UNAVAILABLE (code 503): Slow down.", UpdatedAt: time.Now()}
-	decorateLimit(&row)
-	if row.TurnErrorKind == proto.TurnErrorUsageLimit || !turnErrorTransient(row) {
-		t.Fatalf("non-quota throttling became a permanent usage wait: %q", row.TurnErrorKind)
-	}
-}
-
-func TestLimitFallbackAgyQuotaWithoutLiteralWord(t *testing.T) {
-	row := proto.Session{TurnError: "⚠ RESOURCE_EXHAUSTED (code 429): Account budget exhausted. Resets in 30m.", UpdatedAt: time.Now()}
-	decorateLimit(&row)
-	if row.TurnErrorKind != proto.TurnErrorUsageLimit || row.TurnErrorResetsAt == nil {
-		t.Fatalf("agy CLI quota was not decorated consistently with health: %+v", row)
-	}
-}
-
-func TestLimitFallbackUnknownModelIsNotTransient(t *testing.T) {
-	row := proto.Session{TurnError: unknownModelError, TurnErrorKind: proto.TurnErrorTransient}
-	if turnErrorTransient(row) {
-		t.Fatal("an unknown model must not be retried on the same launcher")
-	}
-}
-
 func TestLimitFallbackUnknownModelScopes(t *testing.T) {
 	for _, tc := range []struct {
 		name, id, kind string

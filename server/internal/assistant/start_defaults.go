@@ -746,8 +746,7 @@ func (s *Service) applyStartGoal(ctx context.Context, t *PlanTask, d StartDefaul
 
 // defaultGoalRefusedOn reports whether the hub already knows m's node refuses a /goal start.
 func defaultGoalRefusedOn(m Device, params map[string]any, agent models.StartAgent) bool {
-	host, _ := params["host"].(string)
-	return models.AgentStartHost(m, host) != "" || startdefaults.DefaultGoalRefusedSource(agent.Source)
+	return models.DefaultGoalRefusedOn(m, params, agent)
 }
 
 // chooseStartPreset picks among the usable presets: the highest priority with at least one usable wins, and within

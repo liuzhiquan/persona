@@ -33,8 +33,6 @@ const (
 	limitFallbackMinWait = 10 * time.Minute
 	// After five confirmed non-deliveries the next input carries the summary.
 	limitFallbackContinueTries = 5
-	// limitFallbackKeep: how long a finished fallback and its restore stay in the switch state.
-	limitFallbackKeep = 7 * 24 * time.Hour
 	// maxLimitFallbacks: how many launchers assistant.limit_fallbacks may name.
 	maxLimitFallbacks = 8
 	// limitFallbackStartTimeout bounds a start: it reads the node's launchers and starts the switch.
@@ -463,44 +461,8 @@ func (s *Service) limitRestoreNodeOffline(ctx context.Context, machine string) b
 	return found && !d.Reachable
 }
 
-// pruneLimitFallbacks forgets finished fallbacks older than limitFallbackKeep, with their restores once those
-// settled. A batch someone asked for is never pruned here.
 func pruneLimitFallbacks(state *convswitch.ConversationSwitchState, now time.Time) bool {
-	old := map[string]bool{}
-	for _, b := range state.Batches {
-		if b.Fallback != nil && b.Fallback.Done && now.Sub(b.CreatedAt) > limitFallbackKeep {
-			old[b.ID] = true
-		}
-	}
-	if len(old) == 0 {
-		return false
-	}
-	settled := func(b convswitch.ConversationSwitchBatch) bool {
-		for _, item := range b.Items {
-			if item.Outcome != convswitch.Switched && item.Outcome != convswitch.Refused {
-				return false
-			}
-		}
-		return true
-	}
-	before := len(state.Batches)
-	state.Batches = slices.DeleteFunc(state.Batches, func(b convswitch.ConversationSwitchBatch) bool {
-		if b.RestoreOf != "" && old[b.RestoreOf] {
-			return settled(b)
-		}
-		return old[b.ID] && !restorePending(*state, b.ID, settled)
-	})
-	return len(state.Batches) != before
-}
-
-// restorePending: the batch restoring id is still under way (it is kept, and so is the fallback it restores).
-func restorePending(state convswitch.ConversationSwitchState, id string, settled func(convswitch.ConversationSwitchBatch) bool) bool {
-	for _, b := range state.Batches {
-		if b.RestoreOf == id && !settled(b) {
-			return true
-		}
-	}
-	return false
+	return convswitch.PruneLimitFallbacks(state, now)
 }
 
 // ---- assistant.limit_fallbacks in persona_settings ----

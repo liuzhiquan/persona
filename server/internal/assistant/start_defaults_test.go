@@ -1099,17 +1099,6 @@ func TestStartDefaultsRefusedDefaultGoalLeavesNoNote(t *testing.T) {
 	}
 }
 
-// What the hub already knows refuses a goal: a runtime host (machine or requested) and non-terminal launcher sources.
-func TestDefaultGoalRefusedOn(t *testing.T) {
-	term, paseo := Device{ID: "box"}, Device{ID: "box", Engine: proto.EnginePaseo}
-	if defaultGoalRefusedOn(term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}) ||
-		!defaultGoalRefusedOn(term, map[string]any{}, models.StartAgent{Agent: "codex", Source: "codex_app"}) ||
-		!defaultGoalRefusedOn(paseo, map[string]any{}, models.StartAgent{Agent: "codex", Source: "zshrc"}) ||
-		!defaultGoalRefusedOn(term, map[string]any{"host": proto.EngineCindy}, models.StartAgent{Agent: "codex"}) {
-		t.Fatal("defaultGoalRefusedOn mismatch")
-	}
-}
-
 func TestCodexTerminalFallbackPublishedBeforeStart(t *testing.T) {
 	ctx := context.Background()
 	s, f := defaultsHub(t)

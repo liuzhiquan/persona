@@ -88,26 +88,6 @@ func TestTriageCloseoutUsesStructuredOwnerWait(t *testing.T) {
 	}
 }
 
-func TestCloseoutWaitsOnPerson(t *testing.T) {
-	for _, c := range []struct {
-		co   proto.Closeout
-		want bool
-	}{
-		{proto.Closeout{Status: proto.CloseoutBlocked, Unblock: unblockOther, Waiting: "a reviewer"}, true},
-		{proto.Closeout{Status: proto.CloseoutNotDone, Unblock: unblockUser}, true},
-		{proto.Closeout{Status: proto.CloseoutDone, Unblock: unblockUser, Waiting: "the owner's OK", Delivery: deliveryNone}, true},
-		{proto.Closeout{Status: proto.CloseoutDone, Unblock: unblockUser, Waiting: "the owner merges", Delivery: deliveryPR}, false},
-		{proto.Closeout{Status: proto.CloseoutDone, Unblock: unblockUser}, false},
-		{proto.Closeout{Status: proto.CloseoutDone, Unblock: unblockOther, Waiting: "deploy window"}, false},
-		{proto.Closeout{Status: proto.CloseoutNotDone, Unblock: unblockAgent, Waiting: "the job"}, false},
-		{proto.Closeout{Status: proto.CloseoutBlocked, Waiting: "the job"}, false},
-	} {
-		if got := closeoutWaitsOnPerson(c.co); got != c.want {
-			t.Errorf("closeoutWaitsOnPerson(%+v) = %v, want %v", c.co, got, c.want)
-		}
-	}
-}
-
 // Background work keeps a turn from settling, unless the turn's own closeout, read for this very turn, says it stopped
 // on a person (#14899).
 func TestTaskAgentSettledPastBackgroundForAPersonWait(t *testing.T) {

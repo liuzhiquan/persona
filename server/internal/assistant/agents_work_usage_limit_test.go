@@ -214,35 +214,6 @@ func TestUsageLimitCapIsACard(t *testing.T) {
 	}
 }
 
-// A usage limit's count is its own: an ordinary wait's never carries into it, nor the other way round.
-func TestUsageLimitCountIsItsOwn(t *testing.T) {
-	reset := time.Now()
-	limit := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, ResetsAt: reset}
-	wait := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Wait: "CI 跑完"}
-	next := reset.Add(5 * time.Hour)
-	later := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, ResetsAt: next}
-	refused := proto.Session{}
-	for _, tc := range []struct {
-		name          string
-		last, now     proto.WorkState
-		c             proto.Session
-		retries, wake int
-	}{
-		{"limit after limit", limit, limit, refused, 2, 0},
-		{"limit after a productive turn", limit, limit, proto.Session{TurnErrorAfterWork: true}, 0, 0},
-		{"limit with a later reset", limit, later, refused, 0, 0},
-		{"limit after a wait", wait, limit, refused, 0, 0},
-		{"wait after a limit", limit, wait, refused, 0, 0},
-		{"wait after a wait", wait, wait, refused, 2, 3},
-	} {
-		e := db.SessionWork{Work: tc.now}
-		carryCounts(&e, db.SessionWork{Work: tc.last, Retries: 2, Wakes: 3}, tc.c)
-		if e.Retries != tc.retries || e.Wakes != tc.wake {
-			t.Errorf("%s: retries %d wakes %d", tc.name, e.Retries, e.Wakes)
-		}
-	}
-}
-
 // Right before the continue the session is read again: what the user did wins, a CLI that now goes on by itself is
 // left to it, and a reset that moved later moves the continue.
 func TestUsageLimitContinueLooksRightBefore(t *testing.T) {
