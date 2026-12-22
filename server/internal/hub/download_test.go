@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,7 +168,7 @@ func TestDownloadStreamsWholeFileAndRanges(t *testing.T) {
 		{"bytes=-17", 206, data[len(data)-17:], "bytes " + strconv.Itoa(len(data)-17) + "-" + strconv.Itoa(len(data)-1) + "/" + strconv.Itoa(len(data))},
 		{"bytes=1048570-1048590", 206, data[1048570:1048591], "bytes 1048570-1048590/" + strconv.Itoa(len(data))},
 	} {
-		req := httptest.NewRequest("GET", "/api/v1/machines/m1/file/download?path=preview.mp4&cwd=/work", nil)
+		req := httptest.NewRequest("GET", "/api/v1/machines/m1/file/download?path=preview.mp4&cwd=/work&within=/work&within=/shared", nil)
 		if test.rangeHeader != "" {
 			req.Header.Set("Range", test.rangeHeader)
 		}
@@ -188,6 +189,9 @@ func TestDownloadStreamsWholeFileAndRanges(t *testing.T) {
 		}
 		if p.Length > 0 && p.Revision != "r1" {
 			t.Fatal("no revision")
+		}
+		if !slices.Equal(p.Within, []string{"/work", "/shared"}) {
+			t.Fatalf("within not passed on: %q", p.Within)
 		}
 	}
 }

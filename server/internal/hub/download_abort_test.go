@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -244,7 +245,7 @@ func TestDownloadCarriesOnWhenTheNodeComesBack(t *testing.T) {
 					again = append(again, p)
 				}
 			}
-			if failed.Revision != "r1" || len(again) != 2 || again[1] != failed {
+			if failed.Revision != "r1" || len(again) != 2 || !reflect.DeepEqual(again[1], failed) {
 				t.Fatalf("the read that failed %+v, then %+v", failed, again)
 			}
 		})
@@ -267,7 +268,7 @@ func TestDownloadAbortsWhenTheFileChangedWhileTheNodeWasAway(t *testing.T) {
 	defer f.mu.Unlock()
 	// Asked again at the same offset and revision once it was back, and refused: nothing of the new file is sent.
 	n := len(f.requests)
-	if n < 2 || f.requests[n-1] != f.requests[n-2] || f.requests[n-1].Offset != 2<<20 || f.requests[n-1].Revision != "r1" {
+	if n < 2 || !reflect.DeepEqual(f.requests[n-1], f.requests[n-2]) || f.requests[n-1].Offset != 2<<20 || f.requests[n-1].Revision != "r1" {
 		t.Fatalf("%+v", f.requests)
 	}
 }

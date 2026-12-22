@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,6 +25,9 @@ func (n *Node) readFileChunk(p proto.FileChunkRequest) (*proto.FileChunk, error)
 		return nil, err
 	}
 	defer f.Close()
+	if !workspace.InsideVisible(absPath(path), p.Within, n.realPath) {
+		return nil, readMissing(os.ErrNotExist)
+	}
 	revision := fileRevision(st)
 	if p.Revision != "" && p.Revision != revision {
 		return nil, errFileChanged

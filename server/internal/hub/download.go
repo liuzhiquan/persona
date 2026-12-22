@@ -17,7 +17,7 @@ import (
 
 func (h *Hub) downloadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 	q := r.URL.Query()
-	p := proto.FileChunkRequest{Path: q.Get("path"), Cwd: q.Get("cwd")}
+	p := proto.FileChunkRequest{Path: q.Get("path"), Cwd: q.Get("cwd"), Within: q["within"]}
 	if strings.TrimSpace(p.Path) == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("path is required"))
 		return

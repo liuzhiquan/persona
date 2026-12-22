@@ -76,6 +76,33 @@ func TestDownloadFileRefusesInvalidInput(t *testing.T) {
 	}
 }
 
+// A read confined to folders (Within) gives what is inside them and answers a link out of them as not found; without
+// Within the same link is read as before.
+func TestDownloadFileChunkWithin(t *testing.T) {
+	home := t.TempDir()
+	n := &Node{home: home}
+	site, notes := filepath.Join(home, "site"), filepath.Join(home, "notes")
+	for _, p := range []string{filepath.Join(site, "a.css"), filepath.Join(notes, "b.css")} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil || os.WriteFile(p, []byte("p{}"), 0o600) != nil {
+			t.Fatal("fixture", err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(notes, "b.css"), filepath.Join(site, "out.css")); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string, within ...string) error {
+		_, err := n.readFileChunk(proto.FileChunkRequest{Path: filepath.Join(site, name), Within: within})
+		return err
+	}
+	var missing *rpc.Error
+	if err := read("out.css", site); !errors.As(err, &missing) || missing.Code != proto.CodeNotFound {
+		t.Fatalf("link out of the folder: %v", err)
+	}
+	if read("a.css", site) != nil || read("out.css") != nil {
+		t.Fatal("a file inside the folder, or an unconfined read, was refused")
+	}
+}
+
 // A chunk asked at a revision the file no longer has says so with a code, which a transfer reports as such.
 func TestDownloadChunkOfAChangedFileHasACode(t *testing.T) {
 	dir := t.TempDir()

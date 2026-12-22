@@ -10,6 +10,10 @@ type FileChunkRequest struct {
 	Offset   int64  `json:"offset"`
 	Length   int    `json:"length"`
 	Revision string `json:"revision,omitempty"`
+	// Within, when set, confines the read to these absolute folders: the file as asked and with links followed lies
+	// in one of them, with no name below that folder starting with a dot, and keeps the extension it is asked by
+	// (file/download's within, docs/protocol/protocol.md). An older node ignores it.
+	Within []string `json:"within,omitempty"`
 }
 
 type FileChunk struct {
