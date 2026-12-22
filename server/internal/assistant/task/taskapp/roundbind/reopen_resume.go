@@ -140,12 +140,13 @@ func ClassifyUnconfirmedEnd(suppressedKey, endKey string, closed, awaitingAnswer
 
 // ConfirmUnconfirmedIdle verifies whether every active agent of a task with a persisted
 // unconfirmed compaction edge is now genuinely idle with no open turn or new closed turn.
-// Unreachable, active, blocked, unreadable, open, or newly-finished agents fail closed (returning
-// false and invoking onNewTurn for newly closed turns). When any active agent is missing from
-// sessions, idle is never confirmed: unlisted agents are inspected via inspectUnlisted (settling
-// and judging any newly closed round while keeping the marker on unreadable/open transcripts) and
-// ConfirmUnconfirmedIdle returns false. Only when every active agent is listed and positively
-// confirmed as idle compaction does it call clearUnconfirmed and return true.
+// Unreachable, active, or blocked agents fail closed (returning false without mutating the mark).
+// When a listed confirmed-stopped agent has an unreadable transcript or an open turn, promoteStart
+// turns the marker into a real start (resumed_at) so settlement and read-only history fallback
+// take over. Newly closed turns invoke onNewTurn and fail closed. When active agents are missing
+// from sessions, inspectUnlisted inspects every unlisted agent: transient read failures or
+// open/interrupted/blocked transcripts refuse, newly closed turns trigger judge, and when every
+// unlisted agent is already judged (or explicitly not_found) clearUnconfirmed clears the marker.
 func ConfirmUnconfirmedIdle(
 	suppressedKey string,
 	reached bool,
@@ -155,6 +156,7 @@ func ConfirmUnconfirmedIdle(
 	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
 	onNewTurn func(proto.Session),
 	inspectUnlisted func() (refuse bool, judge func()),
+	promoteStart func(),
 	clearUnconfirmed func(),
 ) bool {
 	if !reached {
@@ -173,10 +175,16 @@ func ConfirmUnconfirmedIdle(
 		}
 		endKey, closed, awaitingAnswer, matchesLedger, _, read, items := readTurn(c)
 		if !read {
+			if promoteStart != nil {
+				promoteStart()
+			}
 			return false
 		}
 		switch ClassifyUnconfirmedEnd(suppressedKey, endKey, closed, awaitingAnswer, matchesLedger, items) {
 		case UnconfirmedStillOpen:
+			if promoteStart != nil {
+				promoteStart()
+			}
 			return false
 		case UnconfirmedRealTurn:
 			if onNewTurn != nil {
@@ -186,12 +194,19 @@ func ConfirmUnconfirmedIdle(
 		}
 	}
 	if len(sessions) < activeCount {
-		if inspectUnlisted != nil {
-			if refuse, judge := inspectUnlisted(); !refuse && judge != nil {
-				judge()
-			}
+		if inspectUnlisted == nil {
+			return false
 		}
-		return false
+		refuse, judge := inspectUnlisted()
+		if refuse {
+			return false
+		}
+		if judge != nil {
+			judge()
+			return false
+		}
+		clearUnconfirmed()
+		return true
 	}
 	clearUnconfirmed()
 	return true
@@ -213,6 +228,7 @@ func ConfirmUnconfirmedIdleTracked(
 	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
 	settleNewTurn func(context.Context, proto.Session),
 	inspectUnlisted func() (refuse bool, judge func(context.Context)),
+	promoteStart func(),
 	clearUnconfirmed func(),
 ) bool {
 	return ConfirmUnconfirmedIdle(suppressedKey, reached, activeCount, sessions, sessionBlocked, readTurn, func(c proto.Session) {
@@ -228,7 +244,15 @@ func ConfirmUnconfirmedIdleTracked(
 		return false, func() {
 			GoUnderTrackedGate(settling, recover, judging, ctx, "", judge)
 		}
-	}, clearUnconfirmed)
+	}, promoteStart, clearUnconfirmed)
+}
+
+// PromoteUnconfirmedStart runs fn under completionMu when allowReconcile is true and the service
+// is not stopping.
+func PromoteUnconfirmedStart(allowReconcile, stopped bool, mu sync.Locker, fn func()) {
+	if allowReconcile && !stopped {
+		RunLocked(mu, fn)
+	}
 }
 
 // LastSendAfterReview returns the latest delivered-send timestamp from a supervision FollowedUpAt
@@ -645,13 +669,15 @@ const (
 
 // SettleUnconfirmedEnd decides how settleTurnReporting handles a Working->Idle edge for a task
 // with an unconfirmed compaction start mark, returning the outcome along with the transcript read.
+// When the round has already ended and the transcript is still unreadable, it falls back to
+// UnconfirmedMissedStart so the marker becomes a real start and existing row-based settlement runs.
 func SettleUnconfirmedEnd(uKey string, settling bool, readTurn func() (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item), clearUnconfirmed func()) (int, []proto.Item, bool) {
 	if settling {
 		return UnconfirmedSettleLater, nil, false
 	}
 	endKey, closed, awaitingAnswer, matchesLedger, lateAbort, read, items := readTurn()
 	if !read {
-		return UnconfirmedSettleLater, nil, false
+		return UnconfirmedMissedStart, nil, false
 	}
 	switch ClassifyUnconfirmedEnd(uKey, endKey, closed, awaitingAnswer, matchesLedger, items) {
 	case UnconfirmedStillOpen:
@@ -824,7 +850,7 @@ func CheckStaleAcceptWithFallback(
 // callback (if any) to bind the background judgment function.
 func PickUnlistedResumed(
 	count int, stopped func() bool,
-	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, match, turnDone, judged, blocked bool, judgeFn func()),
+	inspect func(i int) (read, notFound, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, match, turnDone, judged, blocked bool, judgeFn func()),
 	chosen *func(context.Context),
 ) (bool, func(context.Context)) {
 	refuse, pick := InspectUnlistedResumed(count, false, time.Time{}, false, stopped, inspect)
@@ -1012,7 +1038,9 @@ func OpenRowCached(ok, sameLook, weak bool, at, now time.Time, weakTTL, strongTT
 }
 
 // InspectUnlistedResumed inspects unlisted active agents on reachable nodes:
-//   - An unreadable transcript does not block finish/settle (returns refuse=false, no judge).
+//   - An unreadable transcript does not block when a persisted check already covers the round
+//     (checkCovers) or when the node explicitly answered not_found; for an uncovered round,
+//     transient read failures (timeout/disconnect/other errors) return refuse=true for retry.
 //   - Any readable transcript with an unanswered prompt, open turn, interrupted turn, or
 //     failed/deferred/non-done ledger entry returns refuse=true (neither finish nor judge).
 //   - Any readable transcript with a closed unjudged turn not covered by checkAt returns the
@@ -1023,7 +1051,7 @@ func InspectUnlistedResumed(
 	checkAt time.Time,
 	workCurrent bool,
 	stopped func() bool,
-	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	inspect func(i int) (read, notFound, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
 ) (bool, func()) {
 	var judgeFn func()
 	var judgeEnd time.Time
@@ -1031,11 +1059,14 @@ func InspectUnlistedResumed(
 		if stopped != nil && stopped() {
 			return true, nil
 		}
-		read, closed, endAt, awaitingAnswer, interrupted, items, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked, fn := inspect(i)
+		read, notFound, closed, endAt, awaitingAnswer, interrupted, items, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked, fn := inspect(i)
 		if stopped != nil && stopped() {
 			return true, nil
 		}
 		if !read {
+			if !checkCovers && !notFound {
+				return true, nil
+			}
 			continue
 		}
 		if awaitingAnswer || transcript.HasOpenTurn(items) {
@@ -1076,7 +1107,7 @@ func ReconcileUnlistedResumed(
 	checkAt time.Time,
 	workCurrent bool,
 	stopped func() bool,
-	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	inspect func(i int) (read, notFound, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
 	finish func(),
 ) {
 	ReconcileResumedWithUnlisted(false, count, checkCovers, checkAt, workCurrent, stopped, inspect, nil, nil, finish)
@@ -1084,11 +1115,11 @@ func ReconcileUnlistedResumed(
 
 // ReconcileResumedWithUnlisted coordinates accept-time reconciliation when one or more active
 // unsuperseded agents are unlisted on reachable nodes:
-//   - If any unlisted agent refuses (open/awaiting/interrupted/blocked), stops immediately.
+//   - If any unlisted agent refuses (open/awaiting/interrupted/blocked or uncovered transient read error), stops immediately.
 //   - If no listed agents exist, runs the unlisted judge callback or finish.
 //   - If listed agents exist and an unlisted agent needs judgment, runs that judge callback only
 //     after listedSettled confirms every listed agent is stopped, settled, and not open.
-//   - If listed agents exist and every unlisted agent is cleared (unreadable, empty, covered, or
+//   - If listed agents exist and every unlisted agent is cleared (covered/not_found, empty, covered, or
 //     already judged), runs recoverListed so listed agents reconcile without waiting on checked
 //     unlisted agents.
 func ReconcileResumedWithUnlisted(
@@ -1098,7 +1129,7 @@ func ReconcileResumedWithUnlisted(
 	checkAt time.Time,
 	workCurrent bool,
 	stopped func() bool,
-	inspect func(i int) (read, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
+	inspect func(i int) (read, notFound, closed bool, endAt time.Time, awaitingAnswer, interrupted bool, items []proto.Item, matchesLedger, ledgerDone, ledgerJudged, ledgerBlocked bool, judge func()),
 	listedSettled func() bool,
 	recoverListed func(),
 	finish func(),

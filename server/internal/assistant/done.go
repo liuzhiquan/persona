@@ -219,32 +219,29 @@ func (s *Service) lastTurn(ctx context.Context, machine, sid string) (ask, answe
 
 // lastTurnItems are the items of the agent's latest turn, as the node pages them (from its last user prompt on);
 // ok is false when the node could not be asked.
-func (s *Service) lastTurnItems(ctx context.Context, machine, sid string) (items []proto.Item, ok bool) {
-	var res struct {
-		Items []proto.Item `json:"items"`
-	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 1}, &res); err != nil {
-		return nil, false
-	}
-	_, items = splitLastTurn(res.Items)
-	return items, true
+func (s *Service) lastTurnItems(ctx context.Context, machine, sid string) ([]proto.Item, bool) {
+	_, items, err := fetchLastTurns(ctx, s, machine, sid, 1)
+	return items, err == nil
 }
 
 // lastTwoTurns are the items of the agent's turn before its latest one (earlier; none when there is none) and of its
 // latest one (last), from one read of its last two turns; ok is false when the node could not be asked.
 func (s *Service) lastTwoTurns(ctx context.Context, machine, sid string) (earlier, last []proto.Item, ok bool) {
+	earlier, last, err := fetchLastTurns(ctx, s, machine, sid, 2)
+	return earlier, last, err == nil
+}
+
+func fetchLastTurns(ctx context.Context, s *Service, machine, sid string, turns int) ([]proto.Item, []proto.Item, error) {
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 2}, &res); err != nil {
-		return nil, nil, false
+	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": turns}, &res); err != nil {
+		return nil, nil, err
 	}
-	earlier, last = splitLastTurn(res.Items)
-	return earlier, last, true
+	earlier, last := splitLastTurn(res.Items)
+	return earlier, last, nil
 }
 
 var splitLastTurn = turnread.SplitLastTurn

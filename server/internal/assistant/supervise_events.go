@@ -443,13 +443,8 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 			raw := s.withPersonWait(s.taskAgents(ctx, *tp))
 			active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, currentTaskAgents(raw, supersededAgents(*tp, raw))))
 			return active
-		}, func() bool { return confirmUnconfirmedIdle(ctx, s, *tp, uKey) },
-		func() bool {
-			_, still := unconfirmedStart(ctx, s, tp.ID, "", false, false)
-			return still && tp.Supervision.ResumedAt == nil
-		},
-		detailErr, ledgerRefusal, func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, false) },
-		func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, true) },
+		}, func() bool { return confirmUnconfirmedIdle(ctx, s, tp, uKey, allowReconcile) }, func() bool { return tp.Supervision.ResumedAt == nil }, detailErr, ledgerRefusal,
+		func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, false) }, func() { *tp = reconcileStoppedResumedForAccept(ctx, s, *tp, true) },
 		func() (func() bool, bool) { return s.resumedReview(ctx, *tp) })
 }
 

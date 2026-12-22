@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -29,27 +30,31 @@ type reopenDeadlockHub struct {
 	nextSess        int
 	failItems       bool
 	failItemsFor    map[string]bool
+	failItemsErr    error
 	onDeviceCall    func(context.Context, assistant.DeviceCall)
 	afterDeviceCall func(assistant.DeviceCall)
 }
 
 func (h *reopenDeadlockHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
 	h.startMu.Lock()
-	hook, after, failItems, failFor := h.onDeviceCall, h.afterDeviceCall, h.failItems, h.failItemsFor
+	hook, after, failItems, failFor, failErr := h.onDeviceCall, h.afterDeviceCall, h.failItems, h.failItemsFor, h.failItemsErr
 	h.startMu.Unlock()
 	if hook != nil {
 		hook(ctx, p)
 	}
 	if p.Method == assistantwire.DeviceSessionItems {
+		if failErr == nil {
+			failErr = errors.New("session.items: transcript unavailable")
+		}
 		if failItems {
-			return nil, errors.New("session.items: transcript unavailable")
+			return nil, failErr
 		}
 		if len(failFor) > 0 {
 			var args struct {
 				SessionID string `json:"session_id"`
 			}
 			if json.Unmarshal(p.Params, &args) == nil && failFor[args.SessionID] {
-				return nil, errors.New("session.items: transcript unavailable")
+				return nil, failErr
 			}
 		}
 	}
@@ -2167,4 +2172,245 @@ func TestResumedReadOnlyHistoryJudgesClosedTurnBeforeFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+type unconfirmedRecoveryEnv struct {
+	s      *assistant.Service
+	hub    *reopenDeadlockHub
+	db     *db.DB
+	canary *fleetDrainCanary
+	id     string
+	sid    string
+	t1     time.Time
+}
+
+func setupReviewedListOnlyEnv(t *testing.T) unconfirmedRecoveryEnv {
+	t.Helper()
+	database := openIsolatedManagerDB(t)
+	if err := database.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "main0001", "done_delay_ms": 1}); err != nil {
+		t.Fatal(err)
+	}
+	hub := &reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, `{"verdict":"done","reason":"round 1 done"}`)}
+	hub.setSessions("server", proto.Session{
+		SessionID: "main0001", MachineID: "server", Assistant: true,
+		Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/home/u/.persona/assistant",
+	})
+	devs := &reopenDeadlockDevices{
+		settleIntegrationDevices: &settleIntegrationDevices{Devices: devices.New(devices.Options{}), hub: hub.settleIntegrationHub},
+		hub2:                     hub,
+	}
+	s := assistant.New(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return database }, Logf: safeTestLogf(t)})
+	t.Cleanup(s.Close)
+	id, sid := startPlannedReopenTask(t, s, "Fix supervision state machine", nil)
+	now := time.Now().UTC()
+	hub.setItems(sid, closedClaudeItems(now, "turn-1", "Round one complete.")...)
+	setBoxSessions(s, hub, boxSession(sid, proto.StatusIdle, proto.StateIdle, 10, now, nil))
+	canary := newFleetDrainCanary(t, s, hub, id)
+	ref := assistant.SessionRef{MachineID: "box", SessionID: sid}
+	t1 := time.Now().UTC()
+	hub.setItems(sid, closedClaudeItems(t1, "turn-1", "Round 1 done.")...)
+	setBoxSessions(s, hub, boxSession(sid, proto.StatusWorking, proto.StateWorking, 11, t1, nil))
+	s.TurnStarted(t.Context(), ref)
+	setBoxSessions(s, hub, boxSession(sid, proto.StatusIdle, proto.StateIdle, 12, t1.Add(time.Second), nil))
+	s.TurnEnded(t.Context(), ref)
+	waitUntil(t, "round 1 judged pending_review", func() bool {
+		cur := readReopenTodo(t, s, id)
+		return cur.Supervision != nil && cur.Supervision.State == "pending_review" && cur.Supervision.ResumedAt == nil
+	})
+	return unconfirmedRecoveryEnv{s: s, hub: hub, db: database, canary: canary, id: id, sid: sid, t1: t1}
+}
+
+func (e unconfirmedRecoveryEnv) setReadFailure(on bool, err error) {
+	e.hub.startMu.Lock()
+	e.hub.failItemsFor = map[string]bool{e.sid: on}
+	e.hub.failItemsErr = err
+	e.hub.startMu.Unlock()
+}
+
+func (e unconfirmedRecoveryEnv) listOnlyStart(t *testing.T, rev int64, at time.Time) {
+	t.Helper()
+	row := setBoxSession(e.s, e.hub, e.sid, proto.StatusWorking, proto.StateWorking, rev, at, nil)
+	e.canary.drain(t, e.s, e.hub, row)
+	pollUntilWindow(2*time.Second, func() bool {
+		return readReopenTodo(t, e.s, e.id).Supervision.ResumedAt != nil
+	})
+}
+
+func (e unconfirmedRecoveryEnv) accept(t *testing.T) error {
+	t.Helper()
+	_, err := runToolOn(t, e.s, "server", "main0001", "task_review", map[string]any{
+		"todo_id": e.id, "verdict": "accepted", "note": "Verified the delivery", "checks": acceptChecks(),
+	})
+	return err
+}
+
+func (e unconfirmedRecoveryEnv) acceptWithin(t *testing.T, within time.Duration) error {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		err := e.accept(t)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		pollUntilWindow(200*time.Millisecond, func() bool { return false })
+	}
+}
+
+func pollUntilWindow(within time.Duration, ok func() bool) bool {
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if ok() {
+			return true
+		}
+		select {
+		case <-ticker.C:
+		case <-timer.C:
+			return ok()
+		}
+	}
+}
+
+// Verifies that when a list-only start's initial transcript read fails (leaving unconfirmed_start
+// without resumed_at) and the runtime is subsequently lost leaving offline read-only history with
+// an open prompt, accept promotes the marker to a real start so the read-only history rule applies.
+func TestListOnlyStartThenRuntimeLossReadOnlyHistoryAccepts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{
+		{"initial_read_ok", false},
+		{"initial_read_failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupReviewedListOnlyEnv(t)
+			t2 := time.Now().UTC().Add(time.Second)
+			e.setReadFailure(tc.fail, nil)
+			e.hub.setItems(e.sid, append(closedClaudeItems(e.t1, "turn-1", "Round 1 done."),
+				proto.Item{ID: "u-2", Role: "user", Kind: proto.KindText, Text: "One more change, please", TS: t2})...)
+			e.listOnlyStart(t, 20, t2)
+			e.setReadFailure(false, nil)
+			row := proto.Session{
+				SessionID: e.sid, MachineID: "box", Agent: "codex", SourceKind: "codex_history", Title: "Worker",
+				Status: proto.StatusOffline, State: proto.StateOffline, Cwd: "/code/app",
+				Capabilities: &proto.SessionCapabilities{Read: true}, UpdatedAt: t2.Add(time.Second), Rev: 21,
+			}
+			setBoxSessions(e.s, e.hub, row)
+			e.canary.drain(t, e.s, e.hub, row)
+			if err := e.acceptWithin(t, 20*time.Second); err != nil {
+				t.Fatalf("read-only history after list-only start was refused: %v", err)
+			}
+		})
+	}
+}
+
+// Verifies that a list-only round on a listed worker whose transcript cannot be read promotes the
+// unconfirmed_start marker when the round ends, judges from the session row, and becomes acceptable.
+func TestListOnlyRoundWithUnreadableTranscriptAccepts(t *testing.T) {
+	e := setupReviewedListOnlyEnv(t)
+	before := e.hub.judgeCalls.Load()
+	t2 := time.Now().UTC().Add(time.Second)
+	e.setReadFailure(true, nil)
+	e.listOnlyStart(t, 20, t2)
+	idle := boxSession(e.sid, proto.StatusIdle, proto.StateIdle, 21, t2.Add(time.Second), nil)
+	idle.LastText = "Follow-up change done and tested."
+	setBoxSessions(e.s, e.hub, idle)
+	e.canary.drain(t, e.s, e.hub, idle)
+	if !pollUntilWindow(15*time.Second, func() bool { return e.hub.judgeCalls.Load() > before }) {
+		t.Fatal("expected round 2 with unreadable transcript to be judged from row")
+	}
+	if err := e.acceptWithin(t, 20*time.Second); err != nil {
+		t.Fatalf("finished list-only round with unreadable transcript stayed refused: %v", err)
+	}
+}
+
+// Verifies that a worker with no readable transcript that ends a list-only round in StatusDone and
+// then exits (leaving the session list) is judged on round end and accepted cleanly afterward.
+func TestNoTranscriptWorkerDoneThenExitsAccepts(t *testing.T) {
+	e := setupReviewedListOnlyEnv(t)
+	before := e.hub.judgeCalls.Load()
+	t2 := time.Now().UTC().Add(time.Second)
+	e.setReadFailure(true, nil)
+	e.listOnlyStart(t, 20, t2)
+	done := boxSession(e.sid, proto.StatusDone, proto.StateUnread, 21, t2.Add(time.Second), nil)
+	done.LastText = "Follow-up change done and tested."
+	setBoxSessions(e.s, e.hub, done)
+	e.canary.drain(t, e.s, e.hub, done)
+	if !pollUntilWindow(15*time.Second, func() bool {
+		return e.hub.judgeCalls.Load() > before && readReopenTodo(t, e.s, e.id).Supervision.ResumedAt == nil
+	}) {
+		t.Fatal("expected StatusDone round with unreadable transcript to be judged and clear resumed_at")
+	}
+	setBoxSessions(e.s, e.hub)
+	e.canary.drain(t, e.s, e.hub, boxSession("other001", proto.StatusIdle, proto.StateIdle, 1, t2, nil))
+	if err := e.acceptWithin(t, 20*time.Second); err != nil {
+		t.Fatalf("finished round after worker exit stayed refused: %v", err)
+	}
+}
+
+// Verifies that when unconfirmed_start is persisted, the worker leaves the session list, and its
+// readable transcript ends with an already-judged round (nothing new), accept clears the marker
+// and succeeds.
+func TestUnconfirmedMarkerUnlistedAlreadyJudgedAccepts(t *testing.T) {
+	e := setupReviewedListOnlyEnv(t)
+	t2 := time.Now().UTC().Add(time.Second)
+	e.setReadFailure(true, nil)
+	e.listOnlyStart(t, 20, t2)
+	e.setReadFailure(false, nil)
+	setBoxSessions(e.s, e.hub)
+	e.canary.drain(t, e.s, e.hub, boxSession("other001", proto.StatusIdle, proto.StateIdle, 1, t2, nil))
+	if err := e.acceptWithin(t, 20*time.Second); err != nil {
+		t.Fatalf("readable unlisted worker with already-judged round stayed refused: %v", err)
+	}
+}
+
+// Verifies that for an uncovered resumed round on an unlisted worker, a transient session.items
+// failure refuses acceptance so the supervisor can retry (judging once readable), whereas an
+// explicit not_found response does not refuse forever.
+func TestUncoveredUnlistedRoundTransientReadFailureAndNotFound(t *testing.T) {
+	t.Run("transient_error_refuses_then_judges_when_readable", func(t *testing.T) {
+		e := setupReviewedListOnlyEnv(t)
+		ref := assistant.SessionRef{MachineID: "box", SessionID: e.sid}
+		e.s.TurnStarted(t.Context(), ref)
+		if _, err := runAgentToolOn(t, e.s, "box", e.sid, "report_to_supervisor", map[string]any{"kind": "done", "text": "Follow-up done", "phase": "done"}); err != nil {
+			t.Fatalf("report_to_supervisor: %v", err)
+		}
+		if readReopenTodo(t, e.s, e.id).Supervision.ResumedAt == nil {
+			t.Fatal("expected round 2 resumed_at to be set")
+		}
+		t2 := time.Now().UTC()
+		e.hub.setItems(e.sid, append(closedClaudeItems(e.t1, "turn-1", "Round 1 done."), closedClaudeItems(t2, "turn-2", "Follow-up: half of it is still broken.")...)...)
+		e.setReadFailure(true, nil)
+		setBoxSessions(e.s, e.hub)
+		e.canary.drain(t, e.s, e.hub, boxSession("other001", proto.StatusIdle, proto.StateIdle, 1, t2, nil))
+		before := e.hub.judgeCalls.Load()
+		if err := e.accept(t); err == nil && e.hub.judgeCalls.Load() == before {
+			t.Fatal("accepted an uncovered unlisted round on a transient session.items failure without judging")
+		}
+		e.setReadFailure(false, nil)
+		if err := e.acceptWithin(t, 20*time.Second); err != nil {
+			t.Fatalf("expected acceptance after transcript became readable: %v", err)
+		}
+		if e.hub.judgeCalls.Load() <= before {
+			t.Fatal("expected round 2 to be judged once readable")
+		}
+	})
+
+	t.Run("explicit_not_found_does_not_refuse_forever", func(t *testing.T) {
+		e := setupReviewedListOnlyEnv(t)
+		ref := assistant.SessionRef{MachineID: "box", SessionID: e.sid}
+		e.s.TurnStarted(t.Context(), ref)
+		if _, err := runAgentToolOn(t, e.s, "box", e.sid, "report_to_supervisor", map[string]any{"kind": "done", "text": "Follow-up done", "phase": "done"}); err != nil {
+			t.Fatalf("report_to_supervisor: %v", err)
+		}
+		t2 := time.Now().UTC()
+		e.setReadFailure(true, &rpc.Error{Code: "not_found", Message: "transcript not found"})
+		setBoxSessions(e.s, e.hub)
+		e.canary.drain(t, e.s, e.hub, boxSession("other001", proto.StatusIdle, proto.StateIdle, 1, t2, nil))
+		if err := e.acceptWithin(t, 20*time.Second); err != nil {
+			t.Fatalf("explicit not_found on unlisted worker refused forever: %v", err)
+		}
+	})
 }

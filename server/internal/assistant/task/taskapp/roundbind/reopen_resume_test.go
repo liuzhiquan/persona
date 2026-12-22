@@ -142,22 +142,41 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	}
 
 	idleRow := proto.Session{SessionID: "s1", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: now}
-	// Unreachable agent fails closed.
-	cleared := false
-	if ConfirmUnconfirmedIdle("turn-2", false, 1, []proto.Session{idleRow}, nil, nil, nil, nil, func() { cleared = true }) || cleared {
+	// Unreachable agent fails closed without promoting or clearing.
+	cleared, promoted := false, false
+	if ConfirmUnconfirmedIdle("turn-2", false, 1, []proto.Session{idleRow}, nil, nil, nil, nil, func() { promoted = true }, func() { cleared = true }) || cleared || promoted {
 		t.Fatal("unreachable agent must fail closed")
 	}
-	// Active agent missing from listed sessions never confirms idle: unreadable keeps marker, new round triggers judge.
+	// Active agent missing from listed sessions:
+	// - transient read failure / refused transcript keeps marker;
+	// - new closed round triggers judge and keeps marker;
+	// - readable already-judged (or explicit not_found) clears marker and confirms idle.
 	unlistedJudged := false
-	if ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return false, nil }, func() { cleared = true }) || cleared {
-		t.Fatalf("missing active agent with unreadable transcript must keep marker: cleared=%v", cleared)
+	if ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return true, func() { unlistedJudged = true } }, nil, func() { cleared = true }) || unlistedJudged || cleared {
+		t.Fatalf("missing active agent with refused/unreadable transcript must keep marker: unlistedJudged=%v cleared=%v", unlistedJudged, cleared)
 	}
-	if ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return false, func() { unlistedJudged = true } }, func() { cleared = true }) || !unlistedJudged || cleared {
+	if ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return false, func() { unlistedJudged = true } }, nil, func() { cleared = true }) || !unlistedJudged || cleared {
 		t.Fatalf("missing active agent with new closed round: unlistedJudged=%v cleared=%v", unlistedJudged, cleared)
 	}
-	unlistedJudged = false
-	if ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return true, func() { unlistedJudged = true } }, func() { cleared = true }) || unlistedJudged || cleared {
-		t.Fatalf("missing active agent with open/refused transcript must not judge or clear: unlistedJudged=%v cleared=%v", unlistedJudged, cleared)
+	if !ConfirmUnconfirmedIdle("", true, 1, nil, nil, nil, nil, func() (bool, func()) { return false, nil }, nil, func() { cleared = true }) || !cleared {
+		t.Fatalf("missing active agent with nothing unjudged must clear marker: cleared=%v", cleared)
+	}
+	// Listed stopped agent with unreadable transcript or open turn promotes marker to real start (does not clear).
+	cleared, promoted = false, false
+	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
+		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, false, nil
+		},
+		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
+		t.Fatalf("unreadable listed stopped agent: promoted=%v cleared=%v", promoted, cleared)
+	}
+	cleared, promoted = false, false
+	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
+		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, true, false, false, true, nil
+		},
+		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
+		t.Fatalf("open listed stopped agent: promoted=%v cleared=%v", promoted, cleared)
 	}
 	// New closed turn invokes onNewTurn and fails closed.
 	settledNew := false
@@ -165,7 +184,7 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
 			return "turn-3", true, false, false, false, true, nil
 		},
-		func(proto.Session) { settledNew = true }, nil, func() { cleared = true }) || !settledNew || cleared {
+		func(proto.Session) { settledNew = true }, nil, nil, func() { cleared = true }) || !settledNew || cleared {
 		t.Fatalf("new closed turn: settledNew=%v cleared=%v", settledNew, cleared)
 	}
 	// Empty readable transcript cannot confirm idle compaction: invokes onNewTurn and does not clear.
@@ -174,30 +193,35 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
 			return "", false, false, false, false, true, nil
 		},
-		func(proto.Session) { settledEmpty = true }, nil, func() { cleared = true }) || !settledEmpty || cleared {
+		func(proto.Session) { settledEmpty = true }, nil, nil, func() { cleared = true }) || !settledEmpty || cleared {
 		t.Fatalf("empty transcript confirm: settledEmpty=%v cleared=%v", settledEmpty, cleared)
 	}
-	// SettleUnconfirmedEnd on empty readable transcript falls back to UnconfirmedMissedStart instead of clearing.
+	// SettleUnconfirmedEnd on empty readable transcript or unreadable transcript falls back to UnconfirmedMissedStart.
 	if res, _, ok := SettleUnconfirmedEnd("", false, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
 		return "", false, false, false, false, true, nil
 	}, func() { cleared = true }); !ok || res != UnconfirmedMissedStart || cleared {
 		t.Fatalf("empty transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
+	}
+	if res, _, ok := SettleUnconfirmedEnd("", false, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, false, nil
+	}, func() { cleared = true }); ok || res != UnconfirmedMissedStart || cleared {
+		t.Fatalf("unreadable transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
 	}
 	// Same closed turn with positive compaction notice confirms idle and clears mark.
 	if !ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
 			return "turn-2", true, false, true, false, true, compactItems
 		},
-		nil, nil, func() { cleared = true }) || !cleared {
+		nil, nil, nil, func() { cleared = true }) || !cleared {
 		t.Fatalf("genuine idle compaction: cleared=%v", cleared)
 	}
-	// Mixed 2-agent case (1 listed idle compaction + 1 missing unlisted): must not clear marker.
+	// Mixed 2-agent case (1 listed idle compaction + 1 missing unlisted with new turn): must judge and not clear.
 	cleared, unlistedJudged = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 2, []proto.Session{idleRow}, nil,
 		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
 			return "turn-2", true, false, true, false, true, compactItems
 		},
-		nil, func() (bool, func()) { return false, func() { unlistedJudged = true } }, func() { cleared = true }) || !unlistedJudged || cleared {
+		nil, func() (bool, func()) { return false, func() { unlistedJudged = true } }, nil, func() { cleared = true }) || !unlistedJudged || cleared {
 		t.Fatalf("mixed listed+unlisted must not confirm idle: unlistedJudged=%v cleared=%v", unlistedJudged, cleared)
 	}
 }
@@ -662,19 +686,35 @@ func TestReconcileUnlistedResumed(t *testing.T) {
 	afterCheck := t0.Add(36 * time.Minute)
 	openItems := []proto.Item{{ID: "u-post", Role: "user", Kind: proto.KindText, Text: "follow up", TS: afterCheck}}
 
-	// Unreadable transcript preserves deadlock-fix finish path.
+	// Covered round: unreadable transcript (even transient) preserves deadlock-fix finish path.
 	finished, judged := false, -1
-	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
-		return false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return false, false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
 	}, func() { finished = true })
 	if !finished || judged != -1 {
-		t.Fatalf("unreadable transcript: finished=%v judged=%d", finished, judged)
+		t.Fatalf("covered unreadable transcript: finished=%v judged=%d", finished, judged)
+	}
+
+	// Uncovered round: transient read failure refuses for retry; explicit not_found finishes.
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, false, time.Time{}, false, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return false, false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if finished || judged != -1 {
+		t.Fatalf("uncovered transient read failure must refuse: finished=%v judged=%d", finished, judged)
+	}
+	finished, judged = false, -1
+	ReconcileUnlistedResumed(1, false, time.Time{}, false, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return false, true, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+	}, func() { finished = true })
+	if !finished || judged != -1 {
+		t.Fatalf("uncovered explicit not_found must finish: finished=%v judged=%d", finished, judged)
 	}
 
 	// Readable transcript covered by checkAt (endAt <= checkAt): finishes.
 	finished, judged = false, -1
-	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
-		return true, true, beforeCheck, false, false, nil, false, false, false, false, func() { judged = i }
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, false, true, beforeCheck, false, false, nil, false, false, false, false, func() { judged = i }
 	}, func() { finished = true })
 	if !finished || judged != -1 {
 		t.Fatalf("covered closed round: finished=%v judged=%d", finished, judged)
@@ -682,8 +722,8 @@ func TestReconcileUnlistedResumed(t *testing.T) {
 
 	// Readable transcript with closed round AFTER checkAt: judges instead of finishing.
 	finished, judged = false, -1
-	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
-		return true, true, afterCheck, false, false, nil, false, false, false, false, func() { judged = i }
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, false, true, afterCheck, false, false, nil, false, false, false, false, func() { judged = i }
 	}, func() { finished = true })
 	if finished || judged != 0 {
 		t.Fatalf("closed round after checkAt: finished=%v judged=%d", finished, judged)
@@ -691,8 +731,8 @@ func TestReconcileUnlistedResumed(t *testing.T) {
 
 	// Readable transcript with unanswered prompt / open turn: refuses (neither finish nor judge).
 	finished, judged = false, -1
-	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
-		return true, false, time.Time{}, true, false, openItems, false, false, false, false, func() { judged = i }
+	ReconcileUnlistedResumed(1, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, false, false, time.Time{}, true, false, openItems, false, false, false, false, func() { judged = i }
 	}, func() { finished = true })
 	if finished || judged != -1 {
 		t.Fatalf("open round: finished=%v judged=%d", finished, judged)
@@ -700,9 +740,9 @@ func TestReconcileUnlistedResumed(t *testing.T) {
 
 	// Stopped service writes nothing.
 	finished, judged = false, -1
-	ReconcileUnlistedResumed(1, true, checkAt, true, func() bool { return true }, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+	ReconcileUnlistedResumed(1, true, checkAt, true, func() bool { return true }, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
 		t.Fatal("stopped service must not inspect transcripts")
-		return false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
+		return false, false, false, time.Time{}, false, false, nil, false, false, false, false, func() { judged = i }
 	}, func() { finished = true })
 	if finished || judged != -1 {
 		t.Fatalf("stopped service: finished=%v judged=%d", finished, judged)
@@ -710,19 +750,19 @@ func TestReconcileUnlistedResumed(t *testing.T) {
 
 	// Mixed listed+unlisted: cleared unlisted delegates to recoverListed; new unlisted round judges only when listed settled.
 	recoveredListed, judged, finished := false, -1, false
-	ReconcileResumedWithUnlisted(true, 2, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+	ReconcileResumedWithUnlisted(true, 2, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
 		if i == 0 {
-			return false, false, time.Time{}, false, false, nil, false, false, false, false, nil
+			return false, false, false, time.Time{}, false, false, nil, false, false, false, false, nil
 		}
-		return true, true, beforeCheck, false, false, nil, false, false, false, false, nil
+		return true, false, true, beforeCheck, false, false, nil, false, false, false, false, nil
 	}, func() bool { return true }, func() { recoveredListed = true }, func() { finished = true })
 	if !recoveredListed || finished {
 		t.Fatalf("mixed cleared unlisted: recoveredListed=%v finished=%v", recoveredListed, finished)
 	}
 
 	recoveredListed, judged = false, -1
-	ReconcileResumedWithUnlisted(true, 1, true, checkAt, true, nil, func(i int) (bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
-		return true, true, afterCheck, false, false, nil, false, false, false, false, func() { judged = i }
+	ReconcileResumedWithUnlisted(true, 1, true, checkAt, true, nil, func(i int) (bool, bool, bool, time.Time, bool, bool, []proto.Item, bool, bool, bool, bool, func()) {
+		return true, false, true, afterCheck, false, false, nil, false, false, false, false, func() { judged = i }
 	}, func() bool { return false }, func() { recoveredListed = true }, nil)
 	if judged != -1 || recoveredListed {
 		t.Fatalf("unsettled listed agent must block unlisted judge: judged=%d recoveredListed=%v", judged, recoveredListed)
