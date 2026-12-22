@@ -2,6 +2,8 @@
 // between Persona chats and the Agents sidebar section (#37843).
 import { useSyncExternalStore } from "react";
 import { isBackgroundSupervisor } from "./background-supervisor";
+import { cachedChannels } from "./channel-source";
+import type { Channel } from "./channels";
 import { isAside } from "./conversation-origin-reads";
 import type { AssistantInfo, Session } from "./types";
 
@@ -16,16 +18,18 @@ export interface ConversationPlacementDragPayload {
   title?: string;
 }
 
-/** Whether `s` originated from Lark/Feishu (`lark_agent`, or `channel` with `larkx` / `feishu`). */
+/** Whether `s` originated from Lark/Feishu or a declarative mention / lark.agent channel. */
 export function isLarkOriginatedConversation(
   s: Pick<Session, "origin" | "origin_ref"> | null | undefined,
+  channels: readonly Pick<Channel, "id" | "kind" | "default_purpose">[] = cachedChannels(),
 ): boolean {
   if (!s) return false;
   const origin = s.origin?.trim() ?? "";
   if (origin === "lark_agent") return true;
   if (origin === "channel") {
     const ref = s.origin_ref?.trim() ?? "";
-    return ref === "larkx" || ref === "feishu";
+    if (ref === "larkx" || ref === "feishu") return true;
+    if (channels.some((c) => c.id === ref && (c.kind === "mention" || c.default_purpose === "lark.agent"))) return true;
   }
   return false;
 }
@@ -40,6 +44,7 @@ export function canMoveConversationToAgents(
   s: Session | null | undefined,
   assistant: Pick<AssistantInfo, "main" | "background_supervisor" | "leaders"> | null | undefined,
   readOnly = false,
+  channels: readonly Pick<Channel, "id" | "kind" | "default_purpose">[] = cachedChannels(),
 ): boolean {
   if (!s || readOnly) return false;
   if (!s.assistant || s.listed_in_agents || s.archived || s.deleted || s.space || s.guest || s.agent_introduced || s.is_subagent || isAside(s)) {
@@ -49,7 +54,7 @@ export function canMoveConversationToAgents(
     if (s.session_id === assistant.main || isBackgroundSupervisor(assistant, s.session_id)) return false;
     if (assistant.leaders?.includes(s.session_id)) return false;
   }
-  return isLarkOriginatedConversation(s);
+  return isLarkOriginatedConversation(s, channels);
 }
 
 let activeDrag: ConversationPlacementDragPayload | null = null;

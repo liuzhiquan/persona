@@ -82,6 +82,11 @@ export function useChannels(): Channel[] {
   return has ? list : [];
 }
 
+/** Synchronous read of the last fetched channels list (empty until `useChannels` or `listChannels` loads). */
+export function cachedChannels(): readonly Channel[] {
+  return cached?.list ?? [];
+}
+
 /** Forget the list (the settings page changed something): drop the read in flight and have mounted hooks read again. */
 export function forgetChannels() {
   cached = null;

@@ -37,27 +37,43 @@ func (s *Service) larkAgentOverrideSaved(ctx context.Context) bool {
 	return s.larkAgentModel().OverrideSaved(ctx)
 }
 
-// larkAgentChannelOrigin distinguishes the unified larkx channel's ordinary origin from the older explicit
+// isLarkAgentChannelRef reports whether plugin channel ref uses the Lark /agent model purpose,
+// either by declaring default_purpose="lark.agent" on its channel view or via the legacy "larkx" id.
+func (s *Service) isLarkAgentChannelRef(ctx context.Context, ref string) bool {
+	if ref == "" {
+		return false
+	}
+	if ref == "larkx" {
+		return true
+	}
+	v, ok := s.pluginChannel(ctx, ref)
+	return ok && v.EffectiveDefaultPurpose() == models.PurposeLarkAgent
+}
+
+// larkAgentChannelOrigin distinguishes a unified Lark /agent channel's ordinary origin from the older explicit
 // lark_agent origin, whose existing follow-the-purpose behavior must stay active even with an empty override.
 func (s *Service) larkAgentChannelOrigin(ctx context.Context, machine, sid string) bool {
 	origin, ref, _, _, ok, err := s.conversationOriginOf(ctx, machine, sid)
-	return err == nil && ok && origin == OriginChannel && ref == "larkx"
+	return err == nil && ok && origin == OriginChannel && s.isLarkAgentChannelRef(ctx, ref)
 }
 
 func (s *Service) larkAgentConversation(ctx context.Context, machine, sid string) bool {
 	b := &s.origins
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !s.originsLocked(ctx) {
+		b.mu.Unlock()
 		return false
 	}
 	o := b.m[sid]
 	if o == nil || o.MachineID != "" && o.MachineID != machine {
+		b.mu.Unlock()
 		return false
 	}
-	// The unified larkx channel keeps its ordinary origin "channel" and records the channel id as ref. Accept both
-	// it and the older explicit lark_agent origin, including conversations started before this purpose was wired.
-	return o.Origin == OriginLarkAgent || o.Origin == OriginChannel && o.Ref == "larkx"
+	origin, ref := o.Origin, o.Ref
+	b.mu.Unlock()
+	// Unified Lark /agent channels keep ordinary origin "channel" and record the channel id as ref. Accept both
+	// them and the older explicit lark_agent origin, including conversations started before this purpose was wired.
+	return origin == OriginLarkAgent || (origin == OriginChannel && s.isLarkAgentChannelRef(ctx, ref))
 }
 
 // larkagentmodelHost is the component's Host: the Service it forwards to, held in a field (platform_host.go says why).

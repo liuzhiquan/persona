@@ -263,4 +263,45 @@ describe("ExtensionConfiguration model & effort pickers", () => {
     expect(futureInput.tagName).toBe("INPUT");
     expect(futureInput.value).toBe("v1");
   });
+
+  it("summarizes prefix rule metadata and warns on duplicate folded prefixes", async () => {
+    const prefixRulesField: ExtensionField = {
+      name: "agent_prefixes",
+      type: "array",
+      title: "Custom prefixes",
+      max_items: 32,
+      items: {
+        name: "items",
+        type: "object",
+        fields: [
+          { name: "prefix", type: "string", title: "Prefix", required: true },
+          { name: "enabled", type: "boolean", title: "Enabled", default: true },
+          { name: "target", type: "string", title: "Target" },
+          { name: "tier", type: "string", title: "Tier" },
+          { name: "isolate_session", type: "boolean", title: "Isolate", default: false },
+        ],
+      },
+    };
+    await act(async () =>
+      root.render(
+        <Harness
+          fields={[prefixRulesField]}
+          initial={{
+            agent_prefixes: [
+              { prefix: "!code", enabled: true, target: "main", tier: "deep", isolate_session: true },
+              { prefix: "！CODE", enabled: false, target: "inherit" },
+            ],
+          }}
+        />,
+      ),
+    );
+    await flush();
+
+    const text = host.textContent ?? "";
+    expect(text).toContain("main · deep");
+    expect(text).toContain(t("settings-extensions.object_entry_isolated"));
+    expect(text).toContain(t("settings-extensions.object_entry_disabled"));
+    const alerts = [...host.querySelectorAll('[role="alert"]')].map((n) => n.textContent ?? "");
+    expect(alerts.filter((a) => a.includes(t("settings-extensions.object_entry_duplicate_prefix"))).length).toBe(2);
+  });
 });

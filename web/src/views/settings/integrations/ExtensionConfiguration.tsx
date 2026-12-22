@@ -708,9 +708,21 @@ function entryDisplayTitle(list: ExtensionField, entry: JsonObject, index: numbe
 }
 
 function objectEntrySummary(entry: JsonObject): string {
-  const parts = [entry.target, entry.launcher, entry.model, typeof entry.effort === "string" && entry.effort ? effortTitle(entry.effort) : ""]
-    .filter((v): v is string => typeof v === "string" && v.trim() !== "");
+  const parts = [
+    entry.enabled === false ? t("settings-extensions.object_entry_disabled") : "",
+    entry.target,
+    entry.tier,
+    entry.machine,
+    entry.launcher,
+    entry.model,
+    typeof entry.effort === "string" && entry.effort ? effortTitle(entry.effort) : "",
+    entry.isolate_session === true ? t("settings-extensions.object_entry_isolated") : "",
+  ].filter((v): v is string => typeof v === "string" && v.trim() !== "");
   return parts.join(" · ");
+}
+
+function foldedEntryPrefix(entry: JsonObject): string {
+  return typeof entry.prefix === "string" ? entry.prefix.trim().normalize("NFKC").toLowerCase() : "";
 }
 
 /** A plain structured list of objects (no x-secret, no host-minted _id). Supports schema defaults, explicit [] to
@@ -746,12 +758,25 @@ function ObjectListControl(props: FieldProps & { id: string; ring: string }) {
     };
   }, [props.modelCatalogs, f]);
 
+  const hasPrefixField = itemFields.some((field) => field.name === "prefix");
+  const duplicatePrefixes = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!hasPrefixField) return counts;
+    for (const entry of entries) {
+      const folded = foldedEntryPrefix(entry);
+      if (folded) counts.set(folded, (counts.get(folded) ?? 0) + 1);
+    }
+    return counts;
+  }, [entries, hasPrefixField]);
+
   return (
     <div id={id} role="group" aria-label={fieldLabel(f)} data-object-list={f.name} className={cx("flex flex-col gap-2 rounded-control", ring)}>
       {entries.map((entry, index) => {
         const key = entryKey(entry);
         const title = entryDisplayTitle(f, entry, index);
         const summary = objectEntrySummary(entry);
+        const foldedPrefix = hasPrefixField ? foldedEntryPrefix(entry) : "";
+        const duplicatePrefix = foldedPrefix !== "" && (duplicatePrefixes.get(foldedPrefix) ?? 0) > 1;
         const rowDraft: JsonObject = Array.isArray(valueAt(draft, path)) ? draft : { ...draft, [f.name]: entries };
         return (
           <section key={key} data-object-entry={index} className="overflow-hidden rounded-control bg-surface shadow-hairline">
@@ -759,6 +784,7 @@ function ObjectListControl(props: FieldProps & { id: string; ring: string }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-meta font-medium text-ink">{title}</p>
                 {summary && <p className="mt-0.5 truncate text-submeta text-ink-3">{summary}</p>}
+                {duplicatePrefix && <p role="alert" className="mt-0.5 text-submeta text-red">{t("settings-extensions.object_entry_duplicate_prefix")}</p>}
               </div>
               <IconButton
                 icon="x"

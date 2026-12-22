@@ -235,9 +235,9 @@ func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingR
 	run := turn.Run()
 	if st := turn.Start(); st != nil {
 		pick, _ := st.Pick().(*models.TierCandidate)
-		return &preparedChannelTurn{Run: run, Start: &channelFirstTurn{
+		return &preparedChannelTurn{Run: run, TransientTarget: turn.TransientTarget(), Start: &channelFirstTurn{
 			Text: st.Text(), Images: st.Images(), Main: st.Main(), Public: st.Public(),
-			DefaultTags: st.DefaultTags(), Pick: pick, Purpose: st.Purpose(),
+			DefaultTags: st.DefaultTags(), Pick: pick, Purpose: st.Purpose(), ModelOverride: st.ModelOverride(),
 		}}, nil
 	}
 	spec := turn.Send()
@@ -248,11 +248,28 @@ func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingR
 	if len(spec.Images()) > 0 {
 		p["images"] = spec.Images()
 	}
+	if ov := spec.ModelOverride(); ov != nil {
+		if ov.Launcher != "" {
+			p["launcher"] = ov.Launcher
+		}
+		if ov.Runtime != "" {
+			p["runtime"] = ov.Runtime
+		}
+		if ov.Model != "" {
+			p["model"] = ov.Model
+		}
+		if ov.Effort != "" {
+			p["effort"] = ov.Effort
+		}
+		if ov.Channel != "" {
+			p["channel"] = ov.Channel
+		}
+	}
 	params, err := s.SendParams(ctx, SendParams{MachineID: run.MachineID, SessionID: run.SessionID, Params: p, ChannelOwner: m.Owner == nil || *m.Owner})
 	if err != nil {
 		return nil, err
 	}
-	return &preparedChannelTurn{Run: run, Send: params}, nil
+	return &preparedChannelTurn{Run: run, TransientTarget: turn.TransientTarget(), Send: params}, nil
 }
 
 // sendOnce sends a message to a conversation under the hub's once-only guard (session.send_once): a message id the

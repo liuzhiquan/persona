@@ -1710,6 +1710,9 @@
         "connector": {"type": "string"},
         "bind": {"type": "string", "enum": ["qr", "code", "fields"]},
         "description": {"type": "string"},
+        "owner_reply": {"type": "boolean", "description": "This channel posts the turn's final answer back into the source conversation as the owner themselves, so the prompt addresses the chat directly and avoids duplicate sends."},
+        "default_purpose": {"type": "string", "enum": ["lark.agent", "assistant"], "description": "Optional model-configuration purpose for newly opened non-main conversations on this channel."},
+        "send_tools": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "Connector send tool names belonging to this channel's chat app that the assistant must not call again for the same conversation when owner_reply is true."},
         "capabilities": {"$ref": "#/$defs/ChannelCapabilities"}
       },
       "required": ["id", "name", "kind", "capabilities"]

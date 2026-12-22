@@ -1856,6 +1856,18 @@ export interface ChannelItem {
   connector?: string;
   bind?: string;
   description?: string;
+  /**
+   * This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
+   * prompt addresses the chat directly and avoids duplicate sends.
+   */
+  owner_reply?: boolean;
+  /** Optional model-configuration purpose for newly opened non-main conversations on this channel. */
+  default_purpose?: string;
+  /**
+   * Connector send tool names belonging to this channel's chat app that the assistant must not call again for the
+   * same conversation when owner_reply is true.
+   */
+  send_tools?: string[];
   capabilities: ChannelCapabilities;
 }
 

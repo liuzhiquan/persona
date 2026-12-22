@@ -63,6 +63,9 @@ export interface Channel {
   error?: string;
   account?: { id?: string; name: string };
   description?: string;
+  owner_reply?: boolean;
+  default_purpose?: string;
+  send_tools?: string[];
   capabilities: ChannelCapabilities;
   target?: ChannelTarget;
   /** Group/topic routing mode when integrations_v2 is enabled; omitted on older hubs. */
@@ -199,7 +202,7 @@ export function targetText(target?: ChannelTarget): string {
 }
 
 /** What the channel can do, in a few words for its page. */
-export function capabilityText(c: ChannelCapabilities): string[] {
+export function capabilityText(c: ChannelCapabilities, meta?: Pick<Channel, "owner_reply">): string[] {
   const out: string[] = [];
   const takes = [t("lib-channels.takes_text"), c.images_in && t("lib-channels.takes_images"), c.files_in && t("lib-channels.takes_files"), c.voice_in && t("lib-channels.takes_voice")].filter((x): x is string => !!x);
   out.push(t("lib-channels.takes", { kinds: formatList(takes, { type: "conjunction", style: "narrow" }) }));
@@ -207,6 +210,7 @@ export function capabilityText(c: ChannelCapabilities): string[] {
   if (c.max_text) out.push(t("lib-channels.max_text", { count: c.max_text }));
   if (c.asks === "text") out.push(t("lib-channels.asks_text"));
   else if (c.asks === "buttons") out.push(t("lib-channels.asks_buttons"));
+  if (meta?.owner_reply) out.push(t("lib-channels.owner_reply"));
   if (c.reply_only) out.push(t("lib-channels.reply_only"));
   if (c.typing) out.push(t("lib-channels.typing"));
   if (c.progress) out.push(t("lib-channels.progress"));

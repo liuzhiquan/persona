@@ -33,6 +33,15 @@ func IsLarkOriginatedConversation(origin, originRef string) bool {
 	return origin == "lark_agent" || (origin == "channel" && (originRef == "larkx" || originRef == channel.Feishu))
 }
 
+// IsChannelOriginatedAgentConversation reports whether a conversation is eligible for agent placement,
+// recognizing built-in Lark origins as well as any plugin channel satisfying channelEligible.
+func IsChannelOriginatedAgentConversation(origin, originRef string, channelEligible func(string) bool) bool {
+	if IsLarkOriginatedConversation(origin, originRef) {
+		return true
+	}
+	return origin == "channel" && channelEligible != nil && channelEligible(originRef)
+}
+
 func NormalizePlacements(items []assistantwire.ConversationPlacement, main, background string, valid func(string) bool) []assistantwire.ConversationPlacement {
 	if len(items) == 0 {
 		return nil
@@ -199,6 +208,22 @@ func FinishPlacement(changed bool, touched string, publish func(), notify func(s
 	}
 }
 
+// ApplyPlacementWithChannel moves an eligible Lark- or mention-channel-originated conversation to Agents or back.
+func ApplyPlacementWithChannel(
+	ctx context.Context,
+	write settings.ProfileEdit,
+	placements *[]assistantwire.ConversationPlacement,
+	pins *[]assistantwire.ConversationPin,
+	leaders []string,
+	main, background, id string,
+	listed, internal bool,
+	sameMachine func(string, string) bool,
+	resolve func(string) (machine, origin, ref string, err error),
+	channelEligible func(string) bool,
+) (assistantwire.ConversationPlacementReceipt, string, error) {
+	return applyPlacement(ctx, write, placements, pins, leaders, main, background, id, listed, internal, sameMachine, resolve, channelEligible)
+}
+
 // ApplyPlacement moves an eligible Lark-originated conversation to Agents or back to Persona chats.
 func ApplyPlacement(
 	ctx context.Context,
@@ -210,6 +235,21 @@ func ApplyPlacement(
 	listed, internal bool,
 	sameMachine func(string, string) bool,
 	resolve func(string) (machine, origin, ref string, err error),
+) (assistantwire.ConversationPlacementReceipt, string, error) {
+	return applyPlacement(ctx, write, placements, pins, leaders, main, background, id, listed, internal, sameMachine, resolve, nil)
+}
+
+func applyPlacement(
+	ctx context.Context,
+	write settings.ProfileEdit,
+	placements *[]assistantwire.ConversationPlacement,
+	pins *[]assistantwire.ConversationPin,
+	leaders []string,
+	main, background, id string,
+	listed, internal bool,
+	sameMachine func(string, string) bool,
+	resolve func(string) (machine, origin, ref string, err error),
+	channelEligible func(string) bool,
 ) (assistantwire.ConversationPlacementReceipt, string, error) {
 	receipt := assistantwire.ConversationPlacementReceipt{
 		ConversationID: wireids.ConversationID(id),
@@ -256,7 +296,7 @@ func ApplyPlacement(
 	if err := facts.check(machine, id); err != nil {
 		return receipt, "", err
 	}
-	if !IsLarkOriginatedConversation(origin, ref) {
+	if !IsChannelOriginatedAgentConversation(origin, ref, channelEligible) {
 		return receipt, "", ErrPlacementOrigin
 	}
 	entry := assistantwire.ConversationPlacement{

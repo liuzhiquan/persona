@@ -313,7 +313,8 @@ func (h *Manager) extensionChannelView(ctx context.Context, pc extensionChannel)
 	it, p := pc.item, pc.extension
 	caps := it.Capabilities.Normalized()
 	out := channel.View{ID: it.ID, Name: it.Name, Kind: it.Kind, Source: channel.SourcePlugin, Plugin: p.Record.ID, Installed: true,
-		Description: firstNonEmpty(it.Description, p.Manifest.Description), Capabilities: caps, Bind: channel.BindNone}
+		Description: firstNonEmpty(it.Description, p.Manifest.Description), OwnerReply: it.OwnerReply,
+		DefaultPurpose: it.DefaultPurpose, SendTools: slices.Clone(it.SendTools), Capabilities: caps, Bind: channel.BindNone}
 	on := p.Record.Enabled && p.Problem == ""
 	var st connector.Status
 	if it.Connector != "" {

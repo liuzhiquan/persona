@@ -4583,15 +4583,26 @@ public nonisolated struct ExtensionChannelItem: Codable, Hashable, Sendable {
     public var connector: String?
     public var bind: String?
     public var description: String?
+    /// This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
+    /// prompt addresses the chat directly and avoids duplicate sends.
+    public var ownerReply: Bool?
+    /// Optional model-configuration purpose for newly opened non-main conversations on this channel.
+    public var defaultPurpose: String?
+    /// Connector send tool names belonging to this channel's chat app that the assistant must not call again for the
+    /// same conversation when owner_reply is true.
+    public var sendTools: [String]?
     public var capabilities: ExtensionChannelCapabilities
 
-    public init(id: String = "", name: String = "", kind: String = "", connector: String? = nil, bind: String? = nil, description: String? = nil, capabilities: ExtensionChannelCapabilities = ExtensionChannelCapabilities()) {
+    public init(id: String = "", name: String = "", kind: String = "", connector: String? = nil, bind: String? = nil, description: String? = nil, ownerReply: Bool? = nil, defaultPurpose: String? = nil, sendTools: [String]? = nil, capabilities: ExtensionChannelCapabilities = ExtensionChannelCapabilities()) {
         self.id = id
         self.name = name
         self.kind = kind
         self.connector = connector
         self.bind = bind
         self.description = description
+        self.ownerReply = ownerReply
+        self.defaultPurpose = defaultPurpose
+        self.sendTools = sendTools
         self.capabilities = capabilities
     }
 
@@ -4602,6 +4613,9 @@ public nonisolated struct ExtensionChannelItem: Codable, Hashable, Sendable {
         case connector
         case bind
         case description
+        case ownerReply = "owner_reply"
+        case defaultPurpose = "default_purpose"
+        case sendTools = "send_tools"
         case capabilities
     }
 
@@ -4613,6 +4627,9 @@ public nonisolated struct ExtensionChannelItem: Codable, Hashable, Sendable {
         self.connector = try? c.decodeIfPresent(String.self, forKey: .connector)
         self.bind = try? c.decodeIfPresent(String.self, forKey: .bind)
         self.description = try? c.decodeIfPresent(String.self, forKey: .description)
+        self.ownerReply = try? c.decodeIfPresent(Bool.self, forKey: .ownerReply)
+        self.defaultPurpose = try? c.decodeIfPresent(String.self, forKey: .defaultPurpose)
+        self.sendTools = try? c.decodeIfPresent([String].self, forKey: .sendTools)
         self.capabilities = (try? c.decodeIfPresent(ExtensionChannelCapabilities.self, forKey: .capabilities)) ?? ExtensionChannelCapabilities()
     }
 }

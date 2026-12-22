@@ -103,16 +103,7 @@ func (b Binding) Generation() uint64 { return b.generation }
 // IdleTTL is the binding's idle lifetime.
 func (b Binding) IdleTTL() time.Duration { return b.idleTTL }
 
-// TargetFor resolves the channel's configured target for a non-thread message (moved body of channelTargetFor minus
-// the locked preference read, which the port performs).
-func TargetFor(ctx context.Context, p RoutePort, id string, v channel.View, m channel.Message) (Target, error) {
-	t := channel.Target{Kind: channel.TargetMain}
-	if v.Kind == channel.KindMention {
-		t.Kind = channel.TargetNew
-	}
-	if pref, ok := p.PrefTarget(ctx, id); ok {
-		t = pref
-	}
+func resolveTarget(ctx context.Context, p RoutePort, id string, t channel.Target, m channel.Message) (Target, error) {
 	l := p.BotLang(ctx)
 	switch t.Kind {
 	case channel.TargetNew:
@@ -133,10 +124,26 @@ func TargetFor(ctx context.Context, p RoutePort, id string, v channel.View, m ch
 	return p.MainTarget(ctx)
 }
 
-// Route resolves where an accepted message goes: its thread's conversation when the channel keeps one per thread (a
-// new one for the thread's first message, or when the thread's is gone), else the channel's target. Moved body of
-// channelRoute.
+// TargetFor resolves the channel's configured target for a non-thread message (moved body of channelTargetFor minus
+// the locked preference read, which the port performs).
+func TargetFor(ctx context.Context, p RoutePort, id string, v channel.View, m channel.Message) (Target, error) {
+	t := channel.Target{Kind: channel.TargetMain}
+	if v.Kind == channel.KindMention {
+		t.Kind = channel.TargetNew
+	}
+	if pref, ok := p.PrefTarget(ctx, id); ok {
+		t = pref
+	}
+	return resolveTarget(ctx, p, id, t, m)
+}
+
+// Route resolves where an accepted message goes: an explicit per-message target override wins first, then its
+// thread's conversation when the channel keeps one per thread (a new one for the thread's first message, or when the
+// thread's is gone), else the channel's target.
 func Route(ctx context.Context, p RoutePort, b Binding, v channel.View, m channel.Message) (Target, error) {
+	if m.TargetOverride != nil {
+		return resolveTarget(ctx, p, b.Channel(), *m.TargetOverride, m)
+	}
 	if !b.IsThread() {
 		return TargetFor(ctx, p, b.Channel(), v, m)
 	}

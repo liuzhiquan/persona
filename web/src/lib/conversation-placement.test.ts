@@ -40,10 +40,23 @@ const jsonResp = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 describe("conversation-placement eligibility and list projections", () => {
-  it("recognizes lark_agent and larkx/feishu channel conversations only", () => {
+  it("recognizes lark_agent, larkx/feishu, and declarative mention channels", () => {
     expect(isLarkOriginatedConversation({ origin: "lark_agent" })).toBe(true);
     expect(isLarkOriginatedConversation({ origin: "channel", origin_ref: "larkx" })).toBe(true);
     expect(isLarkOriginatedConversation({ origin: "channel", origin_ref: "feishu" })).toBe(true);
+    expect(
+      isLarkOriginatedConversation({ origin: "channel", origin_ref: "custom_mention" }, [
+        { id: "custom_mention", kind: "mention", default_purpose: "lark.agent" },
+      ]),
+    ).toBe(true);
+    expect(
+      canMoveConversationToAgents(
+        chat("c-mention", { origin: "channel", origin_ref: "custom_mention" }),
+        baseAssistant,
+        false,
+        [{ id: "custom_mention", kind: "mention", default_purpose: "lark.agent" }],
+      ),
+    ).toBe(true);
     expect(isLarkOriginatedConversation({ origin: "channel", origin_ref: "wechat" })).toBe(false);
     expect(isLarkOriginatedConversation({ origin: "user" })).toBe(false);
     expect(isLarkOriginatedConversation({ origin: "task" })).toBe(false);

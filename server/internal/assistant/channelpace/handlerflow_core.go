@@ -3,6 +3,8 @@ package channelpace
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
@@ -41,6 +43,16 @@ func ReceiveMessage(raw json.RawMessage) (channel.Message, error) {
 			return m, err
 		}
 		m.DefaultTags = tags
+	}
+	m.Purpose = strings.TrimSpace(m.Purpose)
+	if !channel.AllowedChannelPurpose(m.Purpose) {
+		return m, fmt.Errorf("purpose %q: lark.agent or assistant", m.Purpose)
+	}
+	m.ModelOverride = m.ModelOverride.Normalized()
+	if m.TargetOverride != nil {
+		if err := m.TargetOverride.Check(); err != nil {
+			return m, err
+		}
 	}
 	return m, nil
 }

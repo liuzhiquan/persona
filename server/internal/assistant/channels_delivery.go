@@ -274,7 +274,7 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 	c := &s.chans
 	turn := d.checkpoint.Turn
 	delivered := d.result.state == assistantwire.ChannelDelivered && d.result.run != nil
-	saveTarget := !binding.isThread() && turn != nil && turn.Start != nil && !turn.Start.Main
+	saveTarget := !binding.isThread() && turn != nil && !turn.TransientTarget && turn.Start != nil && !turn.Start.Main
 	if saveTarget && delivered {
 		c.routingMu.Lock()
 		defer c.routingMu.Unlock()
@@ -318,7 +318,7 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 			})
 		}
 		values = map[string]any{channelsStateKey: state}
-		if binding.isThread() {
+		if binding.isThread() && (turn == nil || !turn.TransientTarget) {
 			p, _ := c.refreshedThreadPrefs(binding, run.MachineID, run.SessionID)
 			prefs = c.prefsWith(binding.channel, p)
 		} else if saveTarget {
@@ -393,19 +393,21 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 }
 
 type preparedChannelTurn struct {
-	Run   channel.Run       `json:"run"`
-	Start *channelFirstTurn `json:"start,omitempty"`
-	Send  map[string]any    `json:"send,omitempty"`
+	Run             channel.Run       `json:"run"`
+	TransientTarget bool              `json:"transient_target,omitempty"`
+	Start           *channelFirstTurn `json:"start,omitempty"`
+	Send            map[string]any    `json:"send,omitempty"`
 }
 
 type channelFirstTurn struct {
-	Text        string                `json:"text"`
-	Images      []proto.Image         `json:"images,omitempty"`
-	Main        bool                  `json:"main,omitempty"`
-	Public      bool                  `json:"public,omitempty"`
-	Purpose     string                `json:"purpose,omitempty"`
-	DefaultTags []string              `json:"default_tags,omitempty"`
-	Pick        *models.TierCandidate `json:"pick,omitempty"`
+	Text          string                 `json:"text"`
+	Images        []proto.Image          `json:"images,omitempty"`
+	Main          bool                   `json:"main,omitempty"`
+	Public        bool                   `json:"public,omitempty"`
+	Purpose       string                 `json:"purpose,omitempty"`
+	DefaultTags   []string               `json:"default_tags,omitempty"`
+	Pick          *models.TierCandidate  `json:"pick,omitempty"`
+	ModelOverride *channel.ModelOverride `json:"model_override,omitempty"`
 	// Epoch is the connected node's receipt lifetime. An older node can be
 	// called once, but its lost reply cannot authorize another start.
 	Epoch string                       `json:"epoch,omitempty"`
@@ -442,6 +444,39 @@ func (s *Service) startChannelConversation(ctx context.Context, channelID, machi
 	ctx = context.WithValue(ctx, channelStartKey{}, attempt)
 	params := StartParams{Text: start.Text, Images: start.Images, Main: start.Main, MachineID: machine,
 		Purpose: start.Purpose, Origin: OriginChannel, OriginRef: channelID, Public: start.Public}
+	if ov := start.ModelOverride.Normalized(); ov != nil && !start.Main {
+		selected := params
+		if pick := start.Pick; pick != nil {
+			selected.Launcher, selected.Model, selected.Effort = pick.Launcher, pick.Model, pick.Effort
+			selected.Runtime, selected.Channel = pick.Runtime, pick.Channel
+		}
+		if ov.Launcher != "" {
+			selected.Launcher = ov.Launcher
+			selected.RequireLauncher = true
+		}
+		if ov.Runtime != "" {
+			selected.Runtime = ov.Runtime
+		}
+		if ov.Model != "" {
+			selected.Model = ov.Model
+		}
+		if ov.Effort != "" {
+			selected.Effort = ov.Effort
+		}
+		if ov.Channel != "" {
+			selected.Channel = ov.Channel
+		}
+		sess, err := s.Start(ctx, selected)
+		if err == nil && sess.SessionID != "" {
+			if _, saved, readErr := s.models().ReadModelPick(ctx, sess.MachineID, sess.SessionID); !saved && readErr == nil && (selected.Launcher != "" || selected.Model != "" || selected.Effort != "") {
+				s.models().KeepStartPick(ctx, &sess, selected.Launcher, selected.Model, selected.Effort, "", "", false)
+			}
+		}
+		if err == nil || attempt.issued || ctx.Err() != nil {
+			return sess, err
+		}
+		s.logf("channels: %s: requested model_override failed start validation; using the default model", channelID)
+	}
 	if pick := start.Pick; pick != nil && !start.Main {
 		selected := params
 		selected.Launcher, selected.Model, selected.Effort = pick.Launcher, pick.Model, pick.Effort

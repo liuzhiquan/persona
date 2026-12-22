@@ -1781,12 +1781,20 @@ type AgentSourceItem struct {
 }
 
 type ChannelItem struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	Kind         string              `json:"kind"`
-	Connector    string              `json:"connector,omitempty"`
-	Bind         string              `json:"bind,omitempty"`
-	Description  string              `json:"description,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Connector   string `json:"connector,omitempty"`
+	Bind        string `json:"bind,omitempty"`
+	Description string `json:"description,omitempty"`
+	// This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
+	// prompt addresses the chat directly and avoids duplicate sends.
+	OwnerReply bool `json:"owner_reply,omitempty"`
+	// Optional model-configuration purpose for newly opened non-main conversations on this channel.
+	DefaultPurpose string `json:"default_purpose,omitempty"`
+	// Connector send tool names belonging to this channel's chat app that the assistant must not call again for the same
+	// conversation when owner_reply is true.
+	SendTools    []string            `json:"send_tools,omitempty"`
 	Capabilities ChannelCapabilities `json:"capabilities"`
 }
 
@@ -8482,6 +8490,15 @@ type ChannelMessage struct {
 	// A collaboration tier in the active model profile for a newly opened non-main conversation. If it cannot be used,
 	// the hub keeps the channel's normal model defaults.
 	Tier string `json:"tier,omitempty"`
+	// Optional model-configuration purpose for a newly opened non-main conversation. Overrides the channel's
+	// default_purpose when set.
+	Purpose string `json:"purpose,omitempty"`
+	// Optional per-message execution override (launcher, runtime, model, reasoning effort, execution channel) for this
+	// turn or newly opened non-main conversation.
+	ModelOverride *ChannelModelOverride `json:"model_override,omitempty"`
+	// Optional per-message destination override (for example routing one /agent main or /agent new message without
+	// changing the channel's saved default target).
+	TargetOverride *ChannelTargetOverride `json:"target_override,omitempty"`
 	// Preferred online computer for a newly opened non-main conversation. If unavailable, the hub tries
 	// candidate_machines before the normal default computer.
 	MachineID ChannelMachineID `json:"machine_id,omitempty"`
@@ -8490,6 +8507,23 @@ type ChannelMessage struct {
 	CandidateMachines []string `json:"candidate_machines,omitempty"`
 	// What it had that the channel cannot bring, for people (a voice message, a sticker).
 	Unsupported []string `json:"unsupported,omitempty"`
+}
+
+// ChannelModelOverride: optional per-message execution override (launcher, runtime, model, reasoning effort,
+// execution channel) for a channel message.
+type ChannelModelOverride struct {
+	Launcher string `json:"launcher,omitempty"`
+	Runtime  string `json:"runtime,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Channel  string `json:"channel,omitempty"`
+}
+
+// ChannelTargetOverride: optional per-message destination override for a channel message.
+type ChannelTargetOverride struct {
+	Kind      string           `json:"kind"`
+	MachineID ChannelMachineID `json:"machine_id,omitempty"`
+	SessionID string           `json:"session_id,omitempty"`
 }
 
 // ChannelGuestIdentity: an opt-in private-DM visitor identity reported by larkx. The manager verifies it against
@@ -16878,6 +16912,8 @@ var newDef = map[string]func() any{
 	"ConnectorChangedEvent":               func() any { return new(ConnectorChangedEvent) },
 	"ChannelReceiveParams":                func() any { return new(ChannelReceiveParams) },
 	"ChannelMessage":                      func() any { return new(ChannelMessage) },
+	"ChannelModelOverride":                func() any { return new(ChannelModelOverride) },
+	"ChannelTargetOverride":               func() any { return new(ChannelTargetOverride) },
 	"ChannelGuestIdentity":                func() any { return new(ChannelGuestIdentity) },
 	"ChannelBlob":                         func() any { return new(ChannelBlob) },
 	"ChannelStatusParams":                 func() any { return new(ChannelStatusParams) },

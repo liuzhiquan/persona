@@ -1870,6 +1870,18 @@ export interface ChannelItem {
   connector?: string;
   bind?: string;
   description?: string;
+  /**
+   * This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
+   * prompt addresses the chat directly and avoids duplicate sends.
+   */
+  owner_reply?: boolean;
+  /** Optional model-configuration purpose for newly opened non-main conversations on this channel. */
+  default_purpose?: string;
+  /**
+   * Connector send tool names belonging to this channel's chat app that the assistant must not call again for the
+   * same conversation when owner_reply is true.
+   */
+  send_tools?: string[];
   capabilities: ChannelCapabilities;
 }
 
@@ -8809,6 +8821,21 @@ export interface ChannelMessage {
    */
   tier?: string;
   /**
+   * Optional model-configuration purpose for a newly opened non-main conversation. Overrides the channel's
+   * default_purpose when set.
+   */
+  purpose?: string;
+  /**
+   * Optional per-message execution override (launcher, runtime, model, reasoning effort, execution channel) for this
+   * turn or newly opened non-main conversation.
+   */
+  model_override?: ChannelModelOverride;
+  /**
+   * Optional per-message destination override (for example routing one /agent main or /agent new message without
+   * changing the channel's saved default target).
+   */
+  target_override?: ChannelTargetOverride;
+  /**
    * Preferred online computer for a newly opened non-main conversation. If unavailable, the hub tries
    * candidate_machines before the normal default computer.
    */
@@ -8820,6 +8847,27 @@ export interface ChannelMessage {
   candidate_machines?: string[];
   /** What it had that the channel cannot bring, for people (a voice message, a sticker). */
   unsupported?: string[];
+}
+
+/**
+ * Optional per-message execution override (launcher, runtime, model, reasoning effort, execution channel) for a
+ * channel message.
+ */
+export interface ChannelModelOverride {
+  launcher?: string;
+  runtime?: string;
+  model?: string;
+  effort?: string;
+  channel?: string;
+}
+
+/**
+ * Optional per-message destination override for a channel message.
+ */
+export interface ChannelTargetOverride {
+  kind: string;
+  machine_id?: ChannelMachineID;
+  session_id?: string;
 }
 
 /**

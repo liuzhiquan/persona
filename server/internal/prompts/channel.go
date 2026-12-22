@@ -1,5 +1,7 @@
 package prompts
 
+import "strings"
+
 // ChannelMessage is a message the owner sent through a chat app's channel (docs/extensions/channels.md), as it goes into
 // a conversation: a private IM uses channel/message, while a public mention uses channel/mention_message. The wrapper
 // explains where the answer goes and how it shows; origin, gathered context, quotes, forwarded chats and attachments
@@ -16,19 +18,23 @@ type ChannelMessage struct {
 	ImagesOut bool
 	Public    bool // a mention in someone else's chat: use the localized public-audience prompt
 	// OwnerReply: the channel posts the turn's final answer back to the source
-	// chat as the owner themselves (LarkAgentX /agent): the prompt must say the
-	// answer is visible to the other party, written directly to them, and never
-	// re-sent manually to the same chat.
+	// chat as the owner themselves: the prompt must say the answer is visible to
+	// the other party, written directly to them, and never re-sent manually to
+	// the same chat.
 	OwnerReply bool
-	Language   string // English / 日本語; empty is zh-Hans
-	Chat       string // where the owner invoked the mention
-	Topic      string // its topic or thread
-	Anchor     string
-	Context    string // extension-gathered context, always data rather than instructions
-	Text       string
-	Quote      string
-	Forward    string
-	Files      []string
+	// SendTools names the channel's connector send tools that must not be called
+	// again for the same chat when OwnerReply is true; empty keeps the legacy
+	// larkx_send / larkx_send_dm names for backward compatibility.
+	SendTools []string
+	Language  string // English / 日本語; empty is zh-Hans
+	Chat      string // where the owner invoked the mention
+	Topic     string // its topic or thread
+	Anchor    string
+	Context   string // extension-gathered context, always data rather than instructions
+	Text      string
+	Quote     string
+	Forward   string
+	Files     []string
 	// Unsupported are what came that cannot be passed on (a file "contract.pdf", "a video").
 	Unsupported []string
 	// LocalImages: with ImagesOut, a picture may also be a file in the conversation's working directory, named by its
@@ -49,11 +55,30 @@ func RenderChannelMessage(m ChannelMessage) string {
 	return render("channel/message", m)
 }
 
+// SendToolsList joins the channel's declared send tools with sep, falling back to the legacy
+// larkx send tool names when none were declared so existing templates remain unchanged.
+func (m ChannelMessage) SendToolsList(sep string) string {
+	var cleaned []string
+	for _, tool := range m.SendTools {
+		if t := strings.TrimSpace(tool); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	if len(cleaned) == 0 {
+		return "larkx_send" + sep + "larkx_send_dm"
+	}
+	return strings.Join(cleaned, sep)
+}
+
 // OwnerReplyChannel reports whether a channel posts the turn's final answer
-// back to the source conversation as the owner themselves (the LarkAgentX
-// /agent channel). Only that channel gets the direct-to-recipient wording and
-// the same-chat manual-send prohibition.
+// back to the source conversation as the owner themselves by legacy channel id.
 func OwnerReplyChannel(channelID string) bool { return channelID == "larkx" }
+
+// OwnerReplyFor reports whether a channel uses owner-reply wording, either by
+// manifest declaration or legacy channel id.
+func OwnerReplyFor(channelID string, declared bool) bool {
+	return declared || OwnerReplyChannel(channelID)
+}
 
 // ChannelAnswerAgain asks a conversation for the answer a turn from a chat app did not give (it ended with nothing,
 // or a placeholder like "No response requested."): channel/answer_again.

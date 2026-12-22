@@ -9,6 +9,7 @@ import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowSt
 import { priorityOrder, priorityTrees, useActivityDates, useActivityPhases, useActivityRanks, useStabilizedActivityOrder } from "../../../lib/agent-sort";
 import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../../../lib/smart-agent-sort";
 import { endSplitDrag, startSplitDrag } from "../../../lib/split-drag";
+import { useChannels } from "../../../lib/channel-source";
 import { canMoveConversationToAgents, endPlacementDrag, readPlacementDrag, startPlacementDrag, useActivePlacementDrag } from "../../../lib/conversation-placement";
 import { useSpaceOrder } from "../../../lib/space-order";
 import { arrangePageList, SidebarPageList } from "../../SidebarPageList";
@@ -504,6 +505,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   });
   const revealKey = locate.request?.key ?? activeKey;
   const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, revealKey, locate.locateGen);
+  const channels = useChannels();
   const plans = useFeed((s) => s.plans);
   useEffect(() => { if (active && assistant?.main) void loadFeed(assistant.main); }, [active, assistant?.main, manager]);
   const counts = useMemo(() => {
@@ -611,7 +613,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     const node = conversationTrees.get(id);
     const label = conversationTitle(c);
     const hint = directionHint(counts.get(id), t) || undefined;
-    const movableToAgents = !isLeader(id) && canMoveConversationToAgents(c, assistant, readOnlySession);
+    const movableToAgents = !isLeader(id) && canMoveConversationToAgents(c, assistant, readOnlySession, channels);
     const wrappedDragHeader: DirectionDragHeaderProps | undefined = dragHeaderProps && movableToAgents ? {
       ...dragHeaderProps,
       onDragStart: (e) => {

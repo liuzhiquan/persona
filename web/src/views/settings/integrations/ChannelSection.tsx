@@ -232,7 +232,7 @@ export function ChannelDeliveryBlock({
 /** L3 folded disclosure for recent channel activity and static capabilities (demoted out of the main interactive flow). */
 export function ChannelActivityDisclosure({ detail }: { detail: ChannelDetail | null }) {
   if (!detail) return null;
-  const caps = capabilityText(detail.capabilities);
+  const caps = capabilityText(detail.capabilities, detail);
   const recentCount = (detail.conversations?.length ?? 0) + (detail.waiting.answers > 0 || detail.waiting.asks > 0 ? 1 : 0);
   const hasRecent = recentCount > 0;
   if (!hasRecent && !caps.length && !(detail.surfaces?.length)) return null;

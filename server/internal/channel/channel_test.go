@@ -81,6 +81,50 @@ func TestMentionItemValidate(t *testing.T) {
 	}
 }
 
+func TestDeclarativeMentionMetadataValidate(t *testing.T) {
+	it := Item{
+		ID:             "chatmention",
+		Name:           "Chat Mention /agent",
+		Kind:           KindMention,
+		OwnerReply:     true,
+		DefaultPurpose: "lark.agent",
+		SendTools:      []string{"chatmention_send"},
+		Capabilities:   Capabilities{Format: FormatMarkdown, ReplyOnly: true, Threads: true},
+	}
+	if err := it.Validate(); err != nil {
+		t.Fatalf("valid declarative mention channel rejected: %v", err)
+	}
+	badPurpose := it
+	badPurpose.DefaultPurpose = "unknown.purpose"
+	if err := badPurpose.Validate(); err == nil {
+		t.Fatal("unknown default_purpose accepted")
+	}
+	badTool := it
+	badTool.SendTools = []string{"  "}
+	if err := badTool.Validate(); err == nil {
+		t.Fatal("blank send_tools entry accepted")
+	}
+	tooMany := it
+	tooMany.SendTools = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}
+	if err := tooMany.Validate(); err == nil {
+		t.Fatal("more than 8 send_tools accepted")
+	}
+	v := View{ID: "chatmention", OwnerReply: true, DefaultPurpose: "lark.agent"}
+	if !v.IsOwnerReply() || v.EffectiveDefaultPurpose() != "lark.agent" {
+		t.Fatalf("declarative view helpers failed: ownerReply=%v purpose=%q", v.IsOwnerReply(), v.EffectiveDefaultPurpose())
+	}
+	legacy := View{ID: "larkx"}
+	if !legacy.IsOwnerReply() || legacy.EffectiveDefaultPurpose() != "lark.agent" {
+		t.Fatalf("legacy larkx compatibility broken: ownerReply=%v purpose=%q", legacy.IsOwnerReply(), legacy.EffectiveDefaultPurpose())
+	}
+	if got := (&ModelOverride{Launcher: " claude ", Model: " opus ", Effort: " high "}).Normalized(); got == nil || got.Launcher != "claude" || got.Model != "opus" || got.Effort != "high" {
+		t.Fatalf("ModelOverride.Normalized() = %#v", got)
+	}
+	if got := (&ModelOverride{Model: "   "}).Normalized(); got != nil {
+		t.Fatalf("empty ModelOverride.Normalized() = %#v, want nil", got)
+	}
+}
+
 // /agent may have no words of its own: the owner asks from the conversation, topic and gathered context instead (#11130).
 func TestMentionMessageWithOnlyOriginIsARequest(t *testing.T) {
 	var m Message

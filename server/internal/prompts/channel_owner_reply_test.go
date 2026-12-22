@@ -50,4 +50,35 @@ func TestOwnerReplyChannel(t *testing.T) {
 			t.Fatalf("%q must not use owner-reply wording", id)
 		}
 	}
+	if !OwnerReplyFor("chatmention", true) {
+		t.Fatal("declared owner_reply channel must enable owner-reply wording")
+	}
+	if !OwnerReplyFor("larkx", false) {
+		t.Fatal("legacy larkx must keep owner-reply wording")
+	}
+	if OwnerReplyFor("wechat", false) {
+		t.Fatal("undeclared channel must not enable owner-reply wording")
+	}
+}
+
+func TestDeclaredSendToolsInOwnerReplyPrompt(t *testing.T) {
+	for _, public := range []bool{false, true} {
+		for _, lang := range []string{"", "English", "日本語"} {
+			got := RenderChannelMessage(ChannelMessage{
+				Persona:    true,
+				Public:     public,
+				Name:       "Chat Mention /agent",
+				OwnerReply: true,
+				SendTools:  []string{"chatmention_send"},
+				Language:   lang,
+				Text:       "summarize this",
+			})
+			if !strings.Contains(got, "chatmention_send") {
+				t.Errorf("public=%v lang=%q: missing declared send tool chatmention_send in:\n%s", public, lang, got)
+			}
+			if strings.Contains(got, "larkx_send") {
+				t.Errorf("public=%v lang=%q: legacy larkx_send leaked when send_tools declared:\n%s", public, lang, got)
+			}
+		}
+	}
 }

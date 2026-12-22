@@ -2619,6 +2619,20 @@ data class ExtensionChannelItem(
     val connector: String? = null,
     val bind: String? = null,
     val description: String? = null,
+    /**
+     * This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
+     * prompt addresses the chat directly and avoids duplicate sends.
+     */
+    @SerialName("owner_reply") val ownerReply: Boolean? = null,
+    /**
+     * Optional model-configuration purpose for newly opened non-main conversations on this channel.
+     */
+    @SerialName("default_purpose") val defaultPurpose: String? = null,
+    /**
+     * Connector send tool names belonging to this channel's chat app that the assistant must not call again for the
+     * same conversation when owner_reply is true.
+     */
+    @SerialName("send_tools") val sendTools: List<String>? = null,
     val capabilities: ExtensionChannelCapabilities = ExtensionChannelCapabilities(),
 )
 
