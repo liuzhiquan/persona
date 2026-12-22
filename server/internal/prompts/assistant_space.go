@@ -1,5 +1,7 @@
 package prompts
 
+import "strings"
+
 // AssistantSpaceClaudeMD is the instructions of a track whose template is space (assistant/space_claude_md, #13472,
 // docs/assistant/health.md "Tracks and kinds"): a short baseline, which the node follows with the track's SPACE.md.
 type AssistantSpaceClaudeMD struct {
@@ -29,6 +31,15 @@ type AssistantSpaceMD struct {
 }
 
 func RenderAssistantSpaceMD(d AssistantSpaceMD) string { return render("assistant/space_md", d) }
+
+// RenderInitialSpaceMD is a new space's first SPACE.md: its title normalized to one line, falling back to its slug.
+func RenderInitialSpaceMD(lang, title, slug string) string {
+	title = strings.Join(strings.Fields(title), " ")
+	if title == "" {
+		title = slug
+	}
+	return RenderAssistantSpaceMD(AssistantSpaceMD{Lang: lang, Title: title})
+}
 
 // SpaceTaskWorkspace tells a dispatched worker which Space data it may read and where its deliverables belong.
 // Language is the answer language's own name; empty keeps the original Chinese.

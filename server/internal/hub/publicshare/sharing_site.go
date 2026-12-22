@@ -451,7 +451,8 @@ func (h *Sharing) SitePut(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteJSON(w, h.sharingSiteView(ctx, r))
 }
 
-func (h *Sharing) sharingSiteRoutes(api *http.ServeMux) {
+// RegisterSiteRoutes mounts the sharing-site settings endpoints on the app API mux.
+func (h *Sharing) RegisterSiteRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/sharing/site", h.SiteGet)
 	api.HandleFunc("PUT /api/v1/sharing/site", h.SitePut)
 }

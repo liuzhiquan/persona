@@ -533,8 +533,17 @@ lines, and in the user's own color and alignment they read as something the user
   (dismiss the sheet, switch to Agents, and open this Agent with the normal tab bar).
 - If a task has multiple Agents, add ⌄ beside the title. Tapping the title lists the task's Agents for switching (plus "Session Info"; web does the same, #3333).
 - Without an Agent (starting or failed to start), there is no chat page; the sheet uses its own header: state, task name, ⋯, Close.
-- On the web, that header and the empty panel say Starting only for a pending dispatch, using the same rule as the task tray.
-  Without one, the panel explains that no Agent is currently working on the task; a start failure keeps its reason and retry controls.
+- **The task at a glance (web, #38647)**: the side panel and the Tasks page draw one card, `TaskGlanceCard`, right under the
+  title and the first two lines of the description. It answers, without labels: whether the task started and what holds it (one sentence, such as
+  "Not started: waits for … to finish"), who does it (Agent, model, computer and folder) and how far it is (criteria met of all, and the deadline).
+  `lib/task-glance.ts` words each state once for both; `features/tasks/glance.ts` reads a Core task into it. Rules of the card:
+  - A fact nobody sent is left out, never guessed: no model without a live session; "reported 5 min ago" rather than "active" without one.
+  - A task no Agent has yet names who will do it when its plan is loaded ("Claude Code · Sonnet will do it").
+  - Starting is said only for a pending dispatch, and never over a task it waits for. A failed start says why, with Retry.
+  - Over an Agent's chat the card is two lines; **Details** opens the whole of it with the Agent's latest report in full.
+  - Criteria are one line each, in the order the Agent reports them by; a click shows one whole with its evidence. The verification report,
+    where the owner judges the result, keeps unresolved evidence open.
+  - The brief and a wait's own facts (who was asked, when it looks again, its links) are folded under the criteria.
 - **What a dispatch opens (#3700, #3711, contract in #3718, card since #5569, one card per Agent #5110)**: each Agent a dispatch started or a task took over is one hand-off card
   (iOS `DispatchHandoffCard`, in a `DispatchHandoffCards` list; no "Dispatched N" heading). These cards name only that dispatch's Agents,
   never the whole In Progress tray. The ids are already on the client: a standalone `task` feed item's `ref` is the
@@ -557,7 +566,7 @@ lines, and in the user's own color and alignment they read as something the user
   Tests: `DispatchedTasksTests`, `TaskCardsFusionTests`, `TaskSheetExpandTests`, `DispatchedTaskCardTests`; synthetic hub:
   `apple/PersonaUITests/Fixtures/dispatch_hub.py` (`PERSONA_MOCK_HUB`, screenshots with `PERSONA_SHOTS`).
 - On the web, where task details open is the browser's setting (#5424, "Where everything opens" below): the side panel
-  (`TaskPanel`, the task's Agent's chat under the task's title, its report and the question it waits on; the default), or
+  (`TaskPanel`, the task's Agent's chat under the task's title, its two lines at a glance and the question it waits on; the default), or
   the task's Agent's page. The verification report's ⋯ opens the existing to-do detail too. When that report has no open
   review round, an ordinary task offers Done directly through the same completion write and Undo as the to-do page;
   concerns keep their report-concern flow, and every hub completion guard still applies.

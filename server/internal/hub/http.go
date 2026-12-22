@@ -82,7 +82,7 @@ func (h *Hub) routes() http.Handler {
 	// Members check ingress before forwarding to the center's shared API.
 	authedAPI := h.quiesceGate(h.extensionAPIs(jsonRouteErrors(api), api))
 	h.mesh.localAuthedAPI.Store(authedAPI)
-	protected := h.centerArtifacts(h.centerSharing(h.auth(authedAPI)))
+	protected := h.centerArtifacts(h.sharing().CenterSharing(h.auth(authedAPI)))
 	centerAPI := h.centerSignInIdentity(httpauth.CenterLogins(browserAPI, passwordAPI, protected))
 	h.mesh.centerAPI.Store(centerAPI)
 	appAPI := h.gate(h.memberForward(centerAPI))
@@ -93,7 +93,7 @@ func (h *Hub) routes() http.Handler {
 	mux.Handle("/api/", appAPI)
 	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
 	local := h.plaintextLoopbackOnly(h.linkTunnelDispatcher(jsonRouteErrors(mux)))
-	shared := h.artifactsDispatcher(h.sharingDispatcher(local))
+	shared := h.artifactsDispatcher(h.sharing().SharingDispatcher(local))
 	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(shared)))
 	tunnelBase := hubedge.IdleBodies(root)
 	h.setTunnelBaseHandler(tunnelBase)
@@ -121,7 +121,8 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 		Logf: h.logf,
 	})
 	register(h.changelogRoutes, h.machineRoutes, h.machineSSHRoutes, h.machineTrustRoutes, h.machineRenameRoutes, h.machineRemoveRoutes)
-	register(h.deviceRoutesRelayed, h.sharingRoutes, h.sharingSiteRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
+	sharing := h.sharing()
+	register(h.deviceRoutesRelayed, sharing.SharingRoutes, sharing.RegisterSiteRoutes, h.reviewOwnerRoutes, h.artifactRoutes, h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
 		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
@@ -496,7 +497,7 @@ func loggedPath(p string) string {
 
 // requestLogPath also tells the request logger when to omit the query on a credential-bearing route.
 func requestLogPath(p string) (path string, hideQuery bool) {
-	for _, prefix := range []string{"/share/", publicSharePrefix, publicArtifactSitePrefix, publicArtifactPreviewPrefix, assistantwire.HealthCatalogMediaPrefix} {
+	for _, prefix := range []string{"/share/", publicshare.AgentSharePrefix, publicArtifactSitePrefix, publicArtifactPreviewPrefix, assistantwire.HealthCatalogMediaPrefix} {
 		if strings.HasPrefix(p, prefix) {
 			return prefix + "<capability>", true
 		}
@@ -1007,7 +1008,7 @@ func (h *Hub) interruptSession(w http.ResponseWriter, r *http.Request, m *Machin
 	}
 	sid := r.PathValue("sid")
 	p["session_id"], p["interactive"] = sid, true
-	r = h.captureHumanSubmission(r, "")
+	r = h.sharing().CaptureHumanSubmission(r, "")
 	out, ok := h.callNode(w, r, m, "session.interrupt", p, 90*time.Second, "", nil)
 	if !ok {
 		return
@@ -1217,7 +1218,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		return
 	}
 	if !handoff && !hasSubagent && replay == nil {
-		r = h.captureHumanSubmission(r, p.Prompt)
+		r = h.sharing().CaptureHumanSubmission(r, p.Prompt)
 	}
 	// Taken before the to-do handoff adds its own words and images: only the owner's own input counts.
 	firstInput := p.ResumeSessionID == "" && (strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0)

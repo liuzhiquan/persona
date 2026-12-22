@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -328,7 +329,7 @@ var (
 )
 
 func inboxTodoFields(section *string) (db.PersonalTodoFieldsEdit, error) {
-	fields, err := personalTodoDetailsEdit(modapi.PersonalTodoPlan{Section: section})
+	fields, err := taskapp.PersonalTodoDetailsEdit(modapi.PersonalTodoPlan{Section: section})
 	if err != nil {
 		return fields, errInboxTodoSection
 	}

@@ -576,6 +576,19 @@ func CurrentHandoffs(hs []assistantwire.InboxHandoff, reviewed bool, generation 
 	})
 }
 
+// ReviewGenerationMatches reports whether a queued handoff still has the generation it captured.
+func ReviewGenerationMatches(current uint64, captured *uint64) bool {
+	return captured == nil || current == *captured
+}
+
+// HandoffGeneration returns the captured generation when a queued receipt supplies one.
+func HandoffGeneration(current uint64, captured *uint64) uint64 {
+	if captured != nil {
+		return *captured
+	}
+	return current
+}
+
 // HandoffTo returns the latest hand-off matching session sid, or nil.
 func HandoffTo(hs []assistantwire.InboxHandoff, sid string) *assistantwire.InboxHandoff {
 	for i := len(hs) - 1; i >= 0 && sid != ""; i-- {

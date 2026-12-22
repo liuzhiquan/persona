@@ -379,7 +379,9 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
 		if sess.Compaction.Running() {
-			next[sess.SessionID] = before[sess.SessionID]
+			p := before[sess.SessionID]
+			p.A2AIdle = false // clear so compaction completion triggers a2aRecipientIdle (#33727)
+			next[sess.SessionID] = p
 			continue
 		}
 		lastNonPlan, ro := cardanswer.TrackSessionPlanMode(before[sess.SessionID].LastNonPlanMode, sess.PermissionMode, sess.ReadOnlyReason)
@@ -396,9 +398,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	}
 	for i := range unsure {
 		p := next[unsure[i].SessionID]
-		p.Status = proto.StatusUnknown
-		p.WorkingBeforeUnknown = false
-		p.ReconnectedBeforeUnknown = false
+		p.Status, p.WorkingBeforeUnknown, p.ReconnectedBeforeUnknown = proto.StatusUnknown, false, false
 		next[unsure[i].SessionID] = p
 	}
 	s.fleet.mu.Lock()
@@ -879,6 +879,9 @@ func (s *Service) listedRowLedger(ctx context.Context, machine string, row proto
 
 // listedSessions are the sessions machine's node lists, each as the apps get it (listedSession, for the whole list, folded as the last complete list was): sessions without the rows only the archive keeps, for a reader of what runs on a machine. Those rows are offline, and every record of the machine is one (they only grow). Without the fleet in this process it is sessions, archive rows and all.
 func (s *Service) listedSessions(ctx context.Context, machine string) ([]proto.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !s.fleetOn() || machine == DeviceAll {
 		return s.sessions(ctx, machine)
 	}
@@ -891,8 +894,11 @@ func (s *Service) listedSessions(ctx context.Context, machine string) ([]proto.S
 	if !known {
 		return nil, errUnknownSessionList
 	}
-	list, err := s.archivedListed(context.Background(), m.ID, list, mark)
+	list, err := s.archivedListed(ctx, m.ID, list, mark)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		s.logf("load agent archives: %v", err)
 	}
 	for i := range list {
@@ -912,7 +918,7 @@ func (s *Service) decorateTodos(mid string, list []proto.Session) {
 }
 
 // todoWorkSource yields the todo fields the conversation-work projection reads. The caller holds s.todos.mu.
-func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
+func todoWorkSource(todos map[string]*Todo, held func(string) (bool, time.Time)) convworkapply.TodoSource {
 	return func(yield convworkapply.TodoYield) {
 		for _, t := range todos {
 			if t == nil {
@@ -922,7 +928,8 @@ func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
 			if t.Supervision != nil {
 				supervision = t.Supervision.State
 			}
-			yield(t.ID, t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, supervision)
+			h, until := held(t.ID)
+			yield(t.ID, t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, supervision, h, until)
 		}
 	}
 }
@@ -930,7 +937,7 @@ func todoWorkSource(todos map[string]*Todo) convworkapply.TodoSource {
 func (s *Service) withTodoWorkSource(fn func(uint64, convworkapply.TodoSource)) {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
-	fn(s.todos.gen.Load(), todoWorkSource(s.todos.todos))
+	fn(s.todos.gen.Load(), todoWorkSource(s.todos.todos, s.waitsForBriefing))
 }
 
 func (s *Service) buildTodoIndexSnapshotLocked() fleetinventory.TodoIndexSnapshot {

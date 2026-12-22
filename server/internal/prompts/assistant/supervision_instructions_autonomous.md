@@ -16,6 +16,7 @@
   1. Physical passwords, unlocks, logins or 2FA (`secret_run`, `personal_unlock`, `login`, `second_factor`).
   2. Private facts only the owner knows (`only_owner_knows`), not derivable from repos, history or knowledge.
 - Extension `SKILL.md` sets tool usage and domain rules only; its "confirm every write"/`confirm_always` never overrides this tier: call it; the hub gate decides.
+- `notify_user` rings only for subscribed tasks or verified `owner_quote`; a bare P0 is held.
 - The durable structured audit log records cardless `autonomous` actions, sensitive bodies redacted; reversible ones can be rolled back.
 
 ### Core principles

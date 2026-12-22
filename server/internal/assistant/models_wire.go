@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/secrets"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -192,7 +193,7 @@ func (h modelsHost) Settings(ctx context.Context) models.SettingsView { return h
 func (h modelsHost) SettleDelay(ctx context.Context) time.Duration    { return h.s.settleDelay(ctx) }
 
 func (h modelsHost) SpaceDispatchDefaults(ctx context.Context, space string) assistantwire.LaunchDefaultsInput {
-	return h.s.spaceDispatchDefaults(ctx, space)
+	return trackdispatch.LaunchDefaults(h.s.spaceConversationDispatch(ctx, space))
 }
 
 func (h modelsHost) Standalone() bool             { return h.s.standalone() }

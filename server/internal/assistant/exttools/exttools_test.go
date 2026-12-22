@@ -93,6 +93,77 @@ type fakeConnectorOwner struct{ connectors map[string]bool }
 
 func (f *fakeConnectorOwner) ConnectorTool(name string) bool { return f.connectors[name] }
 
+type fakeSpaceOwner struct {
+	fakeOffered
+	extension    string
+	installation string
+	spaceTools   map[string]bool
+}
+
+func (f *fakeSpaceOwner) ExtensionSpaceTool(name string, b SpaceBinding) bool {
+	return b.Valid() && b.Extension() == f.extension && b.Installation() == f.installation && f.spaceTools[name]
+}
+
+func (f *fakeSpaceOwner) ExtensionSpaceBoundTool(name string) bool { return f.spaceTools[name] }
+
+func TestSpaceCallAllowedMatchesDiscoveryAndInvocation(t *testing.T) {
+	owner := &fakeSpaceOwner{
+		fakeOffered: fakeOffered{offered: map[string]bool{"healthx_log": true, "extx_find": true}},
+		extension:   "healthx", installation: "healthx@1700000000000000",
+		spaceTools: map[string]bool{"healthx_log": true},
+	}
+	binding := NewSpaceBinding("qa-health", "health", "healthx", "healthx@1700000000000000")
+	tools := []proto.Tool{{Name: "healthx_log"}, {Name: "extx_find"}, {Name: "connector_mail"}}
+	cases := []struct {
+		name      string
+		assistant bool
+		space     string
+		known     bool
+		binding   SpaceBinding
+		allowed   bool
+	}{
+		{"verified binding", true, "qa-health", true, binding, true},
+		{"main has no space fallback", true, "", true, SpaceBinding{}, false},
+		{"another space cannot carry the binding", true, "qa-other", true, binding, false},
+		{"unbound other space", true, "qa-other", true, SpaceBinding{}, false},
+		{"unknown space", true, "", false, SpaceBinding{}, false},
+		{"coding agent", false, "qa-health", true, binding, false},
+		{"revoked installation", true, "qa-health", true,
+			NewSpaceBinding("qa-health", "health", "healthx", "healthx@old"), false},
+		{"same-name squatter", true, "qa-health", true,
+			NewSpaceBinding("qa-health", "health", "healthx-lookalike", "healthx@1700000000000000"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			filtered := FilterSpaceTools(tools, owner, tc.assistant, tc.space, tc.known, tc.binding)
+			listed := false
+			for _, tool := range filtered {
+				if tool.Name == "healthx_log" {
+					listed = true
+				}
+				if tool.Name == "extx_find" && tc.space != "" {
+					t.Fatalf("an unrelated extension tool survived in a space: %+v", filtered)
+				}
+			}
+			if listed != tc.allowed {
+				t.Fatalf("listing allowed=%v, want %v: %+v", listed, tc.allowed, filtered)
+			}
+			_, _, refused := BeforeSpaceCall(owner, tc.assistant, "healthx_log", tc.space, tc.known, tc.binding)
+			if refused == tc.allowed {
+				t.Fatalf("direct call refused=%v, want allowed=%v", refused, tc.allowed)
+			}
+		})
+	}
+
+	// Ordinary main tools and non-extension tools keep their existing behavior.
+	if !SpaceCallAllowed(owner, true, "extx_find", "", true, SpaceBinding{}) {
+		t.Fatal("an ordinary extension tool must remain available in main")
+	}
+	if !SpaceCallAllowed(owner, true, "connector_mail", "", false, SpaceBinding{}) {
+		t.Fatal("the space boundary does not own connector tools")
+	}
+}
+
 func TestPlainGuestConnectorOnly(t *testing.T) {
 	owner := &fakeConnectorOwner{connectors: map[string]bool{"mail_read": true}}
 

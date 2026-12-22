@@ -754,6 +754,10 @@ func (s *Service) readTodoRunInputs(ctx context.Context, want map[string]map[str
 		remote = s.todoListResponses.sessions.Lists(ctx, want, s.sessionsMuted)
 	}
 	for machine, ids := range want {
+		if ctx.Err() != nil {
+			rejectTodoListCache(ctx)
+			return inputs
+		}
 		list, ok := remote[machine]
 		if remote == nil {
 			var err error
@@ -804,6 +808,10 @@ func (s *Service) todoRunCards(want map[string]map[string]bool) map[[2]string][]
 // are copied: a list read is on every GET /api/v1/todos. Without the fleet in this process, from the node's whole list
 // (sessions). An error when the computer is not there or does not answer.
 func (s *Service) todoRunSessions(ctx context.Context, machine string, want map[string]bool) ([]proto.Session, error) {
+	if err := ctx.Err(); err != nil {
+		rejectTodoListCache(ctx)
+		return nil, err
+	}
 	if !s.fleetOn() || machine == DeviceAll {
 		list, err := s.sessions(ctx, machine)
 		if err != nil {
@@ -826,26 +834,19 @@ func (s *Service) todoRunSessions(ctx context.Context, machine string, want map[
 	list, err := s.archivedListed(ctx, m.ID, s.decorateInventory(m.ID, rows, false), mark)
 	if err != nil {
 		rejectTodoListCache(ctx)
-		s.logf("load agent archives: %v", err)
-	}
-	if len(list) < len(want) {
-		listed := make(map[string]bool, len(list))
-		for i := range list {
-			listed[list[i].SessionID] = true
-		}
-		for sid := range want {
-			if listed[sid] {
-				continue
-			}
-			row, found, err := s.archivedRow(ctx, m.ID, sid)
-			if err != nil {
-				rejectTodoListCache(ctx)
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			if !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
 				s.logf("load agent archives: %v", err)
 			}
-			if found {
-				list = append(list, row)
-			}
+			return nil, cmp.Or(ctx.Err(), err)
 		}
+		s.logf("load agent archives: %v", err)
+	}
+	list, err = todolist.CollectMissingArchivedRows(ctx, list, want, func(callCtx context.Context, sid string) (proto.Session, bool, error) {
+		return s.archivedRow(callCtx, m.ID, sid)
+	}, s.logf)
+	if err != nil {
+		return nil, err
 	}
 	return s.deletionRows(ctx, machine, list, false), nil
 }

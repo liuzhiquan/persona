@@ -11,6 +11,7 @@ import { Collapse, cx, Menu, SidebarFoldChevron, type MenuItem } from "../ui/ato
 import { Icon } from "../ui/icons";
 import { conversationTitle } from "./assistant/conversations";
 import { CURRENT_ROW, GroupCount, Section, type GoFn, type RegFn } from "./SidebarParts";
+import { SidebarSpacesTriggerFace, sidebarSpacesTriggerClass } from "./SidebarLazyAtoms";
 import { NavRow, SessionRow } from "./shell/navigation/SidebarRows";
 import { useSpaceConversations } from "./spaces/conversations";
 
@@ -76,21 +77,9 @@ export function SidebarSpaces({ route, reg, hover, activeKey, go, onNavigate, va
             const target = e.currentTarget;
             setMenuAnchor((cur) => (cur ? null : target));
           }}
-          className={cx(
-            "touch-hit inline-flex items-center justify-center rounded-control text-ink-2 transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.96]",
-            withBadge ? "h-7 gap-1 px-1.5" : "size-7",
-            (holdsSection || Boolean(menuAnchor)) && "bg-hover text-ink",
-          )}
+          className={sidebarSpacesTriggerClass(withBadge, holdsSection || Boolean(menuAnchor))}
         >
-          <Icon name="layers" size={withBadge ? 14 : 15} stroke={1.8} className="shrink-0" />
-          {withBadge && (
-            <span
-              data-spaces-badge
-              className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-field px-1 text-submeta leading-none font-semibold text-ink-2 tabular-nums"
-            >
-              {spaces.length}
-            </span>
-          )}
+          <SidebarSpacesTriggerFace withBadge={withBadge} count={spaces.length} />
         </button>
         {menuAnchor && <Menu anchor={menuAnchor} onClose={() => setMenuAnchor(null)} align="left" items={items} />}
       </div>

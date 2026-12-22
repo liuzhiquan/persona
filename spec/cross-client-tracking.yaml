@@ -990,7 +990,7 @@ items:
     evidence:
       issues: [18592, 23394, 31597]
       paths:
-        - server/internal/assistant/question_reads.go
+        - server/internal/assistant/questionreads/question_reads.go
         - server/internal/assistantwire/question_reads.go
         - web/src/lib/question-reads.ts
         - web/src/views/chat/useQuestionMarks.ts

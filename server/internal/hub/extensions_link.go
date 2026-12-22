@@ -337,7 +337,10 @@ func (h *Hub) features() []string {
 		switch f {
 		case devicewire.CapabilityTerminalOutput, featureTerminalReplay:
 			continue // only the Hub's opt-in enables the local terminal protocol
-		case assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1:
+		case assistantwire.CapabilityUIPlacementsV1,
+			assistantwire.CapabilityUIPlacementsEntryPresentationV1,
+			assistantwire.CapabilityUIPlacementsTimelineV1,
+			assistantwire.CapabilityUIPlacementsComposerSlotsV1:
 			continue // only the public owner's current Manager capability enables the Hub contract
 		case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels, assistantwire.CapabilityAssistantTimelineV1:
 			continue // reserved for negotiation with the live managers
@@ -385,7 +388,10 @@ func (h *Hub) appendDefaultManagerFeatures(out []string) []string {
 			switch f {
 			case devicewire.CapabilityTerminalOutput, featureTerminalReplay:
 				continue // keep the Hub's opt-in authoritative
-			case assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1, assistantwire.CapabilityUIPlacementsTimelineV1:
+			case assistantwire.CapabilityUIPlacementsV1,
+				assistantwire.CapabilityUIPlacementsEntryPresentationV1,
+				assistantwire.CapabilityUIPlacementsTimelineV1,
+				assistantwire.CapabilityUIPlacementsComposerSlotsV1:
 				continue // the default Manager does not determine the public layout capability
 			case assistantwire.CapabilityNavigationSidebarVisibilityV1, assistantwire.CapabilityAssistantNewSegment, assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch, assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2, assistantwire.CapabilityTodoListNotes, assistantwire.CapabilityTodoRelatedConversation, assistantwire.CapabilityModelRoles, assistantwire.CapabilityHandoffImages, assistantwire.CapabilityFeatureChannels:
 				continue // publish these from negotiated manager capabilities

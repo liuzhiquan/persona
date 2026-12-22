@@ -1,4 +1,4 @@
-Approve the selected plan and start or resume, clearing a stop. Only after the user saw kb_history_plan and explicitly asked; after a stop, check kb_history_status first. `slow` is the slowest pace for two hours. `requeue_deferred` retries deferred chats from saved positions when the source read mode changes or the user asks.{{template "shared/mcp_language" .}}
+Approve the plan and resume, clearing a stop. Only after kb_history_plan and the user asked; after a stop, check kb_history_status. `slow:true` means the slowest pace for two hours; `slow:false` clears slow-response backoff; omitted preserves it. `requeue_deferred` retries deferred chats after a read-mode change or request.{{template "shared/mcp_language" .}}
 
 ```json
 {

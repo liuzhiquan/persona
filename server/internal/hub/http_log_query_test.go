@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 )
 
 func TestFailedRequestLogsQueryShape(t *testing.T) {
@@ -20,7 +22,7 @@ func TestFailedRequestLogsQueryShape(t *testing.T) {
 		{"items", itemsPath + query, itemsPath + "?id=…&q=…&token=…&turns=2"},
 		{"no query", itemsPath, itemsPath},
 		{"web share", "/share/synthetic-capability" + query, "/share/<capability>"},
-		{"public share", publicSharePrefix + "synthetic-capability" + query, publicSharePrefix + "<capability>"},
+		{"public share", publicshare.AgentSharePrefix + "synthetic-capability" + query, publicshare.AgentSharePrefix + "<capability>"},
 		{"literal mask", "/share/%3Ccapability%3E" + query, "/share/<capability>"},
 		{"install script", "/i/synthetic-code" + query, "/i/<code>"},
 		{"docker script", "/i/synthetic-code/docker" + query, "/i/<code>/docker"},

@@ -21,6 +21,10 @@ state savedPromptChoices = []
 state error = ""
 state sending = false
 state collaborationRoles = false
+state assistantMain = ""
+state backgroundSupervisor = ""
+state activeLeaders = []
+state leadersKnown = false
 state todos = []
 state pipelineOpen = false
 state selectedPipelineId = ""
@@ -31,13 +35,26 @@ state swapping = false
 func isMainChat() = selected.is_main == true || (selected.session_id != "" && selected.session_id == first(chats)?.session_id)
 func pipeActive(t) = t.role_pipeline != nil && t.role_pipeline?.state != "completed" && t.role_pipeline?.state != "cancelled"
 func pipeMatchesManager(t) = (t.manager ?? "") == "" || (selected.manager ?? "") == "" || t.manager == selected.manager
+func mainChatId() = selected.is_main == true ? selected.session_id : (assistantMain != "" ? assistantMain : selected.session_id)
+func todoDirection(t) = (t.effective_direction_id ?? "") != "" ? t.effective_direction_id : ((t.direction_id ?? "") != "" ? t.direction_id : ((t.supervision?.supervisor ?? "") != "" ? t.supervision?.supervisor : (t.origin ?? "")))
+func otherDirection(t) = todoDirection(t) != "" && todoDirection(t) != mainChatId() &&
+    (!leadersKnown || indexOf(activeLeaders, todoDirection(t)) >= 0)
+func taskHome(t) = (t.conversation_id ?? "") != "" ? t.conversation_id : (t.origin ?? "")
+func otherConversation(t) = taskHome(t) != "" && taskHome(t) != mainChatId() && taskHome(t) != backgroundSupervisor &&
+    indexOf(activeLeaders, taskHome(t)) < 0 && count(filter(chats, c => c.session_id == taskHome(t))) > 0
 func pipeMatchesChat(t) = isMainChat() || t.effective_direction_id == selected.session_id || t.direction_id == selected.session_id || t.supervision?.supervisor == selected.session_id || t.origin == selected.session_id
+func pendingMatchesChat(t) = isMainChat() ? !otherDirection(t) && !otherConversation(t) : pipeMatchesChat(t)
 func scopedPipes() = collaborationRoles ? filter(todos, t => pipeActive(t) && pipeMatchesManager(t) && pipeMatchesChat(t)) : []
 func urgentPipes() = filter(scopedPipes(), t => t.role_pipeline?.state == "needs_user")
 func reworkPipes() = filter(scopedPipes(), t => t.role_pipeline?.state == "rework")
 func runningPipes() = filter(scopedPipes(), t => t.role_pipeline?.state == "running")
 func readyPipes() = filter(scopedPipes(), t => t.role_pipeline?.state == "ready")
 func reviewPipes() = filter(scopedPipes(), t => t.role_pipeline?.state == "pending_review")
+func legacyHeldForBriefing(t) = t.ask?.outcome == "decide" && t.ask?.for_briefing == true
+func pendingTask(t) = t.done_at == nil && pipeMatchesManager(t) && pendingMatchesChat(t) &&
+    (t.view != nil ? t.view?.section == "needs_you" && t.view?.reason != "can_wait"
+        : !legacyHeldForBriefing(t) && (t.supervision?.state == "needs_user" || t.ask?.outcome == "decide"))
+func pendingTasks() = filter(todos, t => pendingTask(t))
 func firstPipe() = first(urgentPipes()) ?? first(reworkPipes()) ?? first(runningPipes()) ?? first(readyPipes()) ?? first(reviewPipes()) ?? first(scopedPipes())
 func activeSinglePipe() = count(scopedPipes()) == 1 ? firstPipe() : first(filter(scopedPipes(), t => t.id == selectedPipelineId))
 func stageKindLabel(kind) = kind == "investigate" ? l10n("Pipeline.Kind.investigate") : kind == "design" ? l10n("Pipeline.Kind.design") : kind == "implement" ? l10n("Pipeline.Kind.implement") : kind == "verify" ? l10n("Pipeline.Kind.verify") : kind == "review" ? l10n("Pipeline.Kind.review") : kind == "custom" ? l10n("Pipeline.Kind.custom") : l10n("Pipeline.Stage")
@@ -102,18 +119,26 @@ on appear() {
 on loadPipelines() {
     try {
         let cfg = await hub.get("/api/v1/assistant")
-        let enabled = cfg?.collaboration_roles == true
-        collaborationRoles = enabled
-        if enabled {
-            let list = await hub.get("/api/v1/todos")
-            todos = list?.todos ?? []
-        } else {
-            todos = []
-            pipelineOpen = false
-            selectedPipelineId = ""
-        }
+        collaborationRoles = cfg?.collaboration_roles == true
+        assistantMain = cfg?.main ?? ""
+        backgroundSupervisor = cfg?.background_supervisor ?? ""
+        leadersKnown = cfg?.leaders != nil
+        activeLeaders = cfg?.leaders ?? []
     } catch _ {
         collaborationRoles = false
+        assistantMain = ""
+        backgroundSupervisor = ""
+        leadersKnown = false
+        activeLeaders = []
+    }
+    if !collaborationRoles {
+        pipelineOpen = false
+        selectedPipelineId = ""
+    }
+    try {
+        let list = await hub.get("/api/v1/todos")
+        todos = list?.todos ?? []
+    } catch _ {
         todos = []
     }
 }
@@ -134,6 +159,10 @@ on collapsePipelineDock() {
 
 on openPipelineDetails(id) {
     app.openWeb("/todos/\(seg(id))")
+}
+
+on openPending(id) {
+    if id != "" { app.openWeb("/todos/\(seg(id))") }
 }
 
 on selectPipeline(id) {
@@ -181,7 +210,7 @@ on loadItems() {
 
 on hubEvent(type, event) {
     if type == "items" && event.machine_id == selected.machine_id && event.session_id == selected.session_id { emit("loadItems") }
-    if collaborationRoles && (type == "todos" || type == "todo" || type == "todo_changed") { emit("loadPipelines") }
+    if type == "todos" || type == "todo" || type == "todo_changed" { emit("loadPipelines") }
 }
 
 on fillSavedPrompt(choice) {
@@ -248,6 +277,7 @@ HStack(spacing: 0) {
             }.padding(v: 10)
         }.grow().id("feed")
         if count(items) == 0 && error == "" { EmptyState(text: l10n("Persona.Empty")).id("empty") }
+        PendingTasksStrip(tasks: pendingTasks())
         RolePipelineDock(
             collaborationRoles: collaborationRoles,
             pipes: scopedPipes(),

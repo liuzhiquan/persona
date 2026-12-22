@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -516,7 +517,7 @@ func (s *Service) workAnswerCommit(ctx context.Context, id string, r proto.Resol
 		return false, nil
 	}
 	if r.Cancel && !r.IsQuestionCancel() {
-		return true, errInvalidQuestionCancel
+		return true, cardanswer.ErrInvalidQuestionCancel
 	}
 	if r.SelectedSender != "" {
 		return true, errInvalidSenderSelection

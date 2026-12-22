@@ -165,10 +165,11 @@ func TestARefusedOutboxPushIsNotRecorded(t *testing.T) {
 	}
 }
 
-// agingHandOver models the durable cutoff with a clock the test can advance.
+// agingHandOver models the durable cutoff with a clock the test can advance and durable final receipts.
 type agingHandOver struct {
 	Store
 	at, now time.Time
+	results map[string]assistantwire.NotifyResult
 }
 
 func (s *agingHandOver) HandOverFirst(_ context.Context, _, _ string, keep time.Duration) (bool, error) {
@@ -179,9 +180,17 @@ func (s *agingHandOver) HandOverFirst(_ context.Context, _, _ string, keep time.
 	return true, nil
 }
 func (*agingHandOver) HandOverForget(context.Context, string, string) error { return nil }
+func (s *agingHandOver) HandOverSaveResult(_ context.Context, manager, id string, res assistantwire.NotifyResult) error {
+	s.results[manager+"/"+id] = res
+	return nil
+}
+func (s *agingHandOver) HandOverResult(_ context.Context, manager, id string) (assistantwire.NotifyResult, bool, error) {
+	res, ok := s.results[manager+"/"+id]
+	return res, ok, nil
+}
 
 func TestHandedOverOutlivesTheHubProcess(t *testing.T) {
-	store := &agingHandOver{now: time.Now().Round(0)}
+	store := &agingHandOver{now: time.Now().Round(0), results: map[string]assistantwire.NotifyResult{}}
 	call := func(method string, raw json.RawMessage) any {
 		t.Helper()
 		h := ringHub(t)
@@ -195,8 +204,11 @@ func TestHandedOverOutlivesTheHubProcess(t *testing.T) {
 	call(assistantwire.MethodNotify, json.RawMessage(`{"notification":{"id":"ntf_restart","kind":"assistant","title":"Once"}}`))
 	store.now = store.now.Add(23 * time.Hour)
 	out := call(assistantwire.MethodOutbox, json.RawMessage(`{"items":[{"id":"ntf_restart","notification":{"id":"ntf_restart","kind":"assistant","title":"Once"}}]}`)).(assistantwire.OutboxResult)
-	if len(out.Done) != 1 || len(out.Notifications) != 1 || !out.Notifications[0].Result.Unknown {
-		t.Fatalf("replay after restart = %+v, want an unknown acknowledgment without another delivery", out)
+	if len(out.Done) != 1 || len(out.Notifications) != 1 || out.Notifications[0].Result.Unknown || out.Notifications[0].Result.Devices == nil || *out.Notifications[0].Result.Devices != 0 || out.Notifications[0].Result.Reason != "no_device" {
+		t.Fatalf("replay after restart = %+v, want the persisted devices=0 no_device receipt without another delivery", out)
+	}
+	if direct := call(assistantwire.MethodNotify, json.RawMessage(`{"notification":{"id":"ntf_restart","kind":"assistant","title":"Once"}}`)).(assistantwire.NotifyResult); direct.Devices == nil || *direct.Devices != 0 || direct.Reason != "no_device" || direct.Unknown {
+		t.Fatalf("direct duplicate after restart = %+v, want the persisted outcome", direct)
 	}
 }
 

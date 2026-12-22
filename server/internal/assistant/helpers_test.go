@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/update"
 	"testing"
 	"time"
 
@@ -107,3 +108,8 @@ func withKnowledge(s *Service) *Service {
 	s.knowledge = newKnowledge(s, nil)
 	return s
 }
+
+const (
+	deployedCommitsName   = update.DeployedCommitsName
+	deployedCommitsHeader = update.DeployedCommitsHeader
+)

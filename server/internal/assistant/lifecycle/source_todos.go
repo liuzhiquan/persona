@@ -2,11 +2,8 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -23,11 +20,6 @@ type sourceTodoStore interface {
 	SettingsReader
 	CreateSourceTodo(context.Context, string, string, string, db.TodoRow) (db.TodoRow, bool, error)
 }
-
-var (
-	ErrSourceTodoInvalid          = errors.New("invalid source to-do")
-	ErrSourceTodoStoreUnavailable = errors.New("source to-do store unavailable")
-)
 
 // SourceTodoScope uses only the role and extension identity authenticated by the hub, not a body-supplied owner.
 func SourceTodoScope(r *http.Request) (string, error) {
@@ -64,25 +56,6 @@ func PlannedTodo(id, title, notes string, plan db.TodoEdit, now time.Time) db.To
 	plan.Title, plan.Notes, plan.Done = nil, nil, nil
 	plan.Apply(&row, now)
 	return row
-}
-
-// StoreSourceTodo validates and performs the authenticated-scope source-key insert. A deleted original returns
-// db.ErrTodoNotFound so every HTTP or module caller can preserve the same Gone response.
-func StoreSourceTodo(ctx context.Context, store SettingsReader, scope string, in assistantwire.SourceTodoRequest) (db.TodoRow, bool, error) {
-	if err := ValidateSourceTodo(&in); err != nil {
-		return db.TodoRow{}, false, fmt.Errorf("%w: %v", ErrSourceTodoInvalid, err)
-	}
-	st, ok := store.(sourceTodoStore)
-	if !ok {
-		return db.TodoRow{}, false, ErrSourceTodoStoreUnavailable
-	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return db.TodoRow{}, false, err
-	}
-	row := PlannedTodo("todo_"+hex.EncodeToString(id[:]), in.Title, in.Notes, db.TodoEdit{}, time.Now().UTC())
-	row = CreationDefaults(ctx, st, row, false)
-	return st.CreateSourceTodo(ctx, scope, in.Source, in.SourceKey, row)
 }
 
 // SourceTodoHandler creates or returns the first to-do in the authenticated source scope.

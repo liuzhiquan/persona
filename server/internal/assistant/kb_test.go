@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/db"
@@ -262,7 +263,7 @@ func TestKBReadOnlyManagerConfiguration(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"kb":{"enabled":true,"read_only":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := readOwnConfig(file)
+	c, err := ownconfig.Read(file, maxSupervisionBatchMinutes)
 	if err != nil {
 		t.Fatal(err)
 	}

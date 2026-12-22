@@ -385,6 +385,27 @@ from zero with stable HealthKit sync identifiers. `health_intake` broadcasts inv
 ordered sync; their payload contains no records and is never a cursor. See `docs/assistant/health.md`
 ("Syncing to Apple Health").
 
+### Health history without the module
+
+The `/api/v1/assistant/health/history/…` entry is mounted by the manager itself and never starts or calls the Health
+module. It reads the records already in the manager's intake, strength and archive tables, so it also answers in
+`persona_core_only` and `persona_without_health` builds and after the old installation was disabled, uninstalled or
+retained. It is a read-only change feed, not a way to restore the old pages, tools, schedules, uploads or writes.
+
+`after` is an exclusive nonnegative sequence number (default `0`) and `limit` is the page size, 1–1000 (default 200).
+A page carries `changes`, the decimal-string `next` cursor and `has_more`; sample pages also carry `high_water`.
+Use `next` while paging and keep `after` unchanged for a retry. `next` may name a later committed position when a
+sample page reaches the high-water mark with no more rows. Sequence gaps and rows for other types are normal.
+The export path streams one JSON record per line (`application/x-ndjson`) and sets a download filename. It uses the
+same query and permissions; to resume an interrupted export, request `after` with the last record's `seq`. A complete
+response ends after the last NDJSON record; a stream that stops early can be resumed from the last decoded record.
+
+Intake and strength accept only a full device credential. Their route patterns are deliberately separate from the
+sample patterns: `health.archive.read` opens only raw sample history and never intake or strength. Answer-only,
+read-only and ordinary extension credentials are refused. A manager with no database store answers 503; an empty
+history is `200` with `changes: []`, not 404. Newer clients use these routes when the module's own read routes are
+absent; an older manager answers 404.
+
 ### Health check and feature flags
 
 `GET /api/v1/health` needs no authentication. Public sources get only:
@@ -462,7 +483,7 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
   - `conversation_topics` only while the connected default manager names it in `manager.hello`; extension reports cannot add it. It gates the four conversation-review routes and `conversation_topics` invalidations below. Without it, or when the manager's durable store is not ready, clients show **unavailable**: never substitute an empty board or zero counts.
   - `conversation_organize` only while the connected default manager names it in `manager.hello` (#32854); extension reports cannot add it. It gates Organize chats: `POST /api/v1/assistant/conversations/organize` and `POST /api/v1/assistant/conversation-groups/apply` (`docs/assistant/assistant.md` "Organize chats"). Without it, clients do not offer the action.
   - `assistant_pages` only while the default manager names it in its `manager.hello` capabilities, the same way (an extension's report cannot add it; #15017, #13020, [dashboards.md](../assistant/dashboards.md)): the assistant's pages, Dashboards. The built-in manager names it whenever it keeps pages, the switch on or off: the reserved extension `-pages` among `GET /api/v1/extensions/-/ui`'s places (including `overview_card` places `g_<16 hex>` for kept pages marked `on_overview` when requested with `?pages_overview=1`) and its pages at `POST /api/v1/extensions/-pages/-/ui/{index|pg_…|g_…}`, the top-level boolean `dashboards` of `GET` / `PUT /api/v1/assistant` (absent or false: off) and the `assistant_pages` event. The apps show the **Let Persona make dashboards** switch in Settings › Assistant only while the hub lists it.
-  - `health_tell` only while the default manager is connected and names it in `manager.hello`; extension reports cannot enable it. The core keeps it available without the Health data module. See "Tell Health".
+  - `health_tell` only while the default manager is connected and names it in `manager.hello`; extension reports cannot enable it. The manager announces it only while the Health data module is present and enabled. See "Tell Health".
   - `health_items` only while the default manager names it in its hello: ordered health items and revisions (see "Health items"). Extension reports cannot enable it.
   - `navigation_tabs` only while the default manager names it in its `manager.hello` capabilities (an extension's report cannot add it): navigation's `tabs`, the pages pinned to a phone's tab bar (see "Navigation", #24479). Without it a client keeps its pins on the device.
   - `ui_placements_v1` when the Hub can route placement edits and the connected public layout owner supports them.
@@ -481,6 +502,18 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     timeline from layout and recommendation, and the Hub answers 503 `ui_placements_unavailable` when the owner
     cannot serve it. It shares the revision and invalidations with `ui_placements_v1`, and adoption uses the
     selected view's recommendation digest.
+  - `ui_placements_composer_slots_v1` only beside `ui_placements_entry_presentation_v1` and `ui_placements_v1`,
+    while the same live connection of the public layout owner names it in its `manager.hello` capabilities; the
+    default Manager's list and extension reports cannot add it (#28869). Clients that want the left and right
+    composer positions send `?view=ui_placements_entry_presentation_v1&composer_slots=1` on public GET and PATCH of
+    `/api/v1/navigation/placements`; the parameter is accepted only as `composer_slots=1`, only on the public route,
+    and only together with the entry-presentation view. Without it the same view keeps the original
+    `in-composer`/`bottom-bar` recommendation and response, so older clients keep their previous placement behavior.
+    The stored row still uses one canonical composer model: a legacy `in-composer` write keeps its deterministic
+    left/right interpretation, and reads never rewrite the row. The Hub answers 503 `ui_placements_unavailable` when
+    the owner cannot serve the negotiation, while an invalid query or a private-route request is an invalid
+    operation. Revision and invalidations are shared with the entry-presentation view, and adoption uses the
+    composer-slots recommendation's own digest.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `starred_messages` means the hub relays the starred-message routes. Clients load the index only after seeing the feature. A selected assistant from before those routes answers 404.
@@ -3078,6 +3111,9 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET | `/api/v1/assistant/health/archive/samples?type=&start=&end=&cursor=&limit=&include_deleted=` | `{samples:[sample],next_cursor,has_more,high_water}`: one type's samples by start time, keyset paged. Full role or scope `health.archive.read`. |
 | GET | `/api/v1/assistant/health/archive/status` | `{enabled,revision,high_water,live,deleted,types,streams}`: totals per type and each phone install's progress. Full role or scope `health.archive.read`. |
 | GET / PUT | `/api/v1/assistant/health/archive/settings` | `{enabled,revision}`, off by default; PUT (full role only) with the revision read, 409 `revision_conflict` with `settings` when it moved. GET also with scope `health.archive.read`. |
+| GET | `/api/v1/assistant/health/history/intake?after=0&limit=200` · `/history/intake/export` | Host-owned intake history that stays mounted when the Health module is off or absent. The page is `{changes:[HealthIntakeRow],next,has_more}` with decimal-string `next`, ascending `seq` and undo tombstones. Export streams the same records as NDJSON, using `limit` as its read batch size and `after` to resume after the last exported `seq`. Full credential only; no extension or scoped-health scope. See "Health history without the module". |
+| GET | `/api/v1/assistant/health/history/strength?after=0&limit=200` · `/history/strength/export` | Strength set changes and undo tombstones, same page/export contract as intake. Each record adds `exercise_name`; when the set has a linked workout it also adds `workout_start` and `workout_end` as RFC 3339 UTC timestamps (both omitted otherwise). `exercise` remains the exercise ID. Full credential only; no extension or scoped-health scope. |
+| GET | `/api/v1/assistant/health/history/samples?after=0&limit=200&types=` · `/history/samples/export` | Raw sample changes and tombstones from the legacy archive, same cursor and NDJSON export contract. `types` is an optional comma-separated type allow-list (at most 200 names). Full credential or scope `health.archive.read`; that scope does not open the intake or strength history routes. |
 | GET / PUT | `/api/v1/assistant/history` | Full role only. GET returns `{enabled,stats:{conversations,items,payload_bytes,summary_bytes,incomplete}}`; PUT requires `{enabled:boolean}`. Database-first assistant history defaults to enabled; false rolls reads and collection back to the runtime without deleting data. See `docs/assistant/assistant.md` ("Durable assistant history") |
 | GET | `/api/v1/remote-image?url=&size=` | A picture a reply names by address, fetched, checked and scaled by the manager (`remote_images`); see "Remote images (#9473)" |
 | GET | `/api/v1/avatars/{source}/{value}?size=` | A person's or a conversation's picture the lists name (`avatar_url`), drawn by the extension manager from the source's ref or an https address; see "Avatars (#10923)" |
@@ -3396,7 +3432,7 @@ sections and do not offer the due grouping.
 
 **Personal To-dos (#24893).** `GET /api/v1/modules/personal-todos/items` carries `due` in the same shape and by the
 same rule for its active items (not done, and not set aside for Someday past now): `todo_ids` are the items' IDs in
-the list. The module computes it in the owner's time zone (`server/internal/modules/personal-todos/due.go`); the
+the list. The module computes it in the owner's time zone (`server/internal/modapi/personal_todos_due.go`); the
 board's buckets and the module's pass the same cases (`spec/fixtures/due-groups/cases.json`). The module has no list
 cache, so a read at `next_boundary` sees the moved buckets. A module from before it omits `due`, and clients keep the
 plain list.
@@ -4254,8 +4290,9 @@ The receipt's day uses the manager's receipt time in the owner's time zone. A st
 start day: a 23:30 workout reported at 00:40 continues the previous day's chat unless a sentence after midnight has
 already opened the new day's chat. A new sentence at 00:10 starts the new day; when it has done so, the late previous-day
 report opens a separate chat. Only the latest day's pointer is retained; an older late report cannot replace it. Simultaneous
-first messages and reports can start separate chats. Tell Health and its capability stay available without the
-Health data module; strength report assembly and its training-chat selection require that module.
+first messages and reports can start separate chats. Tell Health and its capability are mounted with the Health data
+module; without it the route is absent while stored receipts and conversations remain readable. Strength report
+assembly and its training-chat selection require that module.
 
 ## Ongoing Health conversation
 

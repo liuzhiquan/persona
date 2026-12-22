@@ -237,6 +237,57 @@ describe("core/message.add-to-outline placement", () => {
     expect(isOutlineOpen("dir-1")).toBe(true);
   });
 
+  const openMenu = async () => {
+    act(() => { host.querySelector("p")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })); });
+    await flush(3);
+  };
+  const closeMenu = async () => {
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await flush(2);
+  };
+
+  it("more: offers the row in a direction's and in the main conversation, and it opens the form in both", async () => {
+    installFetch(snapshot("more"));
+    await connectHub();
+    for (const sid of ["dir-1", "main-1"]) {
+      await renderReply(chatOf(sid));
+      await openMenu();
+      expect(menuLabels()).toContain(t("chat-messageactions.copy"));
+      const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === t("chat-messageactions.add_to_outline"));
+      expect(row, sid).toBeTruthy();
+      await act(async () => { row!.click(); });
+      await flush(4);
+      expect(host.querySelector("[data-outline-add]"), sid).not.toBeNull();
+      await act(async () => { button(t("direction-outline.add_cancel"))!.click(); });
+      expect(host.querySelector("[data-outline-add]")).toBeNull();
+    }
+  });
+
+  it("more: offers no row in a conversation that is not a direction or the main one", async () => {
+    installFetch(snapshot("more"));
+    await connectHub();
+    await renderReply(chatOf("plain-chat"));
+    await openMenu();
+    expect(menuLabels()).toContain(t("chat-messageactions.copy"));
+    expect(menuLabels()).not.toContain(t("chat-messageactions.add_to_outline"));
+    expect(outlineReads()).toHaveLength(0);
+  });
+
+  it("more: offers no row in a direction conversation of another manager than the shown one", async () => {
+    installFetch(snapshot("more"));
+    await connectHub();
+    await renderReply(chatOf("dir-1", "another-manager"));
+    await openMenu();
+    expect(menuLabels()).toContain(t("chat-messageactions.copy"));
+    expect(menuLabels()).not.toContain(t("chat-messageactions.add_to_outline"));
+    await closeMenu();
+    // The same direction under the shown manager does get the row.
+    await renderReply(chatOf("dir-1"));
+    await openMenu();
+    expect(menuLabels()).toContain(t("chat-messageactions.add_to_outline"));
+    expect(outlineReads()).toHaveLength(0);
+  });
+
   it("pinned: skips conversations that are not a direction or the main one, and another manager's conversation", async () => {
     installFetch(snapshot("pinned"));
     await connectHub();

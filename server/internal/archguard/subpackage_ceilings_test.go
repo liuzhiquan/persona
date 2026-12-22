@@ -31,11 +31,9 @@ const (
 	// count is a little higher because grouping dirs such as todo/ and matter/ nest
 	// packages without holding a root .go file, and those are not packages themselves.
 	assistantChildPackageCeiling = 344
-	// hubChildPackageCeiling is the admission direct-child count of internal/hub on
-	// origin/main when this guard landed (31). Six of the 36 hub directories are not
-	// admission packages: testdata/, the grouping dirs personas/, storeguard/,
-	// webdist/ and the test-only swarmhttptest/ (all their Go files are nested or tests).
-	hubChildPackageCeiling = 31
+	// hubChildPackageCeiling is the admission direct-child count of internal/hub. It landed
+	// at 31 and came down to 30 when the raw-JSON count merge joined todoids (#34745).
+	hubChildPackageCeiling = 30
 )
 
 // convergenceChildRoots are the subtrees Guard 1 protects beyond internal/node, which
@@ -175,8 +173,8 @@ func TestChildPackageCeilingPlanted(t *testing.T) {
 		}
 	}
 	// A ceiling-only breach is reported even when no merge base is known.
-	if f := childCeilingFindings("internal/hub", 32, hubChildPackageCeiling, 0, false); len(f) != 1 ||
-		!strings.Contains(f[0], "above the ceiling 31") {
+	if f := childCeilingFindings("internal/hub", hubChildPackageCeiling+1, hubChildPackageCeiling, 0, false); len(f) != 1 ||
+		!strings.Contains(f[0], fmt.Sprintf("above the ceiling %d", hubChildPackageCeiling)) {
 		t.Fatalf("expected one ceiling finding without a base, got %q", f)
 	}
 

@@ -68,7 +68,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			query.Del("token")
 			query.Del(urlSignParam)
 		}
-		if taskWriteWithReceipt(r.Pattern) || managerBound {
+		if clientop.TaskWriteWithReceipt(r.Pattern) || managerBound {
 			// Header, query and default selection all bind to the same effective manager.
 			query.Set(ManagerQuery, managerOfContext(r))
 		}

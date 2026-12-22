@@ -51,7 +51,7 @@ export async function runDirectionMove({
 }: RunDirectionMoveOptions): Promise<DirectionFilingAnswer | null> {
   const notify: MoveNotifyFn = onNotify ?? ((msg, tone, action) => toast(msg, tone, action));
   const doFile = onFile ?? ((mid: string, sid: string, dir: DirectionFilingTarget) => fileSessionToDirection(mid, sid, dir, { headers }));
-  const doRefresh = onRefresh ?? (() => refreshDirectionTree());
+  const doRefresh = onRefresh ?? (() => refreshDirectionTree({ force: true }));
   try {
     const answer = await doFile(machineId, sessionId, target);
     notifyDirectionFiledChanges([answer.previous, answer.direction]);

@@ -48,11 +48,21 @@ export function AgentsScene({
   const renderAgentsChipGroup = (region: ResolvedWorkbenchRegion | undefined) => {
     if (!region) return null;
     const allShown = region.items.filter((e) => e.visibility !== "hidden" || showHidden);
-    const limit = region.limit !== undefined && region.limit > 0 ? region.limit : undefined;
+    const limit = region.limit;
     const protectedShown = allShown.filter((e) => e.item.hostProtected);
     const optionalShown = allShown.filter((e) => !e.item.hostProtected);
-    const exposedOptional = limit !== undefined ? optionalShown.slice(0, limit) : optionalShown;
-    const overflowCount = limit !== undefined ? Math.max(0, optionalShown.length - limit) : 0;
+    // Only pinned actions spend the exposed-prefix budget, matching projectAgentsDirectory.
+    // Entries explicitly in More keep their own visibility and never crowd out a pinned item;
+    // an explicit zero (unlike an absent limit) spills the whole pinned prefix.
+    let pinnedSeen = 0;
+    const exposedOptional = optionalShown.filter((entry) => {
+      if (entry.visibility !== "pinned") return true;
+      return limit === undefined || pinnedSeen++ < limit;
+    });
+    const overflowCount = limit === undefined
+      ? 0
+      : optionalShown.filter((e) => e.visibility === "pinned").length
+        - optionalShown.filter((e) => e.visibility === "pinned" && exposedOptional.includes(e)).length;
     const shown = [...protectedShown, ...exposedOptional];
 
     const controls = (

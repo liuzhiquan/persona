@@ -35,6 +35,7 @@
   "session_unknown": "Persona はこの会話を見つけられません。",
   "session_unreadable": "この会話はもう開けません。新しい会話を始めて続けてください。",
   "health_start_forbidden": "この認証情報ではヘルススペースでセッションを開始できません。",
+  "space_extension_forbidden": "この拡張機能はこのスペースの検証済みバインド先ではありません。",
   "computer_offline": "{machine} はオフラインのため、Persona はリクエストを送信できませんでした。{machine} の電源が入っていてインターネットに接続され、Persona Link が動作していることを確認してから、もう一度お試しください。",
   "computer_offline_here": "このコンピューターはオフラインのため、Persona はリクエストを送信できませんでした。電源が入っていてインターネットに接続され、Persona Link が動作していることを確認してから、もう一度お試しください。",
   "computer_reconnecting": "{machine} との接続が切れたばかりで再接続中のため、このリクエストはまだ送信されていません。数秒待ってからもう一度お試しください。",

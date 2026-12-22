@@ -965,7 +965,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err == nil && compactGeneration != "" && !runtimeAnswerFlag(said, "queued") {
 			return map[string]any{"ok": true, "compacted": true}, nil, true
 		}
-		return withFlag(okResult(err), said, "queued"), err, true
+		return runtimeextras.WithFlag(okResult(err), said, "queued"), err, true
 	case "session.interrupt":
 		if !caps.Interrupt {
 			return nil, errRuntimeUnsupported(label, "中断"), true
@@ -1078,7 +1078,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				s = n.agyRuntimeReadRow(h, s)
 				mode = s.PermissionMode
 				if h.agent() == agyAgent && !n.runtimeAssistant(p.SessionID) {
-					mode = agyShownMode(mode, n.agyRuntimeMode(p.SessionID))
+					mode = runtimeextras.AgyShownMode(mode, n.agyRuntimeMode(p.SessionID))
 				}
 				if h.agent() == agyAgent {
 					n.resolveAgyContextWindow(&s)
@@ -1268,7 +1268,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		}
 		n.invalidateRuntimeReadFlights(p.SessionID)
 		defer n.invalidateRuntimeReadFlights(p.SessionID)
+		listGen := h.sessionsGen.Load()
 		out, err := call(method, editParams)
+		n.reconcileNothingQueued(h, p.SessionID, listGen, err)
 		return out, err, true
 	case "session.queue.send_now":
 		if !caps.QueueSendNow || strings.Contains(p.SessionID, subagentSep) {
@@ -1285,10 +1287,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			}
 		}
 		sentAt := time.Now()
+		listGen := h.sessionsGen.Load()
 		finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 		_, err := call(method, sendNowParams)
 		finishAgy(err, false)
 		if err != nil {
+			n.reconcileNothingQueued(h, p.SessionID, listGen, err)
 			return nil, n.runtimeBackgroundRefusal(ctx, p.SessionID, err), true
 		}
 		if h.agent() == agyAgent && n.clearAgyStopped(p.SessionID, sentAt) {
@@ -1299,27 +1303,24 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 	return nil, nil, false
 }
 
-// agyRuntimeMode returns the persisted permission mode for a Persona-started non-assistant agy companion session, or ""
-// when none was recorded (settings-derived or externally started sessions).
+// agyRuntimeMode returns the persisted permission mode for a Persona-started non-assistant agy companion session.
 func (n *Node) agyRuntimeMode(id string) string {
-	if n.state == nil || id == "" {
-		return ""
+	if n.state != nil && id != "" {
+		if st, ok := n.state.get(id); ok {
+			return st.AppMode
+		}
 	}
-	st, ok := n.state.get(id)
-	if !ok || st.AppMode == "" {
-		return ""
-	}
-	return st.AppMode
+	return ""
 }
 
-func agyLiveAutoFallback(rowMode, savedMode string) bool {
-	return runtimeextras.AgyLiveAutoFallback(rowMode, savedMode)
-}
-func agyShownMode(rowMode, savedMode string) string {
-	return runtimeextras.AgyShownMode(rowMode, savedMode)
-}
-func agySendMode(rowMode, savedMode string) string {
-	return runtimeextras.AgySendMode(rowMode, savedMode)
+func (n *Node) reconcileNothingQueued(h *runtimeConn, id string, listGen uint64, err error) {
+	if err == nil || rpcCode(err) != "nothing_queued" {
+		return
+	}
+	if h != nil && id != "" {
+		h.clearSessionQueueIfUnchanged(id, listGen)
+	}
+	n.publishSessionsSoon()
 }
 
 func (n *Node) runtimePermissionMode(h *runtimeConn, id string) string {
@@ -1402,9 +1403,6 @@ func rpcCode(err error) string                { return runtimeextras.RPCCode(err
 func okResult(err error) any                  { return runtimeextras.OKResult(err) }
 func isRPCError(err error) bool               { return runtimeextras.IsRPCError(err) }
 func unexpectedRuntimeSendErr(err error) bool { return runtimeextras.UnexpectedRuntimeSendErr(err) }
-func withFlag(res any, answer json.RawMessage, flag string) any {
-	return runtimeextras.WithFlag(res, answer, flag)
-}
 func runtimeAnswerFlag(answer json.RawMessage, flag string) bool {
 	return runtimeextras.RuntimeAnswerFlag(answer, flag)
 }

@@ -4,8 +4,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { outlineClient, outlineLeaves, type OutlineClient } from "../../lib/overview-outline";
-import { useStore } from "../../lib/store";
+import { useOutlineDirection } from "./outline-direction";
 import { setOutlineOpen } from "./outline-pin";
+
+export { useOutlineDirection };
 
 /** Anchors already in each direction's outline, read once per direction and kept current by adds from this page. */
 const anchors = new Map<string, Set<string>>();
@@ -146,13 +148,4 @@ export function MessageOutlineAction({ conversation, anchor, text, client = outl
       </button>
     </div>
   );
-}
-
-/** The outline direction of a conversation: "" for the main one, its own id for a direction's, undefined otherwise. */
-export function useOutlineDirection(conversation: string | undefined): string | undefined {
-  return useStore((s) => {
-    if (!conversation || !s.assistant) return undefined;
-    if (s.assistant.main === conversation) return "";
-    return s.assistant.leaders?.includes(conversation) ? conversation : undefined;
-  });
 }

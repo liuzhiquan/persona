@@ -4,7 +4,7 @@ import { shownGrouping } from "./sidebar-api";
 import { refreshAssistant, reset } from "./store";
 
 describe("the grouping shown (#38983)", () => {
-  const at = (p: Partial<Parameters<typeof shownGrouping>[0]>) => shownGrouping({ hub: "machine", local: "highlights", previous: "space", highlights: true, ...p });
+  const at = (p: Partial<Parameters<typeof shownGrouping>[0]>) => shownGrouping({ hub: "machine", local: "highlights", previous: "space", highlights: true, workspaceTree: false, ...p });
 
   it("keeps Highlights, chosen here, whatever the hub shares", () => {
     for (const hub of ["machine", "state", "recent", undefined]) expect(at({ hub }).grouping).toBe("highlights");
@@ -21,6 +21,11 @@ describe("the grouping shown (#38983)", () => {
     expect(at({ local: null, hub: undefined }).grouping).toBe("todo");
     // the hub has no word for Highlights; if it ever sent one, it would not turn it on here
     expect(at({ local: "state", hub: "highlights" }).grouping).toBe("state");
+  });
+  it("is By repository while a workspace is opened in its tree, over the hub's, Highlights and one chosen here (#39064)", () => {
+    for (const p of [{}, { hub: undefined }, { local: "state" }, { local: null, hub: undefined }, { highlights: false }]) {
+      expect(at({ ...p, workspaceTree: true })).toEqual({ grouping: "repo", ordinary: "repo" });
+    }
   });
 });
 

@@ -2377,6 +2377,7 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 	}
 	h.mu.Lock()
 	h.sessions = list
+	h.sessionsGen.Add(1)
 	if !h.sessionsListed {
 		b.initialListGen++
 		b.lastFirstListed = cmp.Or(h.hello.Name, h.hello.Runtime)
@@ -3075,7 +3076,7 @@ func (b *runtimeRegistry) setSessionManualTitleAtGen(h *runtimeConn, id string, 
 		return false
 	}
 	return b.mutateConnAtGen(h, expectGen, checkGen, false, func() bool {
-		h.setSessionManualTitleLocked(id, title)
+		h.sessions = runtimeextras.SetRowManualTitle(h.sessions, id, title)
 		return true
 	})
 }
@@ -3157,25 +3158,21 @@ func (b *runtimeRegistry) clearCloseStateAtGen(h *runtimeConn, id string, expect
 	})
 }
 
-// setSessionManualTitle updates h's cached row title after session.rename succeeds so list reads reflect it immediately
-// without waiting for the runtime's next asynchronous runtime.sessions push.
+// setSessionManualTitle updates h's cached row title immediately after session.rename succeeds.
 func (h *runtimeConn) setSessionManualTitle(id, title string) {
 	if h == nil || id == "" || title == "" {
 		return
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.setSessionManualTitleLocked(id, title)
+	h.sessions = runtimeextras.SetRowManualTitle(h.sessions, id, title)
+	h.mu.Unlock()
 }
 
-func (h *runtimeConn) setSessionManualTitleLocked(id, title string) {
-	for i := range h.sessions {
-		if h.sessions[i].SessionID == id {
-			next := slices.Clone(h.sessions)
-			next[i].Title, next[i].TitleManual, next[i].TitleSource = title, true, proto.TitleSourceManual
-			h.sessions = next
-			return
-		}
+func (h *runtimeConn) clearSessionQueueIfUnchanged(id string, gen uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessionsGen.Load() == gen {
+		h.sessions, _ = runtimeextras.ClearRowQueue(h.sessions, id)
 	}
 }
 

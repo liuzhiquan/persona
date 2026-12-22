@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
@@ -20,6 +22,97 @@ func checkMailInstallationScope(scope string) error {
 		return errors.New("mail: empty installation scope")
 	}
 	return nil
+}
+
+// deleteMailScopedScopes removes exactly the named installations from both scoped tables. It runs in the same
+// transaction as the owner-requested uninstall or retention delete and never touches the legacy global table.
+func deleteMailScopedScopes(ctx context.Context, tx pgx.Tx, scopes []string) error {
+	unique := make([]string, 0, len(scopes))
+	seen := make(map[string]bool, len(scopes))
+	for _, scope := range scopes {
+		if scope == "" || seen[scope] {
+			continue
+		}
+		seen[scope] = true
+		unique = append(unique, scope)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	for _, query := range []string{
+		`DELETE FROM mail_accounts_scoped WHERE installation_scope = ANY($1)`,
+		`DELETE FROM mail_client_settings_scoped WHERE installation_scope = ANY($1)`,
+	} {
+		if _, err := tx.Exec(ctx, query, unique); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteMailScopedStorageKeys removes every retained generation of the named stable storage keys. The prefix is
+// matched on the exact key followed by the scope separator, so another key sharing a textual prefix is untouched.
+func deleteMailScopedStorageKeys(ctx context.Context, tx pgx.Tx, keys []string) error {
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		for _, query := range []string{
+			`DELETE FROM mail_accounts_scoped WHERE left(installation_scope, length($1) + 1) = $1 || '@'`,
+			`DELETE FROM mail_client_settings_scoped WHERE left(installation_scope, length($1) + 1) = $1 || '@'`,
+		} {
+			if _, err := tx.Exec(ctx, query, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// mailUninstallScopes reconstructs the scopes whose retention rows this uninstall removes. Active spaces use their
+// own installed_at; retained spaces and settings retain the original installation time. Rows from older managers
+// without that timestamp cannot identify a scoped installation and are left alone.
+func mailUninstallScopes(ctx context.Context, tx pgx.Tx, row extension.Record) ([]string, error) {
+	scopes := []string{ExtensionInstallationScope(row.StorageKey(), row.InstalledAt)}
+	rows, err := tx.Query(ctx, `SELECT installed_at, retained_installed_at FROM extension_storage_spaces
+		WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var installed, retained *time.Time
+		if err := rows.Scan(&installed, &retained); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		switch {
+		case installed != nil:
+			scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), *installed))
+		case retained != nil:
+			scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), *retained))
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	settings, err := tx.Query(ctx, `SELECT installed_at FROM extension_retained_settings
+		WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID)
+	if err != nil {
+		return nil, err
+	}
+	for settings.Next() {
+		var installed time.Time
+		if err := settings.Scan(&installed); err != nil {
+			settings.Close()
+			return nil, err
+		}
+		scopes = append(scopes, ExtensionInstallationScope(row.StorageKey(), installed))
+	}
+	settings.Close()
+	return scopes, settings.Err()
 }
 
 // MailAccountsScoped returns one installation's accounts, never another scope's or the legacy global rows.

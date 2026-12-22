@@ -644,7 +644,8 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
 /** How often the time updates on the pinned reply or while the pointer is over a historical reply (cindy's 30 s). */
 const TIME_TICK_MS = 30_000;
 
-const BUTTON = "flex size-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover-2";
+import { REPLY_BAR_BUTTON } from "../../chat/ChatControlAtoms";
+const BUTTON = REPLY_BAR_BUTTON;
 
 /** Lazy button for a promoted (`pinned`) bubble side-bar action (`share-image`, `save-as-prompt`, `pin`, `star`, `fork`, `select-text`, `rewind-*`, `delete`). */
 export function SideBarExtraButton({

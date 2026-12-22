@@ -110,3 +110,53 @@ func TestRejoinsComing(t *testing.T) {
 		t.Error("a nil Rejoins says a runtime is coming back")
 	}
 }
+
+func TestClearRowQueueAndSetRowManualTitle(t *testing.T) {
+	orig := []proto.Session{
+		{
+			SessionID:     "s1",
+			Title:         "old",
+			Queued:        []string{"phantom"},
+			QueuedRelayed: 1,
+			Hierarchy: &proto.SessionHierarchy{
+				QueuedUnconfirmed: []int{0},
+				OutputTokens:      42,
+			},
+		},
+		{SessionID: "s2", Queued: []string{"keep-me"}},
+	}
+
+	cleared, changed := ClearRowQueue(orig, "s1")
+	if !changed {
+		t.Fatal("ClearRowQueue(s1) changed = false, want true")
+	}
+	if len(cleared[0].Queued) != 0 || cleared[0].QueuedRelayed != 0 {
+		t.Fatalf("cleared s1 retained queue: %+v", cleared[0])
+	}
+	if cleared[0].Hierarchy == nil || len(cleared[0].Hierarchy.QueuedUnconfirmed) != 0 || cleared[0].Hierarchy.OutputTokens != 42 {
+		t.Fatalf("cleared s1 hierarchy = %+v, want QueuedUnconfirmed cleared and OutputTokens preserved", cleared[0].Hierarchy)
+	}
+	// Original slice and hierarchy must not be mutated in place (copy-on-write).
+	if len(orig[0].Queued) != 1 || orig[0].QueuedRelayed != 1 || len(orig[0].Hierarchy.QueuedUnconfirmed) != 1 {
+		t.Fatalf("original row was mutated: %+v %+v", orig[0], orig[0].Hierarchy)
+	}
+	// Unrelated session is untouched.
+	if len(cleared[1].Queued) != 1 || cleared[1].Queued[0] != "keep-me" {
+		t.Fatalf("unrelated session queue changed: %+v", cleared[1])
+	}
+	// Clearing an already-empty or unknown row is a no-op.
+	if _, changed := ClearRowQueue(cleared, "s1"); changed {
+		t.Fatal("second ClearRowQueue(s1) changed = true, want false")
+	}
+	if _, changed := ClearRowQueue(cleared, "missing"); changed {
+		t.Fatal("ClearRowQueue(missing) changed = true, want false")
+	}
+
+	renamed := SetRowManualTitle(orig, "s1", "Renamed")
+	if renamed[0].Title != "Renamed" || !renamed[0].TitleManual || renamed[0].TitleSource != proto.TitleSourceManual {
+		t.Fatalf("SetRowManualTitle = %+v", renamed[0])
+	}
+	if orig[0].Title != "old" {
+		t.Fatalf("SetRowManualTitle mutated original slice: %+v", orig[0])
+	}
+}

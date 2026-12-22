@@ -139,9 +139,13 @@ struct CallSourceTests {
         let dictation = try #require(Self.body(try Self.lines("Persona/Views/Chat/PromptComposer.swift"), "func start(hints:"))
         #expect(dictation.range(of: "callGate()").map { $0.lowerBound < (dictation.range(of: "Task {")?.lowerBound ?? dictation.endIndex) } == true)
         let capture = try Self.lines("Shared/Recording/RecordingCapture.swift")
+        // A start and a resume ask startRefusal, which asks the live call before whether this hub allows recording (#38755).
+        let refusal = try #require(Self.body(capture, "private var startRefusal"))
+        #expect(refusal.range(of: "callGate()").map { $0.lowerBound < (refusal.range(of: "allowsRecording()")?.lowerBound ?? refusal.endIndex) } == true,
+                "startRefusal asks the live call first")
         for name in ["func start(locale:", "private func resume("] {
             let body = try #require(Self.body(capture, name), "\(name)")
-            let gate = try #require(body.range(of: "callGate()"), "\(name) does not ask the gate")
+            let gate = try #require(body.range(of: "startRefusal") ?? body.range(of: "callGate()"), "\(name) does not ask the gate")
             #expect(gate.lowerBound < (body.range(of: "configureSession(")?.lowerBound ?? body.endIndex), "\(name)")
             #expect(gate.lowerBound < (body.range(of: "askPermission()")?.lowerBound ?? body.endIndex), "\(name)")
         }

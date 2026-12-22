@@ -13,7 +13,7 @@ import changed_ratchets
 import ui_placement_parity as parity
 import ui_placement_ratchet as ratchet
 from ui_governance import budgets, discovery, gates, pages, policy, registry, slots
-from ui_governance.parity import Default, Key, PlacementError, check_behavior, server_scopes
+from ui_governance.parity import Default, Key, check_behavior, server_scopes
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "web/src/views/ConversationActions.tsx"
@@ -157,6 +157,15 @@ class GuardTests(unittest.TestCase):
             (lambda data: data["web"]["entry_choices"][0].update(scope="ios:regular"), "unexpected Web entry fields"),
             (lambda data: data["web"]["entry_choices"][-1]["variants"].reverse(), "wrong Web variants or default"),
             (lambda data: data["web"]["entry_choices"][-2]["visibilities"].insert(1, "more"), "unsupported Web visibility"),
+            (lambda data: data["web"]["slots"].append("in-composer-left"), "missing Web composer docks"),
+            (lambda data: data["web"]["composer_slots"].update(capability="other"), "composer_slots capability"),
+            (lambda data: data["web"]["composer_slots"].update(query="view=1"), "composer_slots capability"),
+            (lambda data: data["web"]["composer_slots"]["slots"].pop(), "composer_slots capability"),
+            (lambda data: data["web"]["composer_slots"]["defaults"].pop(), "fifteen distinct defaults"),
+            (lambda data: data["web"]["composer_slots"]["defaults"][0].update(slot="in-composer-right"), "wrong leading composer default"),
+            (lambda data: data["web"]["composer_slots"]["defaults"][3].update(slot="in-composer-right"), "wrong status or meter"),
+            (lambda data: data["web"]["composer_slots"]["defaults"][1].update(slot="in-composer-left"), "wrong trailing composer default"),
+            (lambda data: data["web"].update(slot_defaults=[]), "slot_defaults moved"),
             (lambda data: data["cases"].pop(), "four distinct"),
             (lambda data: data["cases"][0]["after"].clear(), "non-minimal"),
             (lambda data: data["cases"][0]["inComposer"].remove("module/voice/dictation"), "incomplete Web plan"),
@@ -172,24 +181,14 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(status, 1, output)
                 self.assertIn(diagnostic, output)
 
-    def test_composer_slot_views_accept_legacy_and_split_lists(self):
+    def test_composer_slot_views_keep_legacy_and_incremental_lists(self):
         original = (ROOT / parity.BEHAVIOR).read_text(encoding="utf-8")
         scopes = dict(server_scopes(catalog_sources(ROOT)))
-        legacy = ["in-composer", "bottom-bar"]
-        split = ["in-composer-left", "in-composer-right", "bottom-bar"]
-        for slots in (legacy, split):
-            with self.subTest(slots=slots):
-                data = json.loads(original)
-                data["web"]["slots"] = slots
-                if slots == legacy:
-                    for choice in data["web"]["choices"]:
-                        if choice["slot"] in ("in-composer-left", "in-composer-right"):
-                            choice["slot"] = "in-composer"
-                check_behavior(data, scopes)
-        invalid = json.loads(original)
-        invalid["web"]["slots"] = ["in-composer", "in-composer-right", "bottom-bar"]
-        with self.assertRaisesRegex(PlacementError, "missing Web composer docks"):
-            check_behavior(invalid, scopes)
+        data = json.loads(original)
+        self.assertEqual(data["web"]["slots"], ["in-composer", "bottom-bar"])
+        self.assertEqual(data["web"]["composer_slots"]["slots"],
+                         ["in-composer-left", "in-composer-right", "bottom-bar"])
+        check_behavior(data, scopes)
 
     def test_effective_defaults_and_form_factor_drift(self):
         sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}

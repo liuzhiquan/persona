@@ -59,6 +59,13 @@ type EntitySessionLinksParams struct {
 	Links   []proto.EntityLinkInput `json:"links"`
 }
 
+// EntitySessionLinksResult is the bus reply for MethodEntitySessionLinks; links precedes ok as the former central
+// map encoded them.
+type EntitySessionLinksResult struct {
+	Links []proto.EntityLink `json:"links"`
+	Ok    bool               `json:"ok"`
+}
+
 var entityRoutes = []string{
 	"GET /api/v1/entities/resources",
 	"PUT /api/v1/entities/resources/{id}",
@@ -68,4 +75,7 @@ var entityRoutes = []string{
 	"DELETE /api/v1/entities/links/{id}",
 }
 
-func init() { Routes = append(Routes, entityRoutes...) }
+func init() {
+	Routes = append(Routes, entityRoutes...)
+	addModuleMethods(MethodEntitySessionLinks) // answered by assistant/entitylinks through kernel/seam
+}

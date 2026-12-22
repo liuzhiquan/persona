@@ -249,7 +249,7 @@ Rolling upgrades: the hub still sends `persona_view: true` and `html_views: true
 
 Prompts recommend tables for comparisons, metrics and charts for numbers, and live cards for progress. Brief replies stay in prose. Chat cards fit one phone screen, with details in named pages or the body, a fallback for each card, and conclusions in the body. Required or consequential decisions use `ask_user`, with read-only visual evidence when helpful.
 
-From `server/`, `go test ./internal/assistant/modeleval -run VisualAnswers` checks the synthetic visual-answer cases
+From `server/`, `go test ./internal/assistant/models/modeleval -run VisualAnswers` checks the synthetic visual-answer cases
 and their reference cards offline. Set `PERSONA_LIVE_AI` to a Messages API configuration, as for the supervision
 evaluation, and add `-v -count=1` to measure model behavior. The live run reports when the model uses cards, how
 often its first pass parses, whether sensitive cases stay declarative, and how closely its cards follow style and

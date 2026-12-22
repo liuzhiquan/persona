@@ -580,6 +580,19 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 				status = rolled
 			}
 		}
+		// A decision held for the briefing stays in To-dos and the briefing; a live Agent card or
+		// running work still keeps its conversation entry.
+		d := heldDelivery(t)
+		heldBriefing := heldForBriefing(t) && len(q.asks) == 0 && (d == nil || d.Unblock != "user")
+		if heldBriefing && !b.runsLive(t, status) {
+			for _, a := range q.active {
+				folded[agentKey{string(a.MachineID), string(a.SessionID)}] = true
+			}
+			if q.linked != nil {
+				folded[agentKey{q.linked.MachineID, q.linked.SessionID}] = true
+			}
+			continue
+		}
 		key := "task:" + string(t.ID)
 		isSuperseded := superseded[t.ID] || supersededByView(t)
 		tr, usedLast := b.triageDetail(t, now, loc, isSuperseded)
@@ -600,8 +613,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		} else {
 			waits = t.DoneAt.IsZero() && waitsOnYou(status) && !supervisedInterrupted && !held
 		}
-		decision := taskAwaitsDecision(t)
-		d := heldDelivery(t)
+		decision := taskAwaitsDecision(t) && !heldBriefing
 		deliveryApproval := d != nil && d.Unblock == "user"
 		userCheck := t.DoneAt.IsZero() && reviewState(t) == reviewUserCheck
 		supervisesHere := t.Supervision != nil && t.Supervision.Supervisor == conversation
@@ -614,6 +626,9 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		}
 		_, isCarried := carried[t.ID]
 		hub, hubKnown := hubNeedsYou(viewed, func(id wireids.TodoID) bool { return isCarried && openOf(id) })
+		if heldBriefing {
+			hub, hubKnown = false, true
+		}
 		item := &row{key: key, task: t, status: status, asks: q.asks, countsOpen: countsOpen, rank: todoRank(t, status), at: card.at}
 		if len(q.asks) > 0 {
 			item.firstAsk = q.asks[0].CreatedAt
@@ -823,7 +838,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 			if steps, ok := stepRows[it.task.ID]; ok {
 				it.steps = steps
 				d := heldDelivery(it.task)
-				if !(len(steps) > 0 || len(it.asks) > 0 || taskAwaitsDecision(it.task) || (d != nil && d.Unblock == "user") || waitsOnYou(it.status)) {
+				if !(len(steps) > 0 || len(it.asks) > 0 || taskAwaitsDecision(it.task) && !heldForBriefing(it.task) || (d != nil && d.Unblock == "user") || waitsOnYou(it.status)) {
 					continue
 				}
 			}

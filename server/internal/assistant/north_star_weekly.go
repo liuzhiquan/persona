@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/northstarweekly"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -74,7 +75,7 @@ func NorthStarWeeklyAt(ctx context.Context, manager, hub *db.DB, date, tz string
 	if err != nil {
 		return northstarweekly.Report{}, err
 	}
-	own, ownErr := readOwnConfig(managerconf.DefaultFile(identity.HomeDir()))
+	own, ownErr := ownconfig.Read(managerconf.DefaultFile(identity.HomeDir()), maxSupervisionBatchMinutes)
 	reviewOn, dispatchOn := false, false
 	if own.Agents != nil {
 		reviewOn = own.Agents.Review.On()

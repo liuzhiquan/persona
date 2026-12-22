@@ -118,7 +118,7 @@ func TestPresentationRecommendationCanonicalizesLegacyPresetSlots(t *testing.T) 
 			},
 		}},
 	}}
-	presentation := presentationRecommendation(public)
+	presentation := presentationRecommendation(public, true)
 	entries := presentation.Presets[0].Overrides[0].Entries
 	if entries[0].Slot != "in-composer-left" || entries[1].Slot != "in-composer-right" {
 		t.Fatalf("legacy preset slots = %+v", entries)
@@ -132,7 +132,7 @@ func TestPresentationRecommendationCanonicalizesLegacyPresetSlots(t *testing.T) 
 // and its digest still covers it.
 func TestPresentationRecommendationKeepsPresets(t *testing.T) {
 	public := publicRecommendation()
-	presentation := presentationRecommendation(public)
+	presentation := presentationRecommendation(public, true)
 	if len(presentation.Presets) != len(public.Presets) {
 		t.Fatalf("presentation presets = %d, want %d", len(presentation.Presets), len(public.Presets))
 	}

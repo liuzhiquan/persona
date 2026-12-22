@@ -21,6 +21,8 @@ func TestNotifyResultLegacyJSON(t *testing.T) {
 		{"delivered and kept", `{"devices":2,"kept":1,"ok":true}`},
 		{"held", `{"devices":0,"held":true,"ok":true,"reason":"ln_p1_held"}`},
 		{"held by a hub without delivery counts", `{"held":true,"ok":true,"reason":"ln_p1_held"}`},
+		{"scheduled briefing grading basis", `{"devices":1,"grading_basis":"scheduled_briefing","ok":true}`},
+		{"held with grading basis", `{"devices":0,"grading_basis":"scheduled_briefing","held":true,"ok":true,"reason":"ln_p1_held"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkJSONRoundTrip[assistantwire.NotifyResult](t, tc.wire)

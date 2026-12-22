@@ -80,6 +80,7 @@ export class TodoHubCounts {
 export class TodoHubRow {
   section: string = '';
   phase: string = '';
+  reason: string = '';
   rank: number = 0;
   stepsTotal: number = 0;
   // Text actually supplied by the hub. An unknown future line never becomes a label.
@@ -90,6 +91,7 @@ export class TodoHubRow {
     const row = new TodoHubRow();
     row.section = Wire.text(view, 'section');
     row.phase = Wire.text(view, 'phase');
+    row.reason = Wire.text(view, 'reason');
     row.rank = count(view, 'rank');
     row.stepsTotal = Math.max(0, Wire.number(Wire.object(view, 'steps'), 'total'));
     // No view, or a section this build does not know (parsed as unknown, and counted): the local rules file the row.

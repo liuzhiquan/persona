@@ -16,7 +16,7 @@ func TestEntityLinksRequireExistingResources(t *testing.T) {
 	s, _, _ := modelService(t)
 	bus := &BusHub{svc: s, helloed: make(chan struct{})}
 	close(bus.helloed)
-	entitylinkstest.CheckSessionLinks(t, s, bus.request, s.attachSessionStartLinks, errEntityNotFound)
+	entitylinkstest.CheckSessionLinks(t, s, bus.request)
 }
 
 // The root's side of the graph's Host hides a session row as the session lists do: an assistant conversation by its
@@ -27,8 +27,7 @@ func TestEntityLinksHostHidesSessionRowsAsTheListsDo(t *testing.T) {
 	if err := s.tagConversation(t.Context(), "plain-02-0000", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
-	h := entityLinksHost{s, s, s}
-	ctx := h.ExtensionReader(entitylinkstest.ExtensionRead("links")).Context()
+	ctx := s.extensionReaderRequest(entitylinkstest.ExtensionRead("links")).Context()
 	for _, c := range []struct {
 		row    proto.Session
 		hidden bool
@@ -39,7 +38,7 @@ func TestEntityLinksHostHidesSessionRowsAsTheListsDo(t *testing.T) {
 		{proto.Session{MachineID: "server", SessionID: "w-plain", Cwd: "/home/me/.persona/tracks/qa-plain/repo"}, false},
 		{proto.Session{MachineID: "server", SessionID: "w-finance", Cwd: "/home/me/.persona/tracks/qa-finance/repo"}, true},
 	} {
-		if got := h.HidesSession(ctx, c.row); got != c.hidden {
+		if got := s.entityHidesSession(ctx, c.row); got != c.hidden {
 			t.Errorf("HidesSession(%s) = %v, want %v", c.row.SessionID, got, c.hidden)
 		}
 	}

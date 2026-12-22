@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionspatch"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
+	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -54,6 +55,7 @@ type interactionAdmission struct {
 // fleetBook is what the manager keeps of it.
 type fleetBook struct {
 	batchDelivery actionbatchhost.Deliveries
+	custodyGate   supervisionstore.CustodyReadGate
 	mu            sync.Mutex
 	// cardOwnershipGen monotonic card supervisor/route-ownership changes (transfer, reviewer replacement); migrations
 	// resolve ownership off-lock and re-read it in the commit section to abort a destination that moved meanwhile.

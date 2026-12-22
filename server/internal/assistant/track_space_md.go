@@ -32,6 +32,13 @@ func (s *Service) documentHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && !userOnly(w, r) || r.Method == http.MethodPut && !spacesWriter(w, r) {
 		return
 	}
+	if r.Method == http.MethodPut && r.Header.Get(RoleHeader) == roleExtension {
+		opener := r.Header.Get(ExtensionHeader)
+		if !s.verifySpaceExtension(r.Context(), r.PathValue("slug"), opener) {
+			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.space_extension_forbidden"))
+			return
+		}
+	}
 	if docs := s.spaceDocs(); docs != nil {
 		docs.ServeHTTP(w, r)
 		return
@@ -119,9 +126,7 @@ func (s *Service) checkSpaceDocs(ctx context.Context, machine string) {
 	}
 }
 
-// spaceTools are the tools conversation session on machine gets for being in a space track (spaceTrack): the one
-// that replaces its SPACE.md's state block (none in the health space or the main chat), and spacereview's opt-in tool
-// in an isolated space. With that setting off, every other conversation's list stays as it was.
+// spaceTools offers the space-state action only to the space's own verified conversation.
 func (s *Service) spaceTools(ctx context.Context, machine, session string) []proto.Tool {
 	if session == "" || !s.spaceMachineAllowed(ctx, s.settings(ctx), machine, session) {
 		return nil
@@ -134,18 +139,23 @@ func (s *Service) spaceTools(ctx context.Context, machine, session string) []pro
 	if _, ok := s.spaceTrack(ctx, space); !ok || space == SpaceHealth {
 		return review
 	}
+	if s.spaceStateRefusal(ctx, machine, session) != "" {
+		return review
+	}
 	return append(review, toolsNamed([]string{spaceStateTool})...)
 }
 
-// toolSpaceStateUpdate replaces the state block of the SPACE.md of the space track conversation self is in. The list
-// offers it only there (spaceTools); a call from anywhere else is refused here as well.
+// toolSpaceStateUpdate replaces the managed state block after the same check as discovery.
 func (s *Service) toolSpaceStateUpdate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	_, guest, err := s.guestOf(ctx, machine, self)
-	if err != nil || guest || !slices.ContainsFunc(s.spaceTools(ctx, machine, self), func(t proto.Tool) bool { return t.Name == spaceStateTool }) {
+	if err != nil || guest {
 		return "", errors.New(spaceStateTool + " is only for the conversations inside a space")
 	}
 	if why := s.spaceStateRefusal(ctx, machine, self); why != "" {
 		return "", errors.New(why)
+	}
+	if !slices.ContainsFunc(s.spaceTools(ctx, machine, self), func(t proto.Tool) bool { return t.Name == spaceStateTool }) {
+		return "", errors.New(spaceStateTool + " is only for the conversations inside a space")
 	}
 	var p struct {
 		Text string `json:"text"`
@@ -171,13 +181,8 @@ func (s *Service) toolSpaceStateUpdate(ctx context.Context, machine, self string
 	return "The space state was saved. The rest of SPACE.md is unchanged.", nil
 }
 
-// spaceStateRefusal says why conversation self on machine, inside a space (spaceTools), may not write its SPACE.md's
-// state block, "" when it may. The state block ends the space's instructions, so what writes it is what other people's
-// words must not reach: a conversation that talks with others (the inbox's AI twin, a Feishu /agent) or that an
-// extension opened for its own ends (outward_reader.go) does not write it. A conversation the extension contributing
-// the space's kind opened in that space is the space's own, as the user's in the app is: that extension is the space
-// product itself (space-conversations opens each of a space's conversations from the user's message on its page).
-// It is refused while where the conversation comes from cannot be told, as outwardReader is.
+// spaceStateRefusal refuses SPACE.md state writes by conversations that talk with other people or were opened by an
+// extension for its own ends. The space's own bound extension may write; an unknown or unverified opener may not.
 func (s *Service) spaceStateRefusal(ctx context.Context, machine, self string) string {
 	if !isOutwardReader(ctx) {
 		return ""
@@ -195,11 +200,15 @@ func (s *Service) spaceStateRefusal(ctx context.Context, machine, self string) s
 		return refused
 	}
 	space, _ := s.selfSpace(ctx, self)
-	e, ok := s.spaceTrack(ctx, space)
-	if !ok {
-		return refused
+	if s.ext == nil { // the pure-core/test composition has no live installation registry
+		e, ok := s.spaceTrack(ctx, space)
+		k, found := s.trackKinds(ctx).Find(e.Kind)
+		if !ok || !found || !k.OwnedBy(o.Ext) {
+			return refused
+		}
+		return ""
 	}
-	if k, ok := s.trackKinds(ctx).Find(e.Kind); !ok || !k.OwnedBy(o.Ext) {
+	if !s.verifySpaceExtension(ctx, space, o.Ext) {
 		return refused
 	}
 	return ""

@@ -5,10 +5,13 @@ import { getState } from "../../lib/store";
 import type { CriterionStatus, Supervision, TaskReview } from "../../lib/supervision";
 import { timeMs } from "../../lib/times";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
+import type { CoreTaskWait } from "../../lib/task-wait-wire";
+import type { TodoWait } from "../../lib/todo-wait-wire";
 import type { Todo } from "../../lib/todos";
-import { taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
+import { taskDetailToTodoRow, taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
 import { apiTaskTwin } from "../../lib/task-twin";
 import type { TargetTasksCapability } from "./target-capability";
+import type { TaskDetailRow } from "./types";
 
 type Snapshot<T> = { data?: T; error?: unknown; loading: boolean };
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
@@ -122,6 +125,15 @@ async function fetchTodo(id: string, manager: string | undefined, owner: string,
   return todo;
 }
 
+/** A Core detail as the side panel's row. Its wait keeps every task it names beside the first one, so the at-a-glance card can
+ *  count them (features/tasks/glance.ts). */
+export function coreDetailRow(task: TaskDetailRow): Todo | undefined {
+  const row = taskDetailToTodoRow(task);
+  if (!row?.wait) return row && { agents: [], ...row };
+  const wait: TodoWait & Pick<CoreTaskWait, "blocked_by"> = { ...row.wait, blocked_by: task.wait?.blocked_by };
+  return { agents: [], ...row, wait };
+}
+
 /** Structural personal-item envelope for the domain detail read (no module import: the no-module guard). */
 type PersonalItemAnswer = { item?: Parameters<typeof personalItemToTodo>[0] };
 
@@ -154,8 +166,8 @@ async function fetchTodoByDomain(id: string, manager: string | undefined, owner:
     `/todos/${enc(id)}`,
     options,
   );
-  const envelope = body as { task?: Record<string, unknown>; todo?: Todo };
-  if (envelope.task) return { agents: [], ...(envelope.task as unknown as Todo) };
+  const envelope = body as { task?: TaskDetailRow; todo?: Todo };
+  if (envelope.task) return coreDetailRow(envelope.task);
   return envelope.todo;
 }
 

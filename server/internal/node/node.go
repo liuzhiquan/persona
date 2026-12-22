@@ -1862,6 +1862,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, refusal("codex_read_only", codexNoTerminal, nil)
 			}
 			if err := n.sendCodexQueuedNow(ctx, p.SessionID); err != nil {
+				n.reconcileNothingQueued(nil, "", 0, err)
 				return nil, err
 			}
 			return map[string]any{"sent": true}, nil
@@ -4419,6 +4420,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			send = n.assistantSendNow // #4342
 		}
 		if err := send(ctx, p.SessionID); err != nil {
+			n.reconcileNothingQueued(nil, "", 0, err)
 			return nil, err
 		}
 		return map[string]any{"sent": true}, nil

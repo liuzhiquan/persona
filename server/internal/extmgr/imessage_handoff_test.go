@@ -443,10 +443,9 @@ func TestIMessageHandoffNotOfferedWithManagerJSONMachine(t *testing.T) {
 	}
 }
 
-// TestIMessageStaysBuiltinFollowsEffectiveMachine pins the Round-2 data-safety fix: imessageStaysBuiltin must decide
-// from the same effective-Mac resolution as imessageMachine, not from the saved machines list alone. The row's own
-// Mac is the reader's Mac only while the built-in row is enabled and has one; a disabled row with a saved Mac still
-// resolves manager.json's imessage.machine, and the official package has no manager.json fallback to carry it.
+// TestIMessageStaysBuiltinFollowsEffectiveMachine pins the hand-off decision to the same effective-Mac resolution as
+// imessageMachine. The row's own Mac is the reader's Mac only while enabled; manager.json is a temporary fallback for
+// the untouched shell, never for a saved owner-off row. The official package has no manager.json fallback to carry.
 func TestIMessageStaysBuiltinFollowsEffectiveMachine(t *testing.T) {
 	row := func(enabled bool, machines ...string) *extension.Extension {
 		raw, err := json.Marshal(map[string]any{"machines": machines})
@@ -457,6 +456,11 @@ func TestIMessageStaysBuiltinFollowsEffectiveMachine(t *testing.T) {
 			ID: imessagewire.ID, Source: extension.SourceBuiltin, Enabled: enabled, Config: raw,
 		}}
 	}
+	explicitOff := func(machines ...string) *extension.Extension {
+		p := row(false, machines...)
+		p.Record.UpdatedAt = time.Now()
+		return p
+	}
 	cases := []struct {
 		name string
 		cfg  *Config
@@ -465,8 +469,10 @@ func TestIMessageStaysBuiltinFollowsEffectiveMachine(t *testing.T) {
 	}{
 		{"enabled row with a picked Mac owns its reader", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(true, "mac"), false},
 		{"enabled row without a Mac falls back to manager.json", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(true), true},
-		{"disabled row with a saved Mac still depends on manager.json", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(false, "mac"), true},
-		{"disabled row without a Mac depends on manager.json", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(false), true},
+		{"untouched disabled shell with a saved Mac still uses manager.json until migration", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(false, "mac"), true},
+		{"untouched disabled shell without a Mac uses manager.json until migration", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, row(false), true},
+		{"explicit off with a saved Mac never falls back", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, explicitOff("mac"), false},
+		{"explicit off without a Mac never falls back", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}}, explicitOff(), false},
 		{"no manager.json: the package carries the saved row Mac", &Config{}, row(false, "mac"), false},
 		{"no manager.json and no row Mac: nothing manager.json to lose", &Config{}, row(true), false},
 		{"a verified installed successor is past this choice", &Config{IMessage: &imessagewire.Config{Machine: "legacy"}},
@@ -495,13 +501,11 @@ func mustIMessageMachinesJSON(t *testing.T, machines ...string) json.RawMessage 
 	return raw
 }
 
-// TestIMessageHandoffNotOfferedWhenBuiltinRowDisabledWithSavedMac is the Round-2 regression for the GPT verifier's
-// blocking data-safety finding on PR #23281. The built-in row is disabled but still has a picked Mac in its saved
-// config, and manager.json names a Mac. imessageMachine then serves the manager.json Mac (the row's saved Mac is only
-// used while the row is enabled). The old imessageStaysBuiltin ignored Record.Enabled and saw the saved machines, so
-// the catalog offered the official hand-off; the successor inherits the disabled switch and cannot read manager.json,
-// dropping the only Messages reader. The offer must be withheld at the decision, catalog and preview layers.
-func TestIMessageHandoffNotOfferedWhenBuiltinRowDisabledWithSavedMac(t *testing.T) {
+// TestIMessageExplicitOffDoesNotKeepLegacyReaderForHandoff is the fail-closed successor to the old manager.json
+// data-safety case. Saving the Mac and switching the built-in row off is an owner decision; manager.json must not
+// revive that reader even before the migration marker is written. With no legacy reader left to preserve, the
+// hand-off decision no longer withholds the package.
+func TestIMessageExplicitOffDoesNotKeepLegacyReaderForHandoff(t *testing.T) {
 	needsIMessageModule(t)
 	const managerMachine = "legacy-manager-mac"
 	h, phone := imessageCutoverHub(t, managerMachine)
@@ -511,7 +515,6 @@ func TestIMessageHandoffNotOfferedWhenBuiltinRowDisabledWithSavedMac(t *testing.
 	if old == nil || old.Record.Source != extension.SourceBuiltin {
 		t.Fatalf("the built-in imessage row is absent on this build: %+v", old)
 	}
-	// The row keeps a picked Mac in its settings, but the owner switched the extension off.
 	raw, err := json.Marshal(map[string]any{"machines": []string{"mac"}})
 	if err != nil {
 		t.Fatal(err)
@@ -524,34 +527,29 @@ func TestIMessageHandoffNotOfferedWhenBuiltinRowDisabledWithSavedMac(t *testing.
 		t.Fatalf("disable built-in imessage row: %v", err)
 	}
 	now := reg.SnapshotExact(imessageExtensionID)
-	if now.Record.Enabled {
-		t.Fatal("precondition: the built-in row must be disabled")
+	if now.Record.Enabled || now.Record.UpdatedAt.IsZero() {
+		t.Fatalf("precondition: an explicitly disabled saved row: %+v", now.Record)
 	}
 	if machine := imessageRowPickedMac(now); machine != "mac" {
 		t.Fatalf("precondition: saved machine must be mac, got %q", machine)
 	}
-	// The effective built-in reader still resolves to manager.json's Mac: the row's picked Mac is used only when on.
-	if got := h.imessageMachine(now); got != managerMachine {
-		t.Fatalf("imessageMachine() = %q, want the manager.json fallback %q", got, managerMachine)
+	if got := h.imessageMachine(now); got != "" {
+		t.Fatalf("imessageMachine() = %q, want no reader for the explicit off row", got)
 	}
-	if !h.imessageStaysBuiltin(now) {
-		t.Fatal("a disabled built-in row whose effective reader depends on manager.json must keep the built-in")
+	if h.imessageStaysBuiltin(now) {
+		t.Fatal("an explicit off row must not claim a manager.json reader to preserve")
 	}
+	if reader := h.imessageSurface(); reader != nil {
+		t.Fatalf("the explicit off row still serves Messages: %+v", reader)
+	}
+
 	mid := stageOfficialIMessageMarket(t, h, phone, imessagePackageDir(t, imessageTestVersion))
 	rec, entry, err := h.marketEntry(mid, imessagewire.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.builtinMarketUpgrade(rec, entry) {
-		t.Fatal("the upgrade decision is true for a disabled row whose effective reader depends on manager.json")
-	}
-	if item := imessageCatalogItem(t, h, phone); item["upgradable"] == true {
-		t.Fatalf("the catalog offers the package over the manager.json-backed disabled row: %+v", item)
-	}
-	code, preview := call(t, h.routes(), "POST", "/api/v1/extensions/-/catalog/preview", phone,
-		fmt.Sprintf(`{"market":%q,"extension":"imessage"}`, mid))
-	if code == 200 && preview["upgrade"] == true {
-		t.Fatalf("the preview treats the package as an upgrade for the manager.json-backed disabled row: %+v", preview)
+	if !h.builtinMarketUpgrade(rec, entry) {
+		t.Fatal("the upgrade decision still preserves a manager.json reader that the owner switched off")
 	}
 }
 
@@ -1490,6 +1488,71 @@ func TestIMessageMigrationWriteFailuresStayReentrant(t *testing.T) {
 	}
 	if after := h.imessageRow(); !after.Record.UpdatedAt.Equal(revision) || !after.Record.Enabled {
 		t.Fatalf("marker repair rewrote the extension row: %s -> %s", revision, after.Record.UpdatedAt)
+	}
+}
+
+func TestIMessageExplicitOffStaysOffWhenMarkerWriteFails(t *testing.T) {
+	for _, picked := range []string{"", "mac"} {
+		name := "without a picked Mac"
+		if picked != "" {
+			name = "with a saved Mac"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, store := imessageMigrationHub(t)
+			ctx := context.Background()
+			h.cfg.IMessage = &imessagewire.Config{Machine: "legacy-mac"}
+			var machines []string
+			if picked != "" {
+				machines = []string{picked}
+			}
+			setUpBuiltinIMessageRow(t, h, machines, false) // a saved owner write on the disabled row
+			before := h.imessageRow()
+			if before.Record.Enabled || before.Record.UpdatedAt.IsZero() {
+				t.Fatalf("precondition: an explicitly disabled saved row, got %+v", before.Record)
+			}
+			savedConfig := string(before.Record.Config)
+
+			store.mu.Lock()
+			store.failSetting = imessageMigratedKey
+			store.mu.Unlock()
+			h.migrateIMessage(ctx)
+			if imessageMigrationMarker(t, h) {
+				t.Fatal("precondition: the failing marker write reported success")
+			}
+
+			row := h.imessageRow()
+			if machine, legacy := h.imessageSelection(row); machine != "" || legacy {
+				t.Fatalf("an explicit off row fell back to manager.json: machine=%q legacy=%t", machine, legacy)
+			}
+			if row.Record.Enabled || imessageRowPickedMac(row) != picked || string(row.Record.Config) != savedConfig {
+				t.Fatalf("the owner's row changed: enabled=%v mac=%q config=%s, want off with %s",
+					row.Record.Enabled, imessageRowPickedMac(row), row.Record.Config, savedConfig)
+			}
+
+			h.extensions.apply(ctx, imessageExtensionID)
+			h.extensions.mu.Lock()
+			hp := h.extensions.byID[imessageExtensionID]
+			h.extensions.mu.Unlock()
+			if hp == nil || hp.status != extensionDisabled {
+				t.Fatalf("applyRuntime revived the disabled Messages view: %+v", hp)
+			}
+			if after := h.imessageRow(); after.Record.Enabled || string(after.Record.Config) != savedConfig {
+				t.Fatalf("applyRuntime changed the owner's saved row: enabled=%v config=%s", after.Record.Enabled, after.Record.Config)
+			}
+			if reader := h.imessageSurface(); reader != nil || h.imessageProvider.Load() != nil {
+				t.Fatalf("the disabled row still has a reader: %+v", reader)
+			}
+			params := json.RawMessage(fmt.Sprintf(`{"id":%q,"cursor":"","fence_version":%d}`,
+				imessagewire.ID, assistantwire.ArchiveFenceV1))
+			raw, _, err := h.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppConnectors,
+				Method: assistantwire.ConnectorsChanges, Params: params})
+			if !errors.Is(err, errArchiveOff) && !errors.Is(err, errIMessageArchiveRetired) {
+				t.Fatalf("a read from the disabled row: raw=%s err=%v", raw, err)
+			}
+			if len(raw) != 0 && string(raw) != "null" {
+				t.Fatalf("the rejected read returned data: %s", raw)
+			}
+		})
 	}
 }
 

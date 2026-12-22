@@ -291,6 +291,7 @@ assistant.ask        GET /api/v1/assistant/conversations/{id}/feed
 assistant.ask        GET /api/v1/assistant/conversations/{id}/swarm
 -                    GET /api/v1/assistant/conversations/{id}/switch/{operation}
 -                    GET /api/v1/assistant/conversations/{id}/topics
+-                    GET /api/v1/assistant/conversations/{id}/topics/items/{item_id}/tension-brief
 -                    GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}
 -                    GET /api/v1/assistant/dictation
 -                    GET /api/v1/assistant/directions/offers
@@ -314,6 +315,12 @@ health.archive.read  GET /api/v1/assistant/health/archive/changes
 health.archive.read  GET /api/v1/assistant/health/archive/samples
 health.archive.read  GET /api/v1/assistant/health/archive/settings
 health.archive.read  GET /api/v1/assistant/health/archive/status
+-                    GET /api/v1/assistant/health/history/intake
+-                    GET /api/v1/assistant/health/history/intake/export
+health.archive.read  GET /api/v1/assistant/health/history/samples
+health.archive.read  GET /api/v1/assistant/health/history/samples/export
+-                    GET /api/v1/assistant/health/history/strength
+-                    GET /api/v1/assistant/health/history/strength/export
 -                    GET /api/v1/assistant/health/intake
 -                    GET /api/v1/assistant/health/intake/changes
 -                    GET /api/v1/assistant/health/items

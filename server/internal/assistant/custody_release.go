@@ -327,6 +327,9 @@ func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRe
 	}
 	var ready []a2aRow
 	for _, cand := range cands {
+		if ctx.Err() != nil {
+			return
+		}
 		key := [2]string{cand.machine, cand.session}
 		_, hasTodo := s.taskOf(ctx, cand.machine, cand.session)
 		openTask, _, _ := s.openTaskOf(key)
@@ -407,6 +410,9 @@ func (s *Service) closeDoneA2ASubagents(ctx context.Context, refused taskCloseRe
 		ready = append(ready, a2aRow{cand: cand, key: key, dev: dev, c: c, doneAt: doneAt, w: seen.see(key, doneAt, c, now, false)})
 	}
 	for _, item := range ready {
+		if ctx.Err() != nil {
+			return
+		}
 		cand, key, dev, c, doneAt, w := item.cand, item.key, item.dev, item.c, item.doneAt, item.w
 		if seen.resumedFor(cand.machine, c, w) || !idleclose.RetirableAfter(c, seen.sinceFor(cand.machine, c, doneAt, ""), now, taskCloseIdle) ||
 			s.autoRetireBlocked(ctx, refused, cand.machine, c, now, "") {

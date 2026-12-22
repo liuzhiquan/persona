@@ -208,13 +208,7 @@ func (h *Manager) signedOfficialPackage(rec extension.Record) bool {
 	return officialPackage(rec, h.signedMarketSpec(ctx))
 }
 
-// Reserve both the installation and connector names, including in a build
-// without the embedded program. Neither name grants access to a mailbox.
-func claimsMail(m *extension.Manifest) bool {
-	return m.ID == mailID || slices.Contains(m.Items("connectors"), mailID)
-}
-
-// The verified package must keep the exact read, write and archive capabilities.
+// The verified Mail package must keep the exact read, write and archive capabilities.
 func mailManifest() connector.Manifest {
 	return connector.Manifest{
 		Capabilities:  []connector.Capability{connector.CapActions, connector.CapArchive, connector.CapStatus, connector.CapTools},
@@ -235,28 +229,4 @@ func mailManifest() connector.Manifest {
 		Poll:  kbMailPoll,
 		Proxy: true,
 	}
-}
-
-func mailHandoff(m *extension.Manifest) bool {
-	if m == nil || m.ID != mailID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
-		return false
-	}
-	items := m.Connectors()
-	if len(items) != 1 || items[0].ID != mailID || items[0].SendsAsUser {
-		return false
-	}
-	allowed := extension.Permissions{Network: []string{"oauth2.googleapis.com", "gmail.googleapis.com", "login.microsoftonline.com", "imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp.office365.com"}}
-	return reflect.DeepEqual(connectorManifest(items[0]), mailManifest()) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
-}
-
-// A fresh installation may supply public contributions but may not inherit
-// historical account secrets. Require the registry's verified predecessor.
-func (h *Manager) trustedMail(ctx context.Context, p *extension.Extension) bool {
-	if p == nil || !p.Record.Enabled || p.Record.Remote != nil || !p.Record.TrustedBuiltin() || !h.extensions.reg.ContributionProvider(ctx, p) || !mailHandoff(p.Manifest) || !p.Record.Granted.Covers(p.Full.Permissions) {
-		return false
-	}
-	if p.Record.Source == extension.SourceBuiltin {
-		return p.Record.UsesPublicRuntime()
-	}
-	return officialPackage(p.Record, h.signedMarketSpec(ctx))
 }

@@ -1934,7 +1934,10 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		var secrets connector.Secrets
 		var kbase connector.KnowledgeBase
 		if ps.h != nil {
-			secrets, kbase = ps.h.secretsFor(c.ID), ps.h.kbFor(c.ID)
+			kbase = mailKnowledgeBase(c.ID, p, ps.h.kbFor(c.ID))
+			// connector.secrets is the legacy global store. Only the original built-in and a durable in-place
+			// successor receive it; a fresh Mail installation must use its scoped mailstore instead.
+			secrets = mailConnectorSecrets(c.ID, p, ps.h.secretsFor(c.ID))
 		}
 		for kind, d := range c.KindDescriptions {
 			extensionKinds.Store(c.ID+"/"+kind, d)
@@ -2298,8 +2301,6 @@ func (h *Manager) syncGitHubConnector() bool {
 	return true
 }
 
-const mailID = "mail"
-
 // The manager's stable service follows the currently admitted installation.
 // Connector actions and archive calls additionally pin their original runtime.
 func (h *Manager) mailClient(bound *hubExtension) hostedMail {
@@ -2365,9 +2366,9 @@ func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *ex
 		MicrosoftClientID: sdkmail.OAuthClientID(h.cfg.Microsoft.ClientID),
 		MicrosoftRedirect: h.cfg.Microsoft.RedirectURI,
 	}
-	// Only the compiled built-in and a verified same-install predecessor keep the legacy global rows. A fresh
+	// The compiled built-in and a verified same-install predecessor keep the legacy global rows. A fresh
 	// marketplace package gets its own host-derived scope: its empty replacement can never wipe those accounts.
-	if !p.Record.TrustedBuiltin() {
+	if !mailLegacyHistory(p) {
 		provider, ok := store.(installationScopeStore)
 		if !ok || p.Record.InstalledAt.IsZero() {
 			return nil, extension.ErrIdentity

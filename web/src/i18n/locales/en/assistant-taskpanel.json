@@ -1,11 +1,10 @@
 {
   "title": "Task",
-  "details": "To-do details",
+  "details": "Details",
   "open_todo": "Open to-do",
   "gone": "This task no longer exists.",
   "more": "More",
   "remove_ellipsis": "Remove task…",
-  "start_failed": "Agent didn't start",
   "retry": "Retry",
   "remove": "Remove task",
   "open_in_new_window": "Open in new window",

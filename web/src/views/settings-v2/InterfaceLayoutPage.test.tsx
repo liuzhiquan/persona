@@ -1869,6 +1869,49 @@ describe("InterfaceLayoutPage runtime behavior", () => {
   const headerRegion = "core/conversation.header";
   const sidebarRegion = "core/navigation.sidebar-conversations";
   const tabsRegion = "core/navigation.mobile-tab-bar";
+  const footerRegion = "core/message.footer";
+  const composerStatusRegion = "core/composer.status-bar";
+  it.each([
+    [footerRegion, undefined, "Unlimited", 19, undefined],
+    [footerRegion, 19, "19", 18, "unlimited"],
+    [footerRegion, 0, "All → More (0)", undefined, 1],
+    [composerStatusRegion, undefined, "Unlimited", 3, undefined],
+    [composerStatusRegion, 3, "3", 2, "unlimited"],
+    [composerStatusRegion, 0, "0", undefined, 1],
+  ] as const)(
+    "steps newly configured %s from limit %s including clear-to-unlimited", async (region, limit, label, lower, higher) => {
+      const snapshot = makeSnapshot({ withSecondEntry: true });
+      const bucket: UIPlacementBucket = {
+        region_id: uIPlacementRegionID(region), scope: uIPlacementScope("web:regular"), limit,
+        entries: [
+          { id: uIPlacementID(region === footerRegion ? "core/message.copy" : "core/composer.status-source"), visibility: "pinned", binding: { hosts: ["web"] } },
+        ],
+      };
+      snapshot.layout.baseline.push(bucket);
+      snapshot.recommendation.baseline.push(bucket);
+      const { patches } = await seedLivePlacements(snapshot);
+      await act(async () => root.render(<InterfaceLayoutPage />));
+      await flush();
+      const card = host.querySelector<HTMLElement>(`[data-feed-slot="${region}"]`)
+        ?? host.querySelector<HTMLElement>('[data-feed-slot="core/composer.actions"]')!;
+      const value = card.querySelector<HTMLElement>(`[data-limit-region="${region}"]`);
+      expect(value?.textContent).toBe(label);
+      const stepperRoot = value!.closest<HTMLElement>(".uil-stepper")!;
+      for (const [step, expected] of [["inc", higher], ["dec", lower]] as const) {
+        const button = stepperRoot.querySelector<HTMLButtonElement>(`[data-limit-step="${step}"]`);
+        expect(button?.disabled).toBe(expected === undefined);
+        if (expected === undefined) continue;
+        await act(async () => button!.click());
+        await flush();
+        expect(patches.at(-1)?.operations).toEqual([
+          expected === "unlimited"
+            ? { op: "clear_override", target: { region_id: region, scope: "web:regular" }, leaf: "limit" }
+            : { op: "set_limit", target: { region_id: region, scope: "web:regular" }, limit: expected },
+        ]);
+      }
+    },
+  );
+
   it.each([
     [sidebarRegion, 3, "3", undefined, 5],
     [sidebarRegion, 10, "10", 8, 12],

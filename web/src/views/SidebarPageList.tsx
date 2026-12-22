@@ -11,6 +11,8 @@ import { chosen, getSidebarPrefs, placePage, removePageGroup, resetSidebarPrefs,
 import { useFolded } from "../lib/use-folded";
 import { useFinePointer } from "../lib/viewport";
 import { Collapse, Menu, SidebarFoldChevron, toast, type MenuItem } from "../ui/atoms";
+
+export const PAGE_FOLD_HEADER_CLASS = "flex min-w-0 items-center gap-2 rounded-row px-2 sidebar-row text-left text-meta text-ink-2 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11";
 import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
 import { lazyDialog } from "./LazyOverlay";
@@ -261,7 +263,7 @@ function PageFold({ id, title, pages, activeKey, onMenu, drag, children }: { id:
         {...(onMenu ? contextMenuProps((at) => onMenu(at)) : {})}
         {...drag?.drop}
         style={drag ? { position: "relative" } : undefined}
-        className="flex min-w-0 items-center gap-2 rounded-row px-2 sidebar-row text-left text-meta text-ink-2 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11"
+        className={PAGE_FOLD_HEADER_CLASS}
       >
         <span aria-hidden className="flex size-4 shrink-0 items-center justify-center text-ink-3">
           <SidebarFoldChevron open={open} size={11} stroke={2.2} />

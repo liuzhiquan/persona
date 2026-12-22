@@ -54,6 +54,27 @@ func canonicalComposerSlot(region assistantwire.UIPlacementRegionID, id assistan
 	}
 }
 
+// legacyComposerSlots downgrades only an outgoing entry-presentation response. The stored row and the domain layout
+// keep the canonical left/right vocabulary, so neither a read nor an unrelated write from an older client rewrites it.
+func legacyComposerSlots(buckets []assistantwire.UIPlacementBucket) []assistantwire.UIPlacementBucket {
+	buckets = slices.Clone(buckets)
+	for i := range buckets {
+		switch buckets[i].RegionID {
+		case composerActions, composerStatus, composerTrailing:
+		default:
+			continue
+		}
+		buckets[i].Entries = slices.Clone(buckets[i].Entries)
+		for j := range buckets[i].Entries {
+			entry := &buckets[i].Entries[j]
+			if entry.Slot == composerLeftSlot || entry.Slot == composerRightSlot {
+				entry.Slot = legacyComposerSlot
+			}
+		}
+	}
+	return buckets
+}
+
 // ComposerBaseline folds the V1 catalog into the same region used to edit accepted layouts.
 func ComposerBaseline(buckets []assistantwire.UIPlacementBucket) []assistantwire.UIPlacementBucket {
 	return joinComposer(CanonicalComposerSlots(buckets), nil)

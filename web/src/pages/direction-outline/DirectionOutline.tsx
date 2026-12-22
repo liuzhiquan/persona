@@ -393,12 +393,14 @@ export function DirectionOutline({ place, direction, onOpen, onOpenDirection, on
     const plan = answer && planOutlineMerge(answer.sections, source, target);
     if (!plan) return;
     return structural(() => plan.sections, async (latest) => {
-      for (const step of plan.steps) await client.edit(step.id, step.edit, manager);
       // All leaves out a child holding only cleared rows and a cleared row itself: they move too before source is
-      // cleared, or clearing it would take them along. Not read or not moved: source stays, and the outline is read.
+      // cleared, or clearing it would take them along. Cleared is read before any edit, so a failed read changes
+      // nothing; a failed move leaves source in place, and the outline is read.
       const directionId = locateOutlineNode(plan.sections, target)?.node.directionId;
       const cleared = await client.list({ direction: directionId, view: "cleared", groupBy: "direction" }, manager);
-      for (const step of planOutlineMergeRest(plan, cleared.sections, source, target)) await client.edit(step.id, step.edit, manager);
+      const rest = planOutlineMergeRest(plan, cleared.sections, source, target);
+      for (const step of plan.steps) await client.edit(step.id, step.edit, manager);
+      for (const step of rest) await client.edit(step.id, step.edit, manager);
       await client.clear(source, manager);
       if (latest()) await refresh();
     });

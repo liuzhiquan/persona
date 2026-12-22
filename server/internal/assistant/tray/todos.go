@@ -133,6 +133,20 @@ func taskReviewDecisionAsk(t *todo) *assistantwire.TrayAsk {
 	return nil
 }
 
+// heldForBriefing is an open decision held for the next briefing (lib/todos.ts heldForBriefing): the
+// view's owner_decides reason means its hold ended (for example at the CanWait SLA), so only a still
+// deferred decision is hidden from the conversation entries. An older hub without a view keeps the ask rule.
+func heldForBriefing(t *todo) bool {
+	if !t.DoneAt.IsZero() || cancelled(t) {
+		return false
+	}
+	a := openAsk(t)
+	if a == nil || a.Outcome != "decide" || !a.ForBriefing {
+		return false
+	}
+	return t.View == nil || t.View.Reason != assistantwire.TodoReasonOwnerDecides
+}
+
 // heldDelivery is an open task's finished work held short of live (at a PR, merged, off by default), nil otherwise.
 func heldDelivery(t *todo) *assistantwire.TrayDelivery {
 	d := t.Delivery

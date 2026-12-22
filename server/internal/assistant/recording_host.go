@@ -139,6 +139,9 @@ func (h recordingHost) PutSetting(ctx context.Context, key string, v any) error 
 }
 
 func (h recordingHost) Notify(ctx context.Context, n Notification) (NotifyResult, error) {
+	if src := recordingwire.CardSource(ctx); src != "" {
+		ctx = withCardLedger(ctx, src, n.SessionID)
+	}
 	return h.s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 }
 func (h recordingHost) NoteCard(ctx context.Context, source string, n Notification, res NotifyResult) {

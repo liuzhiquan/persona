@@ -95,7 +95,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 	mux := http.NewServeMux()
 	Routes(muxBinder(mux), "layouts", store, publish, UpgradeBaseline)
 	read := func() w.UIPlacementState {
-		return response[w.UIPlacementState](t, uiPlacementRequest(mux, "GET", presentationPath, owner.HubScope, "full", nil), 200)
+		return response[w.UIPlacementState](t, uiPlacementRequest(mux, "GET", composerSlotsPath, owner.HubScope, "full", nil), 200)
 	}
 	check := func(vis w.UIPlacementVisibility, first w.UIPlacementID) {
 		t.Helper()

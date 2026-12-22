@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -83,6 +84,28 @@ func drainConnectorManifest(t *testing.T, capabilities ...string) *extension.Man
 	return &extension.Manifest{Contributes: map[string]json.RawMessage{"connectors": raw}}
 }
 
+func drainMCPManifest(t *testing.T, access string) *extension.Manifest {
+	t.Helper()
+	raw, err := json.Marshal([]extension.MCPToolItem{{ID: "tool", Access: access}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &extension.Manifest{Contributes: map[string]json.RawMessage{"mcp_tools": raw}}
+}
+
+func explicitDrainManifest(t *testing.T, prepare bool) *extension.Manifest {
+	t.Helper()
+	raw := []byte(`{"upgrade":{"writer_drain":true}}`)
+	if prepare {
+		raw = []byte(`{"upgrade":{"prepare":true}}`)
+	}
+	var m extension.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return &m
+}
+
 func newPackageDrainHarness(t *testing.T, writers map[string]*fakePackageWriter, revisions map[string]*extension.Extension) *extensions {
 	t.Helper()
 	ps := &extensions{byID: map[string]*hubExtension{}}
@@ -149,6 +172,10 @@ func TestWriterDrainRequiredClassification(t *testing.T) {
 		{"explicit declaration", packageWriterExtension("explicit", explicit), true},
 		{"unrestricted api", packageWriterExtension("api", unrestrictedAPI), true},
 		{"read only api", packageWriterExtension("api", readOnlyAPI), false},
+		{"read only mcp tool", packageWriterExtension("mcp-read", drainMCPManifest(t, "read")), false},
+		{"write mcp tool", packageWriterExtension("mcp-write", drainMCPManifest(t, "write")), true},
+		{"mixed mcp tool", packageWriterExtension("mcp-mixed", drainMCPManifest(t, "mixed")), true},
+		{"unspecified mcp access", packageWriterExtension("mcp-unknown", drainMCPManifest(t, "")), true},
 		{"prepare declaration", packageWriterExtension("prepare", prepare), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,18 +204,53 @@ func TestPackageSwapDrainSuccessStopsBoundWriter(t *testing.T) {
 	guard.Complete()
 }
 
-func TestPackageSwapDrainRejectsUnsupportedWithoutStopping(t *testing.T) {
+func TestPackageSwapDrainRejectsUnsupportedExplicitWriterWithoutStopping(t *testing.T) {
+	for _, prepare := range []bool{false, true} {
+		t.Run(map[bool]string{false: "writer_drain", true: "prepare"}[prepare], func(t *testing.T) {
+			p := packageWriterExtension("writer", explicitDrainManifest(t, prepare))
+			w := &fakePackageWriter{drain: func(context.Context, extension.DrainParams) (extension.DrainResult, bool, error) {
+				return extension.DrainResult{}, false, nil
+			}}
+			ps := newPackageDrainHarness(t, map[string]*fakePackageWriter{"writer": w}, nil)
+			if _, err := ps.preparePackageSwap(t.Context(), []packageSwapTarget{{id: "writer", installed: p}}); !errors.Is(err, errPackageDrainUnsupported) {
+				t.Fatalf("unsupported explicit drain error = %v, want errPackageDrainUnsupported", err)
+			}
+			drain, resume, stop := w.counts()
+			if drain != 1 || resume != 0 || stop != 0 {
+				t.Fatalf("drain=%d resume=%d stop=%d, want 1/0/0", drain, resume, stop)
+			}
+		})
+	}
+}
+
+func TestPackageSwapDrainAllowsLegacyUnsupportedInferredWriter(t *testing.T) {
 	p := packageWriterExtension("writer", drainConnectorManifest(t, "archive"))
 	w := &fakePackageWriter{drain: func(context.Context, extension.DrainParams) (extension.DrainResult, bool, error) {
 		return extension.DrainResult{}, false, nil
 	}}
 	ps := newPackageDrainHarness(t, map[string]*fakePackageWriter{"writer": w}, nil)
-	if _, err := ps.preparePackageSwap(t.Context(), []packageSwapTarget{{id: "writer", installed: p}}); err == nil {
-		t.Fatal("unsupported writer was allowed to be replaced")
+	guard, err := ps.preparePackageSwap(t.Context(), []packageSwapTarget{{id: "writer", installed: p}})
+	if err != nil {
+		t.Fatalf("legacy inferred writer could not upgrade: %v", err)
 	}
 	drain, resume, stop := w.counts()
-	if drain != 1 || resume != 0 || stop != 0 {
-		t.Fatalf("drain=%d resume=%d stop=%d, want 1/0/0", drain, resume, stop)
+	if drain != 1 || resume != 0 || stop != 1 {
+		t.Fatalf("drain=%d resume=%d stop=%d, want 1/0/1", drain, resume, stop)
+	}
+	guard.Complete()
+}
+
+func TestPackageSwapDrainRunningHTTPOnlyWriterFailsClosed(t *testing.T) {
+	p := packageWriterExtension("http", drainConnectorManifest(t, "actions"))
+	w := &fakePackageWriter{}
+	ps := newPackageDrainHarness(t, map[string]*fakePackageWriter{"http": w}, nil)
+	w.generation.Store(0) // a healthy HTTP-only process has no RPC session
+	if _, err := ps.preparePackageSwap(t.Context(), []packageSwapTarget{{id: "http", installed: p}}); !errors.Is(err, errPackageDrainUnsupported) {
+		t.Fatalf("HTTP-only writer error = %v, want errPackageDrainUnsupported", err)
+	}
+	drain, resume, stop := w.counts()
+	if drain != 0 || resume != 0 || stop != 0 {
+		t.Fatalf("drain=%d resume=%d stop=%d, want 0/0/0", drain, resume, stop)
 	}
 }
 
@@ -376,6 +438,140 @@ func TestPackageSwapBarrierBlocksOnlyTheOldRevision(t *testing.T) {
 	ps.mu.Lock()
 	delete(ps.packageSwaps, "writer")
 	ps.mu.Unlock()
+}
+
+func TestPackageSwapBarrierComparesOnlyPackageIdentity(t *testing.T) {
+	newOld := func() *extension.Extension {
+		p := packageWriterExtension("writer", drainConnectorManifest(t, "inbox"))
+		p.Record.Source = extension.SourceInstalled
+		p.Record.Origin = "market:example/writer"
+		p.Record.PackageDigest = "digest-a"
+		p.Record.InstalledAt = time.Unix(100, 0).UTC()
+		p.Dir = "/packages/writer/1.0.0"
+		return p
+	}
+	tests := []struct {
+		name      string
+		mutate    func(*extension.Extension)
+		wantBlock bool
+	}{
+		{"settings write", func(p *extension.Extension) {
+			p.Record.UpdatedAt = p.Record.UpdatedAt.Add(time.Second)
+			p.Record.Config = json.RawMessage(`{"token":"changed"}`)
+			p.Record.Enabled = false
+		}, true},
+		{"version", func(p *extension.Extension) { p.Record.Version = "1.1.0" }, false},
+		{"source", func(p *extension.Extension) { p.Record.Source = extension.SourceBuiltin }, false},
+		{"origin", func(p *extension.Extension) { p.Record.Origin = "market:other/writer" }, false},
+		{"package digest", func(p *extension.Extension) { p.Record.PackageDigest = "digest-b" }, false},
+		{"installed generation", func(p *extension.Extension) { p.Record.InstalledAt = p.Record.InstalledAt.Add(time.Second) }, false},
+		{"package directory", func(p *extension.Extension) { p.Dir = "/packages/writer/1.1.0" }, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			old := newOld()
+			next := *old
+			next.Record = old.Record
+			tc.mutate(&next)
+			ps := &extensions{}
+			ps.packageRevisionForDrain = func(string) *extension.Extension { return &next }
+			ps.holdPackageSwap("writer", old)
+			if got := ps.packageSwapBlocksOldRuntime("writer"); got != tc.wantBlock {
+				t.Fatalf("packageSwapBlocksOldRuntime = %t, want %t", got, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestPackageSwapBarrierBlocksApplyDuringConcurrentSettingsWrites(t *testing.T) {
+	old := packageWriterExtension("writer", drainConnectorManifest(t, "inbox"))
+	old.Record.UpdatedAt = time.Unix(100, 0).UTC()
+	old.Record.Config = json.RawMessage(`{}`)
+	var current atomic.Pointer[extension.Extension]
+	current.Store(old)
+	ps := &extensions{reg: extension.NewRegistry(t.TempDir(), nil, nil, 1)}
+	ps.packageRevisionForDrain = func(string) *extension.Extension { return current.Load() }
+	ps.holdPackageSwap("writer", old)
+
+	stop := make(chan struct{})
+	var writers sync.WaitGroup
+	writers.Add(1)
+	go func() {
+		defer writers.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			next := *old
+			next.Record = old.Record
+			next.Record.UpdatedAt = old.Record.UpdatedAt.Add(time.Duration(i+1) * time.Microsecond)
+			next.Record.Enabled = i%2 == 0
+			next.Record.Config = json.RawMessage(fmt.Sprintf(`{"revision":%d}`, i))
+			current.Store(&next)
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		if p, hp := ps.applyRuntime(t.Context(), "writer", nil); p != nil || hp != nil {
+			close(stop)
+			writers.Wait()
+			t.Fatalf("blocked applyRuntime returned runtime: p=%v hp=%v", p, hp)
+		}
+		if !ps.takePackageSwapBlocked("writer") {
+			close(stop)
+			writers.Wait()
+			t.Fatalf("settings revision %v lifted the package barrier", current.Load().Record.UpdatedAt)
+		}
+	}
+	close(stop)
+	writers.Wait()
+}
+
+func TestPackageSwapCompleteRestartsBlockedManifestOnlyBuiltin(t *testing.T) {
+	p := packageWriterExtension("writer", drainConnectorManifest(t, "inbox"))
+	p.Manifest.Name = "Writer"
+	reg := extension.NewRegistry(t.TempDir(), nil, nil, 1)
+	if err := reg.AddBuiltin(p.Full, t.TempDir(), true); err != nil {
+		t.Fatal(err)
+	}
+	var current atomic.Pointer[extension.Extension]
+	current.Store(p)
+	ps := newPackageDrainHarness(t, map[string]*fakePackageWriter{"writer": {}}, nil)
+	ps.reg = reg
+	ps.packageRevisionForDrain = func(string) *extension.Extension { return current.Load() }
+	guard, err := ps.preparePackageSwap(t.Context(), []packageSwapTarget{{id: "writer", installed: p}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRuntime := ps.runtimeAt("writer")
+
+	settingsOnly := *p
+	settingsOnly.Record.Config = json.RawMessage(`{"secret":"changed"}`)
+	settingsOnly.Record.UpdatedAt = time.Unix(200, 0).UTC()
+	current.Store(&settingsOnly)
+	if !ps.packageSwapBlocksOldRuntime("writer") {
+		t.Fatal("a pure settings write lifted the package barrier")
+	}
+
+	approved := *p
+	manifest := *p.Manifest
+	manifest.Name = "Writer approved"
+	approved.Full, approved.Manifest = &manifest, &manifest
+	approved.Record.GrantedDigest = "granted-v2"
+	approved.Record.UpdatedAt = time.Unix(201, 0).UTC()
+	current.Store(&approved)
+	if !ps.packageSwapBlocksOldRuntime("writer") {
+		t.Fatal("a same-version manifest/grant adoption was treated as a package-identity change")
+	}
+
+	guard.Complete()
+	if ps.takePackageSwapBlocked("writer") {
+		t.Fatal("Complete left the blocked apply unreconciled")
+	}
+	if got := ps.runtimeAt("writer"); got == nil || got == oldRuntime {
+		t.Fatalf("Complete did not restart the approved runtime: old=%p got=%p", oldRuntime, got)
+	}
 }
 
 func TestDataDirWriterDetectionIgnoresOnlyRebuildableCache(t *testing.T) {

@@ -141,6 +141,15 @@ func (r *reading) canonicalPlace() placement {
 			section, ledger = "waiting", f.ledgerWait()
 		}
 	}
+	// A stored can_wait row stays deferred only while its decision is still held for the briefing;
+	// live work outranks it, and a released or SLA-expired decision is an immediate owner decision.
+	if state.Lifecycle == "open" && section == "can_wait" {
+		if !r.canonicalHeldDecision(state) {
+			section = "needs_you"
+		} else if r.liveWork() {
+			section = "working"
+		}
+	}
 	display := canonicalListSections[section]
 	if (externalDone || stopped || userCheck) && section == "pending_review" {
 		display.phase, display.section, display.reason = assistantwire.TodoPhaseReady,
@@ -152,6 +161,13 @@ func (r *reading) canonicalPlace() placement {
 		// Deferring notification does not defer visibility of an owner decision.
 		p.CanWait = true
 		p.boardSection = "needs_you"
+		if a := r.decisionAsk(); a != nil {
+			if duration, ok := canWaitSLADuration(f); ok {
+				if deadline := a.AskedAt.Add(duration); deadline.After(r.now) {
+					p.NextChangeAt = utc(deadline)
+				}
+			}
+		}
 	}
 	if len(f.Steps) > 0 {
 		p.Steps = &assistantwire.TodoStepCount{Total: len(f.Steps)}
@@ -345,6 +361,19 @@ func (r *reading) completionTime() time.Time {
 	return r.f.UpdatedAt
 }
 
+// canonicalHeldDecision reports whether the stored can_wait owner ask is still deferred: its round
+// is the stored ask and the decision still waits for the briefing within its SLA.
+func (r *reading) canonicalHeldDecision(state *assistantwire.TodoDisplayState) bool {
+	a := r.decisionAsk()
+	if a == nil || !r.canWaitAsk(a) {
+		return false
+	}
+	return string(state.AskID) == "" || DecisionAskID(a.AskedAt.UTC()) == string(state.AskID)
+}
+
+// liveWork reports whether an Agent or Persona is working on the to-do now.
+func (r *reading) liveWork() bool { return externalRunActive(r.f) || r.localRunActive() }
+
 func (r *reading) canonicalAttention(p *placement) {
 	f, state := r.f, r.f.Canonical
 	switch {
@@ -417,7 +446,7 @@ func (r *reading) canonicalWork(p *placement) {
 	switch state.ExecutionState {
 	case "waiting_agent_input":
 		p.Reason, p.Line = assistantwire.TodoReasonPersonaWorking, line(assistantwire.TodoLineKeyPersonaWorking)
-	case "idle", "running":
+	case "idle", "running", "waiting_owner":
 		if externalRunActive(f) {
 			r.externalRunWorkLine(p)
 		} else if i := slices.IndexFunc(r.runs, func(rn run) bool { return rn.found }); i >= 0 {

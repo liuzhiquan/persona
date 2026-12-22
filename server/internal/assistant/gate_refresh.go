@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -21,7 +22,7 @@ func (s *Service) invalidateAssistantLark(ctx context.Context) (buswire.None, er
 }
 
 // commandGateHost is the command gate component's Host (assistant/commandgate): the policy lives in manager.json
-// (readCommandGatePolicy, managerjson_wire.go), and a change reaches the nodes as invalidateAssistantLark above.
+// (ownconfig.ReadCommandGatePolicy), and a change reaches the nodes as invalidateAssistantLark above.
 type commandGateHost struct{ s *Service }
 
 var _ commandgate.Host = commandGateHost{}
@@ -55,7 +56,7 @@ func (s *Service) UpdateToolSurface(ctx context.Context, update assistantwire.To
 
 func (h commandGateHost) ConfigFile() string { return h.s.repositoryConfig }
 func (h commandGateHost) ReadPolicy(file string) (proto.CommandGatePolicy, error) {
-	return readCommandGatePolicy(file)
+	return ownconfig.ReadCommandGatePolicy(file, maxSupervisionBatchMinutes)
 }
 func (h commandGateHost) InvalidateLark(ctx context.Context) error {
 	_, err := h.s.invalidateAssistantLark(ctx)

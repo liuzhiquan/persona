@@ -324,7 +324,7 @@ func (l assistantLink) helloBase() assistantwire.Hello {
 	// receipts of recorded answers (todo.answer_delivery, todo_receipts.go).
 	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, ArchivedApart: true, ApprovalMirrors: true,
 		SessionsPatch: proto.DecodeChangedSessions, ContextViewPush: true, QuestionBodyPush: true, TodoAnswerDelivery: true,
-		ModelOverrideWrites: true, ModelSwitchAll: true, NotifyOccurrences: true}
+		ModelOverrideWrites: true, ModelSwitchAll: true, NotifyOccurrences: true, UnverifiedP0Held: true}
 	if m, ok := h.mutesEvent(); ok { // the hub's mutes, before the manager pushes anything (fleet_link.go)
 		out.Mutes = m.Mutes
 	}
@@ -682,7 +682,10 @@ func init() {
 				return assistantwire.NotifyResult{}, &rpc.Error{Code: bus.CodeStoreUnavailable, Message: "hub writes are paused"}
 			}
 			if !first {
-				res, ok := h.handedOver.Result(from+"\x00"+id, time.Now())
+				res, ok, rerr := h.handedOver.RecallResult(ctx, h.store, from, id, h.logf)
+				if rerr != nil {
+					return assistantwire.NotifyResult{}, &rpc.Error{Code: bus.CodeStoreUnavailable, Message: "handover result read failed"}
+				}
 				if !ok {
 					res = clientop.UnknownOutboxResult()
 				}
@@ -703,7 +706,7 @@ func init() {
 		}
 		res := notifyAnswer(out)
 		if id != "" {
-			h.handedOver.Settle(from+"\x00"+id, res)
+			h.handedOver.RememberResult(ctx, h.store, from, id, res, h.logf)
 		}
 		return res, nil
 	})

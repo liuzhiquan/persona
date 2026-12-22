@@ -24,23 +24,26 @@ import (
 )
 
 // Server-side decision-rights gate for notify_user and phone_notify when push grading is off (default):
-// only owner decisions (the root's card_layers.go 1-6, ask_user, needs_user, escalated cards), owner-subscribed
-// alerts/reminders (category 7: owner-created scheduled/watch tasks and one-time owner_quote verified
-// against the owner's actual words in the conversation), and uncapped P0 may ring the phone.
-// Everything else is suppressed from ringing and recorded in assistant.notifications with its held reason.
+// only owner decisions (the root's card_layers.go 1-6, ask_user, needs_user, escalated cards) and owner-subscribed
+// alerts/reminders (category 7: owner-created scheduled/watch tasks, verified scheduled briefings, and one-time
+// owner_quote verified against the owner's actual words in the conversation) may ring the phone. A model-filled P0
+// without such a verified source does not bypass the gate; everything else is suppressed from ringing and recorded
+// in assistant.notifications with its held reason.
 
 // Decision is the gate's verdict on one notify_user or phone_notify call: its class, the card source the notice
 // carries, its level after the track's push_cap, why it is held (empty when it may ring), the owner quote to use up
 // once it went out, and whether the phone shows it hushed. Decay carries optional ignore-history advice or the audit
 // of an applied downgrade; its JSON exclusion keeps the established decision representation byte-for-byte stable.
 type Decision struct {
-	GateClass       assistantwire.PushGateClass
-	CardSource      string
-	CappedLevel     string
-	HeldReason      string
-	ConsumeQuoteKey string
-	Hush            bool
-	Decay           *assistantwire.AttentionDecayPolicyResult `json:"-"`
+	GateClass         assistantwire.PushGateClass
+	CardSource        string
+	CappedLevel       string
+	HeldReason        string
+	ConsumeQuoteKey   string
+	ScheduledBriefing bool
+	UnverifiedP0      bool
+	Hush              bool
+	Decay             *assistantwire.AttentionDecayPolicyResult `json:"-"`
 }
 
 // IsInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
@@ -204,21 +207,44 @@ func (c *Component) verifyOwnerNotifyQuote(ctx context.Context, machine, session
 	return "", assistantwire.PushHeldDecisionGateQuoteUnverified
 }
 
-// Classify computes the server-authoritative decision-rights gate class for notify_user and phone_notify.
-// It applies track push_cap first and never trusts model self-report for owner-subscribed or decision claims.
+// Classify computes the server-authoritative decision-rights gate class for notify_user.
+// It applies track push_cap and never trusts model self-report for owner-subscribed or decision claims.
+// A verified scheduled briefing's own first turn is checked before the P2 track cap so its grading
+// exemption is never lost. A self-declared P0 without a verified subscription, verified scheduled
+// briefing, or verified owner_quote is downgraded to P1, marked UnverifiedP0, and held by the gate
+// instead of ringing.
 func (c *Component) Classify(ctx context.Context, machine, session, rawLevel, ownerQuote, defaultSource string, now time.Time) Decision {
+	return c.classify(ctx, machine, session, rawLevel, ownerQuote, defaultSource, now, true)
+}
+
+// classify is Classify with the notify_user-only verified scheduled-briefing check gated by
+// includeScheduledBriefing. phone_notify must not gain the briefing authorization boundary.
+func (c *Component) classify(ctx context.Context, machine, session, rawLevel, ownerQuote, defaultSource string, now time.Time, includeScheduledBriefing bool) Decision {
 	capped := c.cappedNotifyLevel(ctx, session, rawLevel)
+	// A verified scheduled briefing turn is a category-7 subscribed source. Check it before the P2 track cap
+	// so a capped track cannot strip its push-grading exemption on the notify_user path.
+	briefing := includeScheduledBriefing && c.host.Schedule().ScheduledBriefingTurn(ctx, machine, session)
+	if briefing {
+		return Decision{
+			GateClass:         assistantwire.PushGateSubscribed,
+			CardSource:        c.scheduledCard,
+			CappedLevel:       capped,
+			ScheduledBriefing: true,
+		}
+	}
+	unverifiedP0 := rawLevel == assistantwire.LevelP0
 	// A track explicitly capped at P2 (silent background) never rings under the default gate either.
 	if capped == assistantwire.LevelP2 {
 		return Decision{
-			GateClass:   assistantwire.PushGateSilent,
-			CardSource:  defaultSource,
-			CappedLevel: capped,
-			HeldReason:  assistantwire.PushHeldDecisionGate,
+			GateClass:    assistantwire.PushGateSilent,
+			CardSource:   defaultSource,
+			CappedLevel:  capped,
+			HeldReason:   assistantwire.PushHeldDecisionGate,
+			UnverifiedP0: unverifiedP0,
 		}
 	}
 	// 1. Server-verified owner-subscribed scheduled or watch task (category 7): a schedule task/run, an external
-	// watch wake, or a real hit of a parked command/condition watch on the to-do this conversation belongs to.
+	// watch wake, or a real hit of a parked command/condition watch.
 	if _, ok := c.ownerSubscribedScheduledTask(ctx, machine, session, now); ok ||
 		c.host.OwnerSubscribedExternalWatch(ctx, machine, session, now) ||
 		c.ownerSubscribedParkWatch(ctx, machine, session, now) {
@@ -242,30 +268,31 @@ func (c *Component) Classify(ctx context.Context, machine, session, rawLevel, ow
 		}
 		quoteRejectReason = reject
 	}
-	// 3. Explicit P0 urgency after track push_cap.
-	if capped == assistantwire.LevelP0 {
-		return Decision{
-			GateClass:   assistantwire.PushGateUrgent,
-			CardSource:  defaultSource,
-			CappedLevel: capped,
-		}
-	}
 	reason := assistantwire.PushHeldDecisionGate
 	if quoteRejectReason != "" {
 		reason = quoteRejectReason
 	}
+	// A model-filled P0 is not a verified category-7 source: it is held like an ordinary unreferenced notice,
+	// and carried at P1 so push grading holds it for the briefing instead of ringing.
+	level := capped
+	if level == assistantwire.LevelP0 {
+		level = assistantwire.LevelP1
+	}
 	return Decision{
-		GateClass:   assistantwire.PushGateSilent,
-		CardSource:  defaultSource,
-		CappedLevel: capped,
-		HeldReason:  reason,
+		GateClass:    assistantwire.PushGateSilent,
+		CardSource:   defaultSource,
+		CappedLevel:  level,
+		HeldReason:   reason,
+		UnverifiedP0: unverifiedP0,
 	}
 }
 
 // EvaluatePhoneNotify applies the same push_cap, decision-rights gate, effective
 // push-grading configuration, and attention-mode verdict to phone_notify as notify_user.
 func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, space, rawLevel, ownerQuote string, now time.Time) (allow bool, heldReason string, decision Decision) {
-	decision = c.Classify(ctx, machine, session, rawLevel, ownerQuote, "phone_notify", now)
+	// phone_notify keeps its original authorization boundary: it never gains the notify_user scheduled-briefing
+	// exemption merely by sharing the gate.
+	decision = c.classify(ctx, machine, session, rawLevel, ownerQuote, "phone_notify", now, false)
 	hello := c.host.Hello(ctx)
 	attn := c.host.AttentionNow(ctx)
 	if !hello.QuietPush && !attn.Active() {
@@ -286,7 +313,8 @@ func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, s
 	result := assistantwire.DecidePhoneNotify(assistantwire.PhoneNotifyDecisionInput{
 		Effective: cfg, Base: baseCfg, Attention: attn,
 		GateClass: decision.GateClass, CappedLevel: decision.CappedLevel, HeldReason: decision.HeldReason,
-		Track: space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: c.host.IsMain(ctx, session),
+		UnverifiedP0: decision.UnverifiedP0,
+		Track:        space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: c.host.IsMain(ctx, session),
 	})
 	decision.CappedLevel, decision.Hush = result.Level, result.Hush
 	return c.applyAttentionDecay(ctx, rawLevel, now, result.Allow, result.HeldReason, decision)
@@ -338,7 +366,7 @@ func AugmentPhoneNotifyTools(tools []proto.Tool) []proto.Tool {
 			props["push_level"] = phoneNotifyPropSchema{
 				Type:        "string",
 				Enum:        []string{assistantwire.LevelP0, assistantwire.LevelP1},
-				Description: "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0: urgent (subject to track push_cap).",
+				Description: "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0 is not trusted without a verified subscription or owner_quote and is held like P1.",
 			}
 			changed = true
 		}

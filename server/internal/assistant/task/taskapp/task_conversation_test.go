@@ -21,6 +21,7 @@ type conversationTestHost struct {
 	overviews     int
 	sendErr       error
 	starts, sends int
+	roots         int
 	first         func(ConversationTask)
 }
 
@@ -76,7 +77,8 @@ func (h *conversationTestHost) Tasks() []ConversationTask {
 	}
 	return tasks
 }
-func (*conversationTestHost) Root(_ context.Context, session string) string {
+func (h *conversationTestHost) Root(_ context.Context, session string) string {
+	h.roots++
 	return strings.TrimSuffix(session, "-segment")
 }
 
@@ -156,6 +158,21 @@ func TestTaskConversationRestoresReleasedAndLogicalBindings(t *testing.T) {
 	}
 	if route, isolated := ConversationBinding("task-a", []db.TodoAgentRow{{MachineID: "node", SessionID: "a", Via: ConversationVia}, {MachineID: "node", SessionID: "b", Via: ConversationVia}}); !isolated || route.SessionID != "" {
 		t.Fatal("ambiguous task got a fallback route")
+	}
+}
+
+// A root can read the machine list (#38902): a session no task's conversation link could match resolves none, and
+// a candidate link on the session's machine still matches it by its logical root.
+func TestTaskConversationResolvesRootsOnlyForCandidateLinks(t *testing.T) {
+	h := newConversationHost()
+	h.tasks["task-plain"] = RestoreConversationTask(db.TodoRow{ID: "task-plain"}, []db.TodoAgentRow{{MachineID: "node", SessionID: "worker"}}, true, false)
+	h.tasks["task-away"] = RestoreConversationTask(db.TodoRow{ID: "task-away"}, []db.TodoAgentRow{{MachineID: "other", SessionID: "a", Via: ConversationVia}}, true, false)
+	if id, found, err := ConversationOf(t.Context(), h, "node", "a-segment"); err != nil || found || id != "" || h.roots != 0 {
+		t.Fatalf("no candidate link: %q %v %v, roots resolved %d, want none", id, found, err, h.roots)
+	}
+	h.tasks["task-a"] = RestoreConversationTask(db.TodoRow{ID: "task-a"}, []db.TodoAgentRow{{MachineID: "node", SessionID: "a", Via: ConversationVia}}, true, false)
+	if id, found, err := ConversationOf(t.Context(), h, "node", "a-segment"); err != nil || !found || id != "task-a" || h.roots != 2 {
+		t.Fatalf("candidate link: %q %v %v, roots resolved %d, want the session's and the link's", id, found, err, h.roots)
 	}
 }
 

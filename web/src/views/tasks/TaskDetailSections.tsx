@@ -12,6 +12,10 @@ interface Sections {
   parent: boolean;
   decisionCount: number;
   header: ReactNode;
+  /** The at-a-glance card, under the title and the description in both layouts. */
+  glance: ReactNode;
+  /** Failures and pending questions, above every tab. */
+  attention: ReactNode;
   stage: ReactNode;
   progress: ReactNode;
   wait: ReactNode;
@@ -29,6 +33,8 @@ interface Sections {
   relations: ReactNode;
   history: ReactNode;
   events: ReactNode;
+  /** When it was made and last changed; the default layout's last line. */
+  dates: ReactNode;
 }
 
 // Both layouts use the same controls and drafts. The relations slot supplies the header and
@@ -37,9 +43,9 @@ export function TaskDetailSections(s: Sections) {
   const idBase = useId();
   if (!s.tab) return (
     <div className="tasks-core-detail-body">
-      {s.header}{s.progress}{s.wait}{s.blockers}{s.blocks}{s.communication}
-      {s.sources}{s.brief}{s.agents}{s.externalRun}{s.decisions}{s.notes}{s.images}
-      {s.quickAdd}{s.relations}{s.history}{s.events}
+      {s.header}{s.notes}{s.glance}{s.attention}{s.progress}{s.wait}{s.blockers}{s.blocks}{s.communication}
+      {s.sources}{s.brief}{s.agents}{s.externalRun}{s.decisions}{s.images}
+      {s.quickAdd}{s.relations}{s.history}{s.events}{s.dates}
     </div>
   );
   const definition = (s.brief || s.decisions) && (
@@ -62,6 +68,8 @@ export function TaskDetailSections(s: Sections) {
     <div className="tasks-core-detail-body task-detail-tabs">
       {s.header}
       {s.notes}
+      {s.glance}
+      {s.attention}
       <Tabs<DetailTab> label={t("tasks-core.detail_tabs")} idBase={idBase} value={s.tab} onChange={s.onTab}
         items={[
           { id: "overview", label: t("tasks-core.tab_overview") },

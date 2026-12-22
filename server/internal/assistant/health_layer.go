@@ -19,22 +19,22 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/healthhost"
+	healthhistory "github.com/nwverse/persona/server/internal/healthhost/history"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
-// The Health module (internal/modules/health, docs/architecture/core-and-modules.md "Health"): Health intake, the water
-// reminders, the intake page, the legacy water import and the health_intake tool. The core reaches it only through
-// internal/healthhost; s.healthMod is nil when the module is left out of the build (persona_without_health,
-// persona_core_only) or switched off (the modules row), and then the core serves no intake route, announces no
-// health_intake or health_items capability, offers no health_intake tool and sends no water reminder. The Health space (health.go)
-// stays in the core.
+// The Health module (internal/modules/health, docs/architecture/core-and-modules.md "Health"): intake, reminders,
+// pages, legacy water import and the health tools. The core reaches it only through internal/healthhost; s.healthMod
+// is nil when the module is absent or off, and then no module business route, capability, tool or reminder runs. The
+// host-owned read-only history entry (healthhistory) stays mounted; the Health space (health.go) stays in the core.
 //
 // This file's seams are the only places that read s.healthMod: every core ask of the module (Routes, Tool,
 // ReminderLoop, CardAction, Items, WorkoutReceived, WorkoutReport) goes through one of them, each a stable no-op or
 // error without a layer, so health.go and assistant/workouts never reach into the module directly.
 
 func (s *Service) healthRoutes(catalogDir string) {
+	healthhistory.Routes(s.handle, func() any { return s.store() })
 	if l, ok := healthhost.New(s.moduleSwitch, healthHost{s: s, catalogDir: catalogDir}); ok {
 		s.healthMod = l
 		l.Routes(s.handle)
@@ -70,8 +70,8 @@ func (s *Service) healthItems(ctx context.Context) (items []string, present bool
 	return items, true, err
 }
 
-// healthWorkoutReceived hands a strength workout to the module for enrichment; without a layer it is a no-op, so a
-// strength upload is still accepted and recorded by the core when the module is off or built out.
+// healthWorkoutReceived enriches a workout through the module; without a layer it is a no-op. The upload route is
+// mounted only with the module, so an absent or disabled module accepts no new workouts.
 func (s *Service) healthWorkoutReceived(ctx context.Context, w assistantwire.StrengthWorkout) error {
 	if s.healthMod == nil {
 		return nil
@@ -137,6 +137,7 @@ func (h healthHost) WaterExtensions() healthhost.WaterExtensions {
 	return e
 }
 func (h healthHost) Notify(ctx context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error) {
+	ctx = withCardLedger(ctx, cardHealthWater, n.SessionID)
 	res, err := h.s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 	if err == nil {
 		h.s.noteCardResult(ctx, cardHealthWater, n, res)

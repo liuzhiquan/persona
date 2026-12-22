@@ -1034,9 +1034,10 @@ adding another root-package cluster or file-name prefix. The target has four lay
    root-level catch-all.
 
 Do not add a first-level `internal/assistant/*test` or `internal/hub/*test` package containing production Go, and
-do not add one whose production files declare `//persona:layer testkit` under another name. The closed historical
-exceptions are `modeleval` for assistant and `setuproutestest`, `tunneltest` and `upgradetest` for hub; the allowlist
-may only shrink, and a new entry does not help because the guard compares it with the merge-base inventory.
+do not add one whose production files declare `//persona:layer testkit` under another name. The historical exception
+list is now empty: `modeleval` lives under `assistant/models/`, `upgradetest` under `hub/updateprogram/`,
+`tunneltest` under `hub/federation/` and `setuproutestest` under `hub/routeowner/`. The allowlist may only shrink,
+and a new entry does not help because the guard compares it with the merge-base inventory.
 `TestAssistantHubTestLayerGuard` and its planted cases enforce this.
 
 The root white-box export surface is bounded separately: `export_test.go` and `export_*_test.go` directly under

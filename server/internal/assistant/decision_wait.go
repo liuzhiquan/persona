@@ -13,16 +13,9 @@ import (
 )
 
 // Decisions that can wait (#4930, docs/assistant/todos.md "Decisions that can wait"): a supervisor's needs_user review
-// may say its decision can wait (task_review can_wait). Such a decision is raised without a push to the owner's phone
-// and without a card: it is on its to-do at once (Needs you in the apps, the board), and the next briefing with facts
-// lists it under "To verify" with its recommendation, where it is answered. It is the same ask as any decision's
-// (acceptAsk, ForBriefing set while it waits for a briefing), so its default, its recheck and the owner's fixed
-// answers are unchanged. A decision that cannot be undone or that other people will see, and one a daily briefing
-// with facts is on but not due for in time (decisionWaits), is pushed as before. One that the briefing on did not
-// bring to the owner is pushed after all (sweepWaitingDecisions), so it is late at worst, never lost. With no daily
-// briefing with facts on at all, a decision that can wait is never pushed: it stays in Needs you, where the owner
-// answers it, and its reversible default is taken at its deadline as any other's (the supervisor's call that it can
-// wait is not overruled by turning briefings off).
+// may say its decision can wait (task_review can_wait). It is kept as an acceptAsk with ForBriefing set, listed in the
+// next briefing, and pushed by sweepWaitingDecisions when no briefing brought it in time; its default, recheck and
+// owner's fixed answers are unchanged. With briefings off it stays in Needs you and ages per the Can wait SLA.
 
 // decisionWaits says a decision marked can_wait is held for the briefing when raised at now: why
 // only the owner decides (why), its deadline (zero: none) and whether taking its recommendation at
@@ -143,54 +136,43 @@ func heldForBriefing(a *acceptAsk) bool {
 	return a != nil && decideAsk(a) && a.ForBriefing && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() && a.AgentReply == nil
 }
 
-// waitsForBriefing: task id's decision is kept and held for a briefing.
-func (s *Service) waitsForBriefing(id string) bool {
-	a, ok := s.askCopy(id)
-	return ok && heldForBriefing(&a)
-}
-
-// endWait marks task id's decision asked at as no longer held for a briefing; false when it is not held (answered,
-// brought to the owner by a briefing meanwhile, or another round asks). pushed (zero: it was not) is when it was
-// pushed after all: its card is due from then. A write that fails is logged and the hold stays ended in memory: the
-// push went, and it is not sent every minute while the store is away (after a restart it goes once more).
+// endWait marks task id's decision asked at as no longer held for a briefing; false when it is not held. pushed
+// (zero: none) is when its card went out. A failed write stays ended in memory rather than resending every minute.
 func (s *Service) endWait(ctx context.Context, id string, asked, pushed time.Time) bool {
 	b := &s.accept
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	cur := b.asks[id]
-	if !heldForBriefing(cur) || !cur.AskedAt.Equal(asked) {
-		return false
+	if heldForBriefing(cur) && cur.AskedAt.Equal(asked) {
+		cur.ForBriefing, cur.RaisedBy = false, ""
+		if !pushed.IsZero() {
+			cur.PushedAt, cur.NoCard = pushed.UTC(), false
+		}
+		s.saveAcceptLocked(ctx)
+		b.mu.Unlock()
+		s.askChanged(ctx)
+		return true
 	}
-	cur.ForBriefing, cur.RaisedBy = false, ""
-	if !pushed.IsZero() {
-		cur.PushedAt, cur.NoCard = pushed.UTC(), false
-	}
-	s.saveAcceptLocked(ctx)
-	return true
+	b.mu.Unlock()
+	return false
 }
 
-// briefListed: a briefing with the rows of f reached the owner: its run ended and its finished push says its counts,
-// and the run's `brief` item lists every row (briefPush). The decisions among them that were held for a briefing have
-// now been put to the owner: they are not pushed later (sweepWaitingDecisions). Only the round the row was made for
-// counts. The rows a briefing's Lark card shows end their hold the same way (briefAsked).
+// briefListed: a briefing reached the owner and listed every row of f; its held decisions were put to the owner,
+// so they are not pushed later (sweepWaitingDecisions). Only the round the row was made for counts.
 func (s *Service) briefListed(f *briefFacts) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	b := &s.accept
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
-		return
-	}
-	changed := false
-	for _, r := range f.Accept {
-		if a := b.asks[r.ID]; a != nil && a.ForBriefing && a.AskedAt.Equal(r.Asked) {
-			a.ForBriefing, changed = false, true
+	if s.loadAcceptLocked(ctx) {
+		for _, r := range f.Accept {
+			if a := b.asks[r.ID]; a != nil && a.ForBriefing && a.AskedAt.Equal(r.Asked) {
+				a.ForBriefing = false
+			}
 		}
-	}
-	if changed {
 		s.saveAcceptLocked(ctx)
 	}
+	b.mu.Unlock()
+	s.askChanged(ctx)
 }
 
 // directionWakeCheck reads, without writing, what would wake leader's direction now: running or

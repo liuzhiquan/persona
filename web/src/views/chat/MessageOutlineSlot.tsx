@@ -4,11 +4,11 @@
 // assistant's, so a conversation of another manager draws nothing and reads nothing (multi-assistant hubs).
 import { useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { shownManager } from "../../lib/manager-choice";
 import { outlineClient, type OutlineClient } from "../../lib/overview-outline";
-import { AddToOutlineForm, outlineAnchorsRead, useInOutline, useOutlineDirection } from "../../pages/direction-outline/AddToOutline";
+import { AddToOutlineForm, outlineAnchorsRead, useInOutline } from "../../pages/direction-outline/AddToOutline";
 import { setOutlineOpen } from "../../pages/direction-outline/outline-pin";
 import { useMessageFooter } from "../shell/chat/message-action-model";
+import { useMessageOutlineDirection } from "./message-outline-eligibility";
 import { MESSAGE_ADD_TO_OUTLINE, projectMessageOutline } from "./message-outline-placements";
 
 export interface MessageOutlineSlotProps {
@@ -32,8 +32,7 @@ export interface MessageOutlineSlotProps {
 }
 
 export function MessageOutlineSlot({ placementId, conversation, anchor, text, manager, opened, onClose, children, client = outlineClient }: MessageOutlineSlotProps) {
-  const ownDirection = useOutlineDirection(conversation);
-  const direction = manager && manager !== shownManager() ? undefined : ownDirection;
+  const direction = useMessageOutlineDirection(conversation, manager);
   const usable = direction !== undefined && Boolean(conversation && anchor && text.trim());
   const outline = projectMessageOutline(useMessageFooter());
   const [adding, setAdding] = useState(false);

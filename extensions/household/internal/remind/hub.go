@@ -14,6 +14,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+
+const (
+	personalTodoItemsPath = "/api/v1/modules/personal-todos/items"
+	legacyTodosPath       = "/api/v1/todos"
 )
 
 // Scopes the hub grants an extension for the reminder.
@@ -76,6 +83,7 @@ func errNoScope(scope string) error {
 type httpError struct {
 	status int
 	body   string
+	raw    []byte
 }
 
 func (e *httpError) Error() string {
@@ -108,7 +116,7 @@ func (h *Hub) call(ctx context.Context, scope, method, path string, body, out an
 		return fmt.Errorf("读 hub 的回复：%w", err)
 	}
 	if resp.StatusCode >= 300 {
-		return &httpError{status: resp.StatusCode, body: clipBytes(oneLine(string(raw)), 200)}
+		return &httpError{status: resp.StatusCode, body: clipBytes(oneLine(string(raw)), 200), raw: raw}
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
@@ -128,6 +136,16 @@ func (h *Hub) Notify(ctx context.Context, n Notice) error {
 	return h.call(ctx, ScopeNotify, http.MethodPost, "/api/v1/notify", body, nil)
 }
 
+// createTodoReply accepts the module's item envelope and the legacy todo envelope.
+type createTodoReply struct {
+	Item struct {
+		ID string `json:"id"`
+	} `json:"item"`
+	Todo struct {
+		ID string `json:"id"`
+	} `json:"todo"`
+}
+
 // CreateTodo creates a to-do and returns the hub's id for it.
 func (h *Hub) CreateTodo(ctx context.Context, t Todo) (string, error) {
 	body := struct {
@@ -135,18 +153,24 @@ func (h *Hub) CreateTodo(ctx context.Context, t Todo) (string, error) {
 		Notes   string `json:"notes"`
 		DueDate string `json:"due_date"`
 	}{Title: t.Title, Notes: t.Notes, DueDate: t.DueDate}
-	var out struct {
-		Todo struct {
-			ID string `json:"id"`
-		} `json:"todo"`
+	var out createTodoReply
+	if err := h.call(ctx, ScopeTodos, http.MethodPost, personalTodoItemsPath, body, &out); err != nil {
+		if !moduleRouteAbsent(err) {
+			return "", err
+		}
+		out = createTodoReply{}
+		if err := h.call(ctx, ScopeTodos, http.MethodPost, legacyTodosPath, body, &out); err != nil {
+			return "", err
+		}
 	}
-	if err := h.call(ctx, ScopeTodos, http.MethodPost, "/api/v1/todos", body, &out); err != nil {
-		return "", err
+	id := out.Item.ID
+	if id == "" {
+		id = out.Todo.ID
 	}
-	if out.Todo.ID == "" {
+	if id == "" {
 		return "", errors.New("hub 没回待办编号")
 	}
-	return out.Todo.ID, nil
+	return id, nil
 }
 
 // createNotMade reports whether err shows that the hub did not make the to-do, so that creating it again cannot
@@ -169,12 +193,33 @@ func (h *Hub) DoneTodo(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("待办编号是空的")
 	}
-	err := h.call(ctx, ScopeTodos, http.MethodPatch, "/api/v1/todos/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	err := h.call(ctx, ScopeTodos, http.MethodPatch, personalTodoItemsPath+"/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	if moduleRouteAbsent(err) {
+		err = h.call(ctx, ScopeTodos, http.MethodPatch, legacyTodosPath+"/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	}
 	var he *httpError
 	if errors.As(err, &he) && he.status == http.StatusNotFound {
 		return nil
 	}
 	return err
+}
+
+// moduleRouteAbsent distinguishes an unregistered personal-todos route (an older hub or a switched-off
+// module) from the module's own missing/hidden item: its handler writes the plain status text, while
+// the hub's unmatched-route answer is the standard JSON error or net/http's page-not-found text.
+func moduleRouteAbsent(err error) bool {
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+		return false
+	}
+	raw := he.raw
+	if raw == nil {
+		raw = []byte(he.body)
+	}
+	if strings.TrimSpace(string(raw)) == http.StatusText(http.StatusNotFound) {
+		return false
+	}
+	return ext.PreHandlerRouteAbsent(he.status, "", "", raw)
 }
 
 // unwrapURL drops the request URL from a transport error, so the message does not repeat the address.

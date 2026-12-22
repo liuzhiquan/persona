@@ -37,9 +37,7 @@ export function TasksScene({
   const allBoardVisible = tasksBoardRegion.items.filter(
     (e) => e.visibility !== "hidden" || showHidden,
   );
-  const boardLimit = tasksBoardRegion.limit !== undefined && tasksBoardRegion.limit > 0
-    ? tasksBoardRegion.limit
-    : undefined;
+  const boardLimit = tasksBoardRegion.limit;
   const boardVisible = allBoardVisible.slice(0, boardLimit ?? allBoardVisible.length);
   const boardOverflowCount = boardLimit !== undefined ? Math.max(0, allBoardVisible.length - boardLimit) : 0;
 

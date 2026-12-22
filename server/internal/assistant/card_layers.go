@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/cardledger"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -11,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -80,7 +80,7 @@ const (
 	cardScheduleLimitRetry = "schedule_limit_retry"              // schedule_limit_retry.go
 	cardStaleTodoOwner     = "stale_todo_owner"                  // stale_todo_owner.go: the configurable stale-to-do owner escalation (#25944)
 	cardOwnerAccepted      = "owner_accepted"                    // supervise_review.go pushOwnerAccepted: work the owner asked for is accepted (#27015)
-	cardMemoryMerge        = "memory_merge"                      // memorymerge_wire.go TellMerged (memorymerge/memory_merge.go)
+	cardMemoryMerge        = platform.CardSourceMemoryMerge      // kernel/assembly memoryMergeHost.TellMerged (memorymerge/memory_merge.go)
 	cardCaptureSorted      = "capture_sorted"                    // capture_sort.go
 	cardKBHistory          = "kb_history"                        // kbhistory_service.go
 	cardKBOutage           = "kb_outage"                         // knowledge_wire.go: a prolonged knowledge base outage
@@ -186,44 +186,67 @@ func inputCardSourceWithWhy(ix proto.Interaction, escalated bool, whyOwner strin
 	return cardpolicy.InputCardSourceWithWhy(ix, slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)), escalated, whyOwner)
 }
 
-// cardLedgerKey keeps the counts (Store.Setting), cardLedgerDays days of them; cardLedgerToldKey the last day told to
+// The card ledger component lives in internal/assistant/cardledger; these settings names stay aliases for tests and self-check.
 const (
-	cardLedgerKey     = "assistant.card_ledger"
-	cardLedgerToldKey = "assistant.card_ledger_told"
-	cardLedgerDays    = 8
+	cardLedgerKey     = cardledger.DaysKey
+	cardLedgerToldKey = cardledger.ToldKey
+	cardLedgerDays    = cardledger.Days
 )
 
 // cardCount is one source's push/held count for one owner in a day; the pure tally/report live in cardpolicy.
 type cardCount = cardpolicy.LedgerCount
 
-// cardLedger is the counts by the owner's local day (2006-01-02). Without a database they are kept in memory only and
-type cardLedger struct {
-	mu     sync.Mutex
-	loaded bool
-	days   map[string][]cardCount
-	told   string // the last day told to the main conversation (reportCardLedger)
-}
+// cardLedger is the counts by the owner's local day (2006-01-02). Without a database they are kept in memory only.
+type cardLedger = cardledger.Ledger
 
 // noteCard records push n going to the owner: its source (source, else the one on ctx, else untagged), the kind the
+// decision-rights design gives it (1-6 decisions, 7 alerts/reminders, 0 none of the six) and its owner.
 func (s *Service) noteCard(ctx context.Context, source string, n Notification) {
-	s.noteCardOwner(ctx, source, n.SessionID)
-}
-
-// noteCardResult records the outcome of a successful NotifyRequest (err == nil): pushed to the owner's phone when
-func (s *Service) noteCardResult(ctx context.Context, source string, n Notification, res NotifyResult) {
-	s.noteCardOwnerResult(ctx, source, n.SessionID, res)
-}
-
-// noteCardOwnerResult is noteCardResult with an explicit owner.
-func (s *Service) noteCardOwnerResult(ctx context.Context, source, owner string, res NotifyResult) {
-	if res.Held {
-		s.noteCardHeld(ctx, source, owner, res.Reason)
-		return
+	source = cmp.Or(source, cardSourceOf(ctx), cardUntagged)
+	cat := cardCategoryOf(source)
+	if s.logf != nil {
+		s.logf("assistant: card to the owner: kind %d, source %s, owner %q", cat, source, n.SessionID)
 	}
-	s.noteCardOwner(ctx, source, owner)
+	s.countCard(ctx, time.Now().In(s.location(ctx)), cardCount{Source: source, Category: cat, Owner: n.SessionID, N: 1})
+}
+
+// noteCardResult records the outcome of a successful NotifyRequest (err == nil): only an actual device-route dispatch
+// counts as pushed, a hold counts as held, and a queued push waits for its idempotent outbox settlement.
+func (s *Service) noteCardResult(ctx context.Context, source string, n Notification, res NotifyResult) {
+	s.noteCardOwnerResult(ctx, source, n.SessionID, n.ID, res)
+}
+
+// noteCardOwnerResult is noteCardResult with an explicit owner and notification id.
+func (s *Service) noteCardOwnerResult(ctx context.Context, source, owner, id string, res NotifyResult) {
+	source = cmp.Or(source, cardSourceOf(ctx), cardUntagged)
+	if _, trackedOwner, tracked := platform.CardLedgerFromContext(ctx); tracked {
+		owner = cmp.Or(trackedOwner, owner)
+	}
+	s.cards.RecordResult(ctx, s.cardStore(), time.Now().In(s.location(ctx)), source, owner, id, res, s.logf)
+}
+
+// withCardLedger tags ctx with the card source and owner recorded with a queued push's durable outbox item.
+func withCardLedger(ctx context.Context, source, owner string) context.Context {
+	if source != "" {
+		ctx = withCard(ctx, source)
+	}
+	return platform.WithCardLedger(ctx, source, owner)
+}
+
+// outboxCard is a queued push's card-ledger identity carried with its durable outbox item.
+type outboxCard struct{ source, owner string }
+
+// queuedCardIdentity returns the card-ledger identity for a push that may be queued in the manager outbox.
+func queuedCardIdentity(ctx context.Context, sessionID string) (source, owner string) {
+	source, owner, tracked := platform.CardLedgerFromContext(ctx)
+	if !tracked {
+		return "", ""
+	}
+	return cmp.Or(source, cardUntagged), cmp.Or(owner, sessionID)
 }
 
 // supervisingOwner is the owner of an Agent's push n (deliverCard): the conversation supervising the task of the
+// device session n names (todo_plan.go), else the session itself.
 func (s *Service) supervisingOwner(ctx context.Context, n Notification) string {
 	if n.DeviceID != "" && n.SessionID != "" {
 		if t, ok := s.todoOfSession(ctx, n.DeviceID, n.SessionID); ok && t.Supervision != nil && t.Supervision.Supervisor != "" {
@@ -233,88 +256,23 @@ func (s *Service) supervisingOwner(ctx context.Context, n Notification) string {
 	return n.SessionID
 }
 
-// noteCardOwner is noteCard with the owner given.
-func (s *Service) noteCardOwner(ctx context.Context, source, owner string) {
-	source = cmp.Or(source, cardSourceOf(ctx), cardUntagged)
-	cat := cardCategoryOf(source)
-	if s.logf != nil {
-		s.logf("assistant: card to the owner: kind %d, source %s, owner %q", cat, source, owner)
-	}
-	s.countCard(ctx, time.Now().In(s.location(ctx)), cardCount{Source: source, Category: cat, Owner: owner, N: 1})
-}
-
-// noteCardHeld records a push held by hub push grading (not pushed to the owner's phone).
-func (s *Service) noteCardHeld(ctx context.Context, source, owner, reason string) {
-	source = cmp.Or(source, cardSourceOf(ctx), cardUntagged)
-	cat := cardCategoryOf(source)
-	if s.logf != nil {
-		s.logf("assistant: card held by push grading: kind %d, source %s, owner %q, reason %q", cat, source, owner, reason)
-	}
-	s.countCard(ctx, time.Now().In(s.location(ctx)), cardCount{Source: source, Category: cat, Owner: owner, Held: 1})
-}
-
 // countCard adds c to the day of at, drops the days past cardLedgerDays and saves.
 func (s *Service) countCard(ctx context.Context, at time.Time, c cardCount) {
-	b := &s.cards
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.cardsLoadedLocked(ctx) {
-		return
-	}
-	day := at.Format(time.DateOnly)
-	rows := b.days[day]
-	if i := slices.IndexFunc(rows, func(r cardCount) bool { return r.Source == c.Source && r.Owner == c.Owner }); i >= 0 {
-		rows[i].N += c.N
-		rows[i].Held += c.Held
-		rows[i].Category = c.Category // the table may have changed since
-	} else {
-		rows = append(rows, c)
-	}
-	b.days[day] = rows
-	oldest := at.AddDate(0, 0, -cardLedgerDays).Format(time.DateOnly)
-	for d := range b.days {
-		if d < oldest {
-			delete(b.days, d)
-		}
-	}
-	if st := s.cardStore(); st != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := st.PutSetting(ctx, cardLedgerKey, b.days); err != nil && s.logf != nil {
-			s.logf("assistant: save the card ledger: %v", err)
-		}
-	}
+	s.cards.Count(ctx, s.cardStore(), at, c, s.logf)
 }
 
-// cardsLoadedLocked reads the counts once; b.mu is held. False while they cannot be read (nothing is saved over them).
-func (s *Service) cardsLoadedLocked(ctx context.Context) bool {
-	b := &s.cards
-	if b.loaded {
-		return true
-	}
-	m := map[string][]cardCount{}
-	var told string
-	if st := s.cardStore(); st != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := st.Setting(ctx, cardLedgerKey, &m); err != nil {
-			if s.logf != nil {
-				s.logf("assistant: load the card ledger: %v", err)
-			}
-			return false
-		}
-		if _, err := st.Setting(ctx, cardLedgerToldKey, &told); err != nil {
-			if s.logf != nil {
-				s.logf("assistant: load the card ledger's last report: %v", err)
-			}
-			return false
+// settleCardOutbox credits queued pushes from the hub's final replay answers once by notification ID, using the
+// card identity stored with the outbox items and falling back to legacy pending entries. A write error leaves both
+// storage and memory unchanged so the outbox hand-over retries before removing the items.
+func (s *Service) settleCardOutbox(ctx context.Context, results []assistantwire.OutboxNotificationResult, cards map[string]outboxCard) error {
+	var identity func(string) (string, string, bool)
+	if len(cards) > 0 {
+		identity = func(id string) (string, string, bool) {
+			c, ok := cards[id]
+			return c.source, c.owner, ok
 		}
 	}
-	if m == nil {
-		m = map[string][]cardCount{}
-	}
-	b.days, b.told, b.loaded = m, told, true
-	return true
+	return s.cards.SettleOutboxWithCards(ctx, s.cardStore(), time.Now().In(s.location(ctx)), results, identity, s.logf)
 }
 
 // cardStore is the database the counts are kept in, nil for none.
@@ -330,13 +288,7 @@ func (s *Service) cardsOn(ctx context.Context, day string) []cardCount {
 
 // cardsOnChecked is cardsOn paired with whether the card ledger store loaded cleanly.
 func (s *Service) cardsOnChecked(ctx context.Context, day string) ([]cardCount, bool) {
-	b := &s.cards
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.cardsLoadedLocked(ctx) {
-		return nil, false
-	}
-	return slices.Clone(b.days[day]), true
+	return s.cards.CardsOn(ctx, s.cardStore(), day, s.logf)
 }
 
 // cardTally is one day's count; the pure aggregation lives in cardpolicy.
@@ -368,14 +320,10 @@ func (s *Service) reportCardLedger(ctx context.Context, now time.Time) {
 	}
 	day := local.AddDate(0, 0, -1).Format(time.DateOnly)
 	main := s.settings(ctx).Main
-	b := &s.cards
-	b.mu.Lock()
-	if !s.cardsLoadedLocked(ctx) || b.told >= day {
-		b.mu.Unlock()
+	rows, ok := s.cards.ReportDay(ctx, s.cardStore(), day, s.logf)
+	if !ok {
 		return
 	}
-	rows := slices.Clone(b.days[day])
-	b.mu.Unlock()
 	text := cardLedgerReport(day, rows)
 	if u := unattendedReport(s.unattendedBySupervisor(ctx, s.unattendedHandedOut())); u != "" {
 		text = strings.TrimSpace(text + "\n\n" + u)
@@ -392,14 +340,5 @@ func (s *Service) reportCardLedger(ctx context.Context, now time.Time) {
 		}
 		s.publish(ctx) // shown waiting above the main conversation's composer
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.told = day
-	if st := s.cardStore(); st != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := st.PutSetting(ctx, cardLedgerToldKey, day); err != nil && s.logf != nil {
-			s.logf("assistant: save the card ledger's last report: %v", err)
-		}
-	}
+	s.cards.MarkTold(ctx, s.cardStore(), day, s.logf)
 }

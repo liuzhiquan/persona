@@ -2,7 +2,7 @@ import { needsAnswer } from "./format";
 import { decisionDismissed, reviewState } from "./supervision";
 import { decisionLaterKey, openSupervisorNeedsUser, taskAwaitsDecision, type NeedsYouItem } from "./assistant-entries";
 import { decisionKey } from "./decision-pager";
-import { activeDecisionLater, heldDelivery, isClosedForHistory, openAsk } from "./todos";
+import { activeDecisionLater, heldDelivery, heldForBriefing, isClosedForHistory, openAsk } from "./todos";
 import { hubNeedsYou } from "./todo-triage";
 import type { Interaction } from "./types";
 
@@ -74,6 +74,8 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
     // A closed task is never an open request, even if its cached hub view or cards still say Needs you. A failed start
     // remains actionable until it is cancelled.
     if (item.kind === "task" && isClosedForHistory(item.todo)) continue;
+    // A decision held for the briefing is not a direct-user conversation row; a live Agent card alongside it still is.
+    if (item.kind === "task" && heldForBriefing(item.todo) && item.asks.length === 0 && heldDelivery(item.todo)?.unblock !== "user") continue;
     const hub = item.kind === "task" ? hubNeedsYou(item.todo, () => false) : undefined;
     if (item.kind === "task" && hub !== undefined) {
       // assistantEntries already selects the explicit review asks that belong in this tray.

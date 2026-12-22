@@ -92,8 +92,8 @@ func TestPushGradingNotifyUserMainConversationPushes(t *testing.T) {
 	}
 }
 
-// ln mode on, an explicitly urgent notice (P0) from a non-main conversation still interrupts.
-func TestPushGradingNotifyUserExplicitP0PushesFromNonMainConversation(t *testing.T) {
+// ln mode on, a self-declared P0 without a verified gate class is downgraded to P1 and held for the briefing.
+func TestPushGradingNotifyUserUnverifiedP0IsHeldAtP1(t *testing.T) {
 	h, f := gradingHub(t)
 	mainGradingProfile(h)
 	if err := h.push.setPushGrading(context.Background(), true); err != nil {
@@ -105,20 +105,20 @@ func TestPushGradingNotifyUserExplicitP0PushesFromNonMainConversation(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reason != "" {
-		t.Fatalf("held reason = %q, want empty for an explicit P0", reason)
+	if reason != interceptReasonP1 {
+		t.Fatalf("held reason = %q, want %q for an unverified P0", reason, interceptReasonP1)
 	}
-	if *attempts != 1 {
-		t.Fatalf("got %d phone pushes, want 1", *attempts)
+	if *attempts != 0 {
+		t.Fatalf("got %d phone pushes, want 0", *attempts)
 	}
-	if calls := len(f.calls(t, 1)); calls != 1 {
-		t.Fatalf("APNs got %d calls, want 1", calls)
+	if calls := len(f.calls(t, 0)); calls != 0 {
+		t.Fatalf("APNs got %d calls, want 0", calls)
 	}
 }
 
-// With push grading off, the ln-mode P1 downgrade is inactive: uncategorized notify_user pushes are held by the
-// default decision-rights gate (not ln_p1_held and never added to ln_intercepts), while subscribed and P0 notices
-// ring from any conversation without ln-mode downgrading.
+// With push grading off, the ln-mode P1 downgrade is inactive: uncategorized notify_user pushes (including a
+// self-declared P0) are held by the default decision-rights gate (not ln_p1_held and never added to ln_intercepts),
+// while subscribed notices ring from any conversation without ln-mode downgrading.
 func TestPushGradingNotifyUserDowngradeIsOffWithSwitchOff(t *testing.T) {
 	h, f := gradingHub(t)
 	mainGradingProfile(h)
@@ -142,7 +142,6 @@ func TestPushGradingNotifyUserDowngradeIsOffWithSwitchOff(t *testing.T) {
 			n.GateClass = assistantwire.PushGateSubscribed
 			return n
 		}(),
-		gradingNotifyUserPush("supervisor-conv", assistantwire.LevelP0),
 	}
 	for _, n := range allowed {
 		out, err := h.deliverPushFrom(assistantwire.AssistantID, n)
@@ -154,11 +153,11 @@ func TestPushGradingNotifyUserDowngradeIsOffWithSwitchOff(t *testing.T) {
 			t.Fatalf("allowed notify_user from %s held with %q while ln mode is off", n.SessionID, reason)
 		}
 	}
-	if *attempts != 2 {
-		t.Fatalf("got %d phone pushes with ln mode off, want 2", *attempts)
+	if *attempts != 1 {
+		t.Fatalf("got %d phone pushes with ln mode off, want 1", *attempts)
 	}
-	if calls := len(f.calls(t, 2)); calls != 2 {
-		t.Fatalf("APNs got %d calls, want 2", calls)
+	if calls := len(f.calls(t, 1)); calls != 1 {
+		t.Fatalf("APNs got %d calls, want 1", calls)
 	}
 	if view := h.push.heldPushesView("", 0); len(view) != 0 {
 		t.Fatalf("got %d intercepts with ln mode off, want none", len(view))

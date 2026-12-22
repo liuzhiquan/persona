@@ -462,10 +462,15 @@ describe("review follow-ups of Phase 3", () => {
 
   it("moves the children All leaves out (a subgroup of cleared rows, a cleared row) into the target before clearing the source", async () => {
     const f = fakeClient();
-    byView(f, (query) => (query.view === "cleared" ? clearedOfG1() : answer()));
+    byView(f, (query) => {
+      if (query.view !== "cleared") return answer();
+      f.calls.push("read cleared");
+      return clearedOfG1();
+    });
     await render({ client: f.client });
     await mergeG1();
-    expect(f.calls.slice(0, 6)).toEqual(["edit a", "edit b", "edit c", "edit s1", "edit y", "clear g1"]);
+    // Cleared is read before any move, then the drawn children, the hidden ones, and last the source is cleared.
+    expect(f.calls.slice(0, 7)).toEqual(["read cleared", "edit a", "edit b", "edit c", "edit s1", "edit y", "clear g1"]);
     expect(f.queries.find((query) => query.view === "cleared")).toMatchObject({ direction: "d1", view: "cleared", groupBy: "direction" });
     expect(f.edits.slice(3)).toMatchObject([
       { id: "s1", edit: { parentId: "g2", sortOrder: 4 * OUTLINE_SORT_STEP } },
@@ -475,12 +480,12 @@ describe("review follow-ups of Phase 3", () => {
     expect(q('[role="alert"]')).toBeNull();
   });
 
-  it("does not clear the source when Cleared cannot be read, and puts the groups back", async () => {
+  it("changes nothing when Cleared cannot be read, and puts the groups back", async () => {
     const f = fakeClient();
     byView(f, (query) => { if (query.view === "cleared") throw new Error("offline"); return answer(); });
     await render({ client: f.client });
     await mergeG1();
-    expect(f.calls).not.toContain("clear g1");
+    expect(f.calls).toEqual([]); // nothing moved and nothing cleared: no half-applied merge on the hub
     expect(leavesOf("g1")).toEqual(["a", "b", "c"]);
     expect(q('[role="alert"]')).not.toBeNull();
     expect(f.queries.at(-1)?.view).toBe("all"); // read again

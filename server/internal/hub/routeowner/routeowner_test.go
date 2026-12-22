@@ -44,6 +44,7 @@ func TestTodoOwnerRoute(t *testing.T) {
 		"DELETE /api/v1/tasks/{id}/thread":        true,
 		"GET /api/v1/tasks/{id}/rounds":           true, // W2-S3 round page acts on the {id} todo
 		"GET /api/v1/tasks/{id}/reports/{report}": true, // W2-S3 card report acts on the {id} todo
+		"PUT /api/v1/tasks/{id}/restored":         true, // restore acts on the known owner when no manager is selected
 		"GET /api/v1/tasks/{id}/timeline":         false,
 		"PUT /api/v1/tasks/{id}":                  false, // other task routes use their own selector
 		"POST /api/v1/todos":                      false, // the collection has no {id}

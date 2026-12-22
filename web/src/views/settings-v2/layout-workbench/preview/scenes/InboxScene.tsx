@@ -44,7 +44,7 @@ export function InboxScene({
   const pickItem = createPickItem(onSelectItem);
 
   const allInboxListVisible = inboxRegion.items.filter((e) => e.visibility !== "hidden" || showHidden);
-  const inboxListLimit = inboxRegion.limit !== undefined && inboxRegion.limit > 0 ? inboxRegion.limit : undefined;
+  const inboxListLimit = inboxRegion.limit;
   const inboxListProtected = allInboxListVisible.filter((e) => e.item.hostProtected);
   const inboxListOptional = allInboxListVisible.filter((e) => !e.item.hostProtected);
   const inboxListShown = inboxListOptional.slice(0, inboxListLimit ?? inboxListOptional.length);

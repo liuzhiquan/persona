@@ -140,44 +140,6 @@ func TestFleetReadsPersistArchiveActivityRestore(t *testing.T) {
 	}
 }
 
-func TestAgentArchiveBusyUnanswerableClaudeBg(t *testing.T) {
-	base := proto.Session{SourceKind: proto.SourceClaudeBg, Status: proto.StatusBlocked, State: proto.StateNeedsYou}
-	for _, tc := range []struct {
-		name   string
-		change func(*proto.Session)
-		busy   bool
-	}{
-		{"no capabilities", func(*proto.Session) {}, false},
-		{"no terminal or approval", func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{} }, false},
-		{"finished children", func(s *proto.Session) {
-			s.Subagents = []proto.Subagent{{Running: false}}
-			s.Workflows = []proto.Workflow{{Running: false}}
-		}, false},
-		{"ordinary blocked", func(s *proto.Session) { s.SourceKind = "" }, true},
-		{"other source blocked", func(s *proto.Session) { s.SourceKind = proto.SourceRuntime }, true},
-		{"idle needs you", func(s *proto.Session) { s.Status = proto.StatusIdle }, true},
-		{"approval", func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Approve: true} }, true},
-		{"terminal", func(s *proto.Session) { s.Capabilities = &proto.SessionCapabilities{Terminal: true} }, true},
-		{"pending interaction", func(s *proto.Session) { s.PendingInteractions = 1 }, true},
-		{"starting", func(s *proto.Session) { s.Starting = true }, true},
-		{"working status", func(s *proto.Session) { s.Status = proto.StatusWorking }, true},
-		{"working state", func(s *proto.Session) { s.State = proto.StateWorking }, true},
-		{"background working", func(s *proto.Session) { s.BackgroundWorking = true }, true},
-		{"background waiting", func(s *proto.Session) { s.BackgroundWaiting = true }, true},
-		{"background task", func(s *proto.Session) { s.Background = []proto.BackgroundTask{{ID: "pending"}} }, true},
-		{"running subagent", func(s *proto.Session) { s.Subagents = []proto.Subagent{{Running: true}} }, true},
-		{"running workflow", func(s *proto.Session) { s.Workflows = []proto.Workflow{{Running: true}} }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := base
-			tc.change(&s)
-			if got := archiveread.ArchiveBusy(s); got != tc.busy {
-				t.Fatalf("agentArchiveBusy = %v, want %v", got, tc.busy)
-			}
-		})
-	}
-}
-
 func TestAgentSessionArchiveUnanswerableClaudeBg(t *testing.T) {
 	for _, activity := range []string{"working", "timestamp"} {
 		t.Run(activity, func(t *testing.T) {

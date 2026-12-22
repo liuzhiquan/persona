@@ -71,6 +71,15 @@ func (s *Service) extensionHidesConversation(ctx context.Context, c proto.Sessio
 	return conversationReader{service: s}.hides(ctx, c)
 }
 
+// entityHidesSession is the entity graph's visibility rule: an assistant conversation by its own categories, another
+// session by the space it works in, a subfolder of a space's directory counting as the space.
+func (s *Service) entityHidesSession(ctx context.Context, c proto.Session) bool {
+	if c.Assistant {
+		return s.extensionHidesConversation(ctx, c)
+	}
+	return s.extensionHides(ctx, runSpace(c))
+}
+
 type conversationReader struct {
 	service          *Service
 	excludeSensitive bool

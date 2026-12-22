@@ -9,7 +9,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -221,18 +220,4 @@ func TestAutomaticArchiveCloseLeavesTheToolAlone(t *testing.T) {
 			t.Fatalf("the automatic close asked the tool: %v", c)
 		}
 	})
-}
-
-// An agy conversation an open to-do or a filing names by its pane's row is known by that id as an alias: the pass
-// reads the links of every id the row has (agyaliases.go).
-func TestAutoArchiveReadsTheRowsAliases(t *testing.T) {
-	row := proto.Session{MachineID: "mac", SessionID: "agy-conversation", Agent: "agy", SourceKind: proto.SourceRuntime}
-	row.SetAliases([]string{"agy-ws-pane"})
-	done := time.Now().Add(-time.Hour)
-	l := archiveread.SessionLinks{Open: map[[2]string]bool{{"mac", "agy-ws-pane"}: true}, Done: map[[2]string]time.Time{{"mac", "agy-ws-pane"}: done},
-		Reviewers: map[[2]string]bool{}}
-	open, filed, onTodo, _, lastDone := l.Row("mac", "mac", row, map[[2]string]bool{{"mac", "agy-ws-pane"}: true})
-	if !open || !filed || !onTodo || !lastDone.Equal(done) {
-		t.Fatalf("links through the alias: open %v filed %v on a to-do %v done %v", open, filed, onTodo, lastDone)
-	}
 }

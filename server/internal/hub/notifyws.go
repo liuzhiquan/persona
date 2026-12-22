@@ -127,11 +127,11 @@ func managerPushCollapseID(manager, id string) string {
 	return pushburst.CollapseID("push", cmp.Or(manager, assistantwire.AssistantID), id)
 }
 
-func (h *Hub) notifyReplyFor(owner, notificationID, machineID, machine, sessionID, title, text, key string) string {
+func (h *Hub) notifyReplyFor(owner, notificationID, machineID, machine, sessionID, title, text, key string) pushOutcome {
 	build := func(l i18n.Lang) map[string]any { return donePayloadIn(l, machineID, machine, sessionID, title, text) }
 	wants := pushWants{Kind: "input"}
 	policy := pushPolicy{kind: assistantwire.NotifyReply, level: assistantwire.LevelP0, relatedKey: replyKey(sessionID, text, key), notificationID: notificationID, title: title, body: text, gateClass: assistantwire.PushGateUrgent}
-	return h.notifyAcrossTransports(owner, "reply", build, policy, "", "", wants).held
+	return h.notifyAcrossTransports(owner, "reply", build, policy, "", "", wants)
 }
 
 // replyKey deduplicates retries without suppressing a different question in the same session.
@@ -143,7 +143,7 @@ func replyKey(sessionID, text, given string) string {
 	return "reply:" + sessionID + ":" + hex.EncodeToString(sum[:8])
 }
 
-func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) (held string) {
+func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) (out pushOutcome) {
 	key := strings.TrimSpace(relatedKey)
 	if _, id, _, ok := structuredPushKeyParts(key); !ok || id != todo.ID {
 		// One key a round: the same decision does not ring twice in 12 hours, but a new round of it (asked again) does.
@@ -151,10 +151,10 @@ func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, session
 	}
 	todoReservation, ok := h.push.reserveTodoPush(key)
 	if !ok {
-		return interceptReasonDedup // the same to-do's decision rang and still waits on the owner
+		return pushOutcome{held: interceptReasonDedup} // the same to-do's decision rang and still waits on the owner
 	}
 	defer func() {
-		h.push.settleTodoPush(todoReservation, held == "")
+		h.push.settleTodoPush(todoReservation, out.held == "")
 	}()
 	// To-do withdrawals use their own card ID so older apps keep them through interaction refreshes.
 	card := ""
@@ -171,7 +171,7 @@ func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, session
 	wants := pushWants{Kind: "input"}
 	sum := sha256.Sum256([]byte("todo_decide\x00" + todo.ID))
 	policy := pushPolicy{kind: assistantwire.NotifyDecide, level: assistantwire.LevelP0, relatedKey: key, notificationID: notificationID, title: title, body: text, gateClass: assistantwire.PushGateDecision}
-	return h.notifyAcrossTransports(owner, "assistant", build, policy, "td_"+hex.EncodeToString(sum[:12]), card, wants).held
+	return h.notifyAcrossTransports(owner, "assistant", build, policy, "td_"+hex.EncodeToString(sum[:12]), card, wants)
 }
 
 func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Interaction, machine string, linkCovered bool, level, key, depth, track string, gateClass assistantwire.PushGateClass) (out pushOutcome) {
@@ -188,7 +188,7 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 		return pushOutcome{held: interceptReasonDedup}
 	}
 	defer func() {
-		h.push.settleTodoPush(todoReservation, out.held == "" && out.dropped == "")
+		h.push.settleTodoPush(todoReservation, out.held == "")
 	}()
 	build := func(l i18n.Lang) map[string]any { return interactionPayloadAt(l, ix, machine, level) }
 	summary := ix.Summary

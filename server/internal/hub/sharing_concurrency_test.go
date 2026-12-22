@@ -66,7 +66,7 @@ func TestShareManagementAdmissionReservesPoolCapacity(t *testing.T) {
 		r.Header = map[string][]string{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(ManagerHeader, devicesOwner)
 		w := httptest.NewRecorder()
-		h.forwardShareManagement(w, r)
+		h.sharing().ForwardShareManagement(w, r)
 		results <- w.Code
 	}
 	go call()

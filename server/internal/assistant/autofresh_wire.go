@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -27,7 +28,7 @@ func readAutoFreshSegmentConfig(file string) (segmentrotate.Config, error) {
 	if file == "" {
 		return segmentrotate.Config{}, nil
 	}
-	c, err := readOwnConfig(file)
+	c, err := ownconfig.Read(file, maxSupervisionBatchMinutes)
 	if err != nil {
 		return segmentrotate.Config{}, err
 	}

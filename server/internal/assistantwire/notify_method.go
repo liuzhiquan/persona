@@ -19,18 +19,20 @@ func (r NotifyResult) ReleasedForCopy() bool {
 // MarshalJSON keeps the key order of the original notify.request reply.
 func (r NotifyResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Devices *int   `json:"devices,omitempty"`
-		Held    bool   `json:"held,omitempty"`
-		Kept    int    `json:"kept,omitempty"`
-		OK      bool   `json:"ok"`
-		Reason  string `json:"reason,omitempty"`
-		Unknown bool   `json:"unknown,omitempty"`
+		Devices      *int   `json:"devices,omitempty"`
+		GradingBasis string `json:"grading_basis,omitempty"`
+		Held         bool   `json:"held,omitempty"`
+		Kept         int    `json:"kept,omitempty"`
+		OK           bool   `json:"ok"`
+		Reason       string `json:"reason,omitempty"`
+		Unknown      bool   `json:"unknown,omitempty"`
 	}{
-		Devices: r.Devices,
-		Held:    r.Held,
-		Kept:    r.Kept,
-		OK:      r.OK,
-		Reason:  r.Reason,
-		Unknown: r.Unknown,
+		Devices:      r.Devices,
+		GradingBasis: r.GradingBasis,
+		Held:         r.Held,
+		Kept:         r.Kept,
+		OK:           r.OK,
+		Reason:       r.Reason,
+		Unknown:      r.Unknown,
 	})
 }

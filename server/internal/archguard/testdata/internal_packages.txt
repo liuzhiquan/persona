@@ -219,7 +219,6 @@ internal/assistant/memoryquality legacy
 internal/assistant/memoryread legacy
 internal/assistant/memrecall legacy
 internal/assistant/missingreply legacy
-internal/assistant/modeleval legacy
 internal/assistant/models legacy
 internal/assistant/modruntime legacy
 internal/assistant/nativearchive legacy
@@ -471,6 +470,7 @@ internal/meetingsession core-capability domain-neutral meeting-session hot-state
 internal/meetingsessionwire core-capability domain-neutral meeting-session contract and frozen settings rows split from the recording and assistant books in issue #34719 Wave B
 internal/meetingwire legacy
 internal/memguard legacy
+internal/memorybridge core-capability domain-neutral authorized-space tension brief read and idempotent discussion-feedback sink over the existing memory-source methods; proposed in issue-38894, pending Core owner approval in its PR
 internal/memtrim legacy
 internal/modapi legacy
 internal/modelhttp legacy

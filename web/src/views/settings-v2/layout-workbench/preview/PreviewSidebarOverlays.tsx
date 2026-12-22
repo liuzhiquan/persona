@@ -1,9 +1,19 @@
 // Pure Sidebar floating preview overlays (Hover Card, Usage Popover, Conversation Context Menu).
-// Lazy-loaded only when the user focuses one of these overlay regions on the Chat canvas.
+// Lazy-loaded only when the user focuses one of these overlay regions on the Chat canvas; mounts real atoms.
 import { t } from "../../../../i18n";
 import type { UIPlacementFormFactor } from "../../../../lib/ui-placements-projection";
 import { IconButton, cx } from "../../../../ui/atoms";
 import { Icon } from "../../../../ui/icons";
+import { StatusMark } from "../../../../ui/StatusMark";
+import {
+  HOVER_CARD_SURFACE_CLASS,
+  HoverCardChipVisual,
+  HoverCardDetailVisual,
+  MenuRowFace,
+  UsageSegmentedVisual,
+  menuRowClass,
+} from "../../../SidebarLazyAtoms";
+import { Meter } from "../../../UsageMeter";
 import type { ResolvedWorkbenchRegion } from "../../interface-layout-model";
 import { createPickItem, entryOf, isEntryShown, PreviewZone } from "./previewShared";
 
@@ -76,10 +86,10 @@ export function PreviewSidebarOverlays({
           sidebarAsRail && formFactor === "regular" && "uil-hover-card-preview-rail",
         )}
       >
-        <div className="uil-hover-card-preview-box" data-testid="uil-preview-hover-card">
+        <div className={HOVER_CARD_SURFACE_CLASS} data-sidebar-row-hover-card="" data-testid="uil-preview-hover-card">
           <button
             type="button"
-            className="uil-hover-card-title"
+            className="block w-full wrap-anywhere rounded-chip text-left text-sm font-semibold leading-snug text-ink hover:bg-hover"
             data-ui-placement="protected/hover-card.title"
             data-ui-protected="true"
             data-ui-focused={focusedItemId === "protected/hover-card.title" ? "true" : undefined}
@@ -90,7 +100,8 @@ export function PreviewSidebarOverlays({
           {shown(hoverPreviewEntry) && (
             <button
               type="button"
-              className="uil-hover-card-preview-text"
+              className="mt-2 block w-full line-clamp-3 wrap-anywhere rounded-chip text-left text-meta leading-snug text-ink-2 hover:bg-hover"
+              data-sidebar-hover-preview=""
               data-ui-placement="core/navigation.hover-preview"
               data-ui-focused={focusedItemId === "core/navigation.hover-preview" ? "true" : undefined}
               data-ui-ghost={showHidden && hoverPreviewEntry?.visibility === "hidden" ? "true" : undefined}
@@ -102,37 +113,42 @@ export function PreviewSidebarOverlays({
           {shown(hoverChipsEntry) && (
             <button
               type="button"
-              className="uil-hover-card-chips"
+              className="mt-3 flex w-full flex-wrap gap-1.5 rounded-control text-left text-submeta hover:bg-hover"
+              data-sidebar-hover-chips=""
               data-ui-placement="core/navigation.hover-chips"
               data-ui-focused={focusedItemId === "core/navigation.hover-chips" ? "true" : undefined}
               data-ui-ghost={showHidden && hoverChipsEntry?.visibility === "hidden" ? "true" : undefined}
               onClick={pickItem("core/navigation.sidebar-hover-card", "core/navigation.hover-chips")}
             >
-              <span className="uil-hover-card-chip">
-                <span className="uil-preview-dot uil-preview-dot-working" aria-hidden="true" />
+              <span className="flex items-center gap-1.5 rounded-full bg-hover px-2 py-0.5 text-ink-2">
+                <StatusMark state="working" size="sm" label={false} />
                 <span>{t("settings-ui-layout.sample_hover_status")}</span>
               </span>
-              <span className="uil-hover-card-chip">Claude Code</span>
-              <span className="uil-hover-card-chip">Sonnet 4.5</span>
+              <HoverCardChipVisual label={t("sidebar-row-hover.tool")} icon="tool">Claude Code</HoverCardChipVisual>
+              <HoverCardChipVisual label={t("sidebar-row-hover.model")} icon="sparkles">Sonnet 4.5</HoverCardChipVisual>
             </button>
           )}
           {hoverDetailEntries.length > 0 && (
-            <div className="uil-hover-card-details" data-testid="uil-preview-hover-details">
+            <dl
+              className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3 text-submeta leading-snug"
+              data-testid="uil-preview-hover-details"
+            >
               {hoverDetailEntries.map((entry) => (
                 <button
                   key={entry.item.id}
                   type="button"
-                  className="uil-hover-card-detail-row"
+                  className="w-full rounded-chip text-left hover:bg-hover"
                   data-ui-placement={entry.item.id}
                   data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
                   data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
                   onClick={pickItem("core/navigation.sidebar-hover-card", entry.item.id)}
                 >
-                  <Icon name={entry.item.icon} size={12} className="shrink-0 text-ink-3" />
-                  <span className="min-w-0 flex-1 truncate">{hoverDetailSampleText(entry.item.id)}</span>
+                  <HoverCardDetailVisual label={t(entry.item.titleKey)} icon={entry.item.icon}>
+                    {hoverDetailSampleText(entry.item.id)}
+                  </HoverCardDetailVisual>
                 </button>
               ))}
-            </div>
+            </dl>
           )}
         </div>
       </PreviewZone>
@@ -164,22 +180,28 @@ export function PreviewSidebarOverlays({
           sidebarAsRail && formFactor === "regular" && "uil-usage-popover-preview-rail",
         )}
       >
-        <div className="uil-usage-popover-card" data-testid="uil-preview-usage-popover">
-          <div className="uil-usage-pop-head">
-            <span className="truncate text-meta font-semibold text-ink">{t("usage.title")}</span>
+        <div
+          className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3 shadow-overlay"
+          data-testid="uil-preview-usage-popover"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+            <h2 className="truncate text-meta font-semibold text-ink">{t("usage.title")}</h2>
             <div className="flex shrink-0 items-center gap-1">
               {usageHeaderEntries.map((entry) => {
                 const ghost = showHidden && entry.visibility === "hidden";
+                const focused = focusedItemId === entry.item.id;
                 if (entry.item.id === "core/usage.refresh") {
                   return (
                     <div
                       key={entry.item.id}
+                      data-usage-refresh=""
                       data-ui-placement={entry.item.id}
-                      data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                      data-ui-focused={focused ? "true" : undefined}
                       data-ui-ghost={ghost ? "true" : undefined}
+                      className="shrink-0"
                       onClick={pickItem("core/usage.popover", entry.item.id)}
                     >
-                      <IconButton icon="retry" size={22} iconSize={12} label={t("usage.refresh_now")} onClick={() => {}} />
+                      <IconButton icon="retry" size={24} iconSize={13} label={t("usage.refresh_now")} onClick={() => {}} />
                     </div>
                   );
                 }
@@ -188,14 +210,18 @@ export function PreviewSidebarOverlays({
                     <button
                       key={entry.item.id}
                       type="button"
-                      className="uil-usage-pop-seg"
+                      data-usage-scale-toggle=""
                       data-ui-placement={entry.item.id}
-                      data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                      data-ui-focused={focused ? "true" : undefined}
                       data-ui-ghost={ghost ? "true" : undefined}
                       onClick={pickItem("core/usage.popover", entry.item.id)}
                     >
-                      <span className="uil-usage-pop-seg-active">{t("usage.scale_remaining")}</span>
-                      <span>{t("usage.scale_used")}</span>
+                      <UsageSegmentedVisual
+                        segments={[
+                          { label: t("usage.scale_remaining"), active: true },
+                          { label: t("usage.scale_used"), active: false },
+                        ]}
+                      />
                     </button>
                   );
                 }
@@ -204,14 +230,18 @@ export function PreviewSidebarOverlays({
                     <button
                       key={entry.item.id}
                       type="button"
-                      className="uil-usage-pop-seg"
+                      data-usage-view-toggle=""
                       data-ui-placement={entry.item.id}
-                      data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
+                      data-ui-focused={focused ? "true" : undefined}
                       data-ui-ghost={ghost ? "true" : undefined}
                       onClick={pickItem("core/usage.popover", entry.item.id)}
                     >
-                      <span className="uil-usage-pop-seg-active">{t("usage.view_cards")}</span>
-                      <span>{t("usage.view_table")}</span>
+                      <UsageSegmentedVisual
+                        segments={[
+                          { label: t("usage.view_cards"), active: true },
+                          { label: t("usage.view_table"), active: false },
+                        ]}
+                      />
                     </button>
                   );
                 }
@@ -223,57 +253,67 @@ export function PreviewSidebarOverlays({
           {shown(usagePinnedBarEntry) && (
             <button
               type="button"
-              className="uil-usage-pop-pinned"
+              className="flex w-full items-center justify-between gap-2 border-b border-line pb-2 text-left text-submeta hover:bg-hover/60"
+              data-usage-pinned-bar=""
               data-ui-placement="core/usage.pinned-bar"
               data-ui-focused={focusedItemId === "core/usage.pinned-bar" ? "true" : undefined}
               data-ui-ghost={showHidden && usagePinnedBarEntry?.visibility === "hidden" ? "true" : undefined}
               onClick={pickItem("core/usage.popover", "core/usage.pinned-bar")}
             >
-              <span className="truncate text-ink-3">{t("usage.pinned_summary", { count: 2 })}</span>
-              <span className="shrink-0 font-medium text-accent-ink">{t("usage.reset_pinned")}</span>
+              <span className="min-w-0 truncate text-ink-3">{t("usage.pinned_summary", { count: 2 })}</span>
+              <span className="shrink-0 font-medium whitespace-nowrap text-accent-ink">{t("usage.reset_pinned")}</span>
             </button>
           )}
 
-          <div className="uil-usage-pop-sample-provider">
+          <div className="flex flex-col gap-1.5 rounded-control border border-line bg-inset px-2.5 py-2">
             <div className="flex items-center justify-between gap-2 text-label font-medium text-ink">
               <span>Codex</span>
               <span className="text-submeta tabular-nums text-green">50%</span>
             </div>
-            <div className="uil-usage-pop-bar">
-              <span className="uil-usage-pop-bar-fill" />
-            </div>
+            <Meter remaining={50} label="Codex" />
           </div>
 
           {(shown(usageTimelineEntry) || shown(usageUnconnectedEntry)) && (
-            <div className="uil-usage-pop-footer">
+            <div className="flex flex-col gap-0.5 border-t border-line pt-1.5">
               {shown(usageTimelineEntry) && (
                 <button
                   type="button"
-                  className="uil-usage-pop-disclosure"
+                  className="flex w-full items-center gap-1.5 rounded-control px-1.5 py-1.5 text-left text-submeta transition-colors hover:bg-hover/60"
+                  data-usage-timeline-toggle=""
                   data-ui-placement="core/usage.reset-timeline"
                   data-ui-focused={focusedItemId === "core/usage.reset-timeline" ? "true" : undefined}
                   data-ui-ghost={showHidden && usageTimelineEntry?.visibility === "hidden" ? "true" : undefined}
                   onClick={pickItem("core/usage.popover", "core/usage.reset-timeline")}
                 >
-                  <Icon name="clock" size={12} className="shrink-0 text-ink-3" />
-                  <span className="min-w-0 flex-1 truncate">{t("usage.timeline_title")}</span>
-                  <span className="shrink-0 text-submeta text-ink-3 tabular-nums">5h · 2h</span>
-                  <Icon name="chevronRight" size={10} className="shrink-0 text-ink-3" />
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-ink-2">
+                    <Icon name="clock" size={12} className="shrink-0 text-ink-3" />
+                    <span className="whitespace-nowrap">{t("usage.timeline_title")}</span>
+                  </span>
+                  <span className="ml-auto shrink-0 text-submeta text-ink-3 tabular-nums">5h · 2h</span>
+                  <span aria-hidden className="inline-flex shrink-0 -rotate-90 items-center text-ink-3">
+                    <Icon name="chevron" size={10} />
+                  </span>
                 </button>
               )}
               {shown(usageUnconnectedEntry) && (
                 <button
                   type="button"
-                  className="uil-usage-pop-disclosure"
+                  className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-submeta transition-colors hover:bg-hover/60"
+                  data-usage-unconnected-toggle=""
                   data-ui-placement="core/usage.unconnected"
                   data-ui-focused={focusedItemId === "core/usage.unconnected" ? "true" : undefined}
                   data-ui-ghost={showHidden && usageUnconnectedEntry?.visibility === "hidden" ? "true" : undefined}
                   onClick={pickItem("core/usage.popover", "core/usage.unconnected")}
                 >
-                  <Icon name="link" size={12} className="shrink-0 text-ink-3" />
-                  <span className="min-w-0 flex-1 truncate">{t("usage.unconnected_title")}</span>
-                  <span className="shrink-0 rounded-chip bg-inset px-1.5 text-submeta text-ink-3 tabular-nums">2</span>
-                  <Icon name="chevronRight" size={10} className="shrink-0 text-ink-3" />
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-ink-2">
+                    <Icon name="link" size={12} className="shrink-0 text-ink-3" />
+                    <span className="whitespace-nowrap">{t("usage.unconnected_title")}</span>
+                    <span className="rounded-chip bg-inset px-1.5 py-px text-submeta font-medium tabular-nums text-ink-3">2</span>
+                  </span>
+                  <span className="flex-1" />
+                  <span aria-hidden className="inline-flex shrink-0 -rotate-90 items-center text-ink-3">
+                    <Icon name="chevron" size={10} />
+                  </span>
                 </button>
               )}
             </div>
@@ -302,9 +342,15 @@ export function PreviewSidebarOverlays({
           sidebarAsRail && formFactor === "regular" && "uil-conv-menu-preview-rail",
         )}
       >
-        <div className="uil-conv-menu-preview-card" data-testid="uil-preview-conv-menu">
+        <div
+          className="flex flex-col rounded-card border border-line bg-surface p-1.5 shadow-overlay"
+          role="menu"
+          data-testid="uil-preview-conv-menu"
+        >
           {convMenuVisibleEntries.length === 0 ? (
-            <div className="uil-conv-menu-preview-empty">{t("settings-ui-layout.conv_menu_preview_empty")}</div>
+            <div className="px-2 py-2.5 text-center text-submeta text-ink-3">
+              {t("settings-ui-layout.conv_menu_preview_empty")}
+            </div>
           ) : (
             convMenuVisibleEntries.map((entry, idx) => {
               const dividerBefore =
@@ -314,17 +360,17 @@ export function PreviewSidebarOverlays({
               const isDanger = entry.item.id === "core/navigation.conversation-delete";
               return (
                 <div key={entry.item.id}>
-                  {dividerBefore && <div className="uil-conv-menu-preview-div" aria-hidden="true" />}
+                  {dividerBefore && <div className="mx-1 my-1 h-px bg-line" aria-hidden="true" />}
                   <button
                     type="button"
-                    className={cx("uil-conv-menu-preview-row", isDanger && "uil-conv-menu-preview-danger")}
+                    role="menuitem"
+                    className={menuRowClass({ danger: isDanger })}
                     data-ui-placement={entry.item.id}
                     data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
                     data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
                     onClick={pickItem("core/navigation.sidebar-conversation-menu", entry.item.id)}
                   >
-                    <Icon name={entry.item.icon} size={13} className="shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{t(entry.item.titleKey)}</span>
+                    <MenuRowFace icon={entry.item.icon} label={t(entry.item.titleKey)} danger={isDanger} />
                   </button>
                 </div>
               );

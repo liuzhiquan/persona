@@ -102,6 +102,7 @@ export function projectConversationTaskTray(
 
   const showBar = visById.get(CONVERSATION_TASK_TRAY_BAR) !== "hidden";
   if (!showBar) return { showBar: false, capsuleOrder: [] };
+  const shown = (key: TaskTrayCapsuleKey) => visById.get(CAPSULE_TO_ID[key]) !== "hidden";
 
   const capsuleOrder: TaskTrayCapsuleKey[] = [];
   const emitted = new Set<TaskTrayCapsuleKey>();
@@ -113,7 +114,7 @@ export function projectConversationTaskTray(
         const nextKey = presentCapsules[cursor++]!;
         if (emitted.has(nextKey)) continue;
         emitted.add(nextKey);
-        if (visById.get(CAPSULE_TO_ID[nextKey]) !== "hidden") capsuleOrder.push(nextKey);
+        if (shown(nextKey)) capsuleOrder.push(nextKey);
         break;
       }
     } else if (!emitted.has(key)) {
@@ -124,9 +125,9 @@ export function projectConversationTaskTray(
   for (const nextKey of presentCapsules) {
     if (!emitted.has(nextKey)) {
       emitted.add(nextKey);
-      if (visById.get(CAPSULE_TO_ID[nextKey]) !== "hidden") capsuleOrder.push(nextKey);
+      if (shown(nextKey)) capsuleOrder.push(nextKey);
     }
   }
 
-  return { showBar: true, capsuleOrder };
+  return { showBar: true, capsuleOrder: capsuleOrder.slice(0, bucket.limit) };
 }

@@ -155,6 +155,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	// params from the Apply ctx would drop categories, conversation_id and origin_device_id. The single do must carry
 	// the same original context the describe/call did.
 	callCC, callCCOK := connector.CallContextOf(ctx)
+	callScope := mcpCallScopeOf(ctx)
 
 	op := approval.Operation{
 		Replacement: repScope,
@@ -168,7 +169,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 			// off, replaced by an upgrade/manifest/config/reinstall change or shadowed by another offer. Re-resolve
 			// the live offer and verify the exact extension revision and live runtime, then use the live process, so a
 			// stale proposal never invokes the captured write.
-			proc, err := h.recheckMCPWriteOffer(actx, t)
+			proc, err := h.recheckMCPWriteOffer(actx, t, callScope)
 			if err != nil {
 				recordApply(func() { applyErr = err })
 				return "", err
@@ -312,11 +313,14 @@ func attachMCPWriteDoContext(cc connector.CallContext, ok bool, params *wire.MCP
 // returns approval.ErrNotApplied (the offer is still current but its program is unavailable); the prepared-approval
 // coordinator and callMCPWrite map both to a "nothing was applied; ask for a fresh approval" result. On success it
 // returns the live process so Apply never calls the handle captured at call time.
-func (h *Manager) recheckMCPWriteOffer(ctx context.Context, captured offeredTool) (*host.Proc, error) {
+func (h *Manager) recheckMCPWriteOffer(ctx context.Context, captured offeredTool, callScope mcpCallScope) (*host.Proc, error) {
 	name := string(captured.item.ID)
 	fresh, ok := h.offered(ctx, name, true)
 	if !ok {
 		return nil, fmt.Errorf("%w: tool %s is no longer offered to the assistant", approval.ErrStale, name)
+	}
+	if !callScope.allows(fresh, true) {
+		return nil, fmt.Errorf("%w: %s's space binding is no longer authorized", approval.ErrStale, name)
 	}
 	curRec, oldRec := fresh.ext.Record, captured.ext.Record
 	// Compare the whole extension revision, not just id+version: a same-version uninstall/reinstall gets a new

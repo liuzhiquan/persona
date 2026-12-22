@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/hub/todocounts"
+	"github.com/nwverse/persona/server/internal/hub/todoids"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -149,7 +149,7 @@ func todoListSums(answers []listAnswer) map[string]json.RawMessage {
 		}
 	}
 	out := make(map[string]json.RawMessage)
-	if sum, ok := todocounts.Sum(counts); ok {
+	if sum, ok := todoids.Sum(counts); ok {
 		out["counts"] = sum
 	}
 	if merged, ok := mergeSharedBlockers(blockers); ok {
@@ -523,7 +523,7 @@ func (h *Hub) mergeTodoPlaces(w http.ResponseWriter, r *http.Request) {
 				own = append(own, stampManager(raw, id))
 				continue
 			}
-			n, _ := todocounts.Integer(pl["needs_you"])
+			n, _ := todoids.Integer(pl["needs_you"])
 			if i := slices.IndexFunc(fixed, func(f joined) bool { return f.id == head.ID }); i >= 0 {
 				fixed[i].needsYou += n
 				continue
@@ -544,7 +544,7 @@ func (h *Hub) mergeTodoPlaces(w http.ResponseWriter, r *http.Request) {
 		}
 		top["places"], _ = json.Marshal(append(out, own...))
 		delete(top, "counts")
-		if c, ok := todocounts.Sum(counts); ok {
+		if c, ok := todoids.Sum(counts); ok {
 			top["counts"] = c
 		}
 		writeJSON(w, top)

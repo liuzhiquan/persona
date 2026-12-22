@@ -321,7 +321,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	}
 	indirect := viaMarked(p["via"]) // Siri or the share sheet: delivered, but not the owner's own input (project review, user_spoke)
 	if !terminal && !indirect && (isText && strings.TrimSpace(text) != "" || p["images"] != nil) {
-		r = h.captureHumanSubmission(r, text)
+		r = h.sharing().CaptureHumanSubmission(r, text)
 	}
 	stripReservedSendFields(p)
 	var start freshStart

@@ -31,6 +31,7 @@ import { NO_HOVER, useMedia } from "../../../ui/media-query";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { useChatActions, type ChatActions } from "../../chat/chat-actions";
 import { messageMoreVisibility, type MessageFooterEntryID } from "../../chat/message-footer-placements";
+import { useMessageOutlineDirection } from "../../chat/message-outline-eligibility";
 import { MESSAGE_ADD_TO_OUTLINE, projectMessageOutline } from "../../chat/message-outline-placements";
 import { pickParts } from "../../chat/picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "../../chat/latest-message-time";
@@ -269,7 +270,9 @@ export function MessageActions({
   // A finished reply (`bar`) or your own bubble (`side`) of a Persona conversation, with the ?at= anchor it is opened at.
   const outlineConversation = chat?.source?.sid;
   const outlineAnchor = itemId ?? messageId;
-  const canOutline = Boolean(interactive && (bar || side) && !imageOnly && outlineConversation && outlineAnchor && text.trim());
+  // The same direction and manager check MessageOutlineSlot makes, so More never offers a row the slot would refuse.
+  const outlineDirection = useMessageOutlineDirection(outlineConversation, chat?.sourceManager);
+  const canOutline = Boolean(interactive && (bar || side) && !imageOnly && outlineConversation && outlineDirection !== undefined && outlineAnchor && text.trim());
   if (outline.inMenu && canOutline) message.push(
     // add-to-outline action bound by the message footer
     { key: "add-to-outline", placementId: MESSAGE_ADD_TO_OUTLINE, label: t("chat-messageactions.add_to_outline"), icon: "list", onSelect: () => setOutlineOpened(true) },

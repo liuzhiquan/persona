@@ -191,6 +191,9 @@ func (c *Component) trackCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	row := db.Track{Slug: in.Slug, Kind: kind.Slug(), Title: strings.TrimSpace(in.Title), Icon: in.Icon, Description: in.Description,
 		DefaultCategories: cats, Template: template, ConfigOverride: override, DirName: c.host.DefaultTrackDir(in.Slug)}
+	if bound, ok := kind.(spaceBindingKind); ok {
+		row.BoundExtension, row.BoundInstallation, _ = bound.SpaceBinding()
+	}
 	err = st.InsertTrack(ctx, row)
 	c.host.TracksChanged("", "")
 	if err != nil {
