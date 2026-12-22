@@ -3,10 +3,8 @@ package relayrows
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -102,14 +100,4 @@ func (r *Retry) run(ctx context.Context, lease *db.ManagerWriterLease, fencedAt 
 
 func sameLease(a, b *db.ManagerWriterLease) bool {
 	return a != nil && b != nil && a.Holder == b.Holder && a.Token == b.Token && a.Epoch == b.Epoch
-}
-
-// Refused reports that the queue still holds what an admission added or rewrote
-// as it left it: only then may the send be taken back.
-func Refused[M any](before, after, now []M) bool {
-	in := func(q []M, m M) bool {
-		return slices.ContainsFunc(q, func(o M) bool { return reconcile.SettingJSONEqual(m, o) })
-	}
-	mine := slices.IndexFunc(after, func(m M) bool { return !in(before, m) })
-	return mine >= 0 && in(now, after[mine])
 }

@@ -32,7 +32,7 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 		revision           int64
 	}{{"stale revision", "receiver", []int64{id}, rev + 1}, {"wrong receiver", "other", []int64{id}, rev}, {"consumed row", "receiver", []int64{id, id + 1}, rev}} {
 		t.Run(attempt.name, func(t *testing.T) {
-			_, saved, err := d.PromoteRelayLater(ctx, attempt.conversation, attempt.ids, relayAt(attempt.revision), relayDoc(state))
+			_, saved, err := d.PromoteRelayLater(ctx, attempt.conversation, attempt.ids, map[string]int64{"assistant.relay": attempt.revision}, map[string]any{"assistant.relay": state})
 			if err != nil || saved {
 				t.Fatalf("saved=%v err=%v", saved, err)
 			}
@@ -54,10 +54,9 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 	if !strings.Contains(string(beforeWaits), "target-wait") {
 		t.Fatal("failed transaction cancelled deadline")
 	}
-	revs, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, relayAt(rev), relayDoc(state))
-	next := revs["assistant.relay"]
-	if err != nil || !saved || next <= rev {
-		t.Fatalf("saved=%v rev=%d err=%v", saved, next, err)
+	revs, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, map[string]int64{"assistant.relay": rev}, map[string]any{"assistant.relay": state})
+	if err != nil || !saved || revs["assistant.relay"] <= rev {
+		t.Fatalf("saved=%v rev=%d err=%v", saved, revs["assistant.relay"], err)
 	}
 	var waits json.RawMessage
 	if _, err := d.Setting(ctx, "assistant.delayed_waits", &waits); err != nil {
@@ -70,13 +69,7 @@ func TestPromoteRelayLaterAtomic(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("remaining: %v %v", rows, err)
 	}
-	if _, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, relayAt(next), relayDoc(state)); err != nil || saved {
+	if _, saved, err := d.PromoteRelayLater(ctx, "receiver", []int64{id}, map[string]int64{"assistant.relay": revs["assistant.relay"]}, map[string]any{"assistant.relay": state}); err != nil || saved {
 		t.Fatalf("replayed promotion: %v %v", saved, err)
 	}
-}
-
-func relayAt(rev int64) map[string]int64 { return map[string]int64{"assistant.relay": rev} }
-
-func relayDoc(state json.RawMessage) map[string]any {
-	return map[string]any{"assistant.relay": state}
 }

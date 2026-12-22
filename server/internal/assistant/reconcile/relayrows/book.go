@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	rowInfix = ".conv:"
-	attempts = 16
-	empty    = "{}"
+	rowInfix    = ".conv:"
+	attempts    = 16
+	empty       = "{}"
+	lockStripes = 256
 )
 
 var (
@@ -29,7 +30,8 @@ var (
 	ErrNotReady = errors.New("conversation relay rows are not in use")
 	// ErrReloaded: the state was reloaded while its rows were being written, so the change may be gone from it.
 	ErrReloaded = errors.New("conversation relay state was reloaded during a write")
-	errConflict = errors.New("conversation relay row kept conflicting")
+	// ErrConflict: repeated compare-and-set attempts conflicted on a conversation row.
+	ErrConflict = errors.New("conversation relay row kept conflicting")
 )
 
 // WritesEnabled is the explicit cutover acknowledgement, as for the manager maps
@@ -55,17 +57,27 @@ type row struct {
 // Book is the row-level view of one relay document. The zero Book is not engaged:
 // its owner reads and writes the single settings row itself.
 type Book struct {
-	mu       sync.Mutex // guards the fields below; never held over I/O
-	store    Store
-	head     string
-	split    bool // rows are written; false folds them back into head
-	migrated bool // head holds no per-conversation section
-	version  int64
-	epoch    int64
-	rows     map[string]row // by settings key, head included
-	locks    map[string]*sync.Mutex
-	pruned   bool
-	flying   map[string]int // conversations Unlocked is writing; guarded by its caller's lock
+	mu            sync.Mutex // guards the fields below; never held over I/O
+	store         Store
+	head          string
+	split         bool // rows are written; false folds them back into head
+	migrated      bool // head holds no per-conversation section
+	version       int64
+	epoch         int64
+	invalidateGen int64
+	rows          map[string]row // by settings key, head included
+	locks         [lockStripes]sync.Mutex
+	pruned        bool
+	flying        map[string]*inFlight // conversations Unlocked is writing; guarded by its caller's lock
+}
+
+func (b *Book) lockFor(key string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := range len(key) {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return &b.locks[h%lockStripes]
 }
 
 // Open loads the document into out. engaged false means st holds no rows and none
@@ -157,6 +169,7 @@ func (b *Book) Invalidate() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.version++
+	b.invalidateGen++
 	for key, r := range b.rows {
 		b.rows[key] = row{rev: r.rev}
 	}
@@ -173,6 +186,11 @@ func (b *Book) current() (epoch, version int64) {
 func (b *Book) SettingWithRevision(ctx context.Context, head string, out any) (int64, bool, error) {
 	b.mu.Lock()
 	s := b.store
+	ioEpoch, ioInvGen := b.epoch, b.invalidateGen
+	knownBefore := make(map[string]int64, len(b.rows))
+	for key, r := range b.rows {
+		knownBefore[key] = r.rev
+	}
 	b.mu.Unlock()
 	if s == nil {
 		return 0, false, ErrNotReady
@@ -209,7 +227,26 @@ func (b *Book) SettingWithRevision(ctx context.Context, head string, out any) (i
 		return 0, false, err
 	}
 	b.mu.Lock()
-	b.rows, b.migrated = rows, !legacy
+	if b.epoch == ioEpoch {
+		if b.rows == nil {
+			b.rows = make(map[string]row, len(rows))
+		}
+		for key, r := range rows {
+			if b.invalidateGen == ioInvGen {
+				b.keep(key, r)
+			} else if existing, ok := b.rows[key]; !ok || r.rev > existing.rev {
+				b.rows[key] = row{rev: r.rev}
+			}
+		}
+		for key, prevRev := range knownBefore {
+			if _, inDB := rows[key]; !inDB {
+				if cur, still := b.rows[key]; still && cur.rev == prevRev {
+					delete(b.rows, key)
+				}
+			}
+		}
+		b.migrated = !legacy
+	}
 	b.version++
 	version := b.version
 	b.mu.Unlock()
@@ -274,7 +311,8 @@ func (b *Book) keep(key string, r row) {
 	if b.rows == nil {
 		b.rows = map[string]row{}
 	}
-	if r.rev >= b.rows[key].rev {
+	existing, ok := b.rows[key]
+	if !ok || r.rev > existing.rev || (r.rev == existing.rev && existing.val != nil) {
 		b.rows[key] = r
 	}
 }
@@ -350,17 +388,14 @@ func (b *Book) CompareSettingRevision(ctx context.Context, head string, rev int6
 func (b *Book) Flush(ctx context.Context, conv string, snapshot func() (json.RawMessage, bool)) error {
 	b.mu.Lock()
 	key := b.head + rowInfix + conv
-	if b.locks == nil {
-		b.locks = map[string]*sync.Mutex{}
-	}
-	lock := b.locks[key]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		b.locks[key] = lock
-	}
 	b.mu.Unlock()
+	lock := b.lockFor(key)
 	lock.Lock()
 	defer lock.Unlock()
+	return b.flushLocked(ctx, key, snapshot)
+}
+
+func (b *Book) flushLocked(ctx context.Context, key string, snapshot func() (json.RawMessage, bool)) error {
 	for range attempts {
 		raw, ok := snapshot()
 		if !ok {
@@ -371,11 +406,12 @@ func (b *Book) Flush(ctx context.Context, conv string, snapshot func() (json.Raw
 		s := b.store
 		old, found := b.rows[key]
 		ready := s != nil && b.split && b.migrated
+		ioEpoch, ioInvGen := b.epoch, b.invalidateGen
 		b.mu.Unlock()
 		if !ready {
 			return ErrNotReady
 		}
-		if found && bytes.Equal(old.val, val) || !found && string(val) == empty {
+		if found && old.val != nil && bytes.Equal(old.val, val) || !found && string(val) == empty {
 			return nil
 		}
 		next, saved, err := s.CompareSettingRevision(ctx, key, old.rev, json.RawMessage(val))
@@ -390,8 +426,16 @@ func (b *Book) Flush(ctx context.Context, conv string, snapshot func() (json.Raw
 			val = canonical(cur)
 		}
 		b.mu.Lock()
-		b.keep(key, row{rev: next, val: val})
+		if b.epoch == ioEpoch && b.invalidateGen == ioInvGen {
+			if !saved && next == 0 {
+				if b.rows[key].rev == old.rev {
+					delete(b.rows, key)
+				}
+			} else {
+				b.keep(key, row{rev: next, val: val})
+			}
+		}
 		b.mu.Unlock()
 	}
-	return errConflict
+	return ErrConflict
 }

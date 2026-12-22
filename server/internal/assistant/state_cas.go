@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
@@ -13,8 +12,6 @@ import (
 )
 
 const maxSettingCASAttempts = 16
-
-var errRelayCASConflict = errors.New("conversation relay update kept conflicting")
 
 func marshalCanonicalJSON(v any) []byte { return reconcile.MarshalCanonicalJSON(v) }
 func settingJSONEqual(a, b any) bool    { return reconcile.SettingJSONEqual(a, b) }
@@ -140,6 +137,7 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 	}
 	finish := func(cur relayState) relayState {
 		b.persisted = cloneRelayState(cur)
+		b.rows.SyncInFlight(&b.persisted)
 		if ls != nil {
 			cur.Later, cur.LaterSends = savedLater, savedLaterSends
 		}
@@ -159,7 +157,7 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 	}
 	saved, newRev, err := reconcile.RunSettingCAS(ctx, cas, relayKey, maxSettingCASAttempts, b.rev, initial, s.observeStoreWriteErr, func(fresh relayState) (relayState, error) {
 		normalizeRelayStateMaps(&fresh)
-		b.rows.KeepInFlight(&fresh, &b.st)
+		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, b.draining) })
 		if ls != nil {
 			if len(fresh.Later) > 0 || len(fresh.LaterSends) > 0 {
 				var err error
@@ -174,7 +172,7 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 			next.Later, next.LaterSends = nil, nil
 		}
 		return next, nil
-	}, errRelayCASConflict)
+	}, relayrows.ErrConflict)
 	if err != nil {
 		return relayState{}, err
 	}
@@ -209,30 +207,40 @@ func (s *Service) saveRelayRowsLocked(ids ...string) {
 
 // admitRelayRowsLocked queues a conversation_send and persists it without holding up other conversations.
 func (s *Service) admitRelayRowsLocked(to, from string, durable bool, apply func(*relayState)) (int, error) {
-	b := &s.relays
-	bound := s.boundWriterLease()
-	before := slices.Clone(b.st.Queue[to])
-	apply(&b.st)
-	after := slices.Clone(b.st.Queue[to])
-	err := s.flushRelayLocked(to)
+	b, bound := &s.relays, s.boundWriterLease()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.runCtx()), relayWriteTimeout)
+	defer cancel()
+	staged := 0
+	err := relayrows.AdmitUnlocked(ctx, &b.rows, &b.mu, &b.st, &b.persisted, to,
+		func() bool { return b.loaded }, func() { b.loaded = false },
+		func(cur relayState) (relayState, relayState) {
+			base, next := cloneRelayState(cur), cloneRelayState(cur)
+			apply(&next)
+			staged = len(next.Queue[to])
+			return base, next
+		},
+		func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, b.draining) })
 	if errors.Is(err, relayrows.ErrNotReady) {
-		err = s.saveRelayLocked()
+		if _, err = s.commitRelayUpdateLocked(ctx, apply); err == nil {
+			b.retry.Clear()
+			return len(b.st.Queue[to]), nil
+		}
+		if durable && relayrows.IsUncertainWriteError(err) {
+			b.loaded = false
+		}
 	}
 	if err == nil {
-		s.saveRelayRowsLocked(from) // the message is stored: the sender's wake time can follow
-		return len(after), nil      // the lock was released: a drain may have taken it already
+		if from != "" && from != to {
+			s.saveRelayRowsLocked(from) // the message is stored: the sender's wake time can follow
+		}
+		return max(staged, len(b.st.Queue[to])), nil
 	}
-	if durable && errors.Is(err, relayrows.ErrReloaded) {
-		return 0, err
+	s.observeStoreWriteErr(err)
+	s.logf("save conversation relay rows: %v", err)
+	if !durable {
+		apply(&b.st)
+		s.scheduleRelayRetryLocked(bound, err)
+		return len(b.st.Queue[to]), nil
 	}
-	// Refuse only while what this send changed is still untouched; otherwise another writer owns it now.
-	if durable && b.loaded && !b.draining[to] && relayrows.Refused(before, after, b.st.Queue[to]) {
-		b.st.Queue[to] = mergeRelayQueueSlice(to, after, before, b.st.Queue[to], false, true)
-		return 0, err
-	}
-	if durable && !b.loaded {
-		return 0, err
-	}
-	s.scheduleRelayRetryLocked(bound, err)
-	return len(after), nil
+	return 0, err
 }

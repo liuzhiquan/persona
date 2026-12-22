@@ -3,42 +3,82 @@ package relayrows
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"sync"
+
+	"github.com/nwverse/persona/server/internal/db"
 )
+
+type inFlight struct {
+	count  int
+	before json.RawMessage
+}
+
+// IsUncertainWriteError reports whether a failed persistence write may have committed on the database
+// despite returning an error (for example a network disconnect or deadline timeout).
+func IsUncertainWriteError(err error) bool {
+	if err == nil ||
+		errors.Is(err, ErrNotReady) ||
+		errors.Is(err, ErrReloaded) ||
+		errors.Is(err, ErrConflict) ||
+		errors.Is(err, db.ErrWriterLeaseLost) ||
+		errors.Is(err, db.ErrSettingRevisionConflict) {
+		return false
+	}
+	if _, rolledBack := errors.AsType[*db.SettingsRollbackError](err); rolledBack {
+		return false
+	}
+	return true
+}
 
 // Unlocked writes the rows of convs with mu released over the I/O. The caller
 // holds mu, which guards live and persisted, and holds it again on return.
-// persisted follows what is being written, and KeepInFlight keeps a concurrent
-// whole-state merge from taking the unwritten row for a removal; a row that was
-// not written gets its old persisted entries back.
+// persisted follows what is being written, and KeepInFlight merges the
+// (before -> live) delta onto a conflicting reread; a row that was not written
+// gets its old persisted entries back.
 func (b *Book) Unlocked(ctx context.Context, mu sync.Locker, live, persisted any, convs ...string) (err error) {
 	if !b.Ready() {
 		return ErrNotReady
 	}
 	convs = slices.Compact(slices.Sorted(slices.Values(convs)))
 	convs = slices.DeleteFunc(convs, func(c string) bool { return c == "" })
+	if len(convs) == 0 {
+		return nil
+	}
 	before := reflect.New(reflect.TypeOf(persisted).Elem()).Interface()
+	beforeRaw := make(map[string]json.RawMessage, len(convs))
 	for _, conv := range convs {
 		if err := copyConversation(before, persisted, conv); err != nil {
 			return err
 		}
+		raw, err := section(persisted, conv)
+		if err != nil {
+			return err
+		}
+		beforeRaw[conv] = raw
 	}
 	epoch, version := b.current()
 	done := 0
 	if b.flying == nil {
-		b.flying = map[string]int{}
+		b.flying = map[string]*inFlight{}
 	}
 	for _, conv := range convs {
-		b.flying[conv]++
+		if f := b.flying[conv]; f != nil {
+			f.count++
+		} else {
+			b.flying[conv] = &inFlight{count: 1, before: beforeRaw[conv]}
+		}
 	}
 	mu.Unlock()
 	defer func() {
 		mu.Lock()
 		for _, conv := range convs {
-			if b.flying[conv]--; b.flying[conv] == 0 {
-				delete(b.flying, conv)
+			if f := b.flying[conv]; f != nil {
+				if f.count--; f.count == 0 {
+					delete(b.flying, conv)
+				}
 			}
 		}
 		nowEpoch, nowVersion := b.current()
@@ -83,10 +123,199 @@ func (b *Book) epochNow() int64 {
 	return epoch
 }
 
-// KeepInFlight makes fresh, a reread of the stored state, hold what Unlocked is about to store: live's entries
-// for each conversation being written. Callers hold the lock they gave Unlocked.
-func (b *Book) KeepInFlight(fresh, live any) {
-	for conv := range b.flying {
-		_ = copyConversation(fresh, live, conv) // live is what a save marshals anyway
+// SyncInFlight refreshes the recorded before-snapshot of any in-flight Unlocked
+// writes after a whole-state save commits and replaces persisted. Callers hold
+// the lock they gave Unlocked.
+func (b *Book) SyncInFlight(persisted any) {
+	for conv, f := range b.flying {
+		if raw, err := section(persisted, conv); err == nil {
+			f.before = raw
+		}
 	}
+}
+
+// KeepInFlight replays only the per-conversation (before -> live) deltas currently
+// being written by Unlocked onto fresh using merge, preserving concurrent database
+// writes to the same conversation in fresh. Callers hold the lock they gave Unlocked.
+func KeepInFlight[S any](b *Book, fresh, live S, merge func(base, target, cur S) S) S {
+	if len(b.flying) == 0 {
+		return fresh
+	}
+	var base, target S
+	for conv, f := range b.flying {
+		_ = applySection(&base, conv, f.before)
+		_ = copyConversation(&target, &live, conv)
+	}
+	return merge(base, target, fresh)
+}
+
+// AdmitUnlocked stages and commits one conversation's mutation directly to the store
+// before publishing it into live, releasing mu over the I/O while holding the
+// conversation's stripe lock. Caller holds mu on entry and holds mu again on return.
+//
+// Because live is untouched until the compare-and-set write and writer lease fence
+// succeed, concurrent drainers cannot observe an uncommitted message, and definite
+// failures leave live unchanged. On an uncertain write error, onUncertain runs under
+// mu before releasing the stripe lock so the caller forces a reload from the store.
+func AdmitUnlocked[S any](
+	ctx context.Context,
+	b *Book,
+	mu sync.Locker,
+	live, persisted *S,
+	conv string,
+	loaded func() bool,
+	onUncertain func(),
+	stage func(S) (base, cand S),
+	merge func(base, target, cur S) S,
+) error {
+	if !b.Ready() {
+		return ErrNotReady
+	}
+	if !loaded() {
+		return ErrReloaded
+	}
+	b.mu.Lock()
+	epoch := b.epoch
+	key := b.head + rowInfix + conv
+	b.mu.Unlock()
+	lock := b.lockFor(key)
+	mu.Unlock()
+	lock.Lock()
+	muHeld := false
+	lockHeld := true
+	defer func() {
+		if !muHeld {
+			mu.Lock()
+		}
+		if lockHeld {
+			lock.Unlock()
+		}
+	}()
+	for range attempts {
+		mu.Lock()
+		muHeld = true
+		if !loaded() || b.epochNow() != epoch {
+			return ErrReloaded
+		}
+		stageBase, cand := stage(*live)
+		candRaw, serr := section(&cand, conv)
+		if serr != nil {
+			return serr
+		}
+		candVal := canonical(candRaw)
+		b.mu.Lock()
+		s := b.store
+		old := b.rows[key]
+		ready := s != nil && b.split && b.migrated
+		ioEpoch, ioInvGen := b.epoch, b.invalidateGen
+		b.mu.Unlock()
+		if !ready {
+			return ErrNotReady
+		}
+		if ioEpoch != epoch {
+			return ErrReloaded
+		}
+		mu.Unlock()
+		muHeld = false
+
+		nextRev, saved, err := s.CompareSettingRevision(ctx, key, old.rev, json.RawMessage(candVal))
+		if err != nil {
+			if IsUncertainWriteError(err) {
+				mu.Lock()
+				muHeld = true
+				if onUncertain != nil {
+					onUncertain()
+				}
+			}
+			return err
+		}
+		if !saved {
+			var cur json.RawMessage
+			freshRev, _, rerr := s.SettingWithRevision(ctx, key, &cur)
+			if rerr != nil {
+				return rerr
+			}
+			curVal := canonical(cur)
+			mu.Lock()
+			muHeld = true
+			b.mu.Lock()
+			nowEpoch, nowInvGen := b.epoch, b.invalidateGen
+			prevRev := b.rows[key].rev
+			if nowEpoch == ioEpoch {
+				switch {
+				case freshRev == 0:
+					if b.rows[key].rev == old.rev {
+						delete(b.rows, key)
+					}
+				case nowInvGen == ioInvGen:
+					b.keep(key, row{rev: freshRev, val: curVal})
+				case freshRev > prevRev:
+					b.rows[key] = row{rev: freshRev}
+				}
+			}
+			b.mu.Unlock()
+			if nowEpoch != epoch || !loaded() {
+				return ErrReloaded
+			}
+			if freshRev > prevRev {
+				var freshBase, localBase, localTarget S
+				_ = copyConversation(&localBase, persisted, conv)
+				_ = copyConversation(&localTarget, live, conv)
+				_ = applySection(&freshBase, conv, curVal)
+				merged := merge(localBase, localTarget, freshBase)
+				_ = copyConversation(live, &merged, conv)
+				_ = applySection(persisted, conv, curVal)
+			}
+			mu.Unlock()
+			muHeld = false
+			continue
+		}
+
+		mu.Lock()
+		muHeld = true
+		b.mu.Lock()
+		nowEpoch, nowInvGen := b.epoch, b.invalidateGen
+		existing := b.rows[key]
+		if nowEpoch == ioEpoch && nowInvGen == ioInvGen {
+			b.keep(key, row{rev: nextRev, val: candVal})
+		}
+		b.mu.Unlock()
+		if nowEpoch != epoch {
+			if existing.rev < nextRev && onUncertain != nil {
+				onUncertain()
+			}
+			return nil
+		}
+		if existing.rev >= nextRev {
+			return nil
+		}
+		*live = merge(stageBase, cand, *live)
+		_ = copyConversation(persisted, &cand, conv)
+		if nowInvGen != ioInvGen {
+			mu.Unlock()
+			muHeld = false
+			ferr := b.flushLocked(ctx, key, func() (json.RawMessage, bool) {
+				mu.Lock()
+				defer mu.Unlock()
+				if !loaded() || b.epochNow() != epoch {
+					return nil, false
+				}
+				raw, rerr := section(live, conv)
+				if rerr == nil {
+					_ = copyConversation(persisted, live, conv)
+				}
+				return raw, rerr == nil
+			})
+			if ferr != nil && IsUncertainWriteError(ferr) {
+				mu.Lock()
+				muHeld = true
+				if onUncertain != nil {
+					onUncertain()
+				}
+			}
+			return ferr
+		}
+		return nil
+	}
+	return ErrConflict
 }

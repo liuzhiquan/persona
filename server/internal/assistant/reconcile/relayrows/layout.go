@@ -168,6 +168,35 @@ func section(state any, conv string) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
+// applySection replaces dst's per-conversation entries for conv with those encoded in raw.
+func applySection(dst any, conv string, raw json.RawMessage) error {
+	s := sections{}
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return err
+		}
+	}
+	for name, to := range conversationMaps(dst) {
+		key := reflect.ValueOf(conv).Convert(to.Type().Key())
+		v, ok := s[name]
+		if !ok {
+			if !to.IsNil() {
+				to.SetMapIndex(key, reflect.Value{})
+			}
+			continue
+		}
+		clone := reflect.New(to.Type().Elem())
+		if err := json.Unmarshal(v, clone.Interface()); err != nil {
+			return err
+		}
+		if to.IsNil() {
+			to.Set(reflect.MakeMap(to.Type()))
+		}
+		to.SetMapIndex(key, clone.Elem())
+	}
+	return nil
+}
+
 // copyConversation makes dst hold a deep copy of src's entries for conv.
 func copyConversation(dst, src any, conv string) error {
 	from := conversationMaps(src)
