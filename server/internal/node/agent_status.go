@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -245,6 +245,9 @@ func (n *Node) claudeStatus(id string, a host.Agent, now time.Time) string {
 }
 
 func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
+	if a.Agent == "claude" && (a.AgentStatus == proto.StatusWorking || claudeSpinnerTitle(a.RawTitle)) {
+		n.withdraws.rearm(id)
+	}
 	if a.Agent != "claude" || a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}

@@ -3,6 +3,7 @@ package transcript
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -888,14 +889,20 @@ func TestFoldBackgroundIncompleteTaskReviewFailsClosed(t *testing.T) {
 	})
 }
 
-// TestFoldBackgroundPlanAUnifiedBoundary pins the product decision for #36137: every non-user round without an active
-// owner-action requirement is background activity and collapses into one contiguous group. In particular a routine
-// autonomous task_review accepted closeout (with a Chinese prose conclusion and no background marker) and a settled /
-// auto-dispatched task_plan summary must not split the run. Only a genuinely open Start card, an explicit owner
-// decision/confirm, or a blocking error keeps a round visible.
+// TestFoldBackgroundPlanAUnifiedBoundary pins the product decision for #36137 as #38608 narrowed it: a non-user round
+// without an active owner-action requirement is background activity, a routine autonomous task_review closeout and a
+// settled / auto-dispatched task_plan included, unless it ends with a formal reply. A genuinely open Start card, an
+// explicit owner decision/confirm or a blocking error keeps a round visible too.
 func TestFoldBackgroundPlanAUnifiedBoundary(t *testing.T) {
 	// acceptanceCloseout mirrors the production autonomous review: verdict accepted, no user_check, a plain Chinese
-	// receipt and a Chinese closing paragraph. It must fold despite the prose conclusion and missing background flag.
+	// receipt and a Chinese closing paragraph. The missing background flag alone never keeps it visible.
+	prose := false
+	closing := func(round []proto.Item) []proto.Item {
+		if !prose {
+			return round[:len(round)-1]
+		}
+		return round
+	}
 	acceptanceCloseout := func(base int) []proto.Item {
 		return []proto.Item{
 			bgUser(base, "supervise the finished task", &proto.MessageSource{Kind: proto.SourceSupervision}),
@@ -936,7 +943,7 @@ func TestFoldBackgroundPlanAUnifiedBoundary(t *testing.T) {
 	build := func() []proto.Item {
 		items := []proto.Item{bgUser(1, "real question", nil), bgAssistantText(2, "real answer")}
 		seq := 10
-		for _, round := range [][]proto.Item{patrol(seq), acceptanceCloseout(seq + 10), dispatchedPlanSummary(seq + 20), followup(seq + 30), relay(seq + 40)} {
+		for _, round := range [][]proto.Item{patrol(seq), closing(acceptanceCloseout(seq + 10)), closing(dispatchedPlanSummary(seq + 20)), followup(seq + 30), closing(relay(seq + 40))} {
 			items = append(items, round...)
 			seq += 50
 		}
@@ -966,6 +973,20 @@ func TestFoldBackgroundPlanAUnifiedBoundary(t *testing.T) {
 		}
 		if users != 2 {
 			t.Fatalf("both real user turns must survive, got %d", users)
+		}
+	})
+
+	t.Run("rounds that end with a formal reply stay visible", func(t *testing.T) {
+		prose = true
+		defer func() { prose = false }()
+		got := FoldBackground(build(), BackgroundFoldOptions{})
+		if n := countBackgroundFolds(got); n != 2 {
+			t.Fatalf("want only the patrol and follow-up without a final reply folded, got %d: %+v", n, got)
+		}
+		for _, want := range []string{"已完成验收并关闭任务，无需你操作。", "Dispatched 3 tasks — 3 completed.", "the other conversation finished its research"} {
+			if !slices.ContainsFunc(got, func(it proto.Item) bool { return it.Text == want }) {
+				t.Fatalf("formal reply %q was folded: %+v", want, got)
+			}
 		}
 	})
 

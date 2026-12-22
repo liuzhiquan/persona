@@ -91,7 +91,7 @@ struct RecordingDayView: View {
                 .accessibilityIdentifier("day-transcript")
                 // Today's recording only, while it records: one tap away, as on the watch
                 // (docs/assistant/day-recap.md「Retention and privacy」).
-                if RecordingDayStatus.offersErase(summary, now: board.now) {
+                if RecordingModule.allowance.offersWrites, RecordingDayStatus.offersErase(summary, now: board.now) {
                     Button(role: .destructive) { erasing = true } label: {
                         HStack(spacing: Theme.Space.s) {
                             Label("Erase Last 10 Minutes", systemImage: Theme.Icon.delete).lineLimit(1)
@@ -101,9 +101,11 @@ struct RecordingDayView: View {
                     .disabled(erasingNow)
                     .accessibilityIdentifier("day-erase")
                 }
-                Button("Delete Recording", role: .destructive) { deleting = true }
-                    .lineLimit(1)
-                    .accessibilityIdentifier("day-delete")
+                if RecordingModule.allowance.offersWrites {
+                    Button("Delete Recording", role: .destructive) { deleting = true }
+                        .lineLimit(1)
+                        .accessibilityIdentifier("day-delete")
+                }
             } footer: {
                 // Read once, at the end: not between the header and the recap.
                 Text("Audio stays on this iPhone until 3 days after the day's final recap, 7 days at most, or the hub's audio retention when shorter. Only the text goes to Knowledge, where it is \(RecordingRetentionText.kept(sync.textRetentionDays)); the recap is kept like meeting minutes.")
@@ -137,6 +139,7 @@ struct RecordingDayView: View {
     }
 
     private func delete() {
+        guard RecordingModule.allowance.offersWrites else { return }
         let recorded = watchRecordsThisDay
         do {
             // Every part of the day goes from the hub, its transcription, upload and store let go of it here, and the
@@ -156,6 +159,7 @@ struct RecordingDayView: View {
     /// touches (one that spans midnight reaches both; docs/assistant/day-recap.md「Erasing」). The store keeps the request
     /// for the watch until the watch confirms it, and the upload repairs the hub.
     private func eraseRecent() async {
+        guard RecordingModule.allowance.offersWrites else { return }
         guard !erasingNow else { return }
         erasingNow = true
         defer { erasingNow = false }
@@ -909,7 +913,8 @@ private struct RecordingDayTodayRow: View {
 /// it (`RecordingDayStatus.settle`), and the consent sheet that comes before the first start. Shared, so the Recordings
 /// page and a deleted day agree, and a page that goes and comes back still shows a command on its way.
 @MainActor @Observable final class RecordingDaySwitch {
-    static let shared = RecordingDaySwitch()
+    static let shared = RecordingDaySwitch(allowsRecording: { RecordingModule.allowance.offersWrites })
+    @ObservationIgnored private let allowsRecording: () -> Bool
 
     /// Why the consent sheet is up: the Agree row, or the switch turned on before the user agreed (the start goes once
     /// they do).
@@ -934,11 +939,13 @@ private struct RecordingDayTodayRow: View {
     ///   - agreed, agree: the consent (`RecordingDayConsent`): whether the user agreed to the sheet's current version,
     ///     and storing that they did (which tells the watch).
     ///   - sleep: waits until the given time; throws when cancelled.
-    init(send: @escaping (String) -> Void = { WatchSync.shared.sendDayCommand($0) },
+    init(allowsRecording: @escaping () -> Bool = { true },
+         send: @escaping (String) -> Void = { WatchSync.shared.sendDayCommand($0) },
          agreed: @escaping () -> Bool = { RecordingDayConsent.shared.agreed },
          agree: @escaping () -> Void = { RecordingDayConsent.shared.agree() },
          now: @escaping () -> Date = { .now },
          sleep: @escaping (Date) async throws -> Void = { try await Task.sleep(for: .seconds(max(0, $0.timeIntervalSinceNow))) }) {
+        self.allowsRecording = allowsRecording
         self.send = send
         self.agreed = agreed
         self.agree = agree
@@ -951,6 +958,7 @@ private struct RecordingDayTodayRow: View {
     /// Nothing records before the user agreed to the consent sheet (docs/assistant/day-recap.md「Retention and privacy」):
     /// a start without it opens the sheet instead, and goes once they agree.
     func set(_ on: Bool) {
+        guard !on || allowsRecording() else { return }
         if on, !agreed() {
             asking = .start
             return
@@ -971,7 +979,7 @@ private struct RecordingDayTodayRow: View {
     func consentAnswered(agreed yes: Bool) {
         guard let asked = asking else { return }
         asking = nil
-        guard yes else { return }
+        guard yes, allowsRecording() else { return }
         agree()
         if asked == .start { set(true) }
     }

@@ -11,7 +11,7 @@ import {
   type WebBundleFileDiffKind,
   type WebBundlePageStatus,
 } from "../../lib/extension-web-bundle";
-import { openNewAgent } from "../../lib/new-agent";
+import { openNewAgent } from "../../lib/new-agent-open";
 import { Button, Collapse, cx, Pill } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { nameBesideTitle, navIcon } from "./ExtensionSlots";

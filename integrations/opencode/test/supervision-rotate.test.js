@@ -13,6 +13,8 @@ import { createOpencodeCompanion } from '../lib/companion.js'
 import { createSupervisionStore } from '../lib/supervision.js'
 
 const cases = JSON.parse(readFileSync(fileURLToPath(new URL('../../../spec/fixtures/runtime-policy-rotation/cases.json', import.meta.url)), 'utf8')).cases
+// Windows keeps a worker's cwd locked for a moment after the process exits.
+const removeHome = (home) => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 
 function catalog() {
   const db = new DatabaseSync(':memory:')
@@ -61,7 +63,7 @@ async function fixture(t, { home = mkdtempSync(join(tmpdir(), 'opencode-rotate-'
   })
   let stopped = false
   const stop = async () => { if (!stopped) { stopped = true; await companion.stop() } }
-  t.after(async () => { await stop(); if (!keep) rmSync(home, { recursive: true, force: true }) })
+  t.after(async () => { await stop(); if (!keep) removeHome(home) })
   await companion.start(); await node.ready
   const calls = () => readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
   const start = async (policy) => (await node.peer.call('session.start', { cwd, assistant: true, ...(policy ? { supervision_instructions: policy } : {}) })).session.session_id
@@ -162,8 +164,14 @@ test('a rotation that cannot start a session fails closed, sends nothing and kee
 test('a restarted companion keeps the native session and its policy, and reads the chain as one conversation', async (t) => {
   const db = catalog()
   const home = mkdtempSync(join(tmpdir(), 'opencode-rotate-restart-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
-  const first = await fixture(t, { home, db, keep: true })
+  let first
+  let second
+  t.after(async () => {
+    await second?.stop()
+    await first?.stop()
+    removeHome(home)
+  })
+  first = await fixture(t, { home, db, keep: true })
   const id = await first.start('POLICY_A')
   await first.send(id, 'before', 'POLICY_A'); await first.settled(id)
   await first.send(id, 'after', 'POLICY_B'); await first.settled(id)
@@ -173,7 +181,7 @@ test('a restarted companion keeps the native session and its policy, and reads t
   db.session(id, first.cwd, 'Rotated conversation'); db.message(id, 1, 'user', 'before'); db.message(id, 2, 'assistant', 'reply one')
   db.session(native, first.cwd, 'Hidden native session'); db.message(native, 1, 'user', 'after'); db.message(native, 2, 'assistant', 'reply two')
 
-  const second = await fixture(t, { home, db, keep: true })
+  second = await fixture(t, { home, db, keep: true })
   await until('listed', () => second.node.last('runtime.sessions')?.sessions?.length > 0)
   const listed = second.node.last('runtime.sessions').sessions.map((row) => row.session_id)
   assert.ok(listed.includes(id))
@@ -194,11 +202,15 @@ test('a restarted companion keeps the native session and its policy, and reads t
 
 test('an unreadable native-session map refuses assistant conversations instead of resuming an old session', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'opencode-rotate-broken-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  let f
+  t.after(async () => {
+    await f?.stop()
+    removeHome(home)
+  })
   mkdirSync(join(home, 'policies'), { recursive: true, mode: 0o700 })
   writeFileSync(join(home, 'policies', 'natives.json'), '{"kind":"persona-opencode-natives","version":1,"sessions":{"a":{"chain":["b"],"current":"b"}}}')
   const db = catalog()
-  const f = await fixture(t, { home, db, keep: true })
+  f = await fixture(t, { home, db, keep: true })
   assert.equal(f.node.hello.caps.supervision_policy, undefined, 'the probe fails closed on a broken map')
   db.session('ses_disk', f.cwd, 'Disk conversation')
   await assert.rejects(f.send('ses_disk', 'hello', ''), (error) => error.code === 'assistant_supervision_runtime')

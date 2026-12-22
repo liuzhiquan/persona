@@ -42,5 +42,10 @@ func (n network) httpClient() *http.Client {
 	if n.proxy != nil {
 		tr.Proxy = http.ProxyURL(n.proxy)
 	}
-	return &http.Client{Transport: tr, Timeout: 45 * time.Second}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   45 * time.Second,
+		// A redirect is not followed: Go would send the Bot token on to another origin.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

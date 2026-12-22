@@ -39,6 +39,7 @@ import (
 
 const (
 	cursorIDPrefix      = "cursor-cli-"
+	grokIDPrefix        = "grok-"
 	cursorLabel         = "Cursor CLI"
 	cursorScanEvery     = 15 * time.Second // a list this soon after the last scan reuses it
 	cursorRecentDays    = 7                // the live list's window, as the companion's rt.recent
@@ -69,6 +70,20 @@ func cursorRoot(home string) string {
 	return filepath.Join(home, ".cursor")
 }
 
+// grokRoot is the Grok Build/Molten Desktop agent-host-daemon directory: PERSONA_GROK_HOME when set,
+// else <home>/.grok/agent-host-daemon.
+func grokRoot(home string) string {
+	if d := strings.TrimSpace(os.Getenv("PERSONA_GROK_HOME")); d != "" {
+		return d
+	}
+	return filepath.Join(home, ".grok", "agent-host-daemon")
+}
+
+func isCursorHistoryID(id string) bool {
+	return strings.HasPrefix(id, cursorIDPrefix) || strings.HasPrefix(id, grokIDPrefix)
+}
+
+// cursorSessionID is the session id of a native Cursor conversation id, "" when it is not one.
 func cursorSessionID(native string) string {
 	if !cursorUUID.MatchString(native) {
 		return ""
@@ -76,12 +91,13 @@ func cursorSessionID(native string) string {
 	return cursorIDPrefix + native
 }
 
+// cursorChat is one CLI or Grok Desktop conversation as its metadata and transcript tell it.
 type cursorChat struct {
-	ID       string // cursor-cli-<uuid>
+	ID       string // cursor-cli-<uuid> or grok-<uuid>
 	Path     string // the transcript
 	Cwd      string
 	Title    string
-	Modified time.Time // the transcript's mtime: when it was last written
+	Modified time.Time // the transcript's mtime, or meta.updatedAtMs for Grok sessions
 }
 
 type cursorTitleEntry struct {
@@ -114,7 +130,21 @@ type cursorMeta struct {
 	Title           string `json:"title"`
 }
 
-func scanCursor(root string, titles map[string]cursorTitleEntry) ([]cursorChat, map[string]cursorTitleEntry) {
+type grokSessionMeta struct {
+	SchemaVersion  int      `json:"schemaVersion"`
+	SessionID      string   `json:"sessionId"`
+	Title          string   `json:"title"`
+	WorkspacePaths []string `json:"workspacePaths"`
+	CreatedAtMs    int64    `json:"createdAtMs"`
+	UpdatedAtMs    int64    `json:"updatedAtMs"`
+	IsArchived     bool     `json:"isArchived"`
+	Origin         string   `json:"origin"`
+}
+
+// scanCursor reads the legacy Cursor CLI root and the Grok Build/Molten JSONL mirror root,
+// deduplicating across roots by native UUID (Grok wins when both roots have the same UUID).
+// titles caches transcript titles by path.
+func scanCursor(root, gRoot string, titles map[string]cursorTitleEntry) ([]cursorChat, map[string]cursorTitleEntry) {
 	metas := map[string]cursorMeta{}
 	chats := filepath.Join(root, "chats")
 	for _, ws := range cursorDirs(chats) {
@@ -138,7 +168,20 @@ func scanCursor(root string, titles map[string]cursorTitleEntry) ([]cursorChat, 
 		}
 	}
 	kept := map[string]cursorTitleEntry{}
-	byID := map[string]cursorChat{}
+	byNative := map[string]cursorChat{}
+	resolveTitle := func(metaTitle, path string, st os.FileInfo) string {
+		title := strings.TrimSpace(metaTitle)
+		if title != "" {
+			return title
+		}
+		if e, ok := titles[path]; ok && e.mtime.Equal(st.ModTime()) && e.size == st.Size() {
+			title = e.title
+		} else {
+			title = cursorTranscriptTitle(path)
+		}
+		kept[path] = cursorTitleEntry{mtime: st.ModTime(), size: st.Size(), title: title}
+		return title
+	}
 	consider := func(native, path string) {
 		lower := strings.ToLower(native)
 		m, ok := metas[lower]
@@ -149,20 +192,11 @@ func scanCursor(root string, titles map[string]cursorTitleEntry) ([]cursorChat, 
 		if err != nil || !st.Mode().IsRegular() || st.Size() > cursorTranscriptMax {
 			return
 		}
-		id := cursorIDPrefix + lower
-		if prev, ok := byID[id]; ok && !st.ModTime().After(prev.Modified) {
+		if prev, ok := byNative[lower]; ok && !st.ModTime().After(prev.Modified) {
 			return
 		}
-		title := strings.TrimSpace(m.Title)
-		if title == "" {
-			if e, ok := titles[path]; ok && e.mtime.Equal(st.ModTime()) && e.size == st.Size() {
-				title = e.title
-			} else {
-				title = cursorTranscriptTitle(path)
-			}
-			kept[path] = cursorTitleEntry{mtime: st.ModTime(), size: st.Size(), title: title}
-		}
-		byID[id] = cursorChat{ID: id, Path: path, Cwd: m.Cwd, Title: title, Modified: st.ModTime()}
+		title := resolveTitle(m.Title, path, st)
+		byNative[lower] = cursorChat{ID: cursorIDPrefix + lower, Path: path, Cwd: m.Cwd, Title: title, Modified: st.ModTime()}
 	}
 	projects := filepath.Join(root, "projects")
 	for _, project := range cursorDirs(projects) {
@@ -177,8 +211,70 @@ func scanCursor(root string, titles map[string]cursorTitleEntry) ([]cursorChat, 
 			}
 		}
 	}
-	out := make([]cursorChat, 0, len(byID))
-	for _, ch := range byID {
+	if gRoot != "" {
+		slugCwds := map[string]string{}
+		slugCwd := func(slug string) string {
+			if cwd, ok := slugCwds[slug]; ok {
+				return cwd
+			}
+			cwd := resolveCursorProjectCwd(slug)
+			slugCwds[slug] = cwd
+			return cwd
+		}
+		considerGrok := func(project, native, path string) {
+			if !cursorUUID.MatchString(native) {
+				return
+			}
+			st, err := os.Lstat(path)
+			if err != nil || !st.Mode().IsRegular() || st.Size() > cursorTranscriptMax {
+				return
+			}
+			lower := strings.ToLower(native)
+			meta, metaOK := readGrokSessionMeta(filepath.Join(gRoot, "sessions", native, "meta.json"))
+			if !metaOK && lower != native {
+				meta, metaOK = readGrokSessionMeta(filepath.Join(gRoot, "sessions", lower, "meta.json"))
+			}
+			if metaOK && meta.IsArchived {
+				return
+			}
+			modified := st.ModTime()
+			if metaOK && meta.UpdatedAtMs > 0 {
+				modified = time.UnixMilli(meta.UpdatedAtMs)
+			}
+			if prev, ok := byNative[lower]; ok && strings.HasPrefix(prev.ID, grokIDPrefix) && !modified.After(prev.Modified) {
+				return
+			}
+			cwd := ""
+			if metaOK {
+				for _, p := range meta.WorkspacePaths {
+					if trimmed := strings.TrimSpace(p); trimmed != "" {
+						cwd = trimmed
+						break
+					}
+				}
+			}
+			if cwd == "" {
+				cwd = slugCwd(project)
+			}
+			title := resolveTitle(meta.Title, path, st)
+			byNative[lower] = cursorChat{ID: grokIDPrefix + lower, Path: path, Cwd: cwd, Title: title, Modified: modified}
+		}
+		grokProjects := filepath.Join(gRoot, "projects")
+		for _, project := range cursorDirs(grokProjects) {
+			folder := filepath.Join(grokProjects, project, "agent-transcripts")
+			entries, _ := os.ReadDir(folder)
+			for _, e := range entries {
+				switch name := e.Name(); {
+				case e.IsDir():
+					considerGrok(project, name, filepath.Join(folder, name, name+".jsonl"))
+				case e.Type().IsRegular() && strings.HasSuffix(name, ".jsonl"):
+					considerGrok(project, strings.TrimSuffix(name, ".jsonl"), filepath.Join(folder, name))
+				}
+			}
+		}
+	}
+	out := make([]cursorChat, 0, len(byNative))
+	for _, ch := range byNative {
 		out = append(out, ch)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -217,6 +313,81 @@ func readCursorMeta(path string) (cursorMeta, bool) {
 	return m, true
 }
 
+func readGrokSessionMeta(path string) (grokSessionMeta, bool) {
+	var m grokSessionMeta
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > cursorMetaMax {
+		return m, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &m) != nil {
+		return m, false
+	}
+	return m, true
+}
+
+var cursorSlugReplacer = strings.NewReplacer("/", "-", ".", "-", " ", "-", "_", "-")
+
+func cursorSlugVariants(name string) []string {
+	base := cursorSlugReplacer.Replace(name)
+	if strings.HasPrefix(name, ".") {
+		trimmed := cursorSlugReplacer.Replace(name[1:])
+		if trimmed != base {
+			return []string{base, trimmed}
+		}
+	}
+	return []string{base}
+}
+
+// resolveCursorProjectCwd maps a Cursor/Grok projects/<slug> folder name back to an existing absolute
+// directory on disk, or "" when no directory matches the full slug.
+func resolveCursorProjectCwd(slug string) string {
+	rest := strings.TrimLeft(slug, "-")
+	if rest == "" {
+		return ""
+	}
+	allDigits := true
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return ""
+	}
+	cur := string(filepath.Separator)
+	for rest != "" {
+		matched := ""
+		matchedLen := 0
+		for _, name := range cursorDirs(cur) {
+			for _, encoded := range cursorSlugVariants(name) {
+				if encoded == "" {
+					continue
+				}
+				if (rest == encoded || strings.HasPrefix(rest, encoded+"-")) && len(encoded) > matchedLen {
+					matched = name
+					matchedLen = len(encoded)
+				}
+			}
+		}
+		if matched == "" {
+			return ""
+		}
+		cur = filepath.Join(cur, matched)
+		if len(rest) == matchedLen {
+			rest = ""
+		} else {
+			rest = rest[matchedLen+1:]
+		}
+	}
+	if cur == string(filepath.Separator) {
+		return ""
+	}
+	return cur
+}
+
+// cursorTranscriptTitle is the first user prompt in the transcript's head, without Cursor's envelope.
 func cursorTranscriptTitle(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -314,16 +485,37 @@ func cursorToolInput(raw json.RawMessage) json.RawMessage {
 }
 
 var (
-	cursorPromptRe = lazyre.New(`(?s)^(?:<timestamp>([^<\r\n]+)</timestamp>\s*)?<user_query>(?:\r?\n)?(.*?)(?:\r?\n)?</user_query>\s*$`)
-	cursorStampRe  = lazyre.New(`^(.*?) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)$`)
+	cursorPromptRe     = lazyre.New(`(?s)^\s*(?:<timestamp>([^<\r\n]+)</timestamp>\s*)?<user_query>(?:\r?\n)?(.*?)(?:\r?\n)?</user_query>\s*$`)
+	cursorTimestampTag = lazyre.New(`<timestamp>([^<\r\n]+)</timestamp>`)
+	cursorUserQueryTag = lazyre.New(`(?s)<user_query>(?:\r?\n)?(.*?)(?:\r?\n)?</user_query>`)
+	cursorLeadingStamp = lazyre.New(`(?s)^\s*<timestamp>([^<\r\n]+)</timestamp>\s*(.*)$`)
+	cursorStampRe      = lazyre.New(`^(.*?) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)$`)
 )
 
 func cursorPrompt(text string) (string, time.Time) {
-	m := cursorPromptRe.FindStringSubmatch(text)
-	if m == nil {
+	var stamp, body string
+	switch {
+	case cursorPromptRe.MatchString(text):
+		m := cursorPromptRe.FindStringSubmatch(text)
+		stamp, body = m[1], m[2]
+	case strings.Contains(text, "<user_query>"):
+		qm := cursorUserQueryTag.FindStringSubmatch(text)
+		if qm == nil {
+			return text, time.Time{}
+		}
+		body = qm[1]
+		if tm := cursorTimestampTag.FindStringSubmatch(text); tm != nil {
+			stamp = tm[1]
+		}
+	case strings.Contains(text, "<timestamp>"):
+		lm := cursorLeadingStamp.FindStringSubmatch(text)
+		if lm == nil {
+			return text, time.Time{}
+		}
+		stamp, body = lm[1], lm[2]
+	default:
 		return text, time.Time{}
 	}
-	stamp, body := m[1], m[2]
 	if stamp == "" {
 		return body, time.Time{}
 	}

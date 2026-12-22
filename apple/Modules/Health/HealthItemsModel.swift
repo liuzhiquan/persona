@@ -153,7 +153,7 @@ import PersonaWire
         await save(ids, baseline: state, closesEditor: false)
     }
     private func save(_ items: [String], baseline: HealthItems, closesEditor: Bool) async {
-        guard !busy, let api = scope, current(api) else { return }
+        guard deps.healthLoaded(), !busy, let api = scope, current(api) else { return }
         busy = true
         error = nil
         reads += 1

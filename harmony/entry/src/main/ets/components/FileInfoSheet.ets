@@ -19,6 +19,7 @@ import { ButtonStyles } from '../design/Controls';
 import { IconActions } from '../design/IconActions';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -353,8 +354,8 @@ export struct FileInfoSheet {
               this.infoRow(
                 tr('file_info_contents'),
                 this.info.itemsMore
-                  ? tr('file_info_items_more').replace('{count}', String(this.info.items))
-                  : tr('file_info_items_count').replace('{count}', String(this.info.items))
+                  ? formatCount(tr, 'file_info_items_more_one', 'file_info_items_more', this.info.items)
+                  : formatCount(tr, 'file_info_items_count_one', 'file_info_items_count', this.info.items)
               )
             } else if (!this.isDirectory() && (this.info?.hasSize || this.entry.size >= 0)) {
               Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })

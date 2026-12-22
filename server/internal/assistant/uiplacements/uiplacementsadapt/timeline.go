@@ -109,17 +109,29 @@ func timelineWireBucketsDomain(buckets []assistantwire.UIPlacementTimelineBucket
 			if entry.ClassID == "" {
 				return nil, errInvalidTimeline("missing class_id")
 			}
-			var position opt.Option[uiplacements.Label]
-			if entry.Position != "" {
-				position = opt.Some(uiplacements.ParseLabel(string(entry.Position)))
+			class, failure := outcome.Unpack(uiplacements.ParseStoredTimelineClass(string(entry.ClassID)))
+			if failure != nil {
+				return nil, errInvalidTimeline("invalid class_id")
 			}
-			entries = append(entries, uiplacements.NewTimelineEntry(uiplacements.ParseLabel(string(entry.ClassID)), position))
+			position, err := restoreTimelineOption(string(entry.Position), uiplacements.ParseStoredTimelinePosition, "invalid position")
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, uiplacements.NewTimelineEntry(class, position))
 		}
-		scene := uiplacements.NewTimelineScene(
-			timelineLabelOption(string(bucket.InitialDisclosure)),
-			timelineLabelOption(string(bucket.Grouping)),
-			timelineLabelOption(string(bucket.Style)),
-		)
+		disclosure, err := restoreTimelineOption(string(bucket.InitialDisclosure), uiplacements.ParseStoredTimelineDisclosure, "invalid initial_disclosure")
+		if err != nil {
+			return nil, err
+		}
+		grouping, err := restoreTimelineOption(string(bucket.Grouping), uiplacements.ParseStoredTimelineGrouping, "invalid grouping")
+		if err != nil {
+			return nil, err
+		}
+		style, err := restoreTimelineOption(string(bucket.Style), uiplacements.ParseStoredTimelineStyle, "invalid style")
+		if err != nil {
+			return nil, err
+		}
+		scene := uiplacements.NewTimelineScene(disclosure, grouping, style)
 		result = append(result, uiplacements.NewTimelineBucket(uiplacements.ParseScope(bucket.Scope.String()), entries, scene))
 	}
 	return result, nil
@@ -141,20 +153,28 @@ func recommendationTimelineDomain(wire *assistantwire.UIPlacementTimelineRecomme
 		if entry.ClassID == "" {
 			return emptyTimelineRecommendation(), errInvalidTimeline("missing catalog class_id")
 		}
-		var position opt.Option[uiplacements.Label]
-		if entry.DefaultPosition != "" {
-			position = opt.Some(uiplacements.ParseLabel(string(entry.DefaultPosition)))
+		class, failure := outcome.Unpack(uiplacements.ParseStoredTimelineClass(string(entry.ClassID)))
+		if failure != nil {
+			return emptyTimelineRecommendation(), errInvalidTimeline("invalid catalog class_id")
 		}
-		defaults = append(defaults, uiplacements.NewTimelineEntry(uiplacements.ParseLabel(string(entry.ClassID)), position))
+		position, err := restoreTimelineOption(string(entry.DefaultPosition), uiplacements.ParseStoredTimelinePosition, "invalid default position")
+		if err != nil {
+			return emptyTimelineRecommendation(), err
+		}
+		defaults = append(defaults, uiplacements.NewTimelineEntry(class, position))
 	}
 	return uiplacements.NewTimelineRecommendation(baseline, defaults), nil
 }
 
-func timelineLabelOption(raw string) opt.Option[uiplacements.Label] {
+func restoreTimelineOption[T any](raw string, restore func(string) outcome.Of[T, uiplacements.Fail], reason string) (opt.Option[T], error) {
 	if raw == "" {
-		return opt.None[uiplacements.Label]()
+		return opt.None[T](), nil
 	}
-	return opt.Some(uiplacements.ParseLabel(raw))
+	value, failure := outcome.Unpack(restore(raw))
+	if failure != nil {
+		return opt.None[T](), errInvalidTimeline(reason)
+	}
+	return opt.Some(value), nil
 }
 
 func errInvalidTimeline(reason string) error {
@@ -197,22 +217,22 @@ func timelineBucketWire(bucket uiplacements.TimelineBucket) assistantwire.UIPlac
 	return visitor.value
 }
 
-func (v *timelineBucketWireVisitor) VisitTimelineBucket(scope uiplacements.Scope, disclosure, grouping, style opt.Option[uiplacements.Label]) {
+func (v *timelineBucketWireVisitor) VisitTimelineBucket(scope uiplacements.Scope, disclosure opt.Option[uiplacements.TimelineDisclosure], grouping opt.Option[uiplacements.TimelineGrouping], style opt.Option[uiplacements.TimelineStyle]) {
 	v.value.Scope = assistantwire.UIPlacementScope(scope.Wire())
-	disclosure.Match(func(value uiplacements.Label) {
+	disclosure.Match(func(value uiplacements.TimelineDisclosure) {
 		v.value.InitialDisclosure = assistantwire.UIPlacementTimelineDisclosure(value.Wire())
 	}, func() {})
-	grouping.Match(func(value uiplacements.Label) {
+	grouping.Match(func(value uiplacements.TimelineGrouping) {
 		v.value.Grouping = assistantwire.UIPlacementTimelineGrouping(value.Wire())
 	}, func() {})
-	style.Match(func(value uiplacements.Label) {
+	style.Match(func(value uiplacements.TimelineStyle) {
 		v.value.Style = assistantwire.UIPlacementTimelineStyle(value.Wire())
 	}, func() {})
 }
 
-func (v *timelineBucketWireVisitor) VisitTimelineEntry(class uiplacements.Label, position opt.Option[uiplacements.Label]) {
+func (v *timelineBucketWireVisitor) VisitTimelineEntry(class uiplacements.TimelineClass, position opt.Option[uiplacements.TimelinePosition]) {
 	entry := assistantwire.UIPlacementTimelineEntry{ClassID: assistantwire.UIPlacementTimelineClassID(class.Wire())}
-	position.Match(func(value uiplacements.Label) {
+	position.Match(func(value uiplacements.TimelinePosition) {
 		entry.Position = assistantwire.UIPlacementTimelinePosition(value.Wire())
 	}, func() {})
 	v.value.Entries = append(v.value.Entries, entry)
@@ -311,11 +331,12 @@ func timelineFoldSeed(folded bool) uiplacements.TimelineSeed {
 	if folded {
 		position = "inside"
 	}
-	classes := make([]uiplacements.Label, 0, len(defaultTimelineFoldClasses))
+	classes := make([]uiplacements.TimelineClass, 0, len(defaultTimelineFoldClasses))
 	for _, class := range defaultTimelineFoldClasses {
-		classes = append(classes, uiplacements.ParseLabel(class))
+		classes = append(classes, outcome.Must("timeline fold class", uiplacements.ParseTimelineClass(class)))
 	}
-	return uiplacements.NewTimelineSeed(uiplacements.ParseLabel(position), classes)
+	return uiplacements.NewTimelineSeed(
+		outcome.Must("timeline fold position", uiplacements.ParseTimelinePosition(position)), classes)
 }
 
 func emptyTimelineValue() uiplacements.Timeline {

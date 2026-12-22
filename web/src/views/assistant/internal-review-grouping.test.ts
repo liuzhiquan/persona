@@ -249,7 +249,7 @@ describe("fold switches and Full log eligibility (P3)", () => {
       },
       { id: "s1-tu#0", seq: 2, ts: at("2026-12-11T09:00:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: "Read", tool_input: { file_path: "/tmp/fictional.txt" } },
       { id: "s1-tr#0", seq: 3, ts: at("2026-12-11T09:00:03Z"), role: "user", kind: "tool_result", tool_use_id: "c1", text: "ok" },
-      answer("s1-a#0", 4, at("2026-12-11T09:00:10Z"), "Reviewed one."),
+      { ...answer("s1-a#0", 4, at("2026-12-11T09:00:10Z"), "Reviewed one."), narration: true }, // a formal reply would stay open (#38608)
       {
         id: "s2-u#0", seq: 5, ts: at("2026-12-11T09:20:00Z"), role: "user", kind: "text", source: { kind: "supervision" },
         // i18n-ignore: canonical supervision marker plus routed-card prompt
@@ -257,7 +257,7 @@ describe("fold switches and Full log eligibility (P3)", () => {
       },
       { id: "s2-tu#0", seq: 6, ts: at("2026-12-11T09:20:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "c2", tool_name: "Read", tool_input: { file_path: "/tmp/fictional2.txt" } },
       { id: "s2-tr#0", seq: 7, ts: at("2026-12-11T09:20:03Z"), role: "user", kind: "tool_result", tool_use_id: "c2", text: "ok" },
-      answer("s2-a#0", 8, at("2026-12-11T09:20:10Z"), "Reviewed two."),
+      { ...answer("s2-a#0", 8, at("2026-12-11T09:20:10Z"), "Reviewed two."), narration: true },
     ];
     const lines = chatLines(items, { main: true, background: true, pushGrading: true });
     // Real supervision provenance is projected as supervision rounds, never bare segments.

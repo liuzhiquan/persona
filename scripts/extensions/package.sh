@@ -1,21 +1,16 @@
 #!/bin/bash
 # Build an extension for every platform its manifest names and pack it: dist/<id>-<version>.tar.gz (+ its sha256).
-#   ./scripts/package.sh <id>          the extension is extensions/<id>/
+#   ./scripts/extensions/package.sh <id>   the extension is extensions/<id>/
 # Install on the hub's machine: personad extension install file:/path/to/<id>-<version>.tar.gz
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 id="${1:?usage: scripts/extensions/package.sh <extension id>}"
 id="${id%/}"; id="${id#extensions/}"
 src="extensions/$id"
-# Release bundles build into their own temporary dist directory and select one Manager platform. Unset keeps
-# the standalone market-package behavior (every declared runtime platform, dist/ under the checkout).
+# Market packages always contain every declared runtime and skill platform. PERSONA_PACKAGE_DIST overrides the
+# output directory for isolated verification builds; relative paths stay anchored at the checkout.
 dist="${PERSONA_PACKAGE_DIST:-dist}"
 case "$dist" in /*) ;; *) dist="$PWD/$dist" ;; esac
-target="${PERSONA_PACKAGE_TARGET:-}"
-case "$target" in
-  ""|linux-amd64|linux-arm64|darwin-amd64|darwin-arm64) ;;
-  *) echo "PERSONA_PACKAGE_TARGET must be empty or one of linux-amd64, linux-arm64, darwin-amd64, darwin-arm64" >&2; exit 2 ;;
-esac
 if [ "$dist" = "/" ]; then echo "refusing to use / as the package dist directory" >&2; exit 2; fi
 manifest=$(scripts/extensions/manifest.py path "$id")
 version=$(scripts/extensions/manifest.py version "$id")
@@ -28,26 +23,6 @@ rm -rf "${out:?}" && mkdir -p "$out/bin"
 # stop writing persona-plugin.json once the compatibility period ends (docs/reference.md, "Compatibility").
 scripts/extensions/manifest.py packaged "$id" >"$out/persona-extension.json"
 cp "$out/persona-extension.json" "$out/persona-plugin.json"
-if [ -n "$target" ]; then
-  # A Manager bundle carries only its own runtime binary, but keeps every Node and skill program declared for
-  # other computers. Prune the packaged runtime map too, so the manifest and its file closure agree.
-  python3 -I - "$out/persona-extension.json" "$out/persona-plugin.json" "$target" <<'PY'
-import json, sys
-current, legacy, target = sys.argv[1:]
-with open(current, encoding="utf-8") as stream:
-    manifest = json.load(stream)
-runtime = manifest.get("runtime") or {}
-command = runtime.get("command")
-if isinstance(command, dict):
-    if target not in command:
-        raise SystemExit(f"{manifest['id']}: runtime.command has no {target} build")
-    runtime["command"] = {target: command[target]}
-data = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
-for path in (current, legacy):
-    with open(path, "w", encoding="utf-8") as stream:
-        stream.write(data)
-PY
-fi
 build_manifest="$out/persona-extension.json"
 # Package source-owned assets (icons and their licenses) alongside skills, instructions, looks and translations.
 for extra in skills assistant looks assets l10n; do

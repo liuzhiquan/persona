@@ -1,0 +1,4 @@
+{
+  "name": "Release Manifest Deployment Verifier",
+  "description": "Reference read-only deployment verifier that reads a local JSON release ledger file to check deployed commits."
+}

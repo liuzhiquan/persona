@@ -54,11 +54,16 @@ import PersonaWire
         ]
         try lib.save(entry)
         try Data([0]).write(to: lib.audio(entry.id, 1))
-        let runner = RecordingTranscription(library: lib) { url, _ in
+        var loaded = false
+        let runner = RecordingTranscription(allowsRecording: { loaded }, library: lib) { url, _ in
             #expect(url.lastPathComponent == "seg-001.m4a")
             return [RecordingSentence(start: 2, end: 4, text: "继续")]
         }
         runner.enqueue(entry.id)
+        await runner.whenIdle()
+        #expect(lib.entry(entry.id)?.transcribedAll == false)
+        loaded = true
+        runner.resumePending()
         for _ in 0..<100 where lib.entry(entry.id)?.transcribedAll != true { try await Task.sleep(for: .milliseconds(10)) }
         #expect(lib.entry(entry.id)?.sentences.map(\.text) == ["已保存", "继续"])
         #expect(lib.entry(entry.id)?.sentences.last?.start == 32)

@@ -32,6 +32,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -240,7 +241,7 @@ export struct UrgentCallSettingsPage {
       const callObj = Wire.object(raw, 'call');
       const callId = Wire.text(callObj, 'id').trim();
       if (devices > 0) {
-        toastCenter.success(tr('urgent_call_test_sent').replace('{count}', String(devices)));
+        toastCenter.success(formatCount(tr, 'urgent_call_test_sent_one', 'urgent_call_test_sent_other', devices));
         if (owner.demo && callId) {
           urgentCallCenter.ringIncoming(owner, callId).catch(() => {});
         }
@@ -916,10 +917,11 @@ export struct UrgentCallSettingsPage {
                   }
                   .width('100%')
                   Text(
-                    tr('urgent_call_oncall_summary')
-                      .replace('{severity}', oncallTriggerOf(this.settings)?.min_severity || 'P1')
-                      .replace('{minutes}', String(oncallTriggerOf(this.settings)?.push_window_minutes ?? 3))
-                      .replace('{count}', String(oncallTriggerOf(this.settings)?.trusted_senders.length ?? 0))
+                    formatCountWith(tr, 'urgent_call_oncall_summary_one', 'urgent_call_oncall_summary',
+                      oncallTriggerOf(this.settings)?.trusted_senders.length ?? 0, ['severity', 'minutes'], [
+                        oncallTriggerOf(this.settings)?.min_severity || 'P1',
+                        String(oncallTriggerOf(this.settings)?.push_window_minutes ?? 3)
+                      ])
                   )
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('caption'))
@@ -936,7 +938,7 @@ export struct UrgentCallSettingsPage {
                       .id('urgent_call.oncall.inactive_reason')
                   }
                   if (this.oncallCandidates.length > 0) {
-                    Text(tr('urgent_call_oncall_candidates').replace('{count}', String(this.oncallCandidates.length)))
+                    Text(formatCount(tr, 'urgent_call_oncall_candidates_one', 'urgent_call_oncall_candidates', this.oncallCandidates.length))
                       .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                       .minFontScale(Tokens.typeMinScale('caption'))
                       .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -960,7 +962,7 @@ export struct UrgentCallSettingsPage {
               Column({ space: Tokens.gap }) {
                 PhoneSectionTitle({ text: tr('urgent_call_auto_tighten_header') })
                 Column({ space: Tokens.spaceXs }) {
-                  Text(tr('urgent_call_auto_tighten_summary').replace('{count}', String(this.settings.auto_tightenings?.length ?? 0)))
+                  Text(formatCount(tr, 'urgent_call_auto_tighten_summary_one', 'urgent_call_auto_tighten_summary', this.settings.auto_tightenings?.length ?? 0))
                     .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('secondary'))
                     .maxFontScale(Tokens.typeMaxScale('secondary'))

@@ -15,11 +15,11 @@
     },
     "messages": {
       "type": "boolean",
-      "description": "{{if .Sota}}Archive (default true).{{else}}Include archived chat messages (default true){{end}}"
+      "description": "{{if .Sota}}Default true.{{else}}Include archived chat messages (default true){{end}}"
     },
     "limit": {
-      "type": "integer",
-      "description": "{{if .Sota}}40, max 200{{else}}default 40, max 200{{end}}"
+      "type": "integer"{{if not .Sota}},
+      "description": "default 40, max 200"{{end}}
     }
   }
 }

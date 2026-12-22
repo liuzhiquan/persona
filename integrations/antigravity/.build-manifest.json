@@ -100,9 +100,9 @@
       "outSha256": "b3b37407fb5604d374e45980abf137dbda6c08a296b58a9085b5142941dc5938"
     },
     "src/probe.js": {
-      "srcSha256": "b39e107ac08347fde5b846f3019ea9c023169bcd81c3acbafac651f902ddf9e6",
+      "srcSha256": "0084e84e59f1595622d43eccf262d0d904ba205693dc0443ee85f77fb811893b",
       "out": "lib/probe.js",
-      "outSha256": "0738480f8643f212c1c86b89b292dbfc146366c3a70787b0cc4a80a39b655247"
+      "outSha256": "fc0dc92bdfaf4896ff6cf7adafee5ba91c177bbe8331017036317a9b412da5dd"
     },
     "src/prompt-notice.ts": {
       "srcSha256": "de40cc663478c5c046823b119aaa04e0f63c0e59950646b6557d8309e28080a8",

@@ -25,6 +25,8 @@ export function sidebarActiveKey(route: Route, main?: string, from?: string): st
       return !r.sid || r.sid === main ? "persona" : `j:${r.sid}`;
     case "persona-new":
       return "j:new";
+    case "agent-new":
+      return "agent-new";
     case "module":
       return moduleNavKey(r);
     case "track":
@@ -98,7 +100,7 @@ export function routeAfterSwitch(route: Route): Route | null {
       return route.id ? { name: "kb", ...(route.kind && { kind: route.kind }) } : null;
     case "todos": {
       if (!route.id) return null;
-      const { id: _id, ...list } = route;
+      const { id: _id, standalone: _standalone, ...list } = route;
       return list;
     }
     case "tasks":

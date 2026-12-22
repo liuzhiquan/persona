@@ -47,8 +47,14 @@ func HooksWanted(bin, dir, home string) map[string]json.RawMessage {
 
 func Root(home string) string { return cursorRoot(home) }
 
-func Scan(root string, titles map[string]TitleEntry) ([]Chat, map[string]TitleEntry) {
-	return scanCursor(root, titles)
+// GrokRoot is the Grok Build/Molten Desktop JSONL mirror the history reader also scans.
+func GrokRoot(home string) string { return grokRoot(home) }
+
+// IsHistoryID reports whether id names a Cursor CLI or Grok Desktop conversation.
+func IsHistoryID(id string) bool { return isCursorHistoryID(id) }
+
+func Scan(root, grokRoot string, titles map[string]TitleEntry) ([]Chat, map[string]TitleEntry) {
+	return scanCursor(root, grokRoot, titles)
 }
 func ReadSnapshot(id, path string, prev *Snapshot) (*Snapshot, error) {
 	return readCursorSnapshot(id, path, prev)
@@ -61,8 +67,44 @@ func (s *Snapshot) ToSeq() int          { return s.toSeq }
 func (s *Snapshot) History() string     { return s.history }
 
 func (b *ACPBridge) SetNodeInfo(f func() (bin, dir string)) { b.nodeInfo = f }
-func (b *ACPBridge) SetDefaultMode(m string)                { b.setDefaultMode(m) }
-func (b *ACPBridge) InstanceID() string                     { return b.instance }
+
+// The node owns Main Chat state; these callbacks let the bridge consult it without importing node.
+func (b *ACPBridge) SetAssistantEnabled(f func() bool) { b.asstEnabled = f }
+func (b *ACPBridge) SetBindAssistantRoot(f func(pid int, assistantSessionID, cwd string, alive func() bool) error) {
+	b.bindAssistantRoot = f
+}
+func (b *ACPBridge) SetPromoteAssistantRoot(f func(pid int, fromSessionID, toSessionID string) error) {
+	b.promoteAssistantRoot = f
+}
+func (b *ACPBridge) SetUnbindAssistantRoot(f func(pid int)) { b.unbindAssistantRoot = f }
+
+// Restart-safe Main Chat rebinding: the node owns the bindings and the recovery table.
+func (b *ACPBridge) SetIsRuntimeAssistant(f func(sessionID string) bool) { b.isRuntimeAssistant = f }
+func (b *ACPBridge) SetReclaimAdoptedAssistantWorker(f func(sessionID string, extPID int) (bool, string)) {
+	b.reclaimAdoptedAssistantWorker = f
+}
+func (b *ACPBridge) SetCloseAdoptedAssistantWorker(f func(sessionID string)) {
+	b.closeAdoptedAssistantWorker = f
+}
+func (b *ACPBridge) SetAssistantRecoveryState(f func(sessionID string) (AssistantRecoveryState, bool)) {
+	b.assistantRecoveryState = f
+}
+func (b *ACPBridge) SetMarkAssistantRecovery(f func(sessionID string, st AssistantRecoveryState)) {
+	b.markAssistantRecovery = f
+}
+func (b *ACPBridge) SetClearAssistantRecovery(f func(sessionID string)) { b.clearAssistantRecovery = f }
+
+func (b *ACPBridge) SetVerifyReadonlyReportCaller(f func(sessionID, assistantSessionID string, workerPID int, dispatchReadonly bool) bool) {
+	b.verifyReadonlyReportCaller = f
+}
+func (b *ACPBridge) SetPreCompactSnapshot(f func(conv string) (PreCompactSnapshot, bool)) {
+	b.preCompactSnapshot = f
+}
+func (b *ACPBridge) SetContextWindowLookup(f func(model string, recorded, used int) int) {
+	b.contextWindowLookup = f
+}
+func (b *ACPBridge) SetDefaultMode(m string) { b.setDefaultMode(m) }
+func (b *ACPBridge) InstanceID() string      { return b.instance }
 func (b *ACPBridge) RunContext(ctx context.Context, version string) error {
 	return b.run(ctx, version)
 }

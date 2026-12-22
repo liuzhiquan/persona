@@ -3,6 +3,7 @@ package ext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 )
@@ -58,8 +59,104 @@ type PersonalTodoListResult struct {
 // consumed by independent extension and module domains.
 func (c *HubHTTPClient) ListPersonalTodoItems(ctx context.Context) (PersonalTodoListResult, error) {
 	var res PersonalTodoListResult
-	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/modules/personal-todos/items", nil, nil, &res); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, personalTodoItemsPath, nil, nil, &res); err != nil {
 		return PersonalTodoListResult{}, err
 	}
 	return res, nil
+}
+
+const personalTodoItemsPath = "/api/v1/modules/personal-todos/items"
+
+// PersonalTodoStep is one checkable step in a personal item's checklist.
+type PersonalTodoStep struct {
+	ID    string `json:"id,omitempty"`
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+}
+
+// CreatePersonalTodoItemRequest is the body of
+// POST /api/v1/modules/personal-todos/items. It owns the personal calendar
+// and checklist fields that Core tasks deliberately do not carry.
+type CreatePersonalTodoItemRequest struct {
+	Title     string             `json:"title"`
+	Notes     string             `json:"notes,omitempty"`
+	DueAt     *time.Time         `json:"due_at,omitempty"`
+	DueDate   string             `json:"due_date,omitempty"`
+	RemindAt  *time.Time         `json:"remind_at,omitempty"`
+	Priority  *string            `json:"priority,omitempty"`
+	Section   *string            `json:"section,omitempty"`
+	Checklist []PersonalTodoStep `json:"checklist,omitempty"`
+}
+
+// UpdatePersonalTodoItemRequest is the body of
+// PATCH /api/v1/modules/personal-todos/items/{id}. Nil fields are unchanged.
+// Date strings are RFC3339 for DueAt/RemindAt and YYYY-MM-DD for DueDate; an
+// empty string clears that field where the hub accepts it. Done completes or
+// reopens the item. Checklist replaces the list when non-nil.
+type UpdatePersonalTodoItemRequest struct {
+	Title     *string             `json:"title,omitempty"`
+	Notes     *string             `json:"notes,omitempty"`
+	Done      *bool               `json:"done,omitempty"`
+	DueAt     *string             `json:"due_at,omitempty"`
+	DueDate   *string             `json:"due_date,omitempty"`
+	RemindAt  *string             `json:"remind_at,omitempty"`
+	Priority  *string             `json:"priority,omitempty"`
+	Section   *string             `json:"section,omitempty"`
+	Checklist *[]PersonalTodoStep `json:"checklist,omitempty"`
+}
+
+type personalTodoItemEnvelope struct {
+	Item *PersonalTodo `json:"item"`
+}
+
+// GetPersonalTodoItem fetches one personal checklist item via
+// GET /api/v1/modules/personal-todos/items/{id}. The route is owner-only;
+// scoped extensions can read the collection but not individual items.
+func (c *HubHTTPClient) GetPersonalTodoItem(ctx context.Context, itemID string) (PersonalTodo, error) {
+	escaped, err := escapePathID("personal todo item", itemID)
+	if err != nil {
+		return PersonalTodo{}, err
+	}
+	var env personalTodoItemEnvelope
+	if err := c.doJSON(ctx, http.MethodGet, personalTodoItemsPath+"/"+escaped, nil, nil, &env); err != nil {
+		return PersonalTodo{}, err
+	}
+	if env.Item == nil {
+		return PersonalTodo{}, errors.New("ext: hub response missing personal todo item")
+	}
+	return *env.Item, nil
+}
+
+// CreatePersonalTodoItem creates one personal checklist item via
+// POST /api/v1/modules/personal-todos/items. The route requires the owner's
+// full credential while the module's restricted extension write admission is
+// pending.
+func (c *HubHTTPClient) CreatePersonalTodoItem(ctx context.Context, req CreatePersonalTodoItemRequest) (PersonalTodo, error) {
+	var env personalTodoItemEnvelope
+	if err := c.doJSON(ctx, http.MethodPost, personalTodoItemsPath, nil, req, &env); err != nil {
+		return PersonalTodo{}, err
+	}
+	if env.Item == nil {
+		return PersonalTodo{}, errors.New("ext: hub response missing personal todo item")
+	}
+	return *env.Item, nil
+}
+
+// UpdatePersonalTodoItem edits one personal checklist item via
+// PATCH /api/v1/modules/personal-todos/items/{id}. The route requires the
+// owner's full credential while the module's restricted extension write
+// admission is pending.
+func (c *HubHTTPClient) UpdatePersonalTodoItem(ctx context.Context, itemID string, req UpdatePersonalTodoItemRequest) (PersonalTodo, error) {
+	escaped, err := escapePathID("personal todo item", itemID)
+	if err != nil {
+		return PersonalTodo{}, err
+	}
+	var env personalTodoItemEnvelope
+	if err := c.doJSON(ctx, http.MethodPatch, personalTodoItemsPath+"/"+escaped, nil, req, &env); err != nil {
+		return PersonalTodo{}, err
+	}
+	if env.Item == nil {
+		return PersonalTodo{}, errors.New("ext: hub response missing personal todo item")
+	}
+	return *env.Item, nil
 }

@@ -4,8 +4,7 @@ import Testing
 
 /// The Apple Watch follows the hub's recording module through the iPhone (#15214, docs/apple/recording.md「With the hub's
 /// recording module off (#15214)」): the phone's word travels in the WatchConnectivity application context as one new
-/// key, a closed type with an unknown case on both sides. Absent, allowed and unknown leave the watch as it was; only
-/// `off` takes the starts and the marks away, and a recording that already runs can still be stopped.
+/// key. Only an explicit grant enables starts and marks; stopping remains available.
 @MainActor struct WatchRecordingModuleOffTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -39,32 +38,32 @@ import Testing
             #expect(PhoneRecordingAllowance(context: ctx[PhoneRecordingAllowance.contextKey]) == allowance)
         }
         #expect(PhoneRecordingAllowance.contextKey == "recordingModule", "the key is the contract: never renamed")
-        #expect(PhoneRecordingAllowance.allowedWire == "allowed" && PhoneRecordingAllowance.offWire == "off")
+        #expect(PhoneRecordingAllowance.allowedWire == "loaded" && PhoneRecordingAllowance.offWire == "off")
     }
 
-    /// Old phone, new watch: the key is absent, which means allowed (as no hello means the module is on).
-    @Test func anAbsentKeyMeansAllowed() throws {
-        #expect(PhoneRecordingAllowance(context: nil) == .allowed)
-        #expect(PhoneRecordingAllowance(wire: nil) == .allowed)
+    /// Old phone, new watch: the key is absent, so the phone has not granted access.
+    @Test func anAbsentKeyMeansOff() throws {
+        #expect(PhoneRecordingAllowance(context: nil) == .off)
+        #expect(PhoneRecordingAllowance(wire: nil) == .off)
         let (store, name) = try defaults()
         defer { store.removePersistentDomain(forName: name) }
-        #expect(PhoneRecordingAllowance.stored(in: store) == .allowed, "before any phone said anything")
+        #expect(PhoneRecordingAllowance.stored(in: store) == .off, "before any phone said anything")
         // The old phone's context: the keys it always sent, nothing about the module.
         let old: [String: Any] = ["recordingRolling": true, RecordingDayContract.phoneKey: 1, "summary": Data()]
         #expect(WatchPhoneCapabilities.storeRecording(old, full: true, in: store) == 0)
         #expect(store.object(forKey: PhoneRecordingAllowance.storeKey) == nil)
-        #expect(WatchRecordingOffers(.stored(in: store)) == WatchRecordingOffers(.allowed))
+        #expect(WatchRecordingOffers(.stored(in: store)) == WatchRecordingOffers(.off))
     }
 
     /// A word from a newer phone that this build doesn't know, or a value that is no string: kept as unknown, treated
-    /// as allowed, never as off, and never a failure.
-    @Test func anUnknownValueIsAllowedNeverOff() throws {
+    /// as read-only, and never a failure.
+    @Test func anUnknownValueIsReadOnly() throws {
         let newer = PhoneRecordingAllowance(context: "read_only")
-        #expect(newer == .unknown("read_only") && newer.offersWrites && newer.wire == "read_only")
+        #expect(newer == .unknown("read_only") && !newer.offersWrites && newer.wire == "read_only")
         for odd in [true, false, 0, 2, Data(), ["off"], NSNull(), ""] as [Any] {
             let read = PhoneRecordingAllowance(context: odd)
-            #expect(read != .off && read.offersWrites, "\(odd)")
-            #expect(WatchRecordingOffers(read) == WatchRecordingOffers(.allowed), "\(odd)")
+            #expect(read != .off && !read.offersWrites, "\(odd)")
+            #expect(WatchRecordingOffers(read) == WatchRecordingOffers(.off), "\(odd)")
         }
         #expect(PhoneRecordingAllowance(context: "OFF") == .unknown("OFF"), "only the exact word is off")
         let (store, name) = try defaults()
@@ -72,7 +71,7 @@ import Testing
         #expect(WatchPhoneCapabilities.storeRecording([PhoneRecordingAllowance.contextKey: "read_only"], full: true, in: store) == 1)
         #expect(PhoneRecordingAllowance.stored(in: store) == .unknown("read_only"), "kept as it came")
         #expect(WatchPhoneCapabilities.storeRecording([PhoneRecordingAllowance.contextKey: false], full: true, in: store) == 1)
-        #expect(PhoneRecordingAllowance.stored(in: store).offersWrites)
+        #expect(!PhoneRecordingAllowance.stored(in: store).offersWrites)
     }
 
     /// New phone, old watch: the new key is one more entry beside the ones an older watch reads, all of which keep
@@ -98,7 +97,7 @@ import Testing
 
     /// The watch keeps the phone's last word, in its own defaults and the App Group's (the complication), writes only
     /// on a change, and a full context without the key (the phone went back to an older build, or another phone)
-    /// returns it to allowed. A pairing push or a reply, which carry part of the context, remove nothing.
+    /// removes the grant. A pairing push or a reply, which carry part of the context, remove nothing.
     @Test func theWatchKeepsTheLastWordAndFollowsEveryChange() throws {
         let (store, name) = try defaults()
         let (group, groupName) = try defaults()
@@ -110,27 +109,30 @@ import Testing
         #expect(WatchPhoneCapabilities.storeRecording(["configs": Data()], full: false, in: store, group: group) == 0)
         #expect(PhoneRecordingAllowance.stored(in: store) == .off, "a partial context removes nothing")
         // The phone picked another hub, or its hub's module came back.
-        let on: [String: Any] = ["recordingRolling": true, PhoneRecordingAllowance.contextKey: "allowed"]
+        let legacy: [String: Any] = [PhoneRecordingAllowance.contextKey: "allowed"]
+        #expect(WatchPhoneCapabilities.storeRecording(legacy, full: true, in: store, group: group) == 1)
+        #expect(!PhoneRecordingAllowance.stored(in: store).offersWrites)
+        let on: [String: Any] = ["recordingRolling": true, PhoneRecordingAllowance.contextKey: PhoneRecordingAllowance.allowedWire]
         #expect(WatchPhoneCapabilities.storeRecording(on, full: true, in: store, group: group) == 1)
         #expect(PhoneRecordingAllowance.stored(in: store) == .allowed && PhoneRecordingAllowance.stored(in: group) == .allowed)
         #expect(WatchPhoneCapabilities.storeRecording(off, full: true, in: store, group: group) == 1)
         #expect(WatchPhoneCapabilities.storeRecording(["recordingRolling": true], full: true, in: store, group: group) == 1)
-        #expect(store.object(forKey: PhoneRecordingAllowance.storeKey) == nil && PhoneRecordingAllowance.stored(in: group) == .allowed)
+        #expect(store.object(forKey: PhoneRecordingAllowance.storeKey) == nil && PhoneRecordingAllowance.stored(in: group) == .off)
         #expect(WatchSync.phoneRecordingKey == PhoneRecordingAllowance.storeKey)
-        #expect(PhoneRecordingAllowance.stored(in: nil) == .allowed, "no App Group (an unsigned build): the face stays as it was")
+        #expect(PhoneRecordingAllowance.stored(in: nil) == .off, "no App Group (an unsigned build): the face stays as it was")
     }
 
     // MARK: What the watch offers
 
     /// Off: no start and no marks, and the line; what stops the microphone or erases the user's own audio stays.
-    /// Allowed, absent and unknown: everything, and no line.
-    @Test func controlsAreHiddenOnlyWhenOff() {
+    /// Only an explicit grant offers writes.
+    @Test func controlsRequireAnExplicitGrant() {
         let off = WatchRecordingOffers(.off)
-        #expect(!off.starts && !off.marks && off.saysOff && off.stopsAndErases)
-        for same in [PhoneRecordingAllowance.allowed, .unknown("later"), PhoneRecordingAllowance(context: nil)] {
-            let offers = WatchRecordingOffers(same)
-            #expect(offers.starts && offers.marks && !offers.saysOff && offers.stopsAndErases, "\(same)")
-        }
+        #expect(!off.starts && !off.marks && off.saysOff && !off.erases)
+        #expect(WatchRecordingOffers(.unknown("later")) == off)
+        #expect(WatchRecordingOffers(.init(context: nil)) == off)
+        let offers = WatchRecordingOffers(.allowed)
+        #expect(offers.starts && offers.marks && !offers.saysOff && offers.erases)
     }
 
     /// All-day recording: nothing starts or continues from stopped while off, whoever asks (the phone's switch
@@ -148,25 +150,22 @@ import Testing
         #expect(AllDayAlertPolicy.listed(.moduleOff, state: .stopped), "Stop for Today still ends the wish")
     }
 
-    /// A recording that already runs when the module goes off is not lost: its page keeps its controls (the access it
-    /// started with), so it can be paused, continued, stopped and saved; only the marks go (`WatchRecordingOffers`).
+    /// Keep the page available to stop and save an ongoing recording, without editing history.
     @Test func aRunningRecordingCanStillBeStopped() {
         for state in [AllDaySnapshot.State.recording, .paused, .interrupted] {
             #expect(AllDayAlertPolicy.access(phoneDay: 1, state: state, recording: .off) == .ready, "\(state)")
             #expect(AllDayAlertPolicy.access(phoneDay: nil, state: state, recording: .off) == .ready, "\(state)")
         }
-        #expect(WatchRecordingOffers(.off).stopsAndErases && !WatchRecordingOffers(.off).marks)
+        #expect(!WatchRecordingOffers(.off).erases && !WatchRecordingOffers(.off).marks)
     }
 
-    /// Allowed, absent and unknown: the policy answers exactly as before the allowance existed.
+    /// Explicitly allowed: the policy answers exactly as before the allowance existed.
     @Test func allDayIsUnchangedWhenAllowed() {
         let states: [AllDaySnapshot.State] = [.off, .recording, .paused, .interrupted, .stopped]
         for state in states {
             for phoneDay in [nil, 0, 1, 2] as [Int?] {
                 let before = AllDayAlertPolicy.access(phoneDay: phoneDay, state: state)
-                for same in [PhoneRecordingAllowance.allowed, .unknown("later")] {
-                    #expect(AllDayAlertPolicy.access(phoneDay: phoneDay, state: state, recording: same) == before)
-                }
+                #expect(AllDayAlertPolicy.access(phoneDay: phoneDay, state: state, recording: .allowed) == before)
                 #expect(before != .moduleOff)
                 #expect(AllDayAlertPolicy.listed(before, state: state) == (before != .hidden))
                 #expect(AllDayAlertPolicy.mayStart(before, askedByPhone: true))

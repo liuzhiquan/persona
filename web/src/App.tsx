@@ -58,15 +58,16 @@ import { CloseAgentLauncher } from "./views/shell/overlays/CloseAgentLauncher";
 import { CloseSpaceHost } from "./views/shell/overlays/CloseSpaceHost";
 import { WorktreeActionsHost } from "./views/WorktreeActions";
 import { openWorktreeActions } from "./lib/worktree-actions";
+import { stagedNewAgentLabOn, stagedNewAgentRouteNode } from "./pages/staged-new-agent/StagedNewAgentEntry";
 import { selectWorkspace } from "./lib/workspace-selection";
 import { locateInSidebar, onSidebarLocate, setAgentGrouping, sidebarLocateTarget } from "./lib/sidebar-api";
 import type { WorkspaceTarget } from "./lib/workspace-target";
 import { ForwardHost } from "./views/shell/chat/ForwardHost";
-import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent";
+import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent-open";
 import { closeHelp, useHelpOpen } from "./lib/shortcut-help";
 import { closePalette, openPalette, usePalette } from "./lib/palette";
 import { revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
-import { useMacChromeMode } from "./lib/mac-chrome";
+import { useShellChromeMode } from "./lib/mac-chrome";
 import { useSidebarTransition, type MacContourDriver, type SidebarMode, preloadSidebarMotion } from "./lib/sidebar-transition";
 import { MacBayTools, MacMainContour } from "./views/shell/overlays/MacChrome";
 import { SIDEBAR_LABEL, useShortcuts } from "./lib/use-shortcuts";
@@ -576,16 +577,28 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const layout = useLayout();
   const [newAgent, setNewAgent] = useState(false);
   const [preset, setPreset] = useState<NewAgentPreset | null>(null);
+  const [stagedRev, setStagedRev] = useState(0);
+  const [drawer, setDrawer] = useState(false);
+  const openAgentLauncher = useCallback((p: NewAgentPreset | null = null) => {
+    setPreset(p);
+    if (stagedNewAgentLabOn() && !p?.workSession) {
+      setDrawer(false);
+      setStagedRev((n) => n + 1);
+      navigate({ name: "agent-new" });
+      return;
+    }
+    setNewAgent(true);
+  }, []);
   useEffect(() => preloadPages(), []);
   useEffect(() => preloadCloseout(), []);
-  useEffect(() => onOpenNewAgent((p) => {
-    setPreset(p);
-    setNewAgent(true);
-  }), []);
-  const openNewAgent = useCallback(() => setNewAgent(true), []);
+  useEffect(() => onOpenNewAgent(openAgentLauncher), [openAgentLauncher]);
+  const openNewAgent = useCallback(() => openAgentLauncher(null), [openAgentLauncher]);
   useEffect(() => {
-    if (newAgent) void StartingAgent.preload().catch(() => {});
-  }, [newAgent]);
+    if (newAgent || route.name === "agent-new") void StartingAgent.preload().catch(() => {});
+  }, [newAgent, route.name]);
+  useEffect(() => {
+    if (!newAgent && route.name !== "agent-new") setPreset(null);
+  }, [newAgent, route.name]);
   const closeNewAgent = useCallback(() => {
     setNewAgent(false);
     setPreset(null);
@@ -600,7 +613,6 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   useEffect(() => {
     if (narrow) void ToastLift.preload().catch(() => {});
   }, [narrow]);
-  const [drawer, setDrawer] = useState(false);
   const toggle = useCallback(() => setDrawer((d) => !d), []);
   const close = useCallback(() => setDrawer(false), []);
   // The scrim leaves the page once it has faded out (#2102): kept there at opacity 0, iOS took its colour (the page's
@@ -626,7 +638,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     if (!on) peekMuted.current = false;
     else if (!peekMuted.current) setPeek(true);
   }, []);
-  const macChrome = useMacChromeMode();
+  const macChrome = useShellChromeMode();
   const macWindowed = macChrome === "windowed" && !narrow;
   const sidebarMode: SidebarMode = rail ? "rail" : sidebarShown(layout) ? "expanded" : "hidden";
   const macBay = macWindowed ? sidebarMode : undefined;
@@ -784,7 +796,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const title =
     inWorkView(route) || route.name === "terminal" ? t("work-entry.title") : route.name === "shell" ? t("sidebar.nav_shell") : pane ? agentTitle || "Agent" : route.name === "persona" ? "Persona" : route.name === "persona-new" ? t("app.title_new_chat") : route.name === "history" ? t("app.title_history") : route.name === "module" ? moduleTitle(route) ?? t("app.title_home") : route.name === "track" ? trackTitle || t("app.title_space") : route.name === "track-new" ? t("app.title_new_space") : route.name === "profile" ? t("app.title_profile") : route.name === "inbox" ? t("app.title_inbox") : route.name === "messages" ? t("app.title_messages") : route.name === "starred" ? t("starred.title") : route.name === "published" ? t("sidebar.nav_published")
       : route.name === "request" ? t("app.title_request") : route.name === "routines" ? t("app.title_routines") : route.name === "kb" ? t("app.title_kb") : route.name === "workspace-board" ? t("app.title_workspace_board") : route.name === "todos" ? t("app.title_todos") : route.name === "tasks" ? t("sidebar.nav_tasks") : route.name === "machines" ? t("app.title_machines") : route.name === "machine" ? titleMachine || t("app.title_machines") : route.name === "space" ? onMachineTitle(homeSpace ? t("lib-terminals.my_terminals") : route.space, titleMachine) : route.name === "settings" || route.name === "lark-oauth" ? t("app.title_settings") : route.name === "authorize-browser" ? t("app.title_authorize_browser")
-      : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "split" ? t("app.title_split") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "ext-terminal" ? route.target : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "review-center" ? t("app.title_reviews") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
+      : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-new" ? t("sidebar.new_agent") : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "split" ? t("app.title_split") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "ext-terminal" ? route.target : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "review-center" ? t("app.title_reviews") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
 
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree
@@ -874,13 +886,16 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     case "tasks":
       main = route.conversation || route.direction
         ? <ScopedTasksPage route={route} onToggleSidebar={toggle} />
-        : <TasksBasicPage selectedId={route.id} manager={route.manager} onToggleSidebar={toggle} />;
+        : <TasksBasicPage selectedId={route.id} manager={route.manager} standalone={route.standalone} onToggleSidebar={toggle} />;
       break;
     case "agents":
       main = <AgentsView key={route.id ?? ""} id={route.id} onToggleSidebar={toggle} />;
       break;
     case "agent-list":
       main = <AgentsPage route={route} onToggleSidebar={toggle} onNewAgent={openNewAgent} workspaceActions={workspaceActions} />;
+      break;
+    case "agent-new":
+      main = stagedNewAgentRouteNode({ onToggleSidebar: toggle, preset, presetRev: stagedRev, onClose: closeNewAgent });
       break;
     case "agent-archives":
       main = <AgentArchives onToggleSidebar={toggle} />;

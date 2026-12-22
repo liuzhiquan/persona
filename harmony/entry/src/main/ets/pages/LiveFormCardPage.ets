@@ -6,6 +6,7 @@ import type {
 import { parseLiveFormCardState } from '../core/LockScreenLiveFormState';
 import { buildXiaoYiRouteUri, createXiaoYiRoute } from '../core/XiaoYiRoutes';
 import { Colors } from '../design/Colors';
+import { formatCount } from '../core/LocalePluralize';
 import { Strings, tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Wire } from '../models/Wire';
@@ -100,7 +101,7 @@ struct LiveFormCardPage {
         if (this.state.watchesCount > 0) {
           Column() {
             this.statusBadge(
-              tr('xy2_liveform_watches_count').replace('{count}', String(this.state.watchesCount)),
+              formatCount(tr, 'xy2_liveform_watches_count_one', 'xy2_liveform_watches_count', this.state.watchesCount),
               Colors.teal,
               Colors.tealWash
             )

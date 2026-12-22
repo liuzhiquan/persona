@@ -11,12 +11,12 @@ import type { TurnChangedFile, TurnChangeSet } from '../core/WorkPresentation';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
-import { Symbols } from '../design/Symbols';
+import { darkElevationSpec } from '../core/VisualAccessibilityAudit';
 import { Tokens } from '../design/Tokens';
 import type { ClientModel } from '../models/ClientModel';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
-import { WorkspacePatch } from './WorkspacePatch';
+import { patchScrollCue, WorkspacePatch } from './WorkspacePatch';
 
 /**
  * Multi-file turn changes review sheet driven by `GET /api/v1/machines/{mid}/git/review`,
@@ -40,6 +40,18 @@ export struct TurnReviewSheet {
   @Local private errorText: string = '';
   @Local private reviewFiles: GitReviewFile[] = [];
   private loadSeq: number = 0;
+  @Local private patchViewport: number = 0;
+
+  @Computed get currentPatch(): string {
+    const file = this.matchingReviewFile(this.currentChangeFile());
+    return file ? gitReviewFilePatch(file) : '';
+  }
+
+  @Local private patchWidth: number = 0;
+
+  @Computed get widePatch(): boolean {
+    return this.patchViewport > 0 && this.patchWidth > this.patchViewport;
+  }
 
   aboutToAppear(): void {
     this.selectInitialFile();
@@ -209,7 +221,7 @@ export struct TurnReviewSheet {
   build() {
     Column({ space: Tokens.spaceS }) {
       Row({ space: Tokens.spaceS }) {
-        Column({ space: 2 }) {
+        Column({ space: Tokens.spaceXxs }) {
           Text(tr('turn_review_title'))
             .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('cardTitle'))
@@ -226,7 +238,6 @@ export struct TurnReviewSheet {
 
         if (this.currentChangeFile()) {
           Button(tr('turn_review_open_file'), { type: ButtonType.Capsule })
-            .constraintSize({ minHeight: Tokens.controlBar })
             .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
@@ -240,15 +251,23 @@ export struct TurnReviewSheet {
                 this.onOpenFile(target.path);
               }
             })
+            .constraintSize({ minHeight: Tokens.controlBar, maxWidth: '42%' })
             .id('turn_review.header.open_file')
         }
         Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark')).fontSize('16vp').fontColor([Colors.ink])
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize('16vp').fontColor([Colors.ink]).accessibilityLevel('no')
+          }.width('100%').height('100%')
         }
         .width(Tokens.controlBar)
         .height(Tokens.controlBar)
+        .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
+        .flexShrink(0)
         .padding(0)
         .backgroundColor(Colors.control)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(darkElevationSpec(this.env.dark).borderWidthVp),
+          color: PhoneStyle.floatingBorder(this.env.dark), radius: Tokens.radiusCapsule })
+        .shadow(PhoneStyle.floatingElevation(this.env.dark))
         .accessibilityText(tr('close'))
         .onClick((): void => this.onClose())
         .id('turn_review.close')
@@ -343,14 +362,18 @@ export struct TurnReviewSheet {
                     })
                     .id('turn_review.load_single')
                 }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.spaceM).backgroundColor(Colors.surface).borderRadius(Tokens.radiusCard)
-              } else if (gitReviewFilePatch(this.matchingReviewFile(this.currentChangeFile())!)) {
-                WorkspacePatch({
-                  patch: gitReviewFilePatch(this.matchingReviewFile(this.currentChangeFile())!),
-                  fileOnly: true,
-                  compact: true
-                })
-                  .width('100%')
-                  .layoutWeight(1)
+              } else if (this.currentPatch) {
+                Stack({ alignContent: Alignment.End }) {
+                  WorkspacePatch({
+                    patch: this.currentPatch, fileOnly: true, compact: true, showOverflowCue: false,
+                    onPatchWidth: (width: number): void => { this.patchWidth = width; }
+                  }).width('100%').height('100%')
+                  if (this.widePatch) {
+                    patchScrollCue()
+                  }
+                }
+                .width('100%').layoutWeight(1).backgroundColor(Colors.codeCanvas)
+                .onAreaChange((_before: Area, area: Area): void => { this.patchViewport = Number(area.width); })
               } else {
                 this.openFileBanner(this.currentChangeFile()!, tr('turn_review_no_hunks'))
               }
@@ -367,7 +390,7 @@ export struct TurnReviewSheet {
     }
     .width('100%')
     .height('100%')
-    .padding(Tokens.page)
+    .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.page, bottom: Tokens.page })
     .backgroundColor(Colors.sheetBackground)
     .id('turn_review.sheet')
   }

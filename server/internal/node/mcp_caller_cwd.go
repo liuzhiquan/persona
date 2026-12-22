@@ -26,7 +26,6 @@ func (n *Node) mcpCallerCwdIn(pids []int, session string) string {
 	if session == "" {
 		return ""
 	}
-	type caller struct{ session, cwd string }
 	roots := map[int]localext.CallerRoot{}
 	n.mu.Lock()
 	add := func(id string, p *assistantProc) {
@@ -57,6 +56,11 @@ func (n *Node) mcpCallerCwdIn(pids []int, session string) string {
 		add(n.spare.id, n.spare)
 	}
 	n.mu.Unlock()
+	n.cursor.roots.CollectCallerRoots(n.cursorACPEnabled(), func(pid int, sid, cwd, start string) {
+		if _, exists := roots[pid]; !exists && (start == "" || procStartMarkOf(pid) == start) {
+			roots[pid] = localext.NewCallerRoot(sid, cwd)
+		}
+	})
 	return localext.ResolveCallerCwd(pids, roots, session, func(key string) string {
 		return n.canonicalAssistantSession(n.resolveAssistantKey(key))
 	})

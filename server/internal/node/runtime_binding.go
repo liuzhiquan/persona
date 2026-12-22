@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -33,6 +34,7 @@ type runtimeEndpoint interface {
 	ensureAgyDesktopMCPForRuntime()
 	releaseClaimedCodex()
 	cursorDefaultPermissionMode() string
+	cursorBridgeHost() cursor.AssistantBridgeHost
 	runtimeAsk(context.Context, *runtimeConn, json.RawMessage) (any, error)
 	runtimeTools(context.Context, *runtimeRegistry, *runtimeConn, json.RawMessage) (any, error)
 	callRuntimeTool(context.Context, *runtimeRegistry, *runtimeConn, runtimeToolCall) (any, error)

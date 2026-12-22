@@ -209,7 +209,7 @@ import PersonaWire
             return Data(#"{"id":"x","revision":\#(revision),"status":"stored","attendance":"\#(role)"}"#.utf8)
         }
         let client = hub.client
-        let sync = RecordingSync(library: lib, api: { client })
+        let sync = RecordingSync(library: lib, api: { client }, recording: { .on })
         sync.onAttendanceStored = { stored.ids.append($0) }
         await sync.syncNow()
         let request = try #require(hub.sent("PUT", put).last)

@@ -10,6 +10,7 @@ import persona.core.contracts.generated.UIPlacementAdoptRecommendation
 import persona.core.contracts.generated.UIPlacementBinding
 import persona.core.contracts.generated.UIPlacementBucket
 import persona.core.contracts.generated.UIPlacementClearOverride
+import persona.core.contracts.generated.UIPlacementConfirmation
 import persona.core.contracts.generated.UIPlacementEntry
 import persona.core.contracts.generated.UIPlacementEntryChoices
 import persona.core.contracts.generated.UIPlacementEntryVariantID
@@ -22,11 +23,13 @@ import persona.core.contracts.generated.UIPlacementLeaf
 import persona.core.contracts.generated.UIPlacementManagerID
 import persona.core.contracts.generated.UIPlacementOwnerKind
 import persona.core.contracts.generated.UIPlacementOwnerRef
+import persona.core.contracts.generated.UIPlacementPatch
 import persona.core.contracts.generated.UIPlacementRecommendation
 import persona.core.contracts.generated.UIPlacementRegionID
 import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementSlotID
+import persona.core.contracts.generated.UIPlacementTarget
 import persona.core.contracts.generated.UIPlacementVariantID
 import persona.core.contracts.generated.UIPlacementVisibility
 
@@ -37,9 +40,12 @@ class UIPlacementOverallRecommendationPlanTest {
     private val global = UIPlacementScope("global")
     private val form = UIPlacementScope("compact")
     private val client = UIPlacementScope("android:compact")
+    private val regularForm = UIPlacementScope("regular")
+    private val regularClient = UIPlacementScope("android:regular")
 
     private val headerRegion = UIPlacementRegionID("core/conversation.header")
     private val composerRegion = UIPlacementRegionID("core/composer.actions")
+    private val processRegion = UIPlacementRegionID("core/message.process-blocks")
     private val webRegion = UIPlacementRegionID("core/web.sidebar")
 
     private val first = UIPlacementID("core/conversation.first")
@@ -48,6 +54,7 @@ class UIPlacementOverallRecommendationPlanTest {
     private val varianted = UIPlacementID("core/conversation.variant")
     private val fresh = UIPlacementID("core/conversation.fresh")
     private val composerAction = UIPlacementID("core/composer.model")
+    private val backgroundActivity = UIPlacementID("core/message.background-activity")
 
     private fun entry(
         id: UIPlacementID,
@@ -111,6 +118,25 @@ class UIPlacementOverallRecommendationPlanTest {
         defaultRowUnits = 1,
         anchors = UIPlacementIndentAnchor.ALL,
         defaultAnchor = UIPlacementIndentAnchor.Disclosure,
+    )
+
+    private fun backgroundSnapshot(
+        overrides: List<UIPlacementBucket> = emptyList(),
+        baselineVisibility: UIPlacementVisibility = UIPlacementVisibility.Pinned,
+    ) = snapshot(
+        recommendation = listOf(
+            bucket(
+                global, processRegion,
+                entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden)),
+            ),
+        ),
+        baseline = listOf(
+            bucket(
+                global, processRegion,
+                entries = listOf(entry(backgroundActivity, baselineVisibility)),
+            ),
+        ),
+        overrides = overrides,
     )
 
     @Test fun aggregatesEveryApplicableLeafAndMarksOnlyExactScopeOverrides() {
@@ -356,6 +382,325 @@ class UIPlacementOverallRecommendationPlanTest {
         assertEquals(UIPlacementLeaf.Order, (patch.operations[1] as UIPlacementClearOverride).leaf)
     }
 
+    @Test fun backgroundActivityAdoptsAtGlobalForEitherAndroidFormFactor() {
+        val snapshot = backgroundSnapshot()
+
+        for (scope in listOf(client, regularClient)) {
+            val plan = planOverallLayoutAdoption(snapshot, scope)
+            val change = plan.changes.single()
+            assertEquals(backgroundActivity, change.entryId)
+            assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+            assertEquals(global, change.target.scope)
+            assertFalse(change.overwritesUserOverride)
+            assertTrue(change.defaultSelected)
+
+            val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+            val adoption = patch.operations.single() as UIPlacementAdoptRecommendation
+            assertEquals(listOf(global), adoption.confirmed.map { it.target.scope })
+            assertEquals(backgroundActivity, adoption.confirmed.single().target.id)
+        }
+    }
+
+    @Test fun backgroundActivityGlobalOverrideIsAnOptInReplacementAndClearedInTheSameBatch() {
+        val snapshot = backgroundSnapshot(
+            overrides = listOf(
+                bucket(
+                    global, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+                ),
+            ),
+        )
+        val plan = planOverallLayoutAdoption(snapshot, client)
+        val change = plan.changes.single()
+
+        assertEquals(global, change.target.scope)
+        assertTrue(change.overwritesUserOverride)
+        assertFalse(change.defaultSelected)
+
+        val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+        assertEquals(2, patch.operations.size)
+        val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+        assertEquals(global, adoption.confirmed.single().target.scope)
+        val clear = patch.operations[1] as UIPlacementClearOverride
+        assertEquals(global, clear.target.scope)
+        assertEquals(backgroundActivity, clear.target.id)
+        assertEquals(UIPlacementLeaf.Visibility, clear.leaf)
+    }
+
+    @Test fun backgroundActivityNarrowShadowsAreClearedForBothFormFactorsInOneAtomicBatch() {
+        val overrides = listOf(form, regularForm, client, regularClient).map { scope ->
+            bucket(
+                scope, processRegion,
+                entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+            )
+        }
+        val snapshot = backgroundSnapshot(overrides = overrides)
+        val expectedClearScopes = listOf(form, regularForm, client, regularClient)
+
+        for (scope in listOf(client, regularClient)) {
+            val plan = planOverallLayoutAdoption(snapshot, scope)
+            val change = plan.changes.single()
+            assertEquals(global, change.target.scope)
+            assertTrue(change.overwritesUserOverride)
+
+            val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+            assertEquals(1 + expectedClearScopes.size, patch.operations.size)
+            val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+            assertEquals(global, adoption.confirmed.single().target.scope)
+            val clears = patch.operations.drop(1).filterIsInstance<UIPlacementClearOverride>()
+            assertEquals(expectedClearScopes, clears.map { it.target.scope })
+            assertTrue(clears.all { it.target.id == backgroundActivity })
+        }
+    }
+
+    @Test fun legacyCatalogWithoutGlobalAndroidEntryFallsBackToClientScope() {
+        val clientRec = bucket(
+            client, processRegion,
+            entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden)),
+        )
+        val clientPinned = bucket(
+            client, processRegion,
+            entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+        )
+        val globalWeb = bucket(
+            global, processRegion,
+            entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden, hosts = listOf("web"))),
+        )
+        val cases = listOf(
+            // The old catalog only declares the entry at the client layer.
+            snapshot(recommendation = listOf(clientRec), baseline = listOf(clientPinned)),
+            // The old catalog's global entry hosts only web; Android is declared only at the client layer.
+            snapshot(recommendation = listOf(globalWeb, clientRec), baseline = listOf(clientPinned)),
+        )
+        for (snapshot in cases) {
+            val plan = planOverallLayoutAdoption(snapshot, client)
+            val change = plan.changes.single()
+            assertEquals(backgroundActivity, change.entryId)
+            assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+            assertEquals(client, change.target.scope)
+            assertEquals(
+                listOf(
+                    UIPlacementConfirmation(
+                        UIPlacementTarget(client, processRegion, backgroundActivity),
+                        UIPlacementLeaf.Visibility,
+                    ),
+                ),
+                change.confirmations,
+            )
+            assertTrue(change.confirmations.none { it.target.scope == global })
+            val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+            val adoption = patch.operations.single() as UIPlacementAdoptRecommendation
+            assertEquals(listOf(client), adoption.confirmed.map { it.target.scope })
+        }
+    }
+
+    @Test fun legacyCatalogGlobalVisibilityOrChoiceMismatchFallsBackToClientScope() {
+        val visibilityMismatch = snapshot(
+            recommendation = listOf(
+                bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+                bucket(form, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+            ),
+            baseline = listOf(
+                bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+            ),
+        )
+        val choiceMismatch = snapshot(
+            recommendation = listOf(
+                bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+            ),
+            baseline = listOf(
+                bucket(client, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+            ),
+            entryChoices = listOf(
+                UIPlacementEntryChoices(
+                    global, processRegion, backgroundActivity,
+                    visibilities = listOf(UIPlacementVisibility.Pinned),
+                ),
+                UIPlacementEntryChoices(
+                    client, processRegion, backgroundActivity,
+                    visibilities = listOf(UIPlacementVisibility.Hidden),
+                ),
+            ),
+        )
+        for (snapshot in listOf(visibilityMismatch, choiceMismatch)) {
+            val plan = planOverallLayoutAdoption(snapshot, client)
+            val change = plan.changes.single()
+            assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+            assertEquals(client, change.target.scope)
+            assertEquals(client, change.confirmations.single().target.scope)
+            assertTrue(change.confirmations.none { it.target.scope == global })
+        }
+    }
+
+    @Test fun staleNarrowBaselinesAreSyncedAfterGlobalConfirmation() {
+        val recommendation = listOf(
+            bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+        )
+        val narrowCases = listOf(
+            Triple(
+                client,
+                form,
+                bucket(form, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+            ),
+            Triple(
+                client,
+                client,
+                bucket(client, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+            ),
+            Triple(
+                regularClient,
+                regularClient,
+                bucket(
+                    regularClient, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned)),
+                ),
+            ),
+        )
+        for ((targetScope, expectedNarrowScope, staleNarrowBaseline) in narrowCases) {
+            for (globalStale in listOf(false, true)) {
+                val snapshot = snapshot(
+                    recommendation = recommendation,
+                    baseline = listOf(
+                        bucket(
+                            global, processRegion,
+                            entries = listOf(
+                                entry(
+                                    backgroundActivity,
+                                    if (globalStale) UIPlacementVisibility.Pinned else UIPlacementVisibility.Hidden,
+                                ),
+                            ),
+                        ),
+                        staleNarrowBaseline,
+                    ),
+                )
+                val plan = planOverallLayoutAdoption(snapshot, targetScope)
+                val change = plan.changes.single()
+                assertEquals(global, change.target.scope)
+                assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+                assertFalse(change.overwritesUserOverride)
+                assertTrue(change.defaultSelected)
+                assertEquals(
+                    listOf(global, expectedNarrowScope),
+                    change.confirmations.map { it.target.scope },
+                )
+                assertTrue(change.confirmations.all { it.target.id == backgroundActivity })
+                assertTrue(change.confirmations.all { it.leaf == UIPlacementLeaf.Visibility })
+
+                val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+                assertEquals(1, patch.operations.size)
+                assertEquals(2, (patch.operations.single() as UIPlacementAdoptRecommendation).confirmed.size)
+
+                val applied = applyPatch(snapshot, patch)
+                val replanned = planOverallLayoutAdoption(applied, targetScope)
+                assertTrue(replanned.changes.toString(), replanned.changes.isEmpty())
+            }
+        }
+    }
+
+    @Test fun bindingAdoptionAlsoSyncsStaleNarrowVisibilityBaseline() {
+        val recommendation = listOf(
+            bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+        )
+        val baseline = listOf(
+            bucket(
+                global, processRegion,
+                entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden, hosts = listOf("web"))),
+            ),
+            bucket(
+                client, processRegion,
+                entries = listOf(
+                    UIPlacementEntry(
+                        id = backgroundActivity,
+                        visibility = UIPlacementVisibility.Pinned,
+                    ),
+                ),
+            ),
+        )
+        val snapshot = snapshot(recommendation = recommendation, baseline = baseline)
+
+        val plan = planOverallLayoutAdoption(snapshot, client)
+        val change = plan.changes.single()
+        assertEquals(UIPlacementLeaf.Binding, change.leaf)
+        assertEquals(global, change.target.scope)
+        assertFalse(change.overwritesUserOverride)
+        assertEquals(
+            listOf(
+                UIPlacementConfirmation(
+                    UIPlacementTarget(global, processRegion, backgroundActivity),
+                    UIPlacementLeaf.Binding,
+                ),
+                UIPlacementConfirmation(
+                    UIPlacementTarget(client, processRegion, backgroundActivity),
+                    UIPlacementLeaf.Visibility,
+                ),
+            ),
+            change.confirmations,
+        )
+        val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+        assertEquals(1, patch.operations.size)
+        val applied = applyPatch(snapshot, patch)
+        assertTrue(planOverallLayoutAdoption(applied, client).changes.isEmpty())
+    }
+
+    @Test fun staleNarrowBaselinesWithUserOverridesRequireOptInAndMatchThePatchBudget() {
+        val recommendation = listOf(
+            bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+        )
+        val snapshot = snapshot(
+            recommendation = recommendation,
+            baseline = listOf(
+                bucket(global, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Hidden))),
+                bucket(form, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+                bucket(client, processRegion, entries = listOf(entry(backgroundActivity, UIPlacementVisibility.Pinned))),
+            ),
+            overrides = listOf(
+                bucket(
+                    global, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.More)),
+                ),
+                bucket(
+                    client, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.More)),
+                ),
+                bucket(
+                    regularClient, processRegion,
+                    entries = listOf(entry(backgroundActivity, UIPlacementVisibility.More)),
+                ),
+            ),
+        )
+
+        val plan = planOverallLayoutAdoption(snapshot, client)
+        val change = plan.changes.single()
+        assertEquals(global, change.target.scope)
+        assertEquals(UIPlacementLeaf.Visibility, change.leaf)
+        assertTrue(change.overwritesUserOverride)
+        assertFalse(change.defaultSelected)
+        assertEquals(
+            listOf(global, form, client),
+            change.confirmations.map { it.target.scope },
+        )
+        // The narrow confirmation clears the client override inside adoptLeaf; only the global and out-of-chain
+        // legacy overrides need explicit clear operations.
+        assertEquals(
+            listOf(
+                UIPlacementTarget(global, processRegion, backgroundActivity),
+                UIPlacementTarget(regularClient, processRegion, backgroundActivity),
+            ),
+            change.clearTargets,
+        )
+
+        val patch = buildOverallLayoutAdoptionEdit(plan, setOf(change.key))!!.patch(snapshot)
+        val adoption = patch.operations.first() as UIPlacementAdoptRecommendation
+        assertEquals(3, adoption.confirmed.size)
+        val clears = patch.operations.drop(1).filterIsInstance<UIPlacementClearOverride>()
+        assertEquals(2, clears.size)
+        assertEquals(1 + clears.size, patch.operations.size)
+        assertEquals(change.clearTargets, clears.map { it.target })
+
+        val applied = applyPatch(snapshot, patch)
+        assertTrue(planOverallLayoutAdoption(applied, client).changes.isEmpty())
+    }
+
     @Test fun legacyHubUnknownScopeAndMissingSnapshotFailClosed() {
         val legacy = snapshot(recommendation = emptyList(), digest = "")
         val oldHub = planOverallLayoutAdoption(legacy, client)
@@ -421,4 +766,144 @@ class UIPlacementOverallRecommendationPlanTest {
         id: UIPlacementID?,
         leaf: UIPlacementLeaf,
     ) = "${region.raw}:${id?.raw.orEmpty()}:${leaf.raw}"
+
+    private fun applyPatch(
+        snapshot: UIPlacementSnapshot,
+        patch: UIPlacementPatch,
+    ): UIPlacementSnapshot {
+        var current = snapshot
+        for (operation in patch.operations) {
+            when (operation) {
+                is UIPlacementAdoptRecommendation -> {
+                    for (confirmation in operation.confirmed) {
+                        current = applyConfirmation(current, confirmation)
+                    }
+                }
+                is UIPlacementClearOverride -> {
+                    require(operation.leaf == UIPlacementLeaf.Visibility) {
+                        "Unsupported clear leaf ${operation.leaf}"
+                    }
+                    current = clearOverrideVisibility(current, operation.target)
+                }
+                else -> error("Unsupported operation $operation")
+            }
+        }
+        return current
+    }
+
+    private fun applyConfirmation(
+        snapshot: UIPlacementSnapshot,
+        confirmation: UIPlacementConfirmation,
+    ): UIPlacementSnapshot {
+        val target = confirmation.target
+        val id = target.id ?: error("Missing entry id for $target")
+        val recommended = foldedEntry(snapshot.recommendation.baseline, target)
+            ?: error("No recommendation for $target")
+        return when (confirmation.leaf) {
+            UIPlacementLeaf.Binding -> {
+                val beforeVisibility = foldedEntry(snapshot.layout.baseline, target)?.visibility
+                updateBaseline(snapshot, target.scope, target.regionId) { entries ->
+                    entries.upsert(id) { entry ->
+                        entry.copy(
+                            binding = recommended.binding,
+                            visibility = if (beforeVisibility == null) {
+                                recommended.visibility
+                            } else {
+                                entry.visibility
+                            },
+                        )
+                    }
+                }
+            }
+            UIPlacementLeaf.Visibility -> {
+                val updated = updateBaseline(snapshot, target.scope, target.regionId) { entries ->
+                    entries.upsert(id) { entry ->
+                        entry.copy(visibility = recommended.visibility)
+                    }
+                }
+                clearOverrideVisibility(updated, target)
+            }
+            else -> error("Unsupported confirmation leaf ${confirmation.leaf}")
+        }
+    }
+
+    private fun foldedEntry(
+        buckets: List<UIPlacementBucket>,
+        target: UIPlacementTarget,
+    ): UIPlacementEntry? {
+        val id = target.id ?: return null
+        var merged: UIPlacementEntry? = null
+        for (layer in uiPlacementScopeLayers(target.scope)) {
+            val entry = buckets
+                .firstOrNull { it.scope == layer && it.regionId == target.regionId }
+                ?.entries.orEmpty()
+                .firstOrNull { it.id == id } ?: continue
+            merged = if (merged == null) entry else entry.copy(
+                binding = entry.binding ?: merged.binding,
+                visibility = entry.visibility ?: merged.visibility,
+                slot = entry.slot ?: merged.slot,
+                variant = entry.variant ?: merged.variant,
+            )
+        }
+        return merged
+    }
+
+    private fun clearOverrideVisibility(
+        snapshot: UIPlacementSnapshot,
+        target: UIPlacementTarget,
+    ): UIPlacementSnapshot =
+        updateOverrides(snapshot, target.scope, target.regionId) { entries ->
+            entries.mapNotNull { entry ->
+                if (entry.id != target.id) return@mapNotNull entry
+                entry.copy(visibility = null).takeUnless {
+                    it.binding == null && it.visibility == null && it.slot == null && it.variant == null
+                }
+            }
+        }
+
+    private fun updateBaseline(
+        snapshot: UIPlacementSnapshot,
+        scope: UIPlacementScope,
+        regionId: UIPlacementRegionID,
+        transform: (List<UIPlacementEntry>) -> List<UIPlacementEntry>,
+    ): UIPlacementSnapshot = snapshot.copy(
+        layout = snapshot.layout.copy(
+            baseline = updateBuckets(snapshot.layout.baseline, scope, regionId, transform),
+        ),
+    )
+
+    private fun updateOverrides(
+        snapshot: UIPlacementSnapshot,
+        scope: UIPlacementScope,
+        regionId: UIPlacementRegionID,
+        transform: (List<UIPlacementEntry>) -> List<UIPlacementEntry>,
+    ): UIPlacementSnapshot = snapshot.copy(
+        layout = snapshot.layout.copy(
+            overrides = updateBuckets(snapshot.layout.overrides, scope, regionId, transform),
+        ),
+    )
+
+    private fun updateBuckets(
+        buckets: List<UIPlacementBucket>,
+        scope: UIPlacementScope,
+        regionId: UIPlacementRegionID,
+        transform: (List<UIPlacementEntry>) -> List<UIPlacementEntry>,
+    ): List<UIPlacementBucket> {
+        val existing = buckets.firstOrNull { it.scope == scope && it.regionId == regionId }
+        val updated = (existing ?: UIPlacementBucket(scope = scope, regionId = regionId))
+            .copy(entries = transform(existing?.entries.orEmpty()))
+        return buckets.filterNot { it.scope == scope && it.regionId == regionId } + updated
+    }
+
+    private fun List<UIPlacementEntry>.upsert(
+        id: UIPlacementID,
+        transform: (UIPlacementEntry) -> UIPlacementEntry,
+    ): List<UIPlacementEntry> {
+        val index = indexOfFirst { it.id == id }
+        return if (index < 0) {
+            this + transform(UIPlacementEntry(id = id))
+        } else {
+            mapIndexed { position, entry -> if (position == index) transform(entry) else entry }
+        }
+    }
 }

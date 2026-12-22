@@ -336,7 +336,9 @@ func TestST4AssistantConversationRelayTools(t *testing.T) {
 					body := foldReplyBody(t, "st4-conversation-relay", true, reply)
 					_, advertised := impactListBytes(t, body)
 					for _, name := range []string{"conversation_send", "conversation_new", "ask_escalate", foldSearchTool, foldCallTool} {
-						want := name == foldSearchTool || name == foldCallTool || (name == "conversation_send" && len(override.folded) == 0)
+						want := name == foldSearchTool || name == foldCallTool ||
+							(name == "conversation_send" && len(override.folded) == 0) ||
+							(name == "ask_escalate" && (scene == toolfold.SceneMain || scene == toolfold.SceneLeader))
 						got := slices.ContainsFunc(advertised, func(tool map[string]any) bool { return tool["name"] == name })
 						if got != want {
 							t.Errorf("%s advertised directly = %v, want %v", name, got, want)
@@ -359,7 +361,12 @@ func TestST4AssistantConversationRelayTools(t *testing.T) {
 					if err := json.Unmarshal([]byte(text), &found); err != nil {
 						t.Fatalf("decode search reply: %v", err)
 					}
-					want := append([]string{"ask_escalate", "conversation_new"}, override.folded...)
+					want := []string{"conversation_new"}
+					if scene != toolfold.SceneMain && scene != toolfold.SceneLeader {
+						want = append(want, "ask_escalate")
+					}
+					want = append(want, override.folded...)
+					slices.Sort(want)
 					var names []string
 					for _, tool := range found.Tools {
 						names = append(names, tool.Name)

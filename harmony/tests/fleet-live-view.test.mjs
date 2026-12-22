@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 import { readFileSync } from 'node:fs';
 import {
   FLEET_LIVE_VIEW_ID,
@@ -33,14 +34,8 @@ registerHooks({
     if (specifier === '@kit.AbilityKit') return { url: 'liveview-test:ability', shortCircuit: true };
     if (specifier === '@ohos.wantAgent') return { url: 'liveview-test:want', shortCircuit: true };
     if (specifier.endsWith('/design/Strings')) return { url: 'liveview-test:strings', shortCircuit: true };
-    if (specifier.endsWith('/core/FleetLiveState')) {
-      return { url: new URL('../core/FleetLiveState.ts', context.parentURL).href, shortCircuit: true };
-    }
-    if (specifier.endsWith('/core/HubModules')) {
-      return { url: new URL('../core/HubModules.ts', context.parentURL).href, shortCircuit: true };
-    }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
-      return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     }
     return next(specifier, context);
   },

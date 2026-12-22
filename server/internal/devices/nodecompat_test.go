@@ -88,6 +88,14 @@ func TestNodeHasReadsOldFlagsForNodesFromBeforeTheHandshake(t *testing.T) {
 	if nodeHas(proto.NodeInfo{Version: "b1"}, nodeproto.AssistantStyleInstructions) || nodeHas(info, nodeproto.AssistantStyleInstructions) {
 		t.Fatal("a node that never announced assistant_style_instructions was taken to apply tone card text")
 	}
+	// Gzip node update came after the handshake: a pre-handshake node or one omitting it falls back to raw bytes.
+	if nodeHas(proto.NodeInfo{Version: "b1", NodeUpdate: true}, nodeproto.NodeUpdateGzip) || nodeHas(info, nodeproto.NodeUpdateGzip) {
+		t.Fatal("a node that never announced node_update_gzip_v1 was taken to accept gzip uploads")
+	}
+	info.Capabilities = append(info.Capabilities, nodeproto.NodeUpdateGzip)
+	if !nodeHas(info, nodeproto.NodeUpdateGzip) {
+		t.Fatal("an announced node_update_gzip_v1 was not read")
+	}
 	info.Capabilities = append(info.Capabilities, nodeproto.AssistantStyleInstructions)
 	if !nodeHas(info, nodeproto.AssistantStyleInstructions) {
 		t.Fatal("an announced assistant_style_instructions was not read")

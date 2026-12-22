@@ -18,6 +18,7 @@ import {
   parseAgentCardPayload
 } from '../core/AgentCardPayload';
 import { Colors } from '../design/Colors';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Wire } from '../models/Wire';
@@ -297,7 +298,7 @@ export struct AgentCardView {
           this.headerBadge(tr('xiaoyi_card_working').replace('{count}', String(this.card.workingCount)), Colors.working, Colors.workingWash)
         }.margin({ right: Tokens.gap, bottom: Tokens.fine })
         Column() {
-          this.headerBadge(tr('xiaoyi_card_needs_you').replace('{count}', String(this.card.pendingCount)), Colors.needs, Colors.needsWash)
+          this.headerBadge(formatCount(tr, 'xiaoyi_card_needs_you_one', 'xiaoyi_card_needs_you', this.card.pendingCount), Colors.needs, Colors.needsWash)
         }.margin({ bottom: Tokens.fine })
       }.width('100%')
 
@@ -635,7 +636,7 @@ export struct AgentCardView {
         }.margin({ right: Tokens.gap, bottom: Tokens.fine })
         Column() {
           this.headerBadge(
-            tr('xy2_watch_matches_count').replace('{count}', String(this.card.watchUnreadCount)),
+            formatCount(tr, 'xy2_watch_matches_count_one', 'xy2_watch_matches_count', this.card.watchUnreadCount),
             this.card.watchUnreadCount > 0 ? Colors.needs : Colors.secondary,
             this.card.watchUnreadCount > 0 ? Colors.needsWash : Colors.control
           )

@@ -1,5 +1,6 @@
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import type {
@@ -69,9 +70,8 @@ export struct MessagePictureBlock {
 
   private tileA11yLabel(index: number, moreCount: number): string {
     if (moreCount > 0) {
-      return tr('pictures_more_overlay')
-        .replace('{count}', String(moreCount))
-        .replace('{total}', String(this.sources.length));
+      return formatCountWith(tr, 'pictures_more_overlay_one', 'pictures_more_overlay',
+        moreCount, ['total'], [String(this.sources.length)]);
     }
     return tr('pictures_tile_label')
       .replace('{index}', String(index + 1))

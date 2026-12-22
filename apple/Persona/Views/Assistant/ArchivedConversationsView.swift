@@ -33,19 +33,10 @@ struct ArchivedConversationsView: View {
     }
 }
 
-/// An archived conversation's row, in Archived and under All Chats' Archived filter (#25970): its title and when it
-/// last moved. A tap opens it; a swipe or a long press brings it back into the list, and the long press also deletes it
-/// for good where the hub allows (`deleting`, whose confirmation the host page presents).
-struct ArchivedConversationRow: View {
-    @Environment(AppModel.self) private var model
+/// Read-only history opens a conversation. Only the archive host adds restoration and deletion.
+struct ConversationHistoryRow: View {
     let session: Session
-    let deleting: ConversationDeleteController
     var open: (SessionKey) -> Void
-
-    /// What a list of archived conversations says while it has none.
-    static var empty: some View {
-        EmptyStateView(symbol: Theme.Icon.archive, title: String(localized: "No archived chats"), message: String(localized: "Swipe left on a chat in the list to archive it. It'll show up here."))
-    }
 
     var body: some View {
         let s = session
@@ -67,6 +58,26 @@ struct ArchivedConversationRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// An archived conversation's row, in Archived and under All Chats' Archived filter (#25970): its title and when it
+/// last moved. A tap opens it; a swipe or a long press brings it back into the list, and the long press also deletes it
+/// for good where the hub allows (`deleting`, whose confirmation the host page presents).
+struct ArchivedConversationRow: View {
+    @Environment(AppModel.self) private var model
+    let session: Session
+    let deleting: ConversationDeleteController
+    var open: (SessionKey) -> Void
+
+    /// What a list of archived conversations says while it has none.
+    static var empty: some View {
+        EmptyStateView(symbol: Theme.Icon.archive, title: String(localized: "No archived chats"), message: String(localized: "Swipe left on a chat in the list to archive it. It'll show up here."))
+    }
+
+    var body: some View {
+        let s = session
+        ConversationHistoryRow(session: s, open: open)
         .accessibilityIdentifier("archived-conversation")
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button { Task { await model.archiveConversation(s.key, false) } } label: {

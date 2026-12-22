@@ -5,7 +5,8 @@
     margin-left: calc(var(--panel-w) - var(--panel-room));
   }
 
-  [data-app-shell]:has(> [data-side-panel][data-panel-expanded]) > main {
+  /* SidePanel.tsx sets it on the shell: a :has() there would make a change anywhere restyle the page (#38721). */
+  [data-app-shell][data-main-covered] > main {
     visibility: hidden;
   }
 }

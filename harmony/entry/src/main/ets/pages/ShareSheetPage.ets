@@ -19,6 +19,7 @@ import {
 import { Colors } from '../design/Colors';
 import { PersonaSectionLabel, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import type { PersonaStatusTone } from '../design/NormalizedPrimitives';
+import { formatCount } from '../core/LocalePluralize';
 import { Strings, tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
@@ -197,7 +198,7 @@ struct ShareSheetPage {
           this.statusMessage = tr('share_ext_ocr_unsupported');
           this.statusIsWarning = true;
         } else if (merged.ocrText.length > 0) {
-          this.statusMessage = tr('share_ext_ocr_done_chars').replace('{count}', String(merged.ocrText.length));
+          this.statusMessage = formatCount(tr, 'share_ext_ocr_done_chars_one', 'share_ext_ocr_done_chars', merged.ocrText.length);
         } else if (payloadSnapshot.mediaItems.length > 0) {
           this.statusMessage = tr('share_ext_ocr_done_no_text');
         }
@@ -494,7 +495,7 @@ struct ShareSheetPage {
             }
 
             if (this.shareState.payload.rejectedUris.length > 0) {
-              Text(tr('share_ext_rejected_uri_notice').replace('{count}', String(this.shareState.payload.rejectedUris.length)))
+              Text(formatCount(tr, 'share_ext_rejected_uri_notice_one', 'share_ext_rejected_uri_notice_other', this.shareState.payload.rejectedUris.length))
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))

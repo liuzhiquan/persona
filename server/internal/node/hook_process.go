@@ -3,7 +3,7 @@ package node
 import (
 	"sync"
 
-	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/node/hooks"
 )
 
 func newHookTurns() *hooks.Turns {

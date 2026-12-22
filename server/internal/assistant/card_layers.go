@@ -8,7 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
 	"strings"
@@ -155,70 +154,18 @@ func decisionClassCardSource(class proto.DecisionClass) string {
 
 // ownCardSource is the source of a card the manager asks itself (ask) when its caller named none.
 func ownCardSource(ix proto.Interaction) string {
-	if ix.ToolName == "persona_settings" {
-		return hubCardSource(ix)
-	}
-	switch {
-	case secretOrForm(ix):
-		return cardSecretForm
-	case ix.ToolName == "ask_user":
-		if src := questionOwnerSource(ix); src != "" {
-			return src
-		}
-		if src := decisionClassCardSource(ix.DecisionClass); src != "" {
-			return src
-		}
-		return cardAskUser
-	case hubCardSource(ix) != "":
-		return hubCardSource(ix)
-	case ix.Kind == proto.IxPermission:
-		return cardToolPermission
-	}
-	return cardManagerQuestion
+	return cardpolicy.OwnCardSource(ix, slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)))
 }
 
 // secretOrForm: ix asks for a password, for fields or is an MCP server's form (projection cardKind's secret and form).
-func secretOrForm(ix proto.Interaction) bool {
-	return ix.Secret || len(ix.Fields) > 0 || ix.Kind == proto.IxElicitation
-}
+func secretOrForm(ix proto.Interaction) bool { return cardpolicy.SecretOrForm(ix) }
 
 // outboundVerbs are the write verbs (connector.WriteVerb) of a connector's tool that put words out under the owner's
 var outboundVerbs = ownercard.OutboundVerbs
 
 // hubCardSource is the source of a permission card one of the manager's own tools or extensions made outside ask
 func hubCardSource(ix proto.Interaction) string {
-	if ix.ToolName == "persona_settings" {
-		if cardpolicy.TaintedFallback(ix.ToolInput) {
-			return cardTier1Fallback
-		}
-		return cmp.Or(settingsDecisionCardSource(ix.DecisionClass), cardSettingsChange)
-	}
-	if !secretOrForm(ix) {
-		if src := decisionClassCardSource(ix.DecisionClass); src != "" {
-			return src
-		}
-	}
-	switch ix.ToolName {
-	case "park_watch":
-		return cardParkWatchApproval
-	case "repository_add":
-		return cardRepositoryAdd
-	case "subscription_save":
-		return cardSubscriptionSave
-	}
-	if ix.Kind != proto.IxPermission {
-		return ""
-	}
-	if devicecontrol.IsTool(ix.ToolName) && !ix.OutwardWrite && !secretOrForm(ix) {
-		return cardDeviceControl
-	}
-	if ix.SessionTitle != "Persona" {
-		return ""
-	}
-	if ix.OutwardWrite || slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)) {
-		return cardOutboundWrite
-	}
-	return cardExtensionApproval
+	return cardpolicy.HubCardSource(ix, slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)))
 }
 
 // inputCardSource is the source of card ix's push (notifyInteractionAt): the manager's own card by what ask was told
@@ -236,33 +183,7 @@ func (s *Service) inputCardSourceWithWhy(ix proto.Interaction, escalated bool, w
 
 // inputCardSourceWithWhy derives the source without Service-owned ask state. It remains the single classification path
 func inputCardSourceWithWhy(ix proto.Interaction, escalated bool, whyOwner string) string {
-	if ix.ToolName == "ask_user" { // ask_user with wait false (ask_later.go) does not go through ask
-		if src := questionOwnerSource(ix); src != "" {
-			return src
-		}
-		if src := decisionClassCardSource(ix.DecisionClass); src != "" {
-			return src
-		}
-		return cardAskUser
-	}
-	if src := hubCardSource(ix); src != "" { // before the form check: persona_settings may carry fields
-		return src
-	}
-	switch {
-	case secretOrForm(ix):
-		return cardAgentSecretForm
-	case ownerAuthLinkQuestion(ix):
-		return cardOwnerInPerson
-	case ix.Kind == proto.IxPermission && ix.OutwardWrite:
-		return cardOutboundWrite
-	case escalated:
-		return escalatedCardSource(whyOwner)
-	case ix.Kind == proto.IxPermission:
-		return cardAgentPermission
-	case ix.Kind == proto.IxPlan:
-		return cardAgentPlan
-	}
-	return cardAgentQuestion
+	return cardpolicy.InputCardSourceWithWhy(ix, slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)), escalated, whyOwner)
 }
 
 // cardLedgerKey keeps the counts (Store.Setting), cardLedgerDays days of them; cardLedgerToldKey the last day told to

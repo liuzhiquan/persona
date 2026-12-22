@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +78,7 @@ func (n *Node) a2aSessionReadyFor(ctx context.Context, id string, wake, refresh 
 			// Other busy sessions (Codex, generic runtime, terminal) receive one non-StopUser turn
 			// interrupt and ask the manager to retry delivery once the session settles.
 			if opt.Interrupt {
-				if err := n.a2aInterruptBusy(ctx, id); err != nil {
+				if err := n.a2aInterruptBusy(ctx, id, sess.Agent); err != nil {
 					return a2aBusy()
 				}
 				return a2aTurnInterrupted()
@@ -127,7 +126,7 @@ func (n *Node) isLiveHeadlessClaudeAssistant(id string) bool {
 
 // a2aInterruptBusy interrupts an active non-urgent turn without recording StopUser so the
 // session stays eligible for immediate urgent A2A delivery once it settles.
-func (n *Node) a2aInterruptBusy(ctx context.Context, id string) error {
+func (n *Node) a2aInterruptBusy(ctx context.Context, id, kind string) error {
 	if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
 		return n.assistantInterruptRuntime(ctx, id)
 	}
@@ -137,11 +136,15 @@ func (n *Node) a2aInterruptBusy(ctx context.Context, id string) error {
 	if n.isAssistantSession(id) {
 		return n.assistantInterrupt(id)
 	}
+	if (kind == "claude" || kind == "") && !n.canSteerClaude(id) {
+		return a2aBusy()
+	}
 	if _, live := n.agent(id); !live {
 		if handled, err := n.interruptOutside(ctx, id); handled {
 			return err
 		}
 	}
+	n.logf("session %s: sending Esc source=a2a at_ms=%d", id, time.Now().UnixMilli())
 	return n.keys(ctx, id, []string{"esc"}, "")
 }
 
@@ -344,6 +347,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			// Never press Escape or send an outside owner's go-ahead into an unseen dialog (#5965).
 			opts.readBox = true
 		}
+		opts.lockedSession = id
 		if err := n.checkPaneFor(ctx, pane, kind, opts); err != nil {
 			if opts.SwitchNow {
 				n.dropSwitchNow(id, err) // a draft or a dialog: nothing typed, and no switch left waiting for the user
@@ -486,10 +490,6 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		text = claudeMessageText(keepImagePaths(text))
 		watch = n.watchPrompt(id, text) // where the transcript ends before the typing: what comes after may be this (sendsafe_submit.go)
 	}
-	wasWorking := false
-	if current, ok := n.agent(id); ok {
-		wasWorking = current.AgentStatus == proto.StatusWorking
-	}
 	telemetry.NodeSendOf(ctx).Via("terminal").Mark("preflight_done", true)
 	typedAt := time.Now()
 	if kind == "codex" && codexWaitsForPaste() && host.ParsePane(pane).Kind != host.Botmux {
@@ -530,14 +530,6 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		n.lostFirst.clear(id) // the message the start could not deliver went in now, or another one
 		if kind == "claude" {
 			confirmed, err := n.afterPrompt(ctx, id, pane, text, typedAt, watch) // sendsafe_submit.go
-			if err == nil && confirmed && wasWorking {
-				// A queue receipt belongs to this follow-up. Only the explicit
-				// queue action may press the CLI's send-now keys.
-				path := n.transcriptPath(id)
-				if st, err := os.Stat(path); err == nil && slices.Contains(n.metaNow(path, st).queue, text) {
-					markSendQueued(ctx)
-				}
-			}
 			if owner := ownerDeliveryOf(ctx); owner != nil && host.ParsePane(pane).Kind == host.Tmux {
 				if err == nil && !confirmed {
 					err = uncertain(errors.New("消息已经打进电脑上的 tmux，但会话记录里没有看到它：先在电脑上看一眼再决定要不要重发。"))

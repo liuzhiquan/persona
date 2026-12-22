@@ -433,11 +433,11 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if strings.TrimSpace(t.Launcher) == "" {
 			t.defaulted = true
 		}
-		preview, targetPtr := *t, (*Device)(nil)
+		preview, targetPtr, keep := *t, (*Device)(nil), s.taskKeep(ctx, t)
 		if fitOK {
 			targetPtr = &fitMachine
 		}
-		resolved, pick, fit, params, err := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, nil, targetPtr)
+		resolved, pick, fit, params, err := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, keep, targetPtr)
 		if err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
@@ -469,7 +469,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			if fitOK {
 				targetPtr = &fitMachine
 			}
-			if resolved, _, fit, params, err = s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, nil, targetPtr); err != nil {
+			if resolved, _, fit, params, err = s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, keep, targetPtr); err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
 		} else {
@@ -531,7 +531,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}
 				if t.Readonly && fitOK && t.Resolved == nil {
-					if _, _, _, _, err := s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, nil, &fitMachine); err != nil {
+					if _, _, _, _, err := s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, keep, &fitMachine); err != nil {
 						return "", fmt.Errorf("task %d: %w", i+1, err)
 					}
 				}

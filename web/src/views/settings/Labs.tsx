@@ -25,6 +25,7 @@ import { verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { uiLabSource } from "../../lib/ui-lab-source";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { sessionInsightsLabsSource } from "../../lib/labs-session-insights";
+import { stagedNewAgentLabsSource } from "../../lib/labs-staged-new-agent";
 import { graphNarrowLabsSource } from "../../lib/labs-graph-narrow";
 import { readableWorkRowsLabsSource } from "../../lib/labs-readable-work-rows";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
@@ -66,6 +67,7 @@ const terminalLocalOutput = terminalLocalOutputLabsSource();
 const kbTopicTree = kbTopicTreeLabsSource();
 const sideWorkspace = workspaceLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
+const stagedNewAgent = stagedNewAgentLabsSource();
 const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
 const selectionAutofocus = selectionAutofocusLabsSource();
@@ -488,8 +490,8 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     sidebar_derived_nav: form(sidebarDerivedNavLabsSource(manager), {
       fieldExtra: (field, _ctl, state) => field.id === "derived_nav" ? (
         <>
-          <SidebarDerivedNavPreview on={!((state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true)} />
-          {!((state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true)
+          <SidebarDerivedNavPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />
+          {(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true
             ? <DerivedClickPopoverOption manager={manager} />
             : null}
         </>
@@ -499,6 +501,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     side_workspace: anchored("side-workspace-lab", form(sideWorkspace)),
     review_report: anchored("review-report-lab", form(reviewReportLabsSource(manager), { fieldBadge: badge("review_report") })),
     session_insights: anchored("session-insights-lab", form(sessionInsights)),
+    staged_new_agent: anchored("staged-new-agent-lab", form(stagedNewAgent)),
     graph_narrow: anchored("graph-narrow-lab", <GraphNarrowLab labCard={labCard} />),
     selection_menu: anchored("selection-menu-lab", form(selectionMenu)),
     selection_autofocus: anchored("selection-autofocus-lab", form(selectionAutofocus)),
@@ -519,7 +522,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu", "selection_autofocus"],
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
-    agents: ["agents_highlights", "terminal_local_output"],
+    agents: ["agents_highlights", "staged_new_agent", "terminal_local_output"],
     integrations: ["meeting_auto_join", "online_meetings", "health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
   };
   return (

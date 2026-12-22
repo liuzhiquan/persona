@@ -16,6 +16,7 @@ import { ButtonStyles } from '../design/Controls';
 import { IconActions } from '../design/IconActions';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -67,13 +68,15 @@ export struct ConnectorThreadSheet {
     const source = this.sourceTitle || this.workspace.connectorSourceId();
     if (chat.kind === 'group') {
       return chat.members > 0
-        ? tr('connector_thread_group_members').replace('{source}', source).replace('{count}', String(chat.members))
-        : tr('connector_thread_group').replace('{source}', source);
+        ? formatCountWith(tr, 'connector_thread_group_members_one', 'connector_thread_group_members',
+          chat.members, ['source'], [source])
+        : tr('connector_thread_group').split('{source}').join(source);
     }
     if (chat.kind === 'channel') {
       return chat.members > 0
-        ? tr('connector_thread_channel_members').replace('{source}', source).replace('{count}', String(chat.members))
-        : tr('connector_thread_channel').replace('{source}', source);
+        ? formatCountWith(tr, 'connector_thread_channel_members_one', 'connector_thread_channel_members',
+          chat.members, ['source'], [source])
+        : tr('connector_thread_channel').split('{source}').join(source);
     }
     return source;
   }

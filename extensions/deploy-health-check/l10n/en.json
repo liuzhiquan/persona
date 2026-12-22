@@ -1,0 +1,4 @@
+{
+  "name": "HTTP Health Deployment Verifier",
+  "description": "Reference read-only deployment verifier that checks an HTTPS service health endpoint for running commit or release version."
+}

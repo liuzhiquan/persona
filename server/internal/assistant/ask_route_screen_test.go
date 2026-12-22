@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -97,12 +98,15 @@ func TestSupervisedCommandScreenStaysWithItsSupervisor(t *testing.T) {
 	answerOf(t, trustAnswer)
 }
 
-// A deletion dialog is the user's; the supervisor cannot allow it, and ask_escalate rings the owner once.
+// A deletion dialog is the user's; it reaches the owner directly and the supervisor cannot allow it.
 func TestSupervisorScreenAllowAndTheUsersDialogs(t *testing.T) {
 	e := newRouteEnv(t, nil, false)
 	no := commandScreen("scr_no", "worker-1")
 	answered := e.raise(no)
 	e.noticeWith("conv1", "interaction_id="+no.ID)
+	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "Needs owner.", "recommend": "Deny."}); err == nil || !strings.Contains(err.Error(), "prior_decision") {
+		t.Fatalf("owner escalation without decision context: %v", err)
+	}
 	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-1",
 		"interaction_id": no.ID, "allow": false, "reason": "not inside the task's directory"}); err != nil {
 		t.Fatal(err)
@@ -114,22 +118,14 @@ func TestSupervisorScreenAllowAndTheUsersDialogs(t *testing.T) {
 	rm := commandScreen("scr_rm", "worker-2")
 	rm.Dialog.Warning, rm.Dialog.Risk = "Dangerous rm operation on possibly-empty variable", screen.RiskDelete
 	rmAnswered := e.raise(rm)
-	e.noticeWith("conv1", "interaction_id="+rm.ID)
+	waitFor(t, "the deletion dialog pushed directly to the owner", func() bool { return e.pushesOf(rm.ID) == 1 })
+	if shown := e.lastShown(rm.ID); shown.Delegating || shown.DecisionClass != proto.DecisionIrreversible || e.s.restoreRoute(t.Context(), rm) {
+		t.Fatalf("direct deletion dialog = %+v", shown)
+	}
 	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": "mac", "session_id": "worker-2",
-		"interaction_id": rm.ID, "allow": true}); err == nil || !strings.Contains(err.Error(), "ask_escalate") {
+		"interaction_id": rm.ID, "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") {
 		t.Fatalf("the supervisor allowed a deletion: %v", err)
 	}
-	if e.pushesOf(rm.ID) != 0 {
-		t.Fatal("the user's dialog rang before its supervisor escalated it")
-	}
-	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "It may delete files.", "recommend": "Do not delete."}); err == nil || !strings.Contains(err.Error(), "prior_decision") {
-		t.Fatalf("owner escalation without decision context: %v", err)
-	}
-	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "It may delete files.", "recommend": "Do not delete.",
-		"prior_decision": "none", "new_context": "the directory is unknown"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the escalated dialog pushed once", func() bool { return e.pushesOf(rm.ID) == 1 })
 	if err := e.s.resolve(rm.ID, proto.Resolution{Option: "2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +135,7 @@ func TestSupervisorScreenAllowAndTheUsersDialogs(t *testing.T) {
 
 func TestSupervisedScreenAndUserScreen(t *testing.T) {
 	ix := commandScreen("id", "s")
-	if !supervisedScreen(ix) || !routable(ix) || userScreen(ix) != "" || terminalQuestion(ix) {
+	if !supervisedScreen(ix) || !routable(ix) || userScreen(ix) != "" || ownercard.TerminalQuestion(ix) {
 		t.Fatal("a command approval is its supervisor's, not an ordinary terminal question")
 	}
 	for name, change := range map[string]func(*proto.Interaction){

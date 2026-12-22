@@ -9,9 +9,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { standaloneOn } from "../core/module-host";
 import { t } from "../i18n";
-import type { AgentPhase } from "../lib/agent-view-wire";
 import { stateOf } from "../lib/format";
-import { taskChatAgents } from "../lib/handoff";
 import { executionMachineId } from "../lib/mesh";
 import { outboxKey } from "../lib/outbox";
 import { getPanel, type Panel } from "../lib/panel";
@@ -21,9 +19,8 @@ import { SCREEN_PAGE, showsScreen } from "../lib/screen-offer";
 import { canShowTerminal, terminalWaits } from "../lib/session-view";
 import { chordOfEvent } from "../lib/shortcuts";
 import { getSession, getState, hubHas, useStore, type State } from "../lib/store";
-import type { Todo } from "../lib/todos";
 import { REVIEW_FEATURE, type Session } from "../lib/types";
-import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, openNewTab, openWorkerTab, pageOfRoute, pickPage, replacementSubject, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspacePage, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
+import { chatAgents, chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, openNewTab, openWorkerTab, pageOfRoute, pickPage, replacementSubject, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type ChatAgent, type WorkspacePage, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
 import type { IconName } from "../ui/icons";
 import type { TabItem } from "../ui/Tabs";
 
@@ -90,34 +87,7 @@ export interface WorkspaceView {
   pickerFor?: (p: Panel) => ReactNode | undefined;
 }
 
-/** One of a Persona chat's Agents: an Agent working on one of its to-dos. */
-export interface ChatAgent {
-  key: string;
-  todo: Todo;
-  mid: string;
-  sid: string;
-  label: string;
-  cwd?: string;
-  state?: AgentPhase;
-}
-
-const RANK: Partial<Record<AgentPhase, number>> = { needs_you: 0, working: 1 };
-
-/** A Persona chat's Agents, the most pressing first: waiting for you, then working, then the rest, newest first. */
-export function chatAgents(todos: readonly Todo[], sessions: State["sessions"]): ChatAgent[] {
-  const list = todos.flatMap((todo) => {
-    const agents = taskChatAgents(todo);
-    return agents.map((a): ChatAgent => {
-      const session = (sessions[a.machine_id] ?? []).find((x) => x.session_id === a.session_id);
-      const own = session?.title || a.title || a.agent || "";
-      return {
-        key: `${a.machine_id}/${a.session_id}`, todo, mid: a.machine_id, sid: a.session_id, cwd: session?.cwd?.trim() || a.cwd?.trim(),
-        label: agents.length > 1 && own ? `${todo.title} · ${own}` : todo.title, state: session ? stateOf(session) : undefined,
-      };
-    });
-  });
-  return list.sort((a, b) => (RANK[a.state!] ?? 2) - (RANK[b.state!] ?? 2) || Date.parse(b.todo.updated_at) - Date.parse(a.todo.updated_at));
-}
+export { chatAgents, type ChatAgent };
 
 /** A page the New tab offers: the tab it shows in ("temp": the New tab's own place) and its panel there. */
 interface NewTabChoice {

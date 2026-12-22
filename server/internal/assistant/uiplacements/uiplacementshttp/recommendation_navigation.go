@@ -152,3 +152,17 @@ func nativeNavigationDefaults() []assistantwire.UIPlacementBucket {
 		},
 	}
 }
+
+func scopedNavigationDefaults() []assistantwire.UIPlacementBucket {
+	var noEntries []assistantwire.UIPlacementEntry
+	return []assistantwire.UIPlacementBucket{
+		{
+			Scope: "web:compact", RegionID: "core/navigation.sidebar-conversations", Variant: "three-column",
+			Entries: noEntries,
+		},
+		{
+			Scope: "web:regular", RegionID: "core/navigation.sidebar-conversations", Variant: "three-column",
+			Entries: noEntries,
+		},
+	}
+}

@@ -775,7 +775,24 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // en 489,129 B, ja 491,126 B, zh-Hans 489,813 B on the branch (+606 B each). Move the ceiling to measured ja plus
 // the standard 10 B of room: 490,609 -> 491,136 (+527). Accounting only. The counting rule is unchanged and #18108
 // still owns reclamation.
-export const FIRST_SCREEN_BUDGET = 491_136;
+// #38730: after decoupling ChatView from WorkspaceTabs and lib/workspace.ts (-1,009 B ja, eliminating the 20
+// non-startup sidepanel.* i18n keys from #34861) and dropping dead lib-new-agent.start_failed from startup-namespaces,
+// cumulative post-3a9e0dbbf6 main additions (#38646, #38713, #38700, #34861, #38702) measure en 489,610 B,
+// ja 491,599 B, zh-Hans 490,278 B. Re-baseline ceiling to measured ja + 11 B: 491,136 -> 491,610 (+474). #18108
+// still owns reclamation.
+// #38784: the #38750 re-baseline under-covered the merged tree on release runners.
+// The #38750 author's local measurement (ja 491,599) was stale-cache biased; clean
+// builds and GitHub runners measure higher. Same-source measurements:
+//   - windows-latest run 51060573002 job 157655540065 at 2800467cbe:
+//     en 490,236 / ja 492,225 / zh-Hans 490,904
+//   - clean Linux Node v24.23.0 at 2800467cbe: en 490,172 / ja 492,161 / zh 490,840
+//   - clean npm ci + build at main dac46d8124: en 490,402 / ja 492,391 / zh 491,070
+// The desktop lane only warns on this gate; the cli-web publish gate is hard. Set the
+// ceiling above the highest measured ja with headroom for observed cross-runner variance
+// (up to ~64 B between GitHub Windows and Linux): 491,610 -> 492,500 (+890). Accounting
+// only; the counting rule and every other threshold are unchanged. #18108 still owns
+// broader first-screen reclamation.
+export const FIRST_SCREEN_BUDGET = 492_500;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

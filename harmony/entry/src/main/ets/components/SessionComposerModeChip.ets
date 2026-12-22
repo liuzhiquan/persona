@@ -320,7 +320,7 @@ export struct SessionComposerModeChip {
         Row({ space: 4 }) {
           if (this.modes.queueState(this.model).pending) {
             SymbolGlyph(this.modes.queueState(this.model).pending?.error ? $r('sys.symbol.exclamationmark_triangle') : $r('sys.symbol.clock'))
-              .fontSize(Tokens.caption).fontColor([this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link])
+              .fontSize('12vp').fontColor([this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link])
             Text(this.queueNote()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
               .fontColor(this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link)

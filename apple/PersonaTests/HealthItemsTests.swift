@@ -116,6 +116,20 @@ import PersonaWire
         #expect(page.sections.isEmpty && page.todayKinds.isEmpty && !page.question, "saved empty state wins")
     }
 
+    @Test func disablingHealthWhileEditingDoesNotSave() async throws {
+        let hub = FakeHub()
+        var loaded = true
+        let page = HealthItemsModel(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in },
+                                                open: { _ in }, healthLoaded: { loaded }))
+        try route(hub, value(available, revision: 1, saved: true))
+        await page.load(features: [HealthItems.feature], available: available)
+        page.beginEditing()
+        page.setAdded("water", false)
+        loaded = false
+        await page.saveEditor()
+        #expect(hub.sent("PUT", path).isEmpty)
+    }
+
     @Test func closingTheEditorClearsItsSaveError() async throws {
         let hub = FakeHub(), page = page(hub)
         try route(hub, value(available, revision: 1, saved: true))

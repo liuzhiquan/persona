@@ -36,6 +36,7 @@ import { extractUnifiedDropRecords } from '../models/ConversationWave38Support';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 
 export interface ConversationSlashHost {
@@ -280,7 +281,7 @@ export function runConversationConfirmRewind(
     ? (host.model.selected.title || tr('persona'))
     : (host.model.machineName(host.model.selected.machine) + (host.model.selected.path ? '\n' + host.model.selected.path : ''));
   const hiddenNote = counts.hiddenBackgroundTurns > 0
-    ? '\n' + tr('edit_notice_hidden_turns').replace('{count}', String(counts.hiddenBackgroundTurns))
+    ? '\n' + formatCount(tr, 'edit_notice_hidden_turns_one', 'edit_notice_hidden_turns', counts.hiddenBackgroundTurns)
     : '';
   host.uiContext.showAlertDialog({
     title: tr(titleKey),

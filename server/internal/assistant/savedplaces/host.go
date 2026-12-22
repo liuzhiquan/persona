@@ -2,30 +2,25 @@
 // names (home, the office) with their coordinates and reminder radius, kept in the manager's settings, the routes under
 // /api/v1/assistant/places that the app adds, changes and deletes them with, and the list_places and save_place tools
 // the assistant reads and saves them with. It moved out of the root package as one component
-// (docs/server/architecture.md "The assistant root package"): it reaches the rest of the assistant only through its
-// Host, and the root reaches it only through its exported names.
+// (docs/server/architecture.md "The assistant root package"): it takes only the store accessor it needs, keeps its own
+// write lock and registers its HTTP routes and tools through kernel/seam.
 //
 //persona:layer application
 package savedplaces
 
 import (
+	"sync"
+
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 )
 
-// Host is what the saved places take from the rest of the assistant: the platform's base (its store keeps the places)
-// and its routes (docs/server/architecture.md "The assistant root package"). The root's savedplaces_wire.go implements
-// it.
-type Host interface {
-	platform.Base
-	platform.Routes
-}
-
-// Component is the saved places. Its one state is the book that lets one change at a time read, change and write
-// them, which the assistant holds across its uses, so the root makes one on each use.
+// Component is the saved places. Its one state is the lock under which one change at a time reads, changes and writes
+// them; the store itself is read through the accessor on every use.
 type Component struct {
-	host Host
-	book *Book
+	store func() platform.Store
+	mu    sync.Mutex
 }
 
-// New is the saved places on h, changing them one at a time under book.
-func New(h Host, book *Book) *Component { return &Component{host: h, book: book} }
+// New is the saved places on store. The accessor is called for each read and write, so a caller that replaces its
+// store after construction keeps the component on the current one.
+func New(store func() platform.Store) *Component { return &Component{store: store} }

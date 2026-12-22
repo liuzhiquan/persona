@@ -214,7 +214,7 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     await renderSidebar();
 
     // Task stays visible with neutral waiting tone (not needs_you), while filed session already in Pinned is not duplicated.
-    expect(host.querySelector('a[href="/todos?id=todo-1"]')).not.toBeNull();
+    expect(host.querySelector('a[href^="/todos?id=todo-1"]')?.getAttribute("href")).toBe("/todos?id=todo-1&standalone=1");
     expect(personaRowHrefs().filter((h) => h === "/persona/pin-filed")).toHaveLength(1);
   });
 
@@ -300,8 +300,8 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     // Direction badge is hidden by default (#33332), while expanded task trees stay visible.
     expect(box.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
     expect(recentSection.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
-    expect(host.querySelector('a[href="/todos?id=todo-pinned"]')).not.toBeNull();
-    expect(host.querySelector('a[href="/todos?id=todo-recent"]')).not.toBeNull();
+    expect(host.querySelector('a[href^="/todos?id=todo-pinned"]')?.getAttribute("href")).toBe("/todos?id=todo-pinned&standalone=1");
+    expect(host.querySelector('a[href^="/todos?id=todo-recent"]')?.getAttribute("href")).toBe("/todos?id=todo-recent&standalone=1");
 
     // Explicitly opting into directionBadge shows the indicator on both pinned and unpinned directions with narrow give-way.
     act(() => setSidebarRowDisplayOption("directionBadge", true));

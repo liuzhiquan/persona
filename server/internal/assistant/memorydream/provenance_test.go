@@ -21,14 +21,15 @@ import (
 )
 
 type dreamProvHost struct {
-	page      Page
-	noteRaw   *string
-	body      string
-	brandNew  bool
-	generated string
-	applied   []string
-	logs      []string
-	nonce     string
+	page        Page
+	noteRaw     *string
+	body        string
+	brandNew    bool
+	generated   string
+	applied     []string
+	logs        []string
+	nonce       string
+	generations int
 }
 
 func (h *dreamProvHost) Recent(context.Context, string, string) (Page, error) { return h.page, nil }
@@ -39,8 +40,11 @@ func (h *dreamProvHost) Memory(context.Context, string, string) (Snapshot, error
 	}
 	return Snapshot{Transactional: true, Revision: "rev-1", Note: h.noteRaw, Body: body}, nil
 }
-func (h *dreamProvHost) Generate(context.Context, string) (string, error) { return h.generated, nil }
-func (h *dreamProvHost) CanWrite(context.Context, string, string) bool    { return true }
+func (h *dreamProvHost) Generate(context.Context, string) (string, error) {
+	h.generations++
+	return h.generated, nil
+}
+func (h *dreamProvHost) CanWrite(context.Context, string, string) bool { return true }
 func (h *dreamProvHost) Apply(_ context.Context, _ Run, change Change, _ bool) (WriteState, error) {
 	h.applied = append(h.applied, change.After)
 	return Applied, nil
@@ -63,6 +67,11 @@ type dreamProvStore struct {
 	staged    map[assistantwire.ProvenanceStageID]assistantwire.ArtifactProvenanceStaged
 	seq       int
 	latestErr error
+	appendErr error
+	// appendErrAfterCommit models a lost database acknowledgement: the version is committed but the caller sees
+	// appendErr, so recovery must reconcile the existing lineage rather than append a second version.
+	appendErrAfterCommit bool
+	appendCalls          int
 }
 
 func newDreamProvStore() *dreamProvStore {
@@ -78,24 +87,37 @@ func (s *dreamProvStore) VerifyWriterLease(context.Context) error { return nil }
 func (s *dreamProvStore) AppendArtifactProvenanceVersion(_ context.Context, in db.ArtifactProvenanceAppend) (assistantwire.ArtifactProvenanceVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.appendCalls++
+	if s.appendErr != nil && !s.appendErrAfterCommit {
+		return assistantwire.ArtifactProvenanceVersion{}, s.appendErr
+	}
 	list := s.versions[in.ArtifactID]
+	prevDigest := ""
+	if len(list) > 0 {
+		prevDigest = list[len(list)-1].ContentDigest
+	}
 	v := assistantwire.ArtifactProvenanceVersion{
-		ArtifactID:    in.ArtifactID,
-		Version:       int64(len(list) + 1),
-		ArtifactKind:  in.ArtifactKind,
-		Scope:         in.Scope,
-		Name:          in.Name,
-		Source:        in.Source,
-		PinnedOwner:   in.PinnedOwner || in.Source.IsOwner(),
-		Author:        in.Author,
-		MachineID:     in.MachineID,
-		LineageID:     in.LineageID,
-		ContentDigest: db.ArtifactContentDigest(in.ContentText),
-		ContentText:   in.ContentText,
-		ContentBytes:  int64(len(in.ContentText)),
-		Note:          in.Note,
+		ArtifactID:          in.ArtifactID,
+		Version:             int64(len(list) + 1),
+		ArtifactKind:        in.ArtifactKind,
+		Scope:               in.Scope,
+		Name:                in.Name,
+		Source:              in.Source,
+		PinnedOwner:         in.PinnedOwner || in.Source.IsOwner(),
+		Author:              in.Author,
+		MachineID:           in.MachineID,
+		LineageID:           in.LineageID,
+		PrevDigest:          prevDigest,
+		ContentDigest:       db.ArtifactContentDigest(in.ContentText),
+		ContentText:         in.ContentText,
+		ContentBytes:        int64(len(in.ContentText)),
+		Note:                in.Note,
+		RestoredFromVersion: in.RestoredFromVersion,
 	}
 	s.versions[in.ArtifactID] = append(list, v)
+	if s.appendErr != nil && s.appendErrAfterCommit {
+		return v, s.appendErr
+	}
 	return v, nil
 }
 
@@ -299,6 +321,11 @@ type undoProvHost struct {
 }
 
 func (h *undoProvHost) Store() platform.Store { return h.pStore }
+func (h *undoProvHost) Binding(ctx context.Context) Binding {
+	b := h.fakeHost.Binding(ctx)
+	b.sessionBusy = h.SessionBusy
+	return b
+}
 func (h *undoProvHost) SessionBusy(ctx context.Context, m, s string) bool {
 	if h.idle {
 		return false

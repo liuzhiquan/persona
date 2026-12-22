@@ -1,0 +1,16 @@
+# Domain-twin replacements for already released public SDK methods.
+# Format: new_declaration new_capability frozen_old_declaration frozen_old_capability.
+# Each row maps one domain-specific successor to the same frozen mixed capability.
+# A legacy method can therefore have both Task and personal-item successors. These
+# rows are the only additions allowed to public_contract.txt's frozen baseline.
+# Keep a mapping while its predecessor remains released; when the old method is
+# retired, remove the old public row and this mapping but keep the successor row.
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.GetTask sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.GetTodo
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.CreateTask sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.CreateTodo
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.UpdateTask sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.UpdateTodo
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.RecordTaskOutcome sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.RecordTodoOutcome
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.SetTaskExternalRun sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.PutTodoExternalRun
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.ClearTaskExternalRun sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.DeleteTodoExternalRun
+sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.GetPersonalTodoItem sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.GetTodo
+sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.CreatePersonalTodoItem sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.CreateTodo
+sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.UpdatePersonalTodoItem sdk/go/ext/hub_http.go sdk:ext.HubHTTPClient.UpdateTodo

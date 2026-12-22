@@ -216,29 +216,23 @@ func TestReview3_OwnerFacingToolOutcomes(t *testing.T) {
 	}
 }
 
-// #4 (Plan A, #36137): a substantive final prose reply inside a non-user background round is background activity too
-// and folds by default; a prose conclusion no longer splits a contiguous background run. The genuine hard boundaries
-// (an explicitly user-visible supervision finish) still protect the round, and narration / heartbeat / blank closes
-// continue to fold.
+// #4 (#38608, narrowing Plan A of #36137): a formal reply keeps its round visible whoever started it. An explicit
+// silent supervision finish still folds the round, and so do narration / heartbeat / blank closes.
 func TestReview4_SubstantiveFinalReply(t *testing.T) {
-	t.Run("scheduled substantive answer folds as background", func(t *testing.T) {
+	t.Run("scheduled substantive answer stays visible", func(t *testing.T) {
 		items := []proto.Item{
 			bgUser(10, "scheduled run", &proto.MessageSource{Kind: proto.SourceScheduledTask}),
 			bgAssistantText(11, "The scheduled report is ready with three findings."),
 		}
-		if got := FoldBackground(items, BackgroundFoldOptions{}); countBackgroundFolds(got) != 1 {
-			t.Fatalf("scheduled answer is background activity and must fold: %+v", got)
-		}
+		assertNoBackgroundFold(t, "scheduled answer", FoldBackground(items, BackgroundFoldOptions{}))
 	})
 
-	t.Run("ordinary relay substantive answer folds as background", func(t *testing.T) {
+	t.Run("ordinary relay substantive answer stays visible", func(t *testing.T) {
 		items := []proto.Item{
 			bgUser(10, "relay result", &proto.MessageSource{Kind: proto.SourceConversation}),
 			bgAssistantText(11, "Here is the answer the other conversation produced."),
 		}
-		if got := FoldBackground(items, BackgroundFoldOptions{}); countBackgroundFolds(got) != 1 {
-			t.Fatalf("relay answer is background activity and must fold: %+v", got)
-		}
+		assertNoBackgroundFold(t, "relay answer", FoldBackground(items, BackgroundFoldOptions{}))
 	})
 
 	t.Run("scheduled intermediate narration still folds", func(t *testing.T) {

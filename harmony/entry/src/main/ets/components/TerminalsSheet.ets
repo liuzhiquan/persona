@@ -33,6 +33,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -248,9 +249,8 @@ export struct TerminalsSheet {
       }
       const paneList = preview.closed.map((c) => c.pane).filter((p: string) => !!p);
       const count = paneList.length;
-      const msg = tr('terminals_close_finished_title')
-        .replace('{count}', String(count))
-        .replace('{name}', this.machineTitle || this.machineId);
+      const msg = formatCountWith(tr, 'terminals_close_finished_title_one', 'terminals_close_finished_title',
+        count, ['name'], [this.machineTitle || this.machineId]);
       this.getUIContext().showAlertDialog({
         title: tr('terminals_close_finished'),
         message: msg + '\n' + paneList.join(', '),
@@ -275,7 +275,7 @@ export struct TerminalsSheet {
       const raw = await this.model.repo().call(machinePaneCloseFinishedPath(this.machineId), 'POST', buildCloseFinishedConfirmBody(panes));
       const parsed = parseCloseFinishedResponse(raw);
       Haptics.success();
-      toastCenter.success(tr('terminals_closed_count').replace('{count}', String(parsed.closed.length)));
+      toastCenter.success(formatCount(tr, 'terminals_closed_count_one', 'terminals_closed_count', parsed.closed.length));
       await this.loadPanes(false);
     } catch (err) {
       this.errorText = trError(err instanceof Error ? err.message : 'failed');

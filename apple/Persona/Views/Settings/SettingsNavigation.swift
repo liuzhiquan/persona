@@ -47,7 +47,7 @@ struct SettingsEntry: Identifiable {
         case always
         /// While the hub reports the feature.
         case hubFeature(String)
-        /// A module allowed by the shared HubModules rule: an older or unanswered hub leaves it on.
+        /// An opt-in module offered by the current hub hello.
         case hubModule(String)
         /// While the hub has the extension manager.
         case extensionManager
@@ -81,7 +81,8 @@ struct SettingsEntry: Identifiable {
         case .always: true
         case .hubFeature(let feature): model.hubFeatures.contains(feature)
         case .hubModule(let id):
-            HubModules(hello: model.hubFeatures).allows(ModuleDescriptor(id: ModuleID(rawValue: id), hubGated: true, slots: []))
+            HubModules(hello: model.hub?.currentFeatures ?? []).allows(
+                ModuleDescriptor(id: ModuleID(rawValue: id), hubGated: true, slots: [], requiresLiveHello: true))
         case .extensionManager: model.hubFeatures.hasExtensionFeature("manager")
         case .pairedHub: !model.isDemo
         case .webPublishing: !model.isDemo && WebPublishingAvailability.shared.isEnabled

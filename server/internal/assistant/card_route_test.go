@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // chainPermission is an ordinary permission (no owner's word in it) raised by agent box/session.
@@ -111,6 +112,44 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatalf("ask_escalate at main with why_owner: handled=%v err=%v, want left to the owner's path", handled, err)
 	}
 	s.fleet.mu.Unlock()
+}
+
+// #38697: a conversation that takes no message at all is passed without a hold and never sent the card; with none left
+// above, the owner gets the card and why, not main for good. One that takes a message again is asked again.
+func TestChainCardPassesConversationsThatTakeNoMessage(t *testing.T) {
+	s := custodyWorld(t)
+	f := s.hub.(*fakeHub)
+	f.mu.Lock()
+	f.known["main"] = true // a conversation the computer has: it takes resume_only messages when it takes any
+	f.mu.Unlock()
+	s.relays.setup.Unreachable().Note("lead", proto.CodeAgyChannelRequired) // it refused a message earlier
+	refuseSendsTo(f, "main", &rpc.Error{Code: proto.CodeAgyChannelRequired, Message: "sign in again"})
+	toLead, ix := relayTries(f, "lead"), chainPermission("ix_dead", "by-research")
+	p := pendingCard(s, ix)
+	if !s.routeOnChain(ix) {
+		t.Fatal("a dispatched agent's ordinary card did not go on its custody chain")
+	}
+	if s.askTick(time.Now().Add(time.Minute)); chainCardAt(s, p) != "research" {
+		t.Fatal("the card did not wait its hold with research, which only had not answered yet")
+	}
+	s.askTick(time.Now().Add(askHoldFor + time.Minute))
+	waitFor(t, "the owner gets the card main refused", func() bool { _, _, _, told, _ := chainState(s, p); return told })
+	s.fleet.mu.Lock()
+	reason, held := p.ix.Delegate, p.ix.Delegating || p.route != nil
+	s.fleet.mu.Unlock()
+	if reason == nil || reason.Reason == "" || held || len(triesOf(f, toLead)) != 0 {
+		t.Fatalf("delegate %+v, still held %v, sends to lead %v: want the owner's with a reason, lead never sent it", reason, held, triesOf(f, toLead))
+	}
+	refuseSendsTo(f, "main", nil)
+	s.relayOrQueue(context.Background(), "main", relayMsg{From: "research", FromTitle: "Research", Tool: "conversation_send", Text: "hello", At: time.Now().UTC()})
+	waitFor(t, "main takes a message again", func() bool { return !s.relays.setup.Unreachable().Has("main") })
+	again := pendingCard(s, chainPermission("ix_again", "by-research"))
+	s.routeOnChain(again.ix)
+	s.askTick(time.Now().Add(askHoldFor + time.Minute))
+	waitFor(t, "the next card passes lead to main", func() bool { return chainCardAt(s, again) == "main" })
+	if _, _, _, told, _ := chainState(s, again); told {
+		t.Fatal("main took messages again, yet the next card skipped it")
+	}
 }
 
 // chainCardAt is where chain card p waits.

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Regression test for scripts/extensions/package.sh: macOS/editor junk already in an extension's source tree must
-never land in the package tarball (issue #99). A small declarative extension (no runtime, so no Go toolchain needed)
-is staged in a temp directory with copies of the packaging scripts; ._* AppleDouble files, .DS_Store and a
-__pycache__ directory are planted under skills/ and assistant/, and the built tarball is inspected.
+"""Regression tests for scripts/extensions/package.sh and the shared market archive closure gate.
+
+The junk test stages a small declarative extension and plants macOS/editor leftovers that must never reach the
+tarball. Further tests use a deterministic fake `go` to cover byte-identical rebuilds, iMessage's shared
+Manager/Node paths, Office's six skill-program platforms, and rejection of a declared program that is absent
+from the archive. No real cross-platform Go compilation is needed here.
 
 Run: python3 -I scripts/extensions/test-package.py
 """
@@ -23,6 +25,8 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 import host_bash  # noqa: E402
+sys.path.insert(0, str(REPO / "scripts" / "test"))
+import fake_exe  # noqa: E402
 _spec = importlib.util.spec_from_file_location('manifest', pathlib.Path(__file__).with_name('manifest.py'))
 manifest = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(manifest)
@@ -32,6 +36,13 @@ _cf_spec.loader.exec_module(config_form)
 _cat_spec = importlib.util.spec_from_file_location('catalog', pathlib.Path(__file__).with_name('catalog.py'))
 catalog = importlib.util.module_from_spec(_cat_spec)
 _cat_spec.loader.exec_module(catalog)
+_pub_spec = importlib.util.spec_from_file_location('publish_oci', pathlib.Path(__file__).with_name('publish-oci.py'))
+publish_oci = importlib.util.module_from_spec(_pub_spec)
+_pub_spec.loader.exec_module(publish_oci)
+
+PACKAGING_FILES = ('package.sh', 'manifest.py', 'catalog.py', 'config_form.py', 'icons.py')
+MANAGER_PLATFORMS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
+DARWIN_PLATFORMS = ('darwin-amd64', 'darwin-arm64')
 
 EXT_ID = 'starter-kit'
 # Junk planted in the source tree: every basename here must be filtered out by scripts/package.sh.
@@ -230,6 +241,230 @@ class SkillProgramsPackageTests(unittest.TestCase):
         binary.write_bytes(members['bin/tool-linux-amd64'][1])
         binary.chmod(0o755)
         return subprocess.check_output([str(binary)], text=True, timeout=30).strip()
+
+
+FAKE_GO_SOURCE = r'''
+import os
+import sys
+
+args = sys.argv[1:]
+out = None
+for index, arg in enumerate(args):
+    if arg == "-o" and index + 1 < len(args):
+        out = args[index + 1]
+if not out:
+    raise SystemExit("fake go: missing -o")
+platform = os.environ.get("GOOS", "") + "-" + os.environ.get("GOARCH", "")
+with open(os.environ["FAKE_GO_LOG"], "a", encoding="utf-8") as stream:
+    stream.write(platform + " " + out + "\n")
+skip = os.environ.get("FAKE_GO_SKIP", "")
+if skip and skip in out:
+    raise SystemExit(0)
+os.makedirs(os.path.dirname(out), exist_ok=True)
+with open(out, "w", encoding="utf-8") as stream:
+    stream.write("fake-go:%s\n" % platform)
+os.chmod(out, 0o755)
+'''
+
+
+class GoPackageFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='persona-package-go-'))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = self.tmp / 'checkout'
+        (self.root / 'scripts' / 'extensions').mkdir(parents=True)
+        for name in PACKAGING_FILES:
+            shutil.copy2(REPO / 'scripts' / 'extensions' / name,
+                         self.root / 'scripts' / 'extensions' / name)
+        fake_bin = self.tmp / 'fake-bin'
+        fake_bin.mkdir()
+        self.go_log = self.tmp / 'go-builds.log'
+        fake_exe.write(fake_bin / 'go', fake_exe.PYTHON + FAKE_GO_SOURCE)
+        self.env = dict(os.environ)
+        self.env['PATH'] = os.pathsep.join((str(fake_bin), self.env.get('PATH', '/usr/local/bin:/usr/bin:/bin')))
+        self.env.update({
+            'FAKE_GO_LOG': str(self.go_log),
+            'GOPROXY': 'off',
+            'GOSUMDB': 'off',
+        })
+
+    def write_extension(self, extension_id, source, copy_skills=False):
+        src = self.root / 'extensions' / extension_id
+        src.mkdir(parents=True)
+        (src / 'go.mod').write_text(f'module example.invalid/{extension_id}\n\ngo 1.22\n')
+        (src / 'main.go').write_text('package main\n\nfunc main() {}\n')
+        (src / manifest.NEW).write_text(json.dumps(source))
+        if copy_skills:
+            shutil.copytree(REPO / 'extensions' / extension_id / 'skills', src / 'skills')
+        return src
+
+    def package(self, extension_id, source, dist, extra_env=None, check=True):
+        env = dict(self.env)
+        env['PERSONA_PACKAGE_DIST'] = str(dist)
+        if extra_env:
+            env.update(extra_env)
+        result = subprocess.run(
+            [host_bash.bash(), 'scripts/extensions/package.sh', extension_id],
+            cwd=self.root, env=env, capture_output=True, text=True, timeout=180,
+        )
+        if check:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        archive = pathlib.Path(dist) / f"{extension_id}-{source['version']}.tar.gz"
+        return archive, result
+
+    def archive_files(self, archive):
+        files = {}
+        with tarfile.open(archive, 'r:gz') as package:
+            for member in package.getmembers():
+                if member.isfile():
+                    relative = member.name.split('/', 1)[1] if '/' in member.name else ''
+                    extracted = package.extractfile(member)
+                    files[relative] = (member, extracted.read() if extracted else b'')
+        return files
+
+    def packaged_manifest(self, files):
+        return json.loads(files[manifest.NEW][1].decode('utf-8'))
+
+    def assert_closure(self, archive, files):
+        packaged = self.packaged_manifest(files)
+        self.assertEqual(publish_oci.check_archive(archive.read_bytes(), packaged), [])
+        return packaged
+
+    def go_builds(self):
+        if not self.go_log.is_file():
+            return []
+        builds = []
+        for line in self.go_log.read_text(encoding='utf-8').splitlines():
+            platform, output = line.split(' ', 1)
+            builds.append((platform, pathlib.Path(output)))
+        return builds
+
+    def assert_program(self, files, path):
+        self.assertIn(path, files)
+        member, _ = files[path]
+        self.assertTrue(bool(member.mode & 0o111), f'{path} is not executable: {member.mode:o}')
+
+
+class ReproduciblePackageTests(GoPackageFixture):
+    def reader_manifest(self):
+        runtime = {platform: f'bin/reader-{platform}' for platform in MANAGER_PLATFORMS}
+        node = {platform: f'bin/reader-{platform}' for platform in DARWIN_PLATFORMS}
+        return {
+            'manifest_version': 1,
+            'id': 'reader',
+            'name': 'Reader',
+            'version': '1.0.0',
+            'publisher': 'nwverse',
+            'engines': {'persona': '>=202612021428', 'extension_protocol': 1},
+            'runtime': {'command': runtime, 'rpc': 'stdio'},
+            'node': {'command': node, 'machines': 'machines', 'rpc': 'stdio'},
+        }
+
+    def test_same_inputs_with_different_mtimes_build_byte_identically(self):
+        source = self.reader_manifest()
+        src = self.write_extension('reader', source)
+        first = self.tmp / 'first'
+        second = self.tmp / 'second'
+        first_archive, _ = self.package('reader', source, first)
+        first_digest = hashlib.sha256(first_archive.read_bytes()).hexdigest()
+
+        for path in src.rglob('*'):
+            if path.is_file():
+                os.utime(path, (1_700_000_000, 1_700_000_000))
+
+        second_archive, _ = self.package('reader', source, second)
+        self.assertEqual(hashlib.sha256(second_archive.read_bytes()).hexdigest(), first_digest)
+        self.assertEqual(
+            first_archive.with_name(first_archive.name + '.sha256').read_text(encoding='ascii'),
+            second_archive.with_name(second_archive.name + '.sha256').read_text(encoding='ascii'),
+        )
+
+        with tarfile.open(first_archive, 'r:gz') as package:
+            members = package.getmembers()
+        names = [member.name for member in members]
+        self.assertEqual(names, sorted(names))
+        for member in members:
+            self.assertEqual(member.mtime, 0)
+            self.assertEqual((member.uid, member.gid), (0, 0))
+            self.assertEqual((member.uname, member.gname), ('', ''))
+            if member.isdir():
+                self.assertEqual(member.mode, 0o755)
+            elif member.isfile():
+                self.assertIn(member.mode, (0o644, 0o755))
+
+        files = self.archive_files(first_archive)
+        self.assertEqual(files[manifest.NEW][1], files[manifest.OLD][1])
+        self.assert_closure(first_archive, files)
+
+    def test_missing_extension_fails_closed_before_any_go_build(self):
+        result = subprocess.run(
+            [host_bash.bash(), 'scripts/extensions/package.sh', 'does-not-exist'],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.go_builds(), [])
+
+
+class PlatformClosurePackageTests(GoPackageFixture):
+    def real_manifest(self, extension_id):
+        return json.loads((REPO / 'extensions' / extension_id / manifest.NEW).read_text(encoding='utf-8'))
+
+    def test_imessage_shared_manager_and_node_paths_build_once_and_target_does_not_prune(self):
+        source = self.real_manifest('imessage')
+        self.write_extension('imessage', source)
+        dist = self.tmp / 'imessage-dist'
+        # PERSONA_PACKAGE_TARGET belonged to the retired single-Manager bundle builder. It must not change the
+        # standalone market package's platform closure even if a stale caller still exports it.
+        archive, _ = self.package('imessage', source, dist,
+                                  extra_env={'PERSONA_PACKAGE_TARGET': 'linux-amd64'})
+
+        builds = self.go_builds()
+        self.assertEqual(len(builds), 4, builds)
+        for platform in DARWIN_PLATFORMS:
+            self.assertEqual(sum(1 for name, _ in builds if name == platform), 1, builds)
+
+        files = self.archive_files(archive)
+        packaged = self.assert_closure(archive, files)
+        self.assertEqual(packaged['runtime']['command'], source['runtime']['command'])
+        self.assertEqual(packaged['node']['command'], source['node']['command'])
+        for path in set(source['runtime']['command'].values()) | set(source['node']['command'].values()):
+            self.assert_program(files, path)
+
+    def test_office_six_platform_skill_programs_form_a_complete_archive(self):
+        source = self.real_manifest('office')
+        self.write_extension('office', source, copy_skills=True)
+        dist = self.tmp / 'office-dist'
+        archive, _ = self.package('office', source, dist)
+
+        programs = source['contributes']['skills'][0]['programs']['office']
+        self.assertEqual(set(programs), {
+            'darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64',
+            'windows-amd64', 'windows-arm64',
+        })
+        builds = self.go_builds()
+        self.assertEqual(len(builds), 6, builds)
+        self.assertEqual({name for name, _ in builds}, set(programs))
+
+        files = self.archive_files(archive)
+        self.assert_closure(archive, files)
+        for path in programs.values():
+            self.assert_program(files, path)
+        self.assertIn('skills/persona-office/SKILL.md', files)
+
+    def test_missing_declared_program_is_rejected_by_the_closure_gate(self):
+        source = self.real_manifest('office')
+        self.write_extension('office', source, copy_skills=True)
+        dist = self.tmp / 'office-missing-dist'
+        archive, _ = self.package('office', source, dist,
+                                  extra_env={'FAKE_GO_SKIP': 'office-windows-arm64'})
+
+        programs = source['contributes']['skills'][0]['programs']['office']
+        missing = programs['windows-arm64']
+        files = self.archive_files(archive)
+        self.assertNotIn(missing, files)
+        packaged = self.packaged_manifest(files)
+        with self.assertRaisesRegex(ValueError, 'missing a regular platform binary'):
+            publish_oci.check_archive(archive.read_bytes(), packaged)
 
 
 def _assert_pre_section_strict_schema(schema):

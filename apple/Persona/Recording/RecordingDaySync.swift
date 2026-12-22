@@ -526,7 +526,8 @@ nonisolated enum RecordingDayUpload {
 /// `appendInterval` while the day records, at once once it ended. The hub's word on a day comes from `RecordingSync`'s
 /// reconciliation (`reconciled`), the flag from each `hello` (`helloReceived`).
 @MainActor @Observable final class RecordingDaySync {
-    static let shared = RecordingDaySync()
+    static let shared = RecordingDaySync(allowsRecording: { RecordingModule.allowance.offersWrites })
+    @ObservationIgnored private let allowsRecording: () -> Bool
 
     /// How a day's visit ended.
     nonisolated enum Outcome: Sendable, Equatable {
@@ -621,6 +622,7 @@ nonisolated enum RecordingDayUpload {
     ///     watch (`RecordingSync.delete`, which comes back through `removedHere`).
     ///   - recapFinal: a day's final recap time became known (the keeper's 3-day clock).
     init(store: RecordingDayStore = .shared, library: RecordingLibrary = .shared,
+         allowsRecording: @escaping () -> Bool = { true },
          api: @escaping () -> APIClient? = { AppModel.shared.api },
          features: @escaping () -> Set<String> = { AppModel.shared.hubFeatures },
          now: @escaping () -> Date = { .now },
@@ -634,6 +636,7 @@ nonisolated enum RecordingDayUpload {
          removeEverywhere: @escaping (UUID) -> Void = { try? RecordingSync.shared.delete($0, day: true) },
          recapFinal: @escaping () -> Void = { RecordingDayKeeper.shared.deadlineChanged() },
          debounce: Duration = .seconds(1)) {
+        self.allowsRecording = allowsRecording
         self.store = store; self.library = library; self.api = api; self.features = features; self.now = now
         self.audioDays = audioDays; self.appState = appState; self.noteParts = noteParts; self.removed = removed
         self.removeEverywhere = removeEverywhere; self.recapFinal = recapFinal; self.debounce = debounce
@@ -757,7 +760,7 @@ nonisolated enum RecordingDayUpload {
     /// A pass soon (several changes in a row become one), when a day may go now and the upload may work: in front, or in
     /// the background inside a grant. While the catch-up runs, it alone starts passes (`drain`).
     func kick(immediately: Bool = false) {
-        guard worker == nil, !draining, !dueDays().isEmpty else { return }
+        guard allowsRecording(), worker == nil, !draining, !dueDays().isEmpty else { return }
         guard appState.inForeground || ensureGrant() else { return }
         startWorker(immediately: immediately)
     }
@@ -778,11 +781,12 @@ nonisolated enum RecordingDayUpload {
     /// The background catch-up: every day the phone holds, throttle aside, inside the catch-up's own time; a day that
     /// failed before gets one more try. True when something is left to send. Cancelled, nothing starts again after it.
     func drain() async -> Bool {
+        guard allowsRecording() else { return false }
         draining = true
         defer { draining = false }
         dirty.formUnion(await store.ids())
         releaseBackoff()
-        while !Task.isCancelled {
+        while allowsRecording(), !Task.isCancelled {
             // A pass already going (in front, or in a grant) becomes the catch-up's; the next ones start here.
             if worker == nil {
                 guard !dueDays().isEmpty else { break }
@@ -824,7 +828,7 @@ nonisolated enum RecordingDayUpload {
             guard !ids.isEmpty else { return }
             dirty.subtract(ids)
             for (i, id) in ids.enumerated() {
-                guard !Task.isCancelled, mayWork else {
+                guard allowsRecording(), !Task.isCancelled, mayWork else {
                     dirty.formUnion(ids[i...])
                     interrupted = true
                     break
@@ -896,7 +900,7 @@ nonisolated enum RecordingDayUpload {
     private func scheduleWake() {
         timer?.cancel()
         timer = nil
-        guard let at = (Array(waits.values) + retry.values.map(\.at)).min() else { return }
+        guard allowsRecording(), let at = (Array(waits.values) + retry.values.map(\.at)).min() else { return }
         let delay = max(0, at.timeIntervalSince(now()))
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -930,7 +934,7 @@ nonisolated enum RecordingDayUpload {
 
     private func visit(_ id: UUID, force: Bool) async -> Outcome {
         if let rows = pendingRows.removeValue(forKey: id) { await apply(rows.rows, listedAt: rows.at, to: id) }
-        guard !paused, let api = api(), !api.config.isDemo else { return .blocked }
+        guard allowsRecording(), !paused, let api = api(), !api.config.isDemo else { return .blocked }
         guard RecordingDayDefaults.offered(features()) else { return .blocked }
         guard let record = await store.record(id) else { return .done }
         guard record.problem == nil else { return .blocked }
@@ -993,7 +997,7 @@ nonisolated enum RecordingDayUpload {
     private func visit(_ id: UUID, part number: Int, api: APIClient, force: Bool) async -> Outcome {
         var stale = 0, puts = 0
         for _ in 0..<Self.maxSteps {
-            guard !Task.isCancelled, mayWork else { return .cancelled }
+            guard allowsRecording(), !Task.isCancelled, mayWork else { return .cancelled }
             guard let record = await store.record(id), let index = record.parts.firstIndex(where: { $0.part == number }) else { return .done }
             let part = record.parts[index]
             guard !part.expired, !part.deleted, part.problem == nil, record.problem == nil, !record.unsupportedUntilHello else { return .done }
@@ -1360,6 +1364,7 @@ nonisolated enum RecordingDayUpload {
     /// whole part's text, encoded where the UI isn't.
     private func send(_ id: UUID, _ api: APIClient, _ method: String, _ path: String,
                       _ body: some Encodable & Sendable) async throws -> Data {
+        guard allowsRecording() else { throw CancellationError() }
         uploading = id
         defer { uploading = nil }
         let request = Task.detached(priority: .utility) { try await api.request(method, path, body: body, timeout: 60) }

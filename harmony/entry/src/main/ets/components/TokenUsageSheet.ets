@@ -5,6 +5,7 @@ import { Motion } from '../design/Motion';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import {
@@ -931,7 +932,7 @@ export struct TokenUsageSheet {
               Button({ type: ButtonType.Normal }) {
                 Row({ space: Tokens.spaceS }) {
                   Circle().width(8).height(8).fill(Colors.tertiary)
-                  Text(tr('token_usage_other_models').replace('{count}', String(this.modelsSplit()!.otherModels.length)))
+                  Text(formatCount(tr, 'token_usage_other_models_one', 'token_usage_other_models_other', this.modelsSplit()!.otherModels.length))
                     .fontSize(Tokens.typeSize('secondary', this.isCompact))
                     .minFontScale(Tokens.typeMinScale('secondary'))
                     .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -954,7 +955,7 @@ export struct TokenUsageSheet {
               .width('100%')
               .constraintSize({ minHeight: Tokens.controlBar })
               .backgroundColor(Color.Transparent)
-              .accessibilityText(tr('token_usage_other_models').replace('{count}', String(this.modelsSplit()!.otherModels.length)))
+              .accessibilityText(formatCount(tr, 'token_usage_other_models_one', 'token_usage_other_models_other', this.modelsSplit()!.otherModels.length))
               .onClick(() => {
                 Haptics.selection();
                 this.otherModelsExpanded = !this.otherModelsExpanded;

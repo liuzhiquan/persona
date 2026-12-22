@@ -78,14 +78,13 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
     if (item.kind === "task" && hub !== undefined) {
       // assistantEntries already selects the explicit review asks that belong in this tray.
       const ownerActionDeferred = Boolean(decisionDismissed(item.todo) || activeDecisionLater(item.todo) || deferred[decisionLaterKey(item.todo)]);
-      const quietOwnerDecision = !ownerActionDeferred && (
+      const quietDeliveryDecision = heldDelivery(item.todo)?.unblock === "user";
+      const quietOwnerDecision = quietDeliveryDecision || (!ownerActionDeferred && (
         reviewState(item.todo) === "user_check" ||
         openSupervisorNeedsUser(item.todo) ||
         taskAwaitsDecision(item.todo) ||
-        heldDelivery(item.todo)?.unblock === "user" ||
-        item.todo.view?.reason === "owner_decides" ||
-        item.todo.view?.reason === "delivery_ok"
-      );
+        item.todo.view?.reason === "owner_decides"
+      ));
       const quietOwnerAsk = item.todo.quiet && item.todo.view?.section === "needs_you" && quietOwnerDecision;
       if (hub || quietOwnerAsk) {
         out.push({ ...item, asks: item.asks.filter((ix) => hubTaskInteraction(item.todo, ix)) });

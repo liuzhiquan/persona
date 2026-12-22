@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fixture from "../../../spec/fixtures/task-repositories/contract.json";
 import linkValidation from "../../../spec/fixtures/task-repositories/link-validation.json";
 import { parseRepository } from "./repository-identity";
@@ -563,4 +563,69 @@ it("preserves link roles through draft round-trips", () => {
     { kind: "pull_request", number: "7", role: "delivery" },
     { kind: "issue", number: "8", role: "reference" },
   ]);
+});
+
+describe("image-bearing Core create does not self-delete on the narrow receipt", () => {
+  const identity = new Map([["web", github]]);
+  const bindings = {
+    catalog_revision: 1,
+    repositories: [{ repo_id: "web", requested_ref: { kind: "default" as const } }],
+  };
+  const creation = {
+    operationId: "op-1",
+    images: [{ id: "img-1", mime: "image/png", data: "AAAA" }],
+  };
+  const narrowReceipt = { task: { id: "todo-img", manager: "assistant", title: "With image", created_at: "2026-12-22T00:00:00Z", updated_at: "2026-12-22T00:00:00Z", quiet: false } };
+  const detailWithImage = { task: { ...narrowReceipt.task, images: [{ id: "img-1", mime: "image/png", width: 1, height: 1, url: "/api/v1/tasks/todo-img/images/img-1" }] } };
+
+  it("re-reads the task detail and keeps it when the images are confirmed saved", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://hub").pathname;
+      if (init?.method === "POST" && path === "/api/v1/tasks") return Response.json(narrowReceipt);
+      if (path === "/api/v1/tasks/todo-img") return Response.json(detailWithImage);
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const context = repositoryRequestContext("assistant", credentialOwner(), () => true);
+
+    const todo = await createTodoWithRepositories(context, "With image", "", undefined, bindings, identity, creation);
+
+    expect(todo.id).toBe("todo-img");
+    const methods = fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET");
+    expect(methods).toEqual(["POST", "GET"]);
+    // The detail read names the same owning manager as the create.
+    const detailCall = fetchMock.mock.calls[1]!;
+    expect(new Headers(detailCall[1]?.headers).get("X-Persona-Manager")).toBe("assistant");
+    expect(methods.some((m) => m === "DELETE")).toBe(false);
+  });
+
+  it("still compensates with DELETE and reports images_not_saved when the detail really has no images", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://hub").pathname;
+      if (init?.method === "POST" && path === "/api/v1/tasks") return Response.json(narrowReceipt);
+      if (path === "/api/v1/tasks/todo-img") return Response.json({ task: { ...narrowReceipt.task, images: [] } });
+      if (init?.method === "DELETE") return Response.json({ ok: true });
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const context = repositoryRequestContext("assistant", credentialOwner(), () => true);
+
+    await expect(createTodoWithRepositories(context, "With image", "", undefined, bindings, identity, creation))
+      .rejects.toThrow("未能保存图片");
+
+    const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(deletes).toHaveLength(1);
+    expect(new URL(String(deletes[0]![0]), "http://hub").pathname).toBe("/api/v1/tasks/todo-img");
+  });
+
+  it("does not re-read detail or delete when the rich legacy reply already carries matching images", async () => {
+    const rich = { todo: { id: "todo-legacy-img", title: "Legacy", created_at: "", updated_at: "", images: [{ id: "img-1", mime: "image/png", width: 1, height: 1, url: "/x" }] } };
+    const fetchMock = vi.fn(async () => Response.json(rich));
+    vi.stubGlobal("fetch", fetchMock);
+    const context = repositoryRequestContext("assistant", credentialOwner(), () => true);
+
+    const todo = await createTodoWithRepositories(context, "Legacy", "", undefined, bindings, identity, creation);
+    expect(todo.id).toBe("todo-legacy-img");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

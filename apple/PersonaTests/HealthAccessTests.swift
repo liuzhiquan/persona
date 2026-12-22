@@ -65,6 +65,14 @@ struct HealthAccessTests {
         }
     }
 
+    @Test func disabledHealthNeverPromptsOrRuns() async {
+        let result = await PhoneToolRegistry.call(name: "phone_health_write_sample", args: .object([:]), autonomous: true) { _ in
+            Issue.record("disabled health requested confirmation")
+            return false
+        }
+        #expect(result.isError)
+    }
+
     @Test func healthKitsAnswerRestoresALostFlagAsync() async {
         guard HKHealthStore.isHealthDataAvailable() else { return } // no Health on this device: .unavailable
         await withLostFlag(healthKitAsked: true) {
@@ -74,7 +82,8 @@ struct HealthAccessTests {
             #expect(HealthAccess.cachedStatus() == .granted)
             #expect(UserDefaults.standard.bool(forKey: askedKey), "the flag is remembered again")
             #expect(PhoneDataSource.health.isActive)
-            let names = Set(PhoneToolRegistry.enabledSpecs().map(\.name))
+            let names = Set(PhoneToolRegistry.enabledSpecs(healthLoaded: true).map(\.name))
+            #expect(!PhoneToolRegistry.enabledSpecs().contains { $0.name == "phone_health_summary" })
             #expect(names.contains("phone_health_summary"))
             #expect(names.contains("phone_workouts_recent"))
             #expect(names.contains("phone_device_info"))
@@ -143,7 +152,7 @@ struct HealthAccessTests {
             #expect(HealthAccess.cachedStatus() == .notDetermined)
             #expect(!UserDefaults.standard.bool(forKey: askedKey))
             #expect(!PhoneDataSource.health.isActive, "Health asks only from Settings: nothing to offer before it")
-            #expect(!PhoneToolRegistry.enabledSpecs().contains { $0.name == "phone_health_summary" })
+            #expect(!PhoneToolRegistry.enabledSpecs(healthLoaded: true).contains { $0.name == "phone_health_summary" })
             #expect(throws: ToolFailure.self) { try HealthAccess.requireAccess() }
         }
     }
@@ -161,7 +170,7 @@ struct HealthAccessTests {
         await withLostFlag(healthKitAsked: true) {
             #expect(await HealthAccess.recoverLostFlag())
             PhoneDataSource.health.isEnabled = false
-            #expect(!PhoneToolRegistry.enabledSpecs().contains { $0.name == "phone_health_summary" })
+            #expect(!PhoneToolRegistry.enabledSpecs(healthLoaded: true).contains { $0.name == "phone_health_summary" })
         }
     }
 
@@ -181,7 +190,7 @@ struct HealthAccessTests {
             #expect(!(await HealthAccess.recoverLostFlag()))
             #expect(throws: ToolFailure.self) { try HealthAccess.requireAccess() }
 
-            let names = Set(PhoneToolRegistry.enabledSpecs().map(\.name))
+            let names = Set(PhoneToolRegistry.enabledSpecs(healthLoaded: true).map(\.name))
             #expect(!names.contains { $0.hasPrefix("phone_health_") || $0.hasPrefix("phone_workout") })
             #expect(names.contains("phone_device_info"))
         }

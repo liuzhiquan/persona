@@ -3,6 +3,7 @@ import { bundleManager, common, wantAgent } from '@kit.AbilityKit';
 import type { WantAgent } from '@ohos.wantAgent';
 import type { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { shouldEndLiveViewOnBackground } from '../core/HubModules';
 import {
@@ -82,10 +83,10 @@ const LIVE_VIEW_PREFS_KEY: string = 'live_view_prefs';
 const LIVE_VIEW_ICON: string = 'live_view_icon.png';
 const LIVE_VIEW_CLEANUP_RETRY_DELAYS_MS: number[] = [5_000, 15_000, 60_000, 300_000];
 
-function fleetStrings(): FleetStrings {
+function fleetStrings(needsYou: number = 0): FleetStrings {
   return {
     appTitle: tr('persona'),
-    needsYouCount: tr('live_view_needs_count'),
+    needsYouCount: tr(isSingularCount(needsYou) ? 'live_view_needs_count_one' : 'live_view_needs_count'),
     workingCount: tr('live_view_working_count'),
     unreadCount: tr('live_view_unread_count'),
     allCaughtUp: tr('live_view_all_caught_up'),
@@ -2863,7 +2864,7 @@ export class NativeLiveView {
       await this.stopFleetOnly();
       return true;
     }
-    return this.pushSpec(buildFleetLiveViewSpec(sample, fleetStrings(), nowMs), sample, !this.active, nowMs);
+    return this.pushSpec(buildFleetLiveViewSpec(sample, fleetStrings(sample.needsYou), nowMs), sample, !this.active, nowMs);
   }
 
   /** Matches iOS `LiveActivityController.endAll()` / Forget Hub cleanup. */
@@ -2906,7 +2907,7 @@ export class NativeLiveView {
     const step = decideFleetStep(state, this.active, this.foreground);
     if (step === 'endSoon') {
       if (shouldClearFleetNow(this.shownState, state)) {
-        const clearedSpec = buildFleetLiveViewSpec(state, fleetStrings(), nowMs);
+        const clearedSpec = buildFleetLiveViewSpec(state, fleetStrings(state.needsYou), nowMs);
         await this.pushSpec(clearedSpec, state, false, nowMs);
       }
       if (this.endTimer === -1) {
@@ -2921,7 +2922,7 @@ export class NativeLiveView {
     this.cancelEndTimer();
     if (step === 'nothing') return;
     if (step === 'update' && !force && !isFleetWorthUpdating(this.shownState, this.lastUpdatedMs, state, nowMs)) return;
-    const spec = buildFleetLiveViewSpec(state, fleetStrings(), nowMs);
+    const spec = buildFleetLiveViewSpec(state, fleetStrings(state.needsYou), nowMs);
     await this.pushSpec(spec, state, step === 'start', nowMs);
   }
 

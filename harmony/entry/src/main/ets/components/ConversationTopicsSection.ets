@@ -3,6 +3,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -83,7 +84,7 @@ export struct ConversationTopicsHeaderBadge {
         .shadow(PhoneStyle.floatingElevation(this.env.dark))
         .accessibilityText(
           this.cell.badge.needsAction > 0
-            ? tr('topics_badge_needs_action').replace('{count}', String(this.cell.badge.needsAction))
+            ? formatCount(tr, 'topics_badge_needs_action_one', 'topics_badge_needs_action', this.cell.badge.needsAction)
             : tr('topics_title')
         )
         .onClick(() => {

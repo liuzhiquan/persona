@@ -84,7 +84,7 @@ func wsArgs(t *testing.T, reqID, resource string) json.RawMessage {
 
 func TestWorkspaceReadReturnsEvidenceAndResetsFailure(t *testing.T) {
 	s, h, rec := newWorkspaceTestService(t)
-	res := s.WorkspaceRead(context.Background(), rec.Key, rec.SessionID, "workspace_log_read", wsArgs(t, rec.RequestID, "the_next_space"))
+	res := s.WorkspaceRead(context.Background(), rec.Key, rec.SessionID, "workspace_log_read", wsArgs(t, rec.RequestID, "example_repo"))
 	if res.IsError || len(res.Content) != 1 || res.Content[0].Text != "live evidence" {
 		t.Fatalf("unexpected result: %+v", res)
 	}

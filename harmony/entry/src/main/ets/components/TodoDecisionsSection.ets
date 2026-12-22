@@ -4,6 +4,7 @@ import { Motion } from '../design/Motion';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import {
@@ -636,7 +637,7 @@ export struct TodoDecisionsSection {
                 Button({ type: ButtonType.Normal }) {
                   Text(
                     this.display === 'first'
-                      ? tr('todo_decisions_show_all').replace('{count}', String(this.listed.length))
+                      ? formatCount(tr, 'todo_decisions_show_all_one', 'todo_decisions_show_all', this.listed.length)
                       : tr('todo_decisions_show_first').replace('{count}', String(TODO_DECISIONS_FIRST_COUNT))
                   )
                     .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))

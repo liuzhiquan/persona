@@ -21,6 +21,7 @@ final class HomeWidgetData {
         var now: () -> Date
         var changed: () -> Void
         var snapshot: () async -> HomeSnapshot?
+        var loaded: () -> Bool = { true }
 
         static var live: Self {
             .init(api: { AppModel.shared.api }, supportsIntake: { AppModel.shared.hubFeatures.contains(HealthIntake.feature) },
@@ -28,7 +29,8 @@ final class HomeWidgetData {
                   activityPermission: { try await HealthActivityReader.permission() },
                   activity: { try await HealthActivityReader.today() }, now: { .now },
                   changed: { HomeWidgetWriter.shared.flush() },
-                  snapshot: { await Task.detached { HomeSnapshotStore.shared.read() }.value })
+                  snapshot: { await Task.detached { HomeSnapshotStore.shared.read() }.value },
+                  loaded: { AppModel.shared.loadsHealth })
         }
     }
 
@@ -109,11 +111,11 @@ final class HomeWidgetData {
             readAt[.today] = now
             Task { await readEvents() }
         }
-        if due(.health, also: [.healthToday]) {
+        if healthDeps.loaded(), due(.health, also: [.healthToday]) {
             readAt[.health] = now
             Task { await readHealth() }
         }
-        if installed?.contains(.healthToday) == true, due(.healthToday) {
+        if healthDeps.loaded(), installed?.contains(.healthToday) == true, due(.healthToday) {
             readAt[.healthToday] = now
             Task { await readActivity() }
         }
@@ -159,7 +161,9 @@ final class HomeWidgetData {
     /// Today's steps against the week before, last night's sleep, the resting heart rate and active energy, when the
     /// user let Persona read Health (`HealthAccess`). A query that fails (Health is locked with the phone) keeps the last.
     private func readHealth() async {
+        guard healthDeps.loaded() else { return }
         await restore()
+        guard healthDeps.loaded() else { return }
         guard HealthAccess.cachedStatus() == .granted else {
             if health != nil { health = nil; HomeWidgetWriter.shared.schedule() }
             return
@@ -168,8 +172,11 @@ final class HomeWidgetData {
         let readingAt = Date.now
         let days = (0..<8).compactMap { calendar.date(byAdding: .day, value: -$0, to: readingAt) }.reversed().map(Self.dayKey)
         guard let steps = try? await HealthTool.daily("steps", days: 8) else { return }
+        guard healthDeps.loaded() else { return }
         let sleep = (try? await HealthTool.daily("sleep", days: 8)) ?? [:]
+        guard healthDeps.loaded() else { return }
         let heart = (try? await HealthTool.daily("resting_heart_rate", days: 1)) ?? [:]
+        guard healthDeps.loaded() else { return }
         let energy = (try? await HealthTool.daily("active_energy", days: 1)) ?? [:]
         let today = days.last ?? ""
         let before = days.dropLast().compactMap { steps[$0] }
@@ -182,7 +189,7 @@ final class HomeWidgetData {
         h.restingHeartRate = heart[today].map { Int($0.rounded()) }
         h.activeEnergy = energy[today].map { Int($0.rounded()) }
         h.week = days.suffix(7).map { Int(steps[$0] ?? 0) }
-        guard h != health else { return }
+        guard healthDeps.loaded(), h != health else { return }
         health = h
         HomeWidgetWriter.shared.schedule()
     }
@@ -194,7 +201,7 @@ final class HomeWidgetData {
     /// Local writes, default-manager events and widget wakes bypass the interval. Concurrent invalidations get one
     /// more read, so an answer that started before a write cannot be the last answer shown.
     func intakeChanged(on captured: APIClient? = nil, confirmed: HealthIntake? = nil) {
-        guard intakeShown else { return }
+        guard healthDeps.loaded(), intakeShown else { return }
         if let captured, !captured.manager(nil).sameSettingsScope(as: healthDeps.api()?.manager(nil)) { return }
         intakeRevision += 1
         if let confirmed, let captured {
@@ -216,8 +223,9 @@ final class HomeWidgetData {
     }
 
     private func readIntake() async {
+        guard healthDeps.loaded() else { return }
         await restore()
-        guard let api = healthDeps.api()?.manager(nil) else { return }
+        guard healthDeps.loaded(), let api = healthDeps.api()?.manager(nil) else { return }
         if !api.sameSettingsScope(as: intakeScope) {
             intakeScope = api
             intake = nil
@@ -231,7 +239,7 @@ final class HomeWidgetData {
         do {
             let revision = intakeRevision
             let value = try await api.healthIntake()
-            guard revision == intakeRevision, api.sameSettingsScope(as: healthDeps.api()?.manager(nil)),
+            guard healthDeps.loaded(), revision == intakeRevision, api.sameSettingsScope(as: healthDeps.api()?.manager(nil)),
                   healthDeps.supportsIntake() else { return }
             var saved = HomeIntakeClock.snapshot(value, now: healthDeps.now())
             saved.scope = Self.scope(api)
@@ -253,7 +261,7 @@ final class HomeWidgetData {
     /// read-only reader never requests authorization; failure (including a locked database) preserves the last value.
     func readActivity() async {
         await restore()
-        guard !activityReading else { return }
+        guard healthDeps.loaded(), !activityReading else { return }
         guard installed?.contains(.healthToday) == true, healthDeps.healthAllowed() else {
             if activity != nil { activity = nil; healthDeps.changed() }
             return
@@ -262,6 +270,7 @@ final class HomeWidgetData {
         defer { activityReading = false }
         do {
             let permission = try await healthDeps.activityPermission()
+            guard healthDeps.loaded() else { return }
             let readingAt = healthDeps.now()
             let saved: HomeSnapshot.Activity?
             switch permission {
@@ -279,7 +288,7 @@ final class HomeWidgetData {
             case .unavailable: saved = nil
             case .unknown: return
             }
-            guard installed?.contains(.healthToday) == true, healthDeps.healthAllowed(), saved != activity else { return }
+            guard installed?.contains(.healthToday) == true, healthDeps.loaded(), healthDeps.healthAllowed(), saved != activity else { return }
             activity = saved
             healthDeps.changed()
         } catch {

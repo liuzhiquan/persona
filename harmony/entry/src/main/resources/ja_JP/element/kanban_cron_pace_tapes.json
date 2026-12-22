@@ -168,7 +168,7 @@
     { "name": "tapes_roll_local_section", "value": "ローカル・サンプルテープ" },
     { "name": "tapes_roll_remote_section", "value": "接続中のコンピュータ（~/.persona/meeting-tapes）" },
     { "name": "tapes_roll_remote_empty", "value": "オンラインのコンピュータの ~/.persona/meeting-tapes にテープフォルダを置くとここに表示されます。" },
-    { "name": "tapes_roll_import_action", "value": "テープ JSON をインポート" },
+    { "name": "tapes_roll_import_action", "value": "テープJSONを読み込む" },
     { "name": "tapes_roll_import_placeholder", "value": "persona-meeting-tape JSON を貼り付け…" },
     { "name": "tapes_roll_import_confirm", "value": "インポートして読み込む" },
     { "name": "tapes_roll_import_invalid", "value": "有効な persona-meeting-tape JSON ではありません。" },

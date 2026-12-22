@@ -572,6 +572,13 @@ function SidePanelBody({
   if (expandedEpoch !== null && (!drawn || !expanded)) setExpandedEpoch(null);
   const leaving = presence.leaving;
   const motionRef = presence.ref;
+  // the shell hides the page under an expanded panel (SidePanel.css)
+  useLayoutEffect(() => {
+    const shell = expanded ? aside.current?.parentElement : null;
+    if (!shell) return;
+    shell.toggleAttribute("data-main-covered", true);
+    return () => void shell.toggleAttribute("data-main-covered", false);
+  }, [expanded]);
   const setAside = useCallback((el: HTMLElement | null) => {
     aside.current = el;
     motionRef(el);

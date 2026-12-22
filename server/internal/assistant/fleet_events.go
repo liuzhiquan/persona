@@ -541,10 +541,11 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		folding := s.ToolFoldingOn(ctx)
 		// A side chat lists its source's tools, so it is folded as its source too (#33555).
 		listCtx, listed, side := s.toolListingSource(ctx, machine, session, p.Assistant && !guest)
-		compact := p.WithSOTASurface && p.Assistant && !guest && !side && s.sotaToolSurfaceOn(ctx)
+		effectiveAssistant := p.Assistant && s.assistantDiscovery(listCtx, machine, listed)
+		compact := p.WithSOTASurface && effectiveAssistant && !guest && !side && s.sotaToolSurfaceOn(ctx)
 		var scene toolfold.Scene
 		if compact || folding && full {
-			scene = s.toolFoldingScene(listCtx, machine, listed, p.Assistant, guest, tools)
+			scene = s.toolFoldingScene(listCtx, machine, listed, effectiveAssistant, guest, tools)
 		}
 		if compact && scene.SupportsSOTASurface() && p.WithSOTASurfaceScene {
 			s.fleet.telemetry.ApplySOTASurface(ctx, scene, out, visibility, session, s.toolLanguage(ctx), p.SOTAClient, s.capabilitySensitivity())
@@ -552,13 +553,13 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			s.fleet.telemetry.ApplyMainSurface(ctx, out, visibility, session, s.toolLanguage(ctx), p.SOTAClient, s.capabilitySensitivity())
 		} else if full {
 			// Legacy path defers only an assistant non-guest; with tool_folding on toolfold decides per Scene (Agents too).
-			deferring := p.Assistant && !guest
+			deferring := effectiveAssistant && !guest
 			if folding {
 				marked, folded := s.withToolFolding(listCtx, listed, scene, tools, deferring)
 				out["tools"] = marked
 				if folded {
 					out["folding"] = true
-					if !p.Assistant && !guest && session != "" {
+					if !effectiveAssistant && !guest && session != "" {
 						mid := s.canonical(machine)
 						task, _ := s.taskOf(ctx, mid, session)
 						if policy := s.todoPolicy(ctx, task); !policy.HideFromExtensions && !policy.DenyMainRead {

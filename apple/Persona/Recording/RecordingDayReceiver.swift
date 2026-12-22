@@ -18,7 +18,7 @@ import UIKit
     /// Tests swap it out.
     static var requestCatchUp: () -> Void = {
         #if os(iOS)
-        RecordingDayCatchUp.schedule()
+        if RecordingModule.allowance.offersWrites { RecordingDayCatchUp.schedule() }
         #endif
     }
 

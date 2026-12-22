@@ -215,7 +215,10 @@ export function parsePersonalTodoItemResponse(raw: Record<string, Object>, id: s
 }
 
 export function parsePersonalTodoPage(raw: Record<string, Object>): PersonalTodoPage {
-  const items = raw['items'];
+  // The canonical module answers {items}. A verified pre-handler absence retries the identical
+  // collection read at the legacy wide /todos route, which answers {todos}; this explicit personal
+  // decoder understands both envelopes so the N-1 fallback keeps the personal list readable.
+  const items = raw['items'] !== undefined ? raw['items'] : raw['todos'];
   if (items !== null && !Array.isArray(items)) throw invalidResponse();
   const due = raw['due'];
   if (due !== undefined && !Array.isArray(record(due)['groups'])) throw invalidResponse();

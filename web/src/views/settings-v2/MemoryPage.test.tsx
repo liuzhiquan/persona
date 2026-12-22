@@ -540,4 +540,75 @@ describe("MemoryPage", () => {
     await flush();
     expectMemoryGroupOpen("memory-dreaming", false);
   });
+
+  it.each([
+    { activity: "a running dream", field: "memory_dreaming", row: "memory-dreaming-switch" },
+    { activity: "a running dream", field: "memory_extension_standing_bytes", row: "standing-memory" },
+    { activity: "a running dream", field: "task_lessons", row: "task-lessons" },
+    { activity: "pending proposals", field: "memory_dreaming", row: "memory-dreaming-switch" },
+  ] as const)("reveals repeated $field save failures after manual folds during $activity", async ({ activity, field, row }) => {
+    const state = installMemoryFoldFetch();
+    if (activity === "a running dream") {
+      state.dreamState = "running";
+    } else {
+      state.proposals = [{
+        id: "prop-save-reveal",
+        scope: "entity_style",
+        status: "pending",
+        entity_key: "chats:team",
+        entity_label: "Weekly Sync",
+        entity_kind: "chats",
+        lang: "en",
+        after: "Short updates",
+        pairs: [],
+        summary: "1 tone example",
+        created_at: "2026-12-15T10:00:00Z",
+      }];
+    }
+    const writes: Array<{ body: Record<string, unknown>; resolve: (response: Response) => void }> = [];
+    const baseFetch = vi.mocked(fetch);
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("/assistant") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        return new Promise<Response>((resolve) => writes.push({ body, resolve }));
+      }
+      return baseFetch(input, init);
+    }));
+    await renderMemory();
+    expectMemoryGroupOpen("memory-dreaming", true);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expandMemoryGroup("memory-dreaming");
+      const control = memoryGroup("memory-dreaming").querySelector<HTMLElement>(`[data-settings-row="${row}"]`);
+      if (field === "memory_extension_standing_bytes") {
+        const select = control!.querySelector<HTMLSelectElement>("select")!;
+        await act(async () => {
+          select.value = "8192";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      } else {
+        await act(async () => control!.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+      }
+      expect(writes).toHaveLength(1);
+
+      await foldMemoryGroup("memory-dreaming");
+      const write = writes.shift()!;
+      expect(write.body).toEqual({ [field]: field === "memory_extension_standing_bytes" ? 8192 : true });
+      await act(async () => write.resolve(json({ error: "curation save failed" }, 503)));
+      await flush();
+      expectMemoryGroupOpen("memory-dreaming", true);
+      const rolledBack = memoryGroup("memory-dreaming").querySelector<HTMLElement>(`[data-settings-row="${row}"]`)!;
+      expect(rolledBack.closest("[inert]")).toBeNull();
+      if (field === "memory_extension_standing_bytes") {
+        expect(rolledBack.querySelector<HTMLSelectElement>("select")!.value).toBe("4096");
+      } else {
+        expect(rolledBack.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+      }
+
+      await foldMemoryGroup("memory-dreaming");
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      await flush();
+      expectMemoryGroupOpen("memory-dreaming", false);
+    }
+  }, 20_000);
 });

@@ -19,6 +19,7 @@ const (
 	AutoFreshSegmentKey          = "assistant.auto_fresh_segment"
 	ExtensionInstructionsModeKey = "assistant.extension_instructions_mode"
 	DiscoveredOptInKey           = "execution.discovered_opt_in"
+	LaunchersHiddenKey           = "launchers.hidden"
 	PromptWorkerSlimKey          = "assistant.prompt_worker_slim"
 	PromptRuntimeSlimKey         = "assistant.prompt_runtime_slim"
 	PromptContextDedupKey        = "assistant.prompt_context_dedup"
@@ -85,6 +86,9 @@ func ManagerEntry(key string, actions []string) assistantwire.Setting {
 
 // CatalogKeys returns every key described by the manager settings catalog, sorted. It lets guards verify that each
 // catalog entry is actually bound to the settings tool instead of remaining catalog-only.
+// RequireOwnerAcceptanceKey makes every accepted task review wait for the owner's own Pass (#38708).
+const RequireOwnerAcceptanceKey = "tasks.require_owner_acceptance"
+
 func CatalogKeys() []string {
 	catalog := managerCatalog()
 	keys := make([]string, 0, len(catalog))
@@ -927,6 +931,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"off). Applies at once",
 			Value: "true or false",
 		},
+		"tasks.require_owner_acceptance": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_require_owner_acceptance"),
+			About: "off (the default): a supervisor's accepted review closes the task unless it asks the owner to check (user_check). " +
+				"on: every accepted review waits for the owner's own Pass, so no task closes without the owner seeing its result. " +
+				"Applies to reviews from now on",
+			Value: "true or false (default false)",
+		},
 		"inbox.todo_forward.enabled": {
 			Title: "Auto-forward PR/Issue Inbox events to the bound to-do's Agent",
 			About: "off (the default): Inbox ingestion performs zero automatic forwards to task Agents. on: incoming Inbox items " +
@@ -1154,6 +1165,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"are enabled on each computer for task_plan, a2a_send, and health checks; off by default, every enable/disable requires owner phone confirmation",
 			Value: `{"machine": computer ID or name from get, "launcher": discovered launcher name from get, "source": optional source to disambiguate, "enabled": true | false, "reason": optional note}`,
 		},
+		LaunchersHiddenKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_launcher"),
+			About: "launchers hidden from launcher lists and new-session pickers; add hides a launcher and remove restores it, " +
+				"while existing tasks that explicitly use it keep running; every change requires owner phone confirmation",
+			Value: `add or remove: "launcher name"`,
+		},
 		"assistant.admission": {
 			Title: "Execution Agent admission gate",
 			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core (hard gate skipped on macOS, where load per core stays a selection tie-breaker), min_memory_bytes (defaults to 4 GiB on macOS, 2.5 GiB on a non-macOS hub, 2 GiB elsewhere; explicit overrides always win), " +
@@ -1339,6 +1356,7 @@ var CardTitleKeys = map[string]string{
 	modapi.OwnerWordsTriageEnabledKey:               "owner_words_triage_title",
 	"assistant.start_requested_tasks":               "title_start_requested_tasks",
 	"assistant.launcher":                            "title_launcher",
+	LaunchersHiddenKey:                              "title_launcher",
 	"assistant.limit_fallbacks":                     "title_limit_fallbacks",
 	"assistant.rulebooks":                           "title_rulebooks",
 	"assistant.factbooks":                           "title_factbooks",
@@ -1387,6 +1405,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.auto_supervision_messages":           "title_auto_supervision_messages",
 	"assistant.auto_supervision_mode":               "title_auto_supervision_mode",
 	"inbox.todo_forward.enabled":                    "title_inbox_todo_forward",
+	"tasks.require_owner_acceptance":                "title_require_owner_acceptance",
 	"inbox.triage_cooldown_minutes":                 "title_inbox_triage_cooldown_minutes",
 	"inbox.recheck_minutes":                         "title_inbox_recheck_minutes",
 	"assistant.pr_events_route_to_agent":            "title_pr_events_route_to_agent",

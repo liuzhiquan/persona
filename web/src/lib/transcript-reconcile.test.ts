@@ -424,3 +424,81 @@ describe("reconcileHistoryTail", () => {
     }
   });
 });
+
+// #38608: the socket brings an automated round raw, a `fold_background=1` read brings it compressed.
+describe("reconcileHistoryTail with background placeholders", () => {
+  const placeholder = (first: Item, last: Item, items: number, extra: Partial<NonNullable<Item["fold"]>> = {}): Item => ({
+    id: `fold:${first.id}`, seq: first.seq, role: "assistant", kind: "fold",
+    fold: { scope: "background", rounds: 1, items, tools: 0, thoughts: 0, through_seq: last.seq, through_id: last.id, ...extra },
+  });
+  const owner = [item("u1#0", 1, "question", "user"), item("a2#0", 2, "answer")];
+  const round = [item("n3#0", 3, "automated input", "user"), item("p4#0", 4, "progress"), item("q5#0", 5, "more progress")];
+  const next = [item("n6#0", 6, "automated input", "user"), item("p7#0", 7, "progress")];
+  const reply = item("a8#0", 8, "formal reply");
+  const folded = placeholder(round[0]!, round[2]!, 3);
+  const grown = placeholder(round[0]!, next[1]!, 5, { rounds: 2 });
+  const read = (prevItems: Item[], items: Item[], more: { prevCommittedToSeq?: number; expanded?: Map<string, Item["fold"]> } = {}) =>
+    reconcileHistoryTail({
+      prevItems, prevHistory: "h1", prevCommittedToSeq: Math.max(...prevItems.map((i) => i.fold?.through_seq ?? i.seq)), prevHasMore: true,
+      expanded: emptyExpanded, page: { history: "h1", has_more: true, to_seq: 9, items }, pushes: [], ...more,
+    });
+  const ids = (res: ReturnType<typeof read>) => res.reconciled ? res.items.map((i) => i.id) : res.reason;
+
+  it("takes the placeholder for the raw round the socket brought, and the raw round for a placeholder", () => {
+    expect(ids(read([...owner, ...round, reply], [...owner, folded, reply]))).toEqual(["u1#0", "a2#0", folded.id, "a8#0"]);
+    expect(ids(read([...owner, folded, reply], [...owner, ...round, reply]))).toEqual(["u1#0", "a2#0", "n3#0", "p4#0", "q5#0", "a8#0"]);
+  });
+
+  it("keeps a queued interjection in place while the round before it changes form", () => {
+    const queued: Item = { ...item("m8#0", 8, "also list the changes", "user"), queued: true, client_msg_id: "client-queued" };
+    const after = item("a9#0", 9, "formal reply");
+    for (const [held, page] of [[[...round], [folded]], [[folded], [...round]]]) {
+      const res = read([...owner, ...held!, queued, after], [...owner, ...page!, queued, after]);
+      expect(res.reconciled && res.items.filter((i) => i.client_msg_id === "client-queued")).toEqual([queued]);
+    }
+  });
+
+  it("keeps earlier pages when the newest page overlaps in the other form", () => {
+    const older = item("u0#0", 0, "older", "user");
+    const res = read([older, ...owner, ...round, reply], [...owner, folded, reply]);
+    expect(ids(res)).toEqual(["u0#0", "u1#0", "a2#0", folded.id, "a8#0"]);
+    expect(res.reconciled && res.nextHasMore).toBe(true);
+  });
+
+  it("follows a placeholder that grew by the round pushed after it, and one that ended earlier", () => {
+    expect(ids(read([...owner, folded, ...next, reply], [...owner, grown, reply]))).toEqual(["u1#0", "a2#0", grown.id, "a8#0"]);
+    expect(ids(read([...owner, grown, reply], [...owner, folded, ...next, reply]))).toEqual(["u1#0", "a2#0", folded.id, "n6#0", "p7#0", "a8#0"]);
+  });
+
+  it("counts a work fold inside the raw round", () => {
+    const work: Item = { id: "fold:p4#0", seq: 4, role: "assistant", kind: "fold", fold: { items: 2, tools: 1, thoughts: 1, through_seq: 5, through_id: "q5#0" } };
+    expect(ids(read([...owner, round[0]!, work, reply], [...owner, folded, reply]))).toEqual(["u1#0", "a2#0", folded.id, "a8#0"]);
+  });
+
+  it("accepts a round whose end is past the committed overlap", () => {
+    expect(read([...owner, round[0]!, round[1]!], [...owner, folded, reply]).reconciled).toBe(true);
+  });
+
+  it("keeps a promoted round raw", () => {
+    const marked = { ...round[2]!, supervision_user: true };
+    expect(ids(read([...owner, round[0]!, round[1]!, marked, reply], [...owner, folded, reply]))).toEqual(["u1#0", "a2#0", "n3#0", "p4#0", "q5#0", "a8#0"]);
+  });
+
+  it("does not count the reply mark as a difference", () => {
+    expect(read([...owner, ...round, reply], [...owner, ...round, { ...reply, supervision_user: true }]).reconciled).toBe(true);
+  });
+
+  it.each([
+    ["another last item", [...owner, placeholder(round[0]!, { ...round[2]!, id: "x5#0" }, 3), reply]],
+    ["fewer items than held", [...owner, placeholder(round[0]!, round[2]!, 2), reply]],
+    ["another first item", [...owner, { ...folded, id: "fold:x3#0" }, reply]],
+    ["a changed answer", [owner[0]!, { ...owner[1]!, text: "rewritten" }, folded, reply]],
+  ])("still replaces the page for a real difference: %s", (_name, page) => {
+    expect(read([...owner, ...round, reply], page).reconciled).toBe(false);
+  });
+
+  it("still replaces the page when a placeholder drops an alert it carried", () => {
+    const alert = { ...folded, fold: { ...folded.fold!, owner_alert: "decision" as never } };
+    expect(read([...owner, alert, ...next, reply], [...owner, grown, reply]).reconciled).toBe(false);
+  });
+});

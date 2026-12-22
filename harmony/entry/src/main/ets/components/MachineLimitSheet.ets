@@ -1,6 +1,7 @@
 import { Colors } from '../design/Colors';
 import { PersonaSectionLabel, PersonaSheetHeader } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import type { MachineLimitSheetModel, MachineProblem } from '../core/MachineProblems';
@@ -45,9 +46,9 @@ export struct MachineLimitSheet {
   }
 
   private culpritNote(m: MachineLimitSheetModel): string {
-    return tr('machine_limit_culprit')
-      .split('{culprit}').join(m.culprit)
-      .split('{count}').join(formatProblemCount(m.culpritCount));
+    return tr(isSingularCount(m.culpritCount) ? 'machine_limit_culprit_one' : 'machine_limit_culprit')
+      .split('{count}').join(formatProblemCount(m.culpritCount))
+      .split('{culprit}').join(m.culprit);
   }
 
   private whatToDoText(m: MachineLimitSheetModel): string {

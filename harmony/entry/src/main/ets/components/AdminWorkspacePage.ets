@@ -34,6 +34,7 @@ import { AdminManager, AdminMemory, AdminSnapshot, AdminWorkspace } from '../mod
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -566,8 +567,9 @@ export struct AdminWorkspacePage {
       }, (client: HubUpgradeAffectedClient, index: number) => 'v:' + client.name + ':' + client.platform + ':' + client.version + ':' + String(index))
       if (decision.collapsedClients.length > 0) {
         Button(
-          tr(this.workspace.showCollapsedClients ? 'hub_upgrade_collapsed_hide' : 'hub_upgrade_collapsed_show')
-            .replace('{count}', String(decision.collapsedClients.length)),
+          this.workspace.showCollapsedClients
+            ? formatCount(tr, 'hub_upgrade_collapsed_hide_one', 'hub_upgrade_collapsed_hide', decision.collapsedClients.length)
+            : formatCount(tr, 'hub_upgrade_collapsed_show_one', 'hub_upgrade_collapsed_show', decision.collapsedClients.length),
           { buttonStyle: ButtonStyleMode.TEXTUAL }
         )
           .constraintSize({ minHeight: Tokens.controlBar })

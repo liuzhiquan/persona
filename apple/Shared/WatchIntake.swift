@@ -182,6 +182,9 @@ nonisolated enum WatchIntakeTimeline {
                                 now: Date = .now) async -> WatchIntakeEntry {
         let snapshot = surfaces.read()
         guard let id = group(selected, in: snapshot), let state = snapshot.groups[id] else { return .init(date: now) }
+        guard Set(state.credential.capabilities ?? []).loadsHealth else {
+            return await cached(group: id, surfaces: surfaces, cache: cache, now: now)
+        }
         let client = ExtensionSurfaceClient(credential: state.credential, transport: transport)
         do {
             // This narrow wrapper decodes through the existing authenticated, redirect-refusing client.

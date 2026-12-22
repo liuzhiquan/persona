@@ -264,6 +264,7 @@
   "orca_unsupported": "This Orca chat can’t do that, so nothing was changed.",
   "launcher_incompatible": "This launcher can’t run this kind of conversation. Choose a compatible launcher in Settings › Model configuration.",
   "runtime_launcher_switch_unsupported": "This session can’t switch launchers. Start a new conversation to use a different launcher.",
+  "assistant_agent_switch_new_conversation": "Switching to a different kind of agent requires a new conversation.",
   "inbox_launcher_unsupported": "Inbox AI twin runs require a compatible built-in launcher (Claude Code, Codex, or a verified built-in companion). Choose one in Settings › Model configuration › AI twin runs.",
   "machine_unhealthy_disk": "The disk at {mount} on this computer has only {free} free, so no Agent was started: its first writes would fail. Free up space on that disk, then try again.",
   "machine_unhealthy_processes": "This computer is out of processes ({used} of its limit of {limit} are running), so no Agent was started: it could not start a program. Quit programs you don't need or restart the computer, then try again.",

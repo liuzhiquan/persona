@@ -618,6 +618,7 @@ export class ClientConnectionController {
     const config = new EndpointConfig(profile.baseUrl, '', spec.token, '', profile.manager);
     config.debugLoopbackMock = true;
     const repo = new HubRepository(config, this.host.local());
+    repo.setPersonalModuleProbe((): boolean => (this.model.features || []).includes('module.personal-todos'));
     this.repository = repo;
     await repo.mutations?.load();
     if (this.host.retired()) return;
@@ -1174,6 +1175,20 @@ export class ClientConnectionController {
     if (!current()) return;
     const config = new EndpointConfig(activeAddress, profile.hubId, token, activePin, profile.manager, [], proxy, access);
     const repository = new HubRepository(config, this.host.local(), (): void => { if (this.model.owns(generation, scope)) this.model.unresolvedWrites = this.repository?.mutations?.blocked() || []; }, defaultOwner);
+    // Keep the generic todo list domain-consistent with the write path: merge the personal module page only when
+    // this manager/Hub advertises it (roster module_features authoritative, hello features fallback).
+    repository.setPersonalModuleProbe((): boolean => {
+      const manager = this.model.profile.manager || this.model.rosterDefaultId || '';
+      const roster = this.model.managers || [];
+      if (roster.length > 0) {
+        const entry = roster.find((row: ResourceRow): boolean => row.id === manager);
+        const features = entry ? Wire.strings(entry.data(), 'module_features') : [];
+        if (features.includes('module.personal-todos')) return true;
+        if (features.includes('modules')) return false;
+      }
+      const isDefault = !manager || manager === this.model.rosterDefaultId || roster.length === 0;
+      return isDefault && (this.model.features || []).includes('module.personal-todos');
+    });
     if (!automaticRoute) this.repository = repository;
     await repository.mutations?.load(); if (!current()) { repository.close(); return; }
     this.model.unresolvedWrites = repository.mutations?.blocked() || [];

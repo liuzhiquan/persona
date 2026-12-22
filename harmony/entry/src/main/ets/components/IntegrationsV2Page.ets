@@ -79,6 +79,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -1203,9 +1204,8 @@ export struct IntegrationsV2Page {
               })
             }
             Text(
-              tr('capabilities_contributions_summary')
-                .replace('{points}', String(item.contributions.length))
-                .replace('{count}', String(this.totalContributionItems(item.contributions)))
+              formatCountWith(tr, 'capabilities_contributions_summary_one', 'capabilities_contributions_summary_other',
+                this.totalContributionItems(item.contributions), ['points'], [String(item.contributions.length)])
             )
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
@@ -2364,7 +2364,7 @@ export struct IntegrationsV2Page {
                               .borderRadius(Tokens.radiusCapsule)
                           }
                           if (item.subscription_alert) {
-                            Text(tr('integrations_v2_alert_badge').replace('{count}', String(item.subscription_alert.count)))
+                            Text(formatCount(tr, 'integrations_v2_alert_badge_one', 'integrations_v2_alert_badge_other', item.subscription_alert.count))
                               .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                               .minFontScale(Tokens.typeMinScale('badge'))
                               .maxFontScale(Tokens.typeMaxScale('badge'))

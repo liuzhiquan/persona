@@ -143,5 +143,11 @@
   "machine_rec_hub_fallback_detail": "Falling back to {name} (no other eligible computer online) · {summary}",
   "machine_rec_no_match": "No online computer currently meets dispatch headroom limits. Pick one manually if needed.",
   "machine_rec_manual_hint": "Auto recommends {name}",
-  "machine_rec_unavailable": "Live headroom unavailable. You can still pick a computer."
+  "machine_rec_unavailable": "Live headroom unavailable. You can still pick a computer.",
+  "machine_rec_switch": "Switch to {name}",
+  "staged_subtitle": "Send a message to start working with your Agent.",
+  "choose_folder_pill": "Choose folder",
+  "more_options": "Options",
+  "quick_empty_start": "Open empty",
+  "quick_empty_start_hint": "Start an empty session without a first message"
 }

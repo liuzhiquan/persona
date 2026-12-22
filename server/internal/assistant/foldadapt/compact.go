@@ -89,7 +89,7 @@ func surface(scene toolfold.Scene, tools []proto.Tool, lang string, dispatch pro
 			if scene == toolfold.SceneLeader {
 				tool = redefine(tool, prompts.SOTATool(tool.Name, lang))
 			}
-		case "ask_user", "notify_user", "supervision_finish", "conversations_list", "kb_search", "kb_get", "agents_list", "interaction_answer",
+		case "ask_user", "ask_escalate", "notify_user", "supervision_finish", "conversations_list", "kb_search", "kb_get", "agents_list", "interaction_answer",
 			"agent_read", "conversation_send", "task_list", "task_get", "task_create", "task_update", "list_followups":
 			tool = redefine(tool, prompts.SOTATool(tool.Name, lang))
 		}

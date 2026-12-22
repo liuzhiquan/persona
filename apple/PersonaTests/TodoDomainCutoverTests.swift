@@ -222,9 +222,12 @@ struct TodoDomainCutoverTests {
         #expect(item.dueDate == "2026-12-24" && item.remindAt != nil && item.priority == "high")
         #expect(item.manager == nil)
         #expect(page.list?.contains { $0.id == "p2" } == false, "schedule_only rows belong to Core tasks only")
-        #expect(page.counts?.open == 5 && page.counts?.needsYou == 2 && page.counts?.inProgress == 3)
+        #expect(page.views["t1"] != nil, "Core rows carry a derived view rather than an empty views map")
+        #expect(page.views["t1"]?.section == .waiting, "the summary's wait places the derived view in Waiting")
+        #expect(page.counts == nil, "counts are recomputed from the merged rows and views by TodoCountsSource")
         #expect(page.due?.groups.first?.key == .overdue)
         #expect(hub.sent("GET", "/api/v1/tasks").count == 1)
+        #expect(hub.sent("GET", "/api/v1/tasks").first?.query["include"] == "owner_rows")
         #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").count == 1)
         #expect(hub.sent("GET", "/api/v1/todos").isEmpty)
     }
@@ -235,7 +238,8 @@ struct TodoDomainCutoverTests {
         hub.on("GET", "/api/v1/tasks", json: #"{"tasks":[{"id":"t1","title":"Ship"}],"counts":{"open":1,"needs_you":0}}"#)
         let page = try await hub.client.todos(etag: nil)
         #expect(page.list?.map(\.id) == ["t1"])
-        #expect(page.counts?.open == 1 && page.counts?.inProgress == 1 && page.counts?.needsYou == 0)
+        #expect(page.views["t1"] != nil)
+        #expect(page.counts == nil)
         #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").isEmpty)
         #expect(hub.sent("GET", "/api/v1/todos").isEmpty)
     }
@@ -688,9 +692,11 @@ private final class TodoCutoverHttpHub: @unchecked Sendable {
         switch path {
         case "/api/v1/tasks":
             if ifNoneMatch == "core-etag" {
-                return (304, ["ETag": "core-etag", APIClient.tasksRevisionHeader: "r2"], Data())
+                return (304, ["ETag": "core-etag", APIClient.tasksRevisionHeader: "r2",
+                              APIClient.taskOwnerRowsHeader: "1"], Data())
             }
-            return (200, ["ETag": "core-etag", APIClient.tasksRevisionHeader: "r1"],
+            return (200, ["ETag": "core-etag", APIClient.tasksRevisionHeader: "r1",
+                          APIClient.taskOwnerRowsHeader: "1"],
                     Data(#"{"tasks":[{"id":"t1","title":"Ship"}],"counts":{"open":1,"needs_you":1,"closed":0}}"#.utf8))
         case "/api/v1/modules/personal-todos/items":
             let read = lock.withLock { () -> Int in

@@ -1011,7 +1011,9 @@ export function parseCoreTasksListResponse(
 export function parseCoreTaskDetailResponse(
   raw: Record<string, Object> | undefined
 ): TasksKernelDetailResponse | undefined {
-  const taskObj = asObj(raw ? raw['task'] : undefined);
+  // Canonical Core detail answers {task}; the strict N-1 /tasks/{id} absence retry answers the wide
+  // legacy {todo} envelope (#38498 MA P2 #7). Decode both so the kernel detail view keeps working on N-1 Hubs.
+  const taskObj = asObj(raw ? raw['task'] : undefined) || asObj(raw ? raw['todo'] : undefined);
   if (!taskObj) return undefined;
   const id = asStr(taskObj, 'id').trim();
   if (!id) return undefined;

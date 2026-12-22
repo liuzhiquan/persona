@@ -9,7 +9,7 @@ import PersonaWire
 @MainActor struct WatchIntakeTests {
     private let now = Date(timeIntervalSince1970: 1_767_355_200) // 2026-01-02 12:00 UTC
     private let credential = ExtensionSurfaceCredential(url: URL(string: "https://hub.example.com/base")!,
-        token: "fixture-watch-answer", name: "Sample", answerOnly: true)
+        token: "fixture-watch-answer", name: "Sample", answerOnly: true, capabilities: ["modules", "module.health"])
 
     private func stores() throws -> (URL, ExtensionSurfaceStore, WatchIntakeStore) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -46,6 +46,22 @@ import PersonaWire
         let bytes = try String(contentsOf: root.appendingPathComponent("Intake/snapshot.json"), encoding: .utf8)
         #expect(!bytes.contains(credential.token) && !bytes.contains(credential.url.absoluteString))
         #expect(!bytes.contains("entries") && !bytes.contains("note"))
+    }
+
+    @Test func losingTheGrantKeepsHistoryWithoutRefreshing() async throws {
+        let (root, surfaces, cache) = try stores()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = await WatchIntakeTimeline.load(group: nil, surfaces: surfaces, cache: cache,
+            transport: { await response($0) }, now: now)
+        #expect(original.reading != nil)
+        var off = credential
+        off.capabilities = ["modules", "module.recording"]
+        try surfaces.replaceCredentials(["": off])
+        let stopped = await WatchIntakeTimeline.load(group: nil, surfaces: surfaces, cache: cache, transport: { _ in
+            Issue.record("refreshed while disabled")
+            throw URLError(.cancelled)
+        }, now: now)
+        #expect(stopped.reading == original.reading)
     }
 
     @Test func networkAndMalformedRepliesKeepThePreviousCache() async throws {

@@ -359,8 +359,8 @@ extension AppModel {
         s.health = data.health
         s.intake = data.intake
         s.activity = data.activity
-        // Only said when off, so the file is what it was with the module on (#15214).
-        if RecordingModule.allowance == .off { s.recordingModule = .off }
+        // Write both states explicitly: an absent word never grants access.
+        s.recordingModule = RecordingModule.allowance.forWatch
         return s
     }
 

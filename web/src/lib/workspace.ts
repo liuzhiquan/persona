@@ -24,6 +24,11 @@ import { routeAt, type Route } from "./router";
 import { getSession } from "./store";
 import { splitSubagentLink } from "./subagent-link";
 import type { Todo, TodoAgent } from "./todos";
+import {
+  chatAgents, chatTasks, registerWorkspaceSubjectReader, type ChatAgent, type WorkspaceSubject,
+} from "./workspace-chat";
+
+export { chatAgents, chatTasks, type ChatAgent, type WorkspaceSubject };
 
 // The trial's switch as the side panel reads it; Settings › Labs writes it (lib/labs-workspace.ts spells the same key, a
 // test holds them equal). Neither the chat's first screen nor a module the two lazy parts share carries it: a shared one
@@ -59,23 +64,6 @@ export interface WorkspacePage {
   mid: string;
   sid: string;
   persona?: true;
-}
-
-/** The Agent a Persona chat's workspace follows (D12): its session once known, and the to-do it works on, if any. */
-export interface WorkspaceSubject {
-  mid?: string;
-  sid?: string;
-  todo?: string;
-  manager?: string;
-}
-
-/** A Persona chat's to-dos: the ones it opened or supervises, of its manager (`fallbackManager` stands for a to-do that
- *  names none). The same rule as the chat's Tasks panel (views/chat/ConversationTasksPanel.tsx conversationTasks; a test
- *  holds them equal), written here so the side panel does not load that panel's chunk to list the chat's Agents. */
-export function chatTasks<T extends { manager?: string; origin?: string; supervision?: { supervisor?: string } | null }>(
-  todos: readonly T[], sid: string, manager: string, fallbackManager: string,
-): T[] {
-  return todos.filter((todo) => (todo.manager ?? fallbackManager) === manager && (todo.origin === sid || todo.supervision?.supervisor === sid));
 }
 
 /** The conversation `route` shows: an Agent's (a session's page, or a tab's page at its pane, `/t/…/<sid>`, where an
@@ -417,6 +405,8 @@ export function pickPage(page: WorkspacePage, tab: WorkspaceTab, panel: Panel, s
   apply([panel]);
   changed();
 }
+
+registerWorkspaceSubjectReader((page) => workspaceOf(page).subject);
 
 /** Forgets every conversation's tabs (tests). */
 export function resetWorkspace() {

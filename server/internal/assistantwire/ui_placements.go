@@ -69,5 +69,8 @@ type UIPlacementState struct {
 	Layout         UIPlacementLayout         `json:"layout"`
 	Recommendation UIPlacementRecommendation `json:"recommendation"`
 	Effective      []UIPlacementBucket       `json:"effective"`
-	ProtectedUndo  *UIPlacementProtectedUndo `json:"protected_undo,omitempty"`
+	// EffectiveTimeline is the core-computed timeline projection for each projectable scope. It is present only on a
+	// timeline-negotiated read (?timeline=1); older clients omit it. The wire type is the existing timeline bucket.
+	EffectiveTimeline []UIPlacementTimelineBucket `json:"effective_timeline,omitempty"`
+	ProtectedUndo     *UIPlacementProtectedUndo   `json:"protected_undo,omitempty"`
 }

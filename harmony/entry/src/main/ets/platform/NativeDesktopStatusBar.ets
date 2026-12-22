@@ -3,6 +3,7 @@ import type { common } from '@kit.AbilityKit';
 import { deviceInfo, screenLock } from '@kit.BasicServicesKit';
 import type { emitter } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import type { ClientModel } from '../models/ClientModel';
 import { Wire } from '../models/Wire';
@@ -168,12 +169,12 @@ class DefaultDesktopStatusBarAdapter implements DesktopStatusBarAdapter {
   }
 }
 
-function statusBarStrings(): StatusBarStrings {
+function statusBarStrings(needsYou: number = 0): StatusBarStrings {
   return {
     appTitle: tr('desktop_statusbar_title'),
     disconnectedLabel: tr('desktop_statusbar_disconnected'),
     lockedSummary: tr('desktop_statusbar_locked'),
-    needsYouBadge: tr('desktop_statusbar_needs_you'),
+    needsYouBadge: tr(isSingularCount(needsYou) ? 'desktop_statusbar_needs_you_one' : 'desktop_statusbar_needs_you_other'),
     workingBadge: tr('desktop_statusbar_working'),
     unreadBadge: tr('desktop_statusbar_unread'),
     allCaughtUp: tr('desktop_statusbar_all_caught_up'),
@@ -540,7 +541,7 @@ export class NativeDesktopStatusBar {
     }
     this.activeHubId = input.hubId || (input.demo ? 'demo' : '');
     this.lastInput = input;
-    this.projection = projectDesktopStatusBarPayload(input, statusBarStrings());
+    this.projection = projectDesktopStatusBarPayload(input, statusBarStrings(input.needsYou));
     if (!this.supported || !this.context || !this.activeHubId) return;
     if (!this.registered) {
       await this.ensureRegistered(expectedEpoch);

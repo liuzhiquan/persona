@@ -17,6 +17,7 @@ import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { PhoneSettingsRow } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { isSingularCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { ClientModel } from '../models/ClientModel';
@@ -45,6 +46,7 @@ export struct ConversationLayoutSettings {
   @Local private styleOpen: boolean = false;
   @Local private pendingStyle: ComposerModelVariant | undefined = undefined;
   @Local private styleInset: number = 0;
+  @Local private overallInset: number = 0;
   @Local private overallOpen: boolean = false;
   @Local private overallSelected: string[] = [];
   @Local private overallApplying: boolean = false;
@@ -142,8 +144,15 @@ export struct ConversationLayoutSettings {
 
   @Monitor('environment.safeBottomPx')
   measureStyleSheet(): void {
-    if (this.styleOpen || this.overallOpen) {
+    if (this.styleOpen) {
       this.styleInset = nativeSheetInset(this.getUIContext(), 'settings.model.sheet', this.environment.safeBottomPx);
+    }
+  }
+
+  @Monitor('environment.safeBottomPx')
+  measureOverallSheet(): void {
+    if (this.overallOpen) {
+      this.overallInset = nativeSheetInset(this.getUIContext(), 'settings.overall-recommendation.sheet', this.environment.safeBottomPx);
     }
   }
 
@@ -570,7 +579,9 @@ export struct ConversationLayoutSettings {
       if (undo) {
         this.detail('conversation_layout_compact_restore')
       } else {
-        Text(tr('conversation_layout_compact_preview').replace('{count}', String(plan.changes.length))
+        Text(tr(isSingularCount(plan.overrideCount)
+          ? 'conversation_layout_compact_preview_one' : 'conversation_layout_compact_preview')
+          .replace('{count}', String(plan.changes.length))
           .replace('{custom}', String(plan.overrideCount)))
           .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -805,8 +816,8 @@ export struct ConversationLayoutSettings {
             .onClick(() => { void this.onConfirm(); })
             .id('settings.conversation-layout.recommendation.apply')
         }.width('100%')
-      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.page + this.styleInset })
-    }.width('100%').id('settings.overall-recommendation.sheet')
+      }.width('100%').padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.page + this.overallInset })
+    }.width('100%').id('settings.overall-recommendation.sheet').onAreaChange(() => this.measureOverallSheet())
   }
 
   build() {
@@ -846,7 +857,7 @@ export struct ConversationLayoutSettings {
       }.width('100%').padding(Tokens.page).alignItems(HorizontalAlign.Start)
         .bindSheet($$this.overallOpen, this.overallSheet(), {
           title: { title: tr('conversation_layout_recommendation_title') }, height: SheetSize.LARGE, showClose: true,
-          onAppear: () => this.measureStyleSheet()
+          onAppear: () => this.measureOverallSheet()
         })
     }.width('100%').height('100%').align(Alignment.TopStart)
       .backgroundColor(Colors.sheetBackground)

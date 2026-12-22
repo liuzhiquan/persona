@@ -6,7 +6,7 @@
     },
     {
       "name": "request_from_worker",
-      "value": "Worker・{agent}から"
+      "value": "ワーカー・{agent}から"
     },
     {
       "name": "request_from_side",

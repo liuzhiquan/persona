@@ -4,6 +4,7 @@ import { MotionTokens } from '../core/MotionTokens';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import {
   FleetItem,
@@ -48,7 +49,7 @@ export struct LiveViewSettingsCard {
   }
 
   private headline(state: FleetLiveState): string {
-    if (state.phase === 'needsYou') return tr('live_view_needs_count').replace('{count}', String(state.needsYou));
+    if (state.phase === 'needsYou') return formatCount(tr, 'live_view_needs_count_one', 'live_view_needs_count', state.needsYou);
     if (state.phase === 'working') return tr('live_view_working_count').replace('{count}', String(state.working));
     if (state.phase === 'done') return tr('live_view_unread_count').replace('{count}', String(state.unread));
     return tr('live_view_all_caught_up');

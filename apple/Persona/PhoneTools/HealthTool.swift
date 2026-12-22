@@ -236,8 +236,9 @@ enum HealthTool {
         isDataAvailable: @escaping () -> Bool = HealthDataLock.isProtectedDataAvailable,
         now: Date = Date()
     ) async {
-        guard HKHealthStore.isHealthDataAvailable(), HealthAccess.cachedStatus() == .granted, isDataAvailable() else { return }
+        guard AppModel.shared.loadsHealth, HKHealthStore.isHealthDataAvailable(), HealthAccess.cachedStatus() == .granted, isDataAvailable() else { return }
         if await snapshotStore.cachedIfFresh(now: now) != nil { return }
+        guard AppModel.shared.loadsHealth else { return }
         await requestAdditionalReadAccess(for: metricNames)
         let calendar = Calendar.current
         let end = now
@@ -245,6 +246,7 @@ enum HealthTool {
         let store = HKHealthStore()
         var rows: [String: [String: JSONValue]] = [:]
         for metric in metricNames {
+            guard AppModel.shared.loadsHealth else { return }
             let metricRows: [String: JSONValue]
             do {
                 metricRows = metric == "sleep"
@@ -258,6 +260,7 @@ enum HealthTool {
                 rows[day, default: [:]][metric] = value
             }
         }
+        guard AppModel.shared.loadsHealth else { return }
         let saved = await snapshotStore.save(HealthSnapshot(
             asOf: end,
             windowDays: HealthSnapshotStore.windowDays,

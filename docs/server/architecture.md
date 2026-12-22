@@ -2344,15 +2344,14 @@ freezes and the rolling-upgrade gates — is recorded in
   their coordinates and reminder radius, kept in the manager's settings (`assistant.places`), the routes the app adds,
   changes and deletes them with (`/api/v1/assistant/places`), and the `list_places` and `save_place` tools
   (`docs/apple/phone-tools.md` "Saved places"). `places.go` moved with the codemod
-  (`server/scripts/assistant_extract/savedplaces.map` has the replay command and the hand edits). Its one state is the
-  book under which one change at a time reads, changes and writes the places: the `Service`'s `placeBook` keeps its
-  name, its type being the root's alias of the component's `Book`, which `New` is handed, so the `Service` gains no
-  field. The root makes it at each use through `s.savedPlaces()` (`savedplaces_wire.go`), and its `Host` is
-  `platform.Base` and `platform.Routes` and nothing else, so the adapter holds no `*Service`. `New` binds the
-  component's routes itself (`s.savedPlaces().Routes()`), and `tools.go` compiles unchanged through one-line forwarders
-  in the wire file. The root's integration tests run the tools through `tools.go`'s dispatch, and reach the bound on the
-  places and the book each use takes through `hooks.go`; the routes' tests, and the book each change holds, are the
-  component's own tests, on a `platformtest.FakeBase`.
+  (`server/scripts/assistant_extract/savedplaces.map` has the replay command and the hand edits). The component takes
+  only a `func() platform.Store` accessor, reads the current store on each use and keeps the lock under which one
+  change at a time reads, changes and writes the places. `kernel/assembly` constructs it once while `assistant.New`
+  runs, before the seam registry is sealed and before optional modules load; the component's `Register` installs the
+  four routes and both `list_places` and `save_place` through `kernel/seam`, and `tools.go` answers `save_place` through
+  the registry rather than a central case. The root's integration tests run the tools through its dispatch and take
+  only the place limit from `hooks.go`; the routes, the lock each change holds and both registered tools are the
+  component's own tests.
 - **An existing Lark /agent conversation following its purpose's model** is `assistant/larkagentmodel` (#7891): before
   each new input to such a conversation it applies the Lark /agent purpose's binding when the conversation's execution
   stays the same, and otherwise queues one automatic first-turn switch onto the purpose's launcher in the conversation

@@ -5,6 +5,8 @@ import PersonaWire
 final class MockTransport: HubTransporting {
     var requests: [URLRequest] = []
     var answers: [(Int, String)]
+    /// Optional response headers per answer, consumed in order; an empty or shorter list means no headers.
+    var headers: [[String: String]] = []
 
     init(_ answers: [(Int, String)]) { self.answers = answers }
 
@@ -12,8 +14,10 @@ final class MockTransport: HubTransporting {
         requests.append(request)
         guard !answers.isEmpty else { throw HubError.unreachable("no answer") }
         let (status, body) = answers.removeFirst()
+        let header = headers.isEmpty ? [:] : headers.removeFirst()
         if status == 0 { throw HubError.unreachable("down") }
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: header.isEmpty ? nil : header)!
         return (Data(body.utf8), response)
     }
 }

@@ -121,6 +121,13 @@ func TraexChatPurpose(id string) bool {
 	return id == "assistant" || id == PurposeMain || id == PurposeSupervise || id == "schedule" || strings.HasPrefix(id, "task.") || id == assistantwire.PurposeOwnerWordsProgress
 }
 
+// CursorAssistantPurpose reports the assistant purposes that a capability-advertising Cursor node may serve.
+// Phase 1 scopes Cursor assistant strictly to Main Chat (assistant / assistant.main), excluding Inbox, Lark,
+// Meeting Room, Supervisor, and scheduled/task execution.
+func CursorAssistantPurpose(id string) bool {
+	return id == "assistant" || id == PurposeMain
+}
+
 func PermissionModeSupported(agent string, listed proto.PermissionModeSet, mode string) bool {
 	return mode == "" || slices.Contains(profile(agent).supportedModes(listed), mode)
 }

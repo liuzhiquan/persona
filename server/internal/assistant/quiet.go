@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -475,7 +476,7 @@ func noticeAsk(ix proto.Interaction) string {
 		if title := clip(oneLine(ix.SessionTitle), 70); title != "" {
 			b.WriteString(title + " · ")
 		}
-		b.WriteString(terminalQuestionText(ix))
+		b.WriteString(ownercard.TerminalQuestionText(ix))
 	case ix.Kind == proto.IxPlan:
 		b.WriteString("批准它的计划：\n" + clipMarkdown(ix.Plan, 1200))
 	default:

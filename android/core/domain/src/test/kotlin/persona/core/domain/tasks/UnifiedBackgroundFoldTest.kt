@@ -31,6 +31,14 @@ class UnifiedBackgroundFoldTest {
         Item("a$n", n, role = "assistant", kind = "text", text = text)
     private fun assistantImage(n: Int) =
         Item("img$n", n, role = "assistant", kind = "image", image = ImagePayload("image/png", "AA=="))
+    private fun ownerImage(id: String, n: Int, clientMsgId: String? = null) =
+        Item(id, n, role = "user", kind = "image", clientMsgId = clientMsgId, image = ImagePayload("image/png", "AA=="))
+    private fun mixedOwner(n: Int, text: String, imageCount: Int = 1): List<Item> =
+        listOf(user(n, text).copy(id = "m$n#0", clientMsgId = "m$n")) +
+            (1..imageCount).map { part ->
+                Item("m$n#$part", n, role = "user", kind = "image", clientMsgId = "m$n",
+                    image = ImagePayload("image/png", "AA=="))
+            }
     private fun use(n: Int, tool: String, input: kotlinx.serialization.json.JsonObject? = null) =
         Item("use$n", n, role = "assistant", kind = "tool_use", toolUseId = "call$n", toolName = tool, toolInput = input)
     private fun result(n: Int, call: Int, text: String = "ok", error: Boolean? = null) =
@@ -38,6 +46,19 @@ class UnifiedBackgroundFoldTest {
 
     private fun project(items: List<Item>, folding: BackgroundFolding = BackgroundFolding(unified = true), inline: Boolean = false): List<ChatLine> =
         AssistantConversation.project(chatLines(items.map(::LineItem), LineOptions()).lines, items, folding, inline).foreground
+
+    private fun projectAbsorbedReply(owner: List<Item>): List<ChatLine> {
+        val next = owner.maxOf { it.seq } + 1
+        val items = listOf(user(0, "Earlier unanswered question")) + owner + listOf(
+            use(next, "Read"), result(next + 1, next),
+            user(next + 3, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(next + 4, "The owner-facing answer"),
+        )
+        return project(items, inline = true)
+    }
+
+    private fun emptyResponseOwners(lines: List<ChatLine>): List<String> =
+        lines.filterIsInstance<ChatLine.EmptyResponse>().map { it.user.id }
 
     private fun groups(lines: List<ChatLine>): List<UnifiedBackgroundGroup> =
         lines.mapNotNull { (it as? ChatLine.Extra)?.payload as? UnifiedBackgroundGroup }
@@ -244,6 +265,161 @@ class UnifiedBackgroundFoldTest {
         val foreground = project(items, inline = true)
         val emptyResponses = foreground.filterIsInstance<ChatLine.EmptyResponse>()
         assertEquals(listOf("u7"), emptyResponses.map { it.user.id })
+    }
+
+    @Test fun absorbedMixedMediaReplyClearsTextOwnerEmptyResponse() {
+        val items = mixedOwner(1, "Please inspect these", imageCount = 2) + listOf(
+            use(3, "Read"), result(4, 3),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(6, "The owner-facing answer"),
+        )
+        for (folding in listOf(BackgroundFolding(unified = true), null)) {
+            val foreground = AssistantConversation.project(
+                chatLines(items.map(::LineItem), LineOptions()).lines,
+                items,
+                folding = folding,
+                inline = true,
+            ).foreground
+            assertTrue(foreground.any { it.id == "a6" })
+            assertTrue(
+                "The mixed-media owner's text fallback must be removed",
+                foreground.filterIsInstance<ChatLine.EmptyResponse>().none { it.user.id == "m1#0" },
+            )
+        }
+    }
+
+    @Test fun absorbedMixedTagTextThenImageClearsOnlyAnsweredOwnerFallback() {
+        val foreground = projectAbsorbedReply(listOf(
+            user(1, "Please inspect this").copy(id = "u1#0", clientMsgId = "owner-1"),
+            ownerImage("u1#1", 1),
+        ))
+        assertTrue(foreground.any { it.id == "a6" })
+        assertEquals(listOf("u0"), emptyResponseOwners(foreground))
+    }
+
+    @Test fun absorbedMixedTagVariantsKeepOwnerCorrelation() {
+        val variants = linkedMapOf(
+            "untagged image then tagged text" to listOf(
+                ownerImage("u1#0", 1),
+                user(1, "Please inspect this").copy(id = "u1#1", clientMsgId = "owner-1"),
+                ownerImage("u1#2", 1),
+            ),
+            "shared client id across entry prefixes" to listOf(
+                user(1, "Please inspect this").copy(id = "entry-a#0", clientMsgId = "owner-1"),
+                ownerImage("entry-b#0", 1, clientMsgId = "owner-1"),
+                ownerImage("entry-b#1", 1),
+            ),
+            "empty client id uses entry prefix" to listOf(
+                user(1, "Please inspect this").copy(id = "u1#0", clientMsgId = ""),
+                ownerImage("u1#1", 1),
+            ),
+            "whitespace client id uses entry prefix" to listOf(
+                user(1, "Please inspect this").copy(id = "u1#0", clientMsgId = "   "),
+                ownerImage("u1#1", 1),
+            ),
+            "text id without hash uses entry prefix" to listOf(
+                user(1, "Please inspect this").copy(id = "u1", clientMsgId = "owner-1"),
+                ownerImage("u1#media0", 1),
+            ),
+        )
+        for ((shape, owner) in variants) {
+            val foreground = projectAbsorbedReply(owner)
+            assertTrue("$shape keeps the absorbed answer visible", foreground.any { it.id == "a6" })
+            assertEquals("$shape keeps only the earlier fallback", listOf("u0"), emptyResponseOwners(foreground))
+        }
+    }
+
+    @Test fun absorbedIndependentMessagesKeepEarlierFallback() {
+        val foreground = projectAbsorbedReply(listOf(
+            user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+            user(2, "Second question").copy(id = "u2#0", clientMsgId = "owner-2"),
+        ))
+        assertTrue(foreground.any { it.id == "a7" })
+        assertEquals(listOf("u0", "u1#0"), emptyResponseOwners(foreground))
+    }
+
+    @Test fun absorbedDifferentClientIdsWithSharedPrefixKeepEarlierFallback() {
+        val foreground = projectAbsorbedReply(listOf(
+            user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+            user(1, "Second question").copy(id = "u1#1", clientMsgId = "owner-2"),
+        ))
+        assertTrue(foreground.any { it.id == "a6" })
+        assertEquals(listOf("u0", "u1#0"), emptyResponseOwners(foreground))
+    }
+
+    @Test fun absorbedOwnerAfterGenuineInputKeepsEarlierFallback() {
+        val foreground = projectAbsorbedReply(listOf(
+            user(1, "First unanswered question").copy(id = "u1#0", clientMsgId = "owner-1"),
+            user(2, "A separate conversation", MessageSource("conversation")),
+            user(2, "Second question").copy(id = "u1#1"),
+        ))
+        assertTrue(foreground.any { it.id == "a7" })
+        assertEquals(listOf("u0", "u1#0"), emptyResponseOwners(foreground))
+    }
+
+    @Test fun absorbedToolResultMediaDoesNotAnswerOwner() {
+        val toolMedia = listOf(
+            assistantImage(8).copy(toolUseId = "call6"),
+            Item("img8", 8, role = "assistant", kind = "visualization", toolUseId = "call6"),
+        )
+        for (media in toolMedia) {
+            val items = listOf(
+                user(1, "Please inspect this"),
+                use(2, "Read"), result(3, 2),
+                user(5, "Background supervision", MessageSource("supervision"), queued = false),
+                use(6, "Read"), result(7, 6), media,
+            )
+            val foreground = project(items, inline = true)
+            assertEquals("Tool-associated ${media.kind} must stay folded", listOf("bg-u5"), rounds(foreground).map { it.id })
+            assertFalse(foreground.any { it.id == "img8" })
+            assertEquals(
+                "Tool-associated ${media.kind} must not clear the owner fallback",
+                listOf("u1"), foreground.filterIsInstance<ChatLine.EmptyResponse>().map { it.user.id },
+            )
+        }
+    }
+
+    @Test fun independentUnansweredMixedOwnerKeepsEmptyResponse() {
+        val foreground = project(mixedOwner(1, "No answer yet", imageCount = 2), inline = true)
+        assertEquals(listOf("m1#0"), foreground.filterIsInstance<ChatLine.EmptyResponse>().map { it.user.id })
+    }
+
+    @Test fun absorbedMixedMediaReplyKeepsEarlierIndependentOwnerEmptyResponse() {
+        val items = mixedOwner(1, "First unanswered question") + mixedOwner(2, "Second question") + listOf(
+            use(3, "Read"), result(4, 3),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(6, "The second answer"),
+        )
+        val foreground = project(items, inline = true)
+        assertTrue(foreground.any { it.id == "a6" })
+        assertEquals(listOf("m1#0"), foreground.filterIsInstance<ChatLine.EmptyResponse>().map { it.user.id })
+    }
+
+    @Test fun absorbedImageOnlyExchangeKeepsEarlierOwnerEmptyResponse() {
+        val imageOnly = Item("m2#0", 2, role = "user", kind = "image", clientMsgId = "m2",
+            image = ImagePayload("image/png", "AA=="))
+        val items = listOf(
+            user(1, "First unanswered question"), imageOnly,
+            use(3, "Read"), result(4, 3),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            reply(6, "The image answer"),
+        )
+        val foreground = project(items, inline = true)
+        assertEquals(listOf("u1"), foreground.filterIsInstance<ChatLine.EmptyResponse>().map { it.user.id })
+    }
+
+    @Test fun absorbedGeneratedImageStillPromotesRoundAndClearsEmptyResponse() {
+        val items = listOf(
+            user(1, "Draw a chart"),
+            use(2, "Read"), result(3, 2),
+            user(5, "Background supervision", MessageSource("supervision"), queued = false),
+            assistantImage(6),
+        )
+        val foreground = project(items, inline = true)
+        assertTrue("A generated image keeps the absorbed round promoted", foreground.any { it.id == "u5" })
+        assertTrue(rounds(foreground).isEmpty())
+        assertTrue(groups(foreground).isEmpty())
+        assertTrue(foreground.none { it is ChatLine.EmptyResponse })
     }
 
     @Test fun absorbedRoundFailVisibleSignalsDoNotNeedOwnerAnswer() {

@@ -1466,6 +1466,15 @@ func (c *Component) selectLaunch(ctx context.Context, req *LaunchResolveReq, dra
 		}
 	}
 
+	if req.Keep != nil {
+		prof, _ := c.ActiveTiers(ctx)
+		if !KeepsTier(prof, map[string]any{"launcher": draftIn.Launcher, "model": draftIn.Model, "tier": draftIn.Preset}, req.Keep.Prev) {
+			req.Keep = nil
+		} else if strings.TrimSpace(draftIn.Preset) == "" {
+			draftIn.Preset = req.Keep.Prev.Tier
+		}
+	}
+
 	var pick *TierPick
 	var presetInput *assistantwire.LaunchPresetInput
 	requestedPreset := draftIn.Preset

@@ -280,7 +280,8 @@ nonisolated enum RecordingDayRuns {
 /// on the moment that time ends; what it was cut short of goes again only when it may work again: the app in front, a
 /// chunk arriving (a grant of its own), or the next catch-up.
 @MainActor @Observable final class RecordingDayTranscriber {
-    static let shared = RecordingDayTranscriber()
+    static let shared = RecordingDayTranscriber(allowsRecording: { RecordingModule.allowance.offersWrites })
+    @ObservationIgnored private let allowsRecording: () -> Bool
 
     typealias Engine = @Sendable (_ urls: [URL], _ durations: [Double], _ locale: Locale, _ priority: TaskPriority,
                                   _ downloadsAssets: Bool) async throws -> [(file: Int, sentence: RecordingSentence)]
@@ -340,11 +341,13 @@ nonisolated enum RecordingDayRuns {
     /// - Parameter languageChanged: a day's language changed, after its chunks were reset: the upload decides a repair
     ///   `PUT` for its parts (`RecordingDaySync.languageChanged`), the only request that carries a language.
     init(store: RecordingDayStore = .shared, library: RecordingLibrary = .shared,
+         allowsRecording: @escaping () -> Bool = { true },
          engine: @escaping Engine = RecordingDayTranscriber.onDevice,
          clipsIdle: @escaping () async -> Void = { await RecordingTranscription.shared.whenIdle() },
          now: @escaping () -> Date = { .now }, appState: RecordingDayAppState = RecordingDaySystemState.shared,
          defaults: UserDefaults = .standard,
          languageChanged: @escaping (UUID) async -> Void = { await RecordingDaySync.shared.languageChanged($0) }) {
+        self.allowsRecording = allowsRecording
         self.store = store; self.library = library; self.engine = engine; self.clipsIdle = clipsIdle; self.now = now
         self.appState = appState; self.defaults = defaults; self.languageChanged = languageChanged
     }
@@ -434,11 +437,12 @@ nonisolated enum RecordingDayRuns {
     /// The catch-up task: every day, until nothing is left that can be done now, inside the task's time (no grant of its
     /// own, no model download). Returns when done, blocked, or cancelled; cancelled, nothing starts again after it.
     func drain() async {
+        guard allowsRecording() else { return }
         draining = true
         defer { draining = false }
         for id in recentDayIDs() { enqueue(id) }
         for id in await store.ids() { enqueue(id) }
-        while !Task.isCancelled {
+        while allowsRecording(), !Task.isCancelled {
             // A worker already going (in front, or in a grant) becomes the catch-up's; the next ones start here.
             if worker == nil {
                 guard blocked == nil, !queue.isEmpty else { break }
@@ -467,7 +471,7 @@ nonisolated enum RecordingDayRuns {
     /// Starts the worker when there is work and the lane may do it: in front, or in the background inside a grant.
     /// While the catch-up runs, it alone starts workers (`drain`).
     private func kick() {
-        guard worker == nil, !draining, blocked == nil, !queue.isEmpty else { return }
+        guard allowsRecording(), worker == nil, !draining, blocked == nil, !queue.isEmpty else { return }
         guard appState.inForeground || ensureGrant() else { return }
         startWorker()
     }
@@ -485,7 +489,7 @@ nonisolated enum RecordingDayRuns {
     }
 
     /// Whether the next step may go: the app in front, the lane's grant, or the catch-up.
-    private var mayWork: Bool { draining || appState.inForeground || grant != nil }
+    private var mayWork: Bool { allowsRecording() && (draining || appState.inForeground || grant != nil) }
 
     /// Time ran out: the run in progress is cancelled, which counts no try (the grant is over already).
     private func grantExpired() {

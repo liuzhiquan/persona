@@ -214,7 +214,9 @@ struct MorePage: View {
                  symbol: Theme.Icon.overview, color: Theme.Hue.amber, target: .route(.overview)),
         ]
         #if os(iOS)
-        main.append(Card(id: "recordings", title: MeetingWords.place, symbol: Theme.Icon.meeting, color: Theme.Hue.slate, target: .route(.recordings)))
+        if RecordingModule.showsLibrary {
+            main.append(Card(id: "recordings", title: MeetingWords.place, symbol: Theme.Icon.meeting, color: Theme.Hue.slate, target: .route(.recordings)))
+        }
         #endif
         if WebPublishingAvailability.shared.isEnabled {
             main.append(Card(id: "published-pages", title: String(localized: "Published Pages [Web Publishing]"),
@@ -235,7 +237,7 @@ struct MorePage: View {
             hasTodos: TodoStore.shared.isSupported,
             todosSplit: TodosSplit.isOn(in: model),
             hasPersonalTodos: TodosSplit.hasPersonalTodos(in: model),
-            hasHealth: Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil,
+            hasHealth: model.showsHealthDestination,
             extensionPages: places
         )
         for page in SidebarNavigationCatalog.orderedCatalog(available, using: nav.confirmedArrangement) {

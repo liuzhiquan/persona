@@ -263,6 +263,9 @@ nonisolated struct APIClient: Sendable {
     }
     /// Answers every request in place of the network: unit tests' `FakeHub`. The demo config uses `local`.
     var transport: Transport?
+    /// Response headers an in-memory transport (`FakeHub`) would have sent for a conditional GET. The live network uses
+    /// the real HTTPURLResponse headers.
+    var transportResponseHeaders: (@Sendable (String, [String: String]) -> [String: String])?
     /// A live hub link's route attempt, when one is in progress. Standalone clients and the direct health probes
     /// have no such wait. Returning a config updates the request's destination before its URL is constructed.
     var requestRoute: (@Sendable () async throws -> ServerConfig?)?
@@ -784,7 +787,8 @@ nonisolated struct APIClient: Sendable {
         if transport != nil || config.isDemo {
             var q = query
             if let etag { q["If-None-Match"] = etag }
-            do { return (try await request("GET", path, query: q), nil, [:]) } catch let e as APIError where e.status == 304 { return (nil, etag, [:]) }
+            let extra = transportResponseHeaders?(path, q) ?? [:]
+            do { return (try await request("GET", path, query: q), nil, extra) } catch let e as APIError where e.status == 304 { return (nil, etag, extra) }
         }
         var req = URLRequest(url: url(path, query: query), timeoutInterval: 30)
         config.authorize(&req)

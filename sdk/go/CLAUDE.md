@@ -3,6 +3,9 @@
 - Reuse existing methods and permission scopes. Keep domain algorithms in extensions.
 - A new public SDK method, hub RPC, permission or contribution capability must serve two independent
   production domains. Cite a production call site or manifest for each and expose only what they share.
+  A domain-specific successor of a frozen released mixed method is not a new capability: record each
+  exact old/new pair in `server/internal/archguard/testdata/contract_replacements.txt`. The successor
+  may enter `public_contract.txt` through that mapping; remove the mapping when the predecessor retires.
 - Use logical IDs for assets. Never expose host paths, database handles or internal service objects.
 - Preserve released wire contracts. Add optional fields and test older peers in both directions.
   Follow the [retirement checks](../../docs/protocol/rolling-upgrade-compatibility.md#retirement-checks)

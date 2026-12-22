@@ -339,6 +339,9 @@ public struct UIPlacementRecommendationPlan: Equatable, Sendable {
     public let changes: [UIPlacementRecommendationChange]
     /// Selection keys checked by default: every change that does not overwrite a user override.
     public let defaultSelection: Set<String>
+    /// Whether that default selection exceeds a protocol batch limit. Views use this before their first
+    /// selection synchronization instead of counting the changes while rendering.
+    public let defaultSelectionExceedsBatchLimit: Bool
     public let safeCount: Int
     public let overrideCount: Int
 
@@ -357,6 +360,7 @@ public struct UIPlacementRecommendationPlan: Equatable, Sendable {
         self.regions = filled
         changes = all
         defaultSelection = selection
+        defaultSelectionExceedsBatchLimit = Self.exceedsBatchLimit(changes: all, selecting: selection)
         safeCount = all.count - all.filter(\.overwritesUserOverride).count
         overrideCount = all.count - safeCount
     }
@@ -379,29 +383,47 @@ public struct UIPlacementRecommendationPlan: Equatable, Sendable {
     /// True when a non-empty selection cannot fit in one atomic patch under the protocol's operation and
     /// confirmation limits. Empty selections return false; callers handle those separately.
     public func exceedsBatchLimit(selecting keys: Set<String>) -> Bool {
+        Self.exceedsBatchLimit(changes: changes, selecting: keys)
+    }
+
+    private static func exceedsBatchLimit(changes: [UIPlacementRecommendationChange],
+                                          selecting keys: Set<String>) -> Bool {
         var confirmationCount = 0
         var clearCount = 0
         for change in changes where keys.contains(change.id) {
             confirmationCount += change.confirmations.count
             if addsClearOperation(change) { clearCount += 1 }
         }
-        return Self.overBatchLimit(confirmationCount: confirmationCount, clearCount: clearCount)
+        return overBatchLimit(confirmationCount: confirmationCount, clearCount: clearCount)
     }
 
     private func selectedBatch(selecting keys: Set<String>)
         -> (confirmations: [UIPlacementConfirmation], clears: [UIPlacementOp]) {
         var confirmed: [UIPlacementConfirmation] = []
         var clears: [UIPlacementOp] = []
-        for change in changes where keys.contains(change.id) {
+
+        func append(_ change: UIPlacementRecommendationChange) {
             confirmed.append(contentsOf: change.confirmations)
-            if addsClearOperation(change), let target = change.confirmations.first?.target {
+            if Self.addsClearOperation(change), let target = change.confirmations.first?.target {
                 clears.append(.clearOverride(UIPlacementClearOverride(target: target, leaf: change.leaf)))
+            }
+        }
+
+        // Reorder existing entries before binding new ones within each region. A new binding appends at the
+        // end and can become an order anchor; running it first would prevent the existing-order confirmations
+        // from converging, and could leave both the old and new entries in the wrong relative positions.
+        for region in regions {
+            for change in region.changes where keys.contains(change.id) && change.leaf != .binding {
+                append(change)
+            }
+            for change in region.changes where keys.contains(change.id) && change.leaf == .binding {
+                append(change)
             }
         }
         return (confirmed, clears)
     }
 
-    private func addsClearOperation(_ change: UIPlacementRecommendationChange) -> Bool {
+    private static func addsClearOperation(_ change: UIPlacementRecommendationChange) -> Bool {
         change.overwritesUserOverride && change.leaf != .binding
             && change.confirmations.first?.target != nil
     }
@@ -859,8 +881,7 @@ public extension UIPlacementProjection {
             let hasOrderAnchor = recOrder.contains { other in
                 other != id && currentEntries[other] != nil
             }
-            let supportsRelativeOrder = !region.defaultOrder.isEmpty || currentOrder.count > 1
-            let adoptsOrder = supportsRelativeOrder && hasOrderAnchor
+            let adoptsOrder = hasOrderAnchor
                 && !baselineNamedIDs.contains(id)
                 && !hasOrderOverride(ancestorOverrides, id)
                 && !hasOrderOverride(exactOverrides, id)

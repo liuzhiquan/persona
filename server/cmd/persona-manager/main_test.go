@@ -22,21 +22,33 @@ func TestPersonaManagerDoesNotLinkTheHub(t *testing.T) {
 	}
 }
 
+// controlPlaneRoots are the manager's control-plane package trees. The whole persona-manager program embeds the local
+// node (persona-manager node: nodecmd -> node -> internal/node/agentexec/...), so its full dependency closure
+// legitimately contains the device plane; the execution-root isolation guard therefore checks these control-plane
+// closures instead. TestPersonaManagerDoesNotLinkTheHub still guards the whole binary against the hub's packages.
+var controlPlaneRoots = []string{
+	"internal/assistant/...",
+	"internal/manager/...",
+	"internal/managercli/...",
+	"internal/devices/...",
+	"internal/extmgr/...",
+}
+
 // TestPersonaManagerDoesNotLinkTheNodeAgentExecRoot pins the Wave 10 (#33387) device-plane boundary. W10-1 sinks the
 // agentexec execution domain under internal/node/<domain>; the descriptor facts themselves live in the plane-neutral
-// Shared leaf internal/agentdesc, which the control plane (assistant/models) links directly. The manager may embed the
-// local node (persona-manager node) and therefore still links the legacy top-level internal/agentexec contract and its
-// builtin forwarding shell, but it must never link the re-homed internal/node/agentexec execution root, directly or
-// through a non-Shared leaf. This is a forward tripwire: the root is absent until the W10-1 sink lands, and any later
-// manager dependency that pulls it fails here on every platform.
+// Shared leaf internal/agentdesc, which the control plane (assistant/models) links directly. The manager embeds the
+// local node (persona-manager node) and therefore its whole binary still links the legacy top-level internal/agentexec
+// contract and the re-homed internal/node/agentexec execution root through nodecmd -> node. The control plane itself
+// must never link internal/node/agentexec, directly or through a non-Shared leaf, so this guard walks the
+// control-plane package closures on every platform.
 func TestPersonaManagerDoesNotLinkTheNodeAgentExecRoot(t *testing.T) {
 	for _, target := range depguard.Platforms {
 		goos, goarch, _ := strings.Cut(target, "/")
-		deps := depguard.Deps(t, ".", goos, goarch)
+		deps := depguard.PatternDeps(t, ".", controlPlaneRoots, goos, goarch)
 		var linksSharedDesc bool
 		for _, dep := range deps {
 			if depguard.ManagerForbiddenDeviceDep(dep) {
-				t.Errorf("persona-manager (%s) links %s, the re-homed device execution root %s: "+
+				t.Errorf("persona-manager control plane (%s) links %s, the re-homed device execution root %s: "+
 					"reach agent descriptors through the Shared internal/agentdesc leaf instead",
 					target, dep, depguard.NodeAgentExecRoot)
 			}
@@ -45,7 +57,7 @@ func TestPersonaManagerDoesNotLinkTheNodeAgentExecRoot(t *testing.T) {
 			}
 		}
 		if !linksSharedDesc {
-			t.Errorf("persona-manager (%s) does not link the Shared internal/agentdesc descriptor leaf: "+
+			t.Errorf("persona-manager control plane (%s) does not link the Shared internal/agentdesc descriptor leaf: "+
 				"the control-plane descriptor path must stay on the plane-neutral leaf", target)
 		}
 	}

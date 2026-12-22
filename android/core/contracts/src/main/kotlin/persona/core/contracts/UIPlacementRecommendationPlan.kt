@@ -23,13 +23,18 @@ import persona.core.contracts.generated.UIPlacementVisibility
 const val UIPlacementMaxConfirmedLeaves = 256
 const val UIPlacementMaxPatchOperations = 64
 
+/** Used only to test that a global binding hosts Android; global scope itself has no host prefix. */
+private val AndroidHostCheckScope = UIPlacementScope("android:compact")
+
 /**
  * One real difference between the accepted layout at [targetScope] and the current recommendation.
  *
  * [confirmations] are the leaves sent in the single `adopt_recommendation` operation. A newly available entry can
  * confirm `binding` together with its initial `slot` and `entry_variant`; every other change confirms exactly its
- * [leaf]. [overwritesUserOverride] is true only for an explicit override in [targetScope] (an ancestor-scope override
- * masks the value and is skipped by the planner), so the UI leaves those choices unchecked by default.
+ * [leaf]. [overwritesUserOverride] is true for an explicit override that masks the recommendation, so the UI leaves
+ * those choices unchecked by default. [clearTargets] lists the existing override buckets to clear in the same batch;
+ * for ordinary leaves it is the exact [target], while the global background-activity switch also clears legacy
+ * narrower shadows.
  */
 data class UIPlacementRecommendationChange(
     val key: String,
@@ -41,6 +46,7 @@ data class UIPlacementRecommendationChange(
     val recommendedValue: String,
     val overwritesUserOverride: Boolean = false,
     val confirmations: List<UIPlacementConfirmation>,
+    val clearTargets: List<UIPlacementTarget> = emptyList(),
 ) {
     val targetScope: UIPlacementScope get() = target.scope
 
@@ -197,16 +203,99 @@ fun planOverallLayoutAdoption(
             val recVisibility = recEntry.visibility?.takeIf { it in UIPlacementVisibility.ALL }
             val recVisibilityAllowed = recVisibility != null &&
                 (choices?.visibilities == null || recVisibility in choices.visibilities)
-            val target = UIPlacementTarget(scope = scope, regionId = regionId, id = id)
+            val isGlobalProductSwitch = id in GlobalProductSwitchEntryIds
+            val globalRecEntry = if (isGlobalProductSwitch) {
+                recommendation.baseline
+                    .firstOrNull { it.scope == GlobalPlacementScope && it.regionId == regionId }
+                    ?.entries.orEmpty()
+                    .firstOrNull { it.id == id }
+            } else {
+                null
+            }
+            val globalRecBinding = globalRecEntry?.binding
+            val globalRecVisibility = globalRecEntry?.visibility?.takeIf { it in UIPlacementVisibility.ALL }
+            val globalChoiceVisibilities = if (isGlobalProductSwitch) {
+                combinedEntryChoices(snapshot, regionId, listOf(GlobalPlacementScope))[id]?.visibilities
+            } else {
+                null
+            }
+            val globalHostsAndroid = globalRecBinding != null &&
+                placementHostsMatchScope(AndroidHostCheckScope, globalRecBinding.hosts)
+            val globalRecommendationSupportsVisibility = globalHostsAndroid && recVisibility != null &&
+                globalRecVisibility == recVisibility &&
+                (globalChoiceVisibilities == null || recVisibility in globalChoiceVisibilities)
+            val globalBaselineVisibility = snapshot.layout.baseline
+                .firstOrNull { it.scope == GlobalPlacementScope && it.regionId == regionId }
+                ?.entries.orEmpty()
+                .firstOrNull { it.id == id }
+                ?.visibility
+            // A global confirmation is valid only when the global recommendation layer itself defines an Android
+            // binding and the visibility it would adopt. Older catalogs that declare the entry only in form/client
+            // layers fall back to the ordinary client-scope path instead of sending a rejected global target.
+            val useGlobalTarget = isGlobalProductSwitch && globalHostsAndroid && if (currentEntry == null) {
+                globalBaselineVisibility != null || globalRecommendationSupportsVisibility
+            } else {
+                globalRecommendationSupportsVisibility
+            }
+            val target = if (useGlobalTarget) {
+                UIPlacementTarget(GlobalPlacementScope, regionId, id)
+            } else {
+                UIPlacementTarget(scope = scope, regionId = regionId, id = id)
+            }
+            val needsGlobalBinding = useGlobalTarget && run {
+                val globalAccepted = foldRegion(
+                    listOfNotNull(
+                        snapshot.layout.baseline.firstOrNull {
+                            it.scope == GlobalPlacementScope && it.regionId == regionId
+                        },
+                        snapshot.layout.overrides.firstOrNull {
+                            it.scope == GlobalPlacementScope && it.regionId == regionId
+                        },
+                    ),
+                ).entries[id]
+                globalAccepted?.binding == null ||
+                    !placementHostsMatchScope(AndroidHostCheckScope, globalAccepted.binding.hosts)
+            }
+            // Stale narrow baselines are not user overrides: they are rewritten in the same adoption after the
+            // global confirmations. Narrow overrides at those confirmed scopes are cleared by the server adoptLeaf.
+            fun globalSwitchOverrideTargets(): List<UIPlacementTarget> =
+                (listOf(GlobalPlacementScope) + AndroidLegacyNarrowPlacementScopes).mapNotNull { overrideScope ->
+                    val bucket = snapshot.layout.overrides.firstOrNull {
+                        it.scope == overrideScope && it.regionId == regionId
+                    } ?: return@mapNotNull null
+                    if (hasEntryOverride(listOf(bucket), id, UIPlacementLeaf.Visibility)) {
+                        UIPlacementTarget(overrideScope, regionId, id)
+                    } else {
+                        null
+                    }
+                }
+
+            fun emittedGlobalSwitchClearTargets(
+                overrideTargets: List<UIPlacementTarget>,
+                narrowConfirmations: List<UIPlacementConfirmation>,
+            ): List<UIPlacementTarget> {
+                val confirmedScopes = narrowConfirmations.mapTo(HashSet()) { it.target.scope }
+                return overrideTargets.filterNot { it.scope in confirmedScopes }
+            }
 
             if (currentEntry == null) {
                 // Binding adoption keeps an existing baseline visibility and only seeds the recommendation when the
-                // baseline has none. Slot and entry-variant confirmations may ride along in the same adoption.
-                val baseVisibility = baseLayers
-                    .flatMap { it.entries.orEmpty() }
-                    .lastOrNull { it.id == id && it.visibility != null }
-                    ?.visibility
-                if (baseVisibility == null && !recVisibilityAllowed) continue
+                // baseline has none. A global binding reads only the global baseline layer.
+                val baseVisibility = if (useGlobalTarget) {
+                    globalBaselineVisibility
+                } else {
+                    baseLayers
+                        .flatMap { it.entries.orEmpty() }
+                        .lastOrNull { it.id == id && it.visibility != null }
+                        ?.visibility
+                }
+                if (baseVisibility == null && !(useGlobalTarget || recVisibilityAllowed)) continue
+                val narrowConfirmations = if (useGlobalTarget && recVisibility != null) {
+                    staleNarrowVisibilityConfirmations(snapshot, regionId, id, recVisibility)
+                } else {
+                    emptyList()
+                }
+                val overrideTargets = if (useGlobalTarget) globalSwitchOverrideTargets() else emptyList()
                 val confirmations = mutableListOf(UIPlacementConfirmation(target, UIPlacementLeaf.Binding))
                 val recSlot = recEntry.slot
                 if (unified && recSlot != null && choices?.slots?.contains(recSlot) == true) {
@@ -216,6 +305,7 @@ fun planOverallLayoutAdoption(
                 if (unified && recEntryVariant != null && choices?.variants?.contains(recEntryVariant) == true) {
                     confirmations += UIPlacementConfirmation(target, UIPlacementLeaf.EntryVariant)
                 }
+                confirmations += narrowConfirmations
                 changes += UIPlacementRecommendationChange(
                     key = changeKey(regionId, id, UIPlacementLeaf.Binding),
                     regionId = regionId,
@@ -224,17 +314,39 @@ fun planOverallLayoutAdoption(
                     target = target,
                     currentValue = null,
                     recommendedValue = (baseVisibility ?: recVisibility)!!.raw,
-                    overwritesUserOverride = false,
+                    overwritesUserOverride = useGlobalTarget && overrideTargets.isNotEmpty(),
                     confirmations = confirmations,
+                    clearTargets = if (useGlobalTarget) {
+                        emittedGlobalSwitchClearTargets(overrideTargets, narrowConfirmations)
+                    } else {
+                        emptyList()
+                    },
                 )
                 continue
             }
 
             recApplicableOrder += id
 
-            if (recVisibility != null && recVisibilityAllowed && recVisibility != currentEntry.visibility &&
-                !ancestorHasEntryOverride(id, UIPlacementLeaf.Visibility)
+            if (recVisibility != null && (useGlobalTarget || recVisibilityAllowed) && recVisibility != currentEntry.visibility &&
+                (useGlobalTarget || !ancestorHasEntryOverride(id, UIPlacementLeaf.Visibility))
             ) {
+                val narrowConfirmations = if (useGlobalTarget) {
+                    staleNarrowVisibilityConfirmations(snapshot, regionId, id, recVisibility)
+                } else {
+                    emptyList()
+                }
+                val overrideTargets = if (useGlobalTarget) globalSwitchOverrideTargets() else emptyList()
+                val overwrites = if (useGlobalTarget) {
+                    overrideTargets.isNotEmpty()
+                } else {
+                    hasEntryOverride(exactOverrides, id, UIPlacementLeaf.Visibility)
+                }
+                val confirmations = buildList {
+                    // A global visibility confirmation is only valid after Android owns the global binding.
+                    if (needsGlobalBinding) add(UIPlacementConfirmation(target, UIPlacementLeaf.Binding))
+                    add(UIPlacementConfirmation(target, UIPlacementLeaf.Visibility))
+                    addAll(narrowConfirmations)
+                }
                 changes += UIPlacementRecommendationChange(
                     key = changeKey(regionId, id, UIPlacementLeaf.Visibility),
                     regionId = regionId,
@@ -243,8 +355,13 @@ fun planOverallLayoutAdoption(
                     target = target,
                     currentValue = currentEntry.visibility?.raw,
                     recommendedValue = recVisibility.raw,
-                    overwritesUserOverride = hasEntryOverride(exactOverrides, id, UIPlacementLeaf.Visibility),
-                    confirmations = listOf(UIPlacementConfirmation(target, UIPlacementLeaf.Visibility)),
+                    overwritesUserOverride = overwrites,
+                    confirmations = confirmations,
+                    clearTargets = if (useGlobalTarget) {
+                        emittedGlobalSwitchClearTargets(overrideTargets, narrowConfirmations)
+                    } else {
+                        emptyList()
+                    },
                 )
             }
 
@@ -428,13 +545,80 @@ fun buildOverallLayoutAdoptionEdit(
     val selected = plan.changes.filter { it.key in selectedKeys }
     if (selected.isEmpty()) return null
     val confirmationCount = selected.sumOf { it.confirmations.size }
-    val clearCount = selected.count { it.overwritesUserOverride && it.leaf != UIPlacementLeaf.Binding }
+    val clearCount = changesWithClears(selected).sumOf { clearTargetsFor(it).size }
     if (confirmationCount > UIPlacementMaxConfirmedLeaves ||
         1 + clearCount > UIPlacementMaxPatchOperations
     ) {
         return null
     }
     return UIPlacementOverallAdoptionEdit(plan.scope, selected)
+}
+
+/** Ordinary override replacements and a binding adoption that would otherwise leave global-switch shadows. */
+private fun changesWithClears(
+    changes: List<UIPlacementRecommendationChange>,
+): List<UIPlacementRecommendationChange> {
+    val overrideChanges = changes.filter {
+        it.overwritesUserOverride && it.leaf != UIPlacementLeaf.Binding
+    }
+    val bindingShadowChanges = changes.filter {
+        it.leaf == UIPlacementLeaf.Binding && it.clearTargets.isNotEmpty()
+    }
+    return overrideChanges + bindingShadowChanges
+}
+
+/** Explicit global-switch shadow lists can omit the global target when only a narrow override exists. */
+private fun clearTargetsFor(change: UIPlacementRecommendationChange): List<UIPlacementTarget> =
+    if (change.target.scope == GlobalPlacementScope) {
+        change.clearTargets
+    } else {
+        change.clearTargets.ifEmpty {
+            if (change.overwritesUserOverride && change.leaf != UIPlacementLeaf.Binding) {
+                listOf(change.target)
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+/**
+ * Narrow legacy baselines written by older builds shadow a global visibility confirmation. Each one is confirmed
+ * after the global leaves when its own recommendation agrees with [recVisibility] and accepts Android.
+ */
+private fun staleNarrowVisibilityConfirmations(
+    snapshot: UIPlacementSnapshot,
+    regionId: UIPlacementRegionID,
+    entryId: UIPlacementID,
+    recVisibility: UIPlacementVisibility,
+): List<UIPlacementConfirmation> = AndroidLegacyNarrowPlacementScopes.mapNotNull { narrowScope ->
+    val baselineVisibility = snapshot.layout.baseline
+        .firstOrNull { it.scope == narrowScope && it.regionId == regionId }
+        ?.entries.orEmpty()
+        .firstOrNull { it.id == entryId }
+        ?.visibility
+    if (baselineVisibility == null || baselineVisibility == recVisibility) return@mapNotNull null
+
+    val narrowLayers = uiPlacementScopeLayers(narrowScope)
+    val narrowRecommendation = foldRegion(
+        narrowLayers.mapNotNull { layer ->
+            snapshot.recommendation.baseline.firstOrNull {
+                it.scope == layer && it.regionId == regionId
+            }
+        },
+    ).entries[entryId]
+    val narrowBinding = narrowRecommendation?.binding
+    if (narrowRecommendation?.visibility?.takeIf { it in UIPlacementVisibility.ALL } != recVisibility) {
+        return@mapNotNull null
+    }
+    if (narrowBinding == null || !placementHostsMatchScope(narrowScope, narrowBinding.hosts)) {
+        return@mapNotNull null
+    }
+    val allowedVisibilities = combinedEntryChoices(snapshot, regionId, narrowLayers)[entryId]?.visibilities
+    if (allowedVisibilities != null && recVisibility !in allowedVisibilities) return@mapNotNull null
+    UIPlacementConfirmation(
+        UIPlacementTarget(scope = narrowScope, regionId = regionId, id = entryId),
+        UIPlacementLeaf.Visibility,
+    )
 }
 
 /** One atomic overall recommendation adoption, without a preset tag. */
@@ -444,9 +628,17 @@ data class UIPlacementOverallAdoptionEdit(
 ) : UIPlacementEdit {
     override fun patch(preview: UIPlacementSnapshot): UIPlacementPatch {
         val confirmed = selectedChanges.flatMap { it.confirmations }
-        val clears = selectedChanges
-            .filter { it.overwritesUserOverride && it.leaf != UIPlacementLeaf.Binding }
-            .map { UIPlacementClearOverride(target = it.target, leaf = it.leaf) }
+        val clears = changesWithClears(selectedChanges).flatMap { change ->
+            // A binding adoption itself never clears an override; its global-switch shadows are visibility leaves.
+            val clearLeaf = if (change.leaf == UIPlacementLeaf.Binding) {
+                UIPlacementLeaf.Visibility
+            } else {
+                change.leaf
+            }
+            clearTargetsFor(change).map { target ->
+                UIPlacementClearOverride(target = target, leaf = clearLeaf)
+            }
+        }
         val operations = buildList<UIPlacementOp> {
             add(
                 UIPlacementAdoptRecommendation(

@@ -38,7 +38,7 @@ type Tally struct {
 type TallyVisitor interface {
 	VisitAgent(agent slot.Slot, why Why, since instant.Instant) // an agent waiting with no card standing for it
 	VisitCard(card slot.Slot, why Why)                          // a card counted by itself, without an agent row
-	VisitAgentByCard(agent, card slot.Slot, why Why)            // an agent its oldest standing card stands for
+	VisitAgentByCard(agent, card slot.Slot, why Why)            // an agent its first card that may stand for it stands for
 	VisitCardUnder(card slot.Slot)                              // a further card of the row told just before
 	VisitTotal(total RowCount)
 }
@@ -71,11 +71,13 @@ func (t Tally) On(surface Surface) bool { return t.on == surface && surface != (
 //     card from no session a row of its own; rows go oldest first. Muted agents, quiet tasks' agents and sessions whose
 //     only cards are questions the assistant is still deciding on are listed but not counted; a directory-hidden
 //     session and a card its task's supervisor holds are in no row.
-//   - The Live Activity and Persona Link list an agent by its first card that stands for it, as the cards come, then the
-//     agents waiting in a terminal dialog, in the agents' order; neither folds, nor lists a card from no session. Persona
-//     Link's card is the first one handed to the owner while the agent has one (its summary orders the rows newest first
-//     itself). An agent whose every card its task's supervisor holds is none of theirs, and neither is a quiet task's
-//     agent or a directory-hidden one (Visibility.LeftOut), with its cards.
+//   - The Live Activity and Persona Link list an agent by its first card that may stand for it (stands), as the cards
+//     come, then the agents waiting in a terminal dialog, in the agents' order; neither folds, nor lists a card from no
+//     session. On the Live Activity a card its task's supervisor holds never stands for its agent, so an agent beside
+//     one is listed by its first card that waits for the owner, or as waiting in its terminal when none stands (#38710).
+//     Persona Link's card is the first one handed to the owner while the agent has one (its summary orders the rows
+//     newest first itself). An agent whose every card its task's supervisor holds is none of theirs, and neither is a
+//     quiet task's agent or a directory-hidden one (Visibility.LeftOut), with its cards.
 //   - Persona counts one row per pending owner card on its conversations and quiet tasks' agents (PersonaCards).
 //
 // So one list of agents and cards serves every surface: the caller hands in the quiet and the hidden with the rest. The
@@ -239,13 +241,17 @@ func lastCounting(on Surface, agents []Agent, ref agentref.Ref) int {
 	return -1
 }
 
-// stands says whether a card may stand for its agent on the Live Activity or in Persona Link's summary: never a form,
+// stands says whether a card may stand for its agent on the Live Activity or in Persona Link's summary: never a form;
+// on the Live Activity never one its task's supervisor still holds, which is not yet the owner's to answer (#38710);
 // and in Persona Link's only one handed to the owner while the agent has one.
 func stands(on Surface, c *Card, m mark) bool {
-	if c.standing != CardStandingStands() {
+	switch {
+	case c.standing != CardStandingStands():
 		return false
+	case on == SurfaceLiveActivity():
+		return c.holding != HoldingHeldBySupervisor()
 	}
-	return on != SurfaceLink() || c.handed() || !m.has(markHanded)
+	return c.handed() || !m.has(markHanded)
 }
 
 // fleetWhy is a Live Activity or Persona Link row's reason. The Live Activity's rows all wait for the owner (it counts

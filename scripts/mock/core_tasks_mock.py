@@ -272,7 +272,11 @@ def register(d):
                                 "code": "task_search_unavailable"}, 409)
         if SEARCH and words:
             shown = [t for t in shown if words in t["title"].lower() or words in NOTES.lower()]
-        h.send_json({"tasks": shown, "counts": counts(rows)})
+        # Mirror the Core contract: include=owner_rows is honored and marked so the Web backbone accepts the
+        # projection instead of falling back to the legacy /todos ledger.
+        include = (req.query.get("include") or [""])[0]
+        headers = {"X-Persona-Tasks-Owner-Rows": "1"} if "owner_rows" in include.split(",") else None
+        h.send_json({"tasks": shown, "counts": counts(rows)}, headers=headers)
 
     def detail(h, req):
         t = next((x for x in _tasks() if x["id"] == req.match["id"]), None)

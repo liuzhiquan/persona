@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import io
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 spec = importlib.util.spec_from_file_location("assistant_token_report", Path(__file__).with_name("assistant_token_report.py"))
 report = importlib.util.module_from_spec(spec)
@@ -97,6 +97,28 @@ class ReportTests(unittest.TestCase):
                                            "CLAUDE_CONFIG_DIR": str(config), "CODEX_HOME": str(codex)}):
                 self.assertCountEqual(report.default_paths(), list(map(str, projects)))
                 self.assertEqual(list(report.default_codex_files()), [str(rollout)])
+
+    def test_cli_rejects_missing_inputs_before_reading_any_transcript(self):
+        with tempfile.TemporaryDirectory() as d:
+            valid = Path(d) / "session.jsonl"
+            valid.write_text(json.dumps(reply("m", output=17)) + "\n")
+            missing = Path(d) / "private-missing.jsonl"
+            for args, position in [([str(missing)], 1), (["--json", str(valid), str(missing)], 2)]:
+                with self.subTest(position=position), patch.object(report.Report, "add_file") as read:
+                    with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit) as error:
+                            report.main(args)
+                    self.assertEqual(error.exception.code, 2)
+                    read.assert_not_called()
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn(f"input {position}", err.getvalue())
+                    self.assertNotIn(missing.name, err.getvalue())
+                    self.assertNotIn(d, err.getvalue())
+
+    def test_cli_accepts_an_empty_transcript_directory(self):
+        with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(report.main(["--json", d]), 0)
+            self.assertEqual(json.loads(out.getvalue())["files"], 0)
 
     def test_cli_counts_each_resolved_transcript_path_once(self):
         with tempfile.TemporaryDirectory() as d:

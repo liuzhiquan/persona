@@ -104,7 +104,7 @@ func (s *Component) memoryDreamStyle(ctx context.Context) {
 		return
 	}
 	machine := b.mainMachine(ctx)
-	if !s.host.SameMachine(machine, b.machine) {
+	if !b.same(machine, b.machine) {
 		return
 	}
 	e, err := s.host.Knowledge().Get(ctx)
@@ -437,7 +437,7 @@ func (c *Component) memoryDreamStyleSources(ctx context.Context, rows []dreamSty
 		if c.memoryDreamStyleOriginBlocked(ctx, row.OriginMachine, row.OriginSession, row.OriginExtension, vis, devices, origins) {
 			return nil, false
 		}
-		href := deeplink.ConversationOf(row.OriginSession, row.OriginMachine, c.host.ManagerID())
+		href := deeplink.ConversationOf(row.OriginSession, row.OriginMachine, c.host.Binding(ctx).manager)
 		if !seen[href] {
 			seen[href] = true
 			sources = append(sources, memoryDreamSource{Href: href, Kind: "conversation"})
@@ -1135,7 +1135,7 @@ func (c *Component) listMemoryDreamProposals(ctx context.Context) (assistantwire
 	// Run all KB/visibility checks outside the conversation write guard's read side; hold it only for the final tombstone check.
 	devices := c.host.DeviceList(ctx)
 	vctx, vcancel := context.WithTimeout(ctx, 2*time.Second)
-	refs := FilterProposalSourcesOnly(proposals, c.host.ManagerID(), func(machine, id string) bool {
+	refs := FilterProposalSourcesOnly(proposals, c.host.Binding(ctx).manager, func(machine, id string) bool {
 		return validSessionID(id) && c.host.ConversationIDAvailable(vctx, id) == nil &&
 			c.host.ConversationAvailable(vctx, machine, id) == nil && !c.host.ShadowedAssistant(vctx, machine, id) &&
 			!c.host.JustMeNow(machine, id) && !c.host.OriginBlocked(vctx, machine, id, inboxCfg.Visibility, devices)

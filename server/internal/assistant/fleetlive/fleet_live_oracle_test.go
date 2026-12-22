@@ -79,7 +79,7 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 	var st assistantwire.FleetState
 	var needs, working, unread []assistantwire.FleetItem
 	asked := map[string]bool{}
-	for _, n := range oracleNeedsYou(agents, ixs, oracleLiveCounts, cardStands) {
+	for _, n := range oracleNeedsYou(agents, ixs, oracleLiveCounts, liveCardStands) {
 		sess := n.agent.Session
 		key := sess.MachineID + "/" + sess.SessionID
 		asked[key] = true
@@ -333,6 +333,12 @@ func TestFleetMatchesOracle(t *testing.T) {
 // The oracle's names for what it shares with the fleet, now that the rule a form stands for no agent is fleetcount's
 // and the text is fleetview's: the oracle keeps the words it was written in.
 func cardStands(ix proto.Interaction) bool { return ix.Kind != proto.IxElicitation }
+
+// liveCardStands is whether a card may stand for its agent on the Live Activity: not a form, and not one its task's
+// supervisor still holds (a delegating card other than a question, #38710).
+func liveCardStands(ix proto.Interaction) bool {
+	return cardStands(ix) && (!ix.Delegating || ix.Kind == proto.IxQuestion)
+}
 
 func agentTitle(sess *proto.Session, n int) string {
 	return fleetview.AgentTitle(SessionTitle(sess), n)

@@ -4,13 +4,11 @@ import PersonaModuleAPI
 import WidgetKit
 #endif
 
-/// Whether this hub lets the app make or change recordings (#15214): the hub's `module.recording` flag, read by the one
-/// rule every module follows (`HubModules.allows`). Off only when the hub publishes module flags (`modules`) and not this
-/// one; an older hub and a hub never heard from are on.
+/// Recording requires an explicit grant in the current hub hello. A cached answer never enables capture.
 ///
 /// Off takes away what is new: starting, the all-day switch, and everything that writes through the recording module's
 /// routes (rename, minutes, to-dos, the private mark, photos, questions, hand to an Agent). What the user already has
-/// stays listed, readable, searchable and theirs to delete (the owner's rule, #13430).
+/// stays listed, readable and searchable (the owner's rule, #13430).
 nonisolated enum RecordingAllowance: Hashable, Sendable {
     case on
     case off
@@ -28,7 +26,12 @@ nonisolated enum RecordingAllowance: Hashable, Sendable {
 /// in `apple/Persona/Recording`), so it is not in `Modules.builtIn`; it has the module's id, and so its flag.
 enum RecordingModule {
     /// `recording`, gated by `module.recording`. It registers nothing, so it names no slot.
-    nonisolated static let descriptor = ModuleDescriptor(id: "recording", hubGated: true, slots: [])
+    nonisolated static let descriptor = ModuleDescriptor(id: "recording", hubGated: true, slots: [], requiresLiveHello: true)
+
+    #if os(iOS)
+    /// History keeps a read path, never a grant to start or edit.
+    @MainActor static var showsLibrary: Bool { allowance.offersWrites || !RecordingLibrary.shared.entries.isEmpty }
+    #endif
 
     /// The allowance of the hub the app follows. Observed through the module registry, as the other modules' entries
     /// are: a view that reads it draws again when a hello changes the hub's answer (at most once per hello; a set lookup,
@@ -48,7 +51,7 @@ extension RecordingModule {
     /// by itself (`RecordingActivity` observes the registry). Called after each hello of the hub the app follows and
     /// when another hub is picked. The watch push and the snapshot write skip a value already there; the control is
     /// reloaded at the first call of a run and whenever the answer differs from the one last told.
-    @MainActor static func tellSurfaces() {
+    @MainActor static func tellSurfaces(awaitingHello: Bool = false) {
         #if canImport(WatchConnectivity)
         tellWatch()
         #endif
@@ -56,8 +59,21 @@ extension RecordingModule {
         let now = allowance
         // Once per run, then on every change. The first time whatever the answer: the last run may have ended with the
         // module off, and the control would stay disabled until something else reloaded it.
+        if !awaitingHello, !now.offersWrites {
+            let capture = RecordingCapture.shared
+            if capture.state != .idle { capture.stop(reason: .user) }
+        }
         guard now != toldSurfaces else { return }
         toldSurfaces = now
+        QuickAction.publish()
+        MeetingReminders.shared.refresh()
+        if now.offersWrites {
+            RecordingTranscription.shared.resumePending()
+            RecordingDayTranscriber.shared.foreground()
+            RecordingSync.shared.kick(reconcile: true)
+        } else {
+            RecordingDayAudioSync.shared.suspendUploads()
+        }
         Task {
             // After the snapshot is on disk: the control reads it.
             await HomeWidgetWriter.shared.flushAndWait()
@@ -77,8 +93,7 @@ extension RecordingModule {
 #if canImport(WatchConnectivity)
 extension RecordingModule {
     /// Tells the Apple Watch what the hub the app follows says now (#15214): after each hello of that hub, when
-    /// another hub is picked, and once the watch session is up. Before any hello it is the remembered answer, else
-    /// allowed. Skipped by `WatchSync` when the watch already has the same word.
+    /// another hub is picked, and once the watch session is up. Until hello it is off. Skipped by `WatchSync` when the watch already has the same word.
     @MainActor static func tellWatch() {
         WatchSync.shared.pushRecording(allowance.forWatch)
         #if os(iOS)

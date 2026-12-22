@@ -21,16 +21,15 @@ func (kernelPorts) Full(*http.Request) bool                 { return true }
 func (kernelPorts) Write(http.ResponseWriter, error, error) {}
 func (kernelPorts) Report(*http.Request, defect.Defect)     {}
 
-func newModule(t *testing.T) savedplaces.Module {
+func newModule(t *testing.T) *savedplaces.Component {
 	t.Helper()
 	base := platformtest.NewBase(t)
-	c := savedplaces.New(base, &savedplaces.Book{})
-	return savedplaces.NewModule(c)
+	return savedplaces.New(base.Store)
 }
 
-// The module registers list_places under its frozen tool name and answers it through the kernel exactly as the central
-// case did: the empty list is the model-facing line.
-func TestModuleRegistersListPlacesThroughTheKernel(t *testing.T) {
+// The component registers both place tools under their frozen names and answers them through the kernel exactly as
+// the central cases did: the empty list is the model-facing line, and save_place adds a place.
+func TestModuleRegistersBothPlaceToolsThroughTheKernel(t *testing.T) {
 	m := newModule(t)
 	reg := seam.NewRegistry(kernelPorts{}, kernelPorts{}, kernelPorts{}, kernelPorts{})
 	reg.Register(m)
@@ -43,21 +42,22 @@ func TestModuleRegistersListPlacesThroughTheKernel(t *testing.T) {
 	if !strings.Contains(out, "No saved places") {
 		t.Fatalf("empty list answer = %q", out)
 	}
-	if _, ok, _ := reg.RunTool(context.Background(), "save_place", json.RawMessage(`{}`)); ok {
-		t.Fatal("the pilot module must not register save_place")
+	out, ok, err = reg.RunTool(context.Background(), savedplaces.SaveToolName,
+		json.RawMessage(`{"name":"home","latitude":31.23,"longitude":121.47}`))
+	if !ok || err != nil || !strings.HasPrefix(out, "Saved") {
+		t.Fatalf("RunTool save_place: ok=%v err=%v out=%q", ok, err, out)
 	}
 }
 
 // A saved place read through the registered tool is the component's ListTool answer.
 func TestModuleListPlacesAnswersSavedPlaces(t *testing.T) {
 	base := platformtest.NewBase(t)
-	book := &savedplaces.Book{}
-	c := savedplaces.New(base, book)
+	c := savedplaces.New(base.Store)
 	if _, err := c.SaveTool(context.Background(), json.RawMessage(`{"name":"home","latitude":31.23,"longitude":121.47}`)); err != nil {
 		t.Fatal(err)
 	}
 	reg := seam.NewRegistry(kernelPorts{}, kernelPorts{}, kernelPorts{}, kernelPorts{})
-	reg.Register(savedplaces.NewModule(c))
+	reg.Register(c)
 	reg.Seal()
 
 	out, ok, err := reg.RunTool(context.Background(), savedplaces.ListToolName, json.RawMessage(`{}`))

@@ -7,7 +7,7 @@ import { api, enc, errorText, sessionPath } from "./api";
 import { ingestLauncherDrivers } from "./driver-store";
 import type { Launcher } from "./types";
 import { copyText, toast } from "../ui/atoms";
-import { openNewAgent } from "./new-agent";
+import { openNewAgent } from "./new-agent-open";
 import { navigate } from "./router";
 import { openNewWorktree } from "./worktree-request";
 import type { MenuItem } from "../ui/menu-model";

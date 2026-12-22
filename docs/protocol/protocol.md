@@ -5590,6 +5590,10 @@ interrupt before sending, or retry an uncertain steer as a new turn.
   observed turn ID, selected skills and attachments. A finished turn takes `turn/start`. Only a definite rejection
   because the turn ended allows a start after a steer attempt. Antigravity and runtimes declaring `caps.steer`
   receive `steer: true`. In Assistant, Claude Code 2.1.139 and later can move foreground work to the background.
+- On a working Claude Code terminal, automatic interruption requires text or a tool call in the current open
+  turn (#38633). With only thinking, or without current transcript evidence, a follow-up takes the ordinary
+  queue path. A cross-session delivery that requires an idle target waits for retry. Only a confirmed queue
+  entry earns a queued receipt. Explicit Stop remains available.
 - On other working targets the node interrupts the current turn once, without recording a user stop. It waits up to
   three seconds for a settled receipt or a resting turn before sending once. A failed or unsupported interrupt returns
   `steer_interrupt_failed`. An unconfirmed stop returns `steer_timeout`. Both are HTTP 409 with `delivered: "none"`.
@@ -5924,9 +5928,16 @@ becomes the next turn).
   attachments back into its composer, once, when it is still the newest message of the chat; other devices only stop
   drawing it. A device that cannot tell it sent it puts nothing back: the words are still in the terminal's input box
   (a message typed on the computer has no sending device), and two composers holding them could send them twice.
-- **Sending again**: before typing, the node empties Claude's input box when it still holds exactly the withdrawn words,
-  so they are not sent twice or glued to the new message. Words edited there are someone's draft: the send is refused
-  with `input_draft` as before.
+- **Sending again**: a send already holds the session input lock. If the background checks ran too early or
+  missed that lock, the send can establish the withdrawal itself. Host activity and an explicit Stop also
+  allow a new set of checks on the next rest. The node never resubmits a withdrawn message.
+- **Protecting drafts**: before clearing, the node checks the same session, pane and latest unanswered line,
+  reads the resting terminal again and compares visible rows, including whitespace and paste numbers. Only
+  plausible wrapping at the terminal width can replace a line break or separating space. A terminal cannot
+  distinguish edits rendered identically. A collapsed paste can be recognized in the background, but its
+  label cannot prove the contents even if it stays unchanged across checks. Keep these and other ambiguous
+  or edited drafts in place and return `input_draft`. The send
+  must see an empty box after clearing before it types.
 
 ### File preview
 

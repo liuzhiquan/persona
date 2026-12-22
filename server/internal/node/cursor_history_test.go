@@ -159,9 +159,7 @@ func TestCursorHistoryListsCLIConversations(t *testing.T) {
 		[]byte(`{"cwd":"/src/app","hasConversation":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.cursor.mu.Lock()
-	n.cursor.at = time.Time{}
-	n.cursor.mu.Unlock()
+	n.cursor.history.ResetScanTime()
 	if r := rowsByID(n.cursorOfflineRows(nil))[id]; r.Title != "CLI prompt" {
 		t.Fatalf("title from the first prompt: %q", r.Title)
 	}

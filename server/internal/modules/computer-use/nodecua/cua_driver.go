@@ -61,7 +61,7 @@ func ParseCuaPermissions(out string) (accessibility, screenRecording string) {
 // nodeSessions are the labels the node reads the screen under for itself (cua_gate.go). Cua Driver ends a named
 // session after 5 minutes without a call, and then refuses every call under it ("session has ended") until
 // start_session; no one stops these from the screen (they only read: no cursor, no bar), so one that ended is started
-// again and the call retried once (#7590).
+// again and the call retried once (#7590, cua_session.go).
 var nodeSessions = map[string]bool{"persona-gate": true}
 
 // computerCallTimeout: a run_script may take up to 120 s (its timeout_ms); a read is a few seconds.
@@ -181,54 +181,41 @@ func cuaInvokeAuto(ctx context.Context, bin, tool string, input []byte) (res *pr
 	return nil, nil, false, err
 }
 
-// cuaCallToolRaw ensures the daemon is running (via cuaHealth), executes tool (preferring persistent MCP with fallback
-// to cuaInvokeRaw), invalidates the health cache on any failure, recovers automatically on daemon-down/transport
-// errors, and revives ended node-owned sessions (nodeSessions).
-func (startCua CuaStarter) callRaw(ctx context.Context, bin, session, tool string, input []byte) (*proto.ComputerResult, []byte, error) {
-	execOnce := func() (*proto.ComputerResult, []byte, error) {
-		fromCache := startCua.ensureDaemon(ctx, bin)
-		res, rawImg, transportErr, err := cuaInvokeAuto(ctx, bin, tool, input)
-		if err == nil {
-			cuaHealth.markHealthy(bin)
-			return res, rawImg, nil
-		}
-		// Any failure (daemon down, disconnect, timeout, tool error) invalidates the liveness cache immediately.
-		cuaHealth.invalidate(bin)
-		daemonDown := transportErr || isCuaDaemonDown(err)
-		if daemonDown {
-			defaultCuaMCPPool.invalidate(bin)
-			// Re-probe and restart the daemon only for safe reads.
-			if (fromCache || transportErr) && cuaReadOnlyTools[tool] && ctx.Err() == nil {
-				startCua.ensureDaemon(ctx, bin)
-				if ctx.Err() == nil {
-					r2, img2, tErr2, err2 := cuaInvokeAuto(ctx, bin, tool, input)
-					if tErr2 {
-						// Persistent MCP child failed again right after restart: fall back to one-shot CLI.
-						r2, img2, err2 = cuaInvokeRaw(ctx, bin, tool, input)
-					}
-					if err2 == nil {
-						cuaHealth.markHealthy(bin)
-						return r2, img2, nil
-					}
-					cuaHealth.invalidate(bin)
-					return nil, nil, err2
+// callNamed ensures the daemon is running (via cuaHealth), executes tool (preferring persistent MCP with fallback
+// to cuaInvokeRaw), invalidates the health cache on any failure, and recovers automatically on daemon-down/transport
+// errors. The session in input is a Cua Driver name; callRaw (cua_session.go) takes the node's labels.
+func (startCua CuaStarter) callNamed(ctx context.Context, bin, tool string, input []byte) (*proto.ComputerResult, []byte, error) {
+	fromCache := startCua.ensureDaemon(ctx, bin)
+	res, rawImg, transportErr, err := cuaInvokeAuto(ctx, bin, tool, input)
+	if err == nil {
+		cuaHealth.markHealthy(bin)
+		return res, rawImg, nil
+	}
+	// Any failure (daemon down, disconnect, timeout, tool error) invalidates the liveness cache immediately.
+	cuaHealth.invalidate(bin)
+	daemonDown := transportErr || isCuaDaemonDown(err)
+	if daemonDown {
+		defaultCuaMCPPool.invalidate(bin)
+		// Re-probe and restart the daemon only for safe reads.
+		if (fromCache || transportErr) && cuaReadOnlyTools[tool] && ctx.Err() == nil {
+			startCua.ensureDaemon(ctx, bin)
+			if ctx.Err() == nil {
+				r2, img2, tErr2, err2 := cuaInvokeAuto(ctx, bin, tool, input)
+				if tErr2 {
+					// Persistent MCP child failed again right after restart: fall back to one-shot CLI.
+					r2, img2, err2 = cuaInvokeRaw(ctx, bin, tool, input)
 				}
+				if err2 == nil {
+					cuaHealth.markHealthy(bin)
+					return r2, img2, nil
+				}
+				cuaHealth.invalidate(bin)
+				return nil, nil, err2
 			}
 		}
-		return nil, nil, err
 	}
-
-	res, rawImg, err := execOnce()
-	if err != nil && cuaReadOnlyTools[tool] && nodeSessions[session] && cuaEnded(err) {
-		start, _ := json.Marshal(map[string]any{"session": session})
-		if _, _, _, serr := cuaInvokeAuto(ctx, bin, "start_session", start); serr == nil {
-			res, rawImg, err = execOnce()
-		}
-	}
-	return res, rawImg, err
+	return nil, nil, err
 }
-
-func cuaEnded(err error) bool { return strings.Contains(err.Error(), "session has ended") }
 
 // cuaInvoke runs `cua-driver call tool` with input on stdin: its JSON, or what it said on failure as
 // "cua-driver <tool>: …" (the hub tells Cua Driver's own answers by that), and the screenshot it wrote.

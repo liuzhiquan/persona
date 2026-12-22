@@ -47,6 +47,7 @@ it("waits on the main conversation and stays open after the first items read", a
 it.each([
   { name: "persona", sid: "linked-chat" },
   { name: "persona-new" },
+  { name: "agent-new" },
   { name: "agents" },
   { name: "settings" },
 ] satisfies Route[])("opens immediately on $name ($sid)", async (route) => {

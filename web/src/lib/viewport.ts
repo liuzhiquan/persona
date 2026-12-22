@@ -142,13 +142,16 @@ export const NO_HOVER = "(hover: none)";
 /** Whether a media query matches now (once, not following it). */
 export const mediaMatches = (q: string) => matches(q);
 
+/** Subscribes to changes on a CSS media query. */
+export function subscribeMedia(query: string, listener: () => void): () => void {
+  const q = mediaList(query);
+  q?.addEventListener("change", listener);
+  return () => q?.removeEventListener("change", listener);
+}
+
 /** Whether a media query matches, following it. */
 export function useMedia(query: string): boolean {
-  const subscribe = useCallback((l: () => void) => {
-    const q = mediaList(query);
-    q?.addEventListener("change", l);
-    return () => q?.removeEventListener("change", l);
-  }, [query]);
+  const subscribe = useCallback((l: () => void) => subscribeMedia(query, l), [query]);
   return useSyncExternalStore(subscribe, () => matches(query), () => false);
 }
 

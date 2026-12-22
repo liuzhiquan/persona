@@ -41,7 +41,7 @@
     { "name": "inbox_folder_path_placeholder", "value": "e.g. work/alerts/engine" },
     { "name": "inbox_folder_path_hint", "value": "Use / for nested folders (up to 6 levels, 40 chars per level, 200 bytes total)." },
     { "name": "inbox_folder_unfile_action", "value": "Remove from folder" },
-    { "name": "inbox_folder_auto_classify_action", "value": "Let AI classify again" },
+    { "name": "inbox_folder_auto_classify_action", "value": "Reclassify with AI" },
     { "name": "inbox_folder_by_user", "value": "Filed manually" },
     { "name": "inbox_folder_by_model", "value": "Filed by AI" },
     { "name": "inbox_folder_settings_title", "value": "Folder Settings" },

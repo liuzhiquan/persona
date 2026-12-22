@@ -229,7 +229,7 @@ struct HomeGalleryOverlay: View {
     /// (#15214): the Record widget then offers no start.
     private static var sample: HomeSnapshot {
         var s = HomeSamples.busy(zh: LanguageStore.shared.launched.hasPrefix("zh"), now: .now)
-        if PhoneRecordingAllowance.stored() == .off { s.recordingModule = .off }
+        s.recordingModule = PhoneRecordingAllowance.stored()
         return s
     }
 

@@ -1,5 +1,6 @@
 # Released extension capabilities, grouped by declaration file. Remove retired names.
-# New capabilities go in two_domain.txt with both production consumers.
+# New capabilities go in two_domain.txt with both production consumers. An exact domain-twin
+# rename of a frozen method may be added with its predecessor in contract_replacements.txt.
 schema/extension/activity.schema.json rpc:program.activity.read
 schema/extension/appointments.schema.json rpc:program.appointments.availability rpc:program.appointments.book rpc:program.appointments.cancel rpc:program.appointments.finish rpc:program.appointments.ring rpc:program.appointments.status
 schema/extension/assistant.schema.json rpc:hub.assistant.gate_rules rpc:program.assistant.conversations rpc:program.assistant.entries.list rpc:program.assistant.entries.withdraw rpc:program.assistant.entries.write rpc:program.assistant.event
@@ -86,11 +87,13 @@ sdk/go/ext/messaging.go sdk:ext.Hub.MessagingChanged sdk:ext.MessagingAccountsPr
 sdk/go/ext/messaging.go sdk:ext.MessagingPinnedProvider.Pinned sdk:ext.MessagingProfileProvider.Profile sdk:ext.MessagingProvider.Conversations sdk:ext.MessagingProvider.Messages sdk:ext.MessagingProvider.Status sdk:ext.MessagingReadReporter.MarkRead
 sdk/go/ext/messaging.go sdk:ext.MessagingSender.Send
 sdk/go/ext/model_channel.go sdk:ext.Hub.ModelChannelChanged
+sdk/go/ext/personal_todos.go sdk:ext.HubHTTPClient.CreatePersonalTodoItem sdk:ext.HubHTTPClient.GetPersonalTodoItem sdk:ext.HubHTTPClient.UpdatePersonalTodoItem
 sdk/go/ext/secrets.go sdk:ext.Hub.Secrets sdk:ext.Secrets.Delete sdk:ext.Secrets.Get sdk:ext.Secrets.List sdk:ext.Secrets.Put sdk:ext.Secrets.PutIfAbsent
 sdk/go/ext/source_todos.go sdk:ext.HubHTTPClient.CreateSourceTodo sdk:ext.HubHTTPClient.GetTodoConfirmation sdk:ext.HubHTTPClient.RequestTodoConfirmation
 sdk/go/ext/storage.go sdk:ext.Hub.StorageBlobCreate sdk:ext.Hub.StorageBlobDelete sdk:ext.Hub.StorageBlobFinish sdk:ext.Hub.StorageBlobRead sdk:ext.Hub.StorageBlobWrite sdk:ext.Hub.StorageGet
 sdk/go/ext/storage.go sdk:ext.Hub.StorageList sdk:ext.Hub.StorageQueueAck sdk:ext.Hub.StorageQueueClaim sdk:ext.Hub.StorageQueueEnqueue sdk:ext.Hub.StorageQueueForget sdk:ext.Hub.StorageQueueList
 sdk/go/ext/storage.go sdk:ext.Hub.StorageQueueRenew sdk:ext.Hub.StorageQueueRetry sdk:ext.Hub.StorageRequest sdk:ext.Hub.StorageTransaction
+sdk/go/ext/tasks.go sdk:ext.HubHTTPClient.ClearTaskExternalRun sdk:ext.HubHTTPClient.CreateTask sdk:ext.HubHTTPClient.GetTask sdk:ext.HubHTTPClient.RecordTaskOutcome sdk:ext.HubHTTPClient.SetTaskExternalRun sdk:ext.HubHTTPClient.UpdateTask
 sdk/go/ext/transcription.go sdk:ext.Hub.TranscriptionAudio sdk:ext.Hub.TranscriptionCancel sdk:ext.Hub.TranscriptionFinish sdk:ext.Hub.TranscriptionStart sdk:ext.Transcribe
 sdk/go/mailwire/service.go sdk:mailwire.Archive.Cursor sdk:mailwire.Archive.GetMessage sdk:mailwire.Archive.ReadFolder sdk:mailwire.Records.MailAccounts sdk:mailwire.Records.ReplaceMailAccounts
 server/internal/extension/scopes.go scope:activity.read: scope:device.relay: scope:extensions.call:

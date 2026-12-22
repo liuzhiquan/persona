@@ -16,7 +16,7 @@ import { preserveSafeUi } from "./settings/safe-ui";
 /** What the middle of an agent's page shows (docs/web/web.md "Terminal ⇄ chat"): its conversation, or its terminal in place. */
 export type SessionView = "chat" | "term";
 
-type TaskAddress = { id?: string; manager?: string; conversation?: string; direction?: string };
+type TaskAddress = { id?: string; manager?: string; conversation?: string; direction?: string; standalone?: true };
 
 export type Route =
   | { name: "home" }
@@ -79,6 +79,8 @@ export type Route =
   | { name: "agents"; id?: string }
   // the phone's "Agents" page (#1996): the sidebar's Agents block on a page of its own, next to the assistant
   | { name: "agent-list" }
+  // the staged new-agent conversation page (/agents/new)
+  | { name: "agent-new" }
   // the agents archived from the Agents list (lib/agent-archives.ts), to find and restore
   | { name: "agent-archives" }
   // the runs of one New agent start side by side (#8916, lib/compare-runs.ts)
@@ -147,13 +149,21 @@ function taskAddress(q: URLSearchParams, pathId?: string): TaskAddress {
   const manager = q.get("manager");
   const conversation = q.get("conversation");
   const direction = q.get("direction");
-  return { ...(id && { id }), ...(manager && { manager }), ...(conversation && { conversation }), ...(direction && { direction }) };
+  const standalone = Boolean(id) && q.get("standalone") === "1";
+  return {
+    ...(id && { id }),
+    ...(manager && { manager }),
+    ...(conversation && { conversation }),
+    ...(direction && { direction }),
+    ...(standalone && { standalone: true as const }),
+  };
 }
 
 function writeTaskScope(q: URLSearchParams, route: TaskAddress) {
   if (route.direction) q.set("direction", route.direction);
   if (route.conversation) q.set("conversation", route.conversation);
   if (route.manager) q.set("manager", route.manager);
+  if (route.id && route.standalone) q.set("standalone", "1");
 }
 
 export function parse(path: string, search = "", hash = ""): Route {
@@ -263,7 +273,7 @@ export function parse(path: string, search = "", hash = ""): Route {
   }
   if (p[0] === "shell") return p[1] ? { name: "shell", mid: p[1], ...(p[2] && { id: p[2] }) } : { name: "shell" };
   if (p[0] === "a") return { name: "agents", id: p[1] };
-  if (p[0] === "agents") return p[1] === "archived" ? { name: "agent-archives" } : { name: "agent-list" };
+  if (p[0] === "agents") return p[1] === "new" && !p[2] ? { name: "agent-new" } : p[1] === "archived" ? { name: "agent-archives" } : { name: "agent-list" };
   if (p[0] === "compare" && p[1] && !p[2]) return { name: "compare", id: p[1] };
   if (p[0] === "split" && !p[1]) return { name: "split" };
   if (p[0] === "settings") return { name: "settings" };
@@ -415,6 +425,8 @@ export function routePath(r: Route): string {
       return r.id ? `/a/${encodeURIComponent(r.id)}` : "/a";
     case "agent-list":
       return "/agents";
+    case "agent-new":
+      return "/agents/new";
     case "agent-archives":
       return "/agents/archived";
     case "compare":

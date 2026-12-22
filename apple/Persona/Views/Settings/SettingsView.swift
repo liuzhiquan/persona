@@ -559,8 +559,10 @@ private struct SettingsDestinations: ViewModifier {
             if id == "imessage" { MessagesConnectorView(manager: manager ?? model.assistantManagerID) } else { HubConnectorView(id: id, manager: manager) }
         case .feishuBot: LarkBotGate { FeishuBotView() }
         #if os(iOS)
-        case .health: WorkoutReportSettingsView()
-        case .meetings: MeetingSettingsView()
+        case .health:
+            if model.loadsHealth { WorkoutReportSettingsView() } else { Text("Health is switched off.") }
+        case .meetings:
+            if RecordingModule.allowance.offersWrites { MeetingSettingsView() } else { Text("Meeting recording is off on this hub.") }
         case .alarms: AlarmsPage()
         case .v2Category(let category): SettingsV2CategoryView(category: category)
         case .repositories: RepositoriesCatalogPage()
@@ -717,7 +719,7 @@ struct PhoneDataView: View {
             if PhoneExtraModule.controlEntry.isOffered { IPhoneSetupEntry() }
             #endif
             Section {
-                ForEach(PhoneDataSource.onThisDevice) { s in
+                ForEach(PhoneDataSource.onThisDevice.filter { $0 != .health || model.loadsHealth }) { s in
                     HStack(spacing: Theme.Space.m) {
                         SourceIcon(source: s)
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
@@ -781,10 +783,11 @@ struct PhoneDataView: View {
     }
 
     private func refresh() {
-        for s in PhoneDataSource.onThisDevice { statuses[s] = PhoneAuthorization.status(s) }
+        for s in PhoneDataSource.onThisDevice where s != .health || model.loadsHealth { statuses[s] = PhoneAuthorization.status(s) }
     }
 
     private func set(_ s: PhoneDataSource, _ on: Bool) async {
+        guard s != .health || model.loadsHealth else { return }
         defer {
             model.registerPhone() // what the hub may call follows the switch
             #if os(iOS)
@@ -803,6 +806,7 @@ struct PhoneDataView: View {
             asking = nil
             statuses[s] = st
         }
+        guard s != .health || model.loadsHealth else { return }
         if st.isUsable {
             s.isEnabled = true
             enabled[s] = true

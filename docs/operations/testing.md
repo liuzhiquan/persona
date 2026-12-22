@@ -2414,6 +2414,14 @@ and that review at the largest accessibility text size, its stacked buttons and 
 Hook cards of several questions (#2970) are checked on Codex's two questions (`MOCK_CODEX=1`, `TEST_RUNNER_PERSONA_CODEX_HUB`): `CodexCardsTests/testApprovalThenQuestion` reads the
 capsules and answers through the review; `testBeautifulUIReviewsASkippedQuestion` skips one with ↓, finds it Not answered in the review, goes back to it and submits.
 
+A terminal question's View Terminal outlasting its card (`CardTerminalStaysOpenTests`, #38698): `GET /mock/card-churn?id=<card>&how=withdraw|swap|rev|nodialog|blink`
+(`scripts/mock/card_churn_mock.py`, every mock) changes a pending card as the hub does while its terminal is open on a phone: withdrawn, back under
+another id, the same id with another revision, its dialog not read, gone and back after `ms`; `/mock/reset` takes the cards it made away. Against
+`MOCK_SCREEN_PLUGIN=after` (`TEST_RUNNER_PERSONA_CARD_TERMINAL_HUB`) the review agent's card opens its terminal, each change in turn, in the default
+style and Beautiful UI, and the terminal stays until its ✕; the chat's own terminal (`-openTerminalPane YES`) too. Against `MOCK_AGENTS=1 MOCK_TASKS=1
+MOCK_DOCK=1` (`TEST_RUNNER_PERSONA_CARD_TERMINAL_DOCK_HUB`) the blog task's terminal question in the assistant's pager does the same while the pager
+moves on. `TEST_RUNNER_PERSONA_SHOTS=<dir>` keeps `card-terminal-<step>-<light|dark>.png` from `testShots`.
+
 New Persona chat from elsewhere (`NewConversationEntryTests`, #527): Inbox Hand to AI immediately shows sent message, not No messages yet;
 late transcript shows it once. `PORT=18927 MOCK_SOURCES=1 MOCK_TODO_OFFLINE=1 MOCK_ASSISTANT_TRANSCRIPT_SECONDS=8 python3 scripts/mock/mock_hub.py &`,
 `TEST_RUNNER_PERSONA_MOCK_HUB=http://127.0.0.1:18927 xcodebuild test … -only-testing:PersonaUITests/NewConversationEntryTests` (main chat and new chat in supported navigation; Agent targets require those two fixture flags, and the test checks they are present).

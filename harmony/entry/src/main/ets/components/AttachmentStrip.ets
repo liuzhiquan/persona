@@ -4,6 +4,7 @@ import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
@@ -98,7 +99,7 @@ export struct AttachmentStrip {
           Image(item.previewUri).width(42).height(42).borderRadius(Tokens.radiusBadge).objectFit(ImageFit.Cover)
             .accessibilityText(item.name).onClick(() => this.onPreview(item)).bindContextMenu(this.imageMenu(item), ResponseType.LongPress)
           if (item.sliceCount > 1) {
-            Text(tr('chat_long_image_slices_badge').replace('{count}', String(item.sliceCount)))
+            Text(formatCount(tr, 'chat_long_image_slices_badge_one', 'chat_long_image_slices_badge', item.sliceCount))
               .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
               .fontColor(Colors.onAction)
               .backgroundColor(Colors.action)

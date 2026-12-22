@@ -1,5 +1,18 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Check a returned Claude prompt under the send's input lock (#38633)
+
+Escape before the first text or tool call can return the prompt to the terminal, even after thinking.
+An idle host reading can arrive before the turn starts. A bounded background check can also miss every
+attempt while a send owns the input lock. Recheck on the send path using that lock directly. The background
+checker uses a nonblocking acquisition and cannot acquire it again on behalf of the send.
+
+A withdrawal in history can outlive its turn or pane. Revalidate the latest prompt and visible draft after
+publishing the verdict. Test a space-only edit, a new sibling with the same words, and the original sender
+deliberately sending the same words again. A paste may already have been replaced before the first read.
+Its label and line count cannot authorize clearing. A queue receipt needs a new enqueue for this input.
+Only count replies on the visible turn. A late reply on an abandoned branch can still update retry metadata.
+
 ## An Antigravity input box can follow an eligibility refusal (#36447)
 
 Check a fresh terminal start separately from a working ACP session. A resident terminal server has its own

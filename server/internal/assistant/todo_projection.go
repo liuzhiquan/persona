@@ -107,6 +107,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 			f.SupersededBy, f.SupersededByTitle = target[0], target[1]
 		}
 		row := &list[i]
+		p.tasks[i].summary.RolePipeline = row.RolePipeline
 		p.tasks[i].listed = assistantwire.ListedTaskRow(row.hasChildren,
 			workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0), checklist, row.isConcern(), isAskTodo(row.ID), assistantwire.OwnerRowsEnabled(ctx))
 		var mode assistantwire.CompletionMode
@@ -114,9 +115,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		if brief := b.briefs[id]; brief != nil {
 			contract := brief.contract()
 			f.WorkModeNow, mode = contract.WorkMode, contract.CompletionMode
-			if len(brief.rec.DoneWhen) > 0 {
-				p.tasks[i].listed = true
-			}
+			p.tasks[i].listed = p.tasks[i].listed || len(brief.rec.DoneWhen) > 0
 		} else if head, ok := b.history.Header(id); ok {
 			f.WorkModeNow, mode = assistantwire.WorkMode(head.WorkMode), assistantwire.CompletionMode(head.CompletionMode)
 			p.tasks[i].listed = p.tasks[i].listed || head.HasCriteria
@@ -127,12 +126,12 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	manager := s.taskManagerID()
 	visitTask := func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, _ string, blocker assistantwire.TodoBlockerID) {
 		task := taskview.Summary(manager, &facts[i], view, wait, blocker != "")
-		task.RolePipeline = list[i].RolePipeline
+		task.RolePipeline = rolepipeline.ReconciledSummary(p.tasks[i].summary.RolePipeline, view, wait)
 		task.Wait = taskview.NameBlockedBy(task.Wait, list[i].ActiveBlockers, nil)
 		p.tasks[i].summary, p.tasks[i].view, p.tasks[i].wait, p.tasks[i].nextChangeAt = task, view, wait, view.NextChangeAt
 	}
 	projection.VisitReadRows(facts, now, legacy, func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, section string, blocker assistantwire.TodoBlockerID) {
-		rolepipeline.ReconcileProjectedSummary(list[i].RolePipeline, view, wait)
+		list[i].RolePipeline = rolepipeline.ReconciledSummary(list[i].RolePipeline, view, wait)
 		p.views[i], p.waits[i], p.sections[i] = view, wait, section
 		if inputs != nil {
 			inputs.Deadline(view.NextChangeAt)

@@ -47,7 +47,7 @@ func (n *Node) cursorApprovalCards(ctx context.Context) []proto.Interaction {
 		open[ix.ID] = true
 		out = append(out, ix)
 	}
-	n.cursorAsk.keep(open)
+	n.cursorAsk.Keep(open)
 	return out
 }
 
@@ -74,7 +74,7 @@ func (n *Node) cursorApprovalCard(ctx context.Context, session string, a host.Ag
 	id := cursor.ECursorApprovalID(session, d.Rev())
 	ix := proto.Interaction{
 		ID: id, SessionID: session, SessionTitle: a.Title, Cwd: a.Cwd, Kind: proto.IxPermission,
-		CreatedAt: n.cursorAsk.createdAt(id, now).UTC(), ExpiresAt: now.Add(24 * time.Hour).UTC(),
+		CreatedAt: n.cursorAsk.CreatedAt(id, now).UTC(), ExpiresAt: now.Add(24 * time.Hour).UTC(),
 		ToolName: tool, ToolInput: input, Summary: summary, Reason: d.Detail(), Agent: cursorAgent,
 	}
 	if _, _, ok := d.Option(screen.CursorAlways); ok {
@@ -98,7 +98,7 @@ func (n *Node) cursorAnswer(ctx context.Context, session, id string, createdAt t
 	if !ok || a.Agent != cursorAgent {
 		return changed()
 	}
-	if at, ok := n.cursorAsk.seen(id); !createdAt.IsZero() && (!ok || !at.Equal(createdAt)) {
+	if at, ok := n.cursorAsk.Seen(id); !createdAt.IsZero() && (!ok || !at.Equal(createdAt)) {
 		return changed()
 	}
 	d, err := n.cursorApprovalOn(ctx, a.PaneID)

@@ -53,7 +53,7 @@ export function todosSplitTarget(route: TodosRoute, target: TargetTasksCapabilit
   if (target.status === "confirmed_legacy") return { kind: "legacy", target };
   if (target.status !== "supported") return { kind: "unavailable", status: target.status };
 
-  const { id, direction, conversation, mode, date } = route;
+  const { id, direction, conversation, mode, date, standalone } = route;
   const manager = route.manager ? { manager: target.manager } : {};
   const personal = (path: string[]): Extract<Route, { name: "module" }> => ({ name: "module", module: PERSONAL_TODOS_PAGE, base: PERSONAL_TODOS_PAGE, path, ...manager });
   if (route.view === "calendar" && !id && !conversation && !direction) {
@@ -64,7 +64,7 @@ export function todosSplitTarget(route: TodosRoute, target: TargetTasksCapabilit
     if (personalItem === undefined) return { kind: "read-item", manager: target.manager, id };
     if (personalItem) return { kind: "replace", route: personal(["items", id]) };
   }
-  return { kind: "replace", route: { name: "tasks", ...manager, ...(id && { id }), ...(direction && { direction }), ...(conversation && { conversation }) } };
+  return { kind: "replace", route: { name: "tasks", ...manager, ...(id && { id }), ...(direction && { direction }), ...(conversation && { conversation }), ...(id && standalone && { standalone: true }) } };
 }
 
 /** The roster omits its Core flag until the first snapshot. A scoped 409 can also occur in that window. */

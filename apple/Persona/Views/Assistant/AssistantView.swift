@@ -650,7 +650,7 @@ struct AssistantView: View {
                     case "avatars": showAvatars = true
                     case "knowledge": showKnowledge = true
                     case "todos": showTodos = true
-                    case "health": showHealth = healthShellPage != nil
+                    case "health": showHealth = model.showsHealthDestination
                     // `-openAssistantPage space:<slug>`: that space's home; `space-new`: the new space form (screenshots).
                     case .some(let p) where p.hasPrefix("space:"): present(.space(String(p.dropFirst("space:".count))))
                     case "space-new": present(.newSpace)
@@ -684,7 +684,7 @@ struct AssistantView: View {
                 case "routines": show(.routines)
                 case "knowledge": show(.knowledge)
                 case "profile": show(.profile)
-                case "health": backToRoot(); showHealth = healthShellPage != nil // the page itself, for its screenshots
+                case "health": backToRoot(); showHealth = model.showsHealthDestination // the page itself, for its screenshots
                 case "recordings": show(.recordings)
                 // the former Notifications page: the Inbox's History tab (#22964)
                 case "notifications": model.inboxHistory = InboxHistoryRequest(focus: nil); show(.inbox)
@@ -884,7 +884,7 @@ struct AssistantView: View {
         let fresh = page == .todos && TodoWorkspace.shared.opening(inFront: todosInFront)
         // The Tab Bar layout keeps Health inside More, where its card opens it (#24916, `HealthPlacePage`): a route to
         // it from anywhere else (the drawer in the other layouts, `-openShellPage health`, a deep link) lands there too.
-        if let shell, shell.tabBar, page == .health, healthShellPage != nil {
+        if let shell, shell.tabBar, page == .health, model.showsHealthDestination {
             shell.openInMore(.health)
             if shell.drawer.isOut { shell.drawer.close() }
             return
@@ -1109,14 +1109,15 @@ struct AssistantView: View {
                                                   failed: failed,
                                                   resend: { resend(spaceFailure(Session.healthSpace)) },
                                                   delete: { deleteFailed(spaceFailure(Session.healthSpace)) }))
+        } else {
+            HealthConversationHistory()
         }
     }
 
-    /// Health from the sidebar or the shell opens its home, with the space's conversations listed (#13273); nothing
-    /// while the health module is off.
+    /// A disabled module can only show the hub's existing conversations.
     private func enterHealth() {
         backToRoot()
-        guard healthShellPage != nil else { return }
+        guard model.showsHealthDestination else { return }
         present(.health)
     }
 
@@ -1349,6 +1350,7 @@ struct AssistantView: View {
         guard let api = model.api else { return }
         // One start at a time on Persona's page (#31254 review B1): a call's start under way holds it, and the two would
         // both open the main conversation on the main page before there is one. Health's and a space's never do.
+        guard space != Session.healthSpace || model.loadsHealth else { return }
         guard model.assistantStarts.mayStart(space: space, group: api.group) else { return }
         let makesMain = space == nil && model.assistantConfig != nil && model.assistantMain == nil
         var choice = resending?.choice ?? startChoice(space: space, api: api, includeEffort: resending == nil, main: makesMain)

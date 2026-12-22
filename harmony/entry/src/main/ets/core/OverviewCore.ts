@@ -910,6 +910,45 @@ export function parseOverviewTodosList(raw: Object | null | undefined): Overview
   return out;
 }
 
+/**
+ * Concatenate cursor pages into one envelope {@link parseOverviewTodosList} understands. Rows are merged under the
+ * first page's list key (`tasks`/`todos`/`items`); the parser then applies the same phase/status normalization
+ * to every page. Used by Overview's full-pagination read (#38498 MA P2 #3/#5).
+ */
+export function mergeOverviewTodoPages(pages: readonly Record<string, Object>[]): Record<string, Object> {
+  const merged: Record<string, Object> = {};
+  if (pages.length === 0) return merged;
+  const first = pages[0];
+  const keys: string[] = ['tasks', 'todos', 'items'];
+  for (const key of keys) {
+    if (Array.isArray(first[key])) {
+      const rows: Object[] = [];
+      for (const page of pages) {
+        const value = page[key];
+        if (Array.isArray(value)) rows.push(...(value as Object[]));
+      }
+      merged[key] = rows;
+      break;
+    }
+  }
+  return merged;
+}
+
+/** Dedup parsed Overview todo rows by id, Core rows first so the Core projection wins on collision. */
+export function mergeOverviewTodoRows(
+  core: readonly OverviewRawTodo[],
+  personal: readonly OverviewRawTodo[]
+): OverviewRawTodo[] {
+  const seen = new Set<string>();
+  const out: OverviewRawTodo[] = [];
+  for (const row of [...core, ...personal]) {
+    if (!row.id || seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push(row);
+  }
+  return out;
+}
+
 export function countOpenOverviewTodos(todos: readonly OverviewRawTodo[]): number {
   let count = 0;
   for (const t of todos) {

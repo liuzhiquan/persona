@@ -44,6 +44,9 @@ struct HubRoutePlan: Equatable {
     let responseShape: HubResponseShape
     let fallbackPath: String?
     let fallbackResponseShape: HubResponseShape
+    /// A GET `/api/v1/tasks` page must prove it honored `include=owner_rows`; an older peer ignoring the parameter
+    /// answers without the honoring header and the whole page is discarded for the complete legacy ledger.
+    var requiresOwnerRowsHonor = false
 }
 
 enum HubRouteResolution: Equatable {
@@ -58,6 +61,8 @@ enum HubRouteResolution: Equatable {
 enum HubTodoRoutePolicy {
     static let contractsUnavailable = "tasks_contracts_unavailable"
     static let personalTodosDisabledCode = "personal_todos_module_off"
+    static let taskOwnerRowsHeader = "X-Persona-Tasks-Owner-Rows"
+    static let taskIncludeOwnerRows = "owner_rows"
     private static let legacyTodos = "/api/v1/todos"
     private static let legacyTaskList = "/api/v1/todos"
     private static let personalItems = "/api/v1/modules/personal-todos/items"
@@ -86,8 +91,9 @@ enum HubTodoRoutePolicy {
         if pathOnly == taskList {
             switch method {
             case .get:
-                return taskRead(canonical: withQuery(taskList), legacy: withQuery(legacyTaskList),
-                                legacyShape: .taskList, features: features)
+                let canonical = taskList + withOwnerRows(query)
+                return taskRead(canonical: canonical, legacy: legacyTaskList,
+                                legacyShape: .taskList, requiresOwnerRows: true, features: features)
             case .post:
                 return taskWrite(canonical: withQuery(taskList), legacy: withQuery(legacyTaskList),
                                  legacyShape: .taskObject, features: features)
@@ -183,11 +189,29 @@ enum HubTodoRoutePolicy {
         .plan(HubRoutePlan(path: path + query, responseShape: .none, fallbackPath: nil, fallbackResponseShape: .none))
     }
 
+    /// Ensures `include=owner_rows` is on a Core Task list query while keeping the remaining parameters (cursor, limit,
+    /// q) in their original order.
+    static func withOwnerRows(_ query: String) -> String {
+        if query.isEmpty { return "?include=\(taskIncludeOwnerRows)" }
+        let raw = query.hasPrefix("?") ? String(query.dropFirst()) : query
+        let parts = raw.split(separator: "&", omittingEmptySubsequences: false).map(String.init)
+        if parts.contains("include=\(taskIncludeOwnerRows)") { return query }
+        let kept = parts.filter { !$0.hasPrefix("include=") }
+        return "?" + (kept + ["include=\(taskIncludeOwnerRows)"]).joined(separator: "&")
+    }
+
+    static func honorsOwnerRows(_ response: HTTPURLResponse) -> Bool {
+        response.value(forHTTPHeaderField: taskOwnerRowsHeader) == "1"
+            || response.value(forHTTPHeaderField: "X-Persona-Task-Owner-Rows") == "1"
+    }
+
     private static func taskRead(canonical: String, legacy: String, legacyShape: HubResponseShape,
+                                 requiresOwnerRows: Bool = false,
                                  features: HubTaskRouteFeatures) -> HubRouteResolution {
         if features.tasksContracts {
             return .plan(HubRoutePlan(path: canonical, responseShape: .none,
-                                      fallbackPath: legacy, fallbackResponseShape: legacyShape))
+                                      fallbackPath: legacy, fallbackResponseShape: legacyShape,
+                                      requiresOwnerRowsHonor: requiresOwnerRows))
         }
         return .plan(HubRoutePlan(path: legacy, responseShape: legacyShape,
                                   fallbackPath: nil, fallbackResponseShape: .none))

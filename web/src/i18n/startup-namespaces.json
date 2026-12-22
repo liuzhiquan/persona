@@ -186,7 +186,6 @@
   "lib-mesh",
   "lib-model-config.runtime_fallback",
   "lib-new-agent.outcome_unknown",
-  "lib-new-agent.start_failed",
   "lib-outbox",
   "lib-palette",
   "lib-persona",

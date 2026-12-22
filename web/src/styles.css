@@ -880,6 +880,10 @@ body {
 /* Align branch-scoped footer links inside an expanded direction body with direction and task titles (24px + 20px + 8px = 52px). */
 @utility sidebar-branch-start { padding-inline-start: calc(--spacing(6) + --spacing(5) + --spacing(2)); }
 @utility sidebar-row { min-height: var(--sidebar-row); padding-block: var(--sidebar-row-pad); line-height: 18px; }
+[data-conv-variant="compact"] { --sidebar-row: 26px; --sidebar-row-pad: 2px; }
+@media (pointer: coarse) {
+  [data-conv-variant="compact"] { --sidebar-row: 44px; --sidebar-row-pad: 2px; }
+}
 :root { --sidebar-inline-menu-size: --spacing(5); }
 @media (hover: none) { :root { --sidebar-inline-menu-size: --spacing(11); } }
 /* Keep the narrow drawer's text clear of the overflow icon. Its touch-hit extension still covers 44px. */
@@ -1483,14 +1487,15 @@ select:not([multiple], [size], .appearance-none) {
 /* Electron decides drag regions without z-index, so a menu, popover or dialog stacked over the titlebar's drag strip
    would take clicks as window drags; the traffic lights also draw over it. Overlays keep their top edge below
    --mac-titlebar-inset (lib/mac-chrome.ts MAC_TITLEBAR_PX, the placement code reads the same value) and are no-drag
-   wherever they end up. */
+   wherever they end up. `data-mac-windowed` on <html> is the shell's own mode (lib/mac-chrome.ts useShellChromeMode):
+   a :has() on the root would make a change anywhere restyle the page (docs/lessons/web.md, #38721). */
 :root {
   --mac-titlebar-inset: 0px;
 }
-:root:has(:is([data-app-shell], [data-admin-shell])[data-mac-chrome="windowed"]) {
+:root[data-mac-windowed] {
   --mac-titlebar-inset: 44px;
 }
-:root:has(:is([data-app-shell], [data-admin-shell])[data-mac-chrome="windowed"]) :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [aria-modal="true"], [data-menu], [data-usage-popover]) {
+:root[data-mac-windowed] :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [aria-modal="true"], [data-menu], [data-usage-popover]) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

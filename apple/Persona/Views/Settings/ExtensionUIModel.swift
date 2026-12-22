@@ -270,18 +270,20 @@ extension APIClient {
         /// of them gets it, a pushed one (built with its hub's group) too; only those pages are sent it (`pluginUI`).
         var assistant: () -> String? = { AppModel.shared.persona.name }
         var pinnedGroup: String? = nil
+        var healthLoaded: () -> Bool = { false }
         var conversationOwner: (String?) -> ExtensionConversationOrigin.Owner? = { _ in nil }
         var openConversation: (SessionKey, String) -> Bool = { _, _ in false }
 
         static func live(group: String, app: AppModel = .shared) -> Deps {
             .init(api: { app.api(group) }, connection: { app.socket(group) }, pinnedGroup: group,
+                  healthLoaded: { app.link(group)?.loadsHealth == true },
                   conversationOwner: { app.extensionConversationOwner(group: group, manager: $0) },
                   openConversation: { app.openExtensionConversation($0, manager: $1) })
         }
 
         /// Resolve the active Hub per read. Only the slot catalogs use this dependency.
         static func active(app: AppModel) -> Deps {
-            .init(api: { app.api }, connection: { app.hub?.live })
+            .init(api: { app.api }, connection: { app.hub?.live }, healthLoaded: { app.loadsHealth })
         }
 
         /// A child keeps the same API and connection used to discover its contribution.
@@ -1128,6 +1130,9 @@ extension APIClient {
     }
 
     private func call(_ action: String?, values: [String: String]?) async throws -> ExtensionActionResult {
+        if plugin == HealthIntakeUI.id, action != nil, !deps.healthLoaded() {
+            throw APIError(status: 403, message: String(localized: "Health is switched off."))
+        }
         if let stream, stream.hasMountedNative || (action != nil && stream.supported != false) { throw ExtensionStreamJSON.Failure.version }
         guard let api = deps.api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
         let version = stream?.tree?.version

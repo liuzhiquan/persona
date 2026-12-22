@@ -516,7 +516,7 @@ final class TodosListModel {
 
     /// Someday: the row moves there at once, and the hub is told once its Undo window ends.
     func someday(_ key: String) {
-        guard let row = cells[key], !row.content.saving else { return }
+        guard let row = cells[key], !row.content.saving, row.inputs.item.allowsSomedayAction else { return }
         Haptics.tap()
         held(.someday(true), row, said: String(localized: "Moved to Someday [To-dos Toast]"))
     }
@@ -524,7 +524,7 @@ final class TodosListModel {
     /// Out of Someday again: the hub files it where it belongs. Within Someday's own window it is that write taken back,
     /// and nothing goes (`TodoOutbox.add`).
     func outOfSomeday(_ key: String) {
-        guard let row = cells[key] else { return }
+        guard let row = cells[key], row.inputs.item.allowsSomedayAction else { return }
         Haptics.tap()
         deps.outbox.add(.someday(false), todo: row.todoID, manager: row.inputs.item.manager)
     }
@@ -686,7 +686,8 @@ final class TodosListModel {
 
     /// Project: a knowledge-base project's slug, "" for none, shown at once.
     func setProject(_ key: String, _ slug: String) {
-        guard let row = cells[key], !row.content.saving, slug != (row.inputs.item.project ?? "") else { return }
+        guard let row = cells[key], !row.content.saving, row.inputs.item.allowsProjectEdit,
+              slug != (row.inputs.item.project ?? "") else { return }
         Haptics.tap()
         deps.store.refile(row.todoID, project: slug, api: deps.api())
     }

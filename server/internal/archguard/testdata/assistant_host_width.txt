@@ -19,7 +19,7 @@ views                 52   # embeds platform.Base, platform.Routes, platform.Ses
 knowledge             30   # embeds platform.Base
 topics                27   # embeds platform.Base, platform.Routes
 webpublishadapt       27   # embeds nothing
-memorydream           25   # embeds platform.Base, platform.Routes
+memorydream           20   # embeds platform.Base, platform.Routes
 agentswitch           22   # embeds nothing
 logicalhistory        22   # embeds platform.Base, platform.Routes
 convswitch            21   # embeds platform.Base, platform.Routes

@@ -85,7 +85,7 @@
     { "name": "triage_example_ask_1", "value": "Stopped after work, no closeout" },
     { "name": "triage_example_ask_2", "value": "Persona asks once for status" },
     { "name": "triage_example_ask_3", "value": "The agent reports back" },
-    { "name": "triage_example_reminder_chip", "value": "Seen, no reply for {minutes} min" },
+    { "name": "triage_example_reminder_chip", "value": "Seen · No reply {minutes} min" },
     { "name": "triage_example_reminder_title", "value": "Clean up old branches is still waiting for your answer" },
     { "name": "triage_example_reminder_body", "value": "Delete these 12 merged branches?" }
   ]

@@ -12,6 +12,7 @@ import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { IconActions } from '../design/IconActions';
 import { PhoneStyle } from '../design/PhoneStyle';
+import { formatCount, formatCountWith } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -499,11 +500,8 @@ export struct ArchivePreviewView {
 
   private folderAccessibilityLabel(row: ArchiveFlatRow): string {
     const stateLabel = tr(row.expanded ? 'archive_preview_state_expanded' : 'archive_preview_state_collapsed');
-    return formatArchiveString('archive_preview_a11y_folder_toggle', [
-      { key: 'name', value: row.node.name },
-      { key: 'count', value: String(row.node.childCount) },
-      { key: 'state', value: stateLabel }
-    ]);
+    return formatCountWith(tr, 'archive_preview_a11y_folder_toggle_one', 'archive_preview_a11y_folder_toggle',
+      row.node.childCount, ['name', 'state'], [row.node.name, stateLabel]);
   }
 
   private entrySizeText(entry: ArchiveEntry): string {
@@ -532,7 +530,7 @@ export struct ArchivePreviewView {
   }
 
   private summarySubtitle(): string {
-    const base = formatArchiveString('archive_preview_summary', [
+    const base = formatArchiveString('archive_preview_summary_counts', [
       { key: 'files', value: String(this.counts.files) },
       { key: 'folders', value: String(this.counts.folders) }
     ]);
@@ -1065,9 +1063,7 @@ export struct ArchivePreviewView {
         .width('100%')
 
       if (listing.unsafeEntries > 0) {
-        Text(formatArchiveString('archive_preview_unsafe_skipped', [
-          { key: 'count', value: String(listing.unsafeEntries) }
-        ]))
+        Text(formatCount(tr, 'archive_preview_unsafe_skipped_one', 'archive_preview_unsafe_skipped', listing.unsafeEntries))
           .fontSize(Tokens.typeSize('caption', this.isCompact))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))

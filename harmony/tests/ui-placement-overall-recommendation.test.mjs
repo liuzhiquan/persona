@@ -140,6 +140,53 @@ test('a leaf masked by a global or form-factor override is not offered as a Harm
   assert.ok(change(plan, C, 'binding'));
 });
 
+test('recommended region variant needs no region or choice whitelist and stops at ancestor overrides', () => {
+  const rec = [bucket('global', REGION, {
+    limit: 4, variant: 'standard',
+    entries: [entry(A, 'pinned'), entry(B, 'more'), entry(C, 'hidden')],
+  })];
+  const base = [bucket('global', REGION, {
+    limit: 2, variant: 'dense',
+    entries: [entry(A, 'more'), entry(B, 'more')],
+  })];
+  const regionWithoutVariants = region(REGION, [A, B, C], []);
+  const read = fixture({
+    recBaseline: rec, baseline: base, overrides: [],
+    variantChoices: [{ scope: 'global', region_id: REGION, variants: ['compact'] }],
+  });
+  const plan = planOverallLayoutAdoption(read, 'compact', [regionWithoutVariants]);
+  const variant = byLeaf(plan, 'variant')[0];
+  assert.equal(variant.currentValue, 'dense');
+  assert.equal(variant.recommendedValue, 'standard');
+  assert.equal(variant.overwritesUserOverride, false);
+  assert.equal(variant.defaultSelected, true);
+  const adoptPatch = buildOverallAdoptionPatch(plan, overallDefaultSelectedKeys(plan));
+  assert.equal(adoptPatch.operations[0].op, 'adopt_recommendation');
+  assert.ok(adoptPatch.operations[0].confirmed.some(confirmation =>
+    confirmation.leaf === 'variant' && confirmation.target.region_id === REGION && confirmation.target.scope === SCOPE));
+  assert.equal(adoptPatch.operations.some(op => op.op === 'clear_override'), false);
+
+  read.layout.overrides = [bucket(SCOPE, REGION, { variant: 'dense' })];
+  const overridden = planOverallLayoutAdoption(read, 'compact', [regionWithoutVariants]);
+  const exactVariant = byLeaf(overridden, 'variant')[0];
+  assert.equal(exactVariant.overwritesUserOverride, true);
+  assert.equal(exactVariant.defaultSelected, false);
+  const overridePatch = buildOverallAdoptionPatch(overridden, new Set([`${REGION}::variant`]));
+  assert.equal(overridePatch.operations[0].op, 'adopt_recommendation');
+  assert.deepEqual(overridePatch.operations[0].confirmed, [
+    { target: { scope: SCOPE, region_id: REGION }, leaf: 'variant' },
+  ]);
+  assert.deepEqual(overridePatch.operations[1], {
+    op: 'clear_override', target: { scope: SCOPE, region_id: REGION }, leaf: 'variant',
+  });
+
+  read.layout.overrides = [
+    bucket('compact', REGION, { variant: 'dense' }),
+    bucket(SCOPE, REGION, { variant: 'dense' }),
+  ];
+  assert.equal(byLeaf(planOverallLayoutAdoption(read, 'compact', [regionWithoutVariants]), 'variant').length, 0);
+});
+
 test('slot and entry-variant diffs require the negotiated presentation view and offered choices', () => {
   const choices = [{
     scope: 'global', region_id: REGION, id: A,
@@ -400,6 +447,19 @@ test('region title mapping covers prompts, device and every strictly narrowed se
   assert.match(component, /private secondarySections\(\): SecondaryPlacementSection\[\]/);
   assert.match(component, /for \(const section of this\.secondarySections\(\)\) \{\n\s+const first = this\.rows\(section\)\[0\];/);
   assert.match(component, /regionId === savedPromptPlacementRegion\) return tr\(layoutSectionTitleKey\('prompts'\)\)/);
+});
+
+test('the overall recommendation sheet owns its inset measurement and refreshes on area or avoid-area changes', () => {
+  const source = readFileSync(new URL('../entry/src/main/ets/components/ConversationLayoutSettings.ets', import.meta.url), 'utf8');
+  assert.match(source, /@Local private overallInset: number = 0;/);
+  assert.match(source, /@Monitor\('environment\.safeBottomPx'\)\s+measureStyleSheet\(\): void \{\s+if \(this\.styleOpen\) \{\s+this\.styleInset = nativeSheetInset\(this\.getUIContext\(\), 'settings\.model\.sheet', this\.environment\.safeBottomPx\);/);
+  assert.match(source, /@Monitor\('environment\.safeBottomPx'\)\s+measureOverallSheet\(\): void \{\s+if \(this\.overallOpen\) \{\s+this\.overallInset = nativeSheetInset\(this\.getUIContext\(\), 'settings\.overall-recommendation\.sheet', this\.environment\.safeBottomPx\);/);
+  const overallSheet = source.slice(source.indexOf('@Builder overallSheet()'), source.indexOf('build() {'));
+  assert.match(overallSheet, /bottom: Tokens\.page \+ this\.overallInset/);
+  assert.doesNotMatch(overallSheet, /styleInset/);
+  assert.match(overallSheet, /\.id\('settings\.overall-recommendation\.sheet'\)\.onAreaChange\(\(\) => this\.measureOverallSheet\(\)\)/);
+  assert.match(source, /bindSheet\(\$\$this\.overallOpen, this\.overallSheet\(\), \{[\s\S]*?onAppear: \(\) => this\.measureOverallSheet\(\)/);
+  assert.match(source, /bindSheet\(\$\$this\.styleOpen, this\.styleSheet\(\), \{[\s\S]*?onAppear: \(\) => this\.measureStyleSheet\(\)/);
 });
 
 test('the settings source exposes the grouped preview, digest dismissal and existing undo entry points', () => {

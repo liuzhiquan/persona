@@ -17,49 +17,97 @@ type rpTimelineLayer struct {
 }
 
 type rpTimelineProjection struct {
-	position, disclosure, grouping, style                     uiplacements.Label
-	positionScope, disclosureScope, groupingScope, styleScope uiplacements.Scope
+	position        uiplacements.TimelinePosition
+	disclosure      uiplacements.TimelineDisclosure
+	grouping        uiplacements.TimelineGrouping
+	style           uiplacements.TimelineStyle
+	positionScope   uiplacements.Scope
+	disclosureScope uiplacements.Scope
+	groupingScope   uiplacements.Scope
+	styleScope      uiplacements.Scope
 }
 
-func (v *rpTimelineProjection) VisitTimelinePosition(class, value uiplacements.Label, scope uiplacements.Scope) {
-	if class == uiplacements.ParseLabel("mode_change") {
+func (v *rpTimelineProjection) VisitTimelinePosition(class uiplacements.TimelineClass, value uiplacements.TimelinePosition, scope uiplacements.Scope) {
+	if class == rpTimelineClass("mode_change") {
 		v.position, v.positionScope = value, scope
 	}
 }
 
-func (v *rpTimelineProjection) VisitTimelineDisclosure(class, value uiplacements.Label, scope uiplacements.Scope) {
-	if class == uiplacements.ParseLabel("mode_change") {
+func (v *rpTimelineProjection) VisitTimelineDisclosure(class uiplacements.TimelineClass, value uiplacements.TimelineDisclosure, scope uiplacements.Scope) {
+	if class == rpTimelineClass("mode_change") {
 		v.disclosure, v.disclosureScope = value, scope
 	}
 }
 
-func (v *rpTimelineProjection) VisitTimelineGrouping(class, value uiplacements.Label, scope uiplacements.Scope) {
-	if class == uiplacements.ParseLabel("mode_change") {
+func (v *rpTimelineProjection) VisitTimelineGrouping(class uiplacements.TimelineClass, value uiplacements.TimelineGrouping, scope uiplacements.Scope) {
+	if class == rpTimelineClass("mode_change") {
 		v.grouping, v.groupingScope = value, scope
 	}
 }
 
-func (v *rpTimelineProjection) VisitTimelineStyle(class, value uiplacements.Label, scope uiplacements.Scope) {
-	if class == uiplacements.ParseLabel("mode_change") {
+func (v *rpTimelineProjection) VisitTimelineStyle(class uiplacements.TimelineClass, value uiplacements.TimelineStyle, scope uiplacements.Scope) {
+	if class == rpTimelineClass("mode_change") {
 		v.style, v.styleScope = value, scope
 	}
 }
 
-func rpTimelineOption(raw string) opt.Option[uiplacements.Label] {
+func rpTimelineClass(raw string) uiplacements.TimelineClass {
+	class, _ := outcome.Unpack(uiplacements.ParseStoredTimelineClass(raw))
+	return class
+}
+
+func rpTimelinePosition(raw string) uiplacements.TimelinePosition {
+	return outcome.Must("timeline position", uiplacements.ParseTimelinePosition(raw))
+}
+
+func rpTimelineDisclosure(raw string) uiplacements.TimelineDisclosure {
+	return outcome.Must("timeline disclosure", uiplacements.ParseTimelineDisclosure(raw))
+}
+
+func rpTimelineGrouping(raw string) uiplacements.TimelineGrouping {
+	return outcome.Must("timeline grouping", uiplacements.ParseTimelineGrouping(raw))
+}
+
+func rpTimelineStyle(raw string) uiplacements.TimelineStyle {
+	return outcome.Must("timeline style", uiplacements.ParseTimelineStyle(raw))
+}
+
+func rpTimelinePositionOption(raw string) opt.Option[uiplacements.TimelinePosition] {
 	if raw == "" {
-		return opt.None[uiplacements.Label]()
+		return opt.None[uiplacements.TimelinePosition]()
 	}
-	return opt.Some(uiplacements.ParseLabel(raw))
+	return opt.Some(rpTimelinePosition(raw))
+}
+
+func rpTimelineDisclosureOption(raw string) opt.Option[uiplacements.TimelineDisclosure] {
+	if raw == "" {
+		return opt.None[uiplacements.TimelineDisclosure]()
+	}
+	return opt.Some(rpTimelineDisclosure(raw))
+}
+
+func rpTimelineGroupingOption(raw string) opt.Option[uiplacements.TimelineGrouping] {
+	if raw == "" {
+		return opt.None[uiplacements.TimelineGrouping]()
+	}
+	return opt.Some(rpTimelineGrouping(raw))
+}
+
+func rpTimelineStyleOption(raw string) opt.Option[uiplacements.TimelineStyle] {
+	if raw == "" {
+		return opt.None[uiplacements.TimelineStyle]()
+	}
+	return opt.Some(rpTimelineStyle(raw))
 }
 
 func rpTimelineBucket(scope string, layer rpTimelineLayer) uiplacements.TimelineBucket {
 	var entries []uiplacements.TimelineEntry
 	if layer.position != "" {
 		entries = append(entries, uiplacements.NewTimelineEntry(
-			uiplacements.ParseLabel("mode_change"), rpTimelineOption(layer.position)))
+			rpTimelineClass("mode_change"), rpTimelinePositionOption(layer.position)))
 	}
 	return uiplacements.NewTimelineBucket(uiplacements.ParseScope(scope), entries, uiplacements.NewTimelineScene(
-		rpTimelineOption(layer.disclosure), rpTimelineOption(layer.grouping), rpTimelineOption(layer.style)))
+		rpTimelineDisclosureOption(layer.disclosure), rpTimelineGroupingOption(layer.grouping), rpTimelineStyleOption(layer.style)))
 }
 
 func rpTimelineLayerDraw(t *rapid.T, prefix string) rpTimelineLayer {
@@ -111,16 +159,16 @@ func TestTimelineRapidInheritanceIsMonotonicPerLeaf(t *testing.T) {
 		want := rpTimelineProjection{}
 		apply := func(scope string, layer rpTimelineLayer) {
 			if layer.position != "" {
-				want.position, want.positionScope = uiplacements.ParseLabel(layer.position), uiplacements.ParseScope(scope)
+				want.position, want.positionScope = rpTimelinePosition(layer.position), uiplacements.ParseScope(scope)
 			}
 			if layer.disclosure != "" {
-				want.disclosure, want.disclosureScope = uiplacements.ParseLabel(layer.disclosure), uiplacements.ParseScope(scope)
+				want.disclosure, want.disclosureScope = rpTimelineDisclosure(layer.disclosure), uiplacements.ParseScope(scope)
 			}
 			if layer.grouping != "" {
-				want.grouping, want.groupingScope = uiplacements.ParseLabel(layer.grouping), uiplacements.ParseScope(scope)
+				want.grouping, want.groupingScope = rpTimelineGrouping(layer.grouping), uiplacements.ParseScope(scope)
 			}
 			if layer.style != "" {
-				want.style, want.styleScope = uiplacements.ParseLabel(layer.style), uiplacements.ParseScope(scope)
+				want.style, want.styleScope = rpTimelineStyle(layer.style), uiplacements.ParseScope(scope)
 			}
 		}
 		for i, scope := range scopes {
@@ -154,7 +202,8 @@ func TestTimelineRapidHardLockedClassesAlwaysRejected(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		class := rapid.SampledFrom([]string{"protected", "unknown", "future_unregistered", ""}).Draw(t, "class")
 		command := uiplacements.NewSetTimelinePosition(
-			uiplacements.ParseScope("global"), uiplacements.ParseLabel(class), uiplacements.ParseLabel("inside"))
+			uiplacements.ParseScope("global"), rpTimelineClass(class),
+			outcome.Must("timeline position", uiplacements.ParseTimelinePosition("inside")))
 		batch := uiplacements.NewBatch(owner, mustRPRevision("timeline-base"), []uiplacements.Command{command})
 		if _, failure := outcome.Unpack(uiplacements.Decide(layout, recommendation, batch, mustRPRevision("timeline-next"))); failure == nil {
 			t.Fatalf("class %q was accepted", class)

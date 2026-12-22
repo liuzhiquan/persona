@@ -41,7 +41,7 @@
     { "name": "inbox_folder_path_placeholder", "value": "例: work/alerts/engine" },
     { "name": "inbox_folder_path_hint", "value": "階層は / で区切ります（最大 6 階層、各 40 文字、合計 200 バイト）。" },
     { "name": "inbox_folder_unfile_action", "value": "フォルダから外す" },
-    { "name": "inbox_folder_auto_classify_action", "value": "AI に再分類させる" },
+    { "name": "inbox_folder_auto_classify_action", "value": "AIで再分類" },
     { "name": "inbox_folder_by_user", "value": "手動分類" },
     { "name": "inbox_folder_by_model", "value": "AI 分類" },
     { "name": "inbox_folder_settings_title", "value": "フォルダ設定" },

@@ -6,6 +6,7 @@ import { TodoWorkspace, TodoWorkspaceItem } from '../models/TodoWorkspace';
 import { PhoneTodoDetailEditor } from '../models/PhoneTodoDetailEditor';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -88,7 +89,7 @@ export struct PhoneTodoDetailForm {
   private autoReviewMetadataLine(view: AutoReviewProjection): string {
     const parts: string[] = [];
     if (view.showFindingsCount && view.count !== undefined) {
-      parts.push(tr('auto_review_findings_count').replace('{count}', String(view.count)));
+      parts.push(formatCount(tr, 'auto_review_findings_count_one', 'auto_review_findings_count', view.count));
     }
     if (view.blocking !== undefined && view.blocking > 0) {
       parts.push(tr('session_review_blocking').replace('{count}', String(view.blocking)));
@@ -97,10 +98,10 @@ export struct PhoneTodoDetailForm {
       parts.push(tr('auto_review_rework_round').replace('{round}', String(view.reworkRound)));
     }
     if (view.turns !== undefined && view.turns > 0) {
-      parts.push(tr('auto_review_turns').replace('{count}', String(view.turns)));
+      parts.push(formatCount(tr, 'auto_review_turns_one', 'auto_review_turns', view.turns));
     }
     if (view.toolCalls !== undefined && view.toolCalls > 0) {
-      parts.push(tr('auto_review_tool_calls').replace('{count}', String(view.toolCalls)));
+      parts.push(formatCount(tr, 'auto_review_tool_calls_one', 'auto_review_tool_calls', view.toolCalls));
     }
     if (view.reviewerLabel) {
       parts.push(view.reviewerLabel);

@@ -47,6 +47,13 @@ final class RecordingCapture {
     /// (Stop, the system's stop, Persona no longer speaking) leaves the session as the call has it: only the
     /// recording's own microphone goes back. The tests' own stands in for the gate.
     @ObservationIgnored var callGate: () -> String? = { LiveCallGate.recordingRefusal }
+    /// Installed by the recording host. A share extension or an uninitialized host cannot start capture.
+    @ObservationIgnored var allowsRecording: () -> Bool = { false }
+
+    private var startRefusal: String? {
+        if let refusal = callGate() { return refusal }
+        return allowsRecording() ? nil : String(localized: "Meeting recording is off on this hub.")
+    }
     /// The audio session as the recording sets it up and lets it go (the tests' own notes what was asked).
     @ObservationIgnored var session = RecordingSession.app
     /// Stands in for asking the person for the microphone (tests hold a start inside that wait); nil asks the system.
@@ -322,7 +329,7 @@ final class RecordingCapture {
                day: Bool = false) async {
         guard state == .idle else { return }
         // Before anything is asked or opened: a live system call keeps its audio session (docs/apple/calls.md).
-        if let refusal = callGate() { error = refusal; return }
+        if let refusal = startRefusal { error = refusal; return }
         generation = UUID(); let token = generation
         // One mode at a time: an all-day recording is never also a rolling one.
         let rolling = rolling && !day
@@ -342,7 +349,7 @@ final class RecordingCapture {
         #endif
         guard generation == token, state == .starting else { return }
         // A system call that went live during the prompt: refused, nothing claimed or set up.
-        if let refusal = callGate() { failStarting(refusal); return }
+        if let refusal = startRefusal { failStarting(refusal); return }
         guard allowed else { failStarting(String(localized: "Allow Persona to use the microphone in Settings")); return }
         if let problem = Self.resourceProblem(starting: true) { failStarting(problem.message); return }
         let micOwner = UUID()
@@ -354,6 +361,7 @@ final class RecordingCapture {
             try await configureSession(token: token)
             // Cancelled while Bluetooth discovery was running: cancelStarting() already released the session and mic.
             guard generation == token else { return }
+            if let refusal = startRefusal { cancelStarting(); error = refusal; return }
             // Audio and events an earlier recording finished but could not save: in order, before anything of this one.
             if hasUnsaved { applyWriterEvents() }
             let entry: RecordingEntry
@@ -539,7 +547,7 @@ final class RecordingCapture {
     private func resume(_ writer: RecordingSegmentWriter) {
         guard resumeTask == nil else { return }
         // A live system call keeps its audio session: the recording stays paused and says why.
-        if let refusal = callGate() { error = refusal; return }
+        if let refusal = startRefusal { error = refusal; return }
         let token = generation
         resumeTask = Task { @MainActor [weak self] in
             defer { self?.resumeTask = nil }

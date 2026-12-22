@@ -77,7 +77,13 @@ test('Personal To-dos list preserves server buckets and validates item identity'
   assert.deepEqual(parsePersonalTodoPage({ items: [item], due }), { items: [item], due });
   assert.deepEqual(parsePersonalTodoPage({ items: null }).items, []);
   assert.equal(parsePersonalTodoPage({ items: [item] }).due, undefined);
-  assert.throws(() => parsePersonalTodoPage({ todos: [item] }), /invalid_personal_todos_response/);
+  // #38498 MA P1: the strict N-1 collection fallback answers the legacy {todos} envelope; the personal
+  // decoder must understand it instead of dropping the fallback page.
+  assert.deepEqual(parsePersonalTodoPage({ todos: [item] }).items, [item]);
+  assert.deepEqual(parsePersonalTodoPage({ todos: null }).items, []);
+  assert.throws(() => parsePersonalTodoPage({ items: 'not-an-array' }), /invalid_personal_todos_response/);
+  assert.throws(() => parsePersonalTodoPage({ todos: 'not-an-array' }), /invalid_personal_todos_response/);
+  assert.throws(() => parsePersonalTodoPage({ weird: [item] }), /invalid_personal_todos_response/);
   assert.equal(parsePersonalTodoItemResponse({ item }, id), item);
   assert.throws(() => parsePersonalTodoItemResponse({ item }, 'todo_other'), /invalid_personal_todos_response/);
 });

@@ -246,6 +246,9 @@ func computerFillCall(ctx context.Context, bin, session, sound string, sec proto
 		computerFillMemory.Remember(session, fillForms(v)...)
 	}
 	playClicks(sound, "run_steps", args)
+	if args["session"] == session { // here, not in the input: that one holds the values and is zeroed after the call
+		args["session"] = cuaNames.of(bin, session)
+	}
 	return fill.run(func(tool string, input []byte) (*proto.ComputerResult, error) {
 		return driver.InvokeFill(ctx, bin, tool, input)
 	},

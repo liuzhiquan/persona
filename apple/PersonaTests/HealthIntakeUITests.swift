@@ -38,7 +38,7 @@ import PersonaWire
         hub.on("POST", HealthIntakeUI.path, json: #"{"view":{"title":"Water","sections":[],"state":"{\"kind\":\"water\",\"days\":30,\"cursor\":\"opaque\"}"}}"#)
         let page = ExtensionViewModel(plugin: HealthIntakeUI.id, ui: HealthIntakeUI.page, context: .here().forPage(),
                                       state: HealthIntakeUI.state(.water),
-                                      deps: .init(api: { hub.client }, connection: { LiveConnection() }))
+                                      deps: .init(api: { hub.client }, connection: { LiveConnection() }, healthLoaded: { true }))
         #expect(page.stream == nil)
         await page.load()
         _ = await page.perform(.init(id: "range"), with: ["days": "30"])
@@ -47,6 +47,16 @@ import PersonaWire
         #expect(sent["state"]?.string == #"{"kind":"water","days":30,"cursor":"opaque"}"#)
         #expect(sent["action"]?.string == "range")
         #expect(sent["values"]?["days"]?.string == "30")
+    }
+
+    @Test func disabledPageCanReadButCannotSubmit() async throws {
+        let hub = FakeHub()
+        hub.on("POST", HealthIntakeUI.path, json: #"{"view":{"title":"Water","sections":[]}}"#)
+        let page = ExtensionViewModel(plugin: HealthIntakeUI.id, ui: HealthIntakeUI.page, deps: .init(api: { hub.client }))
+        await page.load()
+        #expect(hub.sent("POST", HealthIntakeUI.path).count == 1)
+        _ = await page.perform(.init(id: "record"), with: [:])
+        #expect(hub.sent("POST", HealthIntakeUI.path).count == 1)
     }
 
     @Test func intakeBroadcastInvalidatesPagesOnlyForItsHub() async throws {

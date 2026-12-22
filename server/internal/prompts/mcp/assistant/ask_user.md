@@ -1,4 +1,4 @@
-{{if .Sota}}Multiple-choice only. internal=execution; owner needs why_owner/owner_action (+prior_decision/new_context/recommend for decisions). No secrets/inferred consent. Await receipt; end turn if wait=false. Never default external/spending/personal/irreversible actions. Acceptance/visual: task_review(needs_user)+visual_evidence+todo_id (output checks refused).{{else}}Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. wait=true (default) holds (new input withdraws; queued input may release after 2m); wait=false returns now. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).{{template "shared/mcp_language" .}}{{end}}
+{{if .Sota}}Multiple-choice only. internal=execution; owner needs why_owner/owner_action (+prior_decision/new_context/recommend for decisions). No secrets/inferred consent. Await receipt; end turn if wait=false. Never default external/spending/personal/irreversible actions. Acceptance/visual: task_review(needs_user)+visual_evidence+todo_id.{{else}}Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. wait=true (default) holds (new input withdraws; queued input may release after 2m); wait=false returns now. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {
@@ -14,37 +14,37 @@
     },
     "why_owner": {
       "type": "string",
-      "enum": ["priority", "acceptance", "only_owner_knows", "visible_to_others", "irreversible"],
-      "description": "Owner reason"
+      "enum": ["priority", "acceptance", "only_owner_knows", "visible_to_others", "irreversible"]{{if not .Sota}},
+      "description": "Owner reason"{{end}}
     },
     "owner_action": {
       "type": "string",
-      "enum": ["personal_unlock", "login", "second_factor", "experience_check", "spending"],
-      "description": "Owner action; no credentials"
+      "enum": ["personal_unlock", "login", "second_factor", "experience_check", "spending"]{{if not .Sota}},
+      "description": "Owner action; no credentials"{{end}}
     },
     "prior_decision": {
-      "type": "string",
-      "description": "Prior stance/date or none"
+      "type": "string"{{if not .Sota}},
+      "description": "Prior stance/date or none"{{end}}
     },
     "new_context": {
-      "type": "string",
-      "description": "Change or gap since prior decision"
+      "type": "string"{{if not .Sota}},
+      "description": "Change or gap since prior decision"{{end}}
     },
     "wait": {
-      "type": "boolean",
-      "description": "false: return now"
+      "type": "boolean"{{if not .Sota}},
+      "description": "false: return now"{{end}}
     },
     "deadline": {
-      "type": "string",
-      "description": "{{if .Sota}}Delay/RFC3339{{else}}1m–30d duration/RFC3339; needs reversible+recommend{{end}}"
+      "type": "string"{{if not .Sota}},
+      "description": "1m–30d duration/RFC3339; needs reversible+recommend"{{end}}
     },
     "reversible": {
       "type": "boolean",
       "description": "{{if .Sota}}true for defaults; false for external/delete/spend/prod{{else}}true allows default; false for delete/external/spend/prod{{end}}"
     },
     "context_view": {
-      "type": "object",
-      "description": "{{if .Sota}}Read-only view + fallback{{else}}Read-only view ≤32 KiB + text fallback; no HTML/inputs{{end}}",
+      "type": "object"{{if not .Sota}},
+      "description": "Read-only view ≤32 KiB + text fallback; no HTML/inputs"{{end}},
       "required": ["fallback"],
       "properties": {"fallback": {"type": "string", "minLength": 1, "maxLength": 2000}}
     },

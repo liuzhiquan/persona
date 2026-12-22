@@ -261,13 +261,11 @@ func TestShowUsesCanonicalRoundsEndpoint(t *testing.T) {
 			}})
 		case r.URL.Path == personalItemsPath:
 			writeJSON(t, w, map[string]any{"items": []any{}})
-		case r.URL.Path == todosPath+"/todo_x":
+		case r.URL.Path == tasksPath+"/todo_x":
 			writeJSON(t, w, map[string]any{
-				"todo":         map[string]any{"id": "todo_x", "title": "X"},
-				"rounds_total": 3,
-				"rounds":       []map[string]any{{"id": "old"}},
+				"task": map[string]any{"id": "todo_x", "title": "X"},
 			})
-		case r.URL.Path == todosPath+"/todo_x/decisions":
+		case r.URL.Path == tasksPath+"/todo_x/decisions":
 			writeJSON(t, w, map[string]any{"decisions": []any{}})
 		case r.URL.Path == tasksPath+"/todo_x/rounds":
 			writeJSON(t, w, map[string]any{"rounds": []map[string]any{

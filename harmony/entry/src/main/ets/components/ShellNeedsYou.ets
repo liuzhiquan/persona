@@ -9,6 +9,7 @@ import { ButtonStyles } from '../design/Controls';
 import { Motion } from '../design/Motion';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
@@ -343,10 +344,9 @@ export struct ShellNeedsYou {
                 .backgroundColor(Colors.control)
                 .flexShrink(0)
 
-                Text(tr(this.bundle.summary.overflowUsesNeedsYouCopy
-                  ? 'craft_needs_dock_more_needs'
-                  : 'craft_needs_dock_more_inbox')
-                  .replace('{count}', String(this.bundle.summary.hiddenCount)))
+                Text(this.bundle.summary.overflowUsesNeedsYouCopy
+                  ? formatCount(tr, 'wave117_craft_needs_dock_more_needs_one', 'craft_needs_dock_more_needs', this.bundle.summary.hiddenCount)
+                  : tr('craft_needs_dock_more_inbox').replace('{count}', String(this.bundle.summary.hiddenCount)))
                   .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('secondary'))
                   .maxFontScale(Tokens.typeMaxScale('secondary'))

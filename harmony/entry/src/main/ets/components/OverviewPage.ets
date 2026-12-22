@@ -5,6 +5,7 @@ import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
+import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
 import { TokenFormat } from '../core/TokenUsage';
@@ -197,7 +198,7 @@ export struct OverviewPage {
     else if (reason.code === 'recipient_invalid') label = tr('overview_digest_reason_recipient_invalid');
     else if (reason.code === 'blocks_children') {
       label = reason.count > 0
-        ? tr('overview_digest_reason_blocks_children').replace('{count}', String(reason.count))
+        ? formatCount(tr, 'overview_digest_reason_blocks_children_one', 'overview_digest_reason_blocks_children', reason.count)
         : tr('overview_digest_reason_blocks_children_plain');
     } else if (reason.code === 'p0_card') label = tr('overview_digest_reason_p0_card');
     else if (reason.code === 'p1_card') label = tr('overview_digest_reason_p1_card');
@@ -467,7 +468,7 @@ export struct OverviewPage {
         .width('100%')
 
         if (kb && kb.available) {
-          Text(tr('overview_kb_entries').replace('{count}', String(kb.total)))
+          Text(formatCount(tr, 'overview_kb_entries_one', 'overview_kb_entries', kb.total))
             .fontSize(Tokens.typeSize('metricCompact', this.isCompact))
             .minFontScale(Tokens.typeMinScale('metricCompact'))
             .maxFontScale(Tokens.typeMaxScale('metricCompact'))
@@ -532,7 +533,7 @@ export struct OverviewPage {
     .accessibilityText(
       tr('overview_tile_knowledge') + ': ' +
         (kb && kb.available
-          ? tr('overview_kb_entries').replace('{count}', String(kb.total))
+          ? formatCount(tr, 'overview_kb_entries_one', 'overview_kb_entries', kb.total)
           : (this.overview.knowledgeLoaded ? tr('overview_kb_unavailable') : tr('resources_tile_loading')))
     )
     .onClick(() => {
