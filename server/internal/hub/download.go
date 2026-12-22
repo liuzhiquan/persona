@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/files/servemime"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -43,15 +45,19 @@ func (h *Hub) downloadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 		writeErr(w, http.StatusBadGateway, errors.New("invalid file metadata"))
 		return
 	}
+	if !slices.Equal(info.Within, p.Within) { // an older node ignored within: what it read may lie outside the folders
+		writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-download.outdated_file", nil), nil)
+		return
+	}
 	p.Path, p.Revision = info.Path, info.Revision
-	contentType, mediaType := downloadMIME(info.Mime)
+	contentType, mediaType := servemime.ContentType(info.Mime)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", fmt.Sprintf("%q", info.Revision))
 	disposition := "attachment"
-	if q.Get("inline") == "1" && inlineMime(mediaType) {
+	if q.Get("inline") == "1" && servemime.Inline(mediaType) {
 		disposition = "inline"
 	}
-	w.Header().Set("Content-Disposition", contentDisposition(disposition, info.Name))
+	w.Header().Set("Content-Disposition", servemime.Disposition(disposition, info.Name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// The hub serves the web app on this origin: a file opened by itself (an SVG, an HTML page saved as .png) must
 	// not run as the app. Chrome will not show a PDF in a sandbox, and a PDF runs no page script anyway.
@@ -113,78 +119,6 @@ func nodeAway(err error) bool {
 	return errors.Is(err, rpc.ErrClosed) || errors.Is(err, errOffline) || errors.Is(err, errManagerOffline)
 }
 
-// downloadMIME parses a node-supplied MIME type into a safe Content-Type header value and its canonical lowercase
-// type/subtype. Malformed, empty, or slashless values fall back to application/octet-stream (with an empty mediaType
-// so the response stays an attachment and sandboxed). application/pdf is emitted without parameters because it is the
-// only type served without Content-Security-Policy: sandbox.
-func downloadMIME(raw string) (contentType, mediaType string) {
-	mt, params, err := mime.ParseMediaType(raw)
-	if err != nil {
-		return "application/octet-stream", ""
-	}
-	typ, sub, ok := strings.Cut(mt, "/")
-	if !ok || typ == "" || sub == "" {
-		return "application/octet-stream", ""
-	}
-	if mt == "application/pdf" {
-		return "application/pdf", "application/pdf"
-	}
-	if formatted := mime.FormatMediaType(mt, params); formatted != "" {
-		return formatted, mt
-	}
-	return mt, mt
-}
-
-func contentDisposition(disposition, filename string) string {
-	if cd := mime.FormatMediaType(disposition, map[string]string{"filename": filename}); cd != "" {
-		return cd
-	}
-	return disposition
-}
-
-// inlineMime: what a browser may show in place (?inline=1: <img>, <video>, <audio>, a PDF in a frame); anything
-// else is always downloaded. Expects a canonical type/subtype from downloadMIME. HTML is previewed from file.read
-// text in a sandboxed frame (docs/protocol/protocol.md "File preview").
-func inlineMime(mt string) bool {
-	return strings.HasPrefix(mt, "image/") || strings.HasPrefix(mt, "video/") || strings.HasPrefix(mt, "audio/") ||
-		mt == "application/pdf"
-}
-
-// safeThumbMime allows only raster image formats for thumbnails: nodes always rasterize thumbnails (even for SVGs),
-// so rejecting image/svg+xml and malformed MIME values prevents active content on the hub origin.
-func safeThumbMime(raw string) (string, bool) {
-	mt, _, err := mime.ParseMediaType(raw)
-	if err != nil {
-		return "", false
-	}
-	switch mt {
-	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/tiff":
-		return mt, true
-	default:
-		return "", false
-	}
-}
-
-// safeSessionImageMime returns a canonical lowercase allowlisted image MIME type (without parameters),
-// or "application/octet-stream" for empty, malformed, unknown, or non-image values so sessionImage
-// never emits active HTML/XML document MIME types (other than sandboxed attachment image/svg+xml)
-// or bogus subtypes.
-func safeSessionImageMime(raw string) string {
-	mt, _, err := mime.ParseMediaType(raw)
-	if err != nil {
-		return "application/octet-stream"
-	}
-	switch mt {
-	case "image/jpg":
-		return "image/jpeg"
-	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/tiff",
-		"image/x-icon", "image/vnd.microsoft.icon", "image/heic", "image/heif", "image/jxl", "image/svg+xml":
-		return mt
-	default:
-		return "application/octet-stream"
-	}
-}
-
 // fileThumb is a file's thumbnail (node file.thumb): 304 for the ETag the client has, 404 no_thumbnail when the
 // machine cannot draw it.
 func (h *Hub) fileThumb(w http.ResponseWriter, r *http.Request, m *Machine) {
@@ -221,7 +155,7 @@ func (h *Hub) fileThumb(w http.ResponseWriter, r *http.Request, m *Machine) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	thumbMIME, ok := safeThumbMime(out.Mime)
+	thumbMIME, ok := servemime.Thumb(out.Mime)
 	if !ok {
 		writeErr(w, http.StatusBadGateway, errors.New("invalid thumbnail"))
 		return

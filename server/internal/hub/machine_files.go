@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/files/servemime"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -174,14 +175,14 @@ func (h *Hub) machineFileDownload(w http.ResponseWriter, r *http.Request, m *Mac
 	req.Path = info.Path
 	req.Revision = info.Revision
 
-	contentType, mediaType := downloadMIME(info.Mime)
+	contentType, mediaType := servemime.ContentType(info.Mime)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", fmt.Sprintf("%q", info.Revision))
 	disposition := "attachment"
-	if q.Get("inline") == "1" && inlineMime(mediaType) {
+	if q.Get("inline") == "1" && servemime.Inline(mediaType) {
 		disposition = "inline"
 	}
-	w.Header().Set("Content-Disposition", contentDisposition(disposition, info.Name))
+	w.Header().Set("Content-Disposition", servemime.Disposition(disposition, info.Name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// Chrome refuses to render an inline PDF inside a sandboxed response; keep sandbox for all other responses.
 	if disposition != "inline" || contentType != "application/pdf" {

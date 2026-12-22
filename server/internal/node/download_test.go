@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,6 +101,9 @@ func TestDownloadFileChunkWithin(t *testing.T) {
 	}
 	if read("a.css", site) != nil || read("out.css") != nil {
 		t.Fatal("a file inside the folder, or an unconfined read, was refused")
+	}
+	if c, err := n.readFileChunk(proto.FileChunkRequest{Path: filepath.Join(site, "a.css"), Within: []string{site}}); err != nil || !slices.Equal(c.Within, []string{site}) {
+		t.Fatalf("within not echoed: %+v %v", c, err) // the hub sends nothing without the echo
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hub/files/archivehttp"
+	"github.com/nwverse/persona/server/internal/hub/files/servemime"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -118,18 +119,18 @@ func (h *Hub) archiveEntry(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 
-	contentType, mediaType := downloadMIME(first.Mime)
+	contentType, mediaType := servemime.ContentType(first.Mime)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", fmt.Sprintf("%q", archiveEntryETag(first.Revision, first.Entry)))
 	disposition := "attachment"
-	if q.Get("inline") == "1" && inlineMime(mediaType) {
+	if q.Get("inline") == "1" && servemime.Inline(mediaType) {
 		disposition = "inline"
 	}
 	name := first.Name
 	if name == "" {
 		name = "entry"
 	}
-	w.Header().Set("Content-Disposition", contentDisposition(disposition, name))
+	w.Header().Set("Content-Disposition", servemime.Disposition(disposition, name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if contentType != "application/pdf" {
 		w.Header().Set("Content-Security-Policy", "sandbox")

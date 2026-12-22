@@ -12,7 +12,7 @@ type FileChunkRequest struct {
 	Revision string `json:"revision,omitempty"`
 	// Within, when set, confines the read to these absolute folders: the file as asked and with links followed lies
 	// in one of them, with no name below that folder starting with a dot, and keeps the extension it is asked by
-	// (file/download's within, docs/protocol/protocol.md). An older node ignores it.
+	// (file/download's within, docs/protocol/protocol.md). An older node ignores it, so it does not echo it.
 	Within []string `json:"within,omitempty"`
 }
 
@@ -25,6 +25,8 @@ type FileChunk struct {
 	Revision string    `json:"revision"`
 	Offset   int64     `json:"offset"`
 	Data     []byte    `json:"data,omitempty"`
+	// Within echoes the request's Within from a node that confined the read to it; the hub sends nothing without it.
+	Within []string `json:"within,omitempty"`
 }
 
 // BrowserDownloadInfo is a named file in the browser machine's Downloads directory and the hash of its bytes.
