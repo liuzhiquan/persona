@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -342,7 +343,7 @@ func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 		t.Fatalf("unexpected auto_fresh_segment policy/targets: %+v %+v", p, targets)
 	}
 	mustDo(t, os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600))
-	if _, err := readOwnConfig(file); err == nil || s.autoFreshSegmentPolicy().Enabled() {
+	if _, err := ownconfig.Read(file, maxSupervisionBatchMinutes); err == nil || s.autoFreshSegmentPolicy().Enabled() {
 		t.Fatal("invalid manager.json must be rejected and fail closed")
 	}
 	s.todos.mu.Lock()

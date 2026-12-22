@@ -1,7 +1,10 @@
 package clientop
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +164,45 @@ func TestOutboxSeenResultExpiresOnWallClock(t *testing.T) {
 	}
 	if seen.Len() != 0 {
 		t.Fatal("expired result remained in the book")
+	}
+}
+
+type receiptResultStore struct {
+	res     assistantwire.NotifyResult
+	found   bool
+	readErr error
+}
+
+func (s receiptResultStore) HandOverSaveResult(context.Context, string, string, assistantwire.NotifyResult) error {
+	return nil
+}
+
+func (s receiptResultStore) HandOverResult(context.Context, string, string) (assistantwire.NotifyResult, bool, error) {
+	return s.res, s.found, s.readErr
+}
+
+func TestRecallResultDistinguishesStoreErrorFromMissingReceipt(t *testing.T) {
+	ctx := context.Background()
+	var logs []string
+	logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	var seen OutboxSeen
+	storeErr := errors.New("temporary postgres read failure")
+	if res, ok, err := seen.RecallResult(ctx, receiptResultStore{readErr: storeErr}, "assistant", "ntf_read", logf); ok || !errors.Is(err, storeErr) || res.OK {
+		t.Fatalf("read error result = (%+v, %v, %v), want found=false with the store error", res, ok, err)
+	}
+	if _, ok, err := seen.RecallResult(ctx, receiptResultStore{}, "assistant", "ntf_missing", logf); ok || err != nil {
+		t.Fatalf("missing receipt = found %v err %v, want found=false nil", ok, err)
+	}
+	corrupt := errors.Join(db.ErrHandOverResultCorrupt, errors.New("bad json"))
+	if res, ok, err := seen.RecallResult(ctx, receiptResultStore{readErr: corrupt}, "assistant", "ntf_corrupt", logf); res.OK || ok || err != nil {
+		t.Fatalf("corrupt receipt = (%+v, %v, %v), want found=false nil", res, ok, err)
+	}
+	if len(logs) == 0 || !strings.Contains(logs[len(logs)-1], "corrupt result ignored") {
+		t.Fatalf("corrupt receipt log = %q, want ignored log", logs)
+	}
+	zero := 0
+	want := assistantwire.NotifyResult{OK: true, Devices: &zero, Reason: "no_device"}
+	if res, ok, err := seen.RecallResult(ctx, receiptResultStore{res: want, found: true}, "assistant", "ntf_found", logf); err != nil || !ok || res.Devices == nil || *res.Devices != 0 || res.Reason != "no_device" {
+		t.Fatalf("stored receipt = (%+v, %v, %v), want %+v", res, ok, err, want)
 	}
 }

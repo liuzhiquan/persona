@@ -45,6 +45,8 @@ import { WindowedRows } from "./WindowedRows";
 import { workspacePin, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";
 import { DirectionCountsText, DirectionStateText } from "./DirectionMarks";
+
+export const TREE_BRANCH_ROW_BASE = "relative z-10 flex w-full min-w-0 select-none items-center rounded-control py-1 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11";
 import { storedValue, storeValue } from "../lib/compatibility";
 import { repoPlacementKey } from "../lib/sidebar-code-projects";
 import { spaceGroupLabel } from "../lib/space-name";
@@ -157,10 +159,7 @@ export function TreeBranch({ branch, top, folded, onToggle, toggleLabel, icon, t
   const row = (
     <div
       data-tree-branch-row
-      className={cx(
-        "relative z-10 flex w-full min-w-0 select-none items-center rounded-control py-1 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11",
-        alignDirectionEnd ? "gap-2 pl-6 sidebar-direction-end" : "gap-1.5 pl-2 pr-2",
-      )}
+      className={cx(TREE_BRANCH_ROW_BASE, alignDirectionEnd ? "gap-2 pl-6 sidebar-direction-end" : "gap-1.5 pl-2 pr-2")}
     >
       {onToggle ? (
         <button

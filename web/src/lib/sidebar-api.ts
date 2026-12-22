@@ -90,8 +90,10 @@ export interface ShownGrouping { grouping: AgentGrouping; ordinary: OrdinaryAgen
  *  (`hub`, #18750), which wins over this browser's (`local`). Highlights is this browser's alone, as the hub has no word
  *  for it: chosen here and offered (`highlights`), it stays until this browser chooses another, whatever the hub's
  *  becomes. Not offered (off in Labs, or a 404), the list is the hub's grouping, else the last ordinary one chosen here
- *  (`previous`); so is one the hub names that this browser does not offer. */
-export function shownGrouping({ hub, local, previous, highlights }: { hub: string | undefined; local: string | null; previous: string | null; highlights: boolean }): ShownGrouping {
+ *  (`previous`); so is one the hub names that this browser does not offer. Over them all, a workspace opened in its tree
+ *  (`workspaceTree`, #39064) shows By repository, the only grouping that draws it. */
+export function shownGrouping({ hub, local, previous, highlights, workspaceTree }: { hub: string | undefined; local: string | null; previous: string | null; highlights: boolean; workspaceTree: boolean }): ShownGrouping {
+  if (workspaceTree) return { grouping: "repo", ordinary: "repo" };
   const chosen = local === "highlights";
   const ordinary = AGENT_GROUPINGS.find((g) => g.key === hub)?.key ?? agentGrouping(chosen ? previous : local);
   return { grouping: chosen && highlights ? "highlights" : ordinary, ordinary };
@@ -111,8 +113,26 @@ export function nextGrouping(current: AgentGrouping, offered: readonly AgentGrou
   return offered[(i + 1) % offered.length] ?? current;
 }
 
-/** Sets this browser's grouping alone, keeping its mounted lists in sync: for navigation, which is no choice of how
- *  every device groups its list. */
+// "Open parent worktree" is navigation, not a choice of grouping (#39064): the tree it opens is kept in this page's
+// memory only, over the hub's grouping and this browser's, which both stay as they are. The user choosing a grouping
+// ends it, as do a reload and another sign-in or assistant (agents-grouping.ts); a late 404 from Highlights does not.
+// Apart from `onGrouping`, on which the sidebar leaves Code projects: that view draws the same tree, so a workspace
+// opened there is shown where it is.
+let workspaceTree = false;
+const workspaceTreeListeners = new Set<() => void>();
+export const workspaceTreeShown = (): boolean => workspaceTree;
+export function onWorkspaceTree(listener: () => void): () => void {
+  workspaceTreeListeners.add(listener);
+  return () => void workspaceTreeListeners.delete(listener);
+}
+
+/** Shows the list By repository, to open a workspace in it, or ends that. Nothing is saved, here or to the hub. */
+export function setWorkspaceTree(shown: boolean): void {
+  workspaceTree = shown;
+  workspaceTreeListeners.forEach((listener) => listener());
+}
+
+/** Sets this browser's grouping alone, keeping its mounted lists in sync. */
 export function setAgentGrouping(grouping: AgentGrouping): void {
   if (grouping !== "highlights") storeValue(PREVIOUS_GROUPING_KEY, grouping);
   storeValue(GROUPING_KEY, grouping);
@@ -120,9 +140,10 @@ export function setAgentGrouping(grouping: AgentGrouping): void {
 }
 
 /** The user's own choice, from a list's menu or the shortcut: this browser's, and every device's through the hub unless
- *  it is Highlights, which the hub has no word for. */
+ *  it is Highlights, which the hub has no word for. It ends a workspace opened in its tree. */
 export function chooseAgentGrouping(grouping: AgentGrouping): void {
   setAgentGrouping(grouping);
+  setWorkspaceTree(false);
   if (grouping !== "highlights") shareGrouping(grouping);
 }
 
@@ -134,7 +155,7 @@ export const leaveHighlights = (): void => setAgentGrouping(agentGrouping(stored
 export function cycleGrouping(offered?: readonly AgentGrouping[]): AgentGrouping {
   const { grouping } = shownGrouping({
     hub: currentHubGrouping(), local: storedValue(GROUPING_KEY), previous: storedValue(PREVIOUS_GROUPING_KEY),
-    highlights: offered?.includes("highlights") ?? false,
+    highlights: offered?.includes("highlights") ?? false, workspaceTree,
   });
   const next = nextGrouping(grouping, offered);
   chooseAgentGrouping(next);

@@ -1641,6 +1641,11 @@ func (s *Service) startRoutes() {
 			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.health_start_forbidden"))
 			return
 		}
+		if opener := startops.RequestOpener(r); in.Space != "" && opener != "" && !s.verifySpaceExtension(ctx, in.Space, opener) {
+			// A manifest naming the same kind, slug or directory never establishes a space claim.
+			apierr.WriteCode(w, http.StatusForbidden, "permission_denied", i18n.Err("apierr-apierr.space_extension_forbidden"))
+			return
+		}
 		in.Model = strings.TrimSpace(in.Model)
 		if err := startops.ValidateStart(in.Model, in.Space, string(in.MachineID), in.Main, in.Guest != nil, in.Orchestrator,
 			models.CheckModelID, func(id string) bool { _, ok := s.device(ctx, id); return ok }); err != nil {
@@ -1704,7 +1709,7 @@ func (s *Service) startRoutes() {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Minute) // a process may have to start first
 		defer cancel()
-		if err := s.call(ctx, in.MachineID, DeviceAssistantCompact, map[string]any{"session_id": r.PathValue("id"), "lang": s.requestLang(r)}, nil); err != nil {
+		if err := s.topics().BeforeCall(ctx, in.MachineID, DeviceAssistantCompact, map[string]any{"session_id": r.PathValue("id"), "lang": s.requestLang(r)}, nil, s.call); err != nil {
 			apierr.Call(w, err)
 			return
 		}
@@ -1919,6 +1924,9 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	defer delete(params, "runtime")
 	delete(params, "origin") // only the manager's origin book may attest an existing conversation
 	delete(params, "origin_known")
+	if err := larkxdm.EndorseSendParams(params, s.visitorOfNonGuest(ctx, p.MachineID, p.SessionID)); err != nil {
+		return nil, false, err
+	}
 	origin, originKnown := s.managerOriginDecision(ctx, p.MachineID, p.SessionID, "", false)
 	if originKnown {
 		params["origin_known"] = true // an empty origin is an explicit ordinary decision, including on assistant.model
@@ -2185,6 +2193,9 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 		}
 		// Following a default that would leave the managed profile the session runs in keeps its connection instead.
 		followsSetting = followsSetting && !(known && s.models().DefaultLeavesProfile(ctx, machine, def, c.Launcher))
+		if followsSetting && known && s.isConfirmedVisitor(ctx, machine, sid) && s.models().DefaultChangesLauncher(ctx, def, c.Launcher) {
+			followsSetting = false
+		}
 		if known && !followsSetting {
 			l = c.Launcher // no launcher picked: the one this conversation runs
 			if l != "" {

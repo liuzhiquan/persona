@@ -85,6 +85,10 @@ type SettingsEventType string
 
 const SettingsChangedEventType SettingsEventType = "assistant_settings"
 
+// RecordingDayAudioChangedEventType is the legacy event the recording sync clients re-read after the day-audio
+// upload switch changes. It rides the same typed SettingsChangedEvent envelope; the value stays for older clients.
+const RecordingDayAudioChangedEventType SettingsEventType = "assistant_settings_changed"
+
 // SettingsChangedEvent signals that clients can re-read the manager's saved settings.
 type SettingsChangedEvent struct {
 	Type    SettingsEventType `json:"type"`

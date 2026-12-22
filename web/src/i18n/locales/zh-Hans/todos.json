@@ -213,7 +213,6 @@
   "status_parked": "等待中",
   "status_tracking": "跟进中",
   "detail_direction_inherited_picker_hint": "当前继承自「{name}」。点击「应用」可显式固定，也可以改选其他方向或移出方向。",
-  "notes_label": "说明",
   "detail_parent_search_aria": "搜索父目标",
   "detail_parent_search_placeholder": "搜索父目标…",
   "detail_parent_search_empty": "没有匹配的父目标。",

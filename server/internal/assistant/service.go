@@ -59,6 +59,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
@@ -77,6 +78,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rulebooks"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -682,7 +684,7 @@ func New(o Options) *Service {
 	} else if b, ok := o.Hub.(*BusHub); ok && b.speakerTurnsImport {
 		s.speakerTurnsImport.Store(true)
 	} else if o.RepositoryConfig != "" {
-		if own, err := readOwnConfig(o.RepositoryConfig); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
+		if own, err := ownconfig.Read(o.RepositoryConfig, maxSupervisionBatchMinutes); err == nil && own.KB != nil && own.KB.SpeakerTurnsImport {
 			s.speakerTurnsImport.Store(true)
 		}
 	}
@@ -722,12 +724,10 @@ func New(o Options) *Service {
 	s.models().LastGoodRoutes()  // execution_lastgood.go
 	s.models().ExecutionRoutes() // execution_routes.go
 	s.executionPoolRoutes()      // execpool_layer.go
-	s.entityLinks().Routes()     // entitylinks/entity_links.go
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
 	s.agentNaming().Routes()
-	s.questionReadRoutes() // question_reads.go
 	s.alwaysRoutes()
 	s.infoAccessRoutes()
 	s.trackRoutes()
@@ -785,9 +785,15 @@ func New(o Options) *Service {
 	}
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
-	reg := s.newRegistry()          // the typed seam the modules register through (seam_ports.go)
-	defer reg.Seal()                // New returns it sealed: registering later is a defect
-	assembly.Register(reg, s.store) // the core components, before optional modules load (kernel/assembly)
+	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
+	defer reg.Seal()       // New returns it sealed: registering later is a defect
+	assembly.Register(reg, s.store, s,
+		func(id string) (string, bool) { m, ok := s.fleetMachine(id); return m.ID, ok },
+		s.extensionReaderRequest,
+		s.entityHidesSession,
+		todoWriter,
+		func(ctx context.Context) (string, string) { cfg := s.settings(ctx); return cfg.MachineID, cfg.Main },
+		s.spaceCwd)
 	// saved's legacy untyped ports, until #15222 types them; a new module takes typed ports through its NewModule.
 	reg.Register(saved.NewModule(func() any { return s.store() }, s.event))
 	reg.Register(s.externalSources().SourceRoutes())
@@ -881,6 +887,10 @@ func (s *Service) handleFallback(pattern string, fn http.HandlerFunc) {
 func (s *Service) Routes() []string { return s.moduleRuntime.Current().Routes() }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		s.prefs.profileFlight.Invalidate()
+		defer s.prefs.profileFlight.Invalidate()
+	}
 	if err := s.deletedConversationRequest(r); err != nil {
 		apierr.Call(w, err)
 		return
@@ -1226,6 +1236,12 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
+	endorsed, err := larkxComponent(s).EndorseNodeCall(method, params, kept, func(id string) string { return s.visitorOfNonGuest(ctx, device, id) }, func() bool { return s.nodeSupportsVisitor(device) })
+	if err != nil {
+		laterTaken(false)
+		return beforeNodeWrite(method, rpc.NotSent(err))
+	}
+	params = endorsed
 	var round *roundStart
 	if p, ok := params.(map[string]any); ok && method == DeviceAssistantSend && !meetingSource(p) {
 		round = s.roundStarting(device, p, roundKind) // read before the send: its conversation is working right after
@@ -1282,7 +1298,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if err != nil && sessionSend {
 		if sent, ok := params.(map[string]any); ok {
 			id, _ := sent["session_id"].(string)
-			err = s.dialogRefusal(ctx, proto.Session{MachineID: device, SessionID: id}, err)
+			err = screencard.Refusal(ctx, s, proto.Session{MachineID: device, SessionID: id}, err)
 		}
 	}
 	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), toolnodewait.ErrNodeSilent) {
@@ -1489,12 +1505,17 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 		n.ID = "ntf_" + randomHex(8)
 	}
 	// A track's push_cap holds the level (track_attention.go).
-	s.capTrackPush(ctx, &n)
+	s.notifyGate().CapPush(ctx, &n)
 	s.applyTodosV2PushAttention(ctx, &n)
 	src := cardSourceOf(ctx)
 	n.GateClass = cardGateClass(src, n)
 	if n.Asked { // the conversation pushed what matters itself: its own finished push is left out (fleet_push.go)
 		s.noteAsked(n.SessionID)
+	}
+	ctx = withCardLedger(ctx, src, n.SessionID)
+	if held, ok := pushgrade.LocalUnverifiedP0Hold(n, s.hello(ctx).UnverifiedP0Held); ok {
+		s.noteCardResult(ctx, src, n, held)
+		return held, nil
 	}
 	res, err := s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 	if err != nil {

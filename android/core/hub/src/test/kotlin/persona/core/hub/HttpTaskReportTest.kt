@@ -47,7 +47,8 @@ class HttpTaskReportTest {
             assertEquals("text/markdown; charset=utf-8", report.mime)
             val request = server.takeRequest()
             assertEquals("GET", request.method)
-            assertEquals("/api/v1/tasks/todo%201/reports/rpt%2Babc", request.path)
+            assertEquals("/api/v1/tasks/todo%201/reports/rpt+abc", request.path)
+            assertEquals(listOf("api", "v1", "tasks", "todo 1", "reports", "rpt+abc"), request.requestUrl?.pathSegments)
             assertEquals("mgr-team", request.getHeader(ManagerHeader))
             assertNull(request.requestUrl?.queryParameter(ManagerQuery))
         }

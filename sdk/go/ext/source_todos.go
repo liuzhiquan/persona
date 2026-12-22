@@ -23,10 +23,21 @@ type SourceTodoResult struct {
 	Created bool   `json:"created"`
 }
 
+const (
+	sourceTodoModulePath = "/api/v1/modules/personal-todos/from-source"
+	sourceTodoLegacyPath = "/api/v1/todos/from-source"
+)
+
 // CreateSourceTodo requires todos.write. Deleting the original to-do does not release its source key.
+// The personal-todos module owns the command; an N-1 hub without the route, or with it closed to extension
+// callers, gets one identical Core attempt.
 func (c *HubHTTPClient) CreateSourceTodo(ctx context.Context, in SourceTodoRequest) (SourceTodoResult, error) {
 	var out SourceTodoResult
-	err := c.doJSON(ctx, http.MethodPost, "/api/v1/todos/from-source", nil, in, &out)
+	err := c.doJSON(ctx, http.MethodPost, sourceTodoModulePath, nil, in, &out)
+	if IsExtensionRouteAbsent(err) {
+		out = SourceTodoResult{}
+		err = c.doJSON(ctx, http.MethodPost, sourceTodoLegacyPath, nil, in, &out)
+	}
 	if err == nil && out.TodoID == "" {
 		err = errors.New("ext: hub response missing todo_id")
 	}

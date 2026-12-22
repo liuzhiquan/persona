@@ -578,7 +578,7 @@ func CurrentHandoffs(hs []assistantwire.InboxHandoff, reviewed bool, generation 
 
 // ReviewGenerationMatches reports whether a queued handoff still has the generation it captured.
 func ReviewGenerationMatches(current uint64, captured *uint64) bool {
-	return captured == nil || current == *captured
+	return captured != nil && current == *captured || captured == nil && current == 0
 }
 
 // HandoffGeneration returns the captured generation when a queued receipt supplies one.
@@ -587,6 +587,11 @@ func HandoffGeneration(current uint64, captured *uint64) uint64 {
 		return *captured
 	}
 	return current
+}
+
+// HandoffGenerationAllowed rejects legacy durable receipts once an item has a review generation.
+func HandoffGenerationAllowed(current uint64, captured *uint64, durable bool) bool {
+	return !durable || captured != nil || current == 0
 }
 
 // HandoffTo returns the latest hand-off matching session sid, or nil.

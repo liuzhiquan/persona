@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -39,13 +40,18 @@ func init() {
 				}
 				if it.Notification != nil {
 					res := clientop.UnknownOutboxResult()
-					key := from + "\x00" + it.ID
 					if err == nil {
 						if first {
 							res = notifyAnswer(delivery)
-							h.handedOver.Settle(key, res)
-						} else if cached, ok := h.handedOver.Result(key, time.Now()); ok {
-							res = cached
+							h.handedOver.RememberResult(ctx, h.store, from, it.ID, res, h.logf)
+						} else {
+							cached, ok, rerr := h.handedOver.RecallResult(ctx, h.store, from, it.ID, h.logf)
+							if rerr != nil {
+								return assistantwire.OutboxResult{}, &rpc.Error{Code: bus.CodeStoreUnavailable, Message: "handover result read failed"}
+							}
+							if ok {
+								res = cached
+							}
 						}
 					}
 					out.Notifications = append(out.Notifications, assistantwire.OutboxNotificationResult{ID: assistantwire.NotificationID(it.ID), Result: res})

@@ -884,7 +884,7 @@ func (n *Node) resumeWith(id string, opts sendOpts) resumed {
 		r.taskID, r.workspaceID, r.workspaceLabel = opts.TaskID, opts.WorkspaceID, opts.WorkspaceLabel
 	}
 	r.launcher, r.execution = n.resumeLauncher(st, id, opts)
-	r.execution.Source, r.execution.EnforceReadonly = st.ModelSource, st.DispatchReadonly
+	r.execution.Source, r.execution.EnforceReadonly, r.execution.Visitor = st.ModelSource, st.DispatchReadonly, r.execution.Visitor || st.Visitor
 	if filepath.IsAbs(st.ConfigDir) && !n.isAssistantSession(id) {
 		r.execution.ConfigDir = st.ConfigDir
 	}

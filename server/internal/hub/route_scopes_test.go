@@ -166,16 +166,16 @@ func TestRouteScopes(t *testing.T) {
 }
 
 func TestApprovalExplanationRequiresFullCredentials(t *testing.T) {
-	pattern := assistantwire.RouteApprovalExplanation
-	if !slices.Contains(routePatterns(t), pattern) {
-		t.Fatalf("missing approval explanation route: %s", pattern)
+	pattern, tensionPattern := assistantwire.RouteApprovalExplanation, assistantwire.ConversationTopicTensionBriefRoute
+	if !slices.Contains(routePatterns(t), pattern) || !slices.Contains(routePatterns(t), tensionPattern) {
+		t.Fatalf("missing owner-only route: %s or %s", pattern, tensionPattern)
 	}
 	for guestRoute := range httpauth.ReadOnlyRoutes() {
-		if guestRoute == pattern {
-			t.Fatalf("approval explanations must not open to read-only credentials: %s", pattern)
+		if guestRoute == pattern || guestRoute == tensionPattern {
+			t.Fatalf("owner-only routes must not open to read-only credentials: %s", guestRoute)
 		}
 	}
-	if scope := extwire.RouteScopes[pattern]; scope != "" || allowed(principal{Role: roleAnswer}, "POST", "/api/v1/assistant/approvals/example/explanation") {
-		t.Fatalf("approval explanations must require full credentials: %s", pattern)
+	if scope := extwire.RouteScopes[pattern]; scope != "" || allowed(principal{Role: roleAnswer}, "POST", "/api/v1/assistant/approvals/example/explanation") || extwire.RouteScopes[tensionPattern] != "" || allowed(principal{Role: roleAnswer}, "GET", "/api/v1/assistant/conversations/example/topics/items/example/tension-brief") {
+		t.Fatalf("owner-only routes must require full credentials: approval scope %q, tension scope %q", scope, extwire.RouteScopes[tensionPattern])
 	}
 }

@@ -254,7 +254,6 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			if tools == nil && resultErr != nil {
 				return nil, resultErr
 			}
-			tools = exttools.FilterMainSpace(tools, s.ext, s.agentCallerSpace(ctx, machine, session))
 			if tool, ok := s.sessionReviews.scoped.AssistantTool(ctx); ok && s.agentCallerSpace(ctx, machine, session) == "" {
 				tools = append(tools, tool)
 			}
@@ -286,6 +285,8 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools)
 		}
+		callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
+		tools = exttools.FilterSpaceTools(tools, s.ext, assistant, callerSpace, spaceKnown, binding)
 		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
 		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, s.visitor(ctx, machine, session) != ""), resultErr // a visitor's has only its own (outward_reader.go)
 	}
@@ -428,13 +429,15 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		typed := (background || s.settings(ctx).NotesEnabled()) && s.agentKnowledgeDestination(ctx, machine)
 		return s.knowledge.AgentKnowledgeCall(ctx, name, args, typed, background)
 	}
-	callerSpace := s.agentCallerSpace(ctx, machine, session)
+	callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
 	// Attach the conversation's caller-space/guest policy to the dispatch context. The manager enforces it against
-	// its own atomic offer resolution (extmgr/serve.go), so the assistant's discovery-time lookup and the manager's
-	// dispatch are not two independent authorization decisions a registry rebind can race.
+	// its own atomic offer resolution (extmgr/serve.go), so discovery and execution cannot diverge in a registry race.
 	_, callerGuest, guestErr := s.guestOf(ctx, machine, session)
-	ctx = connector.WithToolCallScope(ctx, callerSpace == "" && !callerGuest && visitor == "", callerGuest)
-	extTool, extResult, extRefused := exttools.BeforeCall(s.ext, assistant, name, callerSpace)
+	if callerGuest || visitor != "" {
+		spaceKnown = false // guests and visitors never take the owner's main-space or binding path
+	}
+	ctx = connector.WithSpaceToolCallScope(ctx, callerSpace, spaceKnown, callerGuest, connector.SpaceBinding(binding))
+	extTool, extResult, extRefused := exttools.BeforeSpaceCall(s.ext, assistant, name, callerSpace, spaceKnown, binding)
 	if extRefused {
 		tooltelemetry.RecognizeTool(ctx, name)
 		return extResult // NotOfferedResult is already an error result with the exact sentence

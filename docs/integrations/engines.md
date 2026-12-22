@@ -900,8 +900,10 @@ through the model, so it needs no turn of the Agent's and never enters its conte
   (`server/internal/node/agyinput.go`, once a second with the Codex cards): a task log in `<agy data>/brain/<conversation>/.system_generated/tasks/`
   that ends at a prompt and has not changed for 2 seconds, of a task that still waits on it, is a `command_input` card in the node's card list
   (`codex.interactions`). A prompt is the output's last line with no newline after it, at most 300 characters, ending in `:`, `?`, `>`, `]`
-  or `)` (`proto.CommandPrompt`). The card carries the task's description from the transcript's start step, the prompt and up to 20 lines
-  before it, escapes and blank lines removed.
+  or `)` (`proto.CommandPrompt`); a line that ends in a percentage, as a progress line does (`[ 37%]`, `(37%)`, `45% (450/1000)`), is not
+  one, nor is a line that is only a parametrized pytest test's name (`tests/test_b.py::test_c[small]`, where `pytest -v` rests while the
+  test runs), unless a question follows the name (#39026). The card carries the task's description from the transcript's start step, the
+  prompt and up to 20 lines before it, escapes and blank lines removed.
 - **When the card goes**: the log alone cannot tell a task waiting on its prompt from a dead one whose output stopped there (#25478: npx's
   `Ok to proceed? (y)` stayed a card long after the command was gone, and an answer said agy could not be reached). The card goes, and stays
   gone while the log does not change, once any of these says the task waits for nothing:

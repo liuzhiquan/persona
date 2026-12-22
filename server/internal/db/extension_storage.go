@@ -539,6 +539,16 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 		}
 	}
 
+	// Resolve the stable storage key while this generation's settings row still exists. Mail scopes are derived
+	// from it, not from the public ID, so a renamed installation is purged in the right slot.
+	mailStorageKey := id
+	var retainedStorageID string
+	if err = tx.QueryRow(ctx, `SELECT storage_id FROM extension_retained_settings WHERE extension_key=$1 AND installed_at=$2`, id, generation).Scan(&retainedStorageID); err == nil {
+		mailStorageKey = retainedStorageID
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+
 	var slot string
 	err = tx.QueryRow(ctx, `DELETE FROM extension_retained_settings WHERE extension_key=$1 AND installed_at=$2
 		AND NOT EXISTS(SELECT FROM extension_storage_spaces WHERE extension_key=$1 AND retained AND retained_installed_at=$2)
@@ -567,6 +577,9 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 	if _, err = tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1 AND retained_installed_at=$2`, id, generation); err != nil {
 		return false, err
 	}
+	if err := deleteMailScopedScopes(ctx, tx, []string{ExtensionInstallationScope(mailStorageKey, generation)}); err != nil {
+		return false, err
+	}
 	return true, extensionCommitResult(tx.Commit(ctx))
 }
 
@@ -587,6 +600,23 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 		return false, err
 	}
 	defer storageRollback(tx)
+	storageKeys := []string{id}
+	keys, err := tx.Query(ctx, `SELECT storage_id FROM extension_retained_settings WHERE extension_key=$1`, id)
+	if err != nil {
+		return false, err
+	}
+	for keys.Next() {
+		var key string
+		if err := keys.Scan(&key); err != nil {
+			keys.Close()
+			return false, err
+		}
+		storageKeys = append(storageKeys, key)
+	}
+	keys.Close()
+	if err := keys.Err(); err != nil {
+		return false, err
+	}
 	var slot string
 	err = tx.QueryRow(ctx, `DELETE FROM extension_retained_settings WHERE extension_key=$1 RETURNING storage_id`, id).Scan(&slot)
 	found := err == nil
@@ -610,6 +640,9 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	}
 	sources, err := tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, id)
 	if err != nil {
+		return false, err
+	}
+	if err := deleteMailScopedStorageKeys(ctx, tx, storageKeys); err != nil {
 		return false, err
 	}
 	if err := move(slot); err != nil {
@@ -720,6 +753,13 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 	} else {
+		keys, err := mailUninstallStorageKeys(ctx, tx, row)
+		if err != nil {
+			return err
+		}
+		if err := deleteMailScopedStorageKeys(ctx, tx, keys); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
 			return err
 		}

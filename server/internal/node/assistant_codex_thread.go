@@ -95,7 +95,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			nodekit.DefaultMainToolOutput(ctx, cwd, config, c.call)
 		}
 		params["config"] = config
-		c.startup.Arm(mcpcatalog.RequiresSpaceTools(identity.InSpace(c.p.cwd), c.p.origin == originInbox, c.p.guest, c.p.codexRoutine+c.p.model.Source.Routine, c.p.toolSet), n.logf)
+		c.startup.Arm(mcpcatalog.RequiresSpaceTools(identity.InSpace(c.p.cwd), c.p.origin == originInbox, c.p.guest || c.p.visitor, c.p.codexRoutine+c.p.model.Source.Routine, c.p.toolSet), n.logf)
 	}
 	if writeBoundary && !codexModeIsReadOnly(mode) {
 		params["approvalPolicy"], params["approvalsReviewer"] = "on-request", "user"

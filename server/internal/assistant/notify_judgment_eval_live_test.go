@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/modeleval"
+	"github.com/nwverse/persona/server/internal/assistant/models/modeleval"
 )
 
 // TestNotifyJudgmentLiveEval runs the notify judgment sets against an explicit model endpoint configured through

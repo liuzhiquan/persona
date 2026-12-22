@@ -14,7 +14,7 @@ import (
 
 // Host is what the read marks take from the rest of the assistant: the platform's base (its store keeps the marks)
 // and its routes, and the fleet's machine a path names (docs/server/architecture.md "The assistant root package").
-// The root's question_reads.go implements it.
+// kernel/assembly supplies it, with the routes backed by kernel/seam; the root has no wire file of its own.
 type Host interface {
 	platform.Base
 	platform.Routes

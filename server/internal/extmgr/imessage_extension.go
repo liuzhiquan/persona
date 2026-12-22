@@ -19,11 +19,12 @@ import (
 // Mac comes from changed:
 //
 //   - the extension on with a Mac picked: that Mac;
-//   - else manager.json's imessage.machine until it is migrated;
+//   - else manager.json's imessage.machine until the untouched built-in shell is migrated;
 //   - else no connector.
 //
 // hub.json's value moves into the extension once (migrateIMessage), marked so a Mac the user turns off later is not
-// put back. A move that cannot be made is logged and the connector goes on with hub.json's: iMessage is never cut off.
+// put back. An owner-off row stays off even if that marker write fails; a move that cannot be made for an untouched
+// row is logged and the connector goes on with hub.json's, so migration trouble alone does not cut iMessage off.
 // The Mac's node answers over plugin.node.call {id: imessage} when it says it has the built-in program, by the old
 // connector.* names when it does not (Machine.callBuiltinProgram).
 
@@ -98,11 +99,22 @@ func (h *Manager) imessageMachine(row *extension.Extension) string {
 	return machine
 }
 
+// imessageExplicitlyDisabled reports whether a saved built-in row records an owner's switch or settings write while
+// off. The untouched shell created at registration has no revision; migrateIMessage may still move the legacy Mac
+// into it. Once a revision exists, the off switch is the owner's decision and the migration marker is only a repeat-
+// protection optimization, never permission to fall back to manager.json.
+func imessageExplicitlyDisabled(row *extension.Extension) bool {
+	return row != nil && !row.Record.Enabled && !row.Record.UpdatedAt.IsZero()
+}
+
 func (h *Manager) imessageSelection(row *extension.Extension) (machine string, legacy bool) {
 	if row != nil && row.Record.Enabled {
 		if machine := imessageRowPickedMac(row); machine != "" {
 			return machine, false
 		}
+	}
+	if imessageExplicitlyDisabled(row) {
+		return "", false
 	}
 	if row != nil && row.Record.Source != extension.SourceBuiltin || !h.cfg.IMessage.Configured() {
 		return "", false
@@ -204,10 +216,10 @@ func (h *Manager) migrateIMessage(ctx context.Context) {
 		}
 		return
 	}
-	if !p.Record.Enabled && !p.Record.UpdatedAt.IsZero() {
+	if imessageExplicitlyDisabled(p) {
 		// A row with a saved revision and no Mac was already touched by its owner (including an explicit off switch).
-		// Never turn it on from the legacy value. Mark this settled so later starts do not reconsider it; with the
-		// marker set, the disabled row no longer falls back to manager.json.
+		// Never turn it on from the legacy value. Mark this settled so later starts do not reconsider it; selection
+		// keeps it off even if this marker write fails.
 		if err := h.store.PutSetting(ctx, imessageMigratedKey, true); err != nil {
 			h.logf("imessage: marking the owner's switch settled: %v", err)
 		}

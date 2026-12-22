@@ -84,6 +84,13 @@ func (h *Manager) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Hand
 		if item.Prefix == "lark" && refuseMessagingWrite(w, r) { // the old Lark API's sends: the user's own device only
 			return
 		}
+		if unlock, locked := lockUploadForRequest(r); locked {
+			defer unlock()
+		}
+		if legacy, body := h.classifyUploadOwnership(r, hp); legacy {
+			h.forwardRecordingUploadToAssistant(w, r, recordingUploadID(r.URL.EscapedPath()), body)
+			return
+		}
 		h.proxyExtensionAPI(w, r, hp, item)
 	})
 }
@@ -99,6 +106,16 @@ func (h *Manager) serveMigratableExtensionSocket(w http.ResponseWriter, r *http.
 	hp, item := h.extensions.apiRoute(r.Method, path)
 	if hp == nil {
 		return false
+	}
+	if extwire.MatchRoutePatterns([]string{assistantwire.RecordingAudioSocketRoute}, r.Method, r.URL.EscapedPath()) &&
+		h.opts.AudioStreamAdmission != nil {
+		release, ok := h.opts.AudioStreamAdmission()
+		if !ok {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "manager handover in progress", http.StatusServiceUnavailable)
+			return true
+		}
+		defer release()
 	}
 	h.proxyExtensionAPI(w, r, hp, item)
 	return true
@@ -126,6 +143,7 @@ func (h *Manager) proxyExtensionAPI(w http.ResponseWriter, r *http.Request, hp *
 	if item.Prefix == "lark" && p.Role == roleFull && p.Extension == "" {
 		r = withLarkAvatars(r, hp)
 	}
+	r = h.issueRecordingHandoffRef(r, hp)
 	hp.serveExtensionHTTP(w, r)
 }
 

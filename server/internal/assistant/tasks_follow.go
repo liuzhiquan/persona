@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -1662,7 +1663,7 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 	}
 	note.sent(postCtx, err)
 	if err != nil {
-		return FeedItem{}, s.dialogRefusal(ctx, c, err) // a dialog_open refusal names the agent and the dialog (#7343)
+		return FeedItem{}, screencard.Refusal(ctx, s, c, err) // a dialog_open refusal names the agent and the dialog (#7343)
 	}
 	s.tasks.softFail.Load().Reset(s.canonical(c.MachineID), c.SessionID)
 	// The run it went to (#10465), so a client can say which run the message reached.

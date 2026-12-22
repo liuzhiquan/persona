@@ -11,8 +11,12 @@ import (
 // CapabilityConversationTopics is advertised by a manager that persists and serves conversation review boards.
 const CapabilityConversationTopics = "conversation_topics"
 
+// ConversationTopicTensionBriefRoute is the owner-only read of one topic's authorized memory tension brief.
+const ConversationTopicTensionBriefRoute = "GET /api/v1/assistant/conversations/{id}/topics/items/{item_id}/tension-brief"
+
 var conversationTopicRoutes = []string{
 	"GET /api/v1/assistant/conversations/{id}/topics",
+	ConversationTopicTensionBriefRoute,
 	"POST /api/v1/assistant/conversations/{id}/topics/refresh",
 	"POST /api/v1/assistant/conversations/{id}/topics/items",
 	"PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}",

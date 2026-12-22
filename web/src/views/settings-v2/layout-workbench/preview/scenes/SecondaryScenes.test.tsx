@@ -3,7 +3,7 @@
 // Messages, Schedules, Devices, Spaces, and Web & Document Preview.
 // Covers authoritative projection (pinned / more overflow / hidden X-Ray), zone & item selection,
 // desktop + compact viewports, catalog scene mapping, toolbar switcher, and WorkbenchSearch auto-scene switching.
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,6 +39,7 @@ import {
   type WorkbenchScene,
 } from "../../../interface-layout-catalog";
 import { InterfaceLayoutPreview } from "../../../InterfaceLayoutPreview";
+import type { ResolvedWorkbenchRegion } from "../../../interface-layout-model";
 import { createWorkbenchProjection, withNavigationPreferences } from "../../projection";
 import { useWorkbenchController } from "../../useWorkbenchController";
 import { WorkbenchToolbar } from "../../WorkbenchToolbar";
@@ -107,6 +108,26 @@ function buildRegions(
   };
   const base = createWorkbenchProjection(snapshot)(webUIPlacementScope(formFactor), formFactor);
   return withNavigationPreferences(base, [], false).regionsById;
+}
+
+function withVisibility(
+  regions: ReadonlyMap<string, ResolvedWorkbenchRegion>,
+  regionId: string,
+  entries: ReadonlyArray<{ id: string; visibility: UIPlacementVisibility }>,
+  limit: number,
+) {
+  const region = regions.get(regionId)!;
+  const states = new Map(entries.map((entry) => [entry.id, entry.visibility]));
+  const next = new Map(regions);
+  next.set(regionId, {
+    ...region,
+    limit,
+    items: region.items.map((entry) => ({
+      ...entry,
+      visibility: entry.item.hostProtected ? entry.visibility : states.get(entry.item.id) ?? "hidden",
+    })),
+  });
+  return next;
 }
 
 describe("Phase 12-7 secondary scene catalog & lazy coverage", () => {
@@ -632,7 +653,7 @@ describe("Toolbar limit overflow parity across secondary scenes", () => {
         />,
       );
     });
-    expect(host.querySelectorAll(`[data-uil-slot="${filesRegionId}"] [data-ui-placement]`)).toHaveLength(1);
+    expect(host.querySelectorAll(`[data-uil-slot="${filesRegionId}"] [data-ui-placement]`)).toHaveLength(4);
 
     // 3. InboxScene: limit = 2 on list-toolbar truncates optional actions with +N indicator;
     //    limit = 1 on detail-toolbar folds excess pinned actions into the More menu
@@ -721,17 +742,12 @@ describe("Toolbar limit overflow parity across secondary scenes", () => {
 
     // 5. AgentsScene: limit = 2 on directory-actions truncates excess controls with +2 indicator
     const agentsRegionId = "core/agents.directory-actions";
-    const agentsRegions = buildRegions(
-      agentsRegionId,
-      [
-        { id: "core/agents.directory-search", visibility: "pinned" },
-        { id: "core/agents.directory-filters", visibility: "pinned" },
-        { id: "core/agents.directory-new-agent", visibility: "pinned" },
-        { id: "core/agents.directory-new-terminal", visibility: "pinned" },
-      ],
-      "regular",
-      2,
-    );
+    const agentsRegions = withVisibility(buildRegions(agentsRegionId, [], "regular", 2), agentsRegionId, [
+      { id: "core/agents.directory-search", visibility: "pinned" },
+      { id: "core/agents.directory-filters", visibility: "pinned" },
+      { id: "core/agents.directory-new-agent", visibility: "pinned" },
+      { id: "core/agents.directory-new-terminal", visibility: "pinned" },
+    ], 2);
     act(() => {
       root.render(
         <AgentsScene
@@ -746,7 +762,7 @@ describe("Toolbar limit overflow parity across secondary scenes", () => {
       );
     });
     const expectedAgentsOverflow =
-      agentsRegions.get(agentsRegionId)!.items.filter((e) => !e.item.hostProtected && e.visibility !== "hidden").length - 2;
+      agentsRegions.get(agentsRegionId)!.items.filter((e) => !e.item.hostProtected && e.visibility === "pinned").length - 2;
     expect(host.querySelectorAll(`[data-uil-slot="${agentsRegionId}"] [data-ui-placement]`)).toHaveLength(2);
     expect(host.querySelector(`[data-uil-slot="${agentsRegionId}"]`)?.textContent).toContain(`+${expectedAgentsOverflow}`);
 
@@ -773,5 +789,59 @@ describe("Toolbar limit overflow parity across secondary scenes", () => {
     });
     expect(host.querySelector('[data-ui-placement="core/overview.follow-all"]')).not.toBeNull();
     expect(host.querySelector('[data-ui-placement="protected/overview.arrange"]')).not.toBeNull();
+  });
+
+  it("honors explicit limit zero, counts only pinned Agents actions, and keeps Files tail controls outside the cap", async () => {
+    const onSelectZone = vi.fn();
+    const onSelectItem = vi.fn();
+    const render = (node: ReactElement) => act(() => root.render(node));
+
+    // 1. Explicit zero on the Files header hides the two capped header actions while the three
+    //    independent tail controls remain visible.
+    const filesRegionId = "core/files.preview-toolbar";
+    const filesRegions = withVisibility(buildRegions(filesRegionId, [], "regular", 0), filesRegionId, [
+      { id: "core/files.view-mode", visibility: "pinned" },
+      { id: "core/files.edit", visibility: "pinned" },
+      { id: "core/files.preview-port", visibility: "pinned" },
+      { id: "core/files.archive-entry-download", visibility: "pinned" },
+      { id: "core/files.archive-filter", visibility: "pinned" },
+    ], 0);
+    render(
+      <FilesScene formFactor="regular" regionsById={filesRegions} activeRegionId={filesRegionId}
+        focusedItemId={null} showHidden={false} onSelectZone={onSelectZone} onSelectItem={onSelectItem} />,
+    );
+    expect(host.querySelector('[data-ui-placement="core/files.view-mode"]')).toBeNull();
+    for (const id of ["core/files.preview-port", "core/files.archive-entry-download", "core/files.archive-filter"]) {
+      expect(host.querySelector(`[data-ui-placement="${id}"]`), id).not.toBeNull();
+    }
+
+    // 2. Agents: a `more` entry between pinned actions does not spend the limit prefix.
+    const agentsRegionId = "core/agents.directory-actions";
+    const agentsRegions = withVisibility(buildRegions(agentsRegionId, [], "regular", 2), agentsRegionId, [
+      { id: "core/agents.directory-search", visibility: "pinned" },
+      { id: "core/agents.directory-style", visibility: "more" },
+      { id: "core/agents.directory-filters", visibility: "pinned" },
+      { id: "core/agents.directory-new-agent", visibility: "pinned" },
+    ], 2);
+    render(
+      <AgentsScene formFactor="regular" regionsById={agentsRegions} activeRegionId={agentsRegionId}
+        focusedItemId={null} showHidden={false} onSelectZone={onSelectZone} onSelectItem={onSelectItem} />,
+    );
+    expect(host.querySelector('[data-ui-placement="core/agents.directory-search"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/agents.directory-filters"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/agents.directory-new-agent"]')).toBeNull();
+
+    // 3. Explicit zero on the Inbox detail toolbar spills every pinned header action.
+    const inboxRegionId = "core/inbox.detail-toolbar";
+    const inboxRegions = withVisibility(buildRegions(inboxRegionId, [], "regular", 0), inboxRegionId, [
+      { id: "core/inbox.link-task", visibility: "pinned" },
+      { id: "core/inbox.create-todo", visibility: "pinned" },
+    ], 0);
+    render(
+      <InboxScene formFactor="regular" regionsById={inboxRegions} activeRegionId={inboxRegionId}
+        focusedItemId={null} showHidden={false} onSelectZone={onSelectZone} onSelectItem={onSelectItem} />,
+    );
+    expect(host.querySelector('[data-ui-placement="core/inbox.link-task"]')).toBeNull();
+    expect(host.querySelector('[data-ui-placement="core/inbox.create-todo"]')).toBeNull();
   });
 });

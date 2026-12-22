@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -94,6 +95,91 @@ func TestExtensionMeetingReceiptsStayWithSelectedManager(t *testing.T) {
 	}
 	if code, _ := send(otherID, bodyB); code != http.StatusOK || other.accepts.Load() != 1 || assistant.accepts.Load() != 1 {
 		t.Fatalf("other retry crossed managers: assistant=%d other=%d", assistant.accepts.Load(), other.accepts.Load())
+	}
+}
+
+// Native meeting routes resolve the manager before claiming a body-derived receipt. The receipt target, its digest
+// and the relay therefore all name the same manager, whether selection came from a header or the query.
+func TestNativeMeetingReceiptsBindResolvedManager(t *testing.T) {
+	h, _, mux := newReceiptHub(t)
+	h.bus.idents = &memIdents{}
+	busMux := http.NewServeMux()
+	h.busRoutes(busMux)
+	srv := httptest.NewServer(busMux)
+	t.Cleanup(srv.Close)
+	assistant := connectFakeManager(t, h, srv, assistantwire.AssistantID)
+	const otherID = "m-c5cnativemeeting"
+	other := connectFakeManager(t, h, srv, otherID)
+	t.Cleanup(func() {
+		for _, c := range h.stopBus() {
+			_ = c.ws.CloseNow()
+		}
+	})
+
+	type answer struct {
+		Who  string `json:"who"`
+		Code string `json:"code"`
+	}
+	send := func(t *testing.T, route, body, manager string, viaHeader bool) (int, answer) {
+		t.Helper()
+		return clientoptest.PostManagerJSON[answer](t, mux, h.cfg.Token, route, body, manager, viaHeader)
+	}
+	httpCalls := func(f *fakeManager) (n int) {
+		for {
+			select {
+			case <-f.got:
+				n++
+			default:
+				return n
+			}
+		}
+	}
+
+	for i, tc := range []struct {
+		kind  string
+		route string
+	}{
+		{meetingJustMeOp, "/api/v1/recordings/0f8fad5b-d9cb-469f-a165-70867728950e/just-me"},
+		{meetingFollowupOp, "/api/v1/recordings/0f8fad5b-d9cb-469f-a165-70867728950e/followup"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			opID := fmt.Sprintf("c0000000-0000-4000-8000-%012d", i+1)
+			body := `{"id":"` + opID + `","text":"hello"}`
+
+			// An unknown target is rejected before a receipt is claimed, so the same operation id remains usable on
+			// the manager the caller actually selects next.
+			if code, out := send(t, tc.route, body, "m-not-a-manager", true); code != http.StatusNotFound || out.Code != "no_manager" {
+				t.Fatalf("invalid target: %d %+v", code, out)
+			}
+			if n := httpCalls(other); n != 0 {
+				t.Fatalf("invalid target reached the second manager %d times", n)
+			}
+
+			if code, out := send(t, tc.route, body, assistantwire.AssistantID, true); code != http.StatusOK || out.Who != assistantwire.AssistantID {
+				t.Fatalf("first: %d %+v", code, out)
+			}
+			if n := httpCalls(assistant); n != 1 {
+				t.Fatalf("first reached assistant %d times", n)
+			}
+			// The same effective target selected through the other transport replays locally.
+			if code, out := send(t, tc.route, body, assistantwire.AssistantID, false); code != http.StatusOK || out.Who != assistantwire.AssistantID {
+				t.Fatalf("same-target replay: %d %+v", code, out)
+			}
+			if n := httpCalls(assistant); n != 0 {
+				t.Fatalf("replay reached assistant again: %d", n)
+			}
+			for _, viaHeader := range []bool{true, false} {
+				if code, out := send(t, tc.route, body, otherID, viaHeader); code != http.StatusConflict || out.Code != "op_id_reused" {
+					t.Fatalf("changed target (header=%v): %d %+v", viaHeader, code, out)
+				}
+			}
+			if n := httpCalls(other); n != 0 {
+				t.Fatalf("changed target reached second manager %d times", n)
+			}
+			if n := httpCalls(assistant); n != 0 {
+				t.Fatalf("changed target replayed assistant %d times", n)
+			}
+		})
 	}
 }
 

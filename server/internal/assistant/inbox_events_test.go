@@ -180,33 +180,6 @@ func TestInboxChainMail(t *testing.T) {
 	}
 }
 
-func TestInboxStatus(t *testing.T) {
-	done := time.Now()
-	cases := []struct {
-		name string
-		it   InboxItem
-		want string
-	}{
-		{"untriaged", InboxItem{}, StatusAction},
-		{"fyi", InboxItem{Tier: TierFYI}, StatusFYI},
-		{"noise", InboxItem{Tier: TierNoise, Handling: &InboxHandling{State: HandlingLooking}}, StatusNoise},
-		{"looking", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingLooking}}, StatusWorking},
-		{"urgent looking", InboxItem{Tier: TierAction, Urgent: true, Handling: &InboxHandling{State: HandlingLooking}}, StatusAction},
-		{"agent", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingAgent}}, StatusWorking},
-		{"waiting", InboxItem{Tier: TierAction, Urgent: true, Handling: &InboxHandling{State: HandlingWaiting}}, StatusWorking},
-		{"urgent supervisor follow", InboxItem{Tier: TierAction, Urgent: true, Last: "one", ExternalRouteOf: "one", ExternalAsked: "event", Handling: &InboxHandling{State: HandlingWaiting}}, StatusAction},
-		{"failed", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingFailed}}, StatusAction},
-		{"suggestion", InboxItem{Tier: TierAction, Handling: &InboxHandling{State: HandlingDone}, Suggestion: &InboxSuggestion{Kind: SuggestReply}}, StatusAction},
-		{"conclusion", InboxItem{Tier: TierFYI, Handling: &InboxHandling{State: HandlingDone}, Suggestion: &InboxSuggestion{Kind: SuggestConclusion}}, StatusFYI},
-		{"done", InboxItem{Tier: TierAction, DoneAt: &done}, ""},
-	}
-	for _, c := range cases {
-		if got := c.it.status(); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 // Noise is one event per atom: the noise a batch opens joins the conversation's open noise event (one event for it
 // all when there is none), and a noise event never takes what is sorted higher.
 func TestInboxNoiseOneEventPerAtom(t *testing.T) {

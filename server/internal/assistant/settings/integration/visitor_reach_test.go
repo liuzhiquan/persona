@@ -358,11 +358,13 @@ func TestVisitorStartsListedBeforeTheyAnswerAreTheirs(t *testing.T) {
 	}
 }
 
-// While the conversations' origins (and the visitors' books) cannot be read, a Claude start a to-do makes is still sent
-// under the hub's id, the visitor's and the owner's alike, and one answered under it is kept. One its computer answers
-// under another id is refused: under an id the hub knows (the owner's Agent) with nothing kept or stopped, under one
-// nothing it read names (listed before it answered) stopped too, nothing kept and nothing bound to the visitor's to-do.
-// While the to-dos cannot be read a visitor's start is not sent at all; the owner's is.
+// While the conversations' origins (and larkx's session table) cannot be read, a visitor's Claude start whose parent is
+// already in the visitor-starts book still goes under the hub's id with visitor=true: one answered under that id is
+// kept, one answered under a known id (the owner's Agent) is refused with nothing kept or stopped, and one answered
+// under an unknown id (listed before it answered) is stopped too with nothing kept or bound. An owner's start whose
+// ownership cannot be verified during the outage (outage-owner) is refused retryably rather than marked as visitor, and
+// starts unmarked once the books read again. While the to-dos cannot be read a visitor's start is not sent at all; the
+// owner's is.
 func TestVisitorStartsSentWhileTheOriginsCannotBeRead(t *testing.T) {
 	w := newVisitorWorld(t)
 	ctx := t.Context()
@@ -413,7 +415,7 @@ func TestVisitorStartsSentWhileTheOriginsCannotBeRead(t *testing.T) {
 			w.hub.pick = func(string) string { return a }
 		}
 		w.hub.vmu.Unlock()
-		w.serve("POST", "/api/v1/task-plans/"+plans[title]+"/start", map[string]any{"allow_overlap_indices": []int{0}}) // the visitor's plans alike
+		w.serve("POST", "/api/v1/task-plans/"+plans[title]+"/start", map[string]any{"allow_overlap_indices": []int{0}})
 		if !pollGuidedUntil(time.Minute, func() bool { row, bound := todo(title); return row.StartError != "" || len(bound) > 0 }) {
 			t.Fatalf("the plan %s neither started nor was refused", title)
 		}
@@ -430,10 +432,11 @@ func TestVisitorStartsSentWhileTheOriginsCannotBeRead(t *testing.T) {
 	w.hub.vmu.Lock()
 	stopped := slices.Clone(w.hub.stopped)
 	w.hub.vmu.Unlock()
-	for _, title := range []string{"outage-same", "outage-owner"} { // sent under the hub's id, and kept so
-		if row, bound := todo(title); given[title] == "" || !slices.Equal(bound, []string{given[title]}) || book[given[title]] == "" || row.StartError != "" {
-			t.Errorf("%s during the outage: sent as %q, bound %v, kept as %q, refused %q", title, given[title], bound, book[given[title]], row.StartError)
-		}
+	if row, bound := todo("outage-same"); given["outage-same"] == "" || !slices.Equal(bound, []string{given["outage-same"]}) || book[given["outage-same"]] == "" || row.StartError != "" {
+		t.Errorf("outage-same during the outage: sent as %q, bound %v, kept as %q, refused %q", given["outage-same"], bound, book[given["outage-same"]], row.StartError)
+	}
+	if row, bound := todo("outage-owner"); given["outage-owner"] != "" || len(bound) != 0 || !strings.Contains(row.StartError, "retry") {
+		t.Errorf("outage-owner during the outage: sent as %q, bound %v, refused %q (want retryable refusal without marking)", given["outage-owner"], bound, row.StartError)
 	}
 	if row, bound := todo("outage-known"); given["outage-known"] == "" || !strings.Contains(row.StartError, "already known") || len(bound) != 0 ||
 		book[w.ownAgent] != "" || slices.Contains(stopped, w.ownAgent) {
@@ -444,6 +447,20 @@ func TestVisitorStartsSentWhileTheOriginsCannotBeRead(t *testing.T) {
 		t.Errorf("a visitor's start answered under an id nothing read names during the outage: refused %q, bound %v, kept as %q, stopped %v", row.StartError, bound, book["picked-in-the-outage"], stopped)
 	}
 	down.down.Store(false)
+	ownerRow, _ := todo("outage-owner")
+	w.serve("POST", "/api/v1/todos/"+ownerRow.ID+"/retry", nil)
+	if !pollGuidedUntil(time.Minute, func() bool { _, bound := todo("outage-owner"); return len(bound) > 0 }) {
+		row, _ := todo("outage-owner")
+		t.Fatalf("outage-owner did not start after recovery: %q", row.StartError)
+	}
+	for _, p := range w.hub.agentStarts() {
+		if cwd, _ := p["cwd"].(string); strings.HasSuffix(cwd, "/outage-owner") {
+			given["outage-owner"], _ = p["session_id"].(string)
+			if p["visitor"] != nil {
+				t.Errorf("outage-owner after recovery unexpectedly marked visitor: %+v", p)
+			}
+		}
+	}
 	w.closeTodos(w.full)
 	w.restart(w.db)
 	if c := w.on("the visitor's Agent started during the outage", given["outage-same"], false); !refusedMail(w, c) {

@@ -25,29 +25,30 @@ func (ph *pluginHost) renewLease(r *pluginRun, seconds int, now time.Time) {
 	r.spec.LeaseSeconds = seconds
 	r.leaseUntil = r.runtimeRelay.RenewDeadline(nodekit.PluginLeaseDeadline(seconds, now))
 }
-
 func (ph *pluginHost) expireLocked(r *pluginRun, now time.Time) bool {
 	return r != nil && nodekit.PluginLeaseExpire(&r.expired, r.spec.Keep == extension.KeepAlways, r.leaseUntil, now)
 }
 
-// stopProgram closes the relay and process once; callers stay outside ph.mu.
+// stopProgram stops the child before its relay, once; replacement starts wait through stop.
 func (r *pluginRun) stopProgram() {
 	r.stopOnce.Do(func() {
-		_ = r.runtimeRelay.Close() // nil-safe: no relay unless agent_runtimes
 		if r.proc != nil {
 			r.proc.Stop()
 		}
+		_ = r.runtimeRelay.Close() // nil-safe: no relay unless agent_runtimes
 	})
 }
 
-// reapExpired stops the runs whose first deadline observation belongs to this caller, outside ph.mu.
+// reapExpired starts first-owner process and relay shutdown off the caller's goroutine.
 func (ph *pluginHost) reapExpired(due []*pluginRun) {
 	for _, r := range due {
 		if ph.logf != nil {
 			ph.logf("plugin %s: the hub did not renew its lease; stopped until it is back", r.spec.ID)
 		}
-		r.stopProgram()
-		ph.send("plugin.node.state", proto.PluginNodeState{ID: r.spec.ID, Version: r.spec.Version, Revision: r.spec.Revision, State: pluginLeaseExpired})
+		go func(r *pluginRun) {
+			r.stopProgram()
+			ph.send("plugin.node.state", proto.PluginNodeState{ID: r.spec.ID, Version: r.spec.Version, Revision: r.spec.Revision, State: pluginLeaseExpired})
+		}(r)
 	}
 }
 
@@ -363,8 +364,7 @@ func (ph *pluginHost) call(ctx context.Context, p proto.PluginNodeCall) (json.Ra
 	return out, nil
 }
 
-// watchLeases stops the programs kept on a lease once it runs out (the hub has not been there for that long);
-// "always" ones go on. A hub that comes back starts them again (plugin.node.start).
+// watchLeases stops lease-kept programs when their lease runs out; "always" ones go on. A returning hub starts them again.
 func (ph *pluginHost) watchLeases() {
 	nodekit.WatchPluginLeases(ph.expireLeases)
 }

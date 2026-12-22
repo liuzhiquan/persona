@@ -1460,7 +1460,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				"count as consent. Any other answer returns the task to you immediately. Do not park it again while this card is open.",
 				t.ID, park.Until.In(s.location(ctx)).Format(toolTimeLayout)), nil
 		}
-		if held && !s.waitsForBriefing(t.ID) { // the ask was not kept as held: nothing would push it later
+		if heldNow, _ := s.waitsForBriefing(t.ID); held && !heldNow { // the ask was not kept as held: nothing would push it later
 			held, notHeld = false, directionwake.NotKept
 		}
 		// A held decision that blocks the direction's only active work tells main now, without a

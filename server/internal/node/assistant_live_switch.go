@@ -15,7 +15,7 @@ import (
 // before: another process key, a busy or interactive process, another agent, a model the launcher can only name by
 // its default, a refused or unanswered set_model.
 func (n *Node) liveSwitch(ctx context.Context, p *assistantProc, launcher string, execution modelExecution) bool {
-	if p == nil || p.launcher != launcher || !p.alive() {
+	if p == nil || p.launcher != launcher || !p.alive() || p.visitor || execution.Visitor {
 		return false
 	}
 	p.mu.Lock()

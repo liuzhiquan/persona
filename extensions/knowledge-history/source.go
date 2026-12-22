@@ -359,6 +359,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	name := src.Name
 	d.running.Store(&name)
 	status := d.status(src.Name)
+	d.backoffResetVersion = status.BackoffResetVersion
 	// A changed read mode releases every conversation deferred under the old one. Later requests are drained by the same writer.
 	fillChanged := info.HistoryFill != "" && status.HistoryFill != "" && status.HistoryFill != info.HistoryFill
 	requeueAll := status.RequeueDeferred || fillChanged

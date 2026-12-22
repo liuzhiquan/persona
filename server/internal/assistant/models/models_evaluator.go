@@ -156,8 +156,8 @@ func (e modelEvaluator) baseline(p ModelPurpose, path []string) (assistantwire.M
 }
 
 func (e modelEvaluator) parentBinding(p ModelPurpose, parent string, path []string) (assistantwire.ModelBinding, string, error) {
-	if IsTaskPurpose(p.ID) && parent == "assistant" {
-		b, err := e.taskBaseline(p.MachineID, path)
+	if IsTaskPurpose(p.ID) && taskBaselinePurpose(parent) {
+		b, err := e.taskBaseline(parent, p.MachineID, path)
 		return b, parent, err
 	}
 	b, err := e.resolve(parent, path)
@@ -168,8 +168,8 @@ func (e modelEvaluator) parentBinding(p ModelPurpose, parent string, path []stri
 	return b, parent, err
 }
 
-func (e modelEvaluator) taskBaseline(machine string, path []string) (assistantwire.ModelBinding, error) {
-	b, err := e.resolve("assistant", path)
+func (e modelEvaluator) taskBaseline(parent, machine string, path []string) (assistantwire.ModelBinding, error) {
+	b, err := e.resolve(parent, path)
 	if err != nil || e.persisted != nil {
 		return b, err // persisted tasks can outlive their execution machines
 	}

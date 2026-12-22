@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -196,6 +197,30 @@ func TestHistoryPagesAndNDJSONExport(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStrengthWorkoutWindowIsOptionalTimeNotPointer(t *testing.T) {
+	withoutWorkout, err := json.Marshal(assistantwire.HealthStrengthHistoryRow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(withoutWorkout), "workout_start") || strings.Contains(string(withoutWorkout), "workout_end") {
+		t.Fatalf("zero workout window must be omitted: %s", withoutWorkout)
+	}
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	withWorkout, err := json.Marshal(assistantwire.HealthStrengthHistoryRow{WorkoutStart: at, WorkoutEnd: at.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(withWorkout, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"workout_start", "workout_end"} {
+		if got := string(fields[name]); !strings.HasPrefix(got, `"2026-12-22T`) || strings.Contains(got, "null") {
+			t.Fatalf("%s = %s in %s", name, got, withWorkout)
+		}
 	}
 }
 

@@ -106,8 +106,8 @@ func TestRecordingManifestExactMigratableRoutes(t *testing.T) {
 	manifestRoutes := slices.Clone(api.Routes)
 	slices.Sort(coreRoutes)
 	slices.Sort(manifestRoutes)
-	if len(manifestRoutes) != 25 {
-		t.Fatalf("manifest route count = %d, want 25", len(manifestRoutes))
+	if len(manifestRoutes) != 22 {
+		t.Fatalf("manifest route count = %d, want 22", len(manifestRoutes))
 	}
 	if !slices.Equal(manifestRoutes, coreRoutes) {
 		t.Fatalf("route mismatch\nmanifest: %v\ncore:     %v", manifestRoutes, coreRoutes)

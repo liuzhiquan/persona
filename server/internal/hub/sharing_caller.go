@@ -36,17 +36,6 @@ func withVerifiedClarification(ctx context.Context, text string) context.Context
 	})
 }
 
-// captureHumanSubmission runs the moved admission through the sharing service.
-func (h *Hub) captureHumanSubmission(r *http.Request, text string) *http.Request {
-	return h.sharing().CaptureHumanSubmission(r, text)
-}
-
-// captureOwnerAnswer reuses full-device admission, without carrying a human
-// message submission. Owner-only operations also check the enrolled device binding.
-func (h *Hub) captureOwnerAnswer(r *http.Request) *http.Request {
-	return h.sharing().CaptureOwnerAnswer(r)
-}
-
 // attachNodeCaller excludes manager-originated device.call, regardless of any
 // principal retained on a tool's transport. Reserved fields live in the envelope.
 func attachNodeCaller(ctx context.Context, p *devicewire.NodeCall) {

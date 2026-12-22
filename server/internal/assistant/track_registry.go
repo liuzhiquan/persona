@@ -116,6 +116,9 @@ type trackEntry struct {
 	Config assistantwire.TrackKindConfig
 	// Override is what the track sets apart from its kind (config_override), as stored.
 	Override []byte
+	// BoundExtension and BoundInstallation pin the verified extension installation for an extension-kind space.
+	BoundExtension    string
+	BoundInstallation string
 }
 
 // builtinTracks are the tracks every manager has whatever its store holds: the health space, of kind space, with the
@@ -264,7 +267,8 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, trackdispatch.Kin
 		}
 		e := trackEntry{Supervisor: row.Supervisor, Slug: row.Slug, Kind: row.Kind, Title: row.Title, Icon: row.Icon, Description: row.Description,
 			DefaultCategories: row.DefaultCategories, Template: row.Template, DirName: row.DirName,
-			Archived: row.ArchivedAt != nil, ArchivedAt: row.ArchivedAt, Revision: row.Revision, Override: row.ConfigOverride}
+			Archived: row.ArchivedAt != nil, ArchivedAt: row.ArchivedAt, Revision: row.Revision, Override: row.ConfigOverride,
+			BoundExtension: row.BoundExtension, BoundInstallation: row.BoundInstallation}
 		if e.Kind == "" {
 			e.Kind = trackKindSpace // a row from before kinds were told
 		}
@@ -296,6 +300,7 @@ func (s *Service) tracksChanged() { s.invalidateTracks("", "") }
 // Invalidate and detach the waiting readers together, before a fresh listing
 // can subscribe to the new revision. A failed write only drops cached rows.
 func (s *Service) invalidateTracks(slug, kind string) {
+	s.prefs.profileFlight.Invalidate()
 	s.directionTreeSoon()
 	s.directions.seats.Invalidate()
 	r := &s.trackReg

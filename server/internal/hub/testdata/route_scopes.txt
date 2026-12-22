@@ -291,6 +291,7 @@ assistant.ask        GET /api/v1/assistant/conversations/{id}/feed
 assistant.ask        GET /api/v1/assistant/conversations/{id}/swarm
 -                    GET /api/v1/assistant/conversations/{id}/switch/{operation}
 -                    GET /api/v1/assistant/conversations/{id}/topics
+-                    GET /api/v1/assistant/conversations/{id}/topics/items/{item_id}/tension-brief
 -                    GET /api/v1/assistant/conversations/{mid}/{sid}/branches/{branch_id}
 -                    GET /api/v1/assistant/dictation
 -                    GET /api/v1/assistant/directions/offers
@@ -672,6 +673,7 @@ notify               GET /api/v1/push/stats/daily
 -                    GET /api/v1/read-settings
 -                    GET /api/v1/ready
 -                    GET /api/v1/recordings
+-                    GET /api/v1/recordings/{$}
 -                    GET /api/v1/recordings/{id}/artifacts
 -                    GET /api/v1/recordings/{id}/artifacts/{n}
 -                    GET /api/v1/recordings/{id}/audio

@@ -489,7 +489,7 @@ func TestRecordingPausedCommitReaders(t *testing.T) {
 					func() any { return e.Search("coherent-marker", true, 10) },
 					func() any { return e.Matches(KindRecording, recID, "coherent-marker", 10) },
 					func() any { return e.Store.RecordingSegments(recID) },
-					func() any { kept, _ := e.RecordingStates(); return kept },
+					func() any { kept, _ := e.RecordingSyncStates(); return kept },
 				}
 				entered := make(chan struct{}, len(readers))
 				e.Store.recordingReadWait = func() { entered <- struct{}{} }

@@ -32,8 +32,8 @@ func checkTodoImageViews(t *testing.T, got []todoImageView, want []map[string]an
 		if img.ID != want[i]["id"] || img.Mime != want[i]["mime"] || img.Width != width || img.Height != height {
 			t.Errorf("image %d = %+v", i, img)
 		}
-		if img.URL == "" || !strings.HasPrefix(img.URL, "/api/v1/todos/") || strings.HasPrefix(img.URL, "//") {
-			t.Errorf("image %d URL %q is not a manager-relative to-do media URL", i, img.URL)
+		if img.URL == "" || !strings.HasPrefix(img.URL, "/api/v1/tasks/") || strings.HasPrefix(img.URL, "//") {
+			t.Errorf("image %d URL %q is not a manager-relative task media URL", i, img.URL)
 		}
 		if img.Data != "" || img.Path != "" {
 			t.Errorf("image %d list metadata leaks bytes or a local path: %+v", i, img)

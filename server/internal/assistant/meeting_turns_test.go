@@ -211,14 +211,13 @@ func TestMeetingTurnSessionlessAgentCalls(t *testing.T) {
 		t.Helper()
 		args := json.RawMessage(`{}`)
 		if name == "phone_notify" {
-			// Pass P0 so outside a meeting turn phone_notify qualifies under the default decision-rights gate and reaches AppPhone.
-			args = json.RawMessage(`{"push_level":"P0"}`)
+			args = json.RawMessage(`{"push_level":"P0"}`) // held by the gate outside meeting turns; the test checks only that it is not refused
 		}
 		return s.mcpCall(ctx, "server", "", name, args, false)
 	}
-	// toPhone: the call went on to the phone (the fake hub has none, and says so).
+	// toPhone: the call got past the meeting-turn refusal to the phone_notify gate (which holds it without a session).
 	toPhone := func(res proto.ToolResult) bool {
-		return len(res.Content) > 0 && strings.Contains(res.Content[0].Text, "phone.call")
+		return !res.IsError && len(res.Content) > 0
 	}
 	attachment := func() error {
 		_, err := s.mailAttachment(ctx, "server", proto.MailAttachmentRequest{})

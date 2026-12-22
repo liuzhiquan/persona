@@ -137,6 +137,7 @@ func (h healthHost) WaterExtensions() healthhost.WaterExtensions {
 	return e
 }
 func (h healthHost) Notify(ctx context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error) {
+	ctx = withCardLedger(ctx, cardHealthWater, n.SessionID)
 	res, err := h.s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 	if err == nil {
 		h.s.noteCardResult(ctx, cardHealthWater, n, res)

@@ -44,6 +44,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("runs five background reads in FIFO order with two slots while interactive requests bypass the queue", async () => {
@@ -186,6 +187,8 @@ it("evicts a shared queued read when its last waiter aborts and honors dedupe: f
 it.each([true, false])("holds a slot through retries and releases it on final failure (dedupe: %s)", async (dedupe) => {
   vi.useFakeTimers();
   vi.stubEnv("MODE", "production");
+  // A retry waits a jittered delay of at most its base (jitteredDelay, #38877); random 1 is that whole base.
+  vi.spyOn(Math, "random").mockReturnValue(1);
   const hub = holdFetch();
   const path = "/background/retrying";
   const failed = api(path, { lane, dedupe }).catch((error: unknown) => error);

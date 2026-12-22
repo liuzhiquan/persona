@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -30,9 +31,17 @@ func (d *DB) HealthStrengthHistory(ctx context.Context, after int64, limit int) 
 	out := []assistantwire.HealthStrengthHistoryRow{}
 	for rows.Next() {
 		var v assistantwire.HealthStrengthHistoryRow
+		var workoutStart, workoutEnd *time.Time
 		if err := rows.Scan(&v.ID, &v.ExerciseID, &v.ExerciseName, &v.Weight, &v.Reps, &v.Warmup, &v.At,
-			&v.WorkoutID, &v.DraftID, &v.Seq, &v.CreatedAt, &v.DeletedAt, &v.WorkoutStart, &v.WorkoutEnd); err != nil {
+			&v.WorkoutID, &v.DraftID, &v.Seq, &v.CreatedAt, &v.DeletedAt, &workoutStart, &workoutEnd); err != nil {
 			return nil, err
+		}
+		// A set without a linked workout has no window; zero time is omitted from the wire object.
+		if workoutStart != nil {
+			v.WorkoutStart = workoutStart.UTC()
+		}
+		if workoutEnd != nil {
+			v.WorkoutEnd = workoutEnd.UTC()
 		}
 		out = append(out, v)
 	}

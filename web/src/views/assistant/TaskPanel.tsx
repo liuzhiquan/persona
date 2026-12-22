@@ -3,25 +3,23 @@
 // while Agents open in the side panel (lib/agent-open.ts, #5424); loaded with the first one (SidePanel).
 
 import { lazy, Suspense, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { isCancelled, isClosedForHistory, isRemovable, isSupersededFailedStart, mostUrgentAgent, openAsk, TODO_STATUS_INFO, todoStatus, todoStatusLabel, type Todo } from "../../lib/todos";
+import { isCancelled, isClosedForHistory, isRemovable, isSupersededFailedStart, mostUrgentAgent, openAsk, TODO_STATUS_INFO, todoStatus, type Todo } from "../../lib/todos";
 import { openTask, taskChatAgents } from "../../lib/handoff";
 import { supersededSummary } from "../../lib/todo-details";
 import { supersededFailedStartTargets } from "../../lib/todo-triage";
 import { reviewReportLab, subscribeReviewReportLab, useSidebarDerivedNav } from "../../lib/labs";
 import { decisionLaterKey } from "../../lib/assistant-entries";
-import { statusWord } from "../../lib/todo-wait-reason";
 import { TodoAskLine } from "../TodoAsk";
 import { decisionDismissed, reviewState } from "../../lib/supervision";
-import { progressLine, reportText } from "../../lib/supervision-more";
+import { progressLine } from "../../lib/supervision-more";
 import { VerificationReport } from "./VerificationReport";
 import { getPanel, openPanel, useSidePanelHeader, type TaskPanelAgent } from "../../lib/panel";
 import { leaveChat } from "../../lib/handoff";
-import { TaskWaitInfo } from "./TaskWaitInfo";
 import { LatestReport } from "./Supervision";
 import { getSession, taskSessionLookup, useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { announceRolePipelineChange, startRolePipeline, type RolePipelineStage } from "../../lib/role-pipeline";
-import { Button, cx, Dialog, IconButton, Loading, Menu, useMenu, toast, type MenuItem } from "../../ui/atoms";
+import { Button, cx, Dialog, IconButton, Loading, Menu, useMenu, useNow, toast, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { useChatSurface } from "../chat/chat-surface";
@@ -33,13 +31,17 @@ import { retryOnLauncherNow, useFailedStart } from "./FailedTaskRow";
 import { sessionTitle, stateOf } from "../../lib/format";
 import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone } from "../../lib/task-row-status";
 import { taskSubtaskMeter } from "../../lib/task-cards";
-import { usageLimitLabel } from "../../lib/usage-limit";
 import { href, navigate, type Route } from "../../lib/router";
 import { inDesktopApp, openInNewTabLabel } from "../../lib/open-in-tab";
 import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/session-relations";
 import { t } from "../../i18n";
 import { startInFlight, useFeed } from "../../lib/feed";
 import { TaskWorkspaceLine } from "./TaskWorkspace";
+import { TaskGlanceBand, TaskGlanceCard } from "./TaskGlance";
+import type { TaskGlance } from "../../lib/task-glance";
+import { rowGlance } from "../../features/tasks/glance";
+import { startFailurePlain } from "../../lib/start-failure";
+import { startFailureCodeLine } from "../../lib/start-retry";
 import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
@@ -63,6 +65,19 @@ function openInWindow(to: Route): MenuItem {
   return /* opens the panel's route in a new browser tab */ { key: "open-window", label, icon: "external", onSelect: () => void window.open(href(to), "_blank", "noopener") };
 }
 
+/** What the panel says of a task without its chat, or over it once Details is open: the card and what waits on the user
+ *  (`children`) at once, then the description over them and the rest, which load after. */
+function TaskOverview({ todo, glance, action, hideOrigin, verification, children }: {
+  todo: Todo; glance: TaskGlance; action?: ReactNode; hideOrigin?: boolean; verification?: boolean; children?: ReactNode;
+}) {
+  const top = <><TaskGlanceCard glance={glance} action={action} />{children}</>;
+  return (
+    <Suspense fallback={<div className="min-w-0 space-y-3 p-4">{top}<Loading /></div>}>
+      <TaskPanelDetails todo={todo} hideOrigin={hideOrigin} verification={verification}>{top}</TaskPanelDetails>
+    </Suspense>
+  );
+}
+
 export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string; manager?: string; agent?: TaskPanelAgent; onClose: () => void }) {
   const { ChatView } = useChatSurface();
   const listed = useTodo(todoId, manager);
@@ -70,6 +85,9 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
   const todo = todoWithDetail(listed, detail);
   const st = useTaskState(todo);
   const sessions = useStore((s) => s.sessions);
+  const machines = useStore((s) => s.machines);
+  const lookup = useTaskLookup();
+  const now = useNow(60_000);
   const derivedNav = useSidebarDerivedNav();
   const todos = useStore((s) => s.todos);
   const subtasks = useMemo(
@@ -179,11 +197,12 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
         // projected core/tasks.open-detail action in verification panel overflow
         { key: "todo-detail", label: t("chat-chatview.todo_label", { title: todo.title }), icon: "todo", onSelect: () => navigate({ name: "todos", id: todo.id, manager: todo.manager }) },
       ]} /> : undefined} onClose={onClose} />
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {pipelineRail}
         {detailFeedback}
-        <VerificationReport allowDirectCompletion todo={todo} onOpenWorker={(mid, sid) => openPanel({ kind: "agent", mid, sid }, { push: true })} />
-        <Suspense fallback={<Loading />}><TaskPanelDetails todo={todo} verification /></Suspense>
+        <TaskOverview todo={todo} glance={rowGlance(todo, { now, machines, session: lookup, status: st.status, lead: st.lead })} verification>
+          <VerificationReport allowDirectCompletion todo={todo} onOpenWorker={(mid, sid) => openPanel({ kind: "agent", mid, sid }, { push: true })} />
+        </TaskOverview>
       </div>
     </>;
   }
@@ -211,11 +230,11 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
     target: supersededTarget,
     todosById: new Map(todos.map((td) => [td.id, td])),
   });
-  const effectiveStatus = supersededInfo ? "done" : st.status;
-  const head = hasStepAction ? todoStatusLabel(todo, "needs_you") :
-    effectiveStatus === "usage_limit" && usageLimitLabel(shown ?? lead) ? "" : starting ? t("assistant-tasks.status_starting") :
-      st.supervisorLabel ?? (st.wait ? statusWord(effectiveStatus, st.wait) : todoStatusLabel(todo, effectiveStatus));
-  const subtitle = [head, chosen ? place({ ...todo, agents: [chosen] }, shown ?? lead) : place(todo, shown ?? lead)].filter(Boolean).join(" · ");
+  const failure = supersededInfo ? undefined : (st.failure ?? todo.agents?.find((a) => a.start_error)?.start_error);
+  const glance = rowGlance(todo, {
+    now, machines, session: lookup, status: st.status, lead: shown ?? lead, starting, planned, superseded: supersededInfo?.text,
+    failure: failure && !target ? (startFailureCodeLine(failedTask, machines.find((m) => m.id === failedTask?.machine)?.name) ?? startFailurePlain(failure) ?? failure.split("\n")[0]) : undefined,
+  });
   const page: Route | undefined = target && { name: "session", mid: target.mid, sid: target.sid };
   const hasSubtasks = derivedNav && (subtasks.length > 0 || (todo.child_summary?.total ?? 0) > 0);
   const taskItems: MenuItem[] = [
@@ -240,39 +259,43 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
   });
   // Steps opened from Needs you use the same complete, round-bound action as the tray.
   const stepAction = hasStepAction ? (
-    <div className="border-b border-line bg-inset p-2.5">
+    <div className="p-2.5">
       <NeedsYouBody item={{ kind: "task", key: todo.id, todo, status: st.status, asks: [], countsOpen: true }} nested />
     </div>
   ) : null;
-  const waitInfo = todo.wait != null && <div className="border-b border-line px-4 py-2"><TaskWaitInfo todo={todo} /></div>;
+  const askRow = (place: string) => stepAction ? <div className={place}>{stepAction}</div> : ask && <TodoAskLine todo={todo} className={cx(place, "px-3 py-2.5")} />;
+  const boxed = "rounded-card bg-inset shadow-hairline";
+  const workspace = planned?.workspace && <TaskWorkspaceLine task={planned} compact={compactReport} />;
   const detailsButton = boardPlacement.showOpenDetail && (
     <span data-ui-placement={TASKS_OPEN_DETAIL} className="inline-flex">
       {/* renders projected core/tasks.open-detail button in the task panel header */}
       <Button size="sm" tone="quiet" className="touch-hit" expanded={showDetails} aria-controls={detailsId}
         onClick={() => setShowDetails((open) => !open)}>
         {t("assistant-taskpanel.details")}
+        <Icon name="chevron" size={11} className={cx("transition-transform motion-reduce:transition-none", showDetails && "rotate-180")} />
       </Button>
     </span>
   );
-  // what the task's result waits on from the user (#2056), and what its agent last reported, as it wrote it (#3181),
-  // over its agent's chat
+  // over its agent's chat: where the task is, in two lines, and what its result waits on from the user (#2056). Details
+  // opens the whole card, with what its agent last reported as it wrote it (#3181)
   const banner = showDetails ? (
     <section id={detailsId} aria-label={t("assistant-taskpanel.details")} className="max-h-[50vh] shrink-0 overflow-y-auto overscroll-contain border-b border-line">
       {pipelineRail}
       {detailFeedback}
-      {stepAction}
-      <Suspense fallback={<Loading />}><TaskPanelDetails todo={todo} /></Suspense>
+      <TaskOverview todo={todo} glance={glance}>
+        {askRow(boxed)}
+        <LatestReport todo={todo} />
+        {workspace}
+      </TaskOverview>
     </section>
-  ) : pipelineRail || detailFeedback || waitInfo || ask || reportText(todo.supervision) || planned?.workspace ? (
+  ) : (
     <>
       {pipelineRail}
       {detailFeedback}
-      {waitInfo}
-      {planned?.workspace && <div className={compactReport ? "border-b border-line px-4 py-1.5" : "border-b border-line px-4 py-2"}><TaskWorkspaceLine task={planned} compact={compactReport} /></div>}
-      {stepAction ?? (ask && <TodoAskLine todo={todo} className="border-b border-line bg-inset px-4 py-2.5" />)}
-      <LatestReport todo={todo} banner />
+      <TaskGlanceBand glance={glance} />
+      {askRow("border-b border-line bg-inset px-1")}
     </>
-  ) : undefined;
+  );
   if (target && compact) {
     const shownSession = shown ?? getSession(target.mid, target.sid);
     return (
@@ -303,9 +326,8 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
           key={`${target.mid}/${target.sid}`}
           mid={target.mid}
           sid={target.sid}
-          panel={{ kind: "task", onClose, openPage: page && <OpenAgentPage page={page} onClose={onClose} />, title: todo.title, sub: subtitle, items: taskItems, beside: <>
+          panel={{ kind: "task", onClose, openPage: page && <OpenAgentPage page={page} onClose={onClose} />, title: todo.title, items: taskItems, beside: <>
             {switcher.length > 1 && <AgentSwitch agents={switcher} />}
-            {head && <span data-task-panel-status className="ml-1.5 max-w-28 shrink-0 truncate text-label text-ink-3">{head}</span>}
             {detailsButton}
           </> }}
           banner={banner}
@@ -314,56 +336,58 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
       </div>
     );
   }
-  const failure = supersededInfo ? undefined : (st.failure ?? todo.agents?.find((a) => a.start_error)?.start_error);
   return (
     <>
-      <PanelHeader icon="todo" title={todo.title} subtitle={subtitle} actions={<PanelMore items={taskItems} />} onClose={onClose} />
+      <PanelHeader icon="todo" title={todo.title} actions={<PanelMore items={taskItems} />} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {pipelineRail}
         {detailFeedback}
-        {planned?.workspace && <div className="border-b border-line px-4 py-2"><TaskWorkspaceLine task={planned} /></div>}
-        {stepAction ?? (ask && <TodoAskLine todo={todo} className="border-b border-line bg-inset px-4 py-2.5" />)}
-        {supersededInfo && (
-          <div data-testid="task-panel-superseded" className="flex flex-col items-start gap-2 p-6 text-meta text-ink-2">
-            <div>{supersededInfo.text}</div>
-            {supersededInfo.todoId && (
-              // opens the covering to-do that superseded this failed start
-              <Button size="sm" tone="secondary" testId="task-panel-superseded-open" onClick={() => openTask(supersededInfo.todoId!)}>
-                {t("todos.open_covering_todo")}
-              </Button>
-            )}
-          </div>
-        )}
-        {failure && (
-          <div role="alert" className="flex flex-col items-start gap-3 p-6 text-[13px]">
-            <div className="font-semibold text-red">{t("assistant-taskpanel.start_failed")}</div>
-            <div className="text-ink-2 [overflow-wrap:anywhere]">{failure}</div>
-            {st.status === "failed" && failedTask?.error_code === "shell_waiting" && <Suspense fallback={null}><ShellQuestion todo={todo} task={failedTask} className="w-full" /></Suspense>}
-            <div className="flex flex-wrap gap-2">
-              {/* its launcher can't start there: on the computer's other launcher first (#10365) */}
-              {st.status === "failed" && instead && (
-                // retries the failed task start on an alternate launcher
-                <Button icon="retry" tone="accent" busy={retrying} disabled={retrying} onClick={() => retryOnLauncherNow(todo, instead)} testId="task-retry-launcher">
-                  {t("assistant-task-actions.use_launcher_instead", { launcher: instead })}
-                </Button>
-              )}
-              {st.status === "failed" && (
-                // retries the failed task start
-                <Button icon="retry" busy={retrying} disabled={retrying} onClick={() => retryTaskNow(todo)}>
-                  {t("assistant-taskpanel.retry")}
-                </Button>
-              )}
-              {/* removes the failed task */}
-              <Button icon="trash" onClick={() => removeTaskNow(todo)}>
-                {t("assistant-taskpanel.remove")}
-              </Button>
-            </div>
-          </div>
-        )}
         {derivedNav && !supersededInfo && !failure && !starting && hasSubtasks && (
           <ParentSubtasksBody todo={todo} subtasks={subtasks} showOpenDetail={boardPlacement.showOpenDetail} />
         )}
-        <Suspense fallback={<Loading />}><TaskPanelDetails todo={todo} hideOrigin={hasSubtasks} /></Suspense>
+        <TaskOverview todo={todo} glance={glance} hideOrigin={hasSubtasks} action={failure && (
+          <>
+            {st.status === "failed" && (
+              // retries the failed task start
+              <Button size="sm" testId="task-glance-action" className="touch-hit shrink-0 whitespace-nowrap" busy={retrying} disabled={retrying} onClick={() => retryTaskNow(todo)}>
+                {t("assistant-taskpanel.retry")}
+              </Button>
+            )}
+          </>
+        )}>
+          {askRow(boxed)}
+          {supersededInfo && (
+            <div data-testid="task-panel-superseded">
+              {supersededInfo.todoId && (
+                // opens the covering to-do that superseded this failed start
+                <Button size="sm" tone="secondary" testId="task-panel-superseded-open" onClick={() => openTask(supersededInfo.todoId!)}>
+                  {t("todos.open_covering_todo")}
+                </Button>
+              )}
+            </div>
+          )}
+          {failure && (
+            // the card says why in plain words and offers Retry; here are the words it came with and the other ways on
+            <div role="alert" className="flex flex-col items-start gap-2 text-meta">
+              {failure !== glance.status.text && <p className="text-label text-ink-3 [overflow-wrap:anywhere]">{failure}</p>}
+              {st.status === "failed" && failedTask?.error_code === "shell_waiting" && <Suspense fallback={null}><ShellQuestion todo={todo} task={failedTask} className="w-full" /></Suspense>}
+              <div className="flex flex-wrap gap-2">
+                {/* its launcher can't start there: on the computer's other launcher (#10365) */}
+                {st.status === "failed" && instead && (
+                  // retries the failed task start on an alternate launcher
+                  <Button size="sm" icon="retry" tone="accent" busy={retrying} disabled={retrying} onClick={() => retryOnLauncherNow(todo, instead)} testId="task-retry-launcher">
+                    {t("assistant-task-actions.use_launcher_instead", { launcher: instead })}
+                  </Button>
+                )}
+                {/* removes the failed task */}
+                <Button size="sm" icon="trash" onClick={() => removeTaskNow(todo)}>
+                  {t("assistant-taskpanel.remove")}
+                </Button>
+              </div>
+            </div>
+          )}
+          {workspace}
+        </TaskOverview>
       </div>
       {pipelineDialogElement}
     </>

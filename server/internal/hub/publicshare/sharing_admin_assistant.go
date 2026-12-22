@@ -124,9 +124,18 @@ type adminShareRevokeResponse struct {
 	NotifiedCredentials int    `json:"notified_credentials"`
 }
 
-// AdminAssistantHandlers returns the four manager-owner/admin-share handlers keyed
-// by their literal route patterns. The root package registers the literals so
-// the hub route-inventory guards keep seeing exactly the frozen patterns.
+// RegisterAdminShareRoutes mounts manager-owner binding administration and audited administrator
+// share revocation on the signed-in admin mux.
+func (h *Sharing) RegisterAdminShareRoutes(mux *http.ServeMux) {
+	handlers := h.AdminAssistantHandlers()
+	mux.HandleFunc("GET /api/v1/admin/managers/{id}/owner", handlers["GET /api/v1/admin/managers/{id}/owner"])
+	mux.HandleFunc("PUT /api/v1/admin/managers/{id}/owner", handlers["PUT /api/v1/admin/managers/{id}/owner"])
+	mux.HandleFunc("DELETE /api/v1/admin/managers/{id}/owner", handlers["DELETE /api/v1/admin/managers/{id}/owner"])
+	mux.HandleFunc("DELETE /api/v1/admin/shares/{share_id}", handlers["DELETE /api/v1/admin/shares/{share_id}"])
+}
+
+// AdminAssistantHandlers returns the four manager-owner/admin-share handlers keyed by their literal
+// route patterns. RegisterAdminShareRoutes mounts them with the same frozen patterns.
 func (h *Sharing) AdminAssistantHandlers() map[string]http.HandlerFunc {
 	handlers := map[string]http.HandlerFunc{}
 	wrap := func(fn func(http.ResponseWriter, *http.Request, managerOwnerStore, string)) http.HandlerFunc {

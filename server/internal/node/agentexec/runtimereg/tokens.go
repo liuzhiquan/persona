@@ -47,6 +47,7 @@ type Token[H comparable] struct {
 	consumed          bool
 	aborted           bool
 	attestedSessionID string
+	knownBefore       map[string]bool
 }
 
 // NewToken builds a pending token record.
@@ -117,6 +118,12 @@ func (t *Token[H]) AllowTransition() bool { return t.allowTransition }
 
 // AbortFlag returns a pointer to the abort flag for the bind fence.
 func (t *Token[H]) AbortFlag() *bool { return &t.aborted }
+
+// SetKnownBefore records the session ids already known on the node before a fresh start.
+func (t *Token[H]) SetKnownBefore(before map[string]bool) { t.knownBefore = before }
+
+// KnownBefore reports whether sid was already known on the node before this start began.
+func (t *Token[H]) KnownBefore(sid string) bool { return t != nil && t.knownBefore[sid] }
 
 // CanonicalTools trims, drops empty entries, sorts and deduplicates guest tool
 // allowlists so attestation matches the companion's normalized policy.

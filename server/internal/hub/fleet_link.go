@@ -1091,7 +1091,7 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 			}
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		h.forwardOwned(w, h.captureOwnerAnswer(r), h.byInteraction)
+		h.forwardOwned(w, h.sharing().CaptureOwnerAnswer(r), h.byInteraction)
 	}))))
 	// A clarification is an owner's free-text message to the originating
 	// conversation, not a card answer. Restricted answer-only devices and
@@ -1117,7 +1117,7 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 			question := assistantwire.ClarificationProof{InteractionID: r.PathValue("id"), MachineID: ix.MachineID,
 				SessionID: ix.SessionID, Text: in.Text, ClientMsgID: clientID}
 			if pending && ix.CanClarify && utf8.RuneCountInString(strings.TrimSpace(in.Text)) <= 1000 {
-				admitted := h.captureHumanSubmission(r, in.Text)
+				admitted := h.sharing().CaptureHumanSubmission(r, in.Text)
 				if _, verified := admitted.Context().Value(trustedSubmissionKey{}).(devicewire.Submission); verified {
 					if clientID == "" {
 						clientID = "approval-question-" + ix.ID + "-" + randomHex(6)
@@ -1270,8 +1270,8 @@ func (h *Hub) mutedPushRef(owner, machineID, sessionID string) bool {
 // own, or none. What the extensions are told of it (agent.finished, agent.needs_you) goes to from's only, and the
 // devices that muted from (NotifyPrefs.MutedManagers) get none of it.
 //
-// It returns where an assistant's push, a finished turn or a card went (nil for a reply reminder or a decision when it
-// was not held): selected device routes, offline devices that keep it, a grading/dedup hold, or a delivery-drop reason.
+// It returns where an assistant's push, a finished turn, a card, a reply reminder or a decision went: selected device
+// routes, offline devices that keep it, a grading/dedup hold, or a delivery-drop reason.
 // A card's outcome lets the manager explain an unanswered card (a secret hand-off's expiry names whether any device
 // could take its push). The assistant's notify_user tool tells the model whether the notice reached a device route,
 // was held or dropped, and counts it as an interruption only when a device took it.
@@ -1325,7 +1325,8 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		}()
 		policy := pushPolicy{kind: assistantwire.NotifyPush, level: levelFor(n.Kind, n.Level), relatedKey: n.RelatedKey, notificationID: n.ID, todoID: relatedTodoID(n.RelatedKey, !n.Asked),
 			depth: n.Depth, track: n.Track, cardID: n.CardID, derivedLevel: n.Level == "", asked: n.Asked, mainConv: h.isMainForManager(from, n.DeviceID, n.SessionID), gateClass: n.GateClass,
-			scheduledBriefing: from == assistantwire.AssistantID && n.Asked && n.ScheduledBriefing && h.push.pushGradingOn()}
+			scheduledBriefing: from == assistantwire.AssistantID && n.Asked && n.ScheduledBriefing && h.push.pushGradingOn(),
+			unverifiedP0:      n.UnverifiedP0}
 		if assistantwire.PushLinkOK(n.Link) {
 			policy.link = n.Link // anything else is dropped: the push opens what it would without one
 		}
@@ -1339,16 +1340,14 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 				done: true, track: n.Track, gateClass: n.GateClass, scheduledBriefing: from == assistantwire.AssistantID && n.ScheduledBriefing && h.push.pushGradingOn()})
 		out = &o
 	case assistantwire.NotifyReply:
-		if held := h.notifyReplyFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, n.RelatedKey); held != "" {
-			out = &pushOutcome{held: held}
-		}
+		o := h.notifyReplyFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, n.RelatedKey)
+		out = &o
 	case assistantwire.NotifyDecide:
 		if n.Todo == nil || n.Todo.ID == "" || n.Todo.AskedAt.IsZero() || n.Todo.Recommend == "" {
 			return nil, errors.New("a decision's push needs its to-do, when it was asked and the option its OK takes")
 		}
-		if held := h.notifyDecideFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, *n.Todo, n.RelatedKey); held != "" {
-			out = &pushOutcome{held: held}
-		}
+		o := h.notifyDecideFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, *n.Todo, n.RelatedKey)
+		out = &o
 	case assistantwire.NotifyHealthWater:
 		return h.notifyHealthWater(from, n)
 	default:

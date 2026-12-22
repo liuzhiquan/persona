@@ -20,7 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/hub/setuproutestest"
+	"github.com/nwverse/persona/server/internal/hub/routeowner/setuproutestest"
 )
 
 // Tests use an in-process assistant and never wait for tools without one.

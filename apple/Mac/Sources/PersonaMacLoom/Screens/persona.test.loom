@@ -194,3 +194,44 @@ test "role pipeline dock scopes non-main chats and sorts multi pipelines by urge
     expect(count(state("todos")) == 2)
     expect(element("pipeline-dock-capsule").exists)
 }
+
+test "main conversation shows an immediate owner decision entry and hides a held briefing decision" {
+    handle("appear")
+    advance(50)
+    set(
+        todos: [
+            ["id": "t-now", "title": "Choose the rollout", "origin": "main-1", "view": ["section": "needs_you", "reason": "owner_decides"]],
+            ["id": "t-held", "title": "Pick the release window", "origin": "main-1", "view": ["section": "needs_you", "reason": "can_wait"]]
+        ]
+    )
+    expect(element("pending-tasks").exists)
+    expect(element("pending-t-now").exists)
+    expect(!element("pending-t-held").exists)
+    tap("pending-open-t-now")
+    expectCall("app.openWeb", args: ["/todos/t-now"], count: 1)
+}
+
+test "main pending entry follows secretary scope and excludes legacy held decisions" {
+    handle("appear")
+    advance(50)
+    set(
+        assistantMain: "main-1",
+        backgroundSupervisor: "bg",
+        leadersKnown: true,
+        activeLeaders: ["lead-x"],
+        todos: [
+            ["id": "t-main", "title": "Main decision", "origin": "main-1", "view": ["section": "needs_you", "reason": "owner_decides"]],
+            ["id": "t-other-direction", "title": "Other direction", "effective_direction_id": "lead-x", "view": ["section": "needs_you", "reason": "owner_decides"]],
+            ["id": "t-ended-direction", "title": "Ended direction", "effective_direction_id": "ended-direction", "view": ["section": "needs_you", "reason": "owner_decides"]],
+            ["id": "t-other-chat", "title": "Other conversation", "origin": "main-2", "view": ["section": "needs_you", "reason": "owner_decides"]],
+            ["id": "t-legacy-held", "title": "Legacy held decision", "origin": "main-1", "supervision": ["state": "needs_user"], "ask": ["outcome": "decide", "for_briefing": true]],
+            ["id": "t-legacy-now", "title": "Legacy immediate decision", "origin": "main-1", "supervision": ["state": "needs_user"], "ask": ["outcome": "decide", "for_briefing": false]]
+        ]
+    )
+    expect(element("pending-t-main").exists)
+    expect(element("pending-t-ended-direction").exists)
+    expect(element("pending-t-legacy-now").exists)
+    expect(!element("pending-t-other-direction").exists)
+    expect(!element("pending-t-other-chat").exists)
+    expect(!element("pending-t-legacy-held").exists)
+}

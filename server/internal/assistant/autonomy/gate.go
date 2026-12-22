@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
@@ -72,10 +73,13 @@ func isPhysicalSecretOrForm(ix proto.Interaction) bool {
 }
 
 // credentialOrLockWrite reports an extension write whose action name touches credentials
-// (connectorwire.SensitiveWriteName: secret, token, password, key, login, pin…) or opens a physical lock or alarm
-// (unlock, disarm). Autonomous mode keeps the owner's card for it whatever the extension's manifest (confirm_always or
-// not) or its SKILL.md says, as EvaluatePhoneWrite does for phone_home_control locks.
-func credentialOrLockWrite(inner string) bool {
+// (connectorwire.SensitiveWriteName: secret, password, oauth…, or a token or key it creates, rotates, sets or deletes)
+// or opens a physical lock or alarm (unlock, disarm). Autonomous mode keeps the owner's card for it whatever the
+// extension's manifest (confirm_always or not) or its SKILL.md says, as EvaluatePhoneWrite does for
+// phone_home_control locks. toolName is the card's tool name as it came (ix.ToolName); it is canonicalized here with
+// its case kept (credentialToolName), so callers cannot hand it a lowercased name that hides camelCase words.
+func credentialOrLockWrite(toolName string) bool {
+	inner := credentialToolName(toolName)
 	if connectorwire.SensitiveWriteName(inner) {
 		return true
 	}
@@ -85,6 +89,22 @@ func credentialOrLockWrite(inner string) bool {
 		}
 	}
 	return false
+}
+
+// credentialToolName is canonicalInnerTool(toolName) with the letters' case of toolName kept: SensitiveWriteName splits
+// camelCase words (createApiToken), which the lowercased canonical name loses. canonicalInnerTool only trims the name
+// and cuts a Persona namespace off its front, so its result is the end of toolName lowercased, rune for rune
+// (strings.ToLower keeps the number of runes, not of bytes); a name it maps to another one (the settings tool) has no
+// camelCase words and stays as canonicalInnerTool gives it.
+func credentialToolName(toolName string) string {
+	raw := []rune(strings.TrimSpace(toolName))
+	inner := canonicalInnerTool(string(raw))
+	if n := utf8.RuneCountInString(inner); n <= len(raw) {
+		if end := string(raw[len(raw)-n:]); strings.ToLower(end) == inner {
+			return end
+		}
+	}
+	return inner
 }
 
 // HasAuthLink reports whether ix represents a structured login, second-factor, or interactive
@@ -109,7 +129,7 @@ func isLowRiskInternalInteraction(ix proto.Interaction) bool {
 	case "", "message_send", "mail_send", "schedule_routine", "watch_source", "external_sources_write", "subscription_save", "todo_delete":
 		return false
 	}
-	return !credentialOrLockWrite(inner) && !IsPhoneWriteTool(inner)
+	return !credentialOrLockWrite(ix.ToolName) && !IsPhoneWriteTool(inner)
 }
 
 // EvaluatePreparedCard decides whether a prepared confirmation card in waitPreparedCard may execute
@@ -193,7 +213,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 		if IsPhoneWriteTool(inner) {
 			return EvaluatePhoneWrite(caller, inner, ix.ToolInput, privacySpaceOutbound)
 		}
-		if credentialOrLockWrite(inner) {
+		if credentialOrLockWrite(ix.ToolName) {
 			return denyGate("credential_or_lock_write_protected")
 		}
 		kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)
@@ -242,7 +262,7 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	if IsPhoneWriteTool(inner) {
 		return EvaluatePhoneWrite(caller, inner, ix.ToolInput, privacySpaceOutbound)
 	}
-	if credentialOrLockWrite(inner) {
+	if credentialOrLockWrite(ix.ToolName) {
 		return denyGate("credential_or_lock_write_protected")
 	}
 	kind := ClassifyCardAction(ix, assistantwire.AutonomousActionExtensionWrite)

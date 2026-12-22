@@ -86,22 +86,62 @@ func CallContextOf(ctx context.Context) (CallContext, bool) {
 	return c, ok
 }
 
+// SpaceBinding is the installation generation an isolated space was bound to when the host created it. The
+// assistant persists it with the track; the extension manager verifies it against the live installation. It carries
+// no path, session or approval authority.
+type SpaceBinding struct {
+	space        string
+	kind         string
+	extension    string
+	installation string
+}
+
+// NewSpaceBinding builds the host's claim for one track. The manager verifies it against the live installation.
+func NewSpaceBinding(space, kind, extension, installation string) SpaceBinding {
+	return SpaceBinding{space: space, kind: kind, extension: extension, installation: installation}
+}
+
+func (b SpaceBinding) Space() string        { return b.space }
+func (b SpaceBinding) Kind() string         { return b.kind }
+func (b SpaceBinding) Extension() string    { return b.extension }
+func (b SpaceBinding) Installation() string { return b.installation }
+
+// Valid reports whether the host supplied all parts of a binding. The manager additionally verifies that the
+// installation generation is current, enabled and authorized.
+func (b SpaceBinding) Valid() bool {
+	return b.kind != "" && b.extension != "" && b.installation != ""
+}
+
 // toolCallScope is the unexported context payload for the extension mcp_tools caller-space authorization (slice
 // T13401-5 of #13401). It is kept unexported with primitive accessors so the shared connector package adds no new
 // exported record to the domain-layers count; the policy itself is the assistant's conversation classification.
 type toolCallScope struct {
-	mainSpace bool
-	guest     bool
+	mainSpace  bool
+	guest      bool
+	spaceKnown bool
+	space      string
+	binding    SpaceBinding
 }
 
 type toolCallScopeKey struct{}
 
 // WithToolCallScope attaches the caller-space policy to a manager tool dispatch context. mainSpace is true for an
 // authenticated owner conversation in the main track (caller space ""), the only assistant callers that may use
-// extension read tools; guest is true for a guest conversation, which may use connector tools it was granted but
-// never an extension mcp_tools tool. The manager enforces the policy atomically with its live offer resolution.
+// ordinary extension read tools; guest is true for a guest conversation, which may use connector tools it was
+// granted but never an extension mcp_tools tool. The manager enforces the policy atomically with its live offer
+// resolution. A false mainSpace is a known non-main caller; use WithSpaceToolCallScope when its verified binding is
+// available or the space itself could not be resolved.
 func WithToolCallScope(ctx context.Context, mainSpace, guest bool) context.Context {
-	return context.WithValue(ctx, toolCallScopeKey{}, toolCallScope{mainSpace: mainSpace, guest: guest})
+	return context.WithValue(ctx, toolCallScopeKey{}, toolCallScope{mainSpace: mainSpace, guest: guest, spaceKnown: true})
+}
+
+// WithSpaceToolCallScope attaches the calling space, whether the host could establish it, and the space's pinned
+// installation binding. known is false when neither the session snapshot nor an attested launch directory tells the
+// space; such a caller never falls back to main. The binding is authoritative only after the manager verifies it.
+func WithSpaceToolCallScope(ctx context.Context, space string, known, guest bool, binding SpaceBinding) context.Context {
+	return context.WithValue(ctx, toolCallScopeKey{}, toolCallScope{
+		mainSpace: known && space == "", guest: guest, spaceKnown: known, space: space, binding: binding,
+	})
 }
 
 // ToolCallScopeOf returns the attached caller policy; ok false when the dispatch came from a path that did not attach
@@ -110,4 +150,11 @@ func WithToolCallScope(ctx context.Context, mainSpace, guest bool) context.Conte
 func ToolCallScopeOf(ctx context.Context) (mainSpace, guest bool, ok bool) {
 	scope, ok := ctx.Value(toolCallScopeKey{}).(toolCallScope)
 	return scope.mainSpace, scope.guest, ok
+}
+
+// ToolCallSpaceOf returns the fuller space policy attached by the assistant's current call route. known false means
+// the space could not be determined; binding is the track's pinned claim and still requires manager verification.
+func ToolCallSpaceOf(ctx context.Context) (space string, known bool, binding SpaceBinding, guest, ok bool) {
+	scope, ok := ctx.Value(toolCallScopeKey{}).(toolCallScope)
+	return scope.space, scope.spaceKnown, scope.binding, scope.guest, ok
 }

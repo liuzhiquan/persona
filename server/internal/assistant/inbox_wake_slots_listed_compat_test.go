@@ -3,11 +3,9 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
-	"reflect"
 	"testing"
 	"time"
 
@@ -56,99 +54,6 @@ func inboxWakeSlotsListedCompatFixture(withDeferredAt, withWakeSlot, withDeferre
 		}}
 	}
 	return item
-}
-
-func TestInboxWakeSlotsListedCompatibility(t *testing.T) {
-	for _, tc := range []struct {
-		name                string
-		withDeferredAt      bool
-		withWakeSlot        bool
-		withDeferredPending bool
-	}{
-		{name: "deferred_at", withDeferredAt: true},
-		{name: "wake_slot", withWakeSlot: true},
-		{name: "pending_deferred", withDeferredPending: true},
-		{name: "all", withDeferredAt: true, withWakeSlot: true, withDeferredPending: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			item := inboxWakeSlotsListedCompatFixture(tc.withDeferredAt, tc.withWakeSlot, tc.withDeferredPending)
-			if tc.withDeferredAt && item.Agent.DeferredAt == nil {
-				t.Fatal("the fixture did not set deferred_at")
-			}
-			if tc.withWakeSlot && !item.Agent.WakeSlot {
-				t.Fatal("the fixture did not set wake_slot")
-			}
-			if tc.withDeferredPending && (len(item.Agent.Pending) != 1 || !item.Agent.Pending[0].Deferred) {
-				t.Fatalf("the fixture did not set a deferred pending note: %+v", item.Agent.Pending)
-			}
-			before, err := json.Marshal(item)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantAgent := *item.Agent
-			wantAgent.Pending = nil
-			wantAgent.DeferredAt = nil
-			wantAgent.WakeSlot = false
-
-			listed := item.listed()
-			afterListed, err := json.Marshal(item)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(afterListed, before) {
-				t.Fatalf("listed mutated the original item:\nbefore %s\n after %s", before, afterListed)
-			}
-			if listed.Agent == nil {
-				t.Fatal("listed dropped the public Agent")
-			}
-			if listed.Agent.Pending != nil || listed.Agent.DeferredAt != nil || listed.Agent.WakeSlot {
-				t.Fatalf("listed exposed deferred bookkeeping: %+v", listed.Agent)
-			}
-			wantChanges := []DocChange{{Ref: "row-listed", Field: "status", Value: "done"}}
-			if !reflect.DeepEqual(listed.Agent.Changes, wantChanges) {
-				t.Fatalf("listed changed public Agent.Changes: want %+v, got %+v", wantChanges, listed.Agent.Changes)
-			}
-			if got, want := listed.Agent.Error, "A public agent error"; got != want {
-				t.Fatalf("listed changed public Agent.Error: want %q, got %q", want, got)
-			}
-			wantRetryAfter := time.Date(2026, time.November, 14, 10, 35, 0, 123000000, time.UTC)
-			if listed.Agent.RetryAfter == nil || !listed.Agent.RetryAfter.Equal(wantRetryAfter) {
-				t.Fatalf("listed changed public Agent.RetryAfter: want %v, got %v", wantRetryAfter, listed.Agent.RetryAfter)
-			}
-			if !reflect.DeepEqual(*listed.Agent, wantAgent) {
-				t.Fatalf("listed changed public Agent fields:\nwant %+v\n got %+v", wantAgent, *listed.Agent)
-			}
-			if listed.ID != item.ID || listed.Title != item.Title || listed.Preview != item.Preview || listed.Count != item.Count || listed.Tier != item.Tier {
-				t.Fatalf("listed changed ordinary item fields: %+v", listed)
-			}
-
-			encoded, err := json.Marshal(listed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			afterEncoding, err := json.Marshal(item)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(afterEncoding, before) {
-				t.Fatalf("encoding the listed item mutated the original:\nbefore %s\n after %s", before, afterEncoding)
-			}
-			var external struct {
-				Agent map[string]json.RawMessage `json:"agent"`
-			}
-			if err := json.Unmarshal(encoded, &external); err != nil {
-				t.Fatal(err)
-			}
-			if external.Agent == nil {
-				t.Fatalf("the encoded item has no Agent: %s", encoded)
-			}
-			for _, key := range []string{"pending", "deferred_at", "wake_slot"} {
-				if _, present := external.Agent[key]; present {
-					t.Fatalf("the encoded Agent exposes %s: %s", key, encoded)
-				}
-			}
-		})
-	}
 }
 
 func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {

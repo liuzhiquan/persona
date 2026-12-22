@@ -108,7 +108,10 @@ class ModelInheritanceTest {
 
         assertEquals(5, assistantGroup.overrideCount)
         assertEquals(
-            listOf("assistant.main", "assistant.supervise", "meeting.room", "lark.agent", "larkx.guest", "owner_words.progress", "task.morning"),
+            listOf(
+                "assistant.main", "assistant.supervise", "meeting.room", "lark.agent", "larkx.guest", "owner_words.progress",
+                "schedule.default", "health.workout", "task.morning",
+            ),
             assistantGroup.children.map { it.id },
         )
         assertEquals(listOf("schedule"), assistantGroup.readOnlyUses.map { it.id })

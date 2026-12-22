@@ -343,6 +343,8 @@ func TestRegistryCarryAndRestart(t *testing.T) {
 	}
 }
 
+// TestPeerTrustBinaryIdentityAndSubcommand covers PeerTrusted's path check
+// (macOS); peer_linux_test.go covers the running-image check.
 func TestPeerTrustBinaryIdentityAndSubcommand(t *testing.T) {
 	dir := t.TempDir()
 	oldBin := filepath.Join(dir, "v1", "personad")
@@ -367,9 +369,10 @@ func TestPeerTrustBinaryIdentityAndSubcommand(t *testing.T) {
 	}
 	reg.Bind(token, testPane, testSess1, false)
 	peer := func(execPath string, argv []string) bool {
-		return reg.PeerTrusted(token, 4242, newBin,
-			func(int) (string, error) { return execPath, nil },
-			func(int) ([]string, error) { return argv, nil })
+		return reg.PeerTrusted(token, 4242, newBin, Peer{
+			execPath: func(int) (string, error) { return execPath, nil },
+			argv:     func(int) ([]string, error) { return argv, nil },
+		})
 	}
 	for _, tc := range []struct {
 		name     string
@@ -392,6 +395,16 @@ func TestPeerTrustBinaryIdentityAndSubcommand(t *testing.T) {
 			}
 		})
 	}
+	// A different file now at the issued path is not the issued binary.
+	if err := os.Remove(oldBin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldBin, []byte("different image at same path"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if peer(oldBin, []string{oldBin, "mcp"}) {
+		t.Fatal("different file at the issued path trusted")
+	}
 	// An upgrade may delete the old version directory; the recorded path still
 	// authenticates the already running helper process.
 	if err := os.RemoveAll(filepath.Dir(oldBin)); err != nil {
@@ -400,11 +413,15 @@ func TestPeerTrustBinaryIdentityAndSubcommand(t *testing.T) {
 	if !peer(oldBin, []string{oldBin, "mcp"}) {
 		t.Fatal("deleted issuance binary path rejected")
 	}
-	if reg.PeerTrusted(token, 1, newBin, func(int) (string, error) { return newBin, nil }, func(int) ([]string, error) { return []string{newBin, "mcp"}, nil }) {
+	argv := func(int) ([]string, error) { return []string{newBin, "mcp"}, nil }
+	if reg.PeerTrusted(token, 1, newBin, Peer{execPath: func(int) (string, error) { return newBin, nil }, argv: argv}) {
 		t.Fatal("pid <= 1 trusted")
 	}
-	if reg.PeerTrusted(token, 4242, newBin, func(int) (string, error) { return "", os.ErrNotExist }, func(int) ([]string, error) { return []string{newBin, "mcp"}, nil }) {
+	if reg.PeerTrusted(token, 4242, newBin, Peer{execPath: func(int) (string, error) { return "", os.ErrNotExist }, argv: argv}) {
 		t.Fatal("inspection error trusted")
+	}
+	if reg.PeerTrusted(token, 4242, newBin, Peer{argv: argv}) {
+		t.Fatal("peer without a program reader trusted")
 	}
 }
 

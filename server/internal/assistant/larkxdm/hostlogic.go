@@ -1,9 +1,11 @@
 package larkxdm
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -60,6 +62,21 @@ func DecisionCaller() (string, assistantwire.OutsideDecisionSourceKind) {
 // any other transport failure is retryable (the durable pending flag is kept).
 func StopOutcome(err error, retired bool) bool {
 	return err == nil || retired
+}
+
+// StopRevokedGuest runs the bounded session.stop call for a revoked research guest, logging retryable transport failures.
+func StopRevokedGuest(ctx context.Context, machine, session string, stop func(context.Context) error, retired func(error) bool, logf func(string, ...any)) bool {
+	if machine == "" || session == "" {
+		return true
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	err := stop(stopCtx)
+	if StopOutcome(err, retired(err)) {
+		return true
+	}
+	logf("larkx dm: stop revoked guest %s on %s failed (revision checks still fail closed): %v", session, machine, err)
+	return false
 }
 
 // DecodeMemoryList invokes the assistant memory list RPC and returns a name -> content map.

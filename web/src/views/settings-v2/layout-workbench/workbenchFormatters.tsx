@@ -144,13 +144,20 @@ export function formatClients(clients: readonly WorkbenchPlatform[]): string {
 }
 
 export function formatLimitTextFor(region: WorkbenchRegionDef, opt: number): string {
-  return opt === 0
-    ? t(
-        region.id === "core/navigation.sidebar-conversations"
-          ? "settings-ui-layout.limit_all_items"
-          : "settings-ui-layout.limit_unlimited",
-      )
-    : t("settings-ui-layout.limit_unit", { count: opt });
+  if (opt === 0) {
+    if (region.containerKind === "ordered_with_more") {
+      return `${t("settings-ui-layout.limit_all_items")} → ${t("settings-ui-layout.nav_group_more")} (0)`;
+    }
+    return t(
+      region.id === "core/navigation.sidebar-conversations"
+        ? "settings-ui-layout.limit_all_items"
+        : region.id === "core/navigation.mobile-tab-bar" || region.containerKind !== "ordered_pinned"
+          ? "settings-ui-layout.limit_unlimited"
+          : "settings-ui-layout.limit_unit",
+      { count: opt },
+    );
+  }
+  return t("settings-ui-layout.limit_unit", { count: opt });
 }
 
 export function formatManagementLinkTitle(link: WorkbenchManagementLink, assistantName: string): string {

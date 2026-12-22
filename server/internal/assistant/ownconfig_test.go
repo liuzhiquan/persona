@@ -6,18 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 )
 
-// manager.json's supervision_batch_minutes is read with supervise_batch.go's bound, which managerjson_wire.go hands
-// ownconfig: through readOwnConfig and readCommandGatePolicy, the bound reads and one past it does not.
 func TestOwnConfigReadsWithTheSupervisionBatchBound(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
 	for _, minutes := range []int{maxSupervisionBatchMinutes, maxSupervisionBatchMinutes + 1} {
 		if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"assistant":{"supervision_batch_minutes":%d}}`, minutes)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := readOwnConfig(file)
-		_, gateErr := readCommandGatePolicy(file)
+		_, err := ownconfig.Read(file, maxSupervisionBatchMinutes)
+		_, gateErr := ownconfig.ReadCommandGatePolicy(file, maxSupervisionBatchMinutes)
 		if want := minutes <= maxSupervisionBatchMinutes; (err == nil) != want || (gateErr == nil) != want {
 			t.Fatalf("supervision_batch_minutes %d: %v, %v", minutes, err, gateErr)
 		}

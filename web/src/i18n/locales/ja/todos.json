@@ -213,7 +213,6 @@
   "status_parked": "待機中",
   "status_tracking": "追跡中",
   "detail_direction_inherited_picker_hint": "現在は「{name}」から継承しています。適用で明示的に固定するか、別の方向を選択・解除できます。",
-  "notes_label": "メモ",
   "detail_parent_search_aria": "親目標を絞り込む",
   "detail_parent_search_placeholder": "親目標を検索…",
   "detail_parent_search_empty": "一致する親目標がありません。",

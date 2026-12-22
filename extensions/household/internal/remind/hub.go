@@ -14,6 +14,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+
+const (
+	personalTodoItemsPath = "/api/v1/modules/personal-todos/items"
+	legacyTodosPath       = "/api/v1/todos"
 )
 
 // Scopes the hub grants an extension for the reminder.
@@ -76,6 +83,7 @@ func errNoScope(scope string) error {
 type httpError struct {
 	status int
 	body   string
+	raw    []byte
 }
 
 func (e *httpError) Error() string {
@@ -108,7 +116,7 @@ func (h *Hub) call(ctx context.Context, scope, method, path string, body, out an
 		return fmt.Errorf("读 hub 的回复：%w", err)
 	}
 	if resp.StatusCode >= 300 {
-		return &httpError{status: resp.StatusCode, body: clipBytes(oneLine(string(raw)), 200)}
+		return &httpError{status: resp.StatusCode, body: clipBytes(oneLine(string(raw)), 200), raw: raw}
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
@@ -128,6 +136,16 @@ func (h *Hub) Notify(ctx context.Context, n Notice) error {
 	return h.call(ctx, ScopeNotify, http.MethodPost, "/api/v1/notify", body, nil)
 }
 
+// createTodoReply accepts the module's item envelope and the legacy todo envelope.
+type createTodoReply struct {
+	Item struct {
+		ID string `json:"id"`
+	} `json:"item"`
+	Todo struct {
+		ID string `json:"id"`
+	} `json:"todo"`
+}
+
 // CreateTodo creates a to-do and returns the hub's id for it.
 func (h *Hub) CreateTodo(ctx context.Context, t Todo) (string, error) {
 	body := struct {
@@ -135,33 +153,71 @@ func (h *Hub) CreateTodo(ctx context.Context, t Todo) (string, error) {
 		Notes   string `json:"notes"`
 		DueDate string `json:"due_date"`
 	}{Title: t.Title, Notes: t.Notes, DueDate: t.DueDate}
-	var out struct {
-		Todo struct {
-			ID string `json:"id"`
-		} `json:"todo"`
+	var out createTodoReply
+	if err := h.call(ctx, ScopeTodos, http.MethodPost, personalTodoItemsPath, body, &out); err != nil {
+		if !moduleRouteAbsent(err) {
+			return "", err
+		}
+		out = createTodoReply{}
+		if err := h.call(ctx, ScopeTodos, http.MethodPost, legacyTodosPath, body, &out); err != nil {
+			return "", err
+		}
 	}
-	if err := h.call(ctx, ScopeTodos, http.MethodPost, "/api/v1/todos", body, &out); err != nil {
-		return "", err
+	id := out.Item.ID
+	if id == "" {
+		id = out.Todo.ID
 	}
-	if out.Todo.ID == "" {
+	if id == "" {
 		return "", errors.New("hub 没回待办编号")
 	}
-	return out.Todo.ID, nil
+	return id, nil
 }
 
 // createNotMade reports whether err shows that the hub did not make the to-do, so that creating it again cannot
-// duplicate it: a 4xx reply other than 408 (the hub refused it), a 503 (the hub or the assistant is offline; the hub
-// answers 503 only for a request that never reached the assistant) and a failed dial (nothing was sent). Any other
-// failure is an unknown outcome: a 408, another 5xx (the hub's 502 assistant_in_doubt among them), a connection lost
-// after the request went out, or a success reply without a to-do id; the to-do may exist.
+// duplicate it: a 4xx reply other than 408 (the hub refused it), a 503 carrying a token-authentication or proof code
+// that answers before dispatch, and a failed dial (nothing was sent). Any other failure is an unknown outcome: a 408,
+// another 5xx (the hub's 502 assistant_in_doubt among them), assistant_offline (a bus drop can leave a dispatched call's
+// outcome unknown), a generic 503 (the module can commit the item and then fail its post-create read), a connection
+// lost after the request went out, or a success reply without a to-do id; the to-do may exist.
 func createNotMade(err error) bool {
 	var he *httpError
 	if errors.As(err, &he) {
-		return he.status >= 400 && he.status < 500 && he.status != http.StatusRequestTimeout ||
-			he.status == http.StatusServiceUnavailable
+		if he.status >= 400 && he.status < 500 && he.status != http.StatusRequestTimeout {
+			return true
+		}
+		return he.status == http.StatusServiceUnavailable && preDispatchUnavailable(he)
 	}
 	var oe *net.OpError
 	return errors.As(err, &oe) && oe.Op == "dial"
+}
+
+// preDispatchUnavailable recognizes the hub's 503 refusals from token
+// authentication and request-proof checks, all of which answer before the
+// request is dispatched. assistant_offline is deliberately absent: after a bus
+// drop it can wrap errBusDropped for a call that was already sent, so it does
+// not prove that the item was not created. The code alone is not enough when
+// the body also says delivery is unknown; an uncoded or generic 503 is likewise
+// uncertain.
+func preDispatchUnavailable(he *httpError) bool {
+	raw := he.raw
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte(he.body)
+	}
+	var body struct {
+		Code      string `json:"code"`
+		Delivered string `json:"delivered"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Delivered == "unknown" {
+		return false
+	}
+	switch body.Code {
+	case "manager_offline", // the manager named by the request proof is away
+		"manager_unreachable",     // a manager did not answer the token authorization query
+		"token_store_unavailable": // token verification failed before dispatch
+		return true
+	default:
+		return false
+	}
 }
 
 // DoneTodo marks a to-do done. A to-do the hub no longer has (404) is not an error.
@@ -169,12 +225,36 @@ func (h *Hub) DoneTodo(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("待办编号是空的")
 	}
-	err := h.call(ctx, ScopeTodos, http.MethodPatch, "/api/v1/todos/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	err := h.call(ctx, ScopeTodos, http.MethodPatch, personalTodoItemsPath+"/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	if moduleRouteAbsent(err) {
+		err = h.call(ctx, ScopeTodos, http.MethodPatch, legacyTodosPath+"/"+url.PathEscape(id), map[string]bool{"done": true}, nil)
+	}
 	var he *httpError
 	if errors.As(err, &he) && he.status == http.StatusNotFound {
 		return nil
 	}
 	return err
+}
+
+// moduleRouteAbsent distinguishes an unregistered personal-todos route (an older hub or a switched-off
+// module) from the module's own missing/hidden item: its 404 handler writes the plain status text, while
+// the hub's unmatched-route answers are the standard JSON error, net/http's page-not-found text, or the
+// extension authorizer's permission_denied refusal for a pattern outside its route table.
+func moduleRouteAbsent(err error) bool {
+	var he *httpError
+	if !errors.As(err, &he) {
+		return false
+	}
+	raw := he.raw
+	if raw == nil {
+		raw = []byte(he.body)
+	}
+	// The module answers a missing or hidden item with exactly the status text; that is a business 404
+	// and must never be replayed as a legacy write.
+	if he.status == http.StatusNotFound && strings.TrimSpace(string(raw)) == http.StatusText(http.StatusNotFound) {
+		return false
+	}
+	return ext.ExtensionRouteAbsent(he.status, "", "", raw)
 }
 
 // unwrapURL drops the request URL from a transport error, so the message does not repeat the address.

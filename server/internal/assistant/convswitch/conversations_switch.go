@@ -52,6 +52,7 @@ const (
 	ReasonUnknown          = "unknown"
 	ReasonBlocked          = "blocked"
 	ReasonStateUnavailable = "state_unavailable"
+	ReasonVisitorSession   = "visitor_switch_unsupported"
 )
 
 // ConversationSwitchItem is one conversation's switch in a batch: its before-image, its target and how it went.
@@ -118,12 +119,13 @@ type ConversationSwitchState struct {
 
 // ConversationSwitchReport is what the tool and the routes answer for a batch or a preview.
 type ConversationSwitchReport struct {
-	BatchID   string                   `json:"batch_id,omitempty"`
-	Preview   bool                     `json:"preview,omitempty"`
-	RestoreOf string                   `json:"restore_of,omitempty"`
-	Settled   bool                     `json:"settled"`
-	Note      string                   `json:"note,omitempty"`
-	Items     []ConversationSwitchItem `json:"items"`
+	BatchID         string                   `json:"batch_id,omitempty"`
+	Preview         bool                     `json:"preview,omitempty"`
+	RestoreOf       string                   `json:"restore_of,omitempty"`
+	Settled         bool                     `json:"settled"`
+	SkippedVisitors int                      `json:"skipped_visitors,omitempty"`
+	Note            string                   `json:"note,omitempty"`
+	Items           []ConversationSwitchItem `json:"items"`
 }
 
 type conversationSwitchBook struct {
@@ -399,6 +401,22 @@ func (s *Component) PlanItem(ctx context.Context, state ConversationSwitchState,
 	return s.planItem(ctx, state, s.host.ConversationSwitch(), machine, id, target, freshSegment, require, resolve)
 }
 
+func visitorSwitchNeedsNewSegmentOrLauncher(decl models.ExecDecl, before, target models.ConversationExecution, freshSegment bool) bool {
+	if freshSegment {
+		return true
+	}
+	if target.Machine != "" && before.Machine != "" && target.Machine != before.Machine {
+		return true
+	}
+	if target.Launcher != "" && before.Launcher != "" && target.Launcher != before.Launcher {
+		return true
+	}
+	if target.Launcher != "" && decl.ClassifySwitch(before, decl.NormalExecution(target)) == models.SwitchHandoff {
+		return true
+	}
+	return false
+}
+
 func (s *Component) planItem(ctx context.Context, state ConversationSwitchState, switches ConversationSwitch, machine, id string, target models.ConversationExecution, freshSegment bool, require *models.ConversationExecution, resolve Resolver) ConversationSwitchItem {
 	item := ConversationSwitchItem{Machine: machine, ConversationID: id, Target: target, FreshSegment: freshSegment}
 	refuse := func(reason string) ConversationSwitchItem {
@@ -429,6 +447,10 @@ func (s *Component) planItem(ctx context.Context, state ConversationSwitchState,
 		// advanceLogicalConversation inherits the source permission mode when omitted;
 		// record that same effective mode so restore_batch_id's fence matches the prepared segment.
 		item.Target.PermissionMode = cmp.Or(item.Target.PermissionMode, item.Before.PermissionMode)
+	}
+	if source.Visitor() && visitorSwitchNeedsNewSegmentOrLauncher(s.host.Models().ExecDecl(ctx), item.Before, item.Target, item.FreshSegment) {
+		item.Outcome, item.Code, item.Reason = Refused, ReasonVisitorSession, s.host.Refusal(ctx, ReasonVisitorSession).Error()
+		return item
 	}
 	if source.pending.id != "" {
 		return refuse("another logical switch is still running")
@@ -610,6 +632,16 @@ func ActionableItems(items []ConversationSwitchItem) int {
 	return n
 }
 
+func skippedVisitorCount(items []ConversationSwitchItem) int {
+	n := 0
+	for _, item := range items {
+		if item.Outcome == Refused && item.Code == ReasonVisitorSession {
+			n++
+		}
+	}
+	return n
+}
+
 func conversationSwitchSummary(items []ConversationSwitchItem, a ConversationsSwitchArgs) string {
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
@@ -620,6 +652,9 @@ func conversationSwitchSummary(items []ConversationSwitchItem, a ConversationsSw
 				lines = append(lines, fmt.Sprintf("%s · %s → %s/%s", item.Machine, item.ConversationID, item.Target.Launcher, cmp.Or(item.Target.Model, "launcher default")))
 			}
 		}
+	}
+	if skipped := skippedVisitorCount(items); skipped > 0 {
+		lines = append(lines, fmt.Sprintf("Skipped %d visitor session(s) (visitor sessions cannot switch launchers).", skipped))
 	}
 	if a.RestoreBatchID != "" {
 		return "Restore batch " + a.RestoreBatchID + "\n\n" + strings.Join(lines, "\n")
@@ -820,15 +855,22 @@ func (item ConversationSwitchItem) EpochAfter() int64 {
 	return item.ExpectedEpoch + 1
 }
 
-func conversationSwitchReportNote(batchID string, preview, settled bool, items []ConversationSwitchItem) string {
+func conversationSwitchReportNote(batchID string, preview, settled bool, items []ConversationSwitchItem, skippedVisitors int) string {
 	if preview {
+		if skippedVisitors > 0 {
+			return fmt.Sprintf("Skipped %d visitor session(s) (visitor sessions cannot switch launchers).", skippedVisitors)
+		}
 		return ""
+	}
+	skipSuffix := ""
+	if skippedVisitors > 0 {
+		skipSuffix = fmt.Sprintf(" Skipped %d visitor session(s) (visitor sessions cannot switch launchers).", skippedVisitors)
 	}
 	if !settled {
 		if batchID != "" {
-			return fmt.Sprintf("Switch is still in progress (settled: false). If this conversation is queued, finish this turn. Check batch_id %q for settled: true before confirming completion.", batchID)
+			return fmt.Sprintf("Switch is still in progress (settled: false). If this conversation is queued, finish this turn. Check batch_id %q for settled: true before confirming completion.%s", batchID, skipSuffix)
 		}
-		return "Switch is still in progress (settled: false). Switching or queued items are not complete yet."
+		return "Switch is still in progress (settled: false). Switching or queued items are not complete yet." + skipSuffix
 	}
 	switched, refused := 0, 0
 	for _, item := range items {
@@ -840,8 +882,15 @@ func conversationSwitchReportNote(batchID string, preview, settled bool, items [
 		}
 	}
 	switch {
+	case refused > 0 && switched == 0 && skippedVisitors > 0:
+		if len(items) == 1 && items[0].Reason != "" {
+			return items[0].Reason
+		}
+		return fmt.Sprintf("Skipped %d visitor session(s); no conversations switched (visitor sessions cannot switch launchers).", skippedVisitors)
 	case refused > 0 && switched == 0:
 		return "Switch settled with no conversations switched; check each item's reason."
+	case refused > 0 && skippedVisitors > 0:
+		return fmt.Sprintf("Switch settled with partial results: skipped %d visitor session(s) (visitor sessions cannot switch launchers); check each item's outcome and reason.", skippedVisitors)
 	case refused > 0:
 		return "Switch settled with partial results; check each item's outcome and reason."
 	default:
@@ -867,13 +916,15 @@ func newConversationSwitchReport(batchID, restoreOf string, preview bool, items 
 		}
 	}
 	settled := ItemsSettled(out)
+	skippedVisitors := skippedVisitorCount(out)
 	return ConversationSwitchReport{
-		BatchID:   batchID,
-		Preview:   preview,
-		RestoreOf: restoreOf,
-		Settled:   settled,
-		Note:      conversationSwitchReportNote(batchID, preview, settled, out),
-		Items:     out,
+		BatchID:         batchID,
+		Preview:         preview,
+		RestoreOf:       restoreOf,
+		Settled:         settled,
+		SkippedVisitors: skippedVisitors,
+		Note:            conversationSwitchReportNote(batchID, preview, settled, out, skippedVisitors),
+		Items:           out,
 	}
 }
 

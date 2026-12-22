@@ -71,6 +71,15 @@ describe("task wait information", () => {
       request.method === "PATCH" && request.body === JSON.stringify({ done: true }))).toBe(true);
   });
 
+  it("opens the task it waits for with the same manager, as another one may have a task of that id", async () => {
+    const wait = { kind: "todo_handoff", handoff_todo_id: "shared-id", waiting_on: "Release verification" };
+    await render(makeTodo(undefined, { manager: "release-manager", wait }));
+    const link = () => new URL(host.querySelector<HTMLAnchorElement>("a[data-wait-target]")!.getAttribute("href")!, location.origin).searchParams;
+    expect([link().get("id"), link().get("manager")]).toEqual(["shared-id", "release-manager"]);
+    await render(makeTodo(undefined, { wait }));
+    expect([link().get("id"), link().get("manager")]).toEqual(["shared-id", null]);
+  });
+
   it("shows both confirmed handoffs in the tray and the same receiving to-do in the detail", async () => {
     const at = new Date(NOW - 61 * 60_000).toISOString();
     const until = new Date(NOW + 60 * 60_000).toISOString();

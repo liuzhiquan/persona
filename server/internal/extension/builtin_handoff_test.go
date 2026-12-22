@@ -85,7 +85,7 @@ func TestBuiltinHandoffPreservesOwnerStateAndRollback(t *testing.T) {
 		}
 	}
 	check(r, p, SourceInstalled)
-	if !p.Record.BuiltinPredecessor || !p.Record.VerifiedBuiltinPredecessor() || !slices.Equal(p.Record.Granted.Network, []string{"notes.example.com"}) {
+	if !p.Record.BuiltinPredecessor || !p.Record.VerifiedBuiltinPredecessor() || !p.Record.LegacyDataOwner || !p.Record.VerifiedLegacyDataOwner() || !slices.Equal(p.Record.Granted.Network, []string{"notes.example.com"}) {
 		t.Fatalf("missing provider identity or grants: %+v", p.Record)
 	}
 	if _, err := r.UpgradePlan(ctx, id, pv.ID, pv.Digest, nil, "test"); err == nil {
@@ -104,6 +104,9 @@ func TestBuiltinHandoffPreservesOwnerStateAndRollback(t *testing.T) {
 	}
 	next := start()
 	check(next, next.Snapshot(id), SourceInstalled)
+	if !next.Snapshot(id).Record.VerifiedLegacyDataOwner() {
+		t.Fatal("durable legacy ownership did not survive restart")
+	}
 	back, err := next.Rollback(ctx, id, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +172,11 @@ func TestBuiltinHandoffIndeterminateFreshInstall(t *testing.T) {
 	row := next.Snapshot(m.ID).Record
 	if !row.BuiltinPredecessor || !row.Enabled || row.Source != SourceInstalled || !slices.Equal(row.DisabledContributions, m.StartsOff(nil, nil)) {
 		t.Fatalf("unexpected restart state: %+v", row)
+	}
+	// There was no persisted built-in row to inherit from. The predecessor marker still supports rollback, but it
+	// is not proof of ownership of the old global data after restart.
+	if row.LegacyDataOwner || row.VerifiedLegacyDataOwner() {
+		t.Fatalf("memory-shell handoff inherited legacy data: %+v", row)
 	}
 	if _, err := next.Rollback(t.Context(), m.ID, "test"); err != nil {
 		t.Fatal(err)

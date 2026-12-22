@@ -115,7 +115,33 @@ func (k *KBDoc) readSelectiveMetaLocked(rid string) (*Recording, []byte, error) 
 // is recovered at Store open. An IdempotencyKey replays the original receipt
 // for the identical request; a reused key with a different digest conflicts.
 // The caller holds no lock.
-func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc.CommitReceipt, err error) {
+//
+// commitInput is the in-process commit envelope. Embedding the public
+// kbdoc.Commit keeps its JSON and SDK contract unchanged; Aux contains only
+// host-private document kinds that the public commit cannot name.
+type commitInput struct {
+	kbdoc.Commit
+	Aux []AuxChange
+}
+
+// CommitDomain is the public commit entry point with no auxiliary changes.
+func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	return k.commitDomain(ctx, commitInput{Commit: c})
+}
+
+// CommitWithAux commits c and controlled auxiliary documents in one journaled
+// group. The caller holds no lock. This is the host meetingbook integration
+// point for writing meeting.json and speaker_turns.json atomically.
+func (k *KBDoc) CommitWithAux(ctx context.Context, c kbdoc.Commit, aux []AuxChange) (receipt kbdoc.CommitReceipt, err error) {
+	return k.commitDomain(ctx, commitInput{Commit: c, Aux: aux})
+}
+
+func (k *KBDoc) commitDomain(ctx context.Context, in commitInput) (receipt kbdoc.CommitReceipt, err error) {
+	c := in.Commit
+	aux, err := normalizeAuxChanges(in.Aux)
+	if err != nil {
+		return kbdoc.CommitReceipt{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return kbdoc.CommitReceipt{}, err
 	}
@@ -138,6 +164,11 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 	)
 	if c.IdempotencyKey != "" {
 		digest, err = kbdocCommitDigest(c)
+		if err != nil || len(aux) > 0 {
+			// Aux bytes are part of the request fingerprint even though the
+			// public kbdoc.Commit type intentionally does not carry them.
+			digest, err = kbdocCommitInputDigest(c, aux)
+		}
 		if err != nil {
 			return kbdoc.CommitReceipt{}, kbdocInvalid("idempotency_key", "request could not be fingerprinted")
 		}
@@ -272,8 +303,12 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 	// From here on every mutation is covered by the group journal: any error
 	// rolls the whole commit back to the pre-commit snapshot. The journal is
 	// removed only after the idempotency record and every file are durable.
-	group, err := beginKBDocCommitGroup(st, rid, kbdocCommitTouchedFiles(c, coreChanged))
+	group, err := beginKBDocCommitGroupWithAux(st, rid, kbdocCommitTouchedFilesWithAux(c, coreChanged, aux), aux)
 	if err != nil {
+		var docErr *kbdoc.Error
+		if errors.As(err, &docErr) {
+			return kbdoc.CommitReceipt{}, err
+		}
 		return kbdoc.CommitReceipt{}, kbdocStoreError(err)
 	}
 	committed := false
@@ -311,6 +346,17 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 
 	changed := coreChanged
 	var meetingParts []string
+
+	// Controlled host-only documents join the same journaled group. Apply the
+	// speaker timeline before meeting.json, matching the legacy import's order.
+	auxSpeakers := false
+	if len(aux) > 0 {
+		auxSpeakers, err = k.applyAuxChanges(rid, aux)
+		if err != nil {
+			return kbdoc.CommitReceipt{}, err
+		}
+		changed = true
+	}
 
 	// Auxiliary whole-document parts. These are the same files the existing
 	// writers produce; minutes keeps its json+md pair through the Core helper.
@@ -480,6 +526,10 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (receipt kbdoc
 	}
 	if len(meetingParts) > 0 {
 		k.e.meetingChanged(rid, meetingParts)
+	}
+	if auxSpeakers {
+		k.e.meetingChanged(rid, []string{PartSpeakers})
+		st.notify(KindRecording, rid, "summary")
 	}
 	return receipt, nil
 }

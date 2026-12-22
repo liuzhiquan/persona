@@ -20,6 +20,7 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 		{ID: "00000000-0000-4000-8000-000000000201", ExerciseID: exercise.ID, Weight: 40, Reps: 10, At: at.Add(10 * time.Minute)},
 		{ID: "00000000-0000-4000-8000-000000000202", ExerciseID: exercise.ID, Weight: 35, Reps: 12, At: at.Add(11 * time.Minute)},
 		{ID: "00000000-0000-4000-8000-000000000203", ExerciseID: exercise.ID, Weight: 30, Reps: 14, At: at.Add(12 * time.Minute)},
+		{ID: "00000000-0000-4000-8000-000000000204", ExerciseID: exercise.ID, Weight: 20, Reps: 20, At: at.Add(48 * time.Hour)},
 	}
 	if _, err := d.HealthStrengthSetAdd(ctx, sets); err != nil {
 		t.Fatal(err)
@@ -33,7 +34,7 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 		t.Fatalf("undo: %+v %v", undone, err)
 	}
 
-	var seenWorkout, seenUndo bool
+	var seenWorkout, seenUndo, seenUnlinked bool
 	var after int64
 	pages := 0
 	for {
@@ -57,8 +58,16 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 			}
 			if row.WorkoutID != nil && *row.WorkoutID == workout.ID {
 				seenWorkout = true
-				if row.WorkoutStart == nil || !row.WorkoutStart.Equal(workout.Start) || row.WorkoutEnd == nil {
+				if row.WorkoutStart.IsZero() || !row.WorkoutStart.Equal(workout.Start) || row.WorkoutEnd.IsZero() {
 					t.Fatalf("workout window missing: %+v", row)
+				}
+			}
+			if row.WorkoutID == nil {
+				if !row.WorkoutStart.IsZero() || !row.WorkoutEnd.IsZero() {
+					t.Fatalf("unlinked set has a workout window: %+v", row)
+				}
+				if row.ID == sets[3].ID {
+					seenUnlinked = true
 				}
 			}
 			if row.ID == sets[1].ID && row.DeletedAt != nil {
@@ -67,8 +76,8 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 		}
 		after = page[len(page)-1].Seq
 	}
-	if pages < 2 || !seenWorkout || !seenUndo {
-		t.Fatalf("pages=%d workout=%v undo=%v", pages, seenWorkout, seenUndo)
+	if pages < 2 || !seenWorkout || !seenUndo || !seenUnlinked {
+		t.Fatalf("pages=%d workout=%v undo=%v unlinked=%v", pages, seenWorkout, seenUndo, seenUnlinked)
 	}
 	var installations int
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM plugins`).Scan(&installations); err != nil {

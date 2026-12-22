@@ -502,6 +502,18 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     timeline from layout and recommendation, and the Hub answers 503 `ui_placements_unavailable` when the owner
     cannot serve it. It shares the revision and invalidations with `ui_placements_v1`, and adoption uses the
     selected view's recommendation digest.
+  - `ui_placements_composer_slots_v1` only beside `ui_placements_entry_presentation_v1` and `ui_placements_v1`,
+    while the same live connection of the public layout owner names it in its `manager.hello` capabilities; the
+    default Manager's list and extension reports cannot add it (#28869). Clients that want the left and right
+    composer positions send `?view=ui_placements_entry_presentation_v1&composer_slots=1` on public GET and PATCH of
+    `/api/v1/navigation/placements`; the parameter is accepted only as `composer_slots=1`, only on the public route,
+    and only together with the entry-presentation view. Without it the same view keeps the original
+    `in-composer`/`bottom-bar` recommendation and response, so older clients keep their previous placement behavior.
+    The stored row still uses one canonical composer model: a legacy `in-composer` write keeps its deterministic
+    left/right interpretation, and reads never rewrite the row. The Hub answers 503 `ui_placements_unavailable` when
+    the owner cannot serve the negotiation, while an invalid query or a private-route request is an invalid
+    operation. Revision and invalidations are shared with the entry-presentation view, and adoption uses the
+    composer-slots recommendation's own digest.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `starred_messages` means the hub relays the starred-message routes. Clients load the index only after seeing the feature. A selected assistant from before those routes answers 404.
@@ -3100,7 +3112,7 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET | `/api/v1/assistant/health/archive/status` | `{enabled,revision,high_water,live,deleted,types,streams}`: totals per type and each phone install's progress. Full role or scope `health.archive.read`. |
 | GET / PUT | `/api/v1/assistant/health/archive/settings` | `{enabled,revision}`, off by default; PUT (full role only) with the revision read, 409 `revision_conflict` with `settings` when it moved. GET also with scope `health.archive.read`. |
 | GET | `/api/v1/assistant/health/history/intake?after=0&limit=200` · `/history/intake/export` | Host-owned intake history that stays mounted when the Health module is off or absent. The page is `{changes:[HealthIntakeRow],next,has_more}` with decimal-string `next`, ascending `seq` and undo tombstones. Export streams the same records as NDJSON, using `limit` as its read batch size and `after` to resume after the last exported `seq`. Full credential only; no extension or scoped-health scope. See "Health history without the module". |
-| GET | `/api/v1/assistant/health/history/strength?after=0&limit=200` · `/history/strength/export` | Strength set changes and undo tombstones, same page/export contract as intake. Each record adds `exercise_name`, `workout_start` and `workout_end` when available; `exercise` remains the exercise ID. Full credential only; no extension or scoped-health scope. |
+| GET | `/api/v1/assistant/health/history/strength?after=0&limit=200` · `/history/strength/export` | Strength set changes and undo tombstones, same page/export contract as intake. Each record adds `exercise_name`; when the set has a linked workout it also adds `workout_start` and `workout_end` as RFC 3339 UTC timestamps (both omitted otherwise). `exercise` remains the exercise ID. Full credential only; no extension or scoped-health scope. |
 | GET | `/api/v1/assistant/health/history/samples?after=0&limit=200&types=` · `/history/samples/export` | Raw sample changes and tombstones from the legacy archive, same cursor and NDJSON export contract. `types` is an optional comma-separated type allow-list (at most 200 names). Full credential or scope `health.archive.read`; that scope does not open the intake or strength history routes. |
 | GET / PUT | `/api/v1/assistant/history` | Full role only. GET returns `{enabled,stats:{conversations,items,payload_bytes,summary_bytes,incomplete}}`; PUT requires `{enabled:boolean}`. Database-first assistant history defaults to enabled; false rolls reads and collection back to the runtime without deleting data. See `docs/assistant/assistant.md` ("Durable assistant history") |
 | GET | `/api/v1/remote-image?url=&size=` | A picture a reply names by address, fetched, checked and scaled by the manager (`remote_images`); see "Remote images (#9473)" |
@@ -3420,7 +3432,7 @@ sections and do not offer the due grouping.
 
 **Personal To-dos (#24893).** `GET /api/v1/modules/personal-todos/items` carries `due` in the same shape and by the
 same rule for its active items (not done, and not set aside for Someday past now): `todo_ids` are the items' IDs in
-the list. The module computes it in the owner's time zone (`server/internal/modules/personal-todos/due.go`); the
+the list. The module computes it in the owner's time zone (`server/internal/modapi/personal_todos_due.go`); the
 board's buckets and the module's pass the same cases (`spec/fixtures/due-groups/cases.json`). The module has no list
 cache, so a read at `next_boundary` sees the moved buckets. A module from before it omits `due`, and clients keep the
 plain list.

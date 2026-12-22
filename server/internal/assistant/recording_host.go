@@ -3,7 +3,6 @@ package assistant
 // What the recording module asks of the core (internal/recordinghost.Host): recordingHost hands each on to the
 // Service, and holds the parts of the core's work that are only the module's question (attendeeMachine, attendeeRow,
 // turnSettling).
-
 import (
 	"context"
 	"errors"
@@ -80,10 +79,18 @@ type recordingHost struct {
 
 var _ recordinghost.Host = recordingHost{}
 
-func (h recordingHost) Logf(format string, args ...any)            { h.s.logf(format, args...) }
-func (h recordingHost) Handle(pattern string, fn http.HandlerFunc) { h.s.handle(pattern, fn) }
-func (h recordingHost) RunCtx() context.Context                    { return h.s.runCtx() }
-func (h recordingHost) Hello(ctx context.Context) Hello            { return h.s.hello(ctx) }
+func (h recordingHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
+func (h recordingHost) Handle(pattern string, fn http.HandlerFunc) {
+	if wrapped, handled := h.s.knowledge.ResidentRecordingRoute(pattern, fn); handled {
+		if wrapped != nil {
+			h.s.handle(pattern, wrapped)
+		}
+		return
+	}
+	h.s.handle(pattern, fn)
+}
+func (h recordingHost) RunCtx() context.Context         { return h.s.runCtx() }
+func (h recordingHost) Hello(ctx context.Context) Hello { return h.s.hello(ctx) }
 func (h recordingHost) Event(ctx context.Context, ev map[string]any) {
 	h.s.event(ctx, ev)
 }
@@ -112,7 +119,6 @@ func (h recordingHost) MeetingPolicy(ctx context.Context) recordingwire.MeetingP
 func (h recordingHost) RoomWorkTools() []recordinghost.RoomWorkTool {
 	return meetingtools.RoomWorkTools()
 }
-
 func (h recordingHost) MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error) {
 	e, err := h.s.knowledge.Get(ctx)
 	if err != nil {
@@ -139,6 +145,9 @@ func (h recordingHost) PutSetting(ctx context.Context, key string, v any) error 
 }
 
 func (h recordingHost) Notify(ctx context.Context, n Notification) (NotifyResult, error) {
+	if src := recordingwire.CardSource(ctx); src != "" {
+		ctx = withCardLedger(ctx, src, n.SessionID)
+	}
 	return h.s.hub.NotifyRequest(ctx, NotifyRequest{Notification: n})
 }
 func (h recordingHost) NoteCard(ctx context.Context, source string, n Notification, res NotifyResult) {

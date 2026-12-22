@@ -83,15 +83,24 @@ func newTestService(t *testing.T, f *fakeHub) *Component {
 	return c
 }
 
-func postToneAdapt(t *testing.T, s *Component, body string, headers map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+type toneRouteSource interface {
+	toneComponent() *Component
+}
+
+func (c *Component) toneComponent() *Component { return c }
+
+func (s *styleService) toneComponent() *Component { return s.style }
+
+func postToneAdapt(t *testing.T, source toneRouteSource, body string, headers map[string]string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
+	s := source.toneComponent()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/outbound/adapt-tone", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
-	route := s.host.(toneHost).Route(assistantwire.RouteOutboundAdaptTone)
+	route := s.host.(interface{ Route(string) http.HandlerFunc }).Route(assistantwire.RouteOutboundAdaptTone)
 	if route == nil {
 		t.Fatalf("the component serves no %s", assistantwire.RouteOutboundAdaptTone)
 	}

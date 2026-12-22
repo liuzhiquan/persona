@@ -162,7 +162,7 @@ func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout
 	if restoredRow.Value().Owner.Value() != currentRow.Owner.Value() {
 		return conflict(), nil
 	}
-	receipt := &assistantwire.UIPlacementReceipt{Layout: restoredRow.Value().receipt(current.EntryPresentation)}
+	receipt := &assistantwire.UIPlacementReceipt{Layout: restoredRow.Value().receipt(current.EntryPresentation, current.ComposerSlots)}
 	projectTimelineMembership(&receipt.Layout, current.IncludeTimeline)
 	return Record{
 		EntryPresentation: current.EntryPresentation,

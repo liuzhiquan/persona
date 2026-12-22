@@ -758,6 +758,45 @@ function adoptBindings(snapshot: PublicPlacements, regionId: UIPlacementRegionID
   };
 }
 
+/**
+ * Make the first numeric limit effective on an untouched region. Several runtime projections keep
+ * their bundled fallback while a region has no adopted entries and ignore a limit-only bucket.
+ * Adopting just that initial set with the visibility already displayed preserves the shipped UI.
+ * Existing limit regions keep their original single-leaf writes, and clearing never adopts.
+ */
+export function buildLimitOps(
+  snapshot: PublicPlacements,
+  resolved: ResolvedWorkbenchRegion,
+  limit: number | "unlimited",
+  scope: UIPlacementScope,
+): UIPlacementEdit[] {
+  const regionId = uIPlacementRegionID(resolved.region.id);
+  const untouched = resolved.limit === undefined && !resolved.items.some((row) => row.source === "live");
+  const pending = limit !== "unlimited" && untouched && resolved.region.limitConfig?.defaultLimit === undefined
+    ? resolved.items.filter((row) => row.source === "adoptable" && !row.item.visibilityLocked)
+    : [];
+  const operations: UIPlacementEdit[] = [];
+  if (pending.length) {
+    const recommended = recommendedEntriesAt(snapshot, regionId, scope);
+    operations.push(adoptBindings(snapshot, regionId, pending.map((row) => uIPlacementID(row.item.id))));
+    // Binding adoption seeds the recommended visibility. Preserve only the rows whose shipped or
+    // runtime-gated presentation intentionally differs, instead of overriding every entry.
+    for (const row of pending) {
+      const recommendedVisibility = recommended.get(row.item.id)?.visibility;
+      if (!recommendedVisibility || recommendedVisibility === row.visibility) continue;
+      operations.push({
+        op: "set_visibility",
+        target: { region_id: regionId, id: uIPlacementID(row.item.id) },
+        visibility: row.visibility,
+      });
+    }
+  }
+  operations.push(limit === "unlimited"
+    ? { op: "clear_override", target: { region_id: regionId }, leaf: "limit" }
+    : { op: "set_limit", target: { region_id: regionId }, limit });
+  return operations;
+}
+
 /** Build an atomic adoption batch for a newly recommended entry (with optional explicit visibility). */
 export function buildAdoptEntryOps(
   snapshot: PublicPlacements,

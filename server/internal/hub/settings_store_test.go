@@ -34,14 +34,16 @@ func (s *settingsStore) Setting(_ context.Context, key string, out any) (bool, e
 	return true, json.Unmarshal(b, out)
 }
 
-func (s *settingsStore) PutSetting(_ context.Context, key string, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
+func (s *settingsStore) PutSetting(ctx context.Context, key string, v any) error {
+	return s.PutSettings(ctx, map[string]any{key: v})
+}
+
+func (s *settingsStore) PutSettings(_ context.Context, values map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[key] = b
+	for key, value := range values {
+		s.vals[key], _ = json.Marshal(value)
+	}
 	s.puts++
 	return nil
 }

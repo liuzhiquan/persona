@@ -164,7 +164,7 @@ function DirectionAssignmentDialogView({
       await Promise.resolve(onRefresh()).catch(() => {});
       return;
     }
-    await Promise.allSettled([refreshAssistant(), refreshDirectionTree()]);
+    await Promise.allSettled([refreshAssistant(), refreshDirectionTree({ force: true })]);
   };
 
   const handleOpenDetails = () => {

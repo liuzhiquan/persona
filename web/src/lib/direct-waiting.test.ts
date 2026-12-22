@@ -235,7 +235,14 @@ describe("main conversation direct-user waiting", () => {
       view: { phase: "needs_you", section: "can_wait", reason: "can_wait", rank: 0 },
     });
 
-    expect(directUserWaiting([quietReviewOnly, releasedAgentsNoView, quietCanWait]).map((item) => item.key)).toEqual([
+    const productionHeldDecision = task("held-decision", "follow_up", [], {
+      origin: "dir-lead",
+      supervision: { supervisor: "dir-lead", state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick the release window", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+    });
+
+    expect(directUserWaiting([quietReviewOnly, releasedAgentsNoView, quietCanWait, productionHeldDecision]).map((item) => item.key)).toEqual([
       "task:quiet-review-only",
       "task:released-no-view",
     ]);

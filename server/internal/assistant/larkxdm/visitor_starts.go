@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -543,6 +544,178 @@ func (*Service) StartRequest(params any, start bool) map[string]any {
 	return map[bool]map[string]any{true: p}[err == nil]
 }
 
+// ErrOwnershipUnavailable is returned when visitor-tree ownership cannot be verified (larkxdm.Unsure); callers
+// should retry rather than marking an owner session as a visitor or running a visitor session unrestricted.
+var ErrOwnershipUnavailable = &rpc.Error{
+	Code:    "visitor_ownership_unavailable",
+	Message: "session ownership could not be verified right now; please retry shortly",
+	Data:    json.RawMessage(`{"retryable":true}`),
+}
+
+// ErrNodeNeedsVisitorUpdate is returned when a visitor-tree start or send targets a computer whose Persona build
+// does not announce visitor_isolation_v1.
+var ErrNodeNeedsVisitorUpdate = &rpc.Error{
+	Code:    proto.CodeNodeOutdated,
+	Message: "This computer's Persona needs an update to run visitor sessions.",
+}
+
+// EndorseNodeCall strips any caller-supplied visitor mark and attaches "visitor": true on every node start, send,
+// resume, compact, or content-check RPC that is confirmed to belong to a private-DM visitor's tree (confirmed root
+// non-empty and not Unsure). On session-creating or resume-starting calls, if ownership cannot be verified (Unsure or
+// a KeepStart kept only under startedFrom), it refuses retryably with ErrOwnershipUnavailable rather than launching a
+// visitor unrestricted or permanently marking an owner session as a visitor. On sends to an existing session, when
+// ownership is Unsure it omits "visitor" (mirroring managerOriginDecision) so owner sends continue unmarked while
+// existing visitor sessions stay protected by the node's persisted sticky mark.
+// If the target computer does not support visitor isolation, it refuses with ErrNodeNeedsVisitorUpdate.
+// Narrow guest conversations keep their own guest params and are left untouched.
+func (s *Service) EndorseNodeCall(method string, params any, kept string, visitorOf func(id string) string, supportsVisitor func() bool) (any, error) {
+	if params == nil {
+		return nil, nil
+	}
+	switch method {
+	case "session.start", "session.start.work",
+		assistantwire.DeviceAssistantSend, assistantwire.DeviceAssistantAnswerAgain,
+		assistantwire.DeviceAssistantResumeTurn, assistantwire.DeviceAssistantCompact,
+		"assistant.content", assistantwire.DeviceAssistantWarm, "assistant.segment.prepare",
+		assistantwire.DeviceSessionSend, assistantwire.DeviceSessionSendOnce,
+		proto.MethodSessionSendUnseen, "session.a2a.send", "session.a2a.wake":
+	default:
+		return params, nil
+	}
+	p, isMap := params.(map[string]any)
+	if isMap {
+		delete(p, "visitor")
+	}
+	check := p
+	if !isMap {
+		check = s.StartRequest(params, true)
+	}
+	if check == nil || check["guest"] != nil {
+		return params, nil
+	}
+	// Session-creating and resume-starting calls must refuse retryably on Unsure so a new visitor session never
+	// starts unrestricted and an owner session is never marked as visitor. Existing-session sends omit "visitor" on
+	// Unsure, relying on the node's persisted sticky Visitor mark for visitor sessions.
+	refuseUnsure := method == "session.start" || method == "session.start.work" ||
+		method == assistantwire.DeviceAssistantWarm || method == "assistant.segment.prepare" ||
+		(method == assistantwire.DeviceAssistantSend && (stringField(check, "new_session_id") != "" || stringField(check, "session_id") == ""))
+	visitor := false
+	if kept != "" {
+		if kept == Unsure || strings.HasPrefix(kept, startedFrom) {
+			return params, ErrOwnershipUnavailable
+		}
+		visitor = true
+	} else if visitorOf != nil {
+		for _, key := range [3]string{"session_id", "resume_session_id", "new_session_id"} {
+			if id, _ := check[key].(string); id != "" {
+				root := visitorOf(id)
+				if root == Unsure {
+					if refuseUnsure {
+						return params, ErrOwnershipUnavailable
+					}
+					return params, nil
+				}
+				if root != "" {
+					visitor = true
+					break
+				}
+			}
+		}
+	}
+	if !visitor {
+		return params, nil
+	}
+	if supportsVisitor != nil && !supportsVisitor() {
+		return params, ErrNodeNeedsVisitorUpdate
+	}
+	check["visitor"] = true
+	return check, nil
+}
+
+func stringField(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return strings.TrimSpace(s)
+}
+
+// EndorseSendParams strips any caller-supplied visitor mark and attaches "visitor": true only when root is a
+// confirmed visitor tree (non-empty and not Unsure). On Unsure it omits "visitor" (matching managerOriginDecision and
+// TestGuestRecordUnreadable) so owner sessions are never marked as visitor while existing visitor sessions keep the
+// node's persisted sticky isolation mark.
+func EndorseSendParams(params map[string]any, root string) error {
+	delete(params, "visitor")
+	if root != "" && root != Unsure {
+		params["visitor"] = true
+	}
+	return nil
+}
+
+// EndorseAgentResume strips any caller-supplied visitor mark on agents.start_params and attaches "visitor": true
+// only when resuming a confirmed visitor-tree session. On Unsure it returns ErrOwnershipUnavailable.
+func EndorseAgentResume(params map[string]any, resume string, visitorOf func(string) string) error {
+	delete(params, "visitor")
+	if resume != "" && visitorOf != nil {
+		root := visitorOf(resume)
+		if root == Unsure {
+			return ErrOwnershipUnavailable
+		}
+		if root != "" {
+			params["visitor"] = true
+		}
+	}
+	return nil
+}
+
+// ValidateGuestTools validates guest.tools: one to maxTools trimmed non-empty unique names, each passing allowed.
+func ValidateGuestTools(tools []string, maxTools int, allowed func(name string) bool) error {
+	if len(tools) == 0 || len(tools) > maxTools {
+		return fmt.Errorf("guest.tools: 1 to %d connector tools", maxTools)
+	}
+	seen := map[string]bool{}
+	for i, name := range tools {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			return fmt.Errorf("guest.tools[%d]: empty or repeated", i)
+		}
+		seen[name] = true
+		if !allowed(name) {
+			return fmt.Errorf("guest.tools[%d]: %q is not a connector's tool", i, name)
+		}
+		tools[i] = name
+	}
+	return nil
+}
+
+// RunStartGuest executes the private-DM visitor start sequence (full session or narrow guest with pre-registration,
+// rollback on start error, and session-ID verification).
+func RunStartGuest(fullSession bool, tools []string, startFull func() (string, error), register func([]string) error, startNarrow func([]string) (string, error), drop func(), expectID string) (string, error) {
+	if fullSession {
+		return startFull()
+	}
+	if len(tools) == 0 {
+		tools = []string{ReplyTool}
+	}
+	if err := register(tools); err != nil {
+		return "", err
+	}
+	sid, err := startNarrow(tools)
+	if err != nil {
+		drop()
+		return "", err
+	}
+	if sid != expectID {
+		return "", errors.New("guest session id changed")
+	}
+	return sid, nil
+}
+
+// SessionReusableCheck evaluates whether a visitor session may be reused given archive, deletion, and live state.
+func SessionReusableCheck(archivedDirect, archivedEff, deleted bool, liveErr, missing, present, sessArchived, sessDeleted bool) bool {
+	if archivedDirect || archivedEff || deleted {
+		return false
+	}
+	return SessionLiveReusable(liveErr, missing, present, sessArchived, sessDeleted)
+}
+
 // refused is a start this book does not let be made: the request's fault, not its launcher's (startfailure counts a
 // bad_request as the one attempt's).
 func refused(format string, a ...any) error {
@@ -554,20 +727,26 @@ const startedFrom = "from:"
 
 // VisitorKept is the root of the visitor's tree session is as larkx's books keep it (a full session: itself; one a
 // visitor's start made: its root; one made while that could not be told: startedFrom and where it came from; "" none),
-// or why they cannot be read.
+// or why they cannot be read. A confirmed entry already recorded in the visitor-starts book still holds even when the
+// full-session table cannot be read right now.
 func (s *Service) VisitorKept(ctx context.Context, session string) (string, error) {
-	if full, err := s.FullSession(ctx, session); err != nil || full {
-		return map[bool]string{true: session}[full && err == nil], err
-	} else if s.host == nil || s.host.Store() == nil { // no store, no book: nothing was kept (no visitor's start is made)
-		return "", nil
+	full, fullErr := s.FullSession(ctx, session)
+	if fullErr == nil && full {
+		return session, nil
+	}
+	if s.host == nil || s.host.Store() == nil { // no store, no book: nothing was kept (no visitor's start is made)
+		return "", fullErr
 	}
 	b := &s.starts
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.load(ctx, s.host); err != nil {
-		return "", err
+		return "", cmp.Or(fullErr, err)
 	}
-	return b.book[session], nil
+	if kept := b.book[session]; kept != "" {
+		return kept, nil
+	}
+	return "", fullErr
 }
 
 // keepStart keeps session as root's for good; what is saved is what holds.

@@ -159,7 +159,7 @@ class TaskReportPageTest {
         rule.waitUntil(5_000) { oldStarted.isCompleted }
         rule.runOnIdle { route = TaskReportRoute("new", "r2") }
         rule.waitUntil(5_000) {
-            oldCancelled.isCompleted && rule.onAllNodesWithText("New report").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("New report").fetchSemanticsNodes().isNotEmpty() && oldCancelled.isCompleted
         }
         releaseOld.complete(Unit)
         rule.onNodeWithText("New report").assertIsDisplayed()

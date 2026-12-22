@@ -3,11 +3,8 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // unknownActionError names an action id the minutes (or the recap) don't have; the module checks the ids first.
@@ -72,13 +70,7 @@ func (s *Service) actionTodos(ctx context.Context, list []kb.MinutesAction, acti
 
 // minutesTodoID is the to-do an action of a version of a recording's minutes becomes.
 func minutesTodoID(recording string, version int, action string) string {
-	return actionTodoID("todo_mtg_", recording, version, action)
-}
-
-// actionTodoID is the to-do (prefix, then a hash) an action of a version of a recording's minutes or recap becomes.
-func actionTodoID(prefix, recording string, version int, action string) string {
-	h := sha256.Sum256([]byte(recording + "\x00" + strconv.Itoa(version) + "\x00" + action))
-	return prefix + hex.EncodeToString(h[:8])
+	return recordingwire.MinutesTodoID(recording, version, action)
 }
 
 func minutesTodoTitle(a kb.MinutesAction) string {
@@ -171,7 +163,7 @@ func dedupe(list []string) []string {
 
 // dayRecapTodoID is the to-do an action of a version of a day recording's recap becomes.
 func dayRecapTodoID(recording string, version int, action string) string {
-	return actionTodoID("todo_day_", recording, version, action)
+	return recordingwire.DayRecapTodoID(recording, version, action)
 }
 
 // recapActionLines is what kb_get adds to recap rc of day recording id: each suggested to-do with what became of it,

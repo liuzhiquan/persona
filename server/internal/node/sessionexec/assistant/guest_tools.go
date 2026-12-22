@@ -23,6 +23,10 @@ const GuestMaxTools = 8
 // tools plus scoped work lookups).
 const GuestMaxMeetingTools = 24
 
+// GuestMaxVisitorTools bounds MCP tools forwarded in guest_policy for a visitor
+// full session running on a guest-isolated runtime such as built-in agy.
+const GuestMaxVisitorTools = 128
+
 // Meeting guest built-in tools: read-only web search by default; WebFetch is
 // added only when the hub explicitly grants guest.web_read=true. Local
 // filesystem, shell, edit, agent and skill tools remain stripped.
@@ -32,21 +36,26 @@ const (
 )
 
 // GuestMeeting is the kind of a meeting room conversation; GuestDefault is the
-// canonical runtime guest_policy.kind for non-room guests.
+// canonical runtime guest_policy.kind for non-room guests; GuestVisitor marks a
+// private-DM visitor full session isolated on a guest_isolation-capable runtime.
 const (
 	GuestMeeting = "meeting"
 	GuestDefault = "guest"
+	GuestVisitor = "visitor"
 )
 
 var GuestToolNamePattern = lazyre.New(`^[a-z][a-z0-9_]{0,63}$`)
 
 // CheckGuestToolsForKind validates tools against kind's tool-count limit
-// (GuestMaxMeetingTools for meeting rooms and larkx_dm, GuestMaxTools for all
-// other guest kinds) and checks that every entry is a plain identifier (they go
-// into --allowedTools).
+// (GuestMaxVisitorTools for visitor full sessions, GuestMaxMeetingTools for
+// meeting rooms and larkx_dm, GuestMaxTools for all other guest kinds) and
+// checks that every entry is a plain identifier (they go into --allowedTools).
 func CheckGuestToolsForKind(kind string, tools []string) error {
 	limit := GuestMaxTools
-	if kind == GuestMeeting || kind == "larkx_dm" { // larkx_dm mirrors assistant/larkxdm.GuestKind; same 24 cap
+	switch kind {
+	case GuestVisitor:
+		limit = GuestMaxVisitorTools
+	case GuestMeeting, "larkx_dm": // larkx_dm mirrors assistant/larkxdm.GuestKind; same 24 cap
 		limit = GuestMaxMeetingTools
 	}
 	if len(tools) == 0 || len(tools) > limit {

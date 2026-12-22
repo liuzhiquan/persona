@@ -30,7 +30,7 @@ type autoCompactHost struct{ s *Service }
 var _ autocompact.Host = (*autoCompactHost)(nil)
 
 func (h *autoCompactHost) Call(ctx context.Context, device, method string, params, out any) error {
-	return h.s.call(ctx, device, method, params, out)
+	return h.s.topics().BeforeCall(ctx, device, method, params, out, h.s.call)
 }
 func (h *autoCompactHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
 

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy/cardledger"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -36,7 +37,8 @@ const (
 
 var (
 	// pushesKept and broadcastsKept bound the outbox, each kind on its own: a hub away for long gets the newest.
-	pushesKept     = 1000
+	// pushesKept stays aligned with the card ledger's pending capacity so every queued push can be settled.
+	pushesKept     = cardledger.PendingMax
 	broadcastsKept = 200
 	// outboxBatch and outboxBatchBytes bound one manager.outbox.
 	outboxBatch      = 100
@@ -102,9 +104,16 @@ func (b *BusHub) reportedNow() <-chan struct{} {
 	return r.done
 }
 
-// answered recognizes a final hub refusal. Connection failures and timeouts leave delivery uncertain. The
-// classification lives in the neutral pushrefuse leaf so the recording module calls it directly.
-func answered(err error) bool { return pushrefuse.Answered(err) }
+// answered recognizes a final hub refusal; connection failures, timeouts and retry-asking hub errors stay uncertain.
+func answered(err error) bool {
+	var ce *codedError
+	var re *rpc.Error
+	if (errors.As(err, &ce) && (ce.code == bus.CodeStoreUnavailable || ce.code == assistantwire.CodeTryAgain)) ||
+		(errors.As(err, &re) && (re.Code == bus.CodeStoreUnavailable || re.Code == assistantwire.CodeTryAgain)) {
+		return false
+	}
+	return pushrefuse.Answered(err)
+}
 
 // keep stores a JSON item for replay; false means the caller must report its original error.
 func (b *BusHub) keep(ctx context.Context, id, kind string, body []byte) bool {
@@ -121,6 +130,28 @@ func (b *BusHub) keep(ctx context.Context, id, kind string, body []byte) bool {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboxWrite)
 	defer cancel()
 	if err := o.store.OutboxAdd(wctx, db.OutboxItem{ID: id, Kind: kind, Body: body, CreatedAt: now}, keep, now.Add(-broadcastKeep)); err != nil {
+		b.opts.Logf("outbox: keep %s: %v", id, err)
+		return false
+	}
+	o.waiting.Add(1)
+	b.wakeOutbox()
+	return true
+}
+
+// keepPush stores a queued notification for replay. For a push whose call site tracks the card ledger, its card
+// identity is stored in the same outbox row and transaction as the item, so capacity eviction and replay settlement
+// stay bound to the durable queue even when enqueue fails.
+func (b *BusHub) keepPush(ctx context.Context, id string, n Notification, body []byte) bool {
+	o := b.out
+	if !json.Valid(body) {
+		b.opts.Logf("outbox: %s: not JSON, not kept", id)
+		return false
+	}
+	source, owner := queuedCardIdentity(ctx, n.SessionID)
+	now := time.Now().Round(0)
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboxWrite)
+	defer cancel()
+	if err := o.store.OutboxAdd(wctx, db.OutboxItem{ID: id, Kind: outboxPush, Body: body, CreatedAt: now, CardSource: source, CardOwner: owner}, pushesKept, now.Add(-broadcastKeep)); err != nil {
 		b.opts.Logf("outbox: keep %s: %v", id, err)
 		return false
 	}
@@ -165,7 +196,7 @@ func (b *BusHub) sendPush(ctx context.Context, p NotifyRequest) (NotifyResult, e
 	if o != nil && id != "" {
 		raw, _ = json.Marshal(p.Notification)
 	}
-	if raw != nil && b.queued() && b.keep(ctx, id, outboxPush, raw) {
+	if raw != nil && b.queued() && b.keepPush(ctx, id, p.Notification, raw) {
 		return NotifyResult{OK: true, Queued: true}, nil
 	}
 	var res NotifyResult
@@ -178,7 +209,7 @@ func (b *BusHub) sendPush(ctx context.Context, p NotifyRequest) (NotifyResult, e
 		res, err = buswire.Call(ctx, peer, assistantwire.NotifyMethod, p)
 	}
 	err = busError(err)
-	if err != nil && !answered(err) && raw != nil && b.keep(ctx, id, outboxPush, raw) {
+	if err != nil && !answered(err) && raw != nil && b.keepPush(ctx, id, p.Notification, raw) {
 		return NotifyResult{OK: true, Queued: true}, nil
 	}
 	return res, err
@@ -289,9 +320,10 @@ func (b *BusHub) handOver(ctx context.Context) error {
 		}
 		now := time.Now().Round(0)
 		var send []assistantwire.OutboxItem
-		var stale []string
-		send, stale, after, syncErr, err = reconcile.SelectOutboxBatch(
-			items, now, pushKeep, broadcastKeep, outboxBatchBytes, outboxPush, outboxBroadcast, syncErr,
+		var stale, localDone []string
+		var local []assistantwire.OutboxNotificationResult
+		send, stale, local, localDone, after, syncErr, err = reconcile.SelectOutboxBatch(
+			items, now, pushKeep, broadcastKeep, outboxBatchBytes, outboxPush, outboxBroadcast, b.helloNow().UnverifiedP0Held, syncErr,
 			func() (map[string]bool, error) { return b.activeSourceSyncNotices(ctx, now) },
 			func(n Notification) (Notification, bool) {
 				return n.ForQuestionPreviewHub(b.helloNow(), now, b.service().pendingIx, i18n.PrivateCardReminder)
@@ -302,15 +334,28 @@ func (b *BusHub) handOver(ctx context.Context) error {
 			return err
 		}
 		res, err := b.deliverOutbox(ctx, peer, send)
+		if err := reconcile.SaveOutboxResults(ctx, o.store, res.Notifications); err != nil {
+			return err
+		}
+		results := append(res.Notifications, local...)
 		if s := b.service(); s != nil {
-			if err := s.notifyLog().SettleOutbox(ctx, res.Notifications); err != nil {
+			if err := s.notifyLog().SettleOutbox(ctx, results); err != nil {
+				return err
+			}
+			cards := make(map[string]outboxCard, len(items))
+			for _, it := range items {
+				if it.CardSource != "" {
+					cards[it.ID] = outboxCard{source: it.CardSource, owner: it.CardOwner}
+				}
+			}
+			if err := s.settleCardOutbox(ctx, results, cards); err != nil {
 				return err
 			}
 		}
-		if err := o.store.OutboxDone(ctx, append(stale, res.Done...)); err != nil {
+		if err := o.store.OutboxDone(ctx, append(append(stale, res.Done...), localDone...)); err != nil {
 			return err
 		}
-		for current := o.waiting.Load(); !o.waiting.CompareAndSwap(current, max(0, current-int64(len(stale)+len(res.Done)))); current = o.waiting.Load() {
+		for current := o.waiting.Load(); !o.waiting.CompareAndSwap(current, max(0, current-int64(len(stale)+len(res.Done)+len(localDone)))); current = o.waiting.Load() {
 		}
 		if err != nil {
 			return err

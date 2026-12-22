@@ -192,7 +192,8 @@ func TestLiteralRecordingRouteRequiresExactDeclaration(t *testing.T) {
 		wantDay string
 	}{
 		{"wildcard only", `["PUT /{id}"]`, "core"},
-		{"exact declaration", `["PUT /{id}","PUT /day-audio-upload"]`, "extension"},
+		// The day-audio setting is a resident Core route even when an older manifest still declares it.
+		{"exact declaration", `["PUT /{id}","PUT /day-audio-upload"]`, "core"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newAPIRouteFixture(t, `[{"id":"recordings-write","prefix":"recordings","routes":`+tc.routes+`}]`)

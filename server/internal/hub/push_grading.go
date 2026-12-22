@@ -195,31 +195,18 @@ type pushPolicy struct {
 	// scheduledBriefing marks a scheduled briefing's own delivery (its first-turn notify_user, or the routine's
 	// finished push with its counts), which push grading must let through so the briefing reaches the owner.
 	scheduledBriefing bool
+	// unverifiedP0 marks a model-filled P0 notify_user the manager could not verify as owner-subscribed,
+	// owner-requested or an urgent call; the hub hard-holds it regardless of grading actions or attention mode.
+	unverifiedP0 bool
 	// link is the page the push opens (assistantwire.Notification.Link, checked): the payload carries it as `link`.
 	link string
 	// gateClass is the server-determined decision-rights gate class used when push grading and attention modes are off.
 	gateClass assistantwire.PushGateClass
 }
 
-// decisionGateHeldReason returns the held reason when push grading and owner attention modes are off and
-// the push does not qualify under the default "only ring what needs the owner" gate (owner decisions,
-// owner-subscribed alerts/reminders, or P0).
+// decisionGateHeldReason delegates to the pure pushburst gate so hub and preview share one rule.
 func (p pushPolicy) decisionGateHeldReason() string {
-	if p.system || p.level == assistantwire.LevelP0 {
-		return ""
-	}
-	switch p.gateClass {
-	case assistantwire.PushGateDecision, assistantwire.PushGateSubscribed, assistantwire.PushGateUrgent:
-		return ""
-	case assistantwire.PushGateSilent:
-		return assistantwire.PushHeldDecisionGate
-	}
-	// Empty GateClass (older manager, extension /api/v1/notify, or direct hub caller): fail closed for
-	// explicit notify_user alerts without P0 while preserving cards, done/water alerts, and HTTP /api/v1/notify.
-	if p.kind == assistantwire.NotifyPush && p.asked {
-		return assistantwire.PushHeldDecisionGate
-	}
-	return ""
+	return pushburst.DecisionGateHeldReason(gradingPolicyOf(p))
 }
 
 func levelFor(kind, given string) string { return pushburst.LevelFor(kind, given) }

@@ -1,5 +1,5 @@
 {
-  "description": "Due buckets (#19376): the open to-dos of the To-dos board (server/internal/assistant/todo/duegroups) and the active items of Personal To-dos (server/internal/modules/personal-todos, due.go) split into overdue / due_today / later by the same rule. Both tests read these cases. `zone` is the owner's (\"Local\": the machine's own, a fixed UTC zone named Local); an item with `open: false` is in no bucket; `next_boundary` and `out_zone` are the answer's, \"\" for absent; `json`, when given, is the whole answer.",
+  "description": "Due buckets (#19376): the open to-dos of the To-dos board (server/internal/assistant/todo/duegroups) and the active items of Personal To-dos (server/internal/modapi/personal_todos_due.go) split into overdue / due_today / later by the same rule. Both tests read these cases. `zone` is the owner's (\"Local\": the machine's own, a fixed UTC zone named Local); an item with `open: false` is in no bucket; `next_boundary` and `out_zone` are the answer's, \"\" for absent; `json`, when given, is the whole answer.",
   "cases": [
     {
       "name": "two zones: UTC",

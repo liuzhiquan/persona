@@ -101,6 +101,11 @@ vi.mock("../lib/conversation-deleted", () => ({
   conversationDeletionRevision: (...args: unknown[]) => mocks.conversationDeletionRevision(...args),
 }));
 
+// A chat row may draw a left draft (#38216); none here, and the drafts store and its composer state stay out of this test.
+vi.mock("../lib/drafts", () => ({
+  useLeftDraft: () => ({ text: "", quoted: false }),
+}));
+
 vi.mock("../lib/agents-display", () => ({
   useHerdrTabName: () => mocks.useHerdrTabName(),
 }));

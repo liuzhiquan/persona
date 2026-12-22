@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,8 +18,10 @@ import (
 const (
 	spacesMigrationID     = "space-conversations"
 	spacesMigrationKey    = "spaces.extension_migration_v1"
+	spacesBackfillKey     = "spaces.space_bindings_backfill_v1"
 	spacesMigrationActor  = "Spaces upgrade"
 	spacesMigrationNeeded = "needed"
+	spacesTrackKind       = "space"
 )
 
 type spacesMigrationState struct {
@@ -28,6 +31,11 @@ type spacesMigrationState struct {
 
 type spacesMigrationStore interface {
 	Tracks(context.Context) ([]db.Track, error)
+}
+
+type spacesBackfillStore interface {
+	spacesMigrationStore
+	BackfillUnboundTracksForKind(ctx context.Context, kind, boundExtension, boundInstallation string) (int64, error)
 }
 
 func (h *Manager) startSpacesMigration(ctx context.Context) {
@@ -53,6 +61,63 @@ func (h *Manager) startSpacesMigration(ctx context.Context) {
 
 var spacesMigrationRun sync.Map
 
+// spaceBindingBackfillAllowed is the one-time upgrade's trust gate. Only the current, enabled official
+// space-conversations installation with the spaces grant and active space kind may claim pre-binding rows.
+func spaceBindingBackfillAllowed(p *extension.Extension, provenance extension.VerifiedProvenance) bool {
+	if p == nil || p.Record.ID != spacesMigrationID || !p.Record.Enabled || p.Problem != "" ||
+		p.Record.InstalledAt.IsZero() || p.Manifest == nil || provenance != extension.OfficialSigned() {
+		return false
+	}
+	return slices.Contains(p.Record.Granted.Hub, extension.ScopeSpaces) &&
+		slices.ContainsFunc(p.Manifest.TrackKinds(), func(item extension.TrackKindItem) bool { return item.ID == spacesTrackKind })
+}
+
+// backfillSpaceBindings settles the independent one-time marker. With no unbound legacy rows it settles immediately;
+// otherwise it leaves the marker unset unless the verified official installation completes the conditional update.
+// A later restart or migration pass can therefore retry, while a settled marker never rebinds a reinstallation.
+func (h *Manager) backfillSpaceBindings(ctx context.Context) (bool, error) {
+	var marker spacesMigrationState
+	found, err := h.store.Setting(ctx, spacesBackfillKey, &marker)
+	if err != nil {
+		return false, err
+	}
+	if found && marker.Status == "done" {
+		return true, nil
+	}
+	st, ok := h.store.(spacesMigrationStore)
+	if !ok {
+		return false, nil
+	}
+	tracks, err := st.Tracks(ctx)
+	if err != nil {
+		return false, err
+	}
+	unbound := false
+	for _, t := range tracks {
+		if (t.Kind == spacesTrackKind || t.Kind == "") && !t.Builtin && t.Slug != "health" && t.BoundExtension == "" && t.BoundInstallation == "" {
+			unbound = true
+			break
+		}
+	}
+	if !unbound {
+		return true, h.store.PutSetting(ctx, spacesBackfillKey, spacesMigrationState{Status: "done"})
+	}
+	p := h.extensions.reg.Get(spacesMigrationID)
+	writer, canBackfill := st.(spacesBackfillStore)
+	if !canBackfill || p == nil || !spaceBindingBackfillAllowed(p, h.verifiedProvenance(ctx, p.Record)) {
+		return false, nil
+	}
+	n, err := writer.BackfillUnboundTracksForKind(ctx, spacesTrackKind, p.Record.ID,
+		db.ExtensionInstallationScope(p.Record.StorageKey(), p.Record.InstalledAt))
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		h.tracksChanged()
+	}
+	return true, h.store.PutSetting(ctx, spacesBackfillKey, spacesMigrationState{Status: "done"})
+}
+
 // migrateSpaces is one bounded step of the upgrade. An existing installation,
 // including a disabled one, always wins over migration. An uninstalled fresh
 // hub has no pre-cutover records and therefore never receives the extension.
@@ -60,8 +125,15 @@ func (h *Manager) migrateSpaces(ctx context.Context) (bool, error) {
 	if h.store == nil || h.extensions == nil || h.extensions.reg == nil {
 		return false, nil
 	}
+	backfilled, err := h.backfillSpaceBindings(ctx)
+	if err != nil {
+		return false, err
+	}
 	if p := h.extensions.reg.Get(spacesMigrationID); p != nil {
-		return true, h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"})
+		if err := h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"}); err != nil {
+			return false, err
+		}
+		return backfilled, nil
 	}
 	var state spacesMigrationState
 	found, err := h.store.Setting(ctx, spacesMigrationKey, &state)
@@ -98,7 +170,14 @@ func (h *Manager) migrateSpaces(ctx context.Context) (bool, error) {
 		_ = h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: spacesMigrationNeeded, Error: err.Error()})
 		return false, err
 	}
-	return true, h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"})
+	backfilled, err = h.backfillSpaceBindings(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := h.store.PutSetting(ctx, spacesMigrationKey, spacesMigrationState{Status: "present"}); err != nil {
+		return false, err
+	}
+	return backfilled, nil
 }
 
 func (h *Manager) installSpacesExtension(ctx context.Context) error {

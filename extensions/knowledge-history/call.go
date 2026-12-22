@@ -122,6 +122,9 @@ func (d *historyDriver) preparePacer(pc *historyPacer, now time.Time) (time.Time
 	if pc == nil {
 		return now, ""
 	}
+	if pc.notBefore.After(now) && (pc.waiting == "" || pc.waiting == "resting") && d.backoffResetPending() {
+		d.persistPaceStates()
+	}
 	if pc.notBefore.After(now) {
 		state := pc.waiting
 		if state == "" {
@@ -144,7 +147,9 @@ func (d *historyDriver) preparePacer(pc *historyPacer, now time.Time) (time.Time
 		unit, val := historyRestArg(rest)
 		d.log(logLine{Event: "rest", historyReason: NewReason(why, unit, val)})
 		d.persistPaceStates()
-		return end, "resting"
+		if !pc.notBefore.IsZero() {
+			return end, "resting"
+		}
 	}
 	if pc.ready {
 		return now, ""
@@ -190,18 +195,28 @@ func (d *historyDriver) wait(ctx context.Context, pc *historyPacer, dur time.Dur
 			// pace restriction would block newly available work after a restart.
 			pc.notBefore, pc.waiting, pc.notBeforeLogged = end, state, true
 		}
+		resetResting := false
 		d.setStatus(d.source, func(st *sourceStatus) {
 			st.State = state
 			st.Until = end.UTC()
 			if state == "paused" && why.Code != "" {
 				st.LastPause = &statusEvent{At: d.now().UTC(), historyReason: why}
 			}
-			d.savePaceStates(st)
+			if d.savePaceStates(st) && state == "resting" && (pc == nil || pc.notBefore.IsZero()) {
+				st.State, st.Until = "running", time.Time{}
+				resetResting = true
+			}
 		})
+		if resetResting {
+			return d.gate(ctx)
+		}
 	}
 	for {
 		if err := d.gate(ctx); err != nil {
 			return err
+		}
+		if state == "resting" && d.backoffResetPending() {
+			break // an explicit normal resume ends local rests, never paused or quiet waits
 		}
 		if d.pollDeferred != nil && (state != "" || dur >= historyWaitStep) {
 			ready, err := d.pollDeferred(ctx)
@@ -400,8 +415,18 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 	start := d.now()
 	if pc.slowPending { // kb_history_resume with slow: the two slow hours start with the first call
 		until := start.Add(historySlowStart)
-		d.activateSlowStart(until)
-		d.setStatus(d.source, func(st *sourceStatus) { st.SlowPending, st.SlowUntil = false, until.UTC() })
+		activate := true
+		d.setStatus(d.source, func(st *sourceStatus) {
+			if d.observeBackoffReset(st) && !pc.slowPending {
+				activate = false
+				d.savePaceStates(st)
+				return
+			}
+			st.SlowPending, st.SlowUntil = false, until.UTC()
+		})
+		if activate {
+			d.activateSlowStart(until)
+		}
 	}
 	n, result, pace, err := f(cctx)
 	took := d.now().Sub(start)

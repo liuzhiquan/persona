@@ -88,7 +88,7 @@ func (h *Hub) admitArtifactHumanOwner(r *http.Request) (db.ArtifactHumanCaller, 
 }
 
 // enrollArtifactOwnerDevice binds an interactive owner device that no owner has enrolled yet to the sole owner of a
-// single-owner hub on its first owner artifact request (#27892), as its first share would (sharing_site.go,
+// single-owner hub on its first owner artifact request (#27892), as its first share would (publicshare/sharing_site.go,
 // enrollOnFirstShare): AutoEnrollArtifactOwnerDevice runs the same transaction, checks and audit, and never creates
 // an owner. Hubs with two or more owners still need an administrator to approve each new device.
 func (h *Hub) enrollArtifactOwnerDevice(ctx context.Context, s *db.DB, tokenHash string) error {

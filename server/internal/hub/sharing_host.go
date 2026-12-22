@@ -132,21 +132,59 @@ func (a sharingHost) SingleOwnerClaim() publicshare.SingleOwnerClaimStore {
 	s, _ := a.h.store.(singleOwnerClaimStore)
 	return s
 }
+
+// sharing returns the lazily-built stateful sharing/site service. The Host adapter is stateless over *Hub;
+// publication is atomic because the mesh view loop and the HTTP router can first reach it concurrently.
+func (h *Hub) sharing() *publicshare.Sharing {
+	if s := h.sharingService.Load(); s != nil {
+		return s
+	}
+	s := publicshare.NewSharing(sharingHost{h: h})
+	if h.sharingService.CompareAndSwap(nil, s) {
+		return s
+	}
+	return h.sharingService.Load()
+}
+
+// shareRoutingStore and managerShareHandleStore stay in the root because devices_handover.go,
+// devices_calls.go, sharing_delegation.go and the package-hub fake stores type-assert against them.
+// publicshare declares the same method sets behind its Host port.
+type shareRoutingStore interface {
+	ShareRouting(ctx context.Context, issuer, machine, manager string) (db.ShareRoute, error)
+	RetireShareMachine(ctx context.Context, issuer, machine string) error
+	ShareManagerByHandle(ctx context.Context, handle []byte) (string, error)
+	VerifyShareAuthority(ctx context.Context, manager string, authority devicewire.ShareAuthority) error
+}
+
+type managerShareHandleStore interface {
+	EnsureManagerShareHandle(ctx context.Context, manager string) ([]byte, error)
+}
+
+func (h *Hub) shareRoutingStore() shareRoutingStore {
+	s, _ := h.store.(shareRoutingStore)
+	return s
+}
+
+func (h *Hub) managerShareHandleStore() managerShareHandleStore {
+	s, _ := h.store.(managerShareHandleStore)
+	return s
+}
+
 func (a sharingHost) ShareRouting() publicshare.ShareRoutingStore {
 	s, _ := a.h.store.(shareRoutingStore)
 	return s
 }
 func (a sharingHost) ManagerOwner() publicshare.ManagerOwnerStore {
-	s, _ := a.h.store.(managerOwnerStore)
+	s, _ := a.h.store.(publicshare.ManagerOwnerStore)
 	return s
 }
 func (a sharingHost) FirstShareEnroll() publicshare.FirstShareEnrollStore {
-	s, _ := a.h.store.(firstShareEnrollStore)
+	s, _ := a.h.store.(publicshare.FirstShareEnrollStore)
 	return s
 }
 
 func (a sharingHost) EnrollFirstShare(ctx context.Context, tokenHash, label string) (bool, string, error) {
-	s, _ := a.h.store.(firstShareEnrollStore)
+	s, _ := a.h.store.(publicshare.FirstShareEnrollStore)
 	if s == nil || tokenHash == "" {
 		return false, "", nil
 	}

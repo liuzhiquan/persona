@@ -168,8 +168,8 @@ func TestAttentionDecayP0IsByteForByteBaselineEvenAfterTrackCap(t *testing.T) {
 	writes := h.MemStore().Puts()
 
 	allow, held, decision := g.EvaluatePhoneNotify(ctx, "box", "side-chat", "", w.LevelP0, "", decayTestNow)
-	if !allow || held != "" || decision.CappedLevel != w.LevelP1 || decision.Decay != nil {
-		t.Fatalf("capped P0 = %v %q %+v, want its original baseline", allow, held, decision)
+	if allow || held != w.PushHeldDecisionGate || decision.CappedLevel != w.LevelP1 || !decision.UnverifiedP0 || decision.Decay != nil {
+		t.Fatalf("capped unverified P0 = %v %q %+v, want hard-held decision gate at P1 without decay", allow, held, decision)
 	}
 	allowOff, heldOff, decisionOff := g.EvaluatePhoneNotify(withDecayConfigFile(t.Context(), decayTestConfig(t, `{}`)),
 		"box", "side-chat", "", w.LevelP0, "", decayTestNow)

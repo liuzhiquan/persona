@@ -35,6 +35,7 @@
   "session_unknown": "Persona can't find this conversation.",
   "session_unreadable": "This conversation can no longer be opened. Start a new conversation to continue.",
   "health_start_forbidden": "This credential can't start sessions in the health space.",
+  "space_extension_forbidden": "This extension isn't the verified owner of this space.",
   "computer_offline": "{machine} is offline, so Persona couldn’t send this request. Make sure {machine} is on, connected to the internet, and running Persona Link, then try again.",
   "computer_offline_here": "This computer is offline, so Persona couldn’t send this request. Make sure it is on, connected to the internet, and running Persona Link, then try again.",
   "computer_reconnecting": "The connection to {machine} just dropped and is reconnecting, so this request wasn’t sent. Wait a few seconds and try again.",

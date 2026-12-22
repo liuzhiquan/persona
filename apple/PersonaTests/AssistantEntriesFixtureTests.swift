@@ -29,6 +29,8 @@ final class AssistantEntriesFixtureTests: XCTestCase {
         var interactions: [Interaction]
         var plans: [String: TaskPlan]
         var feed: [FeedItem]
+        /// Optional hub view summaries for the Apple harness, which reads views separately from TodoItem.
+        var views: [String: TodoSummary]?
     }
 
     private struct Expected: Decodable {
@@ -62,7 +64,8 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             let i = c.input
             let now = try XCTUnwrap(JSON.parseDate(i.now), c.name)
             let got = AssistantEntries.split(conversation: i.conversation, main: i.main, todos: i.todos, sessions: i.sessions,
-                                             interactions: i.interactions, plans: i.plans, feed: i.feed, now: now)
+                                             interactions: i.interactions, plans: i.plans, feed: i.feed, now: now,
+                                             views: i.views ?? [:])
             let expectedVerify = c.expected.web_verify ?? []
             let expectedNeeds = c.expected.needs_you.filter { !expectedVerify.contains($0) }
             XCTAssertEqual(got.needsYou.map(\.id), expectedNeeds, "\(c.name): needs you")

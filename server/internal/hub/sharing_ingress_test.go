@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/shareproof"
 )
 
 func ingressRequest(ip string, now time.Time, signed bool) *http.Request {
-	r := httptest.NewRequest("GET", publicSharePrefix+strings.Repeat("A", 64), nil)
+	r := httptest.NewRequest("GET", publicshare.AgentSharePrefix+strings.Repeat("A", 64), nil)
 	r.Host = "share.example.test:18081"
 	r.RemoteAddr = "127.0.0.1:12345"
 	if signed {
@@ -81,7 +82,7 @@ func TestShareIngressAcknowledgementDoesNotBypassCapabilities(t *testing.T) {
 	h := &Hub{cfg: &Config{PublicURL: "http://app.example.test:18080", Sharing: &SharingConfig{PublicOrigin: "http://share.example.test:18081", IngressKey: strings.Repeat("12", 32)}}}
 	r := ingressRequest("192.0.2.1", time.Now(), true)
 	w := httptest.NewRecorder()
-	h.forwardSharePublic(w, r)
+	h.sharing().ForwardSharePublic(w, r)
 	if w.Code != 404 || w.Header().Get(shareproof.Acknowledgement) != shareproof.Accepted {
 		t.Errorf("anonymous capability not required: %d", w.Code)
 	}

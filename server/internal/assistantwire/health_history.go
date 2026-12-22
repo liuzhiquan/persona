@@ -31,7 +31,7 @@ func init() {
 // so an export remains readable without the module's exercise catalog.
 type HealthStrengthHistoryRow struct {
 	StrengthSet
-	ExerciseName string     `json:"exercise_name"`
-	WorkoutStart *time.Time `json:"workout_start,omitempty"`
-	WorkoutEnd   *time.Time `json:"workout_end,omitempty"`
+	ExerciseName string    `json:"exercise_name"`
+	WorkoutStart time.Time `json:"workout_start,omitzero"`
+	WorkoutEnd   time.Time `json:"workout_end,omitzero"`
 }

@@ -32,7 +32,7 @@ type oldNode struct {
 }
 
 func (d oldNode) NodeAnnounced(machine, capability string) bool {
-	return capability == nodeproto.StartSessionID && machine != d.old
+	return (capability == nodeproto.StartSessionID || capability == nodeproto.VisitorIsolation) && machine != d.old
 }
 
 // closeTodos marks done every to-do whose origin or title is one of these.
@@ -155,11 +155,11 @@ func TestVisitorStartsRunOnlyUnderTheHubsID(t *testing.T) {
 	})
 }
 
-// While the origins and larkx's book cannot be read, a start whose tree cannot be shown not to be a visitor's is made
-// only if it runs under the id the hub gives it, kept as come from its to-do: the owner's Start of a visitor's planned
-// task on Claude, the owner's own too, which are the visitor's and the owner's once they read. One on a runtime that
-// picks its own id is refused with nothing started, the visitor's and the owner's alike; the owner's starts once they
-// read again.
+// While the origins and larkx's session table cannot be read, a visitor's Claude plan whose parent is already in the
+// visitor-starts book still starts with visitor=true under the hub's id; a start whose tree cannot be confirmed
+// (owner-claude, owner-codex) is refused retryably without marking an owner session as visitor or poisoning launcher
+// health, and a visitor's codex plan is refused because codex picks its own id. Once the books read again, retrying
+// starts the owner's Claude and Codex Agents unmarked.
 func TestVisitorPlansStartedDuringAnOutageAreKeptOrRefused(t *testing.T) {
 	w := newVisitorWorld(t)
 	plan := func(session, title, launcher string) string {
@@ -208,24 +208,43 @@ func TestVisitorPlansStartedDuringAnOutageAreKeptOrRefused(t *testing.T) {
 			t.Fatalf("the plan %s neither started nor was refused", title)
 		}
 	}
-	for title := range plans {
-		codex := strings.HasSuffix(title, "codex")
-		if codex != (agents[title] == "") || codex && !strings.Contains(refusals[title], "try again") {
-			t.Errorf("%s during the outage: started %q, refused %q", title, agents[title], refusals[title])
+	if agents["visitor-claude"] == "" || refusals["visitor-claude"] != "" {
+		t.Errorf("visitor-claude during the outage: started %q, refused %q", agents["visitor-claude"], refusals["visitor-claude"])
+	}
+	if agents["visitor-codex"] != "" || refusals["visitor-codex"] == "" {
+		t.Errorf("visitor-codex during the outage: started %q, refused %q", agents["visitor-codex"], refusals["visitor-codex"])
+	}
+	for _, title := range []string{"owner-claude", "owner-codex"} {
+		if agents[title] != "" || !(strings.Contains(refusals[title], "try again") || strings.Contains(refusals[title], "retry")) {
+			t.Errorf("%s during the outage: started %q, refused %q (want retryable refusal without marking)", title, agents[title], refusals[title])
 		}
 	}
 	down.down.Store(false)
+	for _, title := range []string{"owner-claude", "owner-codex"} {
+		w.serve("POST", "/api/v1/todos/"+todo(title).ID+"/retry", nil)
+		if !pollGuidedUntil(time.Minute, func() bool {
+			agents[title] = started(title)
+			return agents[title] != ""
+		}) {
+			t.Errorf("%s did not start once the books read: %q", title, todo(title).StartError)
+		}
+	}
+	for _, p := range w.hub.agentStarts() {
+		cwd, _ := p["cwd"].(string)
+		if strings.HasSuffix(cwd, "/visitor-claude") && p["visitor"] != true {
+			t.Errorf("visitor-claude missing visitor=true: %+v", p)
+		}
+		if strings.HasSuffix(cwd, "/owner-claude") && p["visitor"] != nil {
+			t.Errorf("owner-claude unexpectedly marked visitor: %+v", p)
+		}
+	}
 	w.closeTodos(w.full)
 	w.restart(w.db)
 	if c := w.on("the visitor's Agent started during the outage", agents["visitor-claude"], false); agents["visitor-claude"] == "" || !refusedMail(w, c) {
 		t.Errorf("%s %q ran mail_list", c.Who, agents["visitor-claude"])
 	}
-	if out, refused := w.on("the owner's Agent started during the outage", agents["owner-claude"], false).Call("mail_list", `{}`); refused {
-		t.Errorf("the owner's Agent started during the outage: %s", out)
-	}
-	w.serve("POST", "/api/v1/todos/"+todo("owner-codex").ID+"/retry", nil)
-	if !pollGuidedUntil(time.Minute, func() bool { return started("owner-codex") != "" }) {
-		t.Errorf("the owner's codex task did not start once the books read: %q", todo("owner-codex").StartError)
+	if out, refused := w.on("the owner's Agent started after recovery", agents["owner-claude"], false).Call("mail_list", `{}`); refused {
+		t.Errorf("the owner's Agent started after recovery: %s", out)
 	}
 }
 
