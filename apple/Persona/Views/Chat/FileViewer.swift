@@ -60,6 +60,19 @@ nonisolated extension APIClient {
         try await request("GET", "/api/v1/machines/\(machine)/file/download", query: ["path": path, "cwd": cwd ?? ""],
                           repeated: within.map { URLQueryItem(name: "within", value: $0) }, timeout: 120, maxResponseBytes: maxBytes)
     }
+
+    /// A file beside an HTML page (`HTMLResources`, `HTMLPageServer`): `fileBytes` confined to `within`. On purpose, when the
+    /// computer answers that it cannot confine the read (409 `node_outdated`: an older Persona there), it is read again
+    /// without `within`, as before (docs/apple/ios.md「File viewer」). The app never takes a read as confined either way:
+    /// an older hub drops `within` without a word, so the path rules (`HTMLReadScope`, `HTMLPageSite.file`) still decide
+    /// what is asked for at all.
+    func pageFileBytes(machine: String, path: String, cwd: String?, within: [String], maxBytes: Int) async throws -> Data {
+        do {
+            return try await fileBytes(machine: machine, path: path, cwd: cwd, within: within, maxBytes: maxBytes)
+        } catch let e as APIError where !within.isEmpty && e.status == 409 && e.code == "node_outdated" {
+            return try await fileBytes(machine: machine, path: path, cwd: cwd, maxBytes: maxBytes)
+        }
+    }
 }
 
 /// A file mentioned in a conversation, opened on the machine the session runs on.
@@ -965,12 +978,12 @@ final class FileViewerModel {
     var text: String? { text_.isEmpty ? nil : text_.joined() }
     /// A file on the same machine by its absolute path (an HTML page's pictures and style sheets, `HTMLResources`, and
     /// what its script asks for, `HTMLPageServer`), up to `HTMLResources.maxFileBytes`; the computer reads it only inside
-    /// `within` when that is not empty (`file/download`'s within; a computer that predates it reads it as before).
+    /// `within` when that is not empty, and one that cannot is read as before (`APIClient.pageFileBytes`).
     func fetch(within: [String]) -> HTMLResources.Fetch {
         let api = api, machine = ref.machineID, cwd = ref.cwd, inArchive = ref.entry != nil
         // A page from an archive: what it refers to is in the archive, not on the computer.
         return { path in
-            inArchive ? nil : try? await api?.fileBytes(machine: machine, path: path, cwd: cwd, within: within, maxBytes: HTMLResources.maxFileBytes)
+            inArchive ? nil : try? await api?.pageFileBytes(machine: machine, path: path, cwd: cwd, within: within, maxBytes: HTMLResources.maxFileBytes)
         }
     }
 
