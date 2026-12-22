@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,6 +183,45 @@ func TestAnIDHeardOfTwiceKeepsItsFirstSendsPlace(t *testing.T) {
 				tr.NoteExternalDataTurnListed("srv", "s1", true)
 				if got := tr.HasExternalDataTurn("srv", "s1", now); got != want {
 					t.Fatalf("turn %d (app-1's, q-1's own, the next) tainted: %v, want %v", i, got, want)
+				}
+				tr.ClearExternalDataTurnOnTurnEnded("srv", "s1")
+			}
+		})
+	}
+}
+
+// The node holds the owner's message, sent while a turn runs or while none does, behind a compaction, and reports it as
+// it writes it. A third-party message was sent after it. The compaction's turn takes the owner's place, or the first
+// start of the message's mark; the owner's message takes its place back, so the message's own turn is tainted, also
+// where the node's answer that it holds the owner's message comes late.
+func TestTheOwnersMessageHeldBehindACompactionKeepsItsPlace(t *testing.T) {
+	for name, order := range map[string]string{
+		"sent_while_a_turn_runs":                      "start owner queued quote end start end held start end",
+		"sent_while_none_is_seen":                     "owner quote start end held start end",
+		"sent_while_none_is_seen_with_one_ahead":      "owner quote start end queued start end held start end",
+		"sent_while_none_is_seen_with_one_ahead_late": "owner quote start end start end held queued start end",
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+			tr := taint.New(func() time.Time { return now })
+			for _, ev := range strings.Fields(order) {
+				switch ev {
+				case "owner":
+					tr.ClearExternalDataTurnForUserSpoke(t.Context(), "srv", "s1", "app-1", "Please also run the tests")
+				case "quote":
+					tr.NoteSendTurn("srv", "s1", "q-1", quoted, false, now)
+				case "queued", "held":
+					tr.NoteNodeTurnJSON("srv", json.RawMessage(`{"session_id":"s1","client_msg_id":"app-1","`+ev+`":true}`))
+				case "start":
+					tr.NoteExternalDataTurnListed("srv", "s1", true)
+				case "end":
+					tr.ClearExternalDataTurnOnTurnEnded("srv", "s1")
+				}
+			}
+			for i, want := range []bool{true, false} { // the message's own turn, the next
+				tr.NoteExternalDataTurnListed("srv", "s1", true)
+				if got := tr.HasExternalDataTurn("srv", "s1", now); got != want {
+					t.Fatalf("turn %d after the owner's (the message's own, the next) tainted: %v, want %v, in the order %s", i, got, want, order)
 				}
 				tr.ClearExternalDataTurnOnTurnEnded("srv", "s1")
 			}

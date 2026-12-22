@@ -153,7 +153,8 @@ func (e *Tracker) noteNodeTurn(machine, session, id string, t nodeTurn, opened, 
 
 // NoteHeldInput records that the node writes message id into session on machine now, after holding it behind a turn
 // (and a compaction): the next turn start is its own, so its mark goes to the head of the line wherever it was (taken
-// by a turn that did not run it, or ended with one), waiting out no start.
+// by a turn that did not run it, or ended with one), waiting out no start. So does the place of an input with no
+// third-party content (queued_inputs.go), which the compaction's turn may have taken, ahead of the messages behind it.
 func (e *Tracker) NoteHeldInput(machine, session, id string) {
 	machine, session, id = strings.TrimSpace(machine), strings.TrimSpace(session), strings.TrimSpace(id)
 	if e == nil || session == "" || id == "" {
@@ -174,6 +175,7 @@ func (e *Tracker) NoteHeldInput(machine, session, id string) {
 		m = e.extDataRan[ran]
 		delete(e.extDataRan, ran)
 	} else {
+		e.holdPlaceLocked(machine, session, handledHumanToken(id, ""), now)
 		return
 	}
 	m.wait, m.given, m.tried, m.at = 0, false, true, now

@@ -141,6 +141,24 @@ func (e *Tracker) placeQueuedLocked(machine, session, key string, line []externa
 	return line
 }
 
+// holdPlaceLocked gives the input key, which the node writes into session on machine now after holding it, the place at
+// the head of the line: the next turn start is its own. A turn that ran meanwhile (the compaction's) may have taken its
+// place, or, where the node's answer to its send has not come, the mark of a message sent after it, which comes back.
+func (e *Tracker) holdPlaceLocked(machine, session, key string, now time.Time) {
+	if e.reportsLocked(externalDataKey{machine: machine, session: session}, now) {
+		return
+	}
+	line := slices.DeleteFunc(e.extDataLines[session], func(m externalDataMark) bool { return m.reason == "" && m.id == key && m.on(machine) })
+	if sent, pending := e.pendingLocked(ranKey{session: session, id: key}, now); pending {
+		if back, ok := e.takenAfterLocked(machine, session, sent, true, now); ok {
+			line = slices.Insert(line, 0, back)
+		}
+	}
+	e.extDataSeq++
+	m := externalDataMark{id: key, machine: machine, tried: true, at: now, sent: e.extDataSeq}
+	e.setLineLocked(session, slices.Insert(line, 0, m), now)
+}
+
 // takenAfterLocked takes back, for the head of the line, the last mark that a turn's start took in session on machine of
 // a message sent after sent, whether that turn runs still, ended, or the owner's words ended its marks. An input sent at
 // sent was queued ahead of the message, so each start that took such a mark ran the input before it: the message of the
