@@ -3,7 +3,6 @@ package node
 import (
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -267,121 +266,6 @@ func TestSnapshotLeaderDecisionsRowDelta(t *testing.T) {
 	if strings.Contains(view[chineseLeaderDecisionsSection], "Hold migration PR until backup completes") {
 		t.Fatalf("reconstructed decisions view kept removed row:\n%s", view[chineseLeaderDecisionsSection])
 	}
-}
-
-// snapshotGen makes snapshots of synthetic sections that drift from one to the next.
-type snapshotGen struct {
-	r        *rand.Rand
-	n        int
-	tasks    []string // to-do ids, in order
-	rev      map[string]int
-	labels   map[string]int // Agents row label → revision, 0 for none
-	chats    map[string]int
-	kb, misc int
-	gone     map[string]bool // sections the snapshot leaves out now
-	omit     bool
-	noID     bool
-	nextTask int
-}
-
-func newSnapshotGen(r *rand.Rand) *snapshotGen {
-	return &snapshotGen{r: r, rev: map[string]int{}, labels: map[string]int{"需要你": 1, "完成未看": 1}, chats: map[string]int{"@我": 1}, gone: map[string]bool{}}
-}
-
-var genLabels = []string{"需要你", "完成未看", "在等的（hub 到时会叫醒它们，不用管）", "做完的（24 小时内）"}
-
-func (g *snapshotGen) next() string {
-	r := g.r
-	g.n++
-	for range r.IntN(3) { // a few changes each time
-		switch r.IntN(12) {
-		case 0, 1, 2: // a task's row changes
-			if len(g.tasks) > 0 {
-				g.rev[g.tasks[r.IntN(len(g.tasks))]]++
-			}
-		case 3: // a new task, anywhere
-			g.nextTask++
-			id := fmt.Sprintf("todo_%04x", g.nextTask)
-			g.tasks = slices.Insert(g.tasks, r.IntN(len(g.tasks)+1), id)
-		case 4: // one goes
-			if len(g.tasks) > 0 {
-				i := r.IntN(len(g.tasks))
-				g.tasks = slices.Delete(g.tasks, i, i+1)
-			}
-		case 5: // they change places
-			r.Shuffle(len(g.tasks), func(i, j int) { g.tasks[i], g.tasks[j] = g.tasks[j], g.tasks[i] })
-		case 6, 7: // an Agents row appears, changes or goes
-			l := genLabels[r.IntN(len(genLabels))]
-			if g.labels[l] > 0 && r.IntN(3) == 0 {
-				g.labels[l] = 0
-			} else {
-				g.labels[l] = g.n
-			}
-		case 8: // so does a chats row
-			l := []string{"@我", "其他"}[r.IntN(2)]
-			if g.chats[l] > 0 && r.IntN(2) == 0 {
-				g.chats[l] = 0
-			} else {
-				g.chats[l] = g.n
-			}
-		case 9:
-			g.kb, g.misc = g.kb+r.IntN(2), g.misc+r.IntN(2)
-		case 10: // a section goes or comes back
-			k := []string{"tasks", "agents", "chats", "kb", "followups", "plans"}[r.IntN(6)]
-			g.gone[k] = !g.gone[k]
-		case 11:
-			g.omit, g.noID = r.IntN(4) == 0, r.IntN(4) == 0
-		}
-	}
-	out := []string{"**这是主对话**：示例用户平时都在这里找你。", fmt.Sprintf("- 现在：2026-11-01 周日 15:%02d（UTC）", g.n%60), "- 在线的电脑：服务器（server）"}
-	if !g.gone["agents"] {
-		sec := fmt.Sprintf("- Agents：需要你 %d 个，完成未看 %d 个，工作中 %d 个（详情用 agents_list）", g.labels["需要你"]%3, g.labels["完成未看"]%3, g.n%4)
-		for _, l := range genLabels {
-			if g.labels[l] > 0 {
-				sec += fmt.Sprintf("\n  - %s：示例 Agent %d（server，session_id=%08x）：第 %d 版；还在等", l, g.labels[l], g.labels[l], g.labels[l])
-			}
-		}
-		out = append(out, sec)
-	}
-	if !g.gone["tasks"] {
-		switch {
-		case g.omit:
-			out = append(out, fmt.Sprintf("%s%d 个，这份快照放不下，没列出来，要看用 todo_list", tasksHead, len(g.tasks)))
-		case len(g.tasks) > 0:
-			sec := tasksHead
-			for i, id := range g.tasks {
-				row := fmt.Sprintf("\n  - 示例任务：%s（第 %d 步）（%s，链接 http://hub.example.com/todos?id=%s）：在做；督办：正常：第 %d 版", id[5:], i%3, id, id, g.rev[id])
-				if g.noID && i == 0 {
-					row = fmt.Sprintf("\n  - 没有编号的任务：第 %d 版", g.rev[id])
-				}
-				sec += row
-			}
-			out = append(out, sec)
-		}
-	}
-	if !g.gone["chats"] {
-		if g.chats["@我"]+g.chats["其他"] == 0 {
-			out = append(out, "- 飞书：没有未读（免打扰的不算）")
-		} else {
-			sec := fmt.Sprintf("- 飞书未读会话 %d 个（免打扰的不算；用 lark_chats / lark_messages 看）", 1+(g.chats["@我"]+g.chats["其他"])%5)
-			for _, l := range []string{"@我", "其他"} {
-				if g.chats[l] > 0 {
-					sec += fmt.Sprintf("\n  - %s：示例群（%d 条）：第 %d 条预览", l, g.chats[l], g.chats[l])
-				}
-			}
-			out = append(out, sec)
-		}
-	}
-	if !g.gone["kb"] {
-		out = append(out, fmt.Sprintf("- 知识库（kb_get 看详情）：\n  重点项目（知识库 projects/）：\n  - 示例项目 [P1 相关高] 第 %d 版（projects/a）\n  - 另一个项目 [P2 相关中] 没变（projects/b）", g.kb))
-	}
-	if !g.gone["plans"] {
-		out = append(out, fmt.Sprintf("- 等用户点「开始」的计划（主对话里的卡片，用户点了才开工）：11-01 15:00 示例计划 %d", g.misc))
-	}
-	if !g.gone["followups"] {
-		out = append(out, "- 已安排的跟进：没有")
-	}
-	return strings.Join(out, "\n")
 }
 
 // A conversation that was compacted, and a node that restarted, send the whole snapshot next, rows and all; in

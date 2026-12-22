@@ -122,8 +122,8 @@ func taskAgentSettled(c proto.Session) bool {
 
 // taskAgentSettledReported is taskAgentSettled; reportedDone/reportAt: c reported its task done in this round at
 // reportAt, so background commands left behind from before that report that only wait, were moved from the foreground
-// or stalled do not hold it (backgroundLeftOver). A turn that stopped on a person also settles with its background
-// work left running (#14899). A structured wait on a single-worker task serves the same purpose.
+// or stalled do not hold it (taskapp.BackgroundLeftOver). A turn that stopped on a person also settles with its
+// background work left running (#14899). A structured wait on a single-worker task serves the same purpose.
 func taskAgentSettledReported(c proto.Session, reportedDone bool, reportAt time.Time, reportedWait bool) bool {
 	return taskapp.AgentSettled(c, reportedDone, reportAt, reportedWait || stoppedOnPerson(c))
 }
@@ -156,10 +156,6 @@ func (s *Service) withPersonWait(agents []proto.Session) []proto.Session {
 		}
 	}
 	return agents
-}
-
-func backgroundLeftOver(c proto.Session, reportedDone bool, reportAt time.Time) bool {
-	return taskapp.BackgroundLeftOver(c, reportedDone, reportAt)
 }
 
 func taskReportedDone(t Todo, c proto.Session) (time.Time, bool) {

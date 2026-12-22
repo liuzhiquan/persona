@@ -264,10 +264,6 @@ var inlineIDs = map[string]func(string) string{
 	assistant.OpenTodoIndexKey: inlineTodo,
 }
 
-func contextDelta(seen map[string]string, snapshot string) (string, map[string]string) {
-	return assistant.ContextDelta(seen, snapshot)
-}
-
 const (
 	timeSection                    = assistant.TimeSection
 	knowledgeSection               = assistant.KnowledgeSection
