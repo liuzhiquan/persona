@@ -537,15 +537,6 @@ func TestGitReviewGeneratedAndConflicts(t *testing.T) {
 	}
 }
 
-func TestGitQuote(t *testing.T) {
-	if got := gitQuote("a\tb\"c\\d\x01é"); got != `a\tb\"c\\d\001é` {
-		t.Fatalf("got %q", got)
-	}
-	if !headerNames(`diff --git "a/x\ty" "b/x\ty"`, "x\ty") || !headerNames("diff --git a/x b/x", "x") || headerNames("diff --git a/xy b/xy", "y") {
-		t.Fatal("headerNames")
-	}
-}
-
 func TestGitReviewBranchPair(t *testing.T) {
 	r := newReviewRepo(t, map[string]string{"shared.txt": "base\n", "keep.txt": "keep\n"})
 	r.git("switch", "-q", "-c", "release")

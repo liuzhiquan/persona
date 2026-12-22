@@ -583,3 +583,31 @@ func TestCommandGatePolicyModeUnattendedAndTrustedCLIs(t *testing.T) {
 		t.Fatal("oversized trusted_clis must fail Validate()")
 	}
 }
+
+func TestInboxReadOnlyPolicyWireOmitZero(t *testing.T) {
+	raw, err := json.Marshal(AssistantLark{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "{}" {
+		t.Fatalf("zero AssistantLark marshaled as %s, want {}", raw)
+	}
+	withSwitch := AssistantLark{
+		Policy: CommandGatePolicy{AllowInboxLocalReadOnlyBash: true},
+	}
+	raw, err = json.Marshal(withSwitch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"policy":{"allow_inbox_local_readonly_bash":true}}`
+	if string(raw) != want {
+		t.Fatalf("AssistantLark marshaled as %s, want %s", raw, want)
+	}
+	var decoded AssistantLark
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Policy.AllowInboxLocalReadOnlyBash || decoded.Policy.AllowLocalDownloadPaths || decoded.Policy.RelaxNonGatedBypassScripts {
+		t.Fatalf("unexpected decoded policy: %+v", decoded.Policy)
+	}
+}

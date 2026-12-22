@@ -41,10 +41,6 @@ func gitCapped(ctx context.Context, dir string, limit int, args ...string) (stri
 
 func clipGitOutput(s string) string { return gitops.ClipGitOutput(s) }
 
-func gitQuote(p string) string { return gitops.GitQuote(p) }
-
-func headerNames(line, path string) bool { return gitops.HeaderNames(line, path) }
-
 func hunkStart(start, count string) int { return gitops.HunkStart(start, count) }
 
 func stashRefBackend(out string) string { return gitops.StashRefBackend(out) }

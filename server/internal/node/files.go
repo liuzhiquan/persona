@@ -17,8 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
-	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // maxFileBytes caps what the phone can pull in one request: a bigger text file comes in pages (`offset`, `next`).
@@ -400,16 +398,8 @@ func (n *Node) statPath(asked, cwd string) PathStat {
 // by launchd without Full Disk Access, gets "operation not permitted" there even though the files are the user's own.
 var protectedDirs = map[string]string{"Desktop": "桌面", "Documents": "文稿", "Downloads": "下载"}
 
-// readMissing is the error of a method that reads what a client asked for (file.read, file.chunk, thumbnails, the
-// listings, the Files page's reads) as it goes back to the hub: when that path, or a folder above it, is not there,
-// proto.CodeNotFound with the same words, which the hub answers as 404 not_found and the apps show as a file that is
-// gone, not as a service that failed (#18227). Any other error is err.
-func readMissing(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
-		return &rpc.Error{Code: proto.CodeNotFound, Message: err.Error()}
-	}
-	return err
-}
+// readMissing is workspace.ReadMissing under the root's name for it.
+func readMissing(err error) error { return workspace.ReadMissing(err) }
 
 // explainDenied turns macOS refusing a protected folder into what to do about it; other errors pass through. Who has
 // to be given Full Disk Access depends on what started this node (launchedVia).
