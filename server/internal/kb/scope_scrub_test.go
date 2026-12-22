@@ -154,3 +154,71 @@ func TestProjectTreeOfFilteredHidesGrandparentWhenDirectParentHidden(t *testing.
 		t.Fatalf("hidden direct parent promoted grandparent: %+v", tree)
 	}
 }
+
+func TestForgetSourceRemovesSanitizedChatTimelineLines(t *testing.T) {
+	// Live and trashed projects, covering ordinary, double-spaced, full-width, NBSP,
+	// leading/trailing-spaced, and separator-bearing chat names via the real Ingest + evolveProject path.
+	for _, trashed := range []bool{false, true} {
+		for _, name := range []string{
+			"Release plan",
+			"Release  plan (Q1)",
+			"项目\u3000沟通群",
+			"Team\u00a0Chat",
+			"  Trimmed Chat  ",
+			"Alice · Private Sync",
+		} {
+			e := testEngine(t, nil)
+			st, ctx, now := e.Store, context.Background(), time.Now()
+			if _, err := e.Ingest(ctx, named("subs"), SourceChat{ID: "t1", Name: name, Kind: "group"}, []SourceMessage{
+				{ID: "m1", Text: "hello", At: now, SenderID: "u", SenderName: "U"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			c, ok := st.Chat(ChatID("subs", "t1"))
+			if !ok || c.Name != name {
+				t.Fatalf("control: chat %+v", c)
+			}
+			slug := e.evolveProject("Alpha", "short", nil, "", c, !trashed, "FORGET_PRIVATE_WORDS", now, now)
+			if trashed {
+				if _, err := e.DeleteProject(slug, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := e.ForgetSource("subs"); err != nil {
+				t.Fatal(err)
+			}
+			if trashed {
+				if left := st.trashedProjects(); len(left) != 0 {
+					t.Errorf("name %q: trashed project still holds the forgotten chat's line", name)
+				}
+			} else if got := st.Log(slug, 9); len(got) != 0 {
+				t.Errorf("name %q: still in timeline: %q", name, got)
+			}
+		}
+	}
+
+	// Surviving chat from another connector sharing the same sanitized name protects the shared timeline lines.
+	e := testEngine(t, nil)
+	st, ctx, now := e.Store, context.Background(), time.Now()
+	if _, err := e.Ingest(ctx, named("subs"), SourceChat{ID: "t1", Name: "Release  plan", Kind: "group"}, []SourceMessage{
+		{ID: "m1", Text: "from subs", At: now, SenderID: "u", SenderName: "U"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Ingest(ctx, named("other"), SourceChat{ID: "t2", Name: "Release plan", Kind: "group"}, []SourceMessage{
+		{ID: "m2", Text: "from other", At: now, SenderID: "u", SenderName: "U"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherChat, ok := st.Chat(ChatID("other", "t2"))
+	if !ok {
+		t.Fatal("missing surviving chat")
+	}
+	slug := e.evolveProject("Shared", "short", nil, "", otherChat, true, "KEEP_SHARED_LINE", now, now)
+	if _, err := e.ForgetSource("subs"); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Log(slug, 9); len(got) != 1 || !strings.Contains(got[0], "KEEP_SHARED_LINE") {
+		t.Fatalf("forgetting subs removed surviving chat's shared-name timeline line: %q", got)
+	}
+}

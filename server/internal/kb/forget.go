@@ -59,7 +59,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 	for _, c := range chats {
 		if owned(c.Connector, c.Source, c.ID) {
 			out.Chats = append(out.Chats, c.ID)
-			names[c.Name] = true
+			names[c.Name], names[LogSourcePart(c.Name)] = true, true // as written before and since LogSourcePart
 		}
 	}
 	// Old timeline lines carry a display name rather than a chat ID. A shared
@@ -67,6 +67,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 	for _, c := range chats {
 		if !slices.Contains(out.Chats, c.ID) {
 			delete(names, c.Name)
+			delete(names, LogSourcePart(c.Name))
 		}
 	}
 	for _, p := range e.Store.People() {
