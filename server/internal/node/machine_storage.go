@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	machineops "github.com/nwverse/persona/server/internal/machineops"
+	machineops "github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )

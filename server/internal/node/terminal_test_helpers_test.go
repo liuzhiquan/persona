@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
 // newTestStream builds a stream for white-box node tests after the stream core moved to termhost.

@@ -1,7 +1,7 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/machineops/local/portscan"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 )
 
 // The process/port enumeration cores live in machineops/local/portscan. The node root still owns the

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
-import { buildReadonlyAgyArgs, isReadonlyDeniedTool } from '../lib/inbox-policy.js'
+import { buildAssistantWriteArgs, buildInboxAgyArgs, buildReadonlyAgyArgs, isReadonlyDeniedTool } from '../lib/inbox-policy.js'
 import { toPersonaId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 import { createSessionStateStore } from '../lib/session-state.js'
@@ -75,7 +75,7 @@ async function setupRoRuntime(t, { features = ['prefer_running', 'input', 'enfor
     home,
     agyDir,
     agyBin: fakeBin,
-    agyArgs: ['--dangerously-skip-permissions', '--record', record],
+    agyArgs: ['-dangerously-skip-permissions=true', '--record', record],
     env: { HOME: home, FAKE_ACP_RECORD: record, PERSONA_AGY_SHARED_MAX: '4' },
     retryMs: 20,
     idleCheckMs: 20,
@@ -123,6 +123,29 @@ test('buildReadonlyAgyArgs strips bypass flags, restricts allow rules, and denie
   }
 })
 
+test('policy-controlled workers replace inherited settings and permission options only', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-policy-args-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const base = Object.freeze([
+    '-settings', 'old.json', '--settings=other.json', '-settings=third.json',
+    '-mode=auto', '--mode', 'accept-edits', 'acp', '--sandbox',
+    '--dangerously-skip-permissions=true', '-dangerously-skip-permissions',
+    '--agent', 'test-agent', '--settings', 'last.json', '--disable-telemetry',
+  ])
+  assert.deepEqual(buildInboxAgyArgs(['--mode', '-settings', 'acp', '--sandbox'], 'safe', '', false),
+    ['--settings', 'safe', 'acp', '--sandbox'])
+  const kept = ['acp', '--sandbox', '--agent', 'test-agent', '--disable-telemetry']
+  for (const build of [buildReadonlyAgyArgs, buildAssistantWriteArgs]) {
+    const [flag, settings, ...rest] = build(base, home, home)
+    assert.equal(flag, '--settings')
+    assert.equal(JSON.parse(settings).toolPermission, 'request-review')
+    assert.deepEqual(rest, kept)
+  }
+  assert.deepEqual(buildInboxAgyArgs(base, 'policy.json', 'isolated'), [
+    '--settings', 'policy.json', ...kept, '--gemini-dir', 'isolated', '--include-default-customizations=false',
+  ])
+})
+
 test('isReadonlyDeniedTool flags mutating and plan tools', () => {
   assert.equal(isReadonlyDeniedTool({ _meta: { toolName: 'write_to_file' }, rawInput: { TargetFile: '/tmp/a' } }, 'Write'), true)
   assert.equal(isReadonlyDeniedTool({ _meta: { toolName: 'exit_plan_mode' }, rawInput: {} }, 'ExitPlanMode'), true)
@@ -149,6 +172,13 @@ test('hello advertises enforce_readonly only for local companion and start valid
     local.n.peer.call('session.start', { cwd: local.work, enforce_readonly: true, readonly_sandbox: ['relative/bin'] }),
     (err) => err?.code === 'readonly_unsupported',
   )
+
+  // A native terminal restriction cannot stand in for the node's write sandbox.
+  await assert.rejects(
+    local.n.peer.call('session.start', { cwd: local.work, enforce_readonly: true, readonly_sandbox: ['--sandbox'] }),
+    (err) => err?.code === 'readonly_unsupported',
+  )
+  assert.equal(received(local.record).some((m) => m.started), false)
 
   // Non-default permission_mode refuses
   await assert.rejects(
@@ -209,7 +239,8 @@ test('enforced readonly session forces default mode, isolates ACP worker pool, b
   const spawned = received(record).filter((m) => m.started)
   assert.equal(spawned.length, 2, 'must spawn separate worker process for enforced readonly')
   const roSpawn = spawned[1]
-  assert.ok(!roSpawn.argv.includes('--dangerously-skip-permissions'))
+  assert.ok(spawned[0].argv.includes('-dangerously-skip-permissions=true'))
+  assert.ok(!roSpawn.argv.some(arg => arg.includes('dangerously-skip-permissions')))
   const roSettings = JSON.parse(roSpawn.argv[roSpawn.argv.indexOf('--settings') + 1])
   assert.equal(roSettings.toolPermission, 'request-review')
 

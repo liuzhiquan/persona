@@ -1,17 +1,16 @@
-// Package kbcli implements `personad kb put-doc`: the official, credential-free command for local scripts and
-// cross-direction automation to write a controlled knowledge-base document as the owner.
+// Package kbcli implements the credential-free `personad kb` commands for local scripts and external Agents.
+// search, list and get use the manager's existing kb.read RPCs; put-doc writes one controlled document as the owner.
 //
-// The command builds a kbwire.DocWrite from flags or a structured --input-json feed and sends it over the node's
-// local socket (nodeclient.KBPutDocKind). The resident node forwards the call on its authenticated link to the
-// manager's knowledge module, which runs kb.Engine.PutUserDoc (writer "user"): the same SHA-256 idempotency,
-// revision increments, project existence checks, sensitive-category forcing and cross-writer refusal as the HTTP
-// route PUT /api/v1/kb/docs/{id}/content with a full role (#19192). The command never reads hub.json or a token;
+// Each command sends one request over the node's local socket. The resident node forwards it on its authenticated
+// link to the manager's knowledge module. put-doc runs kb.Engine.PutUserDoc (writer "user"): the same SHA-256
+// idempotency, revision increments, project existence checks, sensitive-category forcing and cross-writer refusal as
+// the HTTP route PUT /api/v1/kb/docs/{id}/content with a full role (#19192). No command reads hub.json or a token;
 // the node's paired link is the authenticated identity, exactly as for `personad notify` and `personad ask`.
 //
 // The package is a thin command client: flag parsing, payload assembly, exit codes and output, with every effect
 // (the node-socket dialer, file reads, the stdio streams) injected through the unexported runner and parameters.
-// It holds no domain concept; the kb.put_doc contract lives in internal/kbwire and internal/kb, so the domain
-// layer guard classifies it as a library rather than an effectful application package.
+// It holds no domain concept; the KB contracts live in internal/assistantwire, internal/kbwire and internal/kb, so
+// the domain layer guard classifies it as a library rather than an effectful application package.
 //
 //persona:layer library
 package kbcli
@@ -43,45 +42,51 @@ const (
 	exitInterrupted = 130
 )
 
-// callTimeout bounds one write through the node and the manager. The engine write is local; the margin covers a
-// busy search-index rebuild and a hub/node reconnect. A variable so tests can shorten it if needed.
+// callTimeout bounds one read or write through the node and the manager. Local engine work is normally quick; the
+// margin covers a busy search-index rebuild and a hub/node reconnect. A variable so tests can shorten it if needed.
 var callTimeout = 5 * time.Minute
 
-// kbPutDocReply is the one-line JSON answer from the local node's kb put-doc handler (the node package's
-// kbPutDocSockReply shape). Result is the manager's kbwire.DocWriteResult JSON when OK. It is unexported: the
-// socket line is a local DTO, and this new application package adds no exported record to the domain ratchets.
-type kbPutDocReply struct {
+// kbSockReply is the one-line JSON answer from the local node's KB handlers (the node package's kbCLISockReply
+// shape). Result is the manager's existing read result or kbwire.DocWriteResult JSON when OK. It is unexported: the
+// socket line is a local DTO, and this application package adds no exported record to the domain ratchets.
+type kbSockReply struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
 	Code   string          `json:"code,omitempty"`
 }
 
-// putDocNode sends one request line to the local node and decodes its envelope. A transport failure is returned
+// callKBNode sends one request line to the local node and decodes its envelope. A transport failure is returned
 // (wrapping nodeclient.ErrNoNode when nothing listens); a failure the node or manager reported is carried in the
 // reply. An older node answering the legacy {"error":"unknown kind"} line (no "ok") becomes an unavailable reply.
-func putDocNode(ctx context.Context, dial nodeclient.Dialer, doc json.RawMessage) (kbPutDocReply, error) {
-	line, err := dial(ctx, nodeclient.Request{Kind: nodeclient.KBPutDocKind, Input: doc})
+func callKBNode(ctx context.Context, dial nodeclient.Dialer, kind string, input json.RawMessage) (kbSockReply, error) {
+	line, err := dial(ctx, nodeclient.Request{Kind: kind, Input: input})
 	if err != nil {
-		return kbPutDocReply{}, err
+		return kbSockReply{}, err
 	}
-	var rep kbPutDocReply
+	var rep kbSockReply
 	if err := json.Unmarshal(line, &rep); err == nil {
 		var probe struct {
 			OK    *bool  `json:"ok"`
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(line, &probe) == nil && probe.OK == nil && probe.Error != "" {
-			return kbPutDocReply{OK: false, Code: "unavailable", Error: probe.Error}, nil
+			return kbSockReply{OK: false, Code: "unavailable", Error: probe.Error}, nil
 		}
 		return rep, nil
 	}
-	return kbPutDocReply{}, fmt.Errorf("bad answer from the Persona node: %w", err)
+	return kbSockReply{}, fmt.Errorf("bad answer from the Persona node: %w", err)
 }
 
 const kbUsage = `usage: personad kb <command>
-  personad kb put-doc [options]  write one controlled knowledge-base document as the owner
-                                 (personad kb put-doc -h for the flags and exit codes)`
+  personad kb search [options]  search the knowledge base through this machine's Persona node
+                                (personad kb search -h for the flags and exit codes)
+  personad kb list [options]    list one knowledge-base entity kind
+                                (personad kb list -h for the flags and exit codes)
+  personad kb get [options]     read one knowledge-base entity
+                                (personad kb get -h for the flags and exit codes)
+  personad kb put-doc [options] write one controlled knowledge-base document as the owner
+                                (personad kb put-doc -h for the flags and exit codes)`
 
 const putDocUsage = `usage: personad kb put-doc --id <id> --title <title> (--body <text> | --body-file <path> | --body-file -)
                          [--summary <text>] [--category <slug>] [--tags a,b] [--projects slug,...]
@@ -137,19 +142,27 @@ func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout,
 	}
 	switch args[0] {
 	case "-h", "--help", "-help", "help":
-		if len(args) > 1 && args[1] == "put-doc" {
-			fmt.Fprintln(stdout, putDocUsage)
-			return exitOK
+		if len(args) > 1 {
+			switch args[1] {
+			case "put-doc":
+				fmt.Fprintln(stdout, putDocUsage)
+				return exitOK
+			case "search", "list", "get":
+				fmt.Fprintln(stdout, readUsage(args[1]))
+				return exitOK
+			}
 		}
 		fmt.Fprintln(stdout, kbUsage)
 		return exitOK
+	case "search", "list", "get":
+		return r.runRead(ctx, args[0], args[1:], stdout, stderr)
 	case "put-doc":
 		return r.runPutDoc(ctx, args[1:], stdin, stdout, stderr)
 	default:
 		if strings.HasPrefix(args[0], "-") {
 			fmt.Fprintf(stderr, "personad kb: unknown option %s\n%s\n", args[0], kbUsage)
 		} else {
-			fmt.Fprintf(stderr, "personad kb: unknown subcommand %q (only put-doc)\n%s\n", args[0], kbUsage)
+			fmt.Fprintf(stderr, "personad kb: unknown subcommand %q (expected search, list, get or put-doc)\n%s\n", args[0], kbUsage)
 		}
 		return exitUsage
 	}
@@ -221,7 +234,7 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	rep, err := putDocNode(callCtx, r.dial, raw)
+	rep, err := callKBNode(callCtx, r.dial, nodeclient.KBPutDocKind, raw)
 	if err != nil {
 		if ctx.Err() != nil { // Ctrl-C / SIGTERM: the dial hung up and the node withdrew the call
 			fmt.Fprintln(stderr, "personad kb put-doc: interrupted")
@@ -443,7 +456,8 @@ func exitForCode(code string) int {
 	switch code {
 	case bus.CodeInvalidParams:
 		return exitUsage
-	case assistantwire.CodeKBReadOnly, assistantwire.CodeKBDisabled, assistantwire.CodeKBUnavailable, "unavailable":
+	case assistantwire.CodeKBReadOnly, assistantwire.CodeKBDisabled, assistantwire.CodeKBUnavailable,
+		bus.CodeStoreUnavailable, bus.CodeUnknownMethod, "unavailable":
 		return exitUnavailable
 	default:
 		return exitFailed

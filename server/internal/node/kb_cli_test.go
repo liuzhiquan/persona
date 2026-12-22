@@ -18,8 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// kbCLIHub is the fake manager side of the node link for `personad kb put-doc` tests: it records the forwarded
-// method and DocWrite and answers with a scripted result or rpc error.
 type kbCLIHub struct {
 	method string
 	params json.RawMessage
@@ -32,13 +30,9 @@ func (h *kbCLIHub) onRequest(_ context.Context, method string, params json.RawMe
 	h.calls++
 	h.method = method
 	h.params = append(json.RawMessage(nil), params...)
-	if h.rpcErr != nil {
-		return nil, h.rpcErr
-	}
-	return h.result, nil
+	return h.result, h.rpcErr
 }
 
-// newKBCLINode wires a Node whose peer talks to h over in-memory pipes, like newScriptHub does.
 func newKBCLINode(t *testing.T, h *kbCLIHub) *Node {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -56,88 +50,78 @@ func newKBCLINode(t *testing.T, h *kbCLIHub) *Node {
 	return n
 }
 
-func TestHandleKBPutDocCLIForwardsOwnerWrite(t *testing.T) {
-	doc := kbwire.DocWrite{
-		ID:       "finance-monthly-2026-11",
-		Title:    "Finance Monthly 2026-11",
-		Body:     "Synthetic aggregated summary, no private records.",
-		Category: "finance",
-		Tags:     []string{"finance", "monthly"},
-		Projects: []string{"bills"},
+func TestKBCLIForwardsReadAndOwnerWrite(t *testing.T) {
+	cases := []struct {
+		kind, input string
+		result      any
+	}{
+		{nodeclient.KBPutDocKind, `{"id":"d1","title":"T","body":"B","category":"finance"}`, kbwire.DocWriteResult{ID: "d1", Revision: 1, Created: true, Sensitive: true, Category: "finance"}},
+		{assistantwire.MethodKBSearch, `{"query":"orchard","limit":1}`, assistantwire.KBSearchResult{Hits: []kbwire.Hit{{Path: "docs/d1.md", Line: "orchard"}}}},
+		{assistantwire.MethodKBList, `{"kind":"docs","limit":1}`, assistantwire.KBListResult{Items: []kbwire.Entry{}, Tags: []string{}}},
+		{assistantwire.MethodKBGet, `{"kind":"docs","id":"d1"}`, assistantwire.KBGetResult{Detail: &kbwire.Detail{Kind: "docs", ID: "d1"}}},
 	}
-	input, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantResult := kbwire.DocWriteResult{ID: doc.ID, Revision: 1, Created: true, Sensitive: true, Category: "finance"}
-	h := &kbCLIHub{result: wantResult}
-	n := newKBCLINode(t, h)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	rep := n.handleKBPutDocCLI(ctx, sockRequest{Kind: nodeclient.KBPutDocKind, Input: input})
-	if !rep.OK {
-		t.Fatalf("reply not ok: %+v", rep)
-	}
-	if h.calls != 1 || h.method != assistantwire.MethodKBCLIPutDoc {
-		t.Fatalf("hub calls=%d method=%q, want one %s", h.calls, h.method, assistantwire.MethodKBCLIPutDoc)
-	}
-	var forwarded kbwire.DocWrite
-	if err := json.Unmarshal(h.params, &forwarded); err != nil {
-		t.Fatal(err)
-	}
-	if forwarded.ID != doc.ID || forwarded.Category != "finance" || len(forwarded.Projects) != 1 {
-		t.Fatalf("forwarded params = %+v", forwarded)
-	}
-	var got kbwire.DocWriteResult
-	if err := json.Unmarshal(rep.Result, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got != wantResult {
-		t.Fatalf("result = %+v want %+v", got, wantResult)
+	for _, tc := range cases {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := &kbCLIHub{result: tc.result}
+			n := newKBCLINode(t, h)
+			rep := n.handleKBCLI(t.Context(), sockRequest{Kind: tc.kind, Input: json.RawMessage(tc.input)})
+			want, _ := json.Marshal(tc.result)
+			if !rep.OK || string(rep.Result) != string(want) || h.calls != 1 || h.method != tc.kind || string(h.params) != tc.input {
+				t.Fatalf("reply=%+v calls=%d method=%q params=%s want=%s", rep, h.calls, h.method, h.params, want)
+			}
+		})
 	}
 }
 
-func TestHandleKBPutDocCLIMapsManagerError(t *testing.T) {
-	h := &kbCLIHub{rpcErr: &rpc.Error{Code: assistantwire.CodeKBNotWriter, Message: "kb.cli_put_doc: this document is not the caller's own"}}
-	n := newKBCLINode(t, h)
-	rep := n.handleKBPutDocCLI(t.Context(), sockRequest{
-		Kind:  nodeclient.KBPutDocKind,
-		Input: json.RawMessage(`{"id":"owned-by-extension","title":"T","body":"B"}`),
-	})
-	if rep.OK {
-		t.Fatalf("expected failure envelope, got %+v", rep)
-	}
-	if rep.Code != assistantwire.CodeKBNotWriter || !strings.Contains(rep.Error, "not the caller's own") {
-		t.Fatalf("envelope = %+v", rep)
+func TestKBCLIRejectsOtherMethods(t *testing.T) {
+	for _, kind := range []string{assistantwire.MethodKBPutDoc, assistantwire.MethodKBExtensionPutDoc, assistantwire.MethodKBUpdate, assistantwire.MethodKBExtensionUpdate, "kb.delete", "kb.import"} {
+		t.Run(strings.ReplaceAll(kind, ".", "_"), func(t *testing.T) {
+			h := &kbCLIHub{}
+			n := newKBCLINode(t, h)
+			rep := n.handleKBCLI(t.Context(), sockRequest{Kind: kind, Input: json.RawMessage(`{"kind":"docs","id":"d1"}`)})
+			if rep.OK || rep.Code != "invalid_params" || h.calls != 0 {
+				t.Fatalf("reply=%+v calls=%d", rep, h.calls)
+			}
+		})
 	}
 }
 
-func TestHandleKBPutDocCLIWithoutHub(t *testing.T) {
-	n := &Node{} // no peer: the resident node is not connected to a hub
-	rep := n.handleKBPutDocCLI(t.Context(), sockRequest{
-		Kind:  nodeclient.KBPutDocKind,
-		Input: json.RawMessage(`{"id":"d1","title":"T","body":"B"}`),
-	})
+func TestKBCLIErrors(t *testing.T) {
+	n := &Node{}
+	rep := n.handleKBCLI(t.Context(), sockRequest{Kind: assistantwire.MethodKBList})
 	if rep.OK || rep.Code != "unavailable" || !strings.Contains(rep.Error, "not connected to a hub") {
-		t.Fatalf("envelope = %+v", rep)
+		t.Fatalf("no peer reply=%+v", rep)
+	}
+	for _, tc := range []struct {
+		kind, code, message string
+	}{
+		{nodeclient.KBPutDocKind, assistantwire.CodeKBNotWriter, "not the caller's own"},
+		{assistantwire.MethodKBSearch, assistantwire.CodeKBUnavailable, "knowledge base is not open yet"},
+	} {
+		h := &kbCLIHub{rpcErr: &rpc.Error{Code: tc.code, Message: tc.message}}
+		n := newKBCLINode(t, h)
+		rep := n.handleKBCLI(t.Context(), sockRequest{Kind: tc.kind})
+		if rep.OK || rep.Code != tc.code || !strings.Contains(rep.Error, tc.message) {
+			t.Fatalf("%s reply=%+v", tc.kind, rep)
+		}
+	}
+	n = newKBCLINode(t, &kbCLIHub{})
+	n.peer.Close(rpc.ErrClosed)
+	rep = n.handleKBCLI(t.Context(), sockRequest{Kind: assistantwire.MethodKBGet})
+	if rep.OK || rep.Code != "unavailable" {
+		t.Fatalf("closed link reply=%+v", rep)
 	}
 }
 
-// TestKBPutDocSocketKindRoundTrip drives the real node.sock dispatch (hooks.go case) from a nodeclient dialer,
-// proving the CLI's request kind reaches handleKBPutDocCLI and the envelope comes back as one JSON line.
-func TestKBPutDocSocketKindRoundTrip(t *testing.T) {
-	h := &kbCLIHub{result: kbwire.DocWriteResult{ID: "health-weekly-w49", Revision: 1, Created: true, Sensitive: true, Category: "health"}}
-	n := newKBCLINode(t, h)
-
-	// A short socket path keeps within macOS sun_path limits (as scriptcli_test does).
+func kbCLISocket(t *testing.T, n *Node) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kbcli-sock")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sockPath := filepath.Join(dir, "node.sock")
-	ln, err := net.Listen("unix", sockPath)
+	path := filepath.Join(dir, "node.sock")
+	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,29 +135,31 @@ func TestKBPutDocSocketKindRoundTrip(t *testing.T) {
 			go n.serveSock(context.Background(), c)
 		}
 	}()
+	return path
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	doc := json.RawMessage(`{"id":"health-weekly-w49","title":"Health Weekly W49","body":"synthetic","category":"health"}`)
-	line, err := nodeclient.DialAt(ctx, sockPath, nodeclient.Request{Kind: nodeclient.KBPutDocKind, Input: doc})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rep kbPutDocSockReply
-	if err := json.Unmarshal(line, &rep); err != nil {
-		t.Fatal(err)
-	}
-	if !rep.OK {
-		t.Fatalf("socket reply not ok: %+v", rep)
-	}
-	var res kbwire.DocWriteResult
-	if err := json.Unmarshal(rep.Result, &res); err != nil {
-		t.Fatal(err)
-	}
-	if res.ID != "health-weekly-w49" || !res.Sensitive || res.Category != "health" {
-		t.Fatalf("socket result = %+v", res)
-	}
-	if h.method != assistantwire.MethodKBCLIPutDoc {
-		t.Fatalf("hub method = %q", h.method)
+func TestKBCLISocketRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		kind, input string
+		result      any
+	}{
+		{nodeclient.KBPutDocKind, `{"id":"d1","title":"T","body":"B"}`, kbwire.DocWriteResult{ID: "d1", Revision: 1, Created: true}},
+		{assistantwire.MethodKBSearch, `{"query":"orchard"}`, assistantwire.KBSearchResult{Hits: []kbwire.Hit{}}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := &kbCLIHub{result: tc.result}
+			n := newKBCLINode(t, h)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			line, err := nodeclient.DialAt(ctx, kbCLISocket(t, n), nodeclient.Request{Kind: tc.kind, Input: json.RawMessage(tc.input)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rep kbCLISockReply
+			want, _ := json.Marshal(tc.result)
+			if json.Unmarshal(line, &rep) != nil || !rep.OK || string(rep.Result) != string(want) || h.calls != 1 || h.method != tc.kind {
+				t.Fatalf("reply=%+v calls=%d method=%q", rep, h.calls, h.method)
+			}
+		})
 	}
 }

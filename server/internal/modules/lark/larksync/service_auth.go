@@ -74,10 +74,10 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 	return s.authorizeWith(ctx, botID, redirect, tier, "", nil)
 }
 
-// authorizeWith runs browser/device authorization for botID. When scopeOnly is non-empty (AskOwnerInBrowser), it asks
-// only for scopeOnly + offline_access + the owner's own already-granted scopes (matching device-flow AskOwner), without
-// setting a sync tier or enabling daily sync on callback.
-func (s *Service) authorizeWith(ctx context.Context, botID, redirect, tier, owner string, scopeOnly []string) (authorizeAnswer, error) {
+// authorizeWith runs browser/device authorization for botID. When sets is non-empty (AskOwnerInBrowser), it asks
+// for one of those scope sets, offline_access and the owner's own already-granted scopes (matching device-flow
+// AskOwner), without setting a sync tier or enabling daily sync on callback.
+func (s *Service) authorizeWith(ctx context.Context, botID, redirect, tier, owner string, sets [][]string) (authorizeAnswer, error) {
 	if !validRedirect(redirect) {
 		return authorizeAnswer{}, errRedirect
 	}
@@ -93,14 +93,18 @@ func (s *Service) authorizeWith(ctx context.Context, botID, redirect, tier, owne
 	if err != nil {
 		return authorizeAnswer{}, err
 	}
-	scopedGrant := len(scopeOnly) > 0
+	scopedGrant := len(sets) > 0
 	var scopes []string
 	var missingScopes bool
 	if scopedGrant {
 		tier = ""
-		var ownerGranted []string
-		scopes, ownerGranted = s.ownerGrantScopes(&st, owner, scopeOnly)
-		missingScopes = slices.ContainsFunc(scopeOnly, func(sc string) bool { return sc != "" && !slices.Contains(ownerGranted, sc) })
+		grant := s.planOwnerGrant(ctx, &st, app, owner, sets, st.binding(ownerAskKey), st.binding(pendingKey(botID)))
+		if !grant.replaceCoarse {
+			if link, ok := s.OwnerAskLink(ctx, owner, sets); ok {
+				return authorizeAnswer{URL: link}, nil
+			}
+		}
+		scopes, missingScopes = grant.ownerGrantScopes(sets, true)
 	} else {
 		if !larksyncwire.ValidTier(tier) {
 			tier = st.tierOf(botID)

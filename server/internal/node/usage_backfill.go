@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"

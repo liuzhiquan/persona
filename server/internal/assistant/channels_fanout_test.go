@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,8 +45,8 @@ func fanOutPastHungChannel(t *testing.T, f *fakeHub, fanOut func()) map[string]a
 	if len(got) != 1 || got[0]["channel"] != "otherchat" {
 		t.Fatalf("otherchat must get its send at once while examplechat hangs; sends that reached the hub: %v", got)
 	}
-	if took != channelSendTimeout {
-		t.Fatalf("returned after %v, want examplechat's own send timeout %v", took, channelSendTimeout)
+	if took != channelpace.ChannelSendTimeout {
+		t.Fatalf("returned after %v, want examplechat's own send timeout %v", took, channelpace.ChannelSendTimeout)
 	}
 	return got[0]
 }

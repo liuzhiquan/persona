@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { TaskSummary } from "../features/tasks/types";
+import type { TaskDetailRow, TaskSummary } from "../features/tasks/types";
 import {
+  directionOriginFallback,
+  enrichDomainTaskRows,
   isPersonalDomainRow,
   mergeDomainTodoRows,
   moduleFeatureEnabled,
+  narrowWaitingFallback,
   personalItemToTodo,
   splitTodoPatchByDomain,
   strictClosedManagerIds,
+  taskDetailEnrichmentNeeded,
+  taskDetailToTodoRow,
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
 } from "./todo-domain-wire";
@@ -68,6 +73,102 @@ describe("taskSummaryToTodo", () => {
 
   it("throws on a row without an id", () => {
     expect(() => taskSummaryToTodo({} as TaskSummary)).toThrow(/id/);
+  });
+});
+
+describe("taskDetailEnrichmentNeeded", () => {
+  it("selects needs_you, pending_review and ask_pending rows only", () => {
+    expect(taskDetailEnrichmentNeeded({ phase: "needs_you" })).toBe(true);
+    expect(taskDetailEnrichmentNeeded({ phase: "pending_review" })).toBe(true);
+    expect(taskDetailEnrichmentNeeded({ phase: "working", ask_pending: true })).toBe(true);
+    expect(taskDetailEnrichmentNeeded({ phase: "idle" })).toBe(false);
+    expect(taskDetailEnrichmentNeeded({ phase: "working" })).toBe(false);
+    expect(taskDetailEnrichmentNeeded({ phase: "done" })).toBe(false);
+  });
+});
+
+describe("taskDetailToTodoRow", () => {
+  it("spreads the rich detail and normalizes clocks/priority", () => {
+    const detail = {
+      id: "todo_d", manager: "m1", title: "Decision", phase: "needs_you",
+      created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-02T00:00:00Z",
+      notes: "n", origin: "dir-a", agents: [], priority: "normal",
+      ask: { verdict: "decide", asked_at: "2026-12-02T00:00:00Z", outcome: "decide" },
+      supervision: { supervisor: "dir-a", state: "needs_user" },
+    } as unknown as TaskDetailRow;
+    const todo = taskDetailToTodoRow(detail);
+    expect(todo?.id).toBe("todo_d");
+    expect(todo?.priority).toBe("");
+    expect(todo?.ask?.outcome).toBe("decide");
+    expect(todo?.supervision?.state).toBe("needs_user");
+    expect(todo?.origin).toBe("dir-a");
+  });
+
+  it("returns undefined for a malformed detail", () => {
+    expect(taskDetailToTodoRow(undefined)).toBeUndefined();
+    expect(taskDetailToTodoRow({ id: "" } as TaskDetailRow)).toBeUndefined();
+  });
+});
+
+describe("narrowWaitingFallback", () => {
+  it("maps pending_review to the calm user_check state and needs_you to needs_user", () => {
+    expect(narrowWaitingFallback({ phase: "pending_review", effective_direction_id: "dir-a" as never }))
+      .toEqual({ supervision: { supervisor: "dir-a", state: "user_check" } });
+    expect(narrowWaitingFallback({ phase: "needs_you", effective_direction_id: "dir-a" as never }))
+      .toEqual({ supervision: { supervisor: "dir-a", state: "needs_user" } });
+    expect(narrowWaitingFallback({ phase: "needs_you" }).supervision?.supervisor).toBe("");
+  });
+});
+
+describe("directionOriginFallback", () => {
+  it("stamps the resolved direction onto origin when detail has neither origin nor supervisor", () => {
+    expect(directionOriginFallback({ effective_direction_id: "dir-a" as never }, { id: "t" } as never))
+      .toEqual({ origin: "dir-a" });
+  });
+
+  it("prefers the detail's own effective direction over the summary's", () => {
+    expect(directionOriginFallback(
+      { effective_direction_id: "summary-dir" as never },
+      { id: "t", effective_direction_id: "detail-dir" } as never,
+    )).toEqual({ origin: "detail-dir" });
+  });
+
+  it("does not override a real origin or supervision supervisor", () => {
+    expect(directionOriginFallback(
+      { effective_direction_id: "dir-a" as never },
+      { id: "t", origin: "main" } as never,
+    )).toBeUndefined();
+    expect(directionOriginFallback(
+      { effective_direction_id: "dir-a" as never },
+      { id: "t", supervision: { supervisor: "sup" } } as never,
+    )).toBeUndefined();
+  });
+
+  it("stays undefined when no direction is known", () => {
+    expect(directionOriginFallback({}, { id: "t" } as never)).toBeUndefined();
+  });
+});
+
+describe("enrichDomainTaskRows", () => {
+  const waiting = summary({ id: "w1" as TaskSummary["id"], phase: "needs_you", effective_direction_id: "dir-a" as never });
+  const verify = summary({ id: "v1" as TaskSummary["id"], phase: "pending_review" });
+  const working = summary({ id: "r1" as TaskSummary["id"], phase: "working" });
+
+  it("folds detail rows over summaries and floors waiting rows without details", () => {
+    const details = new Map([["w1", { id: "w1", ask: { outcome: "decide" } } as never]]);
+    const rows = enrichDomainTaskRows([waiting, verify, working], details);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get("w1")?.ask).toEqual({ outcome: "decide" });
+    // No detail for the verify row: conservative user_check floor keeps it classifiable.
+    expect(byId.get("v1")?.supervision).toMatchObject({ state: "user_check" });
+    // Ordinary working rows stay narrow with no synthesized supervision.
+    expect(byId.get("r1")?.supervision).toBeUndefined();
+  });
+
+  it("homes a detail row lacking origin/supervisor via the summary effective direction", () => {
+    const details = new Map([["w1", { id: "w1", ask: { outcome: "decide" } } as never]]);
+    const rows = enrichDomainTaskRows([waiting], details);
+    expect(rows[0].origin).toBe("dir-a");
   });
 });
 

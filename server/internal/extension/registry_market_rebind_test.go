@@ -130,7 +130,8 @@ func TestSameVersionMarketRebind(t *testing.T) {
 	if string(got.Record.Config) != `{"folders":["a"]}` {
 		t.Fatalf("saved config drifted: %s", got.Record.Config)
 	}
-	if got.Record.PreviousVersion != "" || got.Record.PreviousOrigin != "" || got.Record.PreviousMarketKey != "" || got.Record.PreviousID != "" {
+	if got.Record.PreviousVersion != "" || got.Record.PreviousOrigin != "" || got.Record.PreviousMarketKey != "" ||
+		got.Record.PreviousID != "" || got.Record.PreviousPackageDigest != "" {
 		t.Fatalf("expected rollback fields cleared on same-version rebind: %+v", got.Record)
 	}
 	binPath := filepath.Join(r.installedDir("example-ext", "1.0.0"), "bin", "notes")

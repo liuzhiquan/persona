@@ -19,7 +19,7 @@ import (
 func (d *DB) Extensions(ctx context.Context) ([]extension.Record, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, source, origin, version, previous_version, manifest, granted, granted_digest, enabled,
 		config, remote, disabled_contributions, installed_at, updated_at, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage,
- ARRAY(SELECT name FROM plugin_identities WHERE plugin = plugins.id AND name <> COALESCE(NULLIF(public_id, ''), plugins.id) ORDER BY name), package_digest
+ ARRAY(SELECT name FROM plugin_identities WHERE plugin = plugins.id AND name <> COALESCE(NULLIF(public_id, ''), plugins.id) ORDER BY name), package_digest, previous_package_digest
  FROM plugins ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func (d *DB) Extensions(ctx context.Context) ([]extension.Record, error) {
 		var granted, remote, disabled, packOff []byte
 		var publicID string
 		if err := rows.Scan(&r.ID, &r.Source, &r.Origin, &r.Version, &r.PreviousVersion, &r.Manifest, &granted, &r.GrantedDigest, &r.Enabled,
-			&r.Config, &remote, &disabled, &r.InstalledAt, &r.UpdatedAt, &r.MarketKey, &r.PreviousOrigin, &r.PreviousMarketKey, &publicID, &r.PreviousID, &packOff, &r.BuiltinPredecessor, &r.WebBundleLineage, &r.Aliases, &r.PackageDigest); err != nil {
+			&r.Config, &remote, &disabled, &r.InstalledAt, &r.UpdatedAt, &r.MarketKey, &r.PreviousOrigin, &r.PreviousMarketKey, &publicID, &r.PreviousID, &packOff, &r.BuiltinPredecessor, &r.WebBundleLineage, &r.Aliases, &r.PackageDigest, &r.PreviousPackageDigest); err != nil {
 			return nil, err
 		}
 		if publicID != "" {
@@ -124,20 +124,23 @@ func extensionCommitResult(err error) error {
 
 func putExtension(ctx context.Context, executor extensionExecutor, r extension.Record) error {
 	if r.ExpectedID != "" {
-		var id, version, source string
+		var id, version, source, origin string
 		var updated time.Time
 		var configMatches bool
 		expectedConfig := []byte(r.ExpectedConfig)
 		if expectedConfig != nil && len(expectedConfig) == 0 {
 			expectedConfig = []byte("{}")
 		}
-		err := executor.QueryRow(ctx, `SELECT COALESCE(NULLIF(public_id, ''), id), version, source, updated_at,
+		err := executor.QueryRow(ctx, `SELECT COALESCE(NULLIF(public_id, ''), id), version, source, origin, updated_at,
 			($2::jsonb IS NULL OR COALESCE(config, '{}'::jsonb) = $2::jsonb) FROM plugins WHERE id = $1 FOR UPDATE`, r.StorageKey(), expectedConfig).
-			Scan(&id, &version, &source, &updated, &configMatches)
+			Scan(&id, &version, &source, &origin, &updated, &configMatches)
 		if err != nil {
 			return err
 		}
 		if id != r.ExpectedID || version != r.ExpectedVersion || (r.ExpectedSource != "" && source != r.ExpectedSource) {
+			return extension.ErrIdentity
+		}
+		if r.ExpectedOrigin != nil && origin != *r.ExpectedOrigin {
 			return extension.ErrIdentity
 		}
 		if !configMatches || (!r.ExpectedUpdatedAt.IsZero() && !updated.Equal(r.ExpectedUpdatedAt.Truncate(time.Microsecond))) {
@@ -179,16 +182,24 @@ func putExtension(ctx context.Context, executor extensionExecutor, r extension.R
 		publicID = r.ID
 	}
 	var installed time.Time
+	var expectedUpdatedAt *time.Time
+	if !r.ExpectedUpdatedAt.IsZero() {
+		truncated := r.ExpectedUpdatedAt.Truncate(time.Microsecond)
+		expectedUpdatedAt = &truncated
+	}
 	err = executor.QueryRow(ctx, `INSERT INTO plugins (id, source, origin, version, previous_version, manifest, granted, granted_digest, enabled,
-		config, remote, installed_at, updated_at, disabled_contributions, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage, package_digest)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $23, $24, $26, $27)
+		config, remote, installed_at, updated_at, disabled_contributions, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage, package_digest, previous_package_digest)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $23, $24, $26, $27, $28)
 		ON CONFLICT (id) DO UPDATE SET source = $2, origin = $3, version = $4, previous_version = $5, manifest = $6, granted = $7,
 		granted_digest = $8, enabled = $9, config = $10, remote = $11, updated_at = GREATEST($13, plugins.updated_at + interval '1 microsecond'), disabled_contributions = $14, market_key = $15,
-		previous_origin = $16, previous_market_key = $17, public_id = $18, previous_id = $19, pack_off = $23, builtin_predecessor = $24, web_bundle_lineage = $26, package_digest = $27
+		previous_origin = $16, previous_market_key = $17, public_id = $18, previous_id = $19, pack_off = $23, builtin_predecessor = $24, web_bundle_lineage = $26, package_digest = $27,
+		previous_package_digest = $28
  WHERE NOT $22 AND ($25 = '' OR plugins.source = $25) AND ($20 = '' OR COALESCE(NULLIF(plugins.public_id, ''), plugins.id) = $20 AND plugins.version = $21)
+	AND ($29::text IS NULL OR plugins.origin = $29::text)
+	AND ($30::timestamptz IS NULL OR plugins.updated_at = $30::timestamptz)
  RETURNING installed_at`,
 		r.StorageKey(), r.Source, r.Origin, r.Version, r.PreviousVersion, []byte(r.Manifest), granted, r.GrantedDigest, r.Enabled,
-		[]byte(config), remote, r.InstalledAt, r.UpdatedAt, off, r.MarketKey, r.PreviousOrigin, r.PreviousMarketKey, publicID, r.PreviousID, r.ExpectedID, r.ExpectedVersion, r.NewInstallation, packOffJSON, r.BuiltinPredecessor, r.ExpectedSource, r.WebBundleLineage, r.PackageDigest).Scan(&installed)
+		[]byte(config), remote, r.InstalledAt, r.UpdatedAt, off, r.MarketKey, r.PreviousOrigin, r.PreviousMarketKey, publicID, r.PreviousID, r.ExpectedID, r.ExpectedVersion, r.NewInstallation, packOffJSON, r.BuiltinPredecessor, r.ExpectedSource, r.WebBundleLineage, r.PackageDigest, r.PreviousPackageDigest, r.ExpectedOrigin, expectedUpdatedAt).Scan(&installed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return extension.ErrIdentity
 	}

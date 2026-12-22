@@ -3,8 +3,8 @@ package node
 import (
 	"maps"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

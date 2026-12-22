@@ -508,7 +508,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 				return nil, errPlanDigest
 			}
 			row = snapshotExtension(old).Record
-			row.ExpectedID, row.ExpectedVersion = old.Record.ID, old.Record.Version
+			row.pinBaseline(old.Record.settingsRow())
 			if pv.RenameFrom != "" {
 				row.StorageID = old.Record.StorageKey()
 				row.PreviousID = old.Record.ID
@@ -525,11 +525,13 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 				// Same-version rebind swaps installed/<slot>/<version> in place via backupRoot, so the
 				// replaced non-market copy has no distinct directory left on disk. Clear rollback fields
 				// instead of pointing rollback at the active directory with stale provenance.
-				row.PreviousID, row.PreviousVersion, row.PreviousOrigin, row.PreviousMarketKey = "", "", "", ""
+				row.PreviousID, row.PreviousVersion, row.PreviousOrigin, row.PreviousMarketKey, row.PreviousPackageDigest = "", "", "", "", ""
 			} else {
 				row.PreviousVersion = row.Version
-				// The replaced version's provenance goes with it, for a rollback to restore.
+				// The replaced version's provenance and verified package fingerprint go with it, for a
+				// rollback to restore and re-verify. A legacy row may have no fingerprint yet.
 				row.PreviousOrigin, row.PreviousMarketKey = old.Record.Origin, old.Record.MarketKey
+				row.PreviousPackageDigest = old.Record.PackageDigest
 			}
 			row.Version, row.UpdatedAt = m.Version, r.now()
 			row.Origin = pv.source.String()
@@ -537,9 +539,11 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			if pv.builtinHandoff {
 				row.Source, row.BuiltinPredecessor, row.superseded = SourceInstalled, true, nil
 				row.PreviousOrigin = builtinOrigin(m.ID)
+				row.PreviousPackageDigest = "" // the rollback target is the compiled-in built-in, not a package directory
 			}
 			if pv.builtinHandoff && old.Record.freshBuiltinShell() {
-				row.NewInstallation, row.ExpectedID, row.ExpectedVersion = true, "", ""
+				row.NewInstallation = true
+				row.clearBaseline()
 			} else if row.BuiltinPredecessor {
 				if err := r.guardHandoff(ctx, old, &row); err != nil {
 					return nil, err
@@ -560,7 +564,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			}
 			row.DisabledContributions = m.StartsOff(nil, nil)
 			row.NewInstallation = !r.yielding(old)
-			if held, ok := r.dormant[m.ID]; ok { // a row Load set aside: adopted in place, or refused (dormant.go)
+			if held, ok := r.dormantFor(m.ID); ok { // a row Load set aside: adopted in place, or refused (dormant.go)
 				if err := r.adoptDormant(ctx, held, pv, m, requested, &row); err != nil {
 					return nil, err
 				}

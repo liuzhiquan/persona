@@ -5,9 +5,9 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 )
 
 // usageAccountOnComputer signs profile "work" in with token in a computer of its own (its own HOME) and returns the

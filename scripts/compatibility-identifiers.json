@@ -1906,7 +1906,7 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/agentexec/termhost/herdr/server_env_rules_test.go": {
+    "server/internal/node/agentexec/termhost/herdr/server_env_rules_test.go": {
       "reason": "Regression fixture retaining a pre-rename compatibility identifier.",
       "tokens": [
         "JARVIS_HOME"
@@ -1930,7 +1930,7 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/sessionexec/assistant/context_delta_rules_test.go": {
+    "server/internal/node/sessionexec/assistant/context_delta_rules_test.go": {
       "reason": "Regression fixture retaining a pre-rename compatibility identifier.",
       "tokens": [
         "jarvis-context"

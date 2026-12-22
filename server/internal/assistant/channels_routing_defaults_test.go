@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -70,7 +71,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitAdmissionDrained(t, s)
-	if f.sent() != 1 || boundThread(s, channelGroupRouteKey("group")) == "" || lastSendOnceSession(f) != "" {
+	if f.sent() != 1 || boundThread(s, channelroute.GroupKey("group")) == "" || lastSendOnceSession(f) != "" {
 		t.Fatalf("replay missed the saved group routing: starts=%d last continuation=%q", f.sent(), lastSendOnceSession(f))
 	}
 	assertIntegrationsGAProfile(t, s)
@@ -179,7 +180,7 @@ func TestChannelRoutingDefaultsAcrossManagers(t *testing.T) {
 			t.Fatalf("%s: route %q, want identity for %q, err=%v", s.id, binding.topic, key, err)
 		}
 	}
-	topic := channelTopicRouteKey("chat", "topic")
+	topic := channelroute.TopicKey("chat", "topic")
 	seedIntegrationsV2Preference(t, a, false)
 	check(a, channel.ThreadModePerTopic, channel.TargetOverrideThreads, topic, 0)
 	check(b, channel.ThreadModePerTopic, channel.TargetOverrideThreads, topic, 0)
@@ -237,7 +238,7 @@ func TestMentionChannelRoutingAndIdleHoursHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitAdmissionDrained(t, s)
-	if got := boundThreadFor(s, "mention", channelTopicRouteKey("chat", "topic")); got == "" {
+	if got := boundThreadFor(s, "mention", channelroute.TopicKey("chat", "topic")); got == "" {
 		t.Fatal("owner mention did not start a topic conversation")
 	}
 }
@@ -307,10 +308,10 @@ func TestPerChatAndTopicDeliversEachChatToItsOwnConversation(t *testing.T) {
 		registerAssistantSession(f, bound)
 		return bound
 	}
-	dmA := first(channel.Message{ID: "a1", Text: "first in A", ChatID: "dm-a", ChatKind: channel.ChatKindDirect, Thread: "dm-a:a1"}, channelDirectRouteKey("dm-a"))
-	dmB := first(channel.Message{ID: "b1", Text: "first in B", ChatID: "dm-b", ChatKind: channel.ChatKindDirect, Thread: "dm-b:b1"}, channelDirectRouteKey("dm-b"))
-	group := first(channel.Message{ID: "g1", Text: "in the group", ChatID: "group", ChatKind: channel.ChatKindGroup, Thread: "group:g1"}, channelGroupRouteKey("group"))
-	topic := first(channel.Message{ID: "t1", Text: "in a topic", ChatID: "dm-a", ChatKind: channel.ChatKindDirect, TopicID: "root", Thread: "dm-a:root"}, channelTopicRouteKey("dm-a", "root"))
+	dmA := first(channel.Message{ID: "a1", Text: "first in A", ChatID: "dm-a", ChatKind: channel.ChatKindDirect, Thread: "dm-a:a1"}, channelroute.DirectKey("dm-a"))
+	dmB := first(channel.Message{ID: "b1", Text: "first in B", ChatID: "dm-b", ChatKind: channel.ChatKindDirect, Thread: "dm-b:b1"}, channelroute.DirectKey("dm-b"))
+	group := first(channel.Message{ID: "g1", Text: "in the group", ChatID: "group", ChatKind: channel.ChatKindGroup, Thread: "group:g1"}, channelroute.GroupKey("group"))
+	topic := first(channel.Message{ID: "t1", Text: "in a topic", ChatID: "dm-a", ChatKind: channel.ChatKindDirect, TopicID: "root", Thread: "dm-a:root"}, channelroute.TopicKey("dm-a", "root"))
 	seen := map[string]bool{}
 	for _, session := range []string{dmA, dmB, group, topic} {
 		if seen[session] {

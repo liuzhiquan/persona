@@ -100,7 +100,11 @@ describe("old To-dos links", () => {
     expect(location.pathname + location.search).toBe(canonical);
     expect(host.textContent).toContain("Task in this conversation");
     expect(host.textContent).not.toContain("Task from another conversation");
-    expect(host.querySelector("a")?.getAttribute("href")).toBe("/tasks/one?conversation=side-chat&manager=work");
+    // the conversation's page (#32798): its row opens the task, keeping the conversation and the Manager
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-conversation-task="one"]')?.click());
+    expect(location.pathname + location.search).toBe("/tasks/one?conversation=side-chat&manager=work");
+    await moveHistory(() => history.back());
+    expect(location.pathname + location.search).toBe(canonical);
 
     act(() => root.unmount());
     root = createRoot(host);

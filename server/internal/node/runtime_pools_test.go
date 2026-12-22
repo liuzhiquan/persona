@@ -85,7 +85,7 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 }
 
 // The validate-and-bound rule moved with cleanRuntimePools to
-// agentexec/runtimereg (pools_rules_whitebox_test.go). The nil-registry guard
+// node/agentexec/runtimereg (pools_rules_whitebox_test.go). The nil-registry guard
 // stays here because it exercises the root registry receiver.
 func TestRuntimePoolsNilRegistryReportsNone(t *testing.T) {
 	var nilReg *runtimeRegistry

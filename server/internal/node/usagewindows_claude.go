@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota/orchestrator"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -499,7 +499,7 @@ func parseClaudeGetUsage(data []byte, fallbackPlan string, now time.Time) (acct 
 }
 
 // The .claude.json stat-sensitive read cache and size gate live in
-// agentexec/usagequota/orchestrator/claude_plan_file.go (W10-1b6, #33387).
+// node/agentexec/usagequota/orchestrator/claude_plan_file.go (W10-1b6, #33387).
 // This root record keeps the historical white-box fields for node call sites;
 // readClaudeLocalPlan maps the orchestrator record onto it.
 

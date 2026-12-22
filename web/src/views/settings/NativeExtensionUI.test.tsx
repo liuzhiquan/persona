@@ -10,7 +10,7 @@ const seam = vi.hoisted(() => ({
   entries: [] as Array<{ adapter: AppUIStreamPage; sent: UIStreamRequest[]; frame: (body: object) => void }>,
   views: [] as View[], draws: vi.fn(),
 }));
-vi.mock("../../lib/managers", () => ({ listManagers: async () => ({ default: "manager" }) }));
+vi.mock("../../lib/managers", () => ({ onRoster: () => () => {}, listManagers: async () => ({ default: "manager" }) }));
 vi.mock("../../lib/extension-ui-app-stream", async (original) => {
   const mod = await original<typeof import("../../lib/extension-ui-app-stream")>();
   return { ...mod, appUIStreamPage: (options: Parameters<typeof mod.appUIStreamPage>[0], manager: string, effect: Parameters<typeof mod.appUIStreamPage>[2], failed: Parameters<typeof mod.appUIStreamPage>[3]) => {

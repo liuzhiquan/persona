@@ -11,7 +11,7 @@ import (
 )
 
 // Locks larksync.CalendarScope and CalendarScopes to the calendar scope contract used by extmgr's larkMeetingHost
-// (which cannot import internal/modules/lark/larksync), and verifies *larksync.Service implements the browser grant methods.
+// (which cannot import internal/modules/lark/larksync), including the scope-set methods it discovers by assertion.
 func TestLarkSyncCalendarScopeContract(t *testing.T) {
 	if larksync.CalendarScope != "calendar:calendar:readonly" {
 		t.Fatalf("larksync.CalendarScope = %q, want calendar:calendar:readonly", larksync.CalendarScope)
@@ -22,7 +22,12 @@ func TestLarkSyncCalendarScopeContract(t *testing.T) {
 		}
 	}
 	var _ interface {
+		OwnerToken(ctx context.Context, ownerOpenID, scope, refused string) (string, bool, error)
+		AskOwner(ctx context.Context, ownerOpenID string, scopes [][]string, done func()) (string, error)
+		AwaitOwner(ctx context.Context, ownerOpenID string, done func()) bool
+		CanAskOwner(ctx context.Context) bool
 		CanAskOwnerInBrowser(ctx context.Context) bool
-		AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect, scope string) (string, error)
+		AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect string, scopes [][]string) (string, error)
+		OwnerAskLink(ctx context.Context, ownerOpenID string, scopes [][]string) (string, bool)
 	} = (*larksync.Service)(nil)
 }

@@ -31,16 +31,15 @@ func (h handlerHost) CatchUpReconcile(ixs []proto.Interaction) channelpace.Catch
 	c := &h.s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	first := !c.connected
-	c.connected = true
-	c.announced, c.announcedOccurrence = channelpace.EnsureAnnounceMaps(c.announced, c.announcedOccurrence)
-	return channelpace.ReconcileCatchUp(first, ixs, channelpace.AsksWhenLoaded(c.stLoaded, c.st.Asks), c.announced, c.announcedOccurrence, c.endedOccurrence)
+	return c.mem.CatchUp(ixs, channelpace.AsksWhenLoaded(c.stLoaded, c.st.Asks))
 }
 func (h handlerHost) TodoReport(ctx context.Context) *TodoReport { return h.s.todoReport(ctx) }
 func (h handlerHost) Reannounce(ctx context.Context, ix proto.Interaction) {
 	h.s.InteractionAnnounced(ctx, InteractionAnnounced{Interaction: ix})
 }
-func (h handlerHost) CloseInteraction(ix proto.Interaction) { h.s.channelInteractionDone(ix) }
+func (h handlerHost) CloseInteraction(ix proto.Interaction) {
+	h.s.channelInteractionEnded(ix, false)
+}
 func (h handlerHost) AsksCatchUp(ctx context.Context, p map[string]proto.Interaction) {
 	h.s.larkModule().AsksCatchUp(ctx, p)
 }
@@ -65,13 +64,6 @@ func (h handlerHost) EndedChannel(ix proto.Interaction, inChat bool) {
 }
 func (h handlerHost) BoardChanged() { h.s.boardChanged() }
 
-// chanLock runs fn under the channels book lock; chanBool is its value-returning form.
-func (s *Service) chanLock(fn func()) { s.chans.mu.Lock(); defer s.chans.mu.Unlock(); fn() }
-func (s *Service) chanBool(fn func() bool) bool {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	return fn()
-}
 func (s *Service) ChannelUnbound(_ context.Context, p ChannelUnbound) error {
 	if p.Channel == "" {
 		return badRequest(errors.New("a channel without an id"))
@@ -141,8 +133,7 @@ func (s *Service) toolChannelReply(ctx context.Context, machine, session string,
 func (s *Service) InteractionAnnounced(_ context.Context, p InteractionAnnounced) {
 	c := &s.chans
 	c.mu.Lock()
-	accept, announced, occurrence := channelpace.AnnounceAccept(c.announced, c.announcedOccurrence, c.ended, c.endedOccurrence, p.Interaction.ID, p.Interaction.CreatedAt)
-	c.announced, c.announcedOccurrence = announced, occurrence
+	accept := c.mem.AcceptAnnouncement(p.Interaction)
 	c.mu.Unlock()
 	if !accept {
 		return
@@ -153,13 +144,15 @@ func (s *Service) InteractionAnnounced(_ context.Context, p InteractionAnnounced
 	s.boardChanged()
 }
 func (s *Service) heldAnnounced(id string) {
-	s.chanLock(func() { s.chans.announced = channelpace.HoldAnnounced(s.chans.announced, id) })
+	s.chans.mu.Lock()
+	s.chans.mem.HoldAnnounced(id)
+	s.chans.mu.Unlock()
 	s.boardChanged()
 }
 func (s *Service) InteractionEnded(_ context.Context, p InteractionEnded) {
 	c := &s.chans
 	c.mu.Lock()
-	c.ended, c.endedOccurrence = channelpace.EndedApplyMaps(c.ended, c.endedOccurrence, c.announced, c.announcedOccurrence, p.Interaction.ID, p.Interaction.CreatedAt, time.Now())
+	c.mem.ApplyEnded(p.Interaction, time.Now())
 	c.mu.Unlock()
 	channelpace.EndedDispatch(handlerHost{s}, p.Interaction, p.Resolution)
 }
@@ -168,28 +161,32 @@ func (s *Service) channelsPushed(machine, session, title, body string) {
 	go s.channelPush(machine, session, title, body)
 }
 func (s *Service) markPushed(ch, machine, session string) {
-	s.chanLock(func() {
-		s.chans.notified = channelpace.EnsureNotified(s.chans.notified)
-		channelpace.MarkPushed(s.chans.notified, [3]string{ch, machine, session}, s.chans.clock())
-	})
+	s.chans.mu.Lock()
+	s.chans.mem.MarkPushed(ch, machine, session, s.chans.clock())
+	s.chans.mu.Unlock()
 }
 func (s *Service) interactionEnded(id string) bool {
-	return s.chanBool(func() bool { _, ok := s.chans.ended[id]; return ok })
+	s.chans.mu.Lock()
+	defer s.chans.mu.Unlock()
+	return s.chans.mem.Ended(id)
 }
 func (s *Service) interactionEndedFor(ix proto.Interaction) bool {
-	return s.chanBool(func() bool { return s.interactionEndedForLocked(ix) })
+	s.chans.mu.Lock()
+	defer s.chans.mu.Unlock()
+	return s.chans.mem.EndedFor(ix)
 }
 func (s *Service) interactionEndedForLocked(ix proto.Interaction) bool {
-	return channelpace.EndedFor(ix, s.chans.ended, s.chans.endedOccurrence, s.chans.announcedOccurrence)
+	return s.chans.mem.EndedFor(ix)
 }
 func (s *Service) pushedLately(ch, machine, session string) bool {
-	return s.chanBool(func() bool {
-		return channelpace.PushedLately(s.chans.notified, [3]string{ch, machine, session}, s.chans.clock())
-	})
+	s.chans.mu.Lock()
+	defer s.chans.mu.Unlock()
+	return s.chans.mem.PushedLately(ch, machine, session, s.chans.clock())
 }
 func (s *Service) channelsReconnected(ctx context.Context) {
-	var keys [][2]string
-	s.chanLock(func() { keys = channelpace.FollowKeys(s.chans.follows) })
+	s.chans.mu.Lock()
+	keys := s.chans.mem.FollowKeys()
+	s.chans.mu.Unlock()
 	channelpace.ReconnectedFollowups(ctx, handlerHost{s}, keys)
 	go s.sweepChannelRuns()
 	s.channelsCatchUp(ctx)

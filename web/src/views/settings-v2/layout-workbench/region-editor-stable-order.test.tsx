@@ -45,6 +45,7 @@ import {
   uIPlacementSlotID,
   type UIPlacementEntry,
   type UIPlacementEntryChoices,
+  type UIPlacementIndentChoices,
   type UIPlacementScope,
   type UIPlacementVisibility,
 } from "../../../lib/ui-placements-wire";
@@ -52,10 +53,15 @@ import {
   COMPOSER_SAVED_PROMPTS_REGION,
   savedPromptPlacementID,
 } from "../../chat/composer-saved-prompt-placements";
+import {
+  SIDEBAR_CONVERSATIONS_REGION,
+  sidebarConversationsPlacementBinding,
+} from "../../sidebar-placements";
 import { WORKBENCH_REGIONS } from "../interface-layout-catalog";
 import {
   applyOptimisticPlacementEdits,
   buildEntryDestinationOps,
+  buildResetIndentOps,
   resolvePrivateSavedPromptsRegion,
   resolveWorkbenchRegion,
   type ComposerDestination,
@@ -1214,6 +1220,159 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
       host.querySelector<HTMLButtonElement>('[data-testid="switch-scope"]')!.click();
     });
     expect(host.querySelector(`[data-feed-slot="${MESSAGE_FOOTER_REGION}"]`)).toBeNull();
+  });
+
+  it("keeps an indent-only modified region card in place when resetting indentation in the Modified filter until the filter changes", () => {
+    const convRegionDef = WORKBENCH_REGIONS.find((r) => r.id === SIDEBAR_CONVERSATIONS_REGION)!;
+    const convRegionId = uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION);
+    const baseBucket = {
+      scope: GLOBAL_SCOPE,
+      region_id: convRegionId,
+      limit: 5,
+      entries: Object.entries(sidebarConversationsPlacementBinding.entries).map(([id, entry]) =>
+        webEntry(id, entry.defaultVisibility),
+      ),
+    };
+    const indentChoice: UIPlacementIndentChoices = {
+      scope: REGULAR_SCOPE,
+      region_id: convRegionId,
+      min_heading_units: 0,
+      max_heading_units: 4,
+      default_heading_units: 3,
+      min_row_units: 0,
+      max_row_units: 8,
+      default_row_units: 6,
+      anchors: ["disclosure", "dot"],
+      default_anchor: "disclosure",
+    };
+    const initialSnapshot: PublicPlacements = {
+      layout: {
+        owner: PUBLIC_OWNER,
+        revision: uIPlacementRevision("rev-indent-only-1"),
+        baseline: [baseBucket],
+        overrides: [
+          {
+            scope: REGULAR_SCOPE,
+            region_id: convRegionId,
+            indent: { heading_units: 0, row_units: 4, anchor: "dot" },
+          },
+        ],
+      },
+      recommendation: {
+        digest: "digest-indent-only-1",
+        baseline: [baseBucket],
+        indent_choices: [indentChoice],
+      },
+    };
+
+    function IndentFilterHarness() {
+      const [feedFilter, setFeedFilter] = useState<FeedFilter>("modified");
+      const [snapshot, setSnapshot] = useState<PublicPlacements>(() => initialSnapshot);
+      const resolved = resolveWorkbenchRegion(convRegionDef, snapshot, REGULAR_SCOPE, "regular");
+      const resolvedRegions: ResolvedWorkbenchRegion[] = [resolved];
+      const feedDomains = selectFeedDomains(resolvedRegions, feedFilter);
+      const controller = {
+        navigation: {
+          selection: { regionId: convRegionId, itemId: null, scope: REGULAR_SCOPE, surface: "feed" },
+          feedFilter,
+          setFeedFilter,
+          deckFilter: "all" as const,
+          setDeckFilter: vi.fn(),
+          focusedItemId: null,
+          openInfoRegionId: null,
+          setOpenInfoRegionId: vi.fn(),
+          feedCardRefs: { current: new Map() },
+          focusRegion: vi.fn(),
+          selectControl: vi.fn(),
+          syncCanvasToRegion: vi.fn(),
+          jumpToManagement: vi.fn(),
+        },
+        layout: {
+          assistantName: "Persona",
+          shownManagerId: "m-assistant",
+          effectiveScope: REGULAR_SCOPE,
+          publicWritable: true,
+          resolvedRegions,
+          visibleRegions: resolvedRegions,
+          privateResolved: { items: [], liveEntryIds: [], modified: false, hasRecommendedEntries: false },
+          privateReadOnlyReason: null,
+          totalHiddenCount: 0,
+          modifiedRegionCount: resolved.modified ? 1 : 0,
+          feedDomains,
+          showPrivateSavedPromptsInFeed: false,
+        },
+        sidebar: {},
+        status: {
+          canWritePlacements: true,
+          canWritePrivate: true,
+          busy: false,
+          canResetRegion: (res: ResolvedWorkbenchRegion) => res.modified,
+          canResetIndent: (res: ResolvedWorkbenchRegion) => Boolean(res.indentOverridden),
+          canResetEntry: () => false,
+          privateConflictNotice: null,
+          dismissPrivateConflict: vi.fn(),
+        },
+        adoption: { plansByRegion: new Map(), expand: vi.fn() },
+        overallAdoption: { dismissed: false, dismiss: vi.fn() },
+        edits: {
+          handleVisibilityChange: vi.fn(),
+          handleEntryDestinationChange: vi.fn(),
+          handleEntryVariantChange: vi.fn(),
+          handleResetEntry: vi.fn(),
+          handleReorder: vi.fn(),
+          handleMoveItem: vi.fn(),
+          handleVariantChange: vi.fn(),
+          handleOverviewVisibilityChange: vi.fn(),
+          handleOverviewReorder: vi.fn(),
+          handleOverviewMoveItem: vi.fn(),
+          handlePrivateVisibilityChange: vi.fn(),
+          handlePrivateReorder: vi.fn(),
+          handlePrivateMoveItem: vi.fn(),
+          handleResetRegion: vi.fn(),
+          handleResetPrivateSavedPrompts: vi.fn(),
+          handleLimitChange: vi.fn(),
+          handleIndentChange: vi.fn(),
+          handleResetIndent: (r: { id: string }) => {
+            setSnapshot((prev) =>
+              applyOptimisticPlacementEdits(
+                prev,
+                REGULAR_SCOPE,
+                buildResetIndentOps(uIPlacementRegionID(r.id), prev, REGULAR_SCOPE),
+              ),
+            );
+          },
+        },
+      } as unknown as WorkbenchController;
+
+      return <WorkbenchFeed controller={controller} />;
+    }
+
+    act(() => {
+      root.render(<IndentFilterHarness />);
+    });
+
+    expect(host.querySelector(`[data-feed-slot="${SIDEBAR_CONVERSATIONS_REGION}"]`)).not.toBeNull();
+    const resetBtn = host.querySelector<HTMLButtonElement>(
+      `[data-indent-reset="${SIDEBAR_CONVERSATIONS_REGION}"]`,
+    );
+    expect(resetBtn).not.toBeNull();
+
+    act(() => {
+      resetBtn!.click();
+    });
+
+    // Card stays in place even though the indent-only override is cleared and the region is no longer modified.
+    expect(host.querySelector(`[data-feed-slot="${SIDEBAR_CONVERSATIONS_REGION}"]`)).not.toBeNull();
+    expect(host.querySelector(`[data-indent-reset="${SIDEBAR_CONVERSATIONS_REGION}"]`)).toBeNull();
+
+    // Switching the feed filter clears retention and the now-clean region disappears from Modified.
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-feed-filter="all"]')!.click();
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-feed-filter="modified"]')!.click();
+    });
+    expect(host.querySelector(`[data-feed-slot="${SIDEBAR_CONVERSATIONS_REGION}"]`)).toBeNull();
   });
 
   it("hides recommendation banners when only personal overrides remain (safeCount === 0) and syncs digest dismissal across overall, region banner, and dialog", async () => {

@@ -62,7 +62,7 @@ func conformanceConn(t *testing.T) *Conn {
 func connectorProgram(c *Conn, manifest []byte) ext.Program {
 	return ext.Program{
 		ID:       imessagewire.ID,
-		Version:  "1.0.0",
+		Version:  "1.0.1",
 		Manifest: manifest,
 		Namespaces: map[string]ext.Handler{
 			ext.ConnectorNamespace: c.Handle,
@@ -201,7 +201,7 @@ func TestManifestDeclaresTheE2Connector(t *testing.T) {
 	if err := json.Unmarshal(readPackageManifest(t), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != imessagewire.ID || m.Version != "1.0.0" {
+	if m.ID != imessagewire.ID || m.Version != "1.0.1" {
 		t.Fatalf("id/version = %q %q", m.ID, m.Version)
 	}
 	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {

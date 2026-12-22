@@ -188,7 +188,7 @@ export function RegionEditorBody({
     onFilterInteraction?.(region.id);
     commitVariantChange(r, id);
   };
-  const stepperController: WorkbenchController = onFilterInteraction
+  const regionControlsController: WorkbenchController = onFilterInteraction
     ? {
         ...controller,
         edits: {
@@ -196,6 +196,14 @@ export function RegionEditorBody({
           handleLimitChange: (r, next) => {
             onFilterInteraction(region.id);
             controller.edits.handleLimitChange(r, next);
+          },
+          handleIndentChange: (r, patch) => {
+            onFilterInteraction(region.id);
+            controller.edits.handleIndentChange(r, patch);
+          },
+          handleResetIndent: (r) => {
+            onFilterInteraction(region.id);
+            controller.edits.handleResetIndent(r);
           },
         },
       }
@@ -635,13 +643,13 @@ export function RegionEditorBody({
       {!onlyHidden && region.limitConfig && (
         <div className="uil-limit-row" data-testid={compact ? "uil-limit-control" : `uil-limit-${region.id}`}>
           <span className="uil-limit-row-label">{t(region.limitConfig.labelKey)}</span>
-          <RegionLimitStepper resolved={resolved} controller={stepperController} />
+          <RegionLimitStepper resolved={resolved} controller={regionControlsController} />
         </div>
       )}
 
       {/* Scoped list indentation controls (shown only when Hub declares indent_choices for this scope & region) */}
       {!onlyHidden && resolved.indentChoices && resolved.indent && (
-        <RegionIndentControls resolved={resolved} controller={controller} />
+        <RegionIndentControls resolved={resolved} controller={regionControlsController} />
       )}
 
       {/* Archetype 1: Grouped Navigation (`core/navigation.sidebar-pages`) */}

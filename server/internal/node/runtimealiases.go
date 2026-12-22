@@ -1,7 +1,7 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 )
 
 // A runtime's session listed under an id of its own whose conversation is a

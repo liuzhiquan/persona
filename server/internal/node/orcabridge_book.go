@@ -3,7 +3,7 @@ package node
 import (
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orca"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 )
 
 // The Orca bridge's book of chats moved to the execution domain (package orca). These node names keep the bridge

@@ -384,3 +384,96 @@ func TestExternalReviewFailedOwnerTakeoverKeepsGrant(t *testing.T) {
 		t.Fatalf("failed takeover lost the review: %v", err)
 	}
 }
+
+func TestExternalReviewNewHandoffAfterScreening(t *testing.T) {
+	const record = `{"session":{"machine_id":"server","session_id":"work"},"kind":"conversation","client_id":"10000000-0000-4000-8000-000000000032"}`
+	const oldOp = "10000000-0000-4000-8000-000000000031"
+	for _, event := range []string{"handback", "timeout", "offer", "urgent", "acknowledged", "later review"} {
+		t.Run(event, func(t *testing.T) {
+			it := externalReviewItem()
+			it.Handoffs = []assistant.InboxHandoff{{MachineID: "server", SessionID: "work", Op: oldOp, At: it.StartedAt.Add(-time.Minute)}}
+			if event != "handback" {
+				it.ExternalReview, it.Handling, it.Tier = nil, nil, assistant.TierAction
+				it.ExternalReviewGen++
+			}
+			switch event {
+			case "later review":
+				it.Handoffs[0].ReviewGeneration = it.ExternalReviewGen - 1
+			case "offer":
+				// An external task offer also sets ExternalAsked but grants no review.
+				it.ExternalReviewGen = 0
+			case "urgent":
+				it.Urgent = true
+			case "acknowledged":
+				it.OwnerResponse = &connectorwire.OwnerResponse{Kind: connectorwire.OwnerResponseReaction, Reaction: "OK", Position: "ack"}
+			}
+			s, st := reviewService(t, it)
+			if event == "handback" {
+				if err := submitReview(t, s, "work", map[string]any{"item": it.ID, "processing_turn": inboxreconcile.ReviewTurn(it.ExternalReview),
+					"kind": "conclusion", "text": "Ask the owner", "outcome": "done", "handback": true, "summary": "Needs confirmation"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			route := it.ID + "/handoff"
+			args := map[string]any{"item": it.ID, "kind": "conclusion", "outcome": "done", "text": "Verified"}
+			slotRequest(t, s, route, strings.Replace(record, "000032", "000031", 1))
+			err := submitReview(t, s, "work", map[string]any{"item": it.ID, "recap": "Prior receipt"})
+			if (err == nil) != (event == "offer") {
+				t.Fatalf("unexpected authority after replay of an old operation: %v", err)
+			}
+			slotRequest(t, s, route, record)
+			slotRequest(t, s, route, record)
+			s = slotService(t, slotHub(1), st)
+			got := readStoredInboxItem(t, st, it.ID)
+			if len(got.Handoffs) != 2 || got.ExternalAsked != it.ExternalAsked || got.Handoffs[1].ReviewGeneration != got.ExternalReviewGen {
+				t.Fatalf("lost review history or duplicated receipt: %+v", got.Handoffs)
+			}
+			raw, ok := s.InboxItemJSON(t.Context(), it.ID)
+			if !ok || bytes.Contains(raw, []byte("review_generation")) || !bytes.Contains(raw, []byte(oldOp)) {
+				t.Fatal("detail projection leaked the grant or dropped existing operation history")
+			}
+			if err := submitReview(t, s, "work", map[string]any{"item": it.ID, "kind": "todo", "text": "Unauthorized task"}); err == nil {
+				t.Fatal("a handoff gained the supervisor's task permissions")
+			}
+			if event == "timeout" {
+				if err := submitReview(t, s, "work", map[string]any{"item": it.ID, "kind": "reply", "text": "Checking now"}); err != nil {
+					t.Fatalf("fresh handoff could not suggest a reply: %v", err)
+				}
+				if g := readStoredInboxItem(t, st, it.ID).Suggestion; g == nil || g.Kind != assistant.SuggestReply || g.Conversation == nil || g.Conversation.SessionID != "work" {
+					t.Fatalf("missing reply owner: %+v", g)
+				}
+				slotRequest(t, s, it.ID+"/suggestion", `{"action":"instruct","version":1,"text":"Ask for a time"}`)
+				s = slotService(t, slotHub(1), st)
+				if err := submitReview(t, s, "work", map[string]any{"item": it.ID, "kind": "reply", "text": "What time works?"}); err != nil {
+					t.Fatalf("handoff could not follow the owner's instruction: %v", err)
+				}
+			}
+			if err := submitReview(t, s, "work", map[string]any{"item": it.ID, "recap": "Checked again"}); err != nil {
+				t.Fatalf("new handoff could not write back after reload: %v", err)
+			}
+			err = submitReview(t, s, "work", args)
+			protected := event == "urgent" || event == "acknowledged"
+			if (err != nil) != protected || (readStoredInboxItem(t, st, it.ID).DoneAt == nil) != protected {
+				t.Fatalf("unexpected conclusion after new handoff: %v", err)
+			}
+		})
+	}
+}
+
+func TestExternalReviewHandoffReuseAndHistory(t *testing.T) {
+	hs := []w.InboxHandoff{
+		{MachineID: "server", SessionID: "prior", Op: "old", PendingSuggestion: true, SourceOf: "message", ReviewGeneration: 2},
+		{MachineID: "server", SessionID: "current", Op: "new", PendingSuggestion: true, SourceOf: "message", ReviewGeneration: 3},
+	}
+	current := inboxreconcile.CurrentHandoffs(hs, true, 3)
+	if len(current) != 1 || current[0].SessionID != "current" || inboxreconcile.HandoffTo(current, "prior") != nil {
+		t.Fatalf("invalid current receipts: %+v", current)
+	}
+	if _, ok := inboxreconcile.ReusePendingTarget(false, "", "message", nil, false, "", "", inboxreconcile.CurrentHandoffs(hs, true, 4)); ok {
+		t.Fatal("a new review reused a stale pending receipt")
+	}
+	listed := inboxreconcile.ListedHandoffs(hs)
+	if len(listed) != 2 || listed[1].ReviewGeneration != 0 || hs[1].ReviewGeneration != 3 || inboxreconcile.HandoffByOp(hs, "old") == nil || hs[0].SessionID != "prior" {
+		t.Fatalf("projection or filtering modified the handoff ledger: %+v", hs)
+	}
+}

@@ -35,7 +35,7 @@ vi.mock("../../lib/store", async (orig) => ({
 }));
 
 import { ApiError } from "../../lib/api";
-import * as newAgent from "../../lib/new-agent";
+import * as newAgent from "../../lib/new-agent-open";
 import * as atoms from "../../ui/atoms";
 import * as tierRouter from "../../lib/html-runtime/tier-router";
 import { ExtensionWebBundleHost, ExtensionWebBundleView } from "./ExtensionWebBundleHost";

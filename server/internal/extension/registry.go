@@ -34,8 +34,10 @@ type Record struct {
 	StorageID       string   `json:"storage_id,omitempty"`
 	PreviousID      string   `json:"previous_id,omitempty"`
 	Aliases         []string `json:"aliases,omitempty"`
-	// Transaction-only compare-and-swap guards.
+	// Transaction-only compare-and-swap guards. ExpectedOrigin is a pointer so an expected empty origin is checked
+	// too; nil means the caller does not pin it.
 	ExpectedSource    string          `json:"-"`
+	ExpectedOrigin    *string         `json:"-"`
 	ExpectedUpdatedAt time.Time       `json:"-"`
 	ExpectedRetention time.Time       `json:"-"`
 	ExpectedID        string          `json:"-"`
@@ -57,15 +59,19 @@ type Record struct {
 	// PreviousOrigin and PreviousMarketKey are PreviousVersion's own Origin and MarketKey, kept by the upgrade that
 	// replaced it so a rollback restores that version's provenance, never the newer one's. An empty PreviousOrigin
 	// (a row upgraded before they were kept) is no snapshot: a rollback then drops the verified key.
-	PreviousOrigin    string           `json:"previous_origin,omitempty"`
-	PreviousMarketKey string           `json:"previous_market_key,omitempty"`
-	WebBundleLineage  webBundleLineage `json:"web_bundle_lineage,omitzero"`
-	Manifest          json.RawMessage  `json:"manifest"`
-	Granted           Permissions      `json:"granted"`
-	GrantedDigest     string           `json:"granted_digest,omitempty"`
-	Enabled           bool             `json:"enabled"`
-	Config            json.RawMessage  `json:"config,omitempty"`
-	Remote            *Remote          `json:"remote,omitempty"`
+	PreviousOrigin    string `json:"previous_origin,omitempty"`
+	PreviousMarketKey string `json:"previous_market_key,omitempty"`
+	// PreviousPackageDigest is PreviousVersion's full package fingerprint, captured by the upgrade that replaced it.
+	// Rows upgraded before fingerprints were kept leave it empty; rollback then verifies what it can and applies the
+	// legacy policy for non-official packages. It is never exposed in the API.
+	PreviousPackageDigest string           `json:"-"`
+	WebBundleLineage      webBundleLineage `json:"web_bundle_lineage,omitzero"`
+	Manifest              json.RawMessage  `json:"manifest"`
+	Granted               Permissions      `json:"granted"`
+	GrantedDigest         string           `json:"granted_digest,omitempty"`
+	Enabled               bool             `json:"enabled"`
+	Config                json.RawMessage  `json:"config,omitempty"`
+	Remote                *Remote          `json:"remote,omitempty"`
 	// DisabledContributions are the contributions the user switched off ("<point>/<id>", docs/extensions/extensions.md "Contribution switches"):
 	// they do not take effect while the rest of the extension runs. A connector's switch is the connector's own.
 	DisabledContributions []string `json:"disabled_contributions,omitempty"`
@@ -547,8 +553,8 @@ func (r *Registry) loadInstalledRow(ctx context.Context, row Record) *Extension 
 
 // fromRow is an installed plugin as its row says.
 func (r *Registry) fromRow(row Record) *Extension {
-	row.ExpectedID, row.ExpectedVersion, row.NewInstallation = "", "", false
-	row.ExpectedSource, row.ExpectedUpdatedAt = "", time.Time{}
+	row.clearBaseline()
+	row.NewInstallation = false
 	row.ExpectedRetention = time.Time{}
 	row.ExpectedConfig, row.DeleteSecrets = nil, nil
 	p := &Extension{Record: row}
@@ -656,6 +662,10 @@ func snapshotExtension(p *Extension) *Extension {
 	out.Record.Manifest = slices.Clone(p.Record.Manifest)
 	out.Record.Config = slices.Clone(p.Record.Config)
 	out.Record.ExpectedConfig = slices.Clone(p.Record.ExpectedConfig)
+	if p.Record.ExpectedOrigin != nil {
+		origin := *p.Record.ExpectedOrigin
+		out.Record.ExpectedOrigin = &origin
+	}
 	out.Record.DeleteSecrets = slices.Clone(p.Record.DeleteSecrets)
 	out.Record.Aliases = slices.Clone(p.Record.Aliases)
 	out.Record.Granted.Network = slices.Clone(p.Record.Granted.Network)
@@ -819,6 +829,24 @@ func (r *Registry) put(ctx context.Context, row Record) (time.Time, error) {
 
 func (row Record) freshBuiltinShell() bool {
 	return row.Source == SourceBuiltin && !row.InstalledAt.IsZero() && row.UpdatedAt.IsZero()
+}
+
+// pinBaseline makes the store write conditional on the slot still holding the row this plan was validated against.
+// Origin is pinned even when empty, so a concurrent provenance change cannot be overwritten by a stale preview.
+func (r *Record) pinBaseline(saved Record) {
+	r.ExpectedID, r.ExpectedVersion = saved.ID, saved.Version
+	r.ExpectedSource = saved.Source
+	r.ExpectedUpdatedAt = saved.UpdatedAt
+	origin := saved.Origin
+	r.ExpectedOrigin = &origin
+}
+
+// clearBaseline drops the transaction-only compare-and-swap guards after a successful commit or for a path that
+// intentionally inserts rather than updates an existing identity.
+func (r *Record) clearBaseline() {
+	r.ExpectedID, r.ExpectedVersion, r.ExpectedSource = "", "", ""
+	r.ExpectedUpdatedAt = time.Time{}
+	r.ExpectedOrigin = nil
 }
 
 // settingsRow pairs current owner choices with the original package identity.

@@ -3,7 +3,6 @@ package daemonalert_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,11 +11,10 @@ import (
 // capability, the owner-only node route accepts the method, and the relay delivery path marks cooldown without the
 // report-turn push list. It also keeps the feature off the external HTTP route table.
 func TestLocalWiringContract(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
+	dir, err := os.Getwd()
+	if err != nil {
 		t.Fatal("cannot locate test source")
 	}
-	dir := filepath.Dir(thisFile)
 	read := func(rel string) string {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(dir, rel))

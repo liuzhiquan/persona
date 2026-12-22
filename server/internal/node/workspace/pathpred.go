@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/localpath"
-	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 )
 
 // CheckName refuses what cannot be one file's name in a folder.

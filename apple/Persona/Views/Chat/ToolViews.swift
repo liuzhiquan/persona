@@ -1145,7 +1145,8 @@ struct FullOutputSheet: View {
                         switch line.kind {
                         case .add: "+" + line.text
                         case .del: "-" + line.text
-                        default: line.text
+                        case .context: " " + line.text
+                        case .hunk, .info: line.text
                         }
                     }.joined(separator: "\n")
                 }

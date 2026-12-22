@@ -184,7 +184,7 @@ type scopeGrants struct {
 	browserLink  string
 	gotOwner     string
 	gotRedirect  string
-	gotScope     string
+	gotScopes    [][]string
 	browserCalls int
 }
 
@@ -201,21 +201,25 @@ func (g *scopeGrants) OwnerToken(_ context.Context, owner, scope, refused string
 	}
 	return "u-owner", true, nil
 }
-func (g *scopeGrants) AskOwner(context.Context, string, string, func()) (string, error) {
-	return "", nil
+func (g *scopeGrants) AskOwner(_ context.Context, owner string, scopes [][]string, _ func()) (string, error) {
+	g.gotOwner, g.gotScopes = owner, scopes
+	return "https://accounts.example.com/device", nil
 }
 func (g *scopeGrants) AwaitOwner(context.Context, string, func()) bool { return false }
 func (g *scopeGrants) CanAskOwner(context.Context) bool                { return g.canDevice }
 func (g *scopeGrants) CanAskOwnerInBrowser(context.Context) bool       { return g.canBrowser }
-func (g *scopeGrants) AskOwnerInBrowser(_ context.Context, owner, redirect, scope string) (string, error) {
+func (g *scopeGrants) AskOwnerInBrowser(_ context.Context, owner, redirect string, scopes [][]string) (string, error) {
 	g.browserCalls++
-	g.gotOwner, g.gotRedirect, g.gotScope = owner, redirect, scope
+	g.gotOwner, g.gotRedirect, g.gotScopes = owner, redirect, scopes
 	if g.browserLink == "" {
 		return "", errors.New("unavailable")
 	}
 	return g.browserLink, nil
 }
-func (g *scopeGrants) OwnerAskLink(context.Context, string, string) (string, bool) { return "", false }
+func (g *scopeGrants) OwnerAskLink(_ context.Context, owner string, scopes [][]string) (string, bool) {
+	g.gotOwner, g.gotScopes = owner, scopes
+	return "", false
+}
 
 // The calendar is read only with a grant that opens both the primary calendar (calendar:calendar:read or :readonly)
 // and its events (calendar:calendar, calendar:calendar.event:read or :readonly).
@@ -307,8 +311,10 @@ func TestLarkMeetingHostCalendarGrantBrowserFallback(t *testing.T) {
 	if err != nil || link != g.browserLink {
 		t.Fatalf("AskOwnerCalendarGrant(explicit redirect) = %q, %v; want %q", link, err, g.browserLink)
 	}
-	if g.gotOwner != "ou_me" || g.gotRedirect != "https://web.example.com/persona/lark-oauth" || g.gotScope != larkCalendarAskScope || !doneCalled {
-		t.Fatalf("browser grant args = (%q, %q, %q, done=%v), want owner ou_me, explicit redirect and %q", g.gotOwner, g.gotRedirect, g.gotScope, doneCalled, larkCalendarAskScope)
+	want := [][]string{{"calendar:calendar:readonly"}, {"calendar:calendar:read", "calendar:calendar.event:read"}}
+	if g.gotOwner != "ou_me" || g.gotRedirect != "https://web.example.com/persona/lark-oauth" ||
+		!slices.EqualFunc(g.gotScopes, want, slices.Equal[[]string]) || !doneCalled {
+		t.Fatalf("browser grant args = (%q, %q, %q, done=%v), want owner ou_me, explicit redirect and %q", g.gotOwner, g.gotRedirect, g.gotScopes, doneCalled, want)
 	}
 
 	// Without a request redirect_uri, derive it from the hub's public_url + /lark-oauth.
@@ -324,8 +330,24 @@ func TestLarkMeetingHostCalendarGrantBrowserFallback(t *testing.T) {
 	if _, err := host.AskOwnerCalendarGrant(badCtx, nil); !errors.Is(err, meetingwire.ErrBadInput) {
 		t.Fatalf("AskOwnerCalendarGrant(non-lark redirect) err = %v, want ErrBadInput", err)
 	}
-	if larkCalendarAskScope != "calendar:calendar:readonly" {
-		t.Fatalf("larkCalendarAskScope = %q, want calendar:calendar:readonly", larkCalendarAskScope)
+}
+
+func TestLarkMeetingHostCalendarGrantScopeSets(t *testing.T) {
+	w := newBotWorld(t)
+	w.pair(t)
+	g := &scopeGrants{canDevice: true}
+	w.h.bots.syncMu.Lock()
+	w.h.bots.sync = g
+	w.h.bots.syncMu.Unlock()
+	host := larkMeetingHost{w.h}
+	want := [][]string{{"calendar:calendar:readonly"}, {"calendar:calendar:read", "calendar:calendar.event:read"}}
+	if _, err := host.AskOwnerCalendarGrant(t.Context(), nil); err != nil || !slices.EqualFunc(g.gotScopes, want, slices.Equal[[]string]) {
+		t.Fatalf("device grant scopes = %v, error = %v, want %v", g.gotScopes, err, want)
+	}
+	g.gotScopes = nil
+	host.OwnerCalendarGrantLink(t.Context())
+	if !slices.EqualFunc(g.gotScopes, want, slices.Equal[[]string]) {
+		t.Fatalf("pending grant lookup scopes = %v, want %v", g.gotScopes, want)
 	}
 }
 

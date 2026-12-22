@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const selectedInit = `{"protocol":1,"extension":{"id":"imessage","version":"1.0.0"},"config":{"machines":["mac"]}}`
+const selectedInit = `{"protocol":1,"extension":{"id":"imessage","version":"1.0.1"},"config":{"machines":["mac"]}}`
 
 // connectProgram drives the same JSON-lines handshake and namespace dispatch as the real process, without
 // starting a subprocess. Denied initialization never starts the Manager's host-call loop.

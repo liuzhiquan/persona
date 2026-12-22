@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	machineprobe "github.com/nwverse/persona/server/internal/machineops/probe"
+	machineprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 )
 
 // NvmVersionsDirs returns the nvm node version directories to scan.

@@ -367,7 +367,7 @@ dd if=/dev/zero bs=1024 count=1050 2>/dev/null | tr '\0' 'x'
 
 // The monotonic-clock TTL cache state machine that backs
 // TestCachedAgyUserStatusRefreshesOnBackwardClockStep moved to
-// agentexec/usagequota/orchestrator (IdentityCache) with a fake loader in
+// node/agentexec/usagequota/orchestrator (IdentityCache) with a fake loader in
 // identity_cache_rules_test.go (W10-1b4, #33387); the root global cache stays
 // for the Node-coupled agy suites below and delegates its freshness edge to
 // usagequota.Fresh.

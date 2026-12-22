@@ -1,8 +1,8 @@
 package profile
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 )
 
 // UsageAccount is the account key and label of a profile's usage reading, from its sign-in identity and email

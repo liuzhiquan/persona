@@ -90,6 +90,7 @@ var ListedDrops = map[string]string{
 	// Deterministic PR/Issue to-do auto-forward bookkeeping (inbox_forward.go: InboxTodoForward).
 	"todo_forward.last": "bookkeeping: the item's Last when deterministic auto-forward last acted",
 	// Each handoff's request bookkeeping (inbox_handling.go: InboxHandoff).
+	"handoffs[].review_generation":  "the review generation at handoff",
 	"handoffs[].op":                 "the request's client id",
 	"handoffs[].pending_suggestion": "coalesces Wrap up requests",
 	"handoffs[].source_of":          "the source snapshot before the handoff send",
