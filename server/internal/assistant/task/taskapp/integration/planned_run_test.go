@@ -3,12 +3,14 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -23,6 +25,13 @@ func (plannedRunHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (j
 		return json.RawMessage(`{}`), nil
 	}
 	return json.Marshal(map[string]any{"sessions": []proto.Session{{SessionID: "conv1", Title: "Chat", Assistant: true, State: proto.StateIdle}}})
+}
+
+// plansUnreadable is a store whose plans cannot be read just now.
+type plansUnreadable struct{ *repositorystore.Store }
+
+func (plansUnreadable) TaskPlan(context.Context, string) (*db.TaskPlanRow, error) {
+	return nil, errors.New("synthetic: plans cannot be read")
 }
 
 // A task's page says who its plan names until an Agent works on the task. The launch is the one the manager resolved; an
@@ -57,8 +66,8 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	add("never_ran", "started", resolved, db.TodoRow{})
 	add("worked_on", "started", resolved, db.TodoRow{})
 	add("finished", "started", resolved, db.TodoRow{DoneAt: &done})
-	add("plan_open", "open", resolved, db.TodoRow{})
-	add("plan_dismissed", "dismissed", resolved, db.TodoRow{})
+	add("plan_open", "open", resolved, db.TodoRow{})           // waits for the owner's Start
+	add("plan_dismissed", "dismissed", resolved, db.TodoRow{}) // the owner chose not to start it
 	add("not_resolved", "started", nil, db.TodoRow{})
 	link := func(id, session, startError string) {
 		t.Helper()
@@ -68,8 +77,10 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	link("worked_on", "s1", "")
 	link("never_ran", "s2", "worker did not start")
 
-	svc := assistant.New(assistant.Options{ID: "assistant", Hub: plannedRunHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	planned := func(role, id string) *assistantwire.TaskPlannedRun {
+	serve := func(st assistant.Store) *assistant.Service {
+		return assistant.New(assistant.Options{ID: "assistant", Hub: plannedRunHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
+	}
+	read := func(svc *assistant.Service, role, id string) *assistantwire.TaskPlannedRun {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+id, nil)
 		r.Header.Set(assistant.RoleHeader, role)
@@ -86,6 +97,8 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 		must("decode "+id, json.Unmarshal(w.Body.Bytes(), &out))
 		return out.Task.PlannedRun
 	}
+	svc := serve(store)
+	planned := func(role, id string) *assistantwire.TaskPlannedRun { t.Helper(); return read(svc, role, id) }
 	want := assistantwire.TaskPlannedRun{MachineID: "example-computer", Runtime: "claude", Model: "example-model"}
 	for _, id := range []string{"not_started", "start_failed", "never_ran"} {
 		if got := planned("full", id); got == nil || *got != want {
@@ -99,5 +112,9 @@ func TestTaskDetailNamesWhoItsPlanStarts(t *testing.T) {
 	}
 	if got := planned("extension", "not_started"); got != nil {
 		t.Errorf("an extension reads the planned run: %+v", got)
+	}
+	// the page still opens when the plan cannot be read; it only does not say who
+	if got := read(serve(plansUnreadable{store}), "full", "not_started"); got != nil {
+		t.Errorf("planned run without its plan = %+v, want none", got)
 	}
 }
