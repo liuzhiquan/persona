@@ -140,14 +140,6 @@ func TestAutomaticClaudeSendNowOwnsOneMessageAndRequiresAbsorptionReceipt(t *tes
 	}
 }
 
-func codeOf(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
-}
-
 // Send now presses Claude Code's own send-now only while its screen offers it, the keys its hint names, and is done
 // when the queue is gone.
 func TestSendQueuedNow(t *testing.T) {
@@ -178,7 +170,7 @@ func TestSendQueuedNow(t *testing.T) {
 
 	// nothing queued on the screen (the queue was taken a moment ago): no key at all
 	h := &queueHost{bareHost: bareHost{kind: host.Orca}, first: testkit.ClaudeIdleScreen}
-	if err := node(h, "claude").sendQueuedNow(context.Background(), "s1"); codeOf(err) != "nothing_queued" || len(h.keys) != 0 {
+	if err := node(h, "claude").sendQueuedNow(context.Background(), "s1"); refusalCode(err) != "nothing_queued" || len(h.keys) != 0 {
 		t.Fatalf("nothing queued: %v, keys %q", err, h.keys)
 	}
 
@@ -194,7 +186,7 @@ func TestSendQueuedNow(t *testing.T) {
 
 	// not a Claude or agy: refused before looking
 	h = &queueHost{bareHost: bareHost{kind: host.Orca}}
-	if err := node(h, "codex").sendQueuedNow(context.Background(), "s1"); codeOf(err) != "send_now_unsupported" || len(h.keys) != 0 {
+	if err := node(h, "codex").sendQueuedNow(context.Background(), "s1"); refusalCode(err) != "send_now_unsupported" || len(h.keys) != 0 {
 		t.Fatalf("codex: %v, keys %q", err, h.keys)
 	}
 
@@ -249,7 +241,7 @@ func TestSendQueuedNowUnrecognized(t *testing.T) {
 	h = &queueHost{bareHost: bareHost{kind: host.Orca}, first: testkit.ClaudeQueuedScreenNoHint}
 	n = node(h)
 	n.paths["s1"] = p
-	if err := n.sendQueuedNow(context.Background(), "s1"); codeOf(err) != "nothing_queued" || len(h.keys) != 0 {
+	if err := n.sendQueuedNow(context.Background(), "s1"); refusalCode(err) != "nothing_queued" || len(h.keys) != 0 {
 		t.Fatalf("no hint, nothing in the transcript: %v, keys %q", err, h.keys)
 	}
 }
@@ -299,7 +291,7 @@ func TestSendQueuedNowScrolledUp(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s1.jsonl")
 	writeLines(t, p, []string{`{"type":"queue-operation","operation":"enqueue","content":"third queued probe: reply THIRD-OK"}`})
 	n.paths["s1"] = p
-	if err := n.sendQueuedNow(context.Background(), "s1"); codeOf(err) != "send_now_unrecognized" || strings.Join(h.keys, " ") != "ctrl+end" {
+	if err := n.sendQueuedNow(context.Background(), "s1"); refusalCode(err) != "send_now_unrecognized" || strings.Join(h.keys, " ") != "ctrl+end" {
 		t.Fatalf("no hint at the end: %v, keys %q", err, h.keys)
 	}
 }

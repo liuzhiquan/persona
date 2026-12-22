@@ -158,7 +158,7 @@ func TestWorktreeReclaimGuards(t *testing.T) {
 				path = g.path(a)
 			}
 			res, err := w.n.localWorkspace().WorktreeReclaim(context.Background(), path, branch)
-			if codeOf(err) != g.code || res.Removed {
+			if refusalCode(err) != g.code || res.Removed {
 				t.Fatalf("reclaim: %+v %v, want %s", res, err, g.code)
 			}
 			if _, err := os.Stat(a.Path); err != nil {
@@ -181,7 +181,7 @@ func TestWorktreeReclaimOnlyPersonasWorktrees(t *testing.T) {
 		"user's worktree": {elsewhere, "task/todo_mine"},
 		"plain folder":    {t.TempDir(), "task/todo_x"},
 	} {
-		if res, err := w.n.localWorkspace().WorktreeReclaim(ctx, c[0], c[1]); codeOf(err) != localws.ReclaimNotOurs || res.Removed {
+		if res, err := w.n.localWorkspace().WorktreeReclaim(ctx, c[0], c[1]); refusalCode(err) != localws.ReclaimNotOurs || res.Removed {
 			t.Errorf("%s: %+v %v", name, res, err)
 		}
 	}

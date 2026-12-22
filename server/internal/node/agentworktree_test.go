@@ -54,7 +54,7 @@ func TestAgentWorktree(t *testing.T) {
 			t.Fatalf("agentBranch(%q) = %q, want %q", tc.hint, got, tc.wantBranch)
 		}
 	}
-	if _, err := w.n.worktreeAdd(ctx, "", t.TempDir(), "", "x"); codeOf(err) != "not_a_repository" {
+	if _, err := w.n.worktreeAdd(ctx, "", t.TempDir(), "", "x"); refusalCode(err) != "not_a_repository" {
 		t.Fatalf("not a repository: %v", err)
 	}
 
@@ -69,21 +69,21 @@ func TestAgentWorktree(t *testing.T) {
 	if st, _ = w.n.worktreeStatus(ctx, "", a.Path); st.Dirty != 1 {
 		t.Fatalf("a changed file: %+v", st)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); codeOf(err) != "worktree_dirty" {
+	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); refusalCode(err) != "worktree_dirty" {
 		t.Fatalf("remove with a change: %v", err)
 	}
 	runPullGit(t, a.Path, "commit", "-am", "second")
 	if st, _ = w.n.worktreeStatus(ctx, "", a.Path); st.Dirty != 0 || st.Unmerged != 1 {
 		t.Fatalf("a commit: %+v", st)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", a.Path, true, false); codeOf(err) != "worktree_unmerged" {
+	if _, err := w.n.worktreeRemove(ctx, "", a.Path, true, false); refusalCode(err) != "worktree_unmerged" {
 		t.Fatalf("delete an unmerged branch: %v", err)
 	}
 	// an agent still in it
 	w.n.mu.Lock()
 	w.n.agents["live"] = host.Agent{Agent: "claude", Cwd: filepath.Join(a.Path, "sub"), AgentStatus: proto.StatusWorking}
 	w.n.mu.Unlock()
-	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); codeOf(err) != "worktree_in_use" {
+	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); refusalCode(err) != "worktree_in_use" {
 		t.Fatalf("an agent in it: %v", err)
 	}
 	w.n.mu.Lock()
@@ -111,14 +111,14 @@ func TestAgentWorktree(t *testing.T) {
 	if st, _ := w.n.worktreeStatus(ctx, "", w.repo); st.Worktree || st.Path == "" || st.Checkouts != prep.Path {
 		t.Fatalf("the main checkout: %+v (checkouts under %s)", st, prep.Path)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", w.repo, false, false); codeOf(err) != "not_our_worktree" {
+	if _, err := w.n.worktreeRemove(ctx, "", w.repo, false, false); refusalCode(err) != "not_our_worktree" {
 		t.Fatalf("remove the main checkout: %v", err)
 	}
 	e, _ := w.n.worktreeAdd(ctx, "", w.repo, "", "inside")
 	if err := os.MkdirAll(filepath.Join(e.Path, "pkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", filepath.Join(e.Path, "pkg"), false, false); codeOf(err) != "not_our_worktree" {
+	if _, err := w.n.worktreeRemove(ctx, "", filepath.Join(e.Path, "pkg"), false, false); refusalCode(err) != "not_our_worktree" {
 		t.Fatalf("a folder inside: %v", err)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "mine")
@@ -126,7 +126,7 @@ func TestAgentWorktree(t *testing.T) {
 	if st, _ := w.n.worktreeStatus(ctx, "", elsewhere); !st.Worktree || st.Ours {
 		t.Fatalf("made by hand: %+v", st)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", elsewhere, false, false); codeOf(err) != "not_our_worktree" || !strings.Contains(elsewhere, "mine") {
+	if _, err := w.n.worktreeRemove(ctx, "", elsewhere, false, false); refusalCode(err) != "not_our_worktree" || !strings.Contains(elsewhere, "mine") {
 		t.Fatalf("remove one made by hand: %v", err)
 	}
 }
@@ -193,7 +193,7 @@ func TestAgentWorktreeDetachedMainHeadChecksUnmerged(t *testing.T) {
 	if err != nil || st.MainBranch != "" || st.Unmerged != 2 {
 		t.Fatalf("ahead detached status = %+v, err = %v (want Unmerged=2)", st, err)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", ahead.Path, true, false); codeOf(err) != "worktree_unmerged" {
+	if _, err := w.n.worktreeRemove(ctx, "", ahead.Path, true, false); refusalCode(err) != "worktree_unmerged" {
 		t.Fatalf("remove unmerged branch under detached HEAD: err = %v, want worktree_unmerged", err)
 	}
 	if _, err := os.Stat(ahead.Path); err != nil {

@@ -34,7 +34,7 @@ func TestCodexQueueEditExternalWithoutRouteRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = n.handleMethod(context.Background(), "session.queue.edit", body)
-	if codeOf(err) != "codex_read_only" {
+	if refusalCode(err) != "codex_read_only" {
 		t.Fatalf("want codex_read_only without an app-server route, got %v", err)
 	}
 	if f.count("thread/queue/delete") != 0 || f.count("turn/steer") != 0 {

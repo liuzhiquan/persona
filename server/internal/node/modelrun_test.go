@@ -42,14 +42,6 @@ func runModel(t *testing.T, p proto.ModelRunParams) (any, error) {
 	return n.modelRun(context.Background(), raw)
 }
 
-func runCode(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
-}
-
 // model.run runs claude once, headless, with no tools, MCP servers, hooks or session, the system prompt from a file and
 // the conversation on stdin, and answers with its result; a CLI that is not logged in and a run past its time say so
 // with their codes, and a word that is no launcher never runs.
@@ -90,16 +82,16 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"pong","m
 	}
 
 	fakeClaudeHome(t, `printf '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}\n'`)
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping"}); runCode(err) != proto.CodeModelRunLoggedOut {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping"}); refusalCode(err) != proto.CodeModelRunLoggedOut {
 		t.Fatalf("logged out: %v", err)
 	}
 
 	fakeClaudeHome(t, "sleep 5\n")
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping", TimeoutMS: 300}); runCode(err) != proto.CodeModelRunTimeout {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping", TimeoutMS: 300}); refusalCode(err) != proto.CodeModelRunTimeout {
 		t.Fatalf("timeout: %v", err)
 	}
 
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "reboot", Prompt: "ping"}); err == nil || runCode(err) != "" {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "reboot", Prompt: "ping"}); err == nil || refusalCode(err) != "" {
 		t.Fatalf("not a launcher: %v", err)
 	}
 }
@@ -214,14 +206,14 @@ printf '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_toke
 
 	// Logged-out 401 detection.
 	fakeModelRunCLIHome(t, "codex", "codex", `printf '{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: Missing bearer or basic authentication in header"}}\n'; exit 1`)
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"}); runCode(err) != proto.CodeModelRunLoggedOut {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"}); refusalCode(err) != proto.CodeModelRunLoggedOut {
 		t.Fatalf("codex logged out: %v", err)
 	}
 
 	// Bad model / API error surfaced from turn.failed.
 	fakeModelRunCLIHome(t, "codex", "codex", `printf '{"type":"turn.failed","error":{"message":"The model bad-x is not supported"}}\n'; exit 1`)
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Model: "bad-x", Prompt: "ping"}); err == nil || !strings.Contains(err.Error(), "not supported") || runCode(err) != "" {
-		t.Fatalf("codex bad model: %v (code=%q)", err, runCode(err))
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Model: "bad-x", Prompt: "ping"}); err == nil || !strings.Contains(err.Error(), "not supported") || refusalCode(err) != "" {
+		t.Fatalf("codex bad model: %v (code=%q)", err, refusalCode(err))
 	}
 
 	// Quota / usage limit errors return CodeModelRunQuota; rate limit / 429 errors return CodeModelRunRateLimit.
@@ -280,8 +272,8 @@ exit 1`,
 	} {
 		fakeModelRunCLIHome(t, "codex", "codex", tc.script)
 		_, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"})
-		if err == nil || runCode(err) != tc.wantCode || !strings.Contains(err.Error(), tc.wantSubstr) {
-			t.Fatalf("codex %s: err=%v code=%q, want code=%q substr=%q", tc.name, err, runCode(err), tc.wantCode, tc.wantSubstr)
+		if err == nil || refusalCode(err) != tc.wantCode || !strings.Contains(err.Error(), tc.wantSubstr) {
+			t.Fatalf("codex %s: err=%v code=%q, want code=%q substr=%q", tc.name, err, refusalCode(err), tc.wantCode, tc.wantSubstr)
 		}
 	}
 
@@ -293,7 +285,7 @@ exit 1`,
 
 	// Timeout returns CodeModelRunTimeout.
 	fakeModelRunCLIHome(t, "codex", "codex", "sleep 5\n")
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping", TimeoutMS: 300}); runCode(err) != proto.CodeModelRunTimeout {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping", TimeoutMS: 300}); refusalCode(err) != proto.CodeModelRunTimeout {
 		t.Fatalf("codex timeout: %v", err)
 	}
 }
@@ -500,8 +492,8 @@ exit 1`,
 			t.Fatal(err)
 		}
 		_, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"})
-		if err == nil || runCode(err) != tc.wantCode || !strings.Contains(err.Error(), tc.wantSubstr) {
-			t.Fatalf("codex %s: err=%v code=%q, want code=%q substr=%q", tc.name, err, runCode(err), tc.wantCode, tc.wantSubstr)
+		if err == nil || refusalCode(err) != tc.wantCode || !strings.Contains(err.Error(), tc.wantSubstr) {
+			t.Fatalf("codex %s: err=%v code=%q, want code=%q substr=%q", tc.name, err, refusalCode(err), tc.wantCode, tc.wantSubstr)
 		}
 	}
 	// Silent non-zero exit after streamed item.completed content must neither set a limit code nor leak item text.
@@ -509,8 +501,8 @@ exit 1`,
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"+modelRunCodexCatalogFixture+silentExit), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"}); err == nil || runCode(err) != "" || strings.Contains(err.Error(), "Quota") || strings.Contains(err.Error(), "429") {
-		t.Fatalf("codex silent exit after item content: err=%v code=%q", err, runCode(err))
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "codex", Prompt: "ping"}); err == nil || refusalCode(err) != "" || strings.Contains(err.Error(), "Quota") || strings.Contains(err.Error(), "429") {
+		t.Fatalf("codex silent exit after item content: err=%v code=%q", err, refusalCode(err))
 	}
 }
 
@@ -622,7 +614,7 @@ printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","
 	// Fast logged-out cancellation when agy starts waiting 60s for interactive OAuth callback.
 	fakeModelRunCLIHome(t, "agy", "agy", `echo "Authentication required. Please visit the URL to log in:"; echo "Waiting for authentication (timeout 60s)..."; sleep 30`)
 	start := time.Now()
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 5000}); runCode(err) != proto.CodeModelRunLoggedOut {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 5000}); refusalCode(err) != proto.CodeModelRunLoggedOut {
 		t.Fatalf("agy fast logged out: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
@@ -643,7 +635,7 @@ printf '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","
 
 	// Timeout returns CodeModelRunTimeout.
 	fakeModelRunCLIHome(t, "agy", "agy", "sleep 5\n")
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 300}); runCode(err) != proto.CodeModelRunTimeout {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 300}); refusalCode(err) != proto.CodeModelRunTimeout {
 		t.Fatalf("agy timeout: %v", err)
 	}
 }
@@ -706,7 +698,7 @@ func TestModelRunAgyTimeoutAfterSuccessReturnsTimeout(t *testing.T) {
 printf '{"event":"result","result":{"conversation_id":"c-to","status":"SUCCESS","response":"too slow","num_turns":1}}\n'
 sleep 5
 `)
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 200}); runCode(err) != proto.CodeModelRunTimeout {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "agy", Prompt: "ping", TimeoutMS: 200}); refusalCode(err) != proto.CodeModelRunTimeout {
 		t.Fatalf("expected timeout after SUCCESS+sleep, got: %v", err)
 	}
 }
@@ -749,9 +741,9 @@ func TestModelRunAgyFirstCancellationDeterminesOutcome(t *testing.T) {
 			}
 			timeout := &rpc.Error{Code: proto.CodeModelRunTimeout}
 			answer, err := runAgyModelCommandIn(ctx, onAuth, cmd, proto.ModelRunParams{Launcher: "agy"}, "", timeout)
-			if context.Cause(parent) != context.DeadlineExceeded || runCode(err) != tc.wantCode ||
+			if context.Cause(parent) != context.DeadlineExceeded || refusalCode(err) != tc.wantCode ||
 				(tc.wantCode == "" && (err != nil || answer.Text != "ok")) {
-				t.Fatalf("parent=%v answer=%q code=%q (want %q) err=%v", context.Cause(parent), answer.Text, runCode(err), tc.wantCode, err)
+				t.Fatalf("parent=%v answer=%q code=%q (want %q) err=%v", context.Cause(parent), answer.Text, refusalCode(err), tc.wantCode, err)
 			}
 		})
 	}
@@ -1034,7 +1026,7 @@ func TestModelRunWaitsForASlot(t *testing.T) {
 			<-modelRunSlots
 		}
 	}()
-	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping", TimeoutMS: 200}); runCode(err) != proto.CodeModelRunTimeout {
+	if _, err := runModel(t, proto.ModelRunParams{Launcher: "claude", Prompt: "ping", TimeoutMS: 200}); refusalCode(err) != proto.CodeModelRunTimeout {
 		t.Fatalf("busy: %v", err)
 	}
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {

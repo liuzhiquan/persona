@@ -134,7 +134,7 @@ func TestGuestRuntimeStartSendAttestMCPAndDelete(t *testing.T) {
 		roomID    = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 		runtimeID = "agy-room-1111"
 	)
-	prepAny, err := n.assistantGuestPrepare(marshalTestJSON(t, map[string]any{
+	prepAny, err := n.assistantGuestPrepare(mustHistoryJSON(t, map[string]any{
 		"dir":       testLegacyGuestMeetingDir + "/" + recID,
 		"claude_md": "# Meeting room instructions",
 		"kind":      guestMeeting,
@@ -328,7 +328,7 @@ func TestGuestRuntimeStartSendAttestMCPAndDelete(t *testing.T) {
 	// assistant.guest_delete closes the runtime session, clears persisted GuestRoomID, removes state, and deletes the room directory.
 	persisted := map[string]sessionState{}
 	n.state.persist = func(id string, v sessionState) { persisted[id] = v }
-	delAny, err := n.assistantGuestDelete(marshalTestJSON(t, map[string]any{
+	delAny, err := n.assistantGuestDelete(mustHistoryJSON(t, map[string]any{
 		"dir":        testLegacyGuestMeetingDir + "/" + recID,
 		"session_id": runtimeID,
 	}))
@@ -956,7 +956,7 @@ func TestNonRoomGuestRuntimeDefaultsKindToGuest(t *testing.T) {
 			placeholderID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 			runtimeID     = "agy-guest-20011"
 		)
-		prepAny, err := n.assistantGuestPrepare(marshalTestJSON(t, map[string]any{
+		prepAny, err := n.assistantGuestPrepare(mustHistoryJSON(t, map[string]any{
 			"dir":       ".persona/guest",
 			"claude_md": "# Guest instructions",
 		}))
@@ -1162,13 +1162,4 @@ func TestNonRoomGuestRuntimeDefaultsKindToGuest(t *testing.T) {
 			t.Fatalf("assistant.send with unknown wire guest.kind = %v, want unknown guest kind error", err)
 		}
 	})
-}
-
-func marshalTestJSON(t *testing.T, v any) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }

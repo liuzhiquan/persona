@@ -1307,7 +1307,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		pool.Unlock()
 
 		_, err = runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "BLOCK_GATE_TIMEOUT", TimeoutMS: 250})
-		if runCode(err) != proto.CodeModelRunTimeout {
+		if refusalCode(err) != proto.CodeModelRunTimeout {
 			t.Fatalf("expected CodeModelRunTimeout, got %v", err)
 		}
 		if _, statErr := os.Stat(dir1); !os.IsNotExist(statErr) {
@@ -1369,7 +1369,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		defer conn.Close()
 		cancel()
 
-		if err := <-errCh; runCode(err) != proto.CodeModelRunTimeout {
+		if err := <-errCh; refusalCode(err) != proto.CodeModelRunTimeout {
 			t.Fatalf("expected CodeModelRunTimeout on ctx cancel, got %v", err)
 		}
 		if _, statErr := os.Stat(dir1); !os.IsNotExist(statErr) {
@@ -1388,7 +1388,7 @@ func TestModelRunAgyWarmAnomaliesDestroyAndRebuild(t *testing.T) {
 		pool.Unlock()
 
 		_, err := runModelWithNode(t, fx.node, proto.ModelRunParams{Launcher: "agy", Prompt: "TRIGGER_AUTH_ERR"})
-		if runCode(err) != proto.CodeModelRunLoggedOut {
+		if refusalCode(err) != proto.CodeModelRunLoggedOut {
 			t.Fatalf("expected CodeModelRunLoggedOut, got %v", err)
 		}
 		if _, statErr := os.Stat(dir1); !os.IsNotExist(statErr) {
@@ -2027,7 +2027,7 @@ func TestModelRunAgyWarmWriteBlockedNoDeadlock(t *testing.T) {
 			TimeoutMS: 300,
 		})
 		elapsed := time.Since(start)
-		if runCode(err) != proto.CodeModelRunTimeout {
+		if refusalCode(err) != proto.CodeModelRunTimeout {
 			t.Fatalf("expected CodeModelRunTimeout on stalled stdin write, got %v (elapsed %s)", err, elapsed)
 		}
 		if elapsed > 5*time.Second {

@@ -3,14 +3,12 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func storageCall[R any](t *testing.T, n *Node, method string, params any) (R, error) {
@@ -26,13 +24,6 @@ func storageCall[R any](t *testing.T, n *Node, method string, params any) (R, er
 		t.Fatalf("%s answered %T", method, out)
 	}
 	return r, nil
-}
-func usageErrCode(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
 }
 
 // The five methods reach the usage map, and refuse what is malformed before touching anything.
@@ -54,7 +45,7 @@ func TestStorageUsageDispatch(t *testing.T) {
 		{proto.MethodMachineStorageCheck, map[string]any{"paths": make([]string, proto.StoragePathsMost+1), "purpose": "trash"}, "bad_request"},
 	} {
 		raw, _ := json.Marshal(c.params)
-		if _, err := n.handle(context.Background(), c.method, raw); usageErrCode(err) != c.code {
+		if _, err := n.handle(context.Background(), c.method, raw); refusalCode(err) != c.code {
 			t.Errorf("%s %s: %v, want %s", c.method, raw, err, c.code)
 		}
 	}

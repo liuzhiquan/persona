@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func viewNode(t *testing.T, targets map[string]viewTarget) *Node {
@@ -35,14 +33,6 @@ func viewReq(slug string, rev int64, md string) assistantwire.ViewMaterializeReq
 	return assistantwire.ViewMaterializeRequest{TargetSlug: slug, Rev: rev, ActiveMarkdown: md, ActiveSHA256: hex.EncodeToString(sum[:])}
 }
 
-func viewCode(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
-}
-
 func readViewFile(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
@@ -57,13 +47,13 @@ func TestViewMaterializeRefusesUnlistedTargets(t *testing.T) {
 	n := viewNode(t, map[string]viewTarget{"team-rules": {ActivePath: filepath.Join(work, "RULES.md")}})
 	for _, slug := range []string{"other", "", "../team-rules"} {
 		_, err := n.viewMaterialize(context.Background(), viewReq(slug, 1, "x\n"))
-		if viewCode(err) != assistantwire.CodeViewTargetNotAllowed {
+		if refusalCode(err) != assistantwire.CodeViewTargetNotAllowed {
 			t.Fatalf("slug %q: want target_not_allowed, got %v", slug, err)
 		}
 	}
 	// No configuration at all: every slug is refused.
 	empty := &Node{dir: t.TempDir()}
-	if _, err := empty.viewMaterialize(context.Background(), viewReq("team-rules", 1, "x\n")); viewCode(err) != assistantwire.CodeViewTargetNotAllowed {
+	if _, err := empty.viewMaterialize(context.Background(), viewReq("team-rules", 1, "x\n")); refusalCode(err) != assistantwire.CodeViewTargetNotAllowed {
 		t.Fatalf("no config: want target_not_allowed, got %v", err)
 	}
 	if entries, _ := os.ReadDir(work); len(entries) != 0 {
@@ -76,7 +66,7 @@ func TestViewMaterializeChecksDigest(t *testing.T) {
 	n := viewNode(t, map[string]viewTarget{"r": {ActivePath: filepath.Join(work, "RULES.md")}})
 	req := viewReq("r", 1, "a\n")
 	req.ActiveMarkdown = "b\n"
-	if _, err := n.viewMaterialize(context.Background(), req); viewCode(err) != assistantwire.CodeViewBadDigest {
+	if _, err := n.viewMaterialize(context.Background(), req); refusalCode(err) != assistantwire.CodeViewBadDigest {
 		t.Fatalf("want bad_digest, got %v", err)
 	}
 }
@@ -100,12 +90,12 @@ func TestViewMaterializeRefusesSymlinkEscape(t *testing.T) {
 		"file-link": {ActivePath: filepath.Join(work, "RULES.md")},
 		"hist-link": {ActivePath: filepath.Join(work, "OK.md"), HistoryPath: filepath.Join(work, "RULES.md")},
 	})
-	if _, err := n.viewMaterialize(context.Background(), viewReq("file-link", 1, "new\n")); viewCode(err) != assistantwire.CodeViewUnsafePath {
+	if _, err := n.viewMaterialize(context.Background(), viewReq("file-link", 1, "new\n")); refusalCode(err) != assistantwire.CodeViewUnsafePath {
 		t.Fatalf("active link: want unsafe_path, got %v", err)
 	}
 	req := viewReq("hist-link", 1, "new\n")
 	req.HistoryMarkdown = "h\n"
-	if _, err := n.viewMaterialize(context.Background(), req); viewCode(err) != assistantwire.CodeViewUnsafePath {
+	if _, err := n.viewMaterialize(context.Background(), req); refusalCode(err) != assistantwire.CodeViewUnsafePath {
 		t.Fatalf("history link: want unsafe_path, got %v", err)
 	}
 	if got := readViewFile(t, secret); got != "keep\n" {

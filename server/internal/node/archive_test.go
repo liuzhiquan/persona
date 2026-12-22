@@ -16,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func writeArchiveRollout(t *testing.T, home, thread string) string {
@@ -29,14 +28,6 @@ func moveCodexRollout(t *testing.T, home, thread string, archive bool) {
 	if from := rolloutPath(home, thread); from != "" && codexArchived(home, from) != archive {
 		codexapptest.MoveRollout(t, home, from, archive)
 	}
-}
-
-func archiveCode(err error) string {
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code
-	}
-	return ""
 }
 
 func archiveIn(t *testing.T, home, thread string) bool {
@@ -94,7 +85,7 @@ func TestNativeArchiveCodexAnswersAreCheckedOnDisk(t *testing.T) {
 	f.mu.Lock()
 	f.reject = "thread/archive"
 	f.mu.Unlock()
-	if _, err := n.nativeArchive(ctx, id, true); archiveCode(err) != nativeArchiveFailed || archiveIn(t, home, remoteRaw) {
+	if _, err := n.nativeArchive(ctx, id, true); refusalCode(err) != nativeArchiveFailed || archiveIn(t, home, remoteRaw) {
 		t.Fatalf("a refused archive: %v", err)
 	}
 	f.mu.Lock()
@@ -113,7 +104,7 @@ func TestNativeArchiveCodexAnswersAreCheckedOnDisk(t *testing.T) {
 	c.threads[remoteRaw] = th
 	c.mu.Unlock()
 	calls := f.count("thread/archive")
-	if _, err := n.nativeArchive(ctx, id, true); archiveCode(err) != nativeArchiveBusy || f.count("thread/archive") != calls {
+	if _, err := n.nativeArchive(ctx, id, true); refusalCode(err) != nativeArchiveBusy || f.count("thread/archive") != calls {
 		t.Fatalf("a running turn: %v", err)
 	}
 	c.mu.Lock()
@@ -121,7 +112,7 @@ func TestNativeArchiveCodexAnswersAreCheckedOnDisk(t *testing.T) {
 	c.threads[remoteRaw] = th
 	c.mu.Unlock()
 	n.agents[id] = host.Agent{Agent: "codex", PaneID: "w1:p3", AgentStatus: proto.StatusIdle} // its TUI on the daemon
-	if _, err := n.nativeArchive(ctx, id, true); archiveCode(err) != nativeArchiveLive || f.count("thread/archive") != calls {
+	if _, err := n.nativeArchive(ctx, id, true); refusalCode(err) != nativeArchiveLive || f.count("thread/archive") != calls {
 		t.Fatalf("open in a pane: %v", err)
 	}
 }
@@ -166,16 +157,16 @@ func TestNativeArchiveCodexCommandLine(t *testing.T) {
 	ctx := context.Background()
 
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, false } // the processes could not all be read
-	if _, err := n.nativeArchive(ctx, remoteOther, true); archiveCode(err) != nativeArchiveLive || len(r.runs) != 0 {
+	if _, err := n.nativeArchive(ctx, remoteOther, true); refusalCode(err) != nativeArchiveLive || len(r.runs) != 0 {
 		t.Fatalf("unknown holders: %v (runs %v)", err, r.runs)
 	}
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	n.agents[remoteOther] = host.Agent{Agent: "codex", PaneID: "w1:p1", AgentStatus: proto.StatusWorking}
-	if _, err := n.nativeArchive(ctx, remoteOther, true); archiveCode(err) != nativeArchiveBusy {
+	if _, err := n.nativeArchive(ctx, remoteOther, true); refusalCode(err) != nativeArchiveBusy {
 		t.Fatalf("working: %v", err)
 	}
 	n.agents[remoteOther] = host.Agent{Agent: "codex", PaneID: "w1:p1", AgentStatus: proto.StatusIdle}
-	if _, err := n.nativeArchive(ctx, remoteOther, true); archiveCode(err) != nativeArchiveLive || len(r.runs) != 0 {
+	if _, err := n.nativeArchive(ctx, remoteOther, true); refusalCode(err) != nativeArchiveLive || len(r.runs) != 0 {
 		t.Fatalf("open in a pane: %v (runs %v)", err, r.runs)
 	}
 	delete(n.agents, remoteOther)
@@ -195,7 +186,7 @@ func TestNativeArchiveCodexCommandLine(t *testing.T) {
 	r.mu.Lock()
 	r.move, r.fail, r.out = false, true, "Error: failed to archive session"
 	r.mu.Unlock()
-	if _, err := n.nativeArchive(ctx, remoteOther, true); archiveCode(err) != nativeArchiveFailed || !strings.Contains(err.Error(), "failed to archive session") {
+	if _, err := n.nativeArchive(ctx, remoteOther, true); refusalCode(err) != nativeArchiveFailed || !strings.Contains(err.Error(), "failed to archive session") {
 		t.Fatalf("refused: %v", err)
 	}
 	r.mu.Lock()

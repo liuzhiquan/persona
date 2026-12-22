@@ -97,7 +97,7 @@ func TestWorktreeSnapshot(t *testing.T) {
 		t.Fatalf("the agent's untracked file: %q", got)
 	}
 
-	if _, err := w.n.worktreeSnapshot(ctx, "", t.TempDir(), "x"); codeOf(err) != "not_a_repository" {
+	if _, err := w.n.worktreeSnapshot(ctx, "", t.TempDir(), "x"); refusalCode(err) != "not_a_repository" {
 		t.Fatalf("not a repository: %v", err)
 	}
 }

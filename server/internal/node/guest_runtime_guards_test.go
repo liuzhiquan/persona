@@ -273,7 +273,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			for _, suffix := range []string{"", "@sub1"} {
 				t.Run(method+suffix, func(t *testing.T) {
 					n, fr, conn, sid, _ := setupGuest(t, true)
-					_, err, handled := n.runtimeHandle(context.Background(), conn, method, marshalTestJSON(t, map[string]any{
+					_, err, handled := n.runtimeHandle(context.Background(), conn, method, mustHistoryJSON(t, map[string]any{
 						"session_id": sid + suffix,
 						"text":       "bypass attempt",
 					}))
@@ -296,7 +296,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if n.isAssistantSession(sid) || n.runtimeAssistant(sid) {
 			t.Fatal("lost-state runtime meeting room must not elevate to assistant/runtimeAssistant identity")
 		}
-		if _, err := n.handleMethod(context.Background(), "session.send", marshalTestJSON(t, map[string]any{
+		if _, err := n.handleMethod(context.Background(), "session.send", mustHistoryJSON(t, map[string]any{
 			"session_id": sid,
 			"text":       "lost state bypass attempt",
 		})); err == nil {
@@ -310,7 +310,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 	t.Run("direct runtimeHandle session.modes refuses escalated modes, model, and orchestrator, and attests allowed effort", func(t *testing.T) {
 		n, fr, conn, sid, _ := setupGuest(t, true)
 		for _, mode := range []string{proto.ModeBypass, "auto", proto.ModePlan, "acceptEdits"} {
-			_, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", marshalTestJSON(t, map[string]any{
+			_, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", mustHistoryJSON(t, map[string]any{
 				"session_id":      sid,
 				"permission_mode": mode,
 			}))
@@ -318,13 +318,13 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 				t.Fatalf("runtimeHandle(session.modes, %q) handled=%v err=%v, want refusal", mode, handled, err)
 			}
 		}
-		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", marshalTestJSON(t, map[string]any{
+		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", mustHistoryJSON(t, map[string]any{
 			"session_id": sid,
 			"model":      "gemini-3-pro",
 		})); !handled || err == nil {
 			t.Fatalf("runtimeHandle(session.modes, model) handled=%v err=%v, want refusal", handled, err)
 		}
-		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", marshalTestJSON(t, map[string]any{
+		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", mustHistoryJSON(t, map[string]any{
 			"session_id":   sid,
 			"orchestrator": map[string]any{"planner": "gemini-3-pro"},
 		})); !handled || err == nil {
@@ -350,7 +350,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			return map[string]any{"ok": true}, nil
 		}
 		fr.mu.Unlock()
-		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", marshalTestJSON(t, map[string]any{
+		if _, err, handled := n.runtimeHandle(context.Background(), conn, "session.modes", mustHistoryJSON(t, map[string]any{
 			"session_id": sid,
 			"effort":     "low",
 		})); !handled || err != nil {
@@ -472,7 +472,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal(err)
 		}
 		src := filepath.Join(projDir, claudeRoomID+".jsonl")
-		line := `{"type":"user","uuid":"u1","cwd":` + string(marshalTestJSON(t, roomCwd)) + `,"message":{"role":"user","content":"hello"}}` + "\n"
+		line := `{"type":"user","uuid":"u1","cwd":` + string(mustHistoryJSON(t, roomCwd)) + `,"message":{"role":"user","content":"hello"}}` + "\n"
 		if err := os.WriteFile(src, []byte(line), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -553,18 +553,18 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		// P0-1: runtimehost mcp.tools and mcp.call fail closed on guest @child and corrupted .persona/guest.
 		rh := &RuntimeHost{reg: n.runtimes}
 		rh.hub.Bind(n)
-		resTools, err := rh.request(context.Background(), h, "mcp.tools", marshalTestJSON(t, map[string]any{
+		resTools, err := rh.request(context.Background(), h, "mcp.tools", mustHistoryJSON(t, map[string]any{
 			"session_id": subID,
 			"assistant":  true,
 		}))
 		if err != nil {
 			t.Fatalf("runtimehost mcp.tools(guest@sub1): %v", err)
 		}
-		rawTools := marshalTestJSON(t, resTools)
+		rawTools := mustHistoryJSON(t, resTools)
 		if strings.Contains(string(rawTools), "memory_") || strings.Contains(string(rawTools), "lark_") {
 			t.Fatalf("runtimehost mcp.tools(guest@sub1) leaked owner tools: %s", string(rawTools))
 		}
-		resCall, err := rh.request(context.Background(), h, "mcp.call", marshalTestJSON(t, map[string]any{
+		resCall, err := rh.request(context.Background(), h, "mcp.call", mustHistoryJSON(t, map[string]any{
 			"session_id": subID,
 			"assistant":  true,
 			"name":       "owner_only_tool",
@@ -573,8 +573,8 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runtimehost mcp.call(guest@sub1): %v", err)
 		}
-		if !strings.Contains(string(marshalTestJSON(t, resCall)), "not available") && !strings.Contains(string(marshalTestJSON(t, resCall)), "denied") && !strings.Contains(string(marshalTestJSON(t, resCall)), "error") && !strings.Contains(string(marshalTestJSON(t, resCall)), "isError") {
-			t.Fatalf("runtimehost mcp.call(guest@sub1, owner_only_tool) was not denied: %s", string(marshalTestJSON(t, resCall)))
+		if !strings.Contains(string(mustHistoryJSON(t, resCall)), "not available") && !strings.Contains(string(mustHistoryJSON(t, resCall)), "denied") && !strings.Contains(string(mustHistoryJSON(t, resCall)), "error") && !strings.Contains(string(mustHistoryJSON(t, resCall)), "isError") {
+			t.Fatalf("runtimehost mcp.call(guest@sub1, owner_only_tool) was not denied: %s", string(mustHistoryJSON(t, resCall)))
 		}
 
 		// Corrupted .persona/guest (st.Guest == nil, RuntimeAssistant == true) must fail closed on mcp.tools, mcp.call, skillCatalog, and attestSessionOrigin.
@@ -591,15 +591,15 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if isG, _, _, _, _ := n.guestSessionInfo(corruptExtID, ""); !isG {
 			t.Fatal("guestSessionInfo did not detect nested .persona/guest/nested directory")
 		}
-		corruptTools, err := rh.request(context.Background(), h, "mcp.tools", marshalTestJSON(t, map[string]any{
+		corruptTools, err := rh.request(context.Background(), h, "mcp.tools", mustHistoryJSON(t, map[string]any{
 			"session_id": corruptExtID,
 			"assistant":  true,
 		}))
 		if err != nil {
 			t.Fatalf("runtimehost mcp.tools(corrupt ext): %v", err)
 		}
-		if string(marshalTestJSON(t, corruptTools)) != `{"tools":[]}` {
-			t.Fatalf("corrupted guest mcp.tools = %s, want empty tools", string(marshalTestJSON(t, corruptTools)))
+		if string(mustHistoryJSON(t, corruptTools)) != `{"tools":[]}` {
+			t.Fatalf("corrupted guest mcp.tools = %s, want empty tools", string(mustHistoryJSON(t, corruptTools)))
 		}
 		if _, err := n.skillCatalog(context.Background(), skillCatalogRequest{Owner: "owner", SessionID: corruptExtID, Cwd: extSubCwd}); err == nil {
 			t.Fatal("skillCatalog succeeded for corrupted .persona/guest session")
@@ -612,7 +612,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		if err := os.MkdirAll(projDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(projDir, claudeCorruptID+".jsonl"), []byte(`{"type":"user","uuid":"u1","cwd":`+string(marshalTestJSON(t, extCwd))+`,"message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(projDir, claudeCorruptID+".jsonl"), []byte(`{"type":"user","uuid":"u1","cwd":`+string(mustHistoryJSON(t, extCwd))+`,"message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		n.state.put(claudeCorruptID, sessionState{Launcher: "claude", Cwd: extCwd, OriginKnown: true})
@@ -648,7 +648,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 
 		// P1-3: caps.Fork == true runtime session backed by local Claude guest transcript is refused by forkable & forkRuntime.
 		const forkTranscriptID = "dddddddd-eeee-4fff-8111-222222222222"
-		if err := os.WriteFile(filepath.Join(projDir, forkTranscriptID+".jsonl"), []byte(`{"type":"user","uuid":"u1","cwd":`+string(marshalTestJSON(t, extCwd))+`,"message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(projDir, forkTranscriptID+".jsonl"), []byte(`{"type":"user","uuid":"u1","cwd":`+string(mustHistoryJSON(t, extCwd))+`,"message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		n.mu.Lock()
@@ -683,7 +683,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		// P2-3: runtimeAsk dismisses IxPlan before n.ask for guest & @child; runtimeAlwaysKeys clears AlwaysLabel even when keep_always == false;
 		// valid guest assistantCompactRuntime sends mode=default.
 		for _, planSID := range []string{sid, subID} {
-			resAny, err := n.runtimeAsk(context.Background(), h, marshalTestJSON(t, map[string]any{
+			resAny, err := n.runtimeAsk(context.Background(), h, mustHistoryJSON(t, map[string]any{
 				"interaction": proto.Interaction{
 					Kind:      proto.IxPlan,
 					SessionID: planSID,
@@ -839,10 +839,10 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	if out := n.compactRecoveryStart(context.Background(), sockRequest{}, hookInput{HookEventName: "SessionStart", Source: "compact", SessionID: wireids.SessionID(corruptGuestID), Cwd: guestDir}); out != nil {
 		t.Fatalf("compactRecoveryStart returned %+v for corrupted guest, want nil", out)
 	}
-	if resp, err := n.handleHook(context.Background(), sockRequest{Input: marshalTestJSON(t, hookInput{HookEventName: "PermissionRequest", ToolName: "ExitPlanMode", SessionID: wireids.SessionID(corruptGuestID), Cwd: guestDir})}); err != nil || resp == nil {
+	if resp, err := n.handleHook(context.Background(), sockRequest{Input: mustHistoryJSON(t, hookInput{HookEventName: "PermissionRequest", ToolName: "ExitPlanMode", SessionID: wireids.SessionID(corruptGuestID), Cwd: guestDir})}); err != nil || resp == nil {
 		t.Fatalf("handleHook(ExitPlanMode, guest) = (%+v, %v), want deny decision", resp, err)
-	} else if !strings.Contains(string(marshalTestJSON(t, resp)), `"deny"`) {
-		t.Fatalf("handleHook(ExitPlanMode, guest) = %s, want deny", string(marshalTestJSON(t, resp)))
+	} else if !strings.Contains(string(mustHistoryJSON(t, resp)), `"deny"`) {
+		t.Fatalf("handleHook(ExitPlanMode, guest) = %s, want deny", string(mustHistoryJSON(t, resp)))
 	}
 	if err := n.setAssistantModes(context.Background(), &assistantProc{id: corruptGuestID, cwd: guestDir}, proto.ModeBypass, ""); err == nil {
 		t.Fatal("setAssistantModes allowed bypassPermissions for guest")
@@ -867,7 +867,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	// P1-4: a2aMCPToken refuses guest; memory tools/dir refuse corrupted guest; assistantCompactRuntime closes worker on escalated mode.
 	rh := &RuntimeHost{}
 	rh.hub.Bind(n)
-	if _, err := rh.a2aMCPToken(h, marshalTestJSON(t, map[string]any{"session_id": corruptGuestID})); err == nil {
+	if _, err := rh.a2aMCPToken(h, mustHistoryJSON(t, map[string]any{"session_id": corruptGuestID})); err == nil {
 		t.Fatal("a2aMCPToken minted A2A token for guest session")
 	}
 	if _, ok := n.sessionAllowsMemoryTools(corruptGuestID); ok {
@@ -2870,7 +2870,7 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 
 		// Non-owning runtime hOther calling mcp.call with assistant=false and assistant=true must be denied.
 		for _, asst := range []bool{false, true} {
-			resCall, err := rh.request(context.Background(), hOther, "mcp.call", marshalTestJSON(t, map[string]any{
+			resCall, err := rh.request(context.Background(), hOther, "mcp.call", mustHistoryJSON(t, map[string]any{
 				"session_id": guestID,
 				"assistant":  asst,
 				"name":       "meeting_say",
@@ -2879,27 +2879,27 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("mcp.call(hOther, assistant=%v) unexpected err: %v", asst, err)
 			}
-			if !strings.Contains(string(marshalTestJSON(t, resCall)), `"is_error":true`) {
-				t.Fatalf("non-owning runtime hOther (assistant=%v) was allowed to invoke guest tool: %s", asst, string(marshalTestJSON(t, resCall)))
+			if !strings.Contains(string(mustHistoryJSON(t, resCall)), `"is_error":true`) {
+				t.Fatalf("non-owning runtime hOther (assistant=%v) was allowed to invoke guest tool: %s", asst, string(mustHistoryJSON(t, resCall)))
 			}
 		}
 
 		// Owning built-in guest-capable runtime hBuiltin succeeds on mcp.tools and mcp.call.
-		okTools, err := rh.request(context.Background(), hBuiltin, "mcp.tools", marshalTestJSON(t, map[string]any{
+		okTools, err := rh.request(context.Background(), hBuiltin, "mcp.tools", mustHistoryJSON(t, map[string]any{
 			"session_id": guestID,
 			"assistant":  true,
 		}))
-		if err != nil || !strings.Contains(string(marshalTestJSON(t, okTools)), `"meeting_say"`) {
-			t.Fatalf("owning hBuiltin mcp.tools = (%s, %v), want meeting_say", string(marshalTestJSON(t, okTools)), err)
+		if err != nil || !strings.Contains(string(mustHistoryJSON(t, okTools)), `"meeting_say"`) {
+			t.Fatalf("owning hBuiltin mcp.tools = (%s, %v), want meeting_say", string(mustHistoryJSON(t, okTools)), err)
 		}
-		okCall, err := rh.request(context.Background(), hBuiltin, "mcp.call", marshalTestJSON(t, map[string]any{
+		okCall, err := rh.request(context.Background(), hBuiltin, "mcp.call", mustHistoryJSON(t, map[string]any{
 			"session_id": guestID,
 			"assistant":  true,
 			"name":       "meeting_say",
 			"args":       map[string]any{"text": "hi"},
 		}))
-		if err != nil || strings.Contains(string(marshalTestJSON(t, okCall)), `"is_error":true`) || hubToolCalls != 1 {
-			t.Fatalf("owning hBuiltin mcp.call = (%s, %v, calls=%d), want success", string(marshalTestJSON(t, okCall)), err, hubToolCalls)
+		if err != nil || strings.Contains(string(mustHistoryJSON(t, okCall)), `"is_error":true`) || hubToolCalls != 1 {
+			t.Fatalf("owning hBuiltin mcp.call = (%s, %v, calls=%d), want success", string(mustHistoryJSON(t, okCall)), err, hubToolCalls)
 		}
 
 		// External agy takeover: hBuiltin disconnects, hExt connects and owns guestID via b.known,
@@ -2908,15 +2908,15 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 		n.runtimes.mu.Lock()
 		n.runtimes.conns[2] = hExt
 		n.runtimes.mu.Unlock()
-		extTools, err := rh.request(context.Background(), hExt, "mcp.tools", marshalTestJSON(t, map[string]any{
+		extTools, err := rh.request(context.Background(), hExt, "mcp.tools", mustHistoryJSON(t, map[string]any{
 			"session_id": guestID,
 			"assistant":  true,
 		}))
-		if err != nil || strings.Contains(string(marshalTestJSON(t, extTools)), `"meeting_say"`) {
-			t.Fatalf("external agy hExt mcp.tools leaked guest tools: (%s, %v)", string(marshalTestJSON(t, extTools)), err)
+		if err != nil || strings.Contains(string(mustHistoryJSON(t, extTools)), `"meeting_say"`) {
+			t.Fatalf("external agy hExt mcp.tools leaked guest tools: (%s, %v)", string(mustHistoryJSON(t, extTools)), err)
 		}
 		for _, asst := range []bool{false, true} {
-			extCall, err := rh.request(context.Background(), hExt, "mcp.call", marshalTestJSON(t, map[string]any{
+			extCall, err := rh.request(context.Background(), hExt, "mcp.call", mustHistoryJSON(t, map[string]any{
 				"session_id": guestID,
 				"assistant":  asst,
 				"name":       "meeting_say",
@@ -2925,8 +2925,8 @@ func TestGuestRuntimeGuardsRound15Regressions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("external agy hExt mcp.call(assistant=%v) err: %v", asst, err)
 			}
-			if !strings.Contains(string(marshalTestJSON(t, extCall)), `"is_error":true`) {
-				t.Fatalf("external agy hExt (assistant=%v) invoked guest tool: %s", asst, string(marshalTestJSON(t, extCall)))
+			if !strings.Contains(string(mustHistoryJSON(t, extCall)), `"is_error":true`) {
+				t.Fatalf("external agy hExt (assistant=%v) invoked guest tool: %s", asst, string(mustHistoryJSON(t, extCall)))
 			}
 		}
 		if hubToolCalls != 1 {
@@ -3249,7 +3249,7 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		n.runtimes.mu.Unlock()
 
 		// runtime.sock mcp.call naming revoked roomUUID must be denied without hitting Hub.
-		resRT, err := rh.request(context.Background(), hBuiltin, "mcp.call", marshalTestJSON(t, map[string]any{
+		resRT, err := rh.request(context.Background(), hBuiltin, "mcp.call", mustHistoryJSON(t, map[string]any{
 			"session_id": roomUUID,
 			"assistant":  false,
 			"name":       "meeting_lines",
@@ -3258,8 +3258,8 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runtime.sock mcp.call(roomUUID) err: %v", err)
 		}
-		if !strings.Contains(string(marshalTestJSON(t, resRT)), `"is_error":true`) {
-			t.Fatalf("runtime.sock mcp.call(revoked roomUUID) succeeded: %s", string(marshalTestJSON(t, resRT)))
+		if !strings.Contains(string(mustHistoryJSON(t, resRT)), `"is_error":true`) {
+			t.Fatalf("runtime.sock mcp.call(revoked roomUUID) succeeded: %s", string(mustHistoryJSON(t, resRT)))
 		}
 
 		// node.sock mcp.call naming revoked roomUUID must also be denied without hitting Hub.
@@ -3291,14 +3291,14 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		}
 
 		// Unowned non-guest session_id on runtime.sock mcp.call must strip session_id before calling Hub.
-		resUnowned, err := rh.request(context.Background(), hBuiltin, "mcp.call", marshalTestJSON(t, map[string]any{
+		resUnowned, err := rh.request(context.Background(), hBuiltin, "mcp.call", mustHistoryJSON(t, map[string]any{
 			"session_id": "some-unowned-hub-id",
 			"assistant":  false,
 			"name":       "kb_search",
 			"args":       map[string]any{},
 		}))
-		if err != nil || strings.Contains(string(marshalTestJSON(t, resUnowned)), `"is_error":true`) {
-			t.Fatalf("runtime.sock unowned non-guest mcp.call = (%s, %v)", string(marshalTestJSON(t, resUnowned)), err)
+		if err != nil || strings.Contains(string(mustHistoryJSON(t, resUnowned)), `"is_error":true`) {
+			t.Fatalf("runtime.sock unowned non-guest mcp.call = (%s, %v)", string(mustHistoryJSON(t, resUnowned)), err)
 		}
 		if hubCalls != 1 {
 			t.Fatalf("hubCalls = %d, want 1", hubCalls)
@@ -3496,17 +3496,17 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		if n.runtimeMayName(hBuiltin, claudeGuestUUID) {
 			t.Fatalf("runtimeMayName allowed runtime to claim non-runtime Claude guest UUID %q", claudeGuestUUID)
 		}
-		resCall, err := rh.request(context.Background(), hBuiltin, "mcp.call", marshalTestJSON(t, map[string]any{
+		resCall, err := rh.request(context.Background(), hBuiltin, "mcp.call", mustHistoryJSON(t, map[string]any{
 			"session_id": claudeGuestUUID, "assistant": true, "name": "meeting_say", "args": map[string]any{},
 		}))
-		if err != nil || !strings.Contains(string(marshalTestJSON(t, resCall)), `"is_error":true`) {
-			t.Fatalf("runtime.sock mcp.call(Claude guest UUID) = (%s, %v), want denied", string(marshalTestJSON(t, resCall)), err)
+		if err != nil || !strings.Contains(string(mustHistoryJSON(t, resCall)), `"is_error":true`) {
+			t.Fatalf("runtime.sock mcp.call(Claude guest UUID) = (%s, %v), want denied", string(mustHistoryJSON(t, resCall)), err)
 		}
-		resTools, err := rh.request(context.Background(), hBuiltin, "mcp.tools", marshalTestJSON(t, map[string]any{
+		resTools, err := rh.request(context.Background(), hBuiltin, "mcp.tools", mustHistoryJSON(t, map[string]any{
 			"session_id": claudeGuestUUID, "assistant": true,
 		}))
-		if err != nil || strings.Contains(string(marshalTestJSON(t, resTools)), `"meeting_say"`) {
-			t.Fatalf("runtime.sock mcp.tools(Claude guest UUID) = (%s, %v), want empty", string(marshalTestJSON(t, resTools)), err)
+		if err != nil || strings.Contains(string(mustHistoryJSON(t, resTools)), `"meeting_say"`) {
+			t.Fatalf("runtime.sock mcp.tools(Claude guest UUID) = (%s, %v), want empty", string(mustHistoryJSON(t, resTools)), err)
 		}
 		if hubCalls != 0 {
 			t.Fatalf("hubCalls = %d, want 0", hubCalls)

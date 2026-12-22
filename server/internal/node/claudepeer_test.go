@@ -88,13 +88,13 @@ func TestOutsideClaudeQueueCallsWithoutPane(t *testing.T) {
 	writeOutsideClaude(t, home, sidA, "claude-desktop", "busy", newFakeInbox(t, p), nil)
 
 	ctx := context.Background()
-	if err := n.sendQueuedNow(ctx, sidA); codeOf(err) != "send_now_unsupported" {
+	if err := n.sendQueuedNow(ctx, sidA); refusalCode(err) != "send_now_unsupported" {
 		t.Errorf("send now: %v", err)
 	}
-	if _, err := n.editQueue(ctx, sidA, []int{0}); codeOf(err) != "queue_edit_unsupported" {
+	if _, err := n.editQueue(ctx, sidA, []int{0}); refusalCode(err) != "queue_edit_unsupported" {
 		t.Errorf("edit: %v", err)
 	}
-	if err := n.sendQueuedNow(ctx, sidB); err == nil || codeOf(err) != "" {
+	if err := n.sendQueuedNow(ctx, sidB); err == nil || refusalCode(err) != "" {
 		t.Errorf("a session no claude has open: %v", err)
 	}
 }

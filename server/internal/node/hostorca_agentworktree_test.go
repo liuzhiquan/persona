@@ -160,7 +160,7 @@ func TestOrcaAgentWorktreeRemovedThroughOrca(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.Path, "scratch.txt"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); codeOf(err) != "worktree_dirty" || len(removed) != 0 {
+	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); refusalCode(err) != "worktree_dirty" || len(removed) != 0 {
 		t.Fatalf("with a change: %v (%d removals)", err, len(removed))
 	}
 	if err := os.Remove(filepath.Join(a.Path, "scratch.txt")); err != nil {
@@ -170,7 +170,7 @@ func TestOrcaAgentWorktreeRemovedThroughOrca(t *testing.T) {
 	w.n.mu.Lock()
 	w.n.agents["live"] = host.Agent{Agent: "claude", Cwd: a.Path, AgentStatus: proto.StatusWorking}
 	w.n.mu.Unlock()
-	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); codeOf(err) != "worktree_in_use" || len(removed) != 0 {
+	if _, err := w.n.worktreeRemove(ctx, "", a.Path, false, false); refusalCode(err) != "worktree_in_use" || len(removed) != 0 {
 		t.Fatalf("in use: %v", err)
 	}
 	w.n.mu.Lock()
