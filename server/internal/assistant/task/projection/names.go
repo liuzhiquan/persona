@@ -40,14 +40,17 @@ func (n Names) Titled(id, title *string) {
 	}
 }
 
-// Merged is Keep of the to-do a row was merged into, with the reason the merge closed the row for, which repeats the id.
-func (n Names) Merged(into, reason *string) {
-	if n.Hides(*into) {
+// Merged is Keep of the to-do a row was merged into, with the reasons the merge closed the row for, which repeat the id.
+func (n Names) Merged(into *string, reasons ...*string) {
+	if !n.Hides(*into) {
+		return
+	}
+	for _, reason := range reasons {
 		if strings.Contains(*reason, *into) {
 			*reason = ""
 		}
-		*into = ""
 	}
+	*into = ""
 }
 
 // List is the ids the reader is shown: ids itself when that is every one, nil when it is none of them.

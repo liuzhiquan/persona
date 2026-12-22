@@ -156,7 +156,7 @@ func TestExtensionRowsNameTodosTheExtensionIsShown(t *testing.T) {
 			".wait.handoff_todo_id", ".wait.waiting_on"},
 			{".supervision.parked.handoff.title", ".supervision.parked.handoff.todo_id", ".supervision.reviews[].handoff.target.title", ".supervision.reviews[].handoff.target.todo_id"}},
 		"row_follow_up": {{".supervision.reviews[].follow_up_todo_id"}, {".supervision.reviews[].follow_up_todo_id"}},
-		"row_merged":    {{".done_reason", ".merged_into"}, {".done_reason"}},
+		"row_merged":    {{".cancelled_reason", ".done_reason", ".merged_into"}, {".cancelled_reason", ".done_reason"}},
 		"row_findings":  {findingNames, findingNames},
 		"row_brief":     {{".brief.distinct_from[].todo_id"}, {".brief.distinct_from[].todo_id"}},
 	}
