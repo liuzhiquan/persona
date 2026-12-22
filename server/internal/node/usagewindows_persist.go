@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota/orchestrator"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Persistence and the windows.json restore state machine live in
-// agentexec/usagequota/orchestrator. The root keeps the *Node state, mutexes
+// node/agentexec/usagequota/orchestrator. The root keeps the *Node state, mutexes
 // and the restore-once/persist sequencing; these wrappers preserve the
 // historical method names and white-box call sites.
 

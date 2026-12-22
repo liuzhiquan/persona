@@ -6,12 +6,12 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The token-usage ledger state machine (meter aggregation, fork dedupe,
-// backfill scanning) lives in agentexec/usageledger. These aliases keep the
+// backfill scanning) lives in node/agentexec/usageledger. These aliases keep the
 // node root's call sites and white-box tests on the historical names; the
 // *Node lifecycle and peer reporting stay here.
 

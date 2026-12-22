@@ -1,7 +1,7 @@
 package node
 
 import (
-	agytranscript "github.com/nwverse/persona/server/internal/agentexec/agy/transcript"
+	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )

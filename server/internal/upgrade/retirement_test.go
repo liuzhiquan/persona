@@ -307,7 +307,7 @@ func (s selector) pattern(consumer bool) *regexp.Regexp {
 	}
 }
 
-var productionRoots = []string{"apple", "android", "harmony", "web", "desktop", "browser-extension", "server/internal", "server/cmd", "server/extensions", "sdk", "scripts"}
+var productionRoots = []string{"apple", "android", "harmony", "web", "desktop", "browser-extension", "extensions", "pluginkit", "tools", "integrations", "server/internal", "server/cmd", "server/extensions", "sdk", "scripts"}
 
 func productionFile(file string) bool {
 	// Generated codecs and templates ship. Exclude only known non-production paths.
@@ -1042,7 +1042,7 @@ func TestRetirementProductionScan(t *testing.T) {
 	retirementGit(t, dir, "add", "scripts/list.sh")
 	wantRejection(t, l.audit(retirementSources(t, dir, l), p, nil), "scripts/list.sh:1")
 	writeRetirementFile(t, dir, "scripts/list.sh", `curl -X POST "$HUB/api/v1/todos"`)
-	for _, name := range []string{"apple/Generated/List.swift", "android/generated/List.kt", "harmony/list.ets", "web/src/list.ts", "desktop/main.js", "browser-extension/run.js", "server/internal/app/list.go", "server/cmd/cli.go", "server/extensions/list.js", "sdk/templates/list.tmpl", "scripts/check.sh"} {
+	for _, name := range []string{"apple/Generated/List.swift", "android/generated/List.kt", "harmony/list.ets", "web/src/list.ts", "desktop/main.js", "browser-extension/run.js", "extensions/example/list.go", "pluginkit/example/list.js", "tools/example/list.sh", "integrations/example/list.mjs", "server/internal/app/list.go", "server/cmd/cli.go", "server/extensions/list.js", "sdk/templates/list.tmpl", "scripts/check.sh"} {
 		t.Run(name, func(t *testing.T) {
 			writeRetirementFile(t, dir, name, `call("GET", "/api/v1/todos?limit=1")`)
 			wantRejection(t, l.audit(retirementSources(t, dir, l), p, nil), name+":1")

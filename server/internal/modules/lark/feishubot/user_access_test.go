@@ -1,18 +1,74 @@
 package feishubot
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 var testUserScopes = []string{"offline_access", "docx:document:readonly", "wiki:wiki:readonly"}
 
 const testRedirect = "https://hub.example.com/lark-oauth"
+
+func TestGrantedUserScopes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = io.WriteString(w, `{"code":0,"tenant_access_token":"app-token","expire":3600}`)
+		case "/open-apis/application/v6/scopes":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer app-token" {
+				t.Error("scope list must use GET with the tenant token")
+			}
+			_, _ = io.WriteString(w, `{"code":0,"data":{"scopes":[
+				{"scope_name":"calendar:calendar:read","grant_status":1,"scope_type":"user"},
+				{"scope_name":"calendar:calendar.event:read","grant_status":1,"scope_type":"user"},
+				{"scope_name":"calendar:calendar:readonly","grant_status":2,"scope_type":"user"},
+				{"scope_name":"calendar:calendar:readonly","grant_status":1,"scope_type":"tenant"}
+			]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got, err := New("cli_test", "test-secret", srv.URL).WithHTTP(srv.Client()).GrantedUserScopes(t.Context())
+	want := []string{"calendar:calendar:read", "calendar:calendar.event:read"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("granted user scopes = %v, %v, want %v", got, err, want)
+	}
+}
+
+func TestGrantedUserScopesDeadline(t *testing.T) {
+	for _, stall := range []string{"token", "list"} {
+		t.Run(stall, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" && stall == "list" {
+					_, _ = io.WriteString(w, `{"code":0,"tenant_access_token":"app-token","expire":3600}`)
+					return
+				}
+				select {
+				case <-r.Context().Done():
+				case <-time.After(6 * time.Second):
+				}
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err := New("cli_test", "test-secret", srv.URL).WithHTTP(srv.Client()).GrantedUserScopes(ctx)
+			if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed >= 4500*time.Millisecond {
+				t.Fatalf("stalled %s returned %v after %s, want the client's 3-second deadline", stall, err, elapsed)
+			}
+		})
+	}
+}
 
 // The config call adds the scopes as user scopes and the redirect URL to the security settings, and nothing else;
 // the publish follows.

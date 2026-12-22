@@ -89,6 +89,19 @@ func channelAdmissionLeaseOperations(f channelAdmissionLeaseFixture) []channelAd
 			},
 		},
 		{
+			name: "checkpoint_delivery",
+			run: func(ctx context.Context, d *DB) error {
+				_, err := d.UpdateChannelAdmission(ctx, ChannelAdmission{
+					ChannelAdmissionRef: ChannelAdmissionRef{
+						Seq: f.duplicateSeq, Channel: channelAdmissionLeaseDuplicateChannel, Topic: "topic",
+					},
+					Revision: 0, Generation: 1, State: assistantwire.ChannelAccepted,
+					Checkpoint: []byte("settle-after"),
+				}, map[string]any{channelAdmissionLeaseProbeKey: "settle-after"}, nil)
+				return err
+			},
+		},
+		{
 			name: "cancel",
 			run: func(ctx context.Context, d *DB) error {
 				return d.CancelChannelAdmissions(ctx, channelAdmissionLeaseCancelChannel,

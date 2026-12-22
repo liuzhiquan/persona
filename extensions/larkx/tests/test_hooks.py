@@ -113,13 +113,32 @@ class AddressTest(unittest.TestCase):
                     {"HTTPS_PROXY": "http://proxy.example.com:3128"},
                     {"HTTP_PROXY": "http://proxy.example.com:3128", "NO_PROXY": ""},
                     {"HTTP_PROXY": "http://127.0.0.1:7890", "NO_PROXY": "localhost,127.0.0.1"},
+                    {"HTTP_PROXY": "http://127.0.0.1:7890"},
                     {"http_proxy": "http://127.0.0.1:7890", "https_proxy": "http://127.0.0.1:7890"},
+                    {"HTTP_PROXY": "http://127.0.0.1:7890", "HTTPS_PROXY": "http://127.0.0.1:7890"},
                     {"HTTP_PROXY": "http://127.0.0.1:3128", "HTTPS_PROXY": "http://proxy.example.com:3128",
                      "NO_PROXY": ""}):
             self.assertFalse(hooks.sandboxed(env), env)
             self.assertEqual(dial_url(url, env), url, env)
         self.assertTrue(hooks.sandboxed(PROXY))
         self.assertFalse(hooks.sandboxed({"NO_PROXY": ""}))
+
+    def test_the_sandbox_marker_is_authoritative(self):
+        url = "http://127.0.0.1:18741/command"
+        marked = {"PERSONA_EXTENSION_SANDBOXED": "1"}
+        self.assertTrue(hooks.sandboxed(marked))
+        self.assertEqual(dial_url(url, marked), "http://host.persona.internal:18741/command")
+        self.assertIs(hooks.opener(url, marked), hooks._OPENER)
+        # The marker wins even when the environment also carries host proxies.
+        with_host_proxy = {"PERSONA_EXTENSION_SANDBOXED": "1", **HOST_PROXY}
+        self.assertTrue(hooks.sandboxed(with_host_proxy))
+        self.assertEqual(dial_url(url, with_host_proxy), "http://host.persona.internal:18741/command")
+
+    def test_the_old_hub_sandbox_shape_still_works(self):
+        # Hubs before PERSONA_EXTENSION_SANDBOXED pointed every proxy variable at their own loopback with NO_PROXY empty.
+        self.assertNotIn("PERSONA_EXTENSION_SANDBOXED", PROXY)
+        self.assertTrue(hooks.sandboxed(PROXY))
+        self.assertEqual(dial_url("http://127.0.0.1:8080/hook", PROXY), "http://host.persona.internal:8080/hook")
 
     def test_the_sandbox_name_stays_as_it_is(self):
         url = "http://host.persona.internal:18741/command"
@@ -130,6 +149,7 @@ class AddressTest(unittest.TestCase):
         for env in (HOST_PROXY, {"HTTP_PROXY": "http://127.0.0.1:7890"}, {}):
             self.assertIs(hooks.opener("http://127.0.0.1:18741/command", env), hooks._DIRECT, env)
             self.assertIs(hooks.opener("http://localhost/x", env), hooks._DIRECT, env)
+        self.assertIs(hooks.opener("http://127.0.0.1:18741/command", {"PERSONA_EXTENSION_SANDBOXED": "1"}), hooks._OPENER)
         self.assertIs(hooks.opener("http://host.persona.internal:18741/command", PROXY), hooks._OPENER)
         self.assertIs(hooks.opener("https://127.0.0.1:8443/x", PROXY), hooks._OPENER)
         self.assertIs(hooks.opener(URL, HOST_PROXY), hooks._OPENER)

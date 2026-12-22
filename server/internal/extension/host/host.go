@@ -1854,16 +1854,32 @@ func hasExtensionProxyEnv(env []string) bool {
 
 // withExtensionLoopbackNoProxy keeps an unsandboxed extension's requests to the hub machine off the host's upstream proxy.
 // It merges both case spellings (so every HTTP client sees the same list), preserves every existing entry, removes
-// case-insensitive duplicates and appends the loopback names that are missing. A value that already contains a "*"
-// wildcard is left untouched, as it already expresses the owner's bypass policy.
+// case-insensitive duplicates and appends the loopback names that are missing. A standalone "*" entry is a global
+// bypass: both spellings are left alone when both carry it, or aligned to "*" when only one does. A suffix wildcard
+// such as "*.corp.example" is an ordinary entry and still gets the loopback names appended.
 func withExtensionLoopbackNoProxy(env []string) []string {
 	upper := launchEnvValue(env, "NO_PROXY")
 	lower := launchEnvValue(env, "no_proxy")
-	if strings.Contains(upper, "*") || strings.Contains(lower, "*") {
-		return env
+	upperWildcard := hasStandaloneNoProxyWildcard(upper)
+	lowerWildcard := hasStandaloneNoProxyWildcard(lower)
+	if upperWildcard || lowerWildcard {
+		if upperWildcard && lowerWildcard {
+			return env
+		}
+		return identity.Environment(env, "NO_PROXY=*", "no_proxy=*")
 	}
 	merged := mergeExtensionNoProxy(upper, lower)
 	return identity.Environment(env, "NO_PROXY="+merged, "no_proxy="+merged)
+}
+
+// hasStandaloneNoProxyWildcard reports whether one comma-separated item is exactly "*".
+func hasStandaloneNoProxyWildcard(value string) bool {
+	for _, item := range strings.Split(value, ",") {
+		if strings.TrimSpace(item) == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func launchEnvValue(env []string, key string) string {

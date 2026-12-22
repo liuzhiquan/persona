@@ -14,6 +14,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onUIPlacementMessage: () => () => {},
   onAppSocket: (listener: (connected: boolean) => void) => {
     hub.socketListeners.add(listener);
     return () => hub.socketListeners.delete(listener);

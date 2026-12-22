@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
-	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

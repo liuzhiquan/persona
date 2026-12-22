@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
-	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -368,17 +367,7 @@ func (s core) sendResolved(ctx context.Context, ev *botcard.MessageEvent, conten
 }
 
 // botProbe picks what of a message to look for in the transcript: its first line, else something only it has.
-func botProbe(text string, in prompts.BotMessage) string {
-	var fallbacks []string
-	if len(in.Files) > 0 {
-		fallbacks = append(fallbacks, in.Files[0])
-	}
-	fallbacks = append(fallbacks, in.Forward)
-	if in.Quote != nil {
-		fallbacks = append(fallbacks, in.Quote.Text)
-	}
-	return channel.Probe(text, fallbacks...)
-}
+func botProbe(text string, in prompts.BotMessage) string { return botcard.MessageProbe(text, in) }
 
 // botQuote is the message a message replies to, and the pictures and files in it.
 func (s core) botQuote(ctx context.Context, id string, lang i18n.Lang, it botcard.Item) (*prompts.BotQuote, []botcard.Media) {

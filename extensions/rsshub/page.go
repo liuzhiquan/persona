@@ -163,7 +163,7 @@ func (a *app) ping(ctx context.Context) error {
 	}
 	u := *inst.base
 	u.Path += "/"
-	_, err := fetch(ctx, a.client, dialURL(&u, a.getenv), "", "", about.Version)
+	_, err := fetch(ctx, a.client, dialURL(&u, a.lookupEnv), "", "", about.Version)
 	a.instanceAnswered(err)
 	if err != nil {
 		return fmt.Errorf("%s", inst.redact(err.Error()))

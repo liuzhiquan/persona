@@ -26,7 +26,7 @@ vi.hoisted(() => {
 });
 
 import * as sidebarParts from "../SidebarParts";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { setPairedToken } from "../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
 import { loadPages } from "../../lib/lazy-page";
@@ -48,12 +48,14 @@ import {
   type WebUIPlacementRegion,
 } from "../../lib/ui-placements-registry";
 import {
+  uIPlacementEntryVariantID,
   uIPlacementID,
   uIPlacementManagerID,
   uIPlacementPresetID,
   uIPlacementRegionID,
   uIPlacementRevision,
   uIPlacementScope,
+  uIPlacementSlotID,
   uIPlacementVariantID,
   type UIPlacementBucket,
   type UIPlacementID,
@@ -281,6 +283,7 @@ afterEach(async () => {
 async function seedLivePlacements(
   initial: PublicPlacements,
   onPatch?: (patch: UIPlacementPatch) => Response | Promise<Response>,
+  extraFeatures: readonly string[] = [],
 ) {
   const patches: UIPlacementPatch[] = [];
   let current = initial;
@@ -312,7 +315,7 @@ async function seedLivePlacements(
   socket.onopen!();
   socket.push({
     type: "hello",
-    features: [UI_PLACEMENTS_FEATURE],
+    features: [UI_PLACEMENTS_FEATURE, ...extraFeatures],
     ui_placements_owner: OWNER,
   });
   await vi.waitFor(() => expect(publicPlacementsSnapshot()?.layout.revision).toBe(initial.layout.revision));
@@ -4418,6 +4421,339 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await seedLivePlacements(matched);
     await flush(12);
     expect(host.querySelector('[data-testid="uil-overall-adopt-banner"]')).toBeNull();
+  });
+
+  it("renders compact inspector cards with title, region, explicit description, and destination hints across regular, rich, protected, and nav controls", async () => {
+    const composerRegion = uIPlacementRegionID("core/composer.actions");
+    const modelId = uIPlacementID("core/composer.model");
+    const attachId = uIPlacementID("core/composer.open-attachments");
+    const globalScope = uIPlacementScope("global");
+    const webRegular = uIPlacementScope("web:regular");
+
+    const base = makeSnapshot({ revision: "rev-explain-1", withSecondEntry: true });
+    let tasksVis: UIPlacementVisibility = "pinned";
+    let modelVis: UIPlacementVisibility = "pinned";
+    let modelSlot: string | undefined = "in-composer";
+
+    const buildSnap = (rev: string): PublicPlacements => ({
+      layout: {
+        ...base.layout,
+        revision: uIPlacementRevision(rev),
+        baseline: [
+          ...base.layout.baseline,
+          {
+            region_id: composerRegion,
+            scope: globalScope,
+            entries: [
+              { id: attachId, visibility: "pinned", binding: { hosts: ["web"] as ("web")[] } },
+              {
+                id: modelId,
+                visibility: "pinned",
+                slot: uIPlacementSlotID("in-composer"),
+                variant: uIPlacementEntryVariantID("full"),
+                binding: { hosts: ["web"] as ("web")[] },
+              },
+            ],
+          },
+        ],
+        overrides: [
+          ...(tasksVis !== "pinned"
+            ? [
+                {
+                  region_id: uIPlacementRegionID("core/conversation.header"),
+                  scope: webRegular,
+                  entries: [{ id: TASKS_ID, visibility: tasksVis }],
+                },
+              ]
+            : []),
+          ...(modelVis !== "pinned" || modelSlot !== "in-composer"
+            ? [
+                {
+                  region_id: composerRegion,
+                  scope: webRegular,
+                  entries: [
+                    {
+                      id: modelId,
+                      visibility: modelVis,
+                      ...(modelSlot ? { slot: uIPlacementSlotID(modelSlot) } : {}),
+                    },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      recommendation: {
+        ...base.recommendation,
+        baseline: [
+          ...base.recommendation.baseline,
+          {
+            region_id: composerRegion,
+            scope: globalScope,
+            entries: [
+              { id: attachId, visibility: "pinned", binding: { hosts: ["web"] as ("web")[] } },
+              {
+                id: modelId,
+                visibility: "pinned",
+                slot: uIPlacementSlotID("in-composer"),
+                variant: uIPlacementEntryVariantID("full"),
+                binding: { hosts: ["web"] as ("web")[] },
+              },
+            ],
+          },
+        ],
+        entry_choices: [
+          {
+            region_id: composerRegion,
+            scope: globalScope,
+            id: modelId,
+            slots: [uIPlacementSlotID("in-composer"), uIPlacementSlotID("bottom-bar")],
+            visibilities: ["pinned", "more", "hidden"],
+            variants: [uIPlacementEntryVariantID("full"), uIPlacementEntryVariantID("compact")],
+          },
+        ],
+      },
+      effective: [
+        {
+          region_id: uIPlacementRegionID("core/conversation.header"),
+          scope: webRegular,
+          entries: [
+            { id: TASKS_ID, visibility: tasksVis, binding: { hosts: ["web"] as ("web")[] } },
+            { id: uIPlacementID("core/conversation.files"), visibility: "pinned", binding: { hosts: ["web"] as ("web")[] } },
+          ],
+          limit: 4,
+        },
+        {
+          region_id: composerRegion,
+          scope: webRegular,
+          entries: [
+            { id: attachId, visibility: "pinned", binding: { hosts: ["web"] as ("web")[] } },
+            {
+              id: modelId,
+              visibility: modelVis,
+              ...(modelSlot ? { slot: uIPlacementSlotID(modelSlot) } : {}),
+              variant: uIPlacementEntryVariantID("full"),
+              binding: { hosts: ["web"] as ("web")[] },
+            },
+          ],
+        },
+      ],
+    });
+
+    let revNum = 1;
+    const { setCurrent } = await seedLivePlacements(buildSnap("rev-explain-1"), (patch) => {
+      for (const op of patch.operations) {
+        if (op.op === "set_visibility" && op.target.id === TASKS_ID) tasksVis = op.visibility;
+        if (op.op === "set_visibility" && op.target.id === modelId) modelVis = op.visibility;
+        if (op.op === "set_slot" && op.target.id === modelId) modelSlot = op.slot;
+      }
+      revNum += 1;
+      const next = buildSnap(`rev-explain-${revNum}`);
+      setCurrent(next);
+      return Response.json(next);
+    }, ["ui_placements_entry_presentation_v1"]);
+
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await flush(12);
+
+    // 1. Regular control float card shows title, region, explicit description, and destination hints on More / Hide.
+    const tasksBtn = host.querySelector<HTMLElement>(`[data-ui-placement="${CONVERSATION_TASKS}"]`)!;
+    await act(async () => tasksBtn.click());
+    await flush();
+
+    const floatCard = () => document.body.querySelector<HTMLElement>('[data-testid="uil-quick-popover"]')!;
+    expect(floatCard()).not.toBeNull();
+    expect(floatCard().querySelector('[data-testid="uil-float-title"]')?.textContent).toBe(
+      t("settings-ui-layout.item_header_tasks"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-region"]')?.textContent).toBe(
+      t("settings-ui-layout.slot_chat_header"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-desc"]')?.textContent).toBe(
+      t("settings-ui-layout.item_header_tasks_desc"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-where-hint"]')).toBeNull();
+
+    // Switch to More -> card stays open in place, renders More destination hint, and pulses header More trigger.
+    await act(async () => {
+      floatCard().querySelector<HTMLButtonElement>('[data-popover-vis="more"]')!.click();
+    });
+    await flush();
+    const moreHint = floatCard().querySelector<HTMLElement>('[data-testid="uil-float-where-hint"]');
+    expect(moreHint?.dataset.tone).toBe("more");
+    expect(moreHint?.textContent).toBe(t("settings-ui-layout.float_where_more"));
+
+    // Switch to Hidden -> card stays open in place and renders Hidden recovery hint.
+    await act(async () => {
+      floatCard().querySelector<HTMLButtonElement>('[data-popover-vis="hidden"]')!.click();
+    });
+    await flush();
+    const hiddenHint = floatCard().querySelector<HTMLElement>('[data-testid="uil-float-where-hint"]');
+    expect(hiddenHint?.dataset.tone).toBe("hidden");
+    expect(hiddenHint?.textContent).toBe(t("settings-ui-layout.float_where_hidden"));
+
+    // 2. Rich control float card (composer model) shows title, region, explicit description, and + menu destination hint.
+    const modelBtn = host.querySelector<HTMLElement>('[data-ui-placement="core/composer.model"]')!;
+    await act(async () => modelBtn.click());
+    await flush();
+    expect(floatCard().dataset.uilFloatRich).toBe("true");
+    expect(floatCard().querySelector('[data-testid="uil-float-title"]')?.textContent).toBe(
+      t("settings-ui-layout.item_composer_model"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-region"]')?.textContent).toBe(
+      t("settings-ui-layout.slot_composer_unified"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-desc"]')?.textContent).toBe(
+      t("settings-ui-layout.item_composer_model_desc"),
+    );
+    await act(async () => {
+      floatCard().querySelector<HTMLButtonElement>('[data-popover-dest="more"]')!.click();
+    });
+    await flush();
+    const plusHint = floatCard().querySelector<HTMLElement>('[data-testid="uil-float-where-hint"]');
+    expect(plusHint?.dataset.tone).toBe("more");
+    expect(plusHint?.textContent).toBe(t("settings-ui-layout.float_where_plus"));
+
+    // 3. Protected control float card renders both functional description and protected reason.
+    const sendProtected = host.querySelector<HTMLElement>('[data-ui-placement="protected/composer.send"]')!;
+    await act(async () => sendProtected.click());
+    await flush();
+    expect(floatCard().querySelector('[data-testid="uil-float-title"]')?.textContent).toBe(
+      t("settings-ui-layout.item_composer_send"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-desc"]')?.textContent).toBe(
+      t("settings-ui-layout.item_composer_send_desc"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-protected-reason"]')?.textContent).toBe(
+      t("settings-ui-layout.protected_send_reason"),
+    );
+
+    // 4. Sidebar navigation page float card shows title, Sidebar Navigation region, explicit nav description, and More hint.
+    const homeNavBtn = host.querySelector<HTMLElement>('[data-ui-placement="nav:home"]')!;
+    await act(async () => homeNavBtn.click());
+    await flush();
+    expect(floatCard().querySelector('[data-testid="uil-float-region"]')?.textContent).toBe(
+      t("settings-ui-layout.slot_sidebar_nav"),
+    );
+    expect(floatCard().querySelector('[data-testid="uil-float-desc"]')?.textContent).toBe(
+      t("settings-ui-layout.nav_page_desc_home"),
+    );
+    const groupSelect = floatCard().querySelector<HTMLSelectElement>('[data-testid="uil-float-group-select"]')!;
+    await act(async () => {
+      groupSelect.value = "more";
+      groupSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    const navMoreHint = floatCard().querySelector<HTMLElement>('[data-testid="uil-float-where-hint"]');
+    expect(navMoreHint?.dataset.tone).toBe("more");
+    expect(navMoreHint?.textContent).toBe(t("settings-ui-layout.float_where_nav_more"));
+  });
+
+  it("renders explicit control descriptions in RegionQuickPopover, Feed RegionEditorBody, Fullscreen Inspector, and PrivateSavedPromptsEditor", async () => {
+    setRoster({
+      default: "m-alpha",
+      managers: [{ id: "m-alpha", name: "Nova", online: true, ui_placements_v1: true } as Manager],
+    });
+    setPairedToken("explain-private-token");
+
+    const promptId = savedPromptPlacementID("prompt-daily");
+    const snap = makeSnapshot({ revision: "rev-pop-desc-1", withSecondEntry: true });
+    const privateSnap: PublicPlacements = {
+      layout: {
+        owner: { kind: "assistant_private", hub_scope: OWNER.hub_scope, manager_id: uIPlacementManagerID("m-alpha") },
+        revision: uIPlacementRevision("priv-desc-1"),
+        baseline: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("global"),
+            entries: [{ id: promptId, visibility: "pinned", binding: { hosts: ["web"] } }],
+          },
+        ],
+        overrides: [],
+      },
+      recommendation: {
+        digest: "priv-desc-digest",
+        baseline: [
+          {
+            region_id: COMPOSER_SAVED_PROMPTS_REGION,
+            scope: uIPlacementScope("global"),
+            entries: [{ id: promptId, visibility: "more", binding: { hosts: ["web"] } }],
+          },
+        ],
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const pathname = new URL(String(input), window.location.origin).pathname;
+        if (pathname === "/api/v1/managers") {
+          return Response.json({
+            default: "m-alpha",
+            managers: [{ id: "m-alpha", name: "Nova", online: true, ui_placements_v1: true }],
+          });
+        }
+        if (pathname === PLACEMENTS_PATH) return Response.json(snap);
+        if (pathname === "/api/v1/managers/m-alpha/navigation/placements") return Response.json(privateSnap);
+        if (pathname === "/api/v1/assistant/saved-prompts") {
+          return Response.json({
+            prompts: [{ id: "prompt-daily", name: "daily", text: "Summarize today's highlights in three bullets." }],
+          });
+        }
+        return Response.json({});
+      }),
+    );
+
+    connect();
+    FakeSocket.last.onopen!();
+    FakeSocket.last.push({ type: "hello", features: [UI_PLACEMENTS_FEATURE], ui_placements_owner: OWNER });
+    await flush(10);
+
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await flush(14);
+
+    // 1. Chat Header RegionQuickPopover renders explicit descKey text for rows (not hidden in title).
+    const headerZone = host.querySelector<HTMLElement>('[data-uil-slot="core/conversation.header"]')!;
+    await act(async () => headerZone.click());
+    await flush();
+    const headerPop = document.body.querySelector<HTMLElement>('[data-testid="uil-region-popover"]')!;
+    const tasksPopDesc = headerPop.querySelector<HTMLElement>(`[data-rpop-desc="${CONVERSATION_TASKS}"]`);
+    expect(tasksPopDesc?.textContent).toBe(t("settings-ui-layout.item_header_tasks_desc"));
+
+    // 2. Sidebar Navigation RegionQuickPopover renders explicit page descriptions.
+    const navZone = host.querySelector<HTMLElement>('[data-uil-slot="core/navigation.sidebar-pages"]')!;
+    await act(async () => navZone.click());
+    await flush();
+    const navPop = document.body.querySelector<HTMLElement>('[data-testid="uil-region-popover"]')!;
+    expect(navPop.querySelector<HTMLElement>('[data-rpop-nav-desc="home"]')?.textContent).toBe(
+      t("settings-ui-layout.nav_page_desc_home"),
+    );
+
+    // 3. Feed RegionEditorBody and PrivateSavedPromptsEditor render explicit descriptions.
+    const feedTasksDesc = host.querySelector<HTMLElement>(`[data-feed-slot="core/conversation.header"] [data-deck-desc="${CONVERSATION_TASKS}"]`);
+    expect(feedTasksDesc?.textContent).toBe(t("settings-ui-layout.item_header_tasks_desc"));
+    const privateDesc = host.querySelector<HTMLElement>(`[data-private-prompt-row="prompt-daily"] [data-deck-desc="${promptId}"]`);
+    expect(privateDesc?.textContent).toBe("Summarize today's highlights in three bullets.");
+
+    // 4. Fullscreen Inspector (compact RegionEditorBody + WorkbenchInspector selected bar) also renders explicit descriptions.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-fullscreen-toggle"]')!.click();
+    });
+    await flush();
+    const deck = document.body.querySelector<HTMLElement>('[data-testid="uil-control-deck"]')!;
+    await act(async () => {
+      document.body.querySelector<HTMLElement>('[data-uil-fullscreen="true"] [data-uil-slot="core/conversation.header"]')!.click();
+    });
+    await flush();
+    expect(deck.querySelector<HTMLElement>(`[data-deck-desc="${CONVERSATION_TASKS}"]`)?.textContent).toBe(
+      t("settings-ui-layout.item_header_tasks_desc"),
+    );
+    await act(async () => {
+      deck.querySelector<HTMLElement>(`[data-deck-row="${CONVERSATION_TASKS}"]`)!.click();
+    });
+    await flush();
+    const selectedBar = deck.querySelector<HTMLElement>('[data-testid="uil-inspector-selected-item"]')!;
+    expect(selectedBar.textContent).toContain(t("settings-ui-layout.item_header_tasks_desc"));
   });
 
 });

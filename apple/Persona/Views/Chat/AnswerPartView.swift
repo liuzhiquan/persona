@@ -87,6 +87,17 @@ struct AssistantTextPart: View, Equatable {
 
     private var last: Bool { index == count - 1 }
 
+    /// Takes the list's row spacing back to the answer's own block gap.
+    static func topPadding(index: Int, gap: CGFloat) -> CGFloat {
+        index == 0 ? 0 : gap - Theme.Space.l
+    }
+
+    /// Keeps the row some height after its negative top padding. A part drawn empty (a translation with no words for
+    /// it) had none, never reported as drawn, and was taken for a missing row to build the list again for (#38608).
+    static func minimumHeight(index: Int, gap: CGFloat) -> CGFloat {
+        Theme.Space.xxs - min(0, topPadding(index: index, gap: gap))
+    }
+
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("AssistantTextPart")
@@ -116,8 +127,9 @@ struct AssistantTextPart: View, Equatable {
         .task(id: message) { if last { await AssistantText.preloadLinks(item) } }
         .messageActionBar(id: item.id, text: item.text ?? "", isUser: false, date: item.ts, starItem: item, showsStar: index == 0,
                           showsShortcuts: last)
+        .frame(minHeight: Self.minimumHeight(index: index, gap: part.gap), alignment: .top)
         // The list puts its own spacing between rows; the part sits where the answer's next block would.
-        .padding(.top, index == 0 ? 0 : part.gap - Theme.Space.l)
+        .padding(.top, Self.topPadding(index: index, gap: part.gap))
     }
 }
 

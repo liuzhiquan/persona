@@ -71,9 +71,7 @@ func (s *Service) syncCodexGoalsSoon(ctx context.Context) {
 		s.todos.mu.RLock()
 		tasks := make([]Todo, 0, len(s.todos.todos))
 		for _, t := range s.todos.todos {
-			if t.DoneAt == nil || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-				return a.ReleasedAt == nil && a.DismissedAt == nil
-			}) {
+			if t.DoneAt == nil {
 				tasks = append(tasks, copyTodoLocked(t))
 			}
 		}
@@ -120,7 +118,7 @@ func (s *Service) sessionGoalWait(t Todo, machine, session string) (bool, string
 // a failed generation is marked and is not retried by subsequent unrelated task updates.
 func (s *Service) syncCodexGoalsForTask(ctx context.Context, t Todo, reconnect ...bool) {
 	reconcile := len(reconnect) > 0 && reconnect[0]
-	if s.devs == nil {
+	if s.devs == nil || t.DoneAt != nil {
 		return
 	}
 	for _, a := range t.Agents {
@@ -244,10 +242,10 @@ func (s *Service) resumeCodexGoalForWake(ctx context.Context, t Todo, ref Sessio
 	fresh := params.Live || !s.goalSync.wake.Resumed(wakeKey(ref), params.Generation) // else the record may answer
 	result, err := s.goalSync.wake.RecoverLive(ctx, s.wakeStore(), wakeKey(ref), params.Generation, goalResumeRetryDelay, fresh,
 		func(callCtx context.Context, attempt int) error {
-			if cur, ok := s.todoNow(t.ID); attempt > 1 && ok && !slices.ContainsFunc(cur.Agents, func(a TodoAgent) bool {
+			if cur, ok := s.todoNow(t.ID); attempt > 1 && ok && (cur.DoneAt != nil || !slices.ContainsFunc(cur.Agents, func(a TodoAgent) bool {
 				return a.active() && a.SessionID == ref.SessionID && s.canonical(a.MachineID) == ref.MachineID
-			}) {
-				return codexwake.ErrUnsupported // the to-do let go of this session since the first attempt (its conversation moved to another engine, #34362)
+			})) {
+				return codexwake.ErrUnsupported // The task closed or released this session since the first attempt.
 			}
 			params.Retry = attempt > 1
 			rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), 35*time.Second)

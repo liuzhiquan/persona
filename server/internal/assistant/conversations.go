@@ -23,7 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/writerlease"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1768,7 +1768,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 		}
 	}
 	if a.Task {
-		note += " Task: " + taskconversation.ID(c) + "."
+		note += " Task: " + taskapp.ConversationID(c) + "."
 	}
 	return fmt.Sprintf("Started conversation %s; it is working on the message now and is named after its first turn. It shows up in the app's sidebar.%s", c.SessionID, note), nil
 }
@@ -1800,6 +1800,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
 		return "", err
+	}
+	if !s.healthOn() && runSpace(c) == SpaceHealth {
+		return "", errHealthDisabled
 	}
 	side, fromSide := ctx.Value(asideCallerKey{}).(asideCallerRef)
 	toSource := fromSide && side.source == self && side.source == c.SessionID && side.session != self
@@ -2119,22 +2122,32 @@ func taskConversationLinks(task Todo) []db.TodoAgentRow {
 	}
 	return links
 }
-func taskConversationRead(task Todo) taskconversation.Task {
-	return taskconversation.Restore(db.TodoRow{ID: task.ID, Title: task.Title, Notes: task.Notes, Origin: task.Origin}, taskConversationLinks(task), task.Supervision != nil, task.DoneAt != nil || task.CancelledAt != nil)
+func taskConversationRead(task Todo) taskapp.ConversationTask {
+	return taskapp.RestoreConversationTask(db.TodoRow{ID: task.ID, Title: task.Title, Notes: task.Notes, Origin: task.Origin}, taskConversationLinks(task), task.Supervision != nil, task.DoneAt != nil || task.CancelledAt != nil)
 }
-func (h taskConversationHost) Find(id string) (taskconversation.Task, bool) {
+func (h taskConversationHost) Find(id string) (taskapp.ConversationTask, bool) {
 	task, exists := h.s.todoNow(id)
 	return taskConversationRead(task), exists
 }
-func (h taskConversationHost) Insert(ctx context.Context, id, request string) (taskconversation.Task, error) {
-	row := h.s.newTaskTodoRow(ctx, id, clip(oneLine(request), 140), request, h.s.settings(ctx).Main, "", "", "", "", "")
+func (h taskConversationHost) Insert(ctx context.Context, id, request string, session proto.Session) (taskapp.ConversationTask, error) {
+	row := h.s.newTaskTodoRow(ctx, id, clip(oneLine(request), 140), request, session.SessionID, "", "", "", "", "")
 	row.ItemType = db.ItemTypeTask
 	task, err := h.s.insertTodo(ctx, row)
 	return taskConversationRead(task), err
 }
 func (h taskConversationHost) Link(ctx context.Context, id string, session proto.Session) error {
 	task, _ := h.s.todoNow(id)
-	return h.s.linkTodoAgentMembership(ctx, id, session.MachineID, session.SessionID, task.Title, session.Cwd, session.Agent, "", "manual", taskconversation.Via, todoAgentLinkMode{started: true})
+	return h.s.linkTodoAgentMembership(ctx, id, session.MachineID, session.SessionID, task.Title, session.Cwd, session.Agent, "", "manual", taskapp.ConversationVia, todoAgentLinkMode{started: true})
+}
+func (h taskConversationHost) Supervisor(ctx context.Context, session proto.Session) string {
+	space, known := h.s.conversationSpace(ctx, session.SessionID)
+	if session.SessionID == "" || !known || h.s.privateSupervisor(ctx, space) || driftTrackPolicyBlocked(h.s.trackPolicy(ctx, space)) {
+		return ""
+	}
+	if rs := runSpace(session); rs != "" && rs != space && (h.s.privateSupervisor(ctx, rs) || driftTrackPolicyBlocked(h.s.trackPolicy(ctx, rs))) {
+		return ""
+	}
+	return h.s.settings(ctx).Main
 }
 func (h taskConversationHost) Supervise(ctx context.Context, id, origin string) error {
 	return h.s.superviseTodo(ctx, id, origin, nil, 0)
@@ -2149,7 +2162,7 @@ func (h taskConversationHost) Send(ctx context.Context, p StartParams, session p
 	if p.Origin == "" || p.Origin == OriginUser {
 		text = prompts.ProtectUserMessage(text)
 	}
-	params := map[string]any{"session_id": session.SessionID, "text": text, "client_msg_id": taskconversation.MessageID(session)}
+	params := map[string]any{"session_id": session.SessionID, "text": text, "client_msg_id": taskapp.ConversationMessageID(session)}
 	if len(p.Images) > 0 {
 		params["images"] = p.Images
 	}
@@ -2165,10 +2178,10 @@ func (h taskConversationHost) Archive(ctx context.Context, session proto.Session
 func (h taskConversationHost) Start(ctx context.Context, p StartParams, start func(context.Context, StartParams) (proto.Session, error)) (proto.Session, error) {
 	return h.s.startUserWith(ctx, p, start)
 }
-func (h taskConversationHost) Tasks() []taskconversation.Task {
+func (h taskConversationHost) Tasks() []taskapp.ConversationTask {
 	h.s.todos.mu.RLock()
 	defer h.s.todos.mu.RUnlock()
-	tasks := make([]taskconversation.Task, 0)
+	tasks := make([]taskapp.ConversationTask, 0)
 	for _, task := range h.s.todos.todos {
 		tasks = append(tasks, taskConversationRead(*task))
 	}
@@ -2178,10 +2191,10 @@ func (h taskConversationHost) Root(ctx context.Context, session string) string {
 	return h.s.logicalSessionRoot(ctx, session)
 }
 func (s *Service) taskConversationOf(ctx context.Context, machine, session string) (Todo, bool, error) {
-	id, found, err := taskconversation.Of(ctx, taskConversationHost{s}, machine, session)
+	id, found, err := taskapp.ConversationOf(ctx, taskConversationHost{s}, machine, session)
 	task, _ := s.todoNow(id)
 	return task, found, err
 }
 func taskConversationBinding(task Todo) (SessionRef, bool) {
-	return taskconversation.Binding(taskConversationLinks(task))
+	return taskapp.ConversationBinding(task.ID, taskConversationLinks(task))
 }

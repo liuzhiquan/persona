@@ -130,4 +130,18 @@ describe("authorization trip", () => {
     rememberReturn("//evil.example.com/x", "");
     expect(readReturn()).toEqual({});
   });
+
+  it("carries calendar return purpose across tabs via localStorage with expiry and clears it on sync auth", () => {
+    rememberReturn("/meetings", undefined, "calendar");
+    sessionStorage.clear();
+    expect(readReturn()).toEqual({ back: "/meetings", manager: undefined, purpose: "calendar" });
+    // Starting a normal sync authorization clears the cross-tab calendar record.
+    rememberReturn("/settings", "assistant-1");
+    sessionStorage.clear();
+    expect(readReturn()).toEqual({});
+    // Expired localStorage record is ignored and dropped.
+    localStorage.setItem("persona.larkSyncReturn", JSON.stringify({ back: "/meetings", purpose: "calendar", expires_at: Date.now() - 1000 }));
+    expect(readReturn()).toEqual({});
+    expect(localStorage.getItem("persona.larkSyncReturn")).toBeNull();
+  });
 });

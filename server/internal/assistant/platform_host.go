@@ -242,6 +242,7 @@ func (s *Service) turnResumeHost() turnresume.Host {
 		turnresume.WithMainRoute(s.mainRouteForResume),
 		turnresume.WithDefaultLauncher(s.assistantDefaultLauncher),
 		turnresume.WithLauncherAgent(func(ctx context.Context, m, l string) string { return s.models().LauncherAgent(ctx, m, l) }),
+		turnresume.WithConversationDisabled(s.healthWriteDisabled),
 	)
 }
 

@@ -12,46 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/textfmt"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-const (
-	meshMethodArtifactsStateSettled = "artifacts.state.settled"
-
-	// The agent list/read caps and the card preview cap live in artifactrules; these aliases keep the root
-	// call sites and the bus truncation test naming the same constants.
-	artifactStateListDefaultLimit  = artifactrules.AgentListDefaultLimit
-	artifactStateListMaxLimit      = artifactrules.AgentListMaxLimit
-	artifactStateAgentMaxReadBytes = artifactrules.StateAgentMaxReadBytes
-	artifactStateCardPreviewBytes  = artifactrules.StateCardPreviewBytes
-	artifactStateConfirmTTL        = 30 * time.Minute
-)
-
-type pendingArtifactStateOp struct {
-	PendingID     string
-	Issuer        string
-	OwnerSubject  string
-	SourceKind    assistantwire.ArtifactSourceKind
-	SourceManager string // storedManagerID ("assistant" or "mesh:<memberHubID>:<mgr>")
-	SourceMachine string
-	SourceSession string
-	ArtifactID    string
-	ArtifactTitle string
-	Op            assistantwire.ArtifactStateOp
-	Scope         string
-	Key           string
-	Value         json.RawMessage
-	IfMatch       *int64
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	InteractionID string
-	QuestionText  string
-	ConfirmLabel  string
-	DeclineLabel  string
-}
+const meshMethodArtifactsStateSettled = "artifacts.state.settled"
 
 type meshArtifactStateSettled struct {
 	ManagerID string                                  `json:"manager_id"`
@@ -66,41 +32,6 @@ func init() {
 	handleTypedBus(assistantwire.MethodArtifactsStateBindCard, "artifacts state bind card: ", (*Hub).busArtifactsStateBindCard)
 	handleTypedBus(assistantwire.MethodArtifactsStateCancel, "artifacts state cancel: ", (*Hub).busArtifactsStateCancel)
 }
-
-func artifactMatchesCallerSession(
-	art db.PublishedArtifact,
-	orig db.ArtifactOriginConversation,
-	hasOrig bool,
-	sourceKind assistantwire.ArtifactSourceKind,
-	storedMgr, machineID, convID string,
-) bool {
-	if convID == "" {
-		return false
-	}
-	if db.ArtifactAutoUpdateSourceKindMatches(art.AutoUpdateSourceKind, string(sourceKind)) &&
-		art.AutoUpdateManager == storedMgr &&
-		art.AutoUpdateMachine == machineID &&
-		art.AutoUpdateConversation == convID {
-		return true
-	}
-	if hasOrig &&
-		orig.SourceKind == string(sourceKind) &&
-		orig.SourceManager == storedMgr &&
-		orig.SourceConversation == convID &&
-		((sourceKind == assistantwire.ArtifactSourceAgentSession && orig.SourceMachine != "" && orig.SourceMachine == machineID) ||
-			(sourceKind != assistantwire.ArtifactSourceAgentSession && (orig.SourceMachine == "" || machineID == "" || orig.SourceMachine == machineID))) {
-		return true
-	}
-	return false
-}
-
-// toWireArtifactStateItem is a one-line forwarder to artifactrules.WireStateItem.
-func toWireArtifactStateItem(it db.ArtifactStateItem, includeValue bool) assistantwire.ArtifactStateItem {
-	return artifactrules.WireStateItem(it, includeValue)
-}
-
-// mapArtifactStateDBError is a one-line forwarder to artifactrules.StateBusError.
-func mapArtifactStateDBError(err error) error { return artifactrules.StateBusError(err) }
 
 func (h *Hub) authorizeArtifactStateCaller(
 	ctx context.Context,
@@ -145,14 +76,14 @@ func (h *Hub) authorizeArtifactStateCaller(
 	}
 	art, err := s.GetArtifactForOwner(ctx, issuer, ownerSubject, targetID)
 	if err != nil {
-		return nil, "", "", db.PublishedArtifact{}, mapArtifactStateDBError(err)
+		return nil, "", "", db.PublishedArtifact{}, artifactrules.StateBusError(err)
 	}
 	if sourceKind == assistantwire.ArtifactSourceAgentSession {
 		orig, hasOrig, err := s.GetArtifactOriginConversationForOwner(ctx, issuer, ownerSubject, art.ArtifactID)
 		if err != nil {
 			return nil, "", "", db.PublishedArtifact{}, errArtifactBusUnavailable()
 		}
-		if !artifactMatchesCallerSession(art, orig, hasOrig, sourceKind, caller.storedManagerID(), machineID, convID) {
+		if !artifactapp.MatchesCallerSession(art, orig, hasOrig, sourceKind, caller.storedManagerID(), machineID, convID) {
 			return nil, "", "", db.PublishedArtifact{}, &rpc.Error{Code: "origin_mismatch", Message: "only the Agent session that published this page can access its data"}
 		}
 	}
@@ -178,36 +109,7 @@ func (h *Hub) handleArtifactsStateList(ctx context.Context, caller artifactBusCa
 	if err != nil {
 		return assistantwire.ArtifactStateListResult{}, err
 	}
-	if !db.ValidArtifactStateScope(string(p.Scope)) {
-		return assistantwire.ArtifactStateListResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidScope)
-	}
-	if p.Limit < 0 {
-		return assistantwire.ArtifactStateListResult{}, &rpc.Error{Code: "invalid_request", Message: "limit must be non-negative"}
-	}
-	limit := artifactrules.ClampAgentListLimit(p.Limit)
-	if !db.ValidArtifactStatePrefix(p.Prefix) || (p.Cursor != "" && !db.ValidArtifactStateKey(p.Cursor)) {
-		return assistantwire.ArtifactStateListResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidKey)
-	}
-	page, err := s.ListArtifactState(ctx, issuer, ownerSubject, art.ArtifactID, string(p.Scope), db.ArtifactStateListOptions{
-		Prefix:        p.Prefix,
-		Limit:         limit,
-		Cursor:        p.Cursor,
-		IncludeValues: p.IncludeValues,
-		MaxValueBytes: artifactStateAgentMaxReadBytes,
-	})
-	if err != nil {
-		return assistantwire.ArtifactStateListResult{}, mapArtifactStateDBError(err)
-	}
-	items := make([]assistantwire.ArtifactStateItem, 0, len(page.Items))
-	for _, it := range page.Items {
-		items = append(items, toWireArtifactStateItem(it, p.IncludeValues))
-	}
-	return assistantwire.ArtifactStateListResult{
-		ArtifactID: assistantwire.ArtifactID(art.ArtifactID),
-		Scope:      p.Scope,
-		Items:      items,
-		NextCursor: page.NextCursor,
-	}, nil
+	return artifactapp.New(s, &h.artifacts.pending).ListState(ctx, issuer, ownerSubject, art, p)
 }
 
 func (h *Hub) busArtifactsStateGet(ctx context.Context, c *busConn, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
@@ -229,30 +131,7 @@ func (h *Hub) handleArtifactsStateGet(ctx context.Context, caller artifactBusCal
 	if err != nil {
 		return assistantwire.ArtifactStateGetResult{}, err
 	}
-	if !db.ValidArtifactStateScope(string(p.Scope)) {
-		return assistantwire.ArtifactStateGetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidScope)
-	}
-	if !db.ValidArtifactStateKey(p.Key) {
-		return assistantwire.ArtifactStateGetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidKey)
-	}
-	it, ok, err := s.GetArtifactState(ctx, issuer, ownerSubject, art.ArtifactID, string(p.Scope), p.Key)
-	if err != nil {
-		return assistantwire.ArtifactStateGetResult{}, mapArtifactStateDBError(err)
-	}
-	if !ok {
-		return assistantwire.ArtifactStateGetResult{
-			ArtifactID: assistantwire.ArtifactID(art.ArtifactID),
-			Scope:      p.Scope,
-			Found:      false,
-		}, nil
-	}
-	wireItem := toWireArtifactStateItem(it, true)
-	return assistantwire.ArtifactStateGetResult{
-		ArtifactID: assistantwire.ArtifactID(art.ArtifactID),
-		Scope:      p.Scope,
-		Found:      true,
-		Item:       &wireItem,
-	}, nil
+	return artifactapp.New(s, &h.artifacts.pending).GetState(ctx, issuer, ownerSubject, art, p)
 }
 
 func (h *Hub) busArtifactsStateSet(ctx context.Context, c *busConn, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
@@ -274,92 +153,9 @@ func (h *Hub) handleArtifactsStateSet(ctx context.Context, caller artifactBusCal
 	if err != nil {
 		return assistantwire.ArtifactStateSetResult{}, err
 	}
-	if !db.ValidArtifactStateScope(string(p.Scope)) {
-		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidScope)
-	}
-	if p.Scope == assistantwire.ArtifactStateScopeGuestAppend {
-		return assistantwire.ArtifactStateSetResult{}, errArtifactGuestAppendWrite()
-	}
-	if !db.ValidArtifactStateKey(p.Key) {
-		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidKey)
-	}
-	if p.IfMatch != nil && *p.IfMatch < 0 {
-		return assistantwire.ArtifactStateSetResult{}, &rpc.Error{Code: "invalid_request", Message: "if_match must be non-negative"}
-	}
-	normVal, err := db.NormalizeArtifactStateValue(json.RawMessage(p.Value))
-	if err != nil {
-		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(err)
-	}
-	stateLimits := h.artifactStateLimits()
-	if stateLimits.MaxValueBytes > 0 && len(normVal) > stateLimits.MaxValueBytes {
-		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateValueTooLarge)
-	}
 	now := time.Now().UTC()
-
-	// Writes to "mine" apply immediately and record updated_by = "assistant".
-	if p.Scope == assistantwire.ArtifactStateScopeMine {
-		item, err := s.SetArtifactState(ctx, issuer, ownerSubject, art.ArtifactID, db.ArtifactStateWrite{
-			Scope:   db.ArtifactStateMine,
-			Key:     p.Key,
-			Value:   normVal,
-			IfMatch: p.IfMatch,
-			By:      db.ArtifactStateByAssistant,
-			Limits:  stateLimits,
-			Now:     now,
-		})
-		if err != nil {
-			return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(err)
-		}
-		wireItem := toWireArtifactStateItem(item, true)
-		return assistantwire.ArtifactStateSetResult{
-			Status:     assistantwire.ArtifactStateStatusApplied,
-			ArtifactID: assistantwire.ArtifactID(art.ArtifactID),
-			Scope:      p.Scope,
-			Item:       &wireItem,
-		}, nil
-	}
-
-	// Writes to "public-read" never mutate state until confirmed by the owner on an interactive device.
-	if art.OwnerStateLocked {
-		return assistantwire.ArtifactStateSetResult{}, mapArtifactStateDBError(db.ErrArtifactStateLocked)
-	}
-	if p.IfMatch != nil {
-		if err := preflightArtifactStateIfMatch(ctx, s, issuer, ownerSubject, art.ArtifactID, db.ArtifactStatePublicRead, p.Key, p.IfMatch); err != nil {
-			return assistantwire.ArtifactStateSetResult{}, err
-		}
-	}
-	op, err := h.stagePendingArtifactStateOp(&pendingArtifactStateOp{
-		PendingID:     "st_" + randomHex(12),
-		Issuer:        issuer,
-		OwnerSubject:  ownerSubject,
-		SourceKind:    artifactrules.DefaultSourceKind(p.SourceKind),
-		SourceManager: caller.storedManagerID(),
-		SourceMachine: strings.TrimSpace(string(p.MachineID)),
-		SourceSession: strings.TrimSpace(string(p.ConversationID)),
-		ArtifactID:    art.ArtifactID,
-		ArtifactTitle: art.Title,
-		Op:            assistantwire.ArtifactStateOpSet,
-		Scope:         db.ArtifactStatePublicRead,
-		Key:           p.Key,
-		Value:         append(json.RawMessage(nil), normVal...),
-		IfMatch:       cloneInt64Ptr(p.IfMatch),
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(artifactStateConfirmTTL),
-	}, now)
-	if err != nil {
-		return assistantwire.ArtifactStateSetResult{}, err
-	}
-	return assistantwire.ArtifactStateSetResult{
-		Status:        assistantwire.ArtifactStateStatusPendingConfirmation,
-		ArtifactID:    assistantwire.ArtifactID(art.ArtifactID),
-		Scope:         p.Scope,
-		PendingID:     assistantwire.ArtifactStatePendingID(op.PendingID),
-		ArtifactTitle: art.Title,
-		Key:           p.Key,
-		ValueBytes:    len(normVal),
-		ValuePreview:  textfmt.CutBytes(string(normVal), artifactStateCardPreviewBytes),
-		ExpiresAt:     op.ExpiresAt,
-	}, nil
+	return artifactapp.New(s, &h.artifacts.pending).SetState(ctx, now, h.artifactLimits().MaxPendingDraftsPerOwner,
+		issuer, ownerSubject, caller.storedManagerID(), art, p, h.artifactStateLimits())
 }
 
 func (h *Hub) busArtifactsStateDelete(ctx context.Context, c *busConn, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
@@ -381,136 +177,9 @@ func (h *Hub) handleArtifactsStateDelete(ctx context.Context, caller artifactBus
 	if err != nil {
 		return assistantwire.ArtifactStateDeleteResult{}, err
 	}
-	if !db.ValidArtifactStateScope(string(p.Scope)) {
-		return assistantwire.ArtifactStateDeleteResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidScope)
-	}
-	if !db.ValidArtifactStateKey(p.Key) {
-		return assistantwire.ArtifactStateDeleteResult{}, mapArtifactStateDBError(db.ErrArtifactStateInvalidKey)
-	}
-	if p.IfMatch != nil && *p.IfMatch < 0 {
-		return assistantwire.ArtifactStateDeleteResult{}, &rpc.Error{Code: "invalid_request", Message: "if_match must be non-negative"}
-	}
 	now := time.Now().UTC()
-
-	// Deletes in "mine" apply immediately, and so do deletes of guest entries: removing one only narrows what is public.
-	if p.Scope == assistantwire.ArtifactStateScopeMine || p.Scope == assistantwire.ArtifactStateScopeGuestAppend {
-		deleted, err := s.DeleteArtifactState(ctx, issuer, ownerSubject, art.ArtifactID, db.ArtifactStateDelete{
-			Scope:   string(p.Scope),
-			Key:     p.Key,
-			IfMatch: p.IfMatch,
-			By:      db.ArtifactStateByAssistant,
-			Now:     now,
-		})
-		if err != nil {
-			return assistantwire.ArtifactStateDeleteResult{}, mapArtifactStateDBError(err)
-		}
-		return assistantwire.ArtifactStateDeleteResult{
-			Status:     assistantwire.ArtifactStateStatusApplied,
-			ArtifactID: assistantwire.ArtifactID(art.ArtifactID),
-			Scope:      p.Scope,
-			Deleted:    deleted,
-		}, nil
-	}
-
-	// Deletes in "public-read" never mutate state until confirmed by the owner on an interactive device.
-	if art.OwnerStateLocked {
-		return assistantwire.ArtifactStateDeleteResult{}, mapArtifactStateDBError(db.ErrArtifactStateLocked)
-	}
-	if p.IfMatch != nil {
-		if err := preflightArtifactStateIfMatch(ctx, s, issuer, ownerSubject, art.ArtifactID, db.ArtifactStatePublicRead, p.Key, p.IfMatch); err != nil {
-			return assistantwire.ArtifactStateDeleteResult{}, err
-		}
-	}
-	op, err := h.stagePendingArtifactStateOp(&pendingArtifactStateOp{
-		PendingID:     "st_" + randomHex(12),
-		Issuer:        issuer,
-		OwnerSubject:  ownerSubject,
-		SourceKind:    artifactrules.DefaultSourceKind(p.SourceKind),
-		SourceManager: caller.storedManagerID(),
-		SourceMachine: strings.TrimSpace(string(p.MachineID)),
-		SourceSession: strings.TrimSpace(string(p.ConversationID)),
-		ArtifactID:    art.ArtifactID,
-		ArtifactTitle: art.Title,
-		Op:            assistantwire.ArtifactStateOpDelete,
-		Scope:         db.ArtifactStatePublicRead,
-		Key:           p.Key,
-		IfMatch:       cloneInt64Ptr(p.IfMatch),
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(artifactStateConfirmTTL),
-	}, now)
-	if err != nil {
-		return assistantwire.ArtifactStateDeleteResult{}, err
-	}
-	return assistantwire.ArtifactStateDeleteResult{
-		Status:        assistantwire.ArtifactStateStatusPendingConfirmation,
-		ArtifactID:    assistantwire.ArtifactID(art.ArtifactID),
-		Scope:         p.Scope,
-		PendingID:     assistantwire.ArtifactStatePendingID(op.PendingID),
-		ArtifactTitle: art.Title,
-		Key:           p.Key,
-		ExpiresAt:     op.ExpiresAt,
-	}, nil
-}
-
-func cloneInt64Ptr(v *int64) *int64 {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-func preflightArtifactStateIfMatch(ctx context.Context, s *db.DB, issuer, ownerSubject, artifactID, scope, key string, ifMatch *int64) error {
-	cur, exists, err := s.GetArtifactState(ctx, issuer, ownerSubject, artifactID, scope, key)
-	if err != nil {
-		return mapArtifactStateDBError(err)
-	}
-	if (*ifMatch == 0 && !exists) || (*ifMatch > 0 && exists && cur.Revision == *ifMatch) {
-		return nil
-	}
-	if !exists {
-		return mapArtifactStateDBError(&db.ArtifactStateConflictError{})
-	}
-	c := cur
-	return mapArtifactStateDBError(&db.ArtifactStateConflictError{Current: &c})
-}
-
-func (h *Hub) stagePendingArtifactStateOp(op *pendingArtifactStateOp, now time.Time) (*pendingArtifactStateOp, error) {
-	maxPending := h.artifactLimits().MaxPendingDraftsPerOwner
-	if maxPending <= 0 {
-		maxPending = 20
-	}
-	h.artifacts.statePendingMu.Lock()
-	defer h.artifacts.statePendingMu.Unlock()
-	h.pruneExpiredArtifactStateLocked(now)
-	if h.artifacts.statePending == nil {
-		h.artifacts.statePending = map[string]*pendingArtifactStateOp{}
-	}
-	if h.artifacts.statePendingByInteraction == nil {
-		h.artifacts.statePendingByInteraction = map[string]string{}
-	}
-	ownerCount := 0
-	for _, cur := range h.artifacts.statePending {
-		if cur.Issuer == op.Issuer && cur.OwnerSubject == op.OwnerSubject {
-			ownerCount++
-		}
-	}
-	if ownerCount >= maxPending {
-		return nil, &rpc.Error{Code: "quota_exceeded", Message: "too many pending page data confirmations"}
-	}
-	h.artifacts.statePending[op.PendingID] = op
-	return op, nil
-}
-
-func (h *Hub) pruneExpiredArtifactStateLocked(now time.Time) {
-	for id, op := range h.artifacts.statePending {
-		if !op.ExpiresAt.After(now) {
-			delete(h.artifacts.statePending, id)
-			if op.InteractionID != "" && h.artifacts.statePendingByInteraction[op.InteractionID] == id {
-				delete(h.artifacts.statePendingByInteraction, op.InteractionID)
-			}
-		}
-	}
+	return artifactapp.New(s, &h.artifacts.pending).DeleteState(ctx, now, h.artifactLimits().MaxPendingDraftsPerOwner,
+		issuer, ownerSubject, caller.storedManagerID(), art, p)
 }
 
 func (h *Hub) busArtifactsStateBindCard(ctx context.Context, c *busConn, p assistantwire.ArtifactStateBindCardParams) (buswire.None, error) {
@@ -534,28 +203,11 @@ func (h *Hub) handleArtifactsStateBindCard(caller artifactBusCaller, p assistant
 	if h.hubID() == "" {
 		return buswire.None{}, errArtifactBusUnavailable()
 	}
-	now := time.Now().UTC()
-	storedMgr := caller.storedManagerID()
-	ixID := string(p.InteractionID)
-
-	h.artifacts.statePendingMu.Lock()
-	defer h.artifacts.statePendingMu.Unlock()
-	h.pruneExpiredArtifactStateLocked(now)
-	op, ok := h.artifacts.statePending[string(p.PendingID)]
-	if !ok || op.Issuer != h.hubID() || op.SourceManager != storedMgr {
-		return buswire.None{}, &rpc.Error{Code: "not_found", Message: "pending page data change not found"}
+	err := h.artifacts.pending.Bind(time.Now().UTC(), h.hubID(), caller.storedManagerID(),
+		string(p.PendingID), string(p.InteractionID), p.QuestionText, p.ConfirmLabel, p.DeclineLabel)
+	if err != nil {
+		return buswire.None{}, err
 	}
-	if op.InteractionID != "" {
-		return buswire.None{}, &rpc.Error{Code: "invalid_state", Message: "confirmation card already bound"}
-	}
-	if _, taken := h.artifacts.statePendingByInteraction[ixID]; taken {
-		return buswire.None{}, &rpc.Error{Code: "invalid_state", Message: "interaction id already bound"}
-	}
-	op.InteractionID = ixID
-	op.QuestionText = p.QuestionText
-	op.ConfirmLabel = p.ConfirmLabel
-	op.DeclineLabel = p.DeclineLabel
-	h.artifacts.statePendingByInteraction[ixID] = op.PendingID
 	return buswire.None{}, nil
 }
 
@@ -578,83 +230,16 @@ func (h *Hub) handleArtifactsStateCancel(caller artifactBusCaller, p assistantwi
 		return buswire.None{}, &rpc.Error{Code: "invalid_request", Message: "pending_id is required"}
 	}
 	storedMgr := caller.storedManagerID()
-	var clearIxID string
-	h.artifacts.statePendingMu.Lock()
-	if op, ok := h.artifacts.statePending[string(p.PendingID)]; ok && op.SourceManager == storedMgr {
-		clearIxID = op.InteractionID
-		delete(h.artifacts.statePending, op.PendingID)
-		if op.InteractionID != "" && h.artifacts.statePendingByInteraction[op.InteractionID] == op.PendingID {
-			delete(h.artifacts.statePendingByInteraction, op.InteractionID)
-		}
-	}
-	h.artifacts.statePendingMu.Unlock()
+	clearIxID := h.artifacts.pending.Cancel(string(p.PendingID), storedMgr)
 	if caller.isRelayed() && clearIxID != "" {
 		h.clearRelayedArtifactCard(storedMgr, clearIxID, time.Time{})
 	}
 	return buswire.None{}, nil
 }
 
+// cancelPendingArtifactStateByInteraction is called by the interaction lifecycle outside the artifacts files.
 func (h *Hub) cancelPendingArtifactStateByInteraction(storedManager, interactionID string) {
-	if storedManager == "" || interactionID == "" {
-		return
-	}
-	h.artifacts.statePendingMu.Lock()
-	if pendingID, ok := h.artifacts.statePendingByInteraction[interactionID]; ok {
-		if op, exists := h.artifacts.statePending[pendingID]; exists && op.SourceManager == storedManager {
-			delete(h.artifacts.statePending, pendingID)
-			delete(h.artifacts.statePendingByInteraction, interactionID)
-		}
-	}
-	h.artifacts.statePendingMu.Unlock()
-}
-
-func (h *Hub) hasPendingArtifactStateInteraction(issuer, storedManager, interactionID string) bool {
-	if issuer == "" || storedManager == "" || interactionID == "" {
-		return false
-	}
-	now := time.Now().UTC()
-	h.artifacts.statePendingMu.Lock()
-	defer h.artifacts.statePendingMu.Unlock()
-	h.pruneExpiredArtifactStateLocked(now)
-	pendingID, ok := h.artifacts.statePendingByInteraction[interactionID]
-	if !ok {
-		return false
-	}
-	op, ok := h.artifacts.statePending[pendingID]
-	return ok && op.Issuer == issuer && op.SourceManager == storedManager
-}
-
-func (h *Hub) peekPendingArtifactStateByInteraction(issuer, interactionID string, now time.Time) (*pendingArtifactStateOp, bool) {
-	h.artifacts.statePendingMu.Lock()
-	defer h.artifacts.statePendingMu.Unlock()
-	h.pruneExpiredArtifactStateLocked(now)
-	pendingID, ok := h.artifacts.statePendingByInteraction[interactionID]
-	if !ok {
-		return nil, false
-	}
-	op, ok := h.artifacts.statePending[pendingID]
-	if !ok || op.Issuer != issuer {
-		return nil, false
-	}
-	cp := *op
-	return &cp, true
-}
-
-func (h *Hub) takePendingArtifactStateByInteraction(issuer, interactionID, pendingID string, now time.Time) (*pendingArtifactStateOp, bool) {
-	h.artifacts.statePendingMu.Lock()
-	defer h.artifacts.statePendingMu.Unlock()
-	h.pruneExpiredArtifactStateLocked(now)
-	id, ok := h.artifacts.statePendingByInteraction[interactionID]
-	if !ok || id != pendingID {
-		return nil, false
-	}
-	op, ok := h.artifacts.statePending[id]
-	if !ok || op.Issuer != issuer {
-		return nil, false
-	}
-	delete(h.artifacts.statePending, id)
-	delete(h.artifacts.statePendingByInteraction, interactionID)
-	return op, true
+	h.artifacts.pending.CancelByInteraction(storedManager, interactionID)
 }
 
 // artifactStateInteractionGate intercepts POST /api/v1/interactions/{id}/resolve when id is a
@@ -665,7 +250,7 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		return false
 	}
 	now := time.Now().UTC()
-	peek, ok := h.peekPendingArtifactStateByInteraction(h.hubID(), interactionID, now)
+	peek, ok := h.artifacts.pending.Peek(now, h.hubID(), interactionID)
 	if !ok {
 		return false
 	}
@@ -675,7 +260,7 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		h.writeArtifactAdmissionErr(w, r, admitErr)
 		return true
 	}
-	if caller.OwnerSubject != peek.OwnerSubject {
+	if caller.OwnerSubject != peek.OwnerSubject() {
 		h.artifactErr(w, r, http.StatusForbidden, "human_owner_required", "artifacts.human_owner_required")
 		return true
 	}
@@ -686,14 +271,14 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 	} else if len(res.Answers) == 1 {
 		var chosen string
 		for q, a := range res.Answers {
-			if peek.QuestionText == "" || q == peek.QuestionText {
+			if peek.QuestionText() == "" || q == peek.QuestionText() {
 				chosen = a
 			}
 		}
 		switch {
-		case chosen != "" && chosen == peek.ConfirmLabel:
+		case chosen != "" && chosen == peek.ConfirmLabel():
 			choice = "confirm"
-		case chosen != "" && chosen == peek.DeclineLabel:
+		case chosen != "" && chosen == peek.DeclineLabel():
 			choice = "decline"
 		}
 	}
@@ -702,22 +287,13 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 
-	op, taken := h.takePendingArtifactStateByInteraction(h.hubID(), interactionID, peek.PendingID, now)
+	op, taken := h.artifacts.pending.Take(now, h.hubID(), interactionID, peek.PendingID())
 	if !taken {
 		h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
 		return true
 	}
 
-	ev := assistantwire.ArtifactStateSettledEvent{
-		PendingID:      assistantwire.ArtifactStatePendingID(op.PendingID),
-		InteractionID:  wireids.InteractionID(op.InteractionID),
-		ConversationID: wireids.ConversationID(op.SourceSession),
-		ArtifactID:     assistantwire.ArtifactID(op.ArtifactID),
-		Scope:          assistantwire.ArtifactStateScope(op.Scope),
-		Op:             op.Op,
-		Key:            op.Key,
-	}
-
+	ev := op.Event()
 	if choice == "decline" {
 		ev.Status = assistantwire.ArtifactStateSettledDeclined
 		h.notifyArtifactStateSettled(op, ev)
@@ -725,69 +301,26 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		var applyErr error
-		switch op.Op {
-		case assistantwire.ArtifactStateOpSet:
-			item, err := s.SetArtifactState(ctx, caller.Issuer, caller.OwnerSubject, op.ArtifactID, db.ArtifactStateWrite{
-				Scope:   op.Scope,
-				Key:     op.Key,
-				Value:   op.Value,
-				IfMatch: op.IfMatch,
-				By:      db.ArtifactStateByAssistant,
-				Limits:  h.artifactStateLimits(),
-				Now:     now,
-			})
-			applyErr = err
-			if err == nil {
-				wireItem := toWireArtifactStateItem(item, true)
-				ev.Item = &wireItem
-			}
-		case assistantwire.ArtifactStateOpDelete:
-			deleted, err := s.DeleteArtifactState(ctx, caller.Issuer, caller.OwnerSubject, op.ArtifactID, db.ArtifactStateDelete{
-				Scope:   op.Scope,
-				Key:     op.Key,
-				IfMatch: op.IfMatch,
-				By:      db.ArtifactStateByAssistant,
-				Now:     now,
-			})
-			applyErr = err
-			if err == nil {
-				ev.Deleted = deleted
-			}
-		case assistantwire.ArtifactStateOpEnableGuestAppend:
-			_, applyErr = s.SetArtifactGuestAppend(ctx, caller.Issuer, caller.OwnerSubject, op.ArtifactID, true, now)
-		default:
-			applyErr = errors.New("unknown state op")
-		}
+		ev, applyErr = artifactapp.New(s, &h.artifacts.pending).Apply(ctx, now, caller.Issuer, caller.OwnerSubject, h.artifactStateLimits(), op)
 		if applyErr != nil {
-			rpcErr := mapArtifactStateDBError(applyErr)
-			ev.Status = assistantwire.ArtifactStateSettledFailed
-			var re *rpc.Error
-			if errors.As(rpcErr, &re) {
-				ev.ErrorCode = re.Code
-				ev.ErrorMessage = re.Message
-			} else {
-				ev.ErrorCode = "unavailable"
-				ev.ErrorMessage = "web publishing is temporarily unavailable"
-			}
 			h.notifyArtifactStateSettled(op, ev)
 			h.writeArtifactStateApplyErr(w, r, applyErr)
 			return true
 		}
-		ev.Status = assistantwire.ArtifactStateSettledApplied
 		h.notifyArtifactStateSettled(op, ev)
 	}
 
 	_, pending := h.pendingInteraction(interactionID)
-	if pending && op.SourceManager != "" && h.busConnOf(op.SourceManager) != nil {
+	if pending && op.SourceManager() != "" && h.busConnOf(op.SourceManager()) != nil {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, artifactStateInteractionResolveResponse{
 		OK:         true,
 		Status:     ev.Status,
-		ArtifactID: assistantwire.ArtifactID(op.ArtifactID),
-		Scope:      assistantwire.ArtifactStateScope(op.Scope),
-		Key:        op.Key,
+		ArtifactID: ev.ArtifactID,
+		Scope:      ev.Scope,
+		Key:        ev.Key,
 	})
 	return true
 }
@@ -817,13 +350,14 @@ func (h *Hub) writeArtifactStateApplyErr(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (h *Hub) notifyArtifactStateSettled(op *pendingArtifactStateOp, ev assistantwire.ArtifactStateSettledEvent) {
-	if op == nil || op.SourceManager == "" {
+func (h *Hub) notifyArtifactStateSettled(op *artifactapp.Operation, ev assistantwire.ArtifactStateSettledEvent) {
+	if op == nil || op.SourceManager() == "" {
 		return
 	}
-	if memberHubID, memberMgrID, relayed := parseArtifactPeerManagerKey(op.SourceManager); relayed {
-		if op.InteractionID != "" {
-			h.clearRelayedArtifactCard(op.SourceManager, op.InteractionID, time.Time{})
+	storedManager := op.SourceManager()
+	if memberHubID, memberMgrID, relayed := parseArtifactPeerManagerKey(storedManager); relayed {
+		if op.InteractionID() != "" {
+			h.clearRelayedArtifactCard(storedManager, op.InteractionID(), time.Time{})
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -835,7 +369,7 @@ func (h *Hub) notifyArtifactStateSettled(op *pendingArtifactStateOp, ev assistan
 		}()
 		return
 	}
-	_ = h.notifyBus(op.SourceManager, assistantwire.EventArtifactStateSettled, ev)
+	_ = h.notifyBus(storedManager, assistantwire.EventArtifactStateSettled, ev)
 }
 
 func (h *Hub) meshHandleArtifactsStateSettled(_ context.Context, from string, params json.RawMessage) (any, error) {

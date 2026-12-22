@@ -32,7 +32,7 @@ export function SidebarPagesEditor({
   jumpToManagement,
 }: SidebarPagesEditorProps) {
   const {
-    navArrangement,
+    editorArrangement,
     navGroupOptions,
     navPageGroupOf,
     creatingGroup,
@@ -68,9 +68,12 @@ export function SidebarPagesEditor({
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: "before" | "after" } | null>(null);
   const [dropGroupId, setDropGroupId] = useState<string | null>(null);
 
-  const sharedOmittedKeySet = new Set(sharedOmittedEntries.map((entry) => entry.page.k));
+  const sharedOmittedByKey = new Map(sharedOmittedEntries.map((entry) => [entry.page.k, entry]));
   const localMaskTotal = localHiddenPageEntries.length + localHiddenRowEntries.length;
-  const showOmittedSection = sidebarVisibilitySupported || sharedOmittedEntries.length > 0;
+  const handleRestore = (pageKey: string) => {
+    syncCanvasToRegion(regionId);
+    void handleRestoreOmittedNavPage(pageKey);
+  };
 
   return (
     <div className="uil-list-section" data-testid="uil-placements-section">
@@ -201,7 +204,7 @@ export function SidebarPagesEditor({
                 {localHiddenPageEntries.map((entry) => {
                   const itemId = navPagePlacementId(entry.page.k);
                   const isFocused = focusedItemId === itemId;
-                  const deckRowId = sharedOmittedKeySet.has(entry.page.k) ? undefined : itemId;
+                  const deckRowId = sharedOmittedByKey.has(entry.page.k) ? undefined : itemId;
                   return (
                     <div
                       key={entry.page.k}
@@ -285,17 +288,17 @@ export function SidebarPagesEditor({
         </div>
       )}
 
-      {/* Loop B (11.9): 4-destination sidebar page arrangement (Top / Groups / More / Hidden entries) */}
+      {/* Loop B (11.9): Sidebar page arrangement (Top / Groups / More) with in-place hidden state (no jump section) */}
       <div className="uil-nav-groups" data-testid="uil-nav-groups">
         {[
-          { id: "", label: t("settings-ui-layout.nav_group_top"), custom: false, pages: navArrangement.top },
-          ...navArrangement.groups.map((g) => ({
+          { id: "", label: t("settings-ui-layout.nav_group_top"), custom: false, pages: editorArrangement.top },
+          ...editorArrangement.groups.map((g) => ({
             id: g.id,
             label: g.title || g.id,
             custom: g.id.startsWith("u:"),
             pages: g.pages,
           })),
-          { id: MORE_GROUP, label: t("settings-ui-layout.nav_group_more"), custom: false, pages: navArrangement.more },
+          { id: MORE_GROUP, label: t("settings-ui-layout.nav_group_more"), custom: false, pages: editorArrangement.more },
         ].map((group) => (
           <div
             key={group.id || "__top__"}
@@ -401,25 +404,37 @@ export function SidebarPagesEditor({
                   const currentGroup = navPageGroupOf(page.k);
                   const isProtected = isProtectedNavPage(page.k);
                   const isPending = pendingOmissionKeys.has(page.k);
+                  const omittedEntry = sharedOmittedByKey.get(page.k);
+                  const isOmitted = Boolean(omittedEntry);
+                  const canDrag = !isOmitted;
+                  const rowChoices = [
+                    ...navGroupOptions,
+                    ...(isOmitted || (sidebarVisibilitySupported && !isProtected)
+                      ? [{ id: OMITTED_DESTINATION, label: t("settings-ui-layout.nav_dest_omit") }]
+                      : []),
+                  ];
 
                   return (
                     <div
                       key={page.k}
                       role="listitem"
-                      draggable
-                      className="uil-linear-row uil-linear-nav-row"
+                      draggable={canDrag}
+                      className={`uil-linear-row uil-linear-nav-row${isOmitted ? " uil-omitted-nav-row" : ""}`}
                       data-deck-row={itemId}
                       data-nav-page-key={page.k}
+                      data-omitted-nav-page={isOmitted ? page.k : undefined}
+                      data-nav-hidden={isOmitted ? "true" : undefined}
                       data-focused={isFocused ? "true" : undefined}
                       data-dragging={isDragging ? "true" : undefined}
                       data-drop-pos={dropPos}
                       onDragStart={(e) => {
+                        if (!canDrag) return;
                         setDragId(page.k);
                         e.dataTransfer.effectAllowed = "move";
                         e.dataTransfer.setData("text/plain", page.k);
                       }}
                       onDragOver={(e) => {
-                        if (!dragId || dragId === page.k) return;
+                        if (!canDrag || !dragId || dragId === page.k) return;
                         e.preventDefault();
                         e.stopPropagation();
                         e.dataTransfer.dropEffect = "move";
@@ -429,6 +444,7 @@ export function SidebarPagesEditor({
                         if (dropGroupId !== group.id) setDropGroupId(group.id);
                       }}
                       onDrop={(e) => {
+                        if (!canDrag) return;
                         e.preventDefault();
                         e.stopPropagation();
                         const sourceKey = dragId || e.dataTransfer.getData("text/plain");
@@ -450,9 +466,11 @@ export function SidebarPagesEditor({
                         <button
                           type="button"
                           className="uil-drag-handle"
+                          disabled={!canDrag}
                           aria-label={t("settings-ui-layout.drag_reorder_hint")}
                           title={t("settings-ui-layout.drag_reorder_hint")}
                           onKeyDown={(e) => {
+                            if (!canDrag) return;
                             if (e.key === "ArrowUp") {
                               e.preventDefault();
                               syncCanvasToRegion(regionId);
@@ -466,61 +484,89 @@ export function SidebarPagesEditor({
                         >
                           <Icon name="grip" size={12} />
                         </button>
-                        <span className="uil-linear-icon">
+                        <span className={`uil-linear-icon${isOmitted ? " uil-omitted-icon" : ""}`}>
                           <Icon name={page.icon} size={14} stroke={1.85} />
                         </span>
                         <span className="uil-linear-name">{page.label}</span>
-                        {!compact && isProtected && (
+                        {isOmitted && (
+                          <span className="uil-nav-scope-pill uil-nav-scope-pill-hidden">
+                            {t("settings-ui-layout.search_status_hidden")}
+                          </span>
+                        )}
+                        {omittedEntry?.source === "both" && (
+                          <span className="uil-nav-scope-pill uil-nav-scope-pill-local">
+                            {t("settings-ui-layout.nav_omitted_also_local")}
+                          </span>
+                        )}
+                        {!isOmitted && !compact && isProtected && (
                           <span className="uil-linear-sub">{t("settings-ui-layout.nav_protected_settings_hint")}</span>
                         )}
                       </div>
 
                       <div className="uil-linear-state uil-nav-state-controls">
-                        <select
-                          className="uil-group-select"
-                          data-group-select={page.k}
-                          aria-label={`${page.label} · ${t("settings-ui-layout.nav_move_group_aria")}`}
-                          disabled={isPending}
-                          value={currentGroup}
-                          onChange={(e) => {
-                            syncCanvasToRegion(regionId);
-                            handleSelectNavDestination(page.k, e.target.value);
-                          }}
-                        >
-                          {navGroupOptions.map((opt) => (
-                            <option key={opt.id || "__top__"} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
-                          {sidebarVisibilitySupported && !isProtected && (
-                            <option value={OMITTED_DESTINATION}>{t("settings-ui-layout.nav_dest_omit")}</option>
-                          )}
-                        </select>
-                        {isProtected ? (
-                          <span
-                            className="uil-lock-pill uil-nav-protected-pill"
-                            data-nav-protected={page.k}
-                            title={t("settings-ui-layout.nav_protected_settings_hint")}
-                          >
-                            <Icon name="lock" size={11} />
-                            <span>{t("settings-ui-layout.nav_protected_short")}</span>
+                        {isOmitted && !sidebarVisibilitySupported && omittedEntry?.source !== "default" ? (
+                          <span className="uil-lock-pill" data-omitted-readonly={page.k}>
+                            {t("settings-ui-layout.nav_omitted_readonly")}
                           </span>
-                        ) : sidebarVisibilitySupported ? (
-                          <button
-                            type="button"
-                            className="uil-nav-omit-btn"
-                            data-omit-nav-page={page.k}
-                            disabled={isPending}
-                            aria-label={`${page.label} · ${t("settings-ui-layout.nav_dest_omit")}`}
-                            title={t("settings-ui-layout.nav_omit_btn_hint")}
-                            onClick={() => {
-                              syncCanvasToRegion(regionId);
-                              void handleOmitNavPage(page.k);
-                            }}
-                          >
-                            <Icon name="eyeOff" size={13} />
-                          </button>
-                        ) : null}
+                        ) : (
+                          <>
+                            <select
+                              className="uil-group-select"
+                              data-group-select={page.k}
+                              aria-label={`${page.label} · ${t("settings-ui-layout.nav_move_group_aria")}`}
+                              disabled={isPending}
+                              value={isOmitted ? OMITTED_DESTINATION : currentGroup}
+                              onChange={(e) => {
+                                syncCanvasToRegion(regionId);
+                                handleSelectNavDestination(page.k, e.target.value);
+                              }}
+                            >
+                              {rowChoices.map((opt) => (
+                                <option key={opt.id || "__top__"} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            {isOmitted ? (
+                              <button
+                                type="button"
+                                className={compact ? "uil-nav-omit-btn uil-nav-omit-btn-restore" : "uil-subtle-btn uil-nav-restore-btn"}
+                                data-restore-omitted-nav={page.k}
+                                disabled={isPending}
+                                aria-label={`${page.label} · ${t("settings-ui-layout.nav_restore_btn")}`}
+                                title={t("settings-ui-layout.nav_restore_btn")}
+                                onClick={() => handleRestore(page.k)}
+                              >
+                                <Icon name="eye" size={compact ? 13 : 12} />
+                                {!compact && <span>{t("settings-ui-layout.nav_restore_btn")}</span>}
+                              </button>
+                            ) : isProtected ? (
+                              <span
+                                className="uil-lock-pill uil-nav-protected-pill"
+                                data-nav-protected={page.k}
+                                title={t("settings-ui-layout.nav_protected_settings_hint")}
+                              >
+                                <Icon name="lock" size={11} />
+                                <span>{t("settings-ui-layout.nav_protected_short")}</span>
+                              </span>
+                            ) : sidebarVisibilitySupported ? (
+                              <button
+                                type="button"
+                                className="uil-nav-omit-btn"
+                                data-omit-nav-page={page.k}
+                                disabled={isPending}
+                                aria-label={`${page.label} · ${t("settings-ui-layout.nav_dest_omit")}`}
+                                title={t("settings-ui-layout.nav_omit_btn_hint")}
+                                onClick={() => {
+                                  syncCanvasToRegion(regionId);
+                                  void handleOmitNavPage(page.k);
+                                }}
+                              >
+                                <Icon name="eyeOff" size={13} />
+                              </button>
+                            ) : null}
+                          </>
+                        )}
                       </div>
 
                       <div className="uil-setting-col">
@@ -544,143 +590,6 @@ export function SidebarPagesEditor({
             )}
           </div>
         ))}
-
-        {/* 4th destination section: Hub-synced hidden entries (`sidebar_omitted`) */}
-        {showOmittedSection && (
-          <div
-            className="uil-nav-group-sec uil-nav-omitted-sec"
-            data-nav-group-section="omitted"
-            data-testid="uil-nav-omitted-section"
-            data-group-drop={dropGroupId === OMITTED_DESTINATION ? "true" : undefined}
-            onDragOver={(e) => {
-              if (!sidebarVisibilitySupported || !dragId || isProtectedNavPage(dragId)) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-              if (dropGroupId !== OMITTED_DESTINATION) setDropGroupId(OMITTED_DESTINATION);
-            }}
-            onDragLeave={(e) => {
-              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-              if (dropGroupId === OMITTED_DESTINATION) setDropGroupId(null);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const sourceKey = dragId || e.dataTransfer.getData("text/plain");
-              if (sidebarVisibilitySupported && sourceKey && !isProtectedNavPage(sourceKey)) {
-                syncCanvasToRegion(regionId);
-                void handleOmitNavPage(sourceKey);
-              }
-              setDragId(null);
-              setDropTarget(null);
-              setDropGroupId(null);
-            }}
-          >
-            <div className="uil-nav-group-head">
-              <Icon name="eyeOff" size={11} className="shrink-0 text-ink-3" />
-              <span className="uil-nav-group-name">{t("settings-ui-layout.nav_hidden_section")}</span>
-              <span className="uil-nav-group-count">{sharedOmittedEntries.length}</span>
-            </div>
-
-            {sharedOmittedEntries.length === 0 ? (
-              <div className="uil-nav-group-empty">{t("settings-ui-layout.nav_hidden_empty")}</div>
-            ) : (
-              <div className="uil-linear-list" role="list">
-                {sharedOmittedEntries.map((entry) => {
-                  const itemId = navPagePlacementId(entry.page.k);
-                  const management = SIDEBAR_PAGE_MANAGEMENT[entry.page.k];
-                  const isFocused = focusedItemId === itemId;
-                  const isPending = pendingOmissionKeys.has(entry.page.k);
-
-                  return (
-                    <div
-                      key={entry.page.k}
-                      role="listitem"
-                      className="uil-linear-row uil-linear-nav-row uil-omitted-nav-row"
-                      data-deck-row={itemId}
-                      data-omitted-nav-page={entry.page.k}
-                      data-focused={isFocused ? "true" : undefined}
-                    >
-                      <div className="uil-linear-main" title={entry.page.label}>
-                        <span className="uil-linear-icon uil-omitted-icon">
-                          <Icon name={entry.page.icon} size={14} stroke={1.85} />
-                        </span>
-                        <span className="uil-linear-name">{entry.page.label}</span>
-                        {!compact && (
-                          <span className="uil-linear-sub">
-                            {t("settings-ui-layout.nav_omitted_returns_to", { place: entry.returnLabel })}
-                          </span>
-                        )}
-                        {entry.source === "both" && (
-                          <span className="uil-nav-scope-pill uil-nav-scope-pill-local">
-                            {t("settings-ui-layout.nav_omitted_also_local")}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="uil-linear-state uil-nav-state-controls">
-                        {sidebarVisibilitySupported || entry.source === "default" ? (
-                          <>
-                            {!compact && (
-                              <select
-                                className="uil-group-select"
-                                data-group-select={entry.page.k}
-                                aria-label={`${entry.page.label} · ${t("settings-ui-layout.nav_move_group_aria")}`}
-                                disabled={isPending}
-                                value={OMITTED_DESTINATION}
-                                onChange={(e) => {
-                                  syncCanvasToRegion(regionId);
-                                  handleSelectNavDestination(entry.page.k, e.target.value);
-                                }}
-                              >
-                                {navGroupOptions.map((opt) => (
-                                  <option key={opt.id || "__top__"} value={opt.id}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                                <option value={OMITTED_DESTINATION}>{t("settings-ui-layout.nav_dest_omit")}</option>
-                              </select>
-                            )}
-                            <button
-                              type="button"
-                              className="uil-subtle-btn uil-nav-restore-btn"
-                              data-restore-omitted-nav={entry.page.k}
-                              disabled={isPending}
-                              onClick={() => {
-                                syncCanvasToRegion(regionId);
-                                void handleRestoreOmittedNavPage(entry.page.k);
-                              }}
-                            >
-                              <Icon name="undo" size={11} />
-                              <span>{t("settings-ui-layout.nav_restore_btn")}</span>
-                            </button>
-                          </>
-                        ) : (
-                          <span className="uil-lock-pill" data-omitted-readonly={entry.page.k}>
-                            {t("settings-ui-layout.nav_omitted_readonly")}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="uil-setting-col">
-                        {management && (
-                          <button
-                            type="button"
-                            className="uil-setting-link"
-                            data-jump-setting={management.route.category}
-                            title={formatManagementLinkTitle(management, assistantName)}
-                            onClick={() => jumpToManagement(management, entry.page.label)}
-                          >
-                            <span>{formatManagementLinkText(management, assistantName, compact)}</span>
-                            <Icon name="arrowUpRight" size={11} stroke={2} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

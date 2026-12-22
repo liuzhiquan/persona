@@ -318,6 +318,7 @@ func (t *SetupTracker) Len() int { return len(t.entries) }
 // refusal conv was pushed about: after a message went in, a new refusal is news again.
 func (t *SetupTracker) Clear(conv string) bool {
 	delete(t.refused, conv)
+	t.unreachable.Clear(conv) // a message went in, also one confirmed after an in-doubt send (#38803)
 	if _, ok := t.entries[conv]; !ok {
 		return false
 	}

@@ -34,6 +34,8 @@ type healthTellHost struct {
 
 var _ healthtell.Host = healthTellHost{}
 
+func (h healthTellHost) HealthDisabled() bool { return !h.s.healthOn() }
+
 func (h healthTellHost) AnswerOnly(r *http.Request) bool {
 	return r.Header.Get(RoleHeader) == roleAnswer
 }

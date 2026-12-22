@@ -80,9 +80,15 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
   useLayoutEffect(() => {
     dismissRowHover(); // a row's hover card would cover the editor
     if (sheet) return;
-    const measure = () => setPlace(placeMenu(p.anchor.getBoundingClientRect(), panel.current?.offsetHeight ?? 200, {
-      width: WIDTH, align: "left", side: "bottom", screenW: window.innerWidth, screenH: window.innerHeight, beside: true,
-    }));
+    const measure = () => {
+      if (!p.anchor.isConnected) {
+        p.onClose();
+        return;
+      }
+      setPlace(placeMenu(p.anchor.getBoundingClientRect(), panel.current?.offsetHeight ?? 200, {
+        width: WIDTH, align: "left", side: "bottom", screenW: window.innerWidth, screenH: window.innerHeight, beside: true,
+      }));
+    };
     measure();
     const outside = (e: PointerEvent) => {
       if (panel.current?.contains(e.target as Node) || p.anchor.contains(e.target as Node)) return;

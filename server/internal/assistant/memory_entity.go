@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // memoryMainEntityMax caps the non-sensitive local memory attached automatically to a main-chat turn when the
@@ -279,11 +280,5 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 }
 
 func appendSnapshotSection(snapshot, section string) string {
-	if section == "" {
-		return snapshot
-	}
-	if snapshot != "" && !strings.HasSuffix(snapshot, "\n") {
-		snapshot += "\n"
-	}
-	return snapshot + section + "\n"
+	return textfmt.AppendSection(snapshot, section)
 }

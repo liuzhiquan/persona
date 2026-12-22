@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
-	"github.com/nwverse/persona/server/internal/machineops/local/filescan"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/filescan"
 )
 
 // fs.find: every file under a directory, as paths relative to it, for the web client's ⌘K file search (docs/web/web.md

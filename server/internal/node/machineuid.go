@@ -2,7 +2,7 @@ package node
 
 import (
 	"github.com/nwverse/persona/server/internal/lazyre"
-	machinelocal "github.com/nwverse/persona/server/internal/machineops/local"
+	machinelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 // uidPattern validates the canonical UUID shape; instance tests reuse it for instance ids.

@@ -180,185 +180,225 @@ public nonisolated struct ExtensionSurfaceStreamReducer: Equatable, Sendable {
         _ frame: ExtensionSurfaceStreamFrame,
         itemBindings: ExtensionV14BindingMap? = nil
     ) throws(ExtensionSurfaceStreamError) {
-        switch frame {
-        case .surfaceBegin(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state == .idle else { throw .invalidState(op: "surface_begin", state: state) }
-            guard (14...Self.uiVersion).contains(f.uiVersion) else { throw .unsupportedUIVersion(f.uiVersion) }
-            let trimmedFallback = f.fallback.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedFallback.isEmpty else { throw .missingFallback }
-            if let dm = f.displayMode, !dm.isEmpty, !Self.validDisplayModes.contains(dm) {
-                throw .invalidDisplayMode(dm)
-            }
-            if let initModel = f.model {
-                do { try ExtensionV14Expr.validateDataModel(initModel) }
-                catch { throw .v14ValidationFailed([error]) }
-            }
-            title = f.title
-            fallback = f.fallback
-            displayMode = f.displayMode
-            model = f.model?.additionalProperties ?? [:]
-            sections = []
-            itemBindingMaps = [:]
-            bindings = ExtensionV14BindingMap()
-            committedView = nil
-            registered = false
-            state = .streaming
-            lastSeq = f.seq
+        // Dispatch by tag into @inline(never) per-frame helpers so -Onone never reserves stack slots for all
+        // ExtensionSurfaceStreamFrame variants in one frame (#38731).
+        if case .unknown(let op) = frame {
+            throw .unknownOp(op)
+        }
+        switch frame.op {
+        case "surface_begin": try applySurfaceBegin(frame)
+        case "patch_model": try applyPatchModel(frame)
+        case "patch_section": try applyPatchSection(frame)
+        case "patch_item": try applyPatchItem(frame, itemBindings: itemBindings)
+        case "surface_commit": try applySurfaceCommit(frame)
+        case "surface_abort": try applySurfaceAbort(frame)
+        default: throw .unknownOp(frame.op)
+        }
+    }
 
-        case .patchModel(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state == .streaming else { throw .invalidState(op: "patch_model", state: state) }
-            do { try ExtensionV14Expr.validateDataModel(f.patch) }
+    @inline(never)
+    private mutating func applySurfaceBegin(_ frame: ExtensionSurfaceStreamFrame) throws(ExtensionSurfaceStreamError) {
+        guard case .surfaceBegin(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state == .idle else { throw .invalidState(op: "surface_begin", state: state) }
+        guard (14...Self.uiVersion).contains(f.uiVersion) else { throw .unsupportedUIVersion(f.uiVersion) }
+        let trimmedFallback = f.fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedFallback.isEmpty else { throw .missingFallback }
+        if let dm = f.displayMode, !dm.isEmpty, !Self.validDisplayModes.contains(dm) {
+            throw .invalidDisplayMode(dm)
+        }
+        if let initModel = f.model {
+            do { try ExtensionV14Expr.validateDataModel(initModel) }
             catch { throw .v14ValidationFailed([error]) }
-            let merged = Self.applyMergePatch(base: model, patch: f.patch.additionalProperties)
-            do { try ExtensionV14Expr.validateDataModel(merged) }
-            catch { throw .v14ValidationFailed([error]) }
-            model = merged
-            lastSeq = f.seq
+        }
+        title = f.title
+        fallback = f.fallback
+        displayMode = f.displayMode
+        model = f.model?.additionalProperties ?? [:]
+        sections = []
+        itemBindingMaps = [:]
+        bindings = ExtensionV14BindingMap()
+        committedView = nil
+        registered = false
+        state = .streaming
+        lastSeq = f.seq
+    }
 
-        case .patchSection(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state == .streaming else { throw .invalidState(op: "patch_section", state: state) }
-            guard !f.sectionKey.isEmpty else { throw .missingKey("section_key") }
-            let idx = sections.firstIndex { $0.key == f.sectionKey }
-            if f.remove == true {
-                if let idx {
-                    for entry in sections[idx].items {
-                        itemBindingMaps.removeValue(forKey: ItemSlotKey(sectionKey: f.sectionKey, itemKey: entry.key))
-                    }
-                    sections.remove(at: idx)
-                    rebuildBindings()
-                }
-                lastSeq = f.seq
-                return
-            }
+    @inline(never)
+    private mutating func applyPatchModel(_ frame: ExtensionSurfaceStreamFrame) throws(ExtensionSurfaceStreamError) {
+        guard case .patchModel(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state == .streaming else { throw .invalidState(op: "patch_model", state: state) }
+        do { try ExtensionV14Expr.validateDataModel(f.patch) }
+        catch { throw .v14ValidationFailed([error]) }
+        let merged = Self.applyMergePatch(base: model, patch: f.patch.additionalProperties)
+        do { try ExtensionV14Expr.validateDataModel(merged) }
+        catch { throw .v14ValidationFailed([error]) }
+        model = merged
+        lastSeq = f.seq
+    }
+
+    @inline(never)
+    private mutating func applyPatchSection(_ frame: ExtensionSurfaceStreamFrame) throws(ExtensionSurfaceStreamError) {
+        guard case .patchSection(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state == .streaming else { throw .invalidState(op: "patch_section", state: state) }
+        guard !f.sectionKey.isEmpty else { throw .missingKey("section_key") }
+        let idx = sections.firstIndex { $0.key == f.sectionKey }
+        if f.remove == true {
             if let idx {
-                var slot = sections[idx]
-                if let title = f.title, !title.isEmpty {
-                    slot.title = title
+                for entry in sections[idx].items {
+                    itemBindingMaps.removeValue(forKey: ItemSlotKey(sectionKey: f.sectionKey, itemKey: entry.key))
                 }
-                if let footer = f.footer, !footer.isEmpty {
-                    slot.footer = footer
-                }
-                if let before = f.beforeSection, !before.isEmpty, before != f.sectionKey,
-                   sections.contains(where: { $0.key == before }) {
-                    sections.remove(at: idx)
-                    if let pos = sections.firstIndex(where: { $0.key == before }) {
-                        sections.insert(slot, at: pos)
-                    } else {
-                        sections.append(slot)
-                    }
-                    rebuildBindings()
-                } else {
-                    sections[idx] = slot
-                }
-            } else {
-                let slot = SectionSlot(key: f.sectionKey, title: f.title, footer: f.footer, items: [])
-                if let before = f.beforeSection, !before.isEmpty,
-                   let pos = sections.firstIndex(where: { $0.key == before }) {
+                sections.remove(at: idx)
+                rebuildBindings()
+            }
+            lastSeq = f.seq
+            return
+        }
+        if let idx {
+            var slot = sections[idx]
+            if let title = f.title, !title.isEmpty {
+                slot.title = title
+            }
+            if let footer = f.footer, !footer.isEmpty {
+                slot.footer = footer
+            }
+            if let before = f.beforeSection, !before.isEmpty, before != f.sectionKey,
+               sections.contains(where: { $0.key == before }) {
+                sections.remove(at: idx)
+                if let pos = sections.firstIndex(where: { $0.key == before }) {
                     sections.insert(slot, at: pos)
                 } else {
                     sections.append(slot)
                 }
-            }
-            lastSeq = f.seq
-
-        case .patchItem(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state == .streaming else { throw .invalidState(op: "patch_item", state: state) }
-            guard !f.sectionKey.isEmpty else { throw .missingKey("section_key") }
-            guard !f.itemKey.isEmpty else { throw .missingKey("item_key") }
-
-            let slotKey = ItemSlotKey(sectionKey: f.sectionKey, itemKey: f.itemKey)
-            if f.remove == true {
-                if let sIdx = sections.firstIndex(where: { $0.key == f.sectionKey }),
-                   let itemIdx = sections[sIdx].items.firstIndex(where: { $0.key == f.itemKey }) {
-                    sections[sIdx].items.remove(at: itemIdx)
-                }
-                itemBindingMaps.removeValue(forKey: slotKey)
                 rebuildBindings()
-                lastSeq = f.seq
-                return
+            } else {
+                sections[idx] = slot
             }
-            guard let rawItem = f.item else { throw .missingItem }
-            let item = try Self.normalizeComponentKey(rawItem, expectedKey: f.itemKey)
+        } else {
+            let slot = SectionSlot(key: f.sectionKey, title: f.title, footer: f.footer, items: [])
+            if let before = f.beforeSection, !before.isEmpty,
+               let pos = sections.firstIndex(where: { $0.key == before }) {
+                sections.insert(slot, at: pos)
+            } else {
+                sections.append(slot)
+            }
+        }
+        lastSeq = f.seq
+    }
 
-            var secIdx = sections.firstIndex { $0.key == f.sectionKey }
-            if secIdx == nil {
-                sections.append(SectionSlot(key: f.sectionKey, title: nil, footer: nil, items: []))
-                secIdx = sections.count - 1
+    @inline(never)
+    private mutating func applyPatchItem(
+        _ frame: ExtensionSurfaceStreamFrame,
+        itemBindings: ExtensionV14BindingMap?
+    ) throws(ExtensionSurfaceStreamError) {
+        guard case .patchItem(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state == .streaming else { throw .invalidState(op: "patch_item", state: state) }
+        guard !f.sectionKey.isEmpty else { throw .missingKey("section_key") }
+        guard !f.itemKey.isEmpty else { throw .missingKey("item_key") }
+
+        let slotKey = ItemSlotKey(sectionKey: f.sectionKey, itemKey: f.itemKey)
+        if f.remove == true {
+            if let sIdx = sections.firstIndex(where: { $0.key == f.sectionKey }),
+               let itemIdx = sections[sIdx].items.firstIndex(where: { $0.key == f.itemKey }) {
+                sections[sIdx].items.remove(at: itemIdx)
             }
-            guard let sIdx = secIdx else { return }
-            let itemIdx = sections[sIdx].items.firstIndex { $0.key == f.itemKey }
-            let entry = (key: f.itemKey, component: item)
-            if let itemIdx {
-                if let before = f.beforeItem, !before.isEmpty, before != f.itemKey,
-                   sections[sIdx].items.contains(where: { $0.key == before }) {
-                    sections[sIdx].items.remove(at: itemIdx)
-                    if let pos = sections[sIdx].items.firstIndex(where: { $0.key == before }) {
-                        sections[sIdx].items.insert(entry, at: pos)
-                    } else {
-                        sections[sIdx].items.append(entry)
-                    }
-                } else {
-                    sections[sIdx].items[itemIdx] = entry
-                }
-            } else if let before = f.beforeItem, !before.isEmpty,
-                      let pos = sections[sIdx].items.firstIndex(where: { $0.key == before }) {
-                sections[sIdx].items.insert(entry, at: pos)
-            } else {
-                sections[sIdx].items.append(entry)
-            }
-            // Store per-slot bindings and rebuild from surviving items so replaced/removed items never
-            // leave stale `$expr` entries in keyedBindings, keyedSubItemBindings, or actionValues.
-            if var itemBindings, !itemBindings.isEmpty {
-                // Stream protocol 2 items are addressed by stable `itemKey`; drop synthetic `(0, 0)`
-                // positional paths so replaced or reordered items never leak stale positional bindings.
-                itemBindings.itemBindings.removeAll()
-                itemBindings.subItemBindings.removeAll()
-                if !itemBindings.isEmpty {
-                    itemBindingMaps[slotKey] = itemBindings
-                } else {
-                    itemBindingMaps.removeValue(forKey: slotKey)
-                }
-            } else {
-                itemBindingMaps.removeValue(forKey: slotKey)
-            }
+            itemBindingMaps.removeValue(forKey: slotKey)
             rebuildBindings()
             lastSeq = f.seq
-
-        case .surfaceCommit(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state == .streaming else { throw .invalidState(op: "surface_commit", state: state) }
-            let candidate = buildView()
-            let errors = ExtensionV14Bindings.validate(view: candidate, bindings: bindings)
-            if !errors.isEmpty {
-                abortInternal(seq: f.seq, reason: errors.map(\.description).joined(separator: "; "))
-                throw .v14ValidationFailed(errors)
-            }
-            committedView = candidate
-            state = .committed
-            lastSeq = f.seq
-            if f.registered == true {
-                registered = true
-                viewKey = f.viewKey ?? ""
-                version = f.version ?? 1
-            }
-
-        case .surfaceAbort(let f):
-            try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
-            guard state != .committed, state != .aborted else {
-                throw .invalidState(op: "surface_abort", state: state)
-            }
-            if let override = f.fallback, !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                fallback = override
-            }
-            abortInternal(seq: f.seq, reason: f.reason)
-
-        case .unknown(let op):
-            throw .unknownOp(op)
+            return
         }
+        guard let rawItem = f.item else { throw .missingItem }
+        let item = try Self.normalizeComponentKey(rawItem, expectedKey: f.itemKey)
+        upsertItem(sectionKey: f.sectionKey, itemKey: f.itemKey, beforeItem: f.beforeItem, component: item)
+        // Store per-slot bindings and rebuild from surviving items so replaced/removed items never
+        // leave stale `$expr` entries in keyedBindings, keyedSubItemBindings, or actionValues.
+        if var itemBindings, !itemBindings.isEmpty {
+            // Stream protocol 2 items are addressed by stable `itemKey`; drop synthetic `(0, 0)`
+            // positional paths so replaced or reordered items never leak stale positional bindings.
+            itemBindings.itemBindings.removeAll()
+            itemBindings.subItemBindings.removeAll()
+            if !itemBindings.isEmpty {
+                itemBindingMaps[slotKey] = itemBindings
+            } else {
+                itemBindingMaps.removeValue(forKey: slotKey)
+            }
+        } else {
+            itemBindingMaps.removeValue(forKey: slotKey)
+        }
+        rebuildBindings()
+        lastSeq = f.seq
+    }
+
+    @inline(never)
+    private mutating func upsertItem(
+        sectionKey: String,
+        itemKey: String,
+        beforeItem: String?,
+        component: ExtensionComponent
+    ) {
+        var secIdx = sections.firstIndex { $0.key == sectionKey }
+        if secIdx == nil {
+            sections.append(SectionSlot(key: sectionKey, title: nil, footer: nil, items: []))
+            secIdx = sections.count - 1
+        }
+        guard let sIdx = secIdx else { return }
+        let itemIdx = sections[sIdx].items.firstIndex { $0.key == itemKey }
+        let entry = (key: itemKey, component: component)
+        if let itemIdx {
+            if let before = beforeItem, !before.isEmpty, before != itemKey,
+               sections[sIdx].items.contains(where: { $0.key == before }) {
+                sections[sIdx].items.remove(at: itemIdx)
+                if let pos = sections[sIdx].items.firstIndex(where: { $0.key == before }) {
+                    sections[sIdx].items.insert(entry, at: pos)
+                } else {
+                    sections[sIdx].items.append(entry)
+                }
+            } else {
+                sections[sIdx].items[itemIdx] = entry
+            }
+        } else if let before = beforeItem, !before.isEmpty,
+                  let pos = sections[sIdx].items.firstIndex(where: { $0.key == before }) {
+            sections[sIdx].items.insert(entry, at: pos)
+        } else {
+            sections[sIdx].items.append(entry)
+        }
+    }
+
+    @inline(never)
+    private mutating func applySurfaceCommit(_ frame: ExtensionSurfaceStreamFrame) throws(ExtensionSurfaceStreamError) {
+        guard case .surfaceCommit(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state == .streaming else { throw .invalidState(op: "surface_commit", state: state) }
+        let candidate = buildView()
+        let errors = ExtensionV14Bindings.validate(view: candidate, bindings: bindings)
+        if !errors.isEmpty {
+            abortInternal(seq: f.seq, reason: errors.map(\.description).joined(separator: "; "))
+            throw .v14ValidationFailed(errors)
+        }
+        committedView = candidate
+        state = .committed
+        lastSeq = f.seq
+        if f.registered == true {
+            registered = true
+            viewKey = f.viewKey ?? ""
+            version = f.version ?? 1
+        }
+    }
+
+    @inline(never)
+    private mutating func applySurfaceAbort(_ frame: ExtensionSurfaceStreamFrame) throws(ExtensionSurfaceStreamError) {
+        guard case .surfaceAbort(let f) = frame else { return }
+        try checkHeader(protocol: f.protocol, surfaceID: f.surfaceId, seq: f.seq)
+        guard state != .committed, state != .aborted else {
+            throw .invalidState(op: "surface_abort", state: state)
+        }
+        if let override = f.fallback, !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fallback = override
+        }
+        abortInternal(seq: f.seq, reason: f.reason)
     }
 
     /// Marks the committed surface as durably registered by the Hub, lifting the read-only lock.
@@ -413,54 +453,73 @@ public nonisolated struct ExtensionSurfaceStreamReducer: Equatable, Sendable {
 
     /// Validates that any embedded component `key` matches `expectedKey` and normalizes missing/empty keys
     /// to `expectedKey` (mirroring Go `sdk/go/wire/surfacestream.go`), keeping keyed `$expr` bindings consistent.
+    /// Dispatches through one function value into per-variant closures so `-Onone` never reserves stack slots for
+    /// all 34 `ExtensionComponent` payloads in one frame (#38731).
     private static func normalizeComponentKey(
         _ component: ExtensionComponent,
         expectedKey: String
     ) throws(ExtensionSurfaceStreamError) -> ExtensionComponent {
-        func checked(_ existing: String?) throws(ExtensionSurfaceStreamError) -> String {
-            if let existing, !existing.isEmpty, existing != expectedKey {
-                throw .itemKeyMismatch(expected: expectedKey, got: existing)
-            }
-            return expectedKey
-        }
-        switch component {
-        case .text(var c): c.key = try checked(c.key); return .text(c)
-        case .metric(var c): c.key = try checked(c.key); return .metric(c)
-        case .progress(var c): c.key = try checked(c.key); return .progress(c)
-        case .row(var c): c.key = try checked(c.key); return .row(c)
-        case .button(var c): c.key = try checked(c.key); return .button(c)
-        case .link(var c): c.key = try checked(c.key); return .link(c)
-        case .field(var c): c.key = try checked(c.key); return .field(c)
-        case .divider(var c): c.key = try checked(c.key); return .divider(c)
-        case .chart(var c): c.key = try checked(c.key); return .chart(c)
-        case .statGrid(var c): c.key = try checked(c.key); return .statGrid(c)
-        case .segmented(var c): c.key = try checked(c.key); return .segmented(c)
-        case .markdown(var c): c.key = try checked(c.key); return .markdown(c)
-        case .table(var c): c.key = try checked(c.key); return .table(c)
-        case .empty(var c): c.key = try checked(c.key); return .empty(c)
-        case .loading(var c): c.key = try checked(c.key); return .loading(c)
-        case .html(var c): c.key = try checked(c.key); return .html(c)
-        case .header(var c): c.key = try checked(c.key); return .header(c)
-        case .breadcrumb(var c): c.key = try checked(c.key); return .breadcrumb(c)
-        case .fileTree(var c): c.key = try checked(c.key); return .fileTree(c)
-        case .code(var c): c.key = try checked(c.key); return .code(c)
-        case .diff(var c): c.key = try checked(c.key); return .diff(c)
-        case .commentThread(var c): c.key = try checked(c.key); return .commentThread(c)
-        case .composer(var c): c.key = try checked(c.key); return .composer(c)
-        case .image(var c): c.key = try checked(c.key); return .image(c)
-        case .grid(var c): c.key = try checked(c.key); return .grid(c)
-        case .carousel(var c): c.key = try checked(c.key); return .carousel(c)
-        case .graph(var c): c.key = try checked(c.key); return .graph(c)
-        case .scene(var c): c.key = try checked(c.key); return .scene(c)
-        case .map(var c): c.key = try checked(c.key); return .map(c)
-        case .cellStrip(var c): c.key = try checked(c.key); return .cellStrip(c)
-        case .matrixGrid(var c): c.key = try checked(c.key); return .matrixGrid(c)
-        case .diagram(var c): c.key = try checked(c.key); return .diagram(c)
-        case .formula(var c): c.key = try checked(c.key); return .formula(c)
-        case .controlBar(var c): c.key = try checked(c.key); return .controlBar(c)
-        case .unknown(let type):
+        if case .unknown(let type) = component {
             throw .unknownOp(type)
         }
+        let normalize: (ExtensionComponent, String) -> Result<ExtensionComponent, ExtensionSurfaceStreamError>
+        switch component.type {
+        case "text": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.text) { if case .text(let c) = $0 { c } else { nil } } }
+        case "metric": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.metric) { if case .metric(let c) = $0 { c } else { nil } } }
+        case "progress": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.progress) { if case .progress(let c) = $0 { c } else { nil } } }
+        case "row": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.row) { if case .row(let c) = $0 { c } else { nil } } }
+        case "button": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.button) { if case .button(let c) = $0 { c } else { nil } } }
+        case "link": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.link) { if case .link(let c) = $0 { c } else { nil } } }
+        case "field": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.field) { if case .field(let c) = $0 { c } else { nil } } }
+        case "divider": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.divider) { if case .divider(let c) = $0 { c } else { nil } } }
+        case "chart": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.chart) { if case .chart(let c) = $0 { c } else { nil } } }
+        case "stat_grid": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.statGrid) { if case .statGrid(let c) = $0 { c } else { nil } } }
+        case "segmented": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.segmented) { if case .segmented(let c) = $0 { c } else { nil } } }
+        case "markdown": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.markdown) { if case .markdown(let c) = $0 { c } else { nil } } }
+        case "table": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.table) { if case .table(let c) = $0 { c } else { nil } } }
+        case "empty": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.empty) { if case .empty(let c) = $0 { c } else { nil } } }
+        case "loading": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.loading) { if case .loading(let c) = $0 { c } else { nil } } }
+        case "html": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.html) { if case .html(let c) = $0 { c } else { nil } } }
+        case "header": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.header) { if case .header(let c) = $0 { c } else { nil } } }
+        case "breadcrumb": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.breadcrumb) { if case .breadcrumb(let c) = $0 { c } else { nil } } }
+        case "file_tree": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.fileTree) { if case .fileTree(let c) = $0 { c } else { nil } } }
+        case "code": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.code) { if case .code(let c) = $0 { c } else { nil } } }
+        case "diff": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.diff) { if case .diff(let c) = $0 { c } else { nil } } }
+        case "comment_thread": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.commentThread) { if case .commentThread(let c) = $0 { c } else { nil } } }
+        case "composer": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.composer) { if case .composer(let c) = $0 { c } else { nil } } }
+        case "image": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.image) { if case .image(let c) = $0 { c } else { nil } } }
+        case "grid": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.grid) { if case .grid(let c) = $0 { c } else { nil } } }
+        case "carousel": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.carousel) { if case .carousel(let c) = $0 { c } else { nil } } }
+        case "graph": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.graph) { if case .graph(let c) = $0 { c } else { nil } } }
+        case "scene": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.scene) { if case .scene(let c) = $0 { c } else { nil } } }
+        case "map": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.map) { if case .map(let c) = $0 { c } else { nil } } }
+        case "cell_strip": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.cellStrip) { if case .cellStrip(let c) = $0 { c } else { nil } } }
+        case "matrix_grid": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.matrixGrid) { if case .matrixGrid(let c) = $0 { c } else { nil } } }
+        case "diagram": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.diagram) { if case .diagram(let c) = $0 { c } else { nil } } }
+        case "formula": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.formula) { if case .formula(let c) = $0 { c } else { nil } } }
+        case "control_bar": normalize = { Self.withCheckedKey($0, expectedKey: $1, \.key, wrap: ExtensionComponent.controlBar) { if case .controlBar(let c) = $0 { c } else { nil } } }
+        default:
+            throw .unknownOp(component.type)
+        }
+        return try normalize(component, expectedKey).get()
+    }
+
+    @inline(never)
+    private static func withCheckedKey<T>(
+        _ component: ExtensionComponent,
+        expectedKey: String,
+        _ keyPath: WritableKeyPath<T, String?>,
+        wrap: (T) -> ExtensionComponent,
+        extract: (ExtensionComponent) -> T?
+    ) -> Result<ExtensionComponent, ExtensionSurfaceStreamError> {
+        guard var payload = extract(component) else {
+            return .failure(.unknownOp(component.type))
+        }
+        if let existing = payload[keyPath: keyPath], !existing.isEmpty, existing != expectedKey {
+            return .failure(.itemKeyMismatch(expected: expectedKey, got: existing))
+        }
+        payload[keyPath: keyPath] = expectedKey
+        return .success(wrap(payload))
     }
 
     /// RFC 7396 Merge Patch subset: `.null` removes keys, nested objects merge recursively, arrays/scalars replace.

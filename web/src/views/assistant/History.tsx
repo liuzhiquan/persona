@@ -582,7 +582,7 @@ function ConvRow({ s, main, now, said, fit, order, taskChats, onRename, onArchiv
   const items: MenuItem[] = [
     // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
     ...(manualRead() && st === "unread" ? [{ key: "mark-read", label: t("mark-read.action"), icon: "check" as const, onSelect: () => markRead(s.machine_id, s.session_id) }] : []),
-    ...(own && !s.archived ? conversationRoleItems(s, { leader, pinned, canPin, canConvertToPin, orthogonalPins, ...(orthogonalPins ? { onManageDirection: () => setManagingDirection(true) } : {}) }) : []),
+    ...(own && !s.archived ? conversationRoleItems(s, { leader, pinned, canPin, canConvertToPin, orthogonalPins, ...(orthogonalPins ? { onManageDirection: () => { menu.close(); setManagingDirection(true); } } : {}) }) : []),
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu
     ...(!builtIn ? [{ key: "tags", label: t("assistant-history.edit_tags_ellipsis"), icon: "tag" as const, onSelect: () => onEditTags(s) }] : []),

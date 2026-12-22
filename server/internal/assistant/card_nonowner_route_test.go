@@ -709,7 +709,7 @@ func (e *routeEnv) announcedQuestion(ix proto.Interaction) bool {
 	c := &e.s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.announcedOccurrence[ix.ID].Equal(ix.CreatedAt)
+	return c.mem.AnnouncedAt(ix.ID).Equal(ix.CreatedAt)
 }
 func TestOwnerTurnQuestionStaysClassifiedAndPushesOnce(t *testing.T) {
 	e := newRouteEnv(t, nil, true)

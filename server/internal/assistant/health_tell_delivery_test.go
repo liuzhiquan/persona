@@ -246,7 +246,6 @@ func TestHealthTellFailurePushFixedText(t *testing.T) {
 				st.Rows[0].UpdatedAt = time.Now().Add(-healthtell.TellRetryInterval)
 				f.failAssistant = errors.New("definite refusal")
 			case "unknown-start":
-				s.healthMod = nil
 				setModel(t, s, "assistant", ModelBinding{Provider: "launcher.codex"})
 				f.failAssistant = context.DeadlineExceeded
 			}

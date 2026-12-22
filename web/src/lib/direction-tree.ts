@@ -464,10 +464,11 @@ export function hasConversationHomes(snapshot: Snapshot): boolean {
 }
 
 /** The hub's direction tree: undefined until it first answers, null on a hub without one. Asks if nothing has yet. */
-export function useDirectionTree(): Snapshot {
+export function useDirectionTree(active = true): Snapshot {
   useEffect(() => {
+    if (!active) return;
     // after this commit's other effects, where the app opens its socket: the read then waits for that hello
     queueMicrotask(() => tree === undefined && void readDirectionTreeOnce());
-  }, []);
+  }, [active]);
   return useSyncExternalStore(subscribeDirectionTree, snapshot, snapshot);
 }

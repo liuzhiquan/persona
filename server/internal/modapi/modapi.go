@@ -234,7 +234,7 @@ func WithImpliedOff(off []string) []string {
 // "default": "off" (kept in sync by internal/modules/all and scripts/test/test_module_schema.py), and stays listed
 // here so core-only builds still know the opt-in ids. Only the host adds to this list.
 func OptInModules() []string {
-	return []string{"execution-pools", "personal-todos", "task-workspace"}
+	return []string{"execution-pools", "health", "personal-todos", "recording", "task-workspace"}
 }
 
 // TasksExperimentModules lists the opt-in modules that require the Tasks Kernel setting at manager startup.

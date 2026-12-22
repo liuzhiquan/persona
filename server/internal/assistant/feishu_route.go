@@ -5,7 +5,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/taskconversation"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -56,7 +56,7 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		}
 		sess, err := s.Start(ctx, p)
 		if t.Task && sess.SessionID != "" {
-			if task, exists := s.todoNow(taskconversation.ID(sess)); exists {
+			if task, exists := s.todoNow(taskapp.ConversationID(sess)); exists {
 				s.larkModule().SetTarget(botTarget{Kind: targetMain})
 				s.larkModule().RememberThread(messageID, botTarget{Kind: targetPersona, MachineID: sess.MachineID, SessionID: sess.SessionID}, task.Title)
 				if err != nil {
@@ -69,7 +69,7 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		}
 		run.MachineID, run.SessionID, run.TargetKind, run.Probe = s.turnResumeComponent().AdoptFeishuStart(sess.MachineID, sess.SessionID, messageID, text, targetPersona)
 		if t.Task {
-			run.MsgIDs, run.Probe = []string{taskconversation.MessageID(sess)}, ""
+			run.MsgIDs, run.Probe = []string{taskapp.ConversationMessageID(sess)}, ""
 		}
 		if t.Kind == targetPersona && !t.Task {
 			bound := botTarget{Kind: targetPersona, MachineID: sess.MachineID, SessionID: sess.SessionID}

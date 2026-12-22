@@ -56,8 +56,11 @@ func readTopicPolicy(raw map[string]json.RawMessage, t *Task) error {
 // TaskSpaceAllowed: space is one a task may run in: the assistant's own (""), the health space, or a track with a
 // directory of its own here (spaceTrack); an archived track or one without a directory is not.
 func (c *Component) TaskSpaceAllowed(ctx context.Context, space string) bool {
-	if space == "" || space == identity.SpaceHealth {
+	if space == "" {
 		return true
+	}
+	if space == identity.SpaceHealth {
+		return !spaceDisabled(c.host, space)
 	}
 	return c.host.CheckSpaceTaskCwd(ctx, "", space, "") == nil
 }

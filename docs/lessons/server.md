@@ -4236,5 +4236,5 @@ The root-size ratchet counts test lines with plain newline counts and, under `CI
 base's actual count (`min(baseline ceiling, base count)`). Rewriting aliases to qualified leaf names adds one import line
 per touched test file, which can raise `test_lines` even as deleting the alias file removes hundreds of source lines.
 Offset it by moving pure leaf tests to the owning package (the `KeepsFileSignIn` filesystem test moved to
-`agentexec/agy`) or compacting the guarded reads; do not edit `testdata/node_root.txt` to make room — the baseline only
+`node/agentexec/agy`) or compacting the guarded reads; do not edit `testdata/node_root.txt` to make room — the baseline only
 falls, and the global tightening is tracked separately.

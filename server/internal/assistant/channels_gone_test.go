@@ -121,7 +121,7 @@ func TestChannelRunMachineNotConfirmedGone(t *testing.T) {
 			waitFor(t, "the run followed", func() bool {
 				s.chans.mu.Lock()
 				defer s.chans.mu.Unlock()
-				return s.chans.follows[[2]string{"box", "a1"}] > 0
+				return s.chans.mem.Followers("box", "a1") > 0
 			})
 			if len(*posts) != 0 {
 				t.Fatalf("answered: %v", *posts)

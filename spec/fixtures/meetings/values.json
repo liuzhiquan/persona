@@ -294,6 +294,17 @@
       }
     },
     {
+      "name": "grant_with_redirect",
+      "description": "Allow the calendar through browser OAuth with an explicit return URL.",
+      "expected": {
+        "definition": "MeetingCalendarGrantRequest",
+        "value": {
+          "provider": "feishu",
+          "redirect_uri": "https://hub.example.com/lark-oauth"
+        }
+      }
+    },
+    {
       "name": "grant_link",
       "description": "The authorization's page.",
       "expected": {

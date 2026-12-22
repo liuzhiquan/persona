@@ -1,8 +1,11 @@
 package larksync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -825,39 +828,9 @@ func cardText(c map[string]any) string {
 	return "[card]"
 }
 
-func cmpString(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
-func containsMessage(list []larksyncwire.Message, id string) bool {
-	for _, m := range list {
-		if m.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func cmpString(a, b string) string                { return cmp.Or(a, b) }
+func containsString(list []string, s string) bool { return slices.Contains(list, s) }
+func sortedKeys[V any](m map[string]V) []string   { return slices.Sorted(maps.Keys(m)) }
 
 // nameSenders fills in the senders' display names, and a single chat's name when the platform gives none (the other
 // person's name, as the Lark gateway names it): the knowledge base matches a message it already has from the gateway

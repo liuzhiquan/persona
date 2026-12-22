@@ -59,12 +59,11 @@ func validRedirect(raw string) bool {
 }
 
 // newVerifier is a new PKCE code verifier (43 characters of base64url, RFC 7636) and state (64 hex).
-func newVerifier() (verifier, state string) {
-	v := make([]byte, 32)
-	_, _ = rand.Read(v)
-	st := make([]byte, 32)
-	_, _ = rand.Read(st)
-	return base64.RawURLEncoding.EncodeToString(v), hex.EncodeToString(st)
+func newVerifier() (string, string) {
+	var v, st [32]byte
+	_, _ = rand.Read(v[:])
+	_, _ = rand.Read(st[:])
+	return base64.RawURLEncoding.EncodeToString(v[:]), hex.EncodeToString(st[:])
 }
 
 // pendingKey is bot's authorization under way.
@@ -72,6 +71,13 @@ func pendingKey(botID string) string { return botID + pendingTail }
 
 // authorize starts authorizing botID's app as the owner with tier ("": the bot's).
 func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (authorizeAnswer, error) {
+	return s.authorizeWith(ctx, botID, redirect, tier, "", nil)
+}
+
+// authorizeWith runs browser/device authorization for botID. When sets is non-empty (AskOwnerInBrowser), it asks
+// for one of those scope sets, offline_access and the owner's own already-granted scopes (matching device-flow
+// AskOwner), without setting a sync tier or enabling daily sync on callback.
+func (s *Service) authorizeWith(ctx context.Context, botID, redirect, tier, owner string, sets [][]string) (authorizeAnswer, error) {
 	if !validRedirect(redirect) {
 		return authorizeAnswer{}, errRedirect
 	}
@@ -87,38 +93,61 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 	if err != nil {
 		return authorizeAnswer{}, err
 	}
-	if !larksyncwire.ValidTier(tier) {
-		tier = st.tierOf(botID)
-	}
-	// Preserve already-granted equivalent legacy coarse scopes on this bot's authorized bindings (excluding any
-	// scope named in a scope-missing error) so re-authorizing an existing legacy app does not fail with OAuth
-	// 20027 for unapproved fine-grained names, while missing or new requirements request fine-grained scopes.
-	var existingGranted []string
-	for _, b := range st.bindings {
-		if b.BotID != botID || !b.authorized() {
-			continue
+	scopedGrant := len(sets) > 0
+	var scopes []string
+	var missingScopes bool
+	if scopedGrant {
+		tier = ""
+		grant := s.planOwnerGrant(ctx, &st, app, owner, sets, st.binding(ownerAskKey), st.binding(pendingKey(botID)))
+		if !grant.replaceCoarse {
+			if link, ok := s.OwnerAskLink(ctx, owner, sets); ok {
+				return authorizeAnswer{URL: link}, nil
+			}
 		}
-		for _, sc := range b.GrantedScopes {
-			if b.Health == larksyncwire.HealthScopeMissing && b.LastError != "" && larksyncwire.ContainsScopeToken(b.LastError, sc) {
+		scopes, missingScopes = grant.ownerGrantScopes(sets, true)
+	} else {
+		if !larksyncwire.ValidTier(tier) {
+			tier = st.tierOf(botID)
+		}
+		// Preserve already-granted equivalent legacy coarse scopes on this bot's authorized bindings (excluding any
+		// scope named in a scope-missing error) so re-authorizing an existing legacy app does not fail with OAuth
+		// 20027 for unapproved fine-grained names, while missing or new requirements request fine-grained scopes.
+		var existingGranted, skipped []string
+		// A known redirect does not imply the app has scopes added by a newer reader. Reconfigure a binding
+		// reporting missing scopes (or whose stored token lacks required scopes for its tier) when the owner
+		// explicitly starts authorization again.
+		for _, b := range st.bindings {
+			if b.BotID != botID {
 				continue
 			}
-			existingGranted = append(existingGranted, sc)
+			if b.Health == larksyncwire.HealthScopeMissing || len(b.SkippedScopes) > 0 {
+				missingScopes = true
+			}
+			if !b.authorized() {
+				continue
+			}
+			if len(b.GrantedScopes) > 0 && len(larksyncwire.MissingScopes(st.effectiveTier(b), b.GrantedScopes)) > 0 {
+				missingScopes = true
+			}
+			for _, sc := range b.GrantedScopes {
+				if b.Health != larksyncwire.HealthScopeMissing || b.LastError == "" || !larksyncwire.ContainsScopeToken(b.LastError, sc) {
+					existingGranted = append(existingGranted, sc)
+				}
+			}
+			skipped = append(skipped, b.SkippedScopes...)
 		}
-	}
-	scopes := larksyncwire.RequestScopesFor(tier, existingGranted)
-	// The meetings' scope the owner already gave (meeting_grant.go) is asked for again, so authorizing the sync never
-	// takes it away.
-	if slices.Contains(existingGranted, MeetingScope) && !slices.Contains(scopes, MeetingScope) {
-		scopes = append(scopes, MeetingScope)
-	}
-	// A scope a run found refused is asked for by its own name, even where a kept equivalent should have covered it.
-	for _, b := range st.bindings {
-		if b.BotID != botID || !b.authorized() {
-			continue
+		scopes = larksyncwire.RequestScopesFor(tier, existingGranted)
+		// The meetings' and calendar scopes the owner already gave (meeting_grant.go) are asked for again, so
+		// authorizing the sync never takes them away.
+		for _, sc := range slices.Concat([]string{MeetingScope}, CalendarScopes) {
+			if slices.Contains(existingGranted, sc) {
+				scopes = appendUnique(scopes, []string{sc})
+			}
 		}
-		for _, sc := range b.SkippedScopes {
-			if slices.Contains(larksyncwire.ScopesFor(tier), sc) && !slices.Contains(scopes, sc) {
-				scopes = append(scopes, sc)
+		// A scope a run found refused is asked for by its own name, even where a kept equivalent should have covered it.
+		for _, sc := range skipped {
+			if slices.Contains(larksyncwire.ScopesFor(tier), sc) {
+				scopes = appendUnique(scopes, []string{sc})
 			}
 		}
 	}
@@ -126,28 +155,15 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 	if b := st.bot(botID); b != nil {
 		configured = b.Redirect
 	}
-	mode := modeBrowser
-	consoleURL := ""
-	// A known redirect does not imply the app has scopes added by a newer reader. Reconfigure a binding
-	// reporting missing scopes (or whose stored token lacks required scopes for its tier) when the owner
-	// explicitly starts authorization again.
-	missingScopes := slices.ContainsFunc(st.bindings, func(b syncBinding) bool {
-		if b.BotID != botID {
-			return false
-		}
-		if b.Health == larksyncwire.HealthScopeMissing || len(b.SkippedScopes) > 0 {
-			return true
-		}
-		bTier := b.Tier
-		if !larksyncwire.ValidTier(bTier) {
-			bTier = st.tierOf(botID)
-		}
-		return b.authorized() && len(b.GrantedScopes) > 0 && len(larksyncwire.MissingScopes(bTier, b.GrantedScopes)) > 0
-	})
+	mode, consoleURL := modeBrowser, ""
 	if configured != redirect || missingScopes {
 		rep := ua.ConfigureRedirect(ctx, app, redirect, scopes)
 		if rep.Detail != "" {
 			s.host.Logf("lark sync: %s: configure: %s", botID, rep.Detail)
+		}
+		setApproval := func(redir, approval string) error {
+			_, err := s.change(ctx, func(st *syncState) error { return st.setApproval(botID, redir, approval) })
+			return err
 		}
 		switch {
 		case rep.Configured:
@@ -155,26 +171,13 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 			if rep.Awaiting {
 				approval = larksyncwire.ApprovalAwaiting
 			}
-			if _, err := s.change(ctx, func(st *syncState) error {
-				if botID == larksyncwire.PrimaryBot {
-					st.prefs.PrimaryRedirect, st.prefs.PrimaryApproval = redirect, approval
-					return nil
-				}
-				b := st.bot(botID)
-				if b == nil {
-					return errNoBot
-				}
-				b.Redirect, b.Approval = redirect, approval
-				return nil
-			}); err != nil {
+			if err := setApproval(redirect, approval); err != nil {
 				return authorizeAnswer{}, err
 			}
 		case rep.MissingPatch:
-			mode = modeDevice
-			consoleURL = rep.ConsoleURL
+			mode, consoleURL = modeDevice, rep.ConsoleURL
 		default:
-			mode = modeManual
-			consoleURL = rep.ConsoleURL
+			mode, consoleURL = modeManual, rep.ConsoleURL
 		}
 		if consoleURL == "" {
 			if base := botcard.AppConsoleURL(app.Domain, app.AppID); base != "" {
@@ -182,14 +185,7 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 			}
 		}
 		if mode != modeBrowser {
-			_, _ = s.change(ctx, func(st *syncState) error {
-				if botID == larksyncwire.PrimaryBot {
-					st.prefs.PrimaryApproval = larksyncwire.ApprovalDegraded
-				} else if b := st.bot(botID); b != nil {
-					b.Approval = larksyncwire.ApprovalDegraded
-				}
-				return nil
-			})
+			_ = setApproval("", larksyncwire.ApprovalDegraded)
 		}
 	}
 	now := s.clock()
@@ -210,10 +206,7 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 			if err != nil {
 				return authorizeAnswer{}, err
 			}
-			expires := time.Duration(ch.ExpiresIn) * time.Second
-			if expires <= 0 {
-				expires = authFor
-			}
+			expires := deviceExpiry(ch.ExpiresIn, authFor)
 			pending.AuthMode, pending.AuthDeviceEnc = modeDevice, sealed
 			pending.AuthInterval, pending.AuthExpiresAt = max(ch.Interval, registerInterval), now.Add(expires)
 			if err := s.putPending(ctx, pending); err != nil {
@@ -229,28 +222,61 @@ func (s *Service) authorize(ctx context.Context, botID, redirect, tier string) (
 	if err != nil {
 		return authorizeAnswer{}, err
 	}
+	authURL := ua.AuthorizeURL(larksyncwire.AuthRequest{App: app, RedirectURI: redirect, Scopes: scopes, State: state, Verifier: verifier})
 	pending.AuthMode, pending.AuthState, pending.AuthVerifierEnc, pending.AuthRedirect = mode, state, sealed, redirect
 	pending.AuthExpiresAt = now.Add(authFor)
+	if scopedGrant {
+		if authURL == "" {
+			return authorizeAnswer{}, errUnavailable
+		}
+		sealedLink, err := s.seal(authURL)
+		if err != nil {
+			return authorizeAnswer{}, err
+		}
+		pending.AuthLinkEnc, pending.AuthScopes, pending.AuthOwner = sealedLink, scopes, owner
+	}
 	if err := s.putPending(ctx, pending); err != nil {
 		return authorizeAnswer{}, err
 	}
 	s.host.Audit(ctx, auditAuthorize, map[string]any{"bot_id": botID, "mode": mode, "tier": tier})
-	out := authorizeAnswer{Mode: mode, URL: ua.AuthorizeURL(larksyncwire.AuthRequest{App: app, RedirectURI: redirect,
-		Scopes: scopes, State: state, Verifier: verifier})}
+	out := authorizeAnswer{Mode: mode, URL: authURL}
 	if mode == modeManual {
 		out.RedirectURI, out.ConsoleURL = redirect, consoleURL
 	}
 	return out, nil
 }
 
+func appendUnique(dst, more []string) []string {
+	for _, sc := range more {
+		if sc != "" && !slices.Contains(dst, sc) {
+			dst = append(dst, sc)
+		}
+	}
+	return dst
+}
+
+func deviceExpiry(secs int, fallback time.Duration) time.Duration {
+	if secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	return fallback
+}
+
 // putPending keeps p as its bot's authorization under way, replacing an older one.
 func (s *Service) putPending(ctx context.Context, p syncBinding) error {
 	_, err := s.change(ctx, func(st *syncState) error {
-		st.bindings = slices.DeleteFunc(st.bindings, func(b syncBinding) bool { return b.Key == p.Key })
+		st.deleteBinding(p.Key)
 		st.bindings = append(st.bindings, p)
 		return nil
 	})
 	return err
+}
+
+func (s *Service) dropBinding(ctx context.Context, key string) {
+	_, _ = s.change(ctx, func(st *syncState) error {
+		st.deleteBinding(key)
+		return nil
+	})
 }
 
 // devicePrompt is the device flow's QR step.
@@ -278,17 +304,15 @@ func withQR(p *connectorwire.Prompt) error {
 		return err
 	}
 	rows := make([]string, code.Size)
-	var b strings.Builder
+	buf := make([]byte, code.Size)
 	for y := range code.Size {
-		b.Reset()
 		for x := range code.Size {
+			buf[x] = '0'
 			if code.Black(x, y) {
-				b.WriteByte('1')
-			} else {
-				b.WriteByte('0')
+				buf[x] = '1'
 			}
 		}
-		rows[y] = b.String()
+		rows[y] = string(buf)
 	}
 	p.QR = &connectorwire.QRCode{Size: code.Size, Rows: rows}
 	return nil
@@ -296,43 +320,57 @@ func withQR(p *connectorwire.Prompt) error {
 
 // callback finishes a browser authorization: the page the platform redirected to hands back state and code.
 func (s *Service) callback(ctx context.Context, state, code string) error {
+	_, err := s.callbackWithPurpose(ctx, state, code)
+	return err
+}
+
+// callbackWithPurpose finishes a browser authorization and reports its purpose ("calendar" for a meeting/calendar
+// grant started via AskOwnerInBrowser, "" for a sync authorization).
+func (s *Service) callbackWithPurpose(ctx context.Context, state, code string) (string, error) {
 	if state == "" || code == "" {
-		return errState
+		return "", errState
 	}
 	ua := s.getUserAuth()
 	if ua == nil {
-		return errUnavailable
+		return "", errUnavailable
 	}
 	st, err := s.load(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	var p *syncBinding
-	for i := range st.bindings {
-		b := &st.bindings[i]
-		if b.pending() && b.AuthState != "" && subtle.ConstantTimeCompare([]byte(b.AuthState), []byte(state)) == 1 {
-			p = b
-			break
-		}
-	}
+	p := findPtr(st.bindings, func(b *syncBinding) bool {
+		return b.pending() && b.AuthState != "" && subtle.ConstantTimeCompare([]byte(b.AuthState), []byte(state)) == 1
+	})
 	if p == nil || !s.clock().Before(p.AuthExpiresAt) {
-		return errState
+		return "", errState
 	}
 	verifier, err := s.open(p.AuthVerifierEnc)
 	if err != nil {
-		return errState
+		return "", errState
 	}
 	app, err := s.app(ctx, &st, p.BotID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tok, err := ua.Exchange(ctx, app, code, p.AuthRedirect, verifier)
 	if err != nil {
 		s.host.Logf("lark sync: %s: exchange: %v", p.BotID, err)
-		return errExchange
+		return "", errExchange
 	}
-	_, err = s.adopt(ctx, p.BotID, p.Key, p.Tier, app, tok)
-	return err
+	scopedGrant := len(p.AuthScopes) > 0
+	if scopedGrant && tok.OpenID != p.AuthOwner {
+		// Someone else opened the page (it was forwarded): their grant is not the owner's, and is not kept.
+		s.dropBinding(ctx, p.Key)
+		s.host.Logf("lark sync: the calendar authorization was given by someone other than the owner; not kept")
+		return "", errExchange
+	}
+	if _, err = s.adoptAs(ctx, p.BotID, p.Key, p.Tier, app, tok, !scopedGrant); err != nil {
+		return "", err
+	}
+	if scopedGrant {
+		return "calendar", nil
+	}
+	return "", nil
 }
 
 // pollDevice asks about bot's device authorization: still waiting, failed (the authorization under way is
@@ -352,10 +390,7 @@ func (s *Service) pollDevice(ctx context.Context, botID string) (connectorwire.P
 	}
 	l := s.host.BotLang(ctx)
 	drop := func(key string) (connectorwire.Prompt, error) {
-		_, _ = s.change(ctx, func(st *syncState) error {
-			st.bindings = slices.DeleteFunc(st.bindings, func(b syncBinding) bool { return b.Key == p.Key })
-			return nil
-		})
+		s.dropBinding(ctx, p.Key)
 		return connectorwire.Prompt{Step: stepAuthorize, Error: i18n.T(l, key)}, nil
 	}
 	if !s.clock().Before(p.AuthExpiresAt) {
@@ -382,14 +417,13 @@ func (s *Service) pollDevice(ctx context.Context, botID string) (connectorwire.P
 	case larksyncwire.DevicePending:
 		return again, nil
 	case larksyncwire.DeviceSlowDown:
-		interval := p.AuthInterval + 5
+		again.Interval = p.AuthInterval + 5
 		_, _ = s.change(ctx, func(st *syncState) error {
 			if b := st.binding(p.Key); b != nil {
-				b.AuthInterval = interval
+				b.AuthInterval = again.Interval
 			}
 			return nil
 		})
-		again.Interval = interval
 		return again, nil
 	case larksyncwire.DeviceDone:
 		name, err := s.adopt(ctx, botID, p.Key, p.Tier, app, res.Token)
@@ -456,7 +490,7 @@ func (s *Service) adoptAs(ctx context.Context, botID, pending, tier string, app 
 		}
 		a.UnionID, a.Name = tok.UnionID, tok.Name
 		label = a.Label
-		st.bindings = slices.DeleteFunc(st.bindings, func(b syncBinding) bool { return b.Key == pending })
+		st.deleteBinding(pending)
 		b := st.binding(key)
 		if b == nil {
 			st.bindings = append(st.bindings, syncBinding{Key: key, BotID: botID, AccountID: accID, Enabled: enable})

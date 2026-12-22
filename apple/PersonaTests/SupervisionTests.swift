@@ -355,6 +355,11 @@ struct ChatSupervisionTests {
         Item(id: "r\(seq)#0", seq: seq, role: "user", kind: .toolResult, text: text, toolUseID: use.toolUseID, isError: error)
     }
 
+    /// The owner's turn is answered, so the supervision input after it opens its own (#38608).
+    private func answer(_ seq: Int) -> Item {
+        Item(id: "a\(seq)#1", seq: seq, role: "assistant", kind: .text, text: "Fictional answer")
+    }
+
     private func visible(_ items: [Item], live: Bool = false) -> Bool {
         let results = Dictionary(uniqueKeysWithValues: items.filter { $0.kind == .toolResult && $0.toolUseID != nil }.map { ($0.toolUseID!, $0) })
         return Supervision.visible(items, results: results, live: live)
@@ -566,7 +571,7 @@ struct ChatSupervisionTests {
     }
 
     @Test func queuedSupervisionAndTheNextGenuineQueuedInputAreSeparateTurns() {
-        let items = [input(1, text: "First real request"), call(2, "Read"), input(3, queued: true), call(4, "Read"),
+        let items = [input(1, text: "First real request"), call(2, "Read"), answer(2), input(3, queued: true), call(4, "Read"),
                      input(5, text: "Next real request", queued: true), call(6, "Read"), input(7, text: "One more detail", queued: true)]
         let built = turns(items)
         #expect(built.map(\.id) == ["u1#0", "u3#0", "u5#0"])
@@ -580,7 +585,7 @@ struct ChatSupervisionTests {
         supervise.id = "u3#1"
         var extra = input(3, text: "Extra fictional detail")
         extra.id = "u3#2"
-        let items = [input(1, text: "First real request"), call(2, "Read"), photo, supervise, extra, call(4, "Read"),
+        let items = [input(1, text: "First real request"), call(2, "Read"), answer(2), photo, supervise, extra, call(4, "Read"),
                      input(5, text: "Next real request", queued: true)]
         let built = turns(items)
         #expect(built.map { $0.users.map(\.id) } == [["u1#0"], ["u3#1", "u3#0", "u3#2"], ["u5#0"]])

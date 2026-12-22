@@ -139,9 +139,10 @@ type calKey struct {
 
 // calCache is one account's calendar as read: each occurrence with when it was read, and the pace of the reads.
 type calCache struct {
-	events map[meetingwire.MeetingEventID]seen
-	read   time.Time // the last view read that succeeded
-	pace   pace
+	events     map[meetingwire.MeetingEventID]seen
+	read       time.Time // the last view read that succeeded
+	pace       pace
+	lastAccess meetingwire.MeetingCalendarAccess
 	// view is the last whole view read (calendarBack before to bookingWindow after, at viewRead): what the rules decide
 	// on (a page the owner looked at never replaces it).
 	view     []meetingwire.Occurrence

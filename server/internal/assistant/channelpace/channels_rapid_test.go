@@ -259,7 +259,7 @@ func TestRapidFoldEligibility(t *testing.T) {
 			other.Ext[assistantwire.FeishuReadChatKey] = "chat-read"
 		}
 
-		got := channelpace.Foldable(base, other, answering)
+		got := channelpace.Foldable(base, other, func(id string) bool { return answering[id] })
 		want := samePlace && !diffDest && !isAnswering && !recalled && !receiptPending && !clarify && !readChat
 		if got != want {
 			rt.Fatalf("Foldable=%v want %v (place=%v dest=%v ans=%v recall=%v pend=%v clarify=%v read=%v)",
@@ -268,7 +268,7 @@ func TestRapidFoldEligibility(t *testing.T) {
 
 		// FoldRuns partitions the slice consistently with the predicate.
 		runs := []*channel.Run{other}
-		keep, folded := channelpace.FoldRuns(base, runs, answering)
+		keep, folded := channelpace.FoldRuns(base, runs, func(id string) bool { return answering[id] })
 		if want {
 			if len(folded) != 1 || len(keep) != 1 || keep[0] != base {
 				rt.Fatal("eligible run must fold and base must be appended last")

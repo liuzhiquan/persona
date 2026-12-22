@@ -2,6 +2,7 @@
   "forbidden": "只有你自己登录的设备才能让 Persona 上会。",
   "err_off": "这台服务器现在不能让 Persona 加入飞书会议。请在飞书机器人设置里打开“加入线上会议”。",
   "err_meeting_no": "请输入 9 位会议号，或粘贴会议链接。",
+  "err_invalid_request": "请求参数无效，请刷新页面后重试。",
   "err_calendar": "没能读取你的飞书日历。稍后再试，或直接输入会议号。",
   "err_grant_unavailable": "这台服务器无法开通读取飞书日历，请直接输入会议号。",
   "err_not_found": "这台服务器没有在跟进这次上会。",

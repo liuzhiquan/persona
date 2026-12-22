@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -163,11 +165,11 @@ func readReminder(in importedReminder) (id string, f importFields, skip bool, er
 	if utf8.RuneCountInString(id) > importExternalIDMax {
 		return "", f, false, fmt.Errorf("external_id is longer than %d characters", importExternalIDMax)
 	}
-	plan := todoPlanIn{DueAt: in.DueAt, DueDate: in.DueDate}
+	plan := todoPlanIn{DueAt: assistantwire.PlanValue(in.DueAt), DueDate: assistantwire.PlanValue(in.DueDate)}
 	if in.DueAt == nil && in.DueDate == nil {
-		plan.DueAt = json.RawMessage("null") // no due date in Reminders: none here either
+		plan.DueAt = assistantwire.PlanValue("null") // no due date in Reminders: none here either
 	}
-	if err := plan.edit(&f.due); err != nil {
+	if err := tododir.EditPlanInput(plan, &f.due); err != nil {
 		return "", f, false, fmt.Errorf("%s: %w", id, err)
 	}
 	f.title, f.notes = strings.TrimSpace(in.Title), strings.TrimSpace(in.Notes)

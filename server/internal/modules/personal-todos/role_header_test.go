@@ -45,6 +45,11 @@ func (p *spyPersonalPort) Edit(_ context.Context, id modapi.PersonalTodoID, _ mo
 	return modapi.PersonalTodo{ID: id}, nil
 }
 
+func (p *spyPersonalPort) CreateFromSource(context.Context, string, assistantwire.SourceTodoRequest) (assistantwire.SourceTodoReply, error) {
+	p.calls.Add(1)
+	return assistantwire.SourceTodoReply{TodoID: "todo_source", Created: true}, nil
+}
+
 func (p *spyPersonalPort) Delegate(context.Context, modapi.PersonalTodoID) (modapi.PersonalTodoDelegation, error) {
 	p.calls.Add(1)
 	return modapi.PersonalTodoDelegation{TaskID: "task_1"}, nil
@@ -110,6 +115,7 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 		{"POST " + items, http.MethodPost, items, `{"title":"x"}`, http.StatusCreated},
 		{"GET " + items + "/{id}", http.MethodGet, items + "/todo_1", "", http.StatusOK},
 		{"PATCH " + items + "/{id}", http.MethodPatch, items + "/todo_1", `{}`, http.StatusOK},
+		{"POST " + modapi.PersonalTodosPath + "/from-source", http.MethodPost, modapi.PersonalTodosPath + "/from-source", `{"source":"test","source_key":"key_1","title":"x"}`, http.StatusOK},
 		{"DELETE " + items + "/{id}", http.MethodDelete, items + "/todo_1", "", http.StatusNoContent},
 		{"PUT " + items + "/{id}/someday", http.MethodPut, items + "/todo_1/someday", `{}`, http.StatusOK},
 		{"DELETE " + items + "/{id}/someday", http.MethodDelete, items + "/todo_1/someday", "", http.StatusOK},
@@ -246,15 +252,22 @@ func TestRoleHeaderRejectsMultiValueAndMalformedHeaders(t *testing.T) {
 		}
 	})
 
-	// The extension read grant is narrow: only the items collection itself.
-	extensionHeader := func(hdr http.Header) { hdr.Add(assistantwire.RoleHeader, "extension") }
-	t.Run("extension_allowed_only_on_items_list", func(t *testing.T) {
+	// Scoped extensions may read the collection, create/edit items and use the source-idempotent command.
+	extensionHeader := func(hdr http.Header) {
+		hdr.Add(assistantwire.RoleHeader, "extension")
+		hdr.Add(assistantwire.ExtensionHeader, "ext_test")
+	}
+	extensionAllowed := map[string]bool{
+		"GET " + items: true, "POST " + items: true, "PATCH " + items + "/{id}": true,
+		"POST " + modapi.PersonalTodosPath + "/from-source": true,
+	}
+	t.Run("extension_allowed_only_on_scoped_item_writes", func(t *testing.T) {
 		for _, rt := range routes {
 			before := port.calls.Load()
 			rec := send(rt, extensionHeader)
-			if rt.pattern == "GET "+items {
-				if rec.Code != http.StatusOK {
-					t.Fatalf("%s extension: status=%d body=%s, want 200", rt.pattern, rec.Code, rec.Body.String())
+			if extensionAllowed[rt.pattern] {
+				if rec.Code != rt.allowCode {
+					t.Fatalf("%s extension: status=%d body=%s, want %d", rt.pattern, rec.Code, rec.Body.String(), rt.allowCode)
 				}
 				if port.calls.Load() <= before {
 					t.Fatalf("%s extension: expected port call, got none", rt.pattern)

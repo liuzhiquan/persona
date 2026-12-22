@@ -257,10 +257,14 @@ nonisolated enum CoreTaskViewBuilder {
         return out.isEmpty ? nil : out
     }
 
-    private static func retryStamp(_ date: Date) -> String {
+    nonisolated(unsafe) private static let retryStampFormat: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        return formatter
+    }()
+
+    private static func retryStamp(_ date: Date) -> String {
+        retryStampFormat.string(from: date)
     }
 }
 

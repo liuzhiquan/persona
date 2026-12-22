@@ -1,4 +1,4 @@
-import { isHubModuleAllowed, RECORDING_MODULE_FEATURE } from './HubModules.ts';
+import { HEALTH_MODULE_FEATURE, isOptInHubModuleAllowed, RECORDING_MODULE_FEATURE } from './HubModules.ts';
 
 /**
  * Pure TypeScript Settings v2 taxonomy, gating, routing, search, Hub status, and modified detection.
@@ -62,6 +62,7 @@ export interface SettingsV2EntryMeta {
   assistantScoped: boolean;
   requiresPairedHub: boolean;
   requiresRecordingModule?: boolean;
+  requiresHealthModule?: boolean;
   requiresScreenSharing?: boolean;
   requiresAlarms?: boolean;
   /** Direct native navigation page identifier (normally same as `id`). */
@@ -74,6 +75,8 @@ export interface SettingsV2EntryMeta {
 
 export interface SettingsV2VisibilityContext {
   pairedHub: boolean;
+  /** Whether the paired hub currently has an active live connection; omitted defaults to `pairedHub`. */
+  connected?: boolean;
   features: string[];
   hasScreenSharing: boolean;
   hasAlarms: boolean;
@@ -324,7 +327,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
     searchTerms: ['meetings', 'recording', 'feishu meeting', 'lark meeting', '会议', '录音', '飞书会议', '会議', 'Feishu ミーティング'] },
   { id: 'phone_live_screen', category: 'modules', titleKey: 'phone_live_screen', assistantScoped: false, requiresPairedHub: true, requiresScreenSharing: true,
     searchTerms: ['live screen', 'screen sharing', '实时画面', 'ライブ画面'] },
-  { id: 'phone_health_reports', category: 'modules', titleKey: 'phone_health_reports', assistantScoped: false, requiresPairedHub: false,
+  { id: 'phone_health_reports', category: 'modules', titleKey: 'phone_health_reports', assistantScoped: false, requiresPairedHub: false, requiresHealthModule: true,
     searchTerms: ['health', 'health reports', '健康', '健康报告', 'ヘルス'] },
   { id: 'phone_native_alarms', category: 'modules', titleKey: 'phone_native_alarms', assistantScoped: false, requiresPairedHub: false, requiresAlarms: true,
     searchTerms: ['alarms', 'timers', '闹钟', '计时器', 'アラーム'] },
@@ -466,8 +469,12 @@ export function formatSettingsV2CategoryPage(category: SettingsV2CategoryId): st
 
 function entryVisible(entry: SettingsV2EntryMeta, ctx: SettingsV2VisibilityContext): boolean {
   if (entry.requiresPairedHub && !ctx.pairedHub) return false;
+  const liveConnected = ctx.connected ?? ctx.pairedHub;
   if (entry.requiresRecordingModule) {
-    if (!isHubModuleAllowed(RECORDING_MODULE_FEATURE, ctx.features)) return false;
+    if (!isOptInHubModuleAllowed(RECORDING_MODULE_FEATURE, ctx.features, liveConnected)) return false;
+  }
+  if (entry.requiresHealthModule) {
+    if (!isOptInHubModuleAllowed(HEALTH_MODULE_FEATURE, ctx.features, liveConnected)) return false;
   }
   if (entry.requiresScreenSharing && !ctx.hasScreenSharing) return false;
   if (entry.requiresAlarms && !ctx.hasAlarms) return false;

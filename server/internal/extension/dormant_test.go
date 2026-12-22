@@ -33,7 +33,7 @@ func officialTestMarket(t *testing.T) *dormantMarket {
 	previous := Official
 	Official.SigningKey = key
 	t.Cleanup(func() { Official = previous })
-	return &dormantMarket{spec: Official.Spec, id: "official", key: key, sign: sign}
+	return &dormantMarket{spec: Official.Spec, id: officialMarketID(), key: key, sign: sign}
 }
 
 func privateTestMarket(t *testing.T) *dormantMarket {
@@ -223,6 +223,52 @@ func TestOrphanRowNeverBlocksLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	unchanged(t, off, store, rows, secrets)
+}
+
+// Retiring a built-in's registration does not retire its persisted row's protection: a registry with no module
+// hold for the id still sets the orphan aside, refuses an ordinary same-ID install, and admits only the same
+// verified official adoption as a registered module build.
+func TestUnregisteredOrphanRowStaysDormantAndRefusesOverwrite(t *testing.T) {
+	store := newMemStore()
+	dir := t.TempDir()
+	ownerChoices(t, moduleBuild(t, dir, store, dormantBuiltin(t, nil), false))
+	rows, secrets := storeState(store)
+
+	r := NewRegistry(dir, store, rot13{}, 202611100000) // no HoldModule call: the registration was retired
+	if err := r.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	_, held := r.dormant[dormantID]
+	_, holdRecorded := r.moduleHolds[dormantID]
+	r.mu.Unlock()
+	if !held || holdRecorded {
+		t.Fatalf("orphan held=%v module hold entry=%v", held, holdRecorded)
+	}
+
+	pkg := t.TempDir()
+	writePackage(t, pkg, dormantManifest("1.0.0", nil))
+	pv, err := r.Preview(t.Context(), pkg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Install(t.Context(), pv.ID, pv.Digest, "test"); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("an unregistered dormant row accepted a local overwrite: %v", err)
+	}
+	unchanged(t, r, store, rows, secrets)
+
+	official := officialTestMarket(t)
+	pv, err = official.preview(t, r, "", dormantManifest("1.0.0", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.Install(t.Context(), pv.ID, pv.Digest, "test")
+	if err != nil {
+		t.Fatalf("official adoption of the unregistered orphan: %v", err)
+	}
+	if p.Record.Source != SourceInstalled || !p.Record.BuiltinPredecessor || p.Record.PreviousPackageDigest != "" {
+		t.Fatalf("adopted row %+v", p.Record)
+	}
 }
 
 // An install from the official market, verified with its current key, takes the orphaned built-in's row over in

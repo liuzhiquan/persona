@@ -42,6 +42,7 @@ REPLY_MOST = 4000
 READ_CHUNK = 8192
 # The name the hub's egress proxy connects to the hub machine's 127.0.0.1: a sandbox has a loopback of its own.
 SANDBOX_HOST = "host.persona.internal"
+SANDBOX_ENV = "PERSONA_EXTENSION_SANDBOXED"
 PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy")
 NO_PROXY_VARIABLES = ("NO_PROXY", "no_proxy")
 USER_AGENT = "larkx-persona-command-hook"
@@ -320,8 +321,12 @@ def is_loopback(host):
 
 
 def sandboxed(environ):
-    """Whether environ is the sandbox's: the hub points every proxy variable at the sandbox's own loopback and sets
-    NO_PROXY empty (sandbox.ProxyEnv). A proxy set on the host, with or without NO_PROXY, is not the sandbox's."""
+    """Whether environ is the sandbox's: the hub sets PERSONA_EXTENSION_SANDBOXED=1 in every sandboxed extension.
+    Older hubs did not set it and pointed every proxy variable at the sandbox's own loopback with NO_PROXY empty
+    (sandbox.ProxyEnv); only that narrow shape stays recognized. A proxy set on the host, whether a corporate one or
+    a local 127.0.0.1 one, is not the sandbox's."""
+    if SANDBOX_ENV in environ:
+        return environ[SANDBOX_ENV] == "1"
     proxies = [environ[k] for k in PROXY_VARIABLES if environ.get(k)]
     no_proxy = [environ[k] for k in NO_PROXY_VARIABLES if k in environ]
     return (bool(proxies) and bool(no_proxy) and not any(no_proxy)

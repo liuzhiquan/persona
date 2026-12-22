@@ -2776,5 +2776,113 @@
       "name": "リリース台帳デプロイ検証",
       "description": "ローカルの JSON リリース台帳ファイルを読み取り、デプロイ済みコミットを確認する、読み取り専用の参照用デプロイ検証ツールです。"
     }
+  },
+  "essentials-pack": {
+    "en": {
+      "name": "Essentials Pack",
+      "description": "Installs six everyday official extensions together: Starter Kit, Spaces, Weather, Currency & Unit Converter, Wikipedia Daily Reading and Wikimedia Commons Search.",
+      "tags": [
+        "Essentials",
+        "Pack",
+        "Official"
+      ]
+    },
+    "ja": {
+      "name": "定番パック",
+      "description": "日常使いの公式拡張6個（スターターキット、スペース、天気、通貨・単位換算、Wikipedia 今日の記事、Wikimedia Commons 画像検索）をまとめてインストールします。",
+      "tags": [
+        "定番",
+        "パック",
+        "公式"
+      ]
+    }
+  },
+  "weekly-review": {
+    "en": {
+      "name": "Weekly review",
+      "description": "Review your last seven days: what got done, what has not moved, where the work went, and when you were active, with an optional review meeting with Persona.",
+      "tags": [
+        "Weekly review",
+        "Productivity",
+        "Summary",
+        "Meetings"
+      ]
+    },
+    "ja": {
+      "name": "週間レビュー",
+      "description": "過去 7 日間を振り返り、完了したこと、止まっていること、作業の配分、活動した時間帯をまとめます。Persona とのレビュー会議も予約できます。",
+      "tags": [
+        "週間レビュー",
+        "振り返り",
+        "生産性",
+        "会議"
+      ]
+    }
+  },
+  "second-opinion": {
+    "en": {
+      "name": "Plan & decision second opinion",
+      "description": "Get an independent review of a plan or a pending decision.",
+      "tags": [
+        "Second opinion",
+        "Review",
+        "Plans",
+        "Decisions"
+      ]
+    },
+    "ja": {
+      "name": "計画と判断のセカンドオピニオン",
+      "description": "計画や判断待ちの事項について独立した意見を得られます。",
+      "tags": [
+        "セカンドオピニオン",
+        "レビュー",
+        "計画",
+        "判断"
+      ]
+    }
+  },
+  "openai-speech": {
+    "en": {
+      "name": "OpenAI-Compatible Speech",
+      "description": "Transcribe meetings, dictation, and read answers aloud with any OpenAI-compatible or local speech server (such as Whisper, Speaches, Kokoro, or OpenAI). Enter your server address to begin.",
+      "tags": [
+        "Speech",
+        "Transcription",
+        "Text to speech",
+        "OpenAI"
+      ]
+    },
+    "ja": {
+      "name": "OpenAI 互換音声",
+      "description": "OpenAI 互換またはローカルの音声サーバー（Whisper、Speaches、Kokoro、OpenAI など）で会議の文字起こし、音声入力、回答の読み上げを行います。サーバー URL を入力して始めましょう。",
+      "tags": [
+        "音声",
+        "文字起こし",
+        "読み上げ",
+        "OpenAI"
+      ]
+    }
+  },
+  "deepseek-speech": {
+    "en": {
+      "name": "DeepSeek Speech",
+      "description": "Transcribe meetings, take dictation, and read answers aloud with your DeepSeek API key. The same key adds a DeepSeek voice-call model (chat plus DeepSeek speech) to the call model list.",
+      "tags": [
+        "Speech",
+        "Transcription",
+        "Text to speech",
+        "DeepSeek"
+      ]
+    },
+    "ja": {
+      "name": "DeepSeek 音声",
+      "description": "DeepSeek の API Key 1 つで会議の文字起こし、音声入力、回答の読み上げを行います。同じキーで通話モデル一覧に DeepSeek カスケードモデル（チャット＋DeepSeek 音声）も追加されます。",
+      "tags": [
+        "音声",
+        "文字起こし",
+        "読み上げ",
+        "DeepSeek"
+      ]
+    }
   }
 }

@@ -3,8 +3,14 @@ package assistantwire
 // PersonalTodosPath is the module's manager-local route prefix.
 const PersonalTodosPath = "/api/v1/modules/personal-todos"
 
+// PersonalTodoFromSourcePath is the idempotent source-command path used by extension confirmation cards.
+const PersonalTodoFromSourcePath = PersonalTodosPath + "/from-source"
+
+const RoutePersonalTodoFromSource = "POST " + PersonalTodoFromSourcePath
+
 func init() {
 	Routes = append(Routes,
+		RoutePersonalTodoFromSource,
 		"GET "+PersonalTodosPath+"/items",
 		"POST "+PersonalTodosPath+"/items",
 		"GET "+PersonalTodosPath+"/items/{id}",

@@ -20,6 +20,7 @@ import { getState, acceptTodoWrite } from "./store";
 import { normalizeTaskWriteReply } from "./task-write-ack";
 import { apiTaskTwin, taskOwnerHeaders } from "./task-twin";
 import { taskDomainBackboneEnabled, personalItemToTodo, type PersonalItemLike, splitTodoPatchByDomain, isPersonalDomainRow } from "./todo-domain-wire";
+import { invalidateDomainDetailCache } from "./domain-detail-cache";
 import { parseAPIError, retryable, unrecoverableError } from "./api-errors";
 import { activityOf, stateOf } from "./format";
 import { foldedState } from "./child-sessions";
@@ -252,6 +253,8 @@ export interface Todo {
   quiet?: boolean;
   /** The task's agent did not start, and why: the hub ended it there (done_at is set too, #1077). */
   start_error?: string;
+  /** Authoritative Core closure state for that failed start; absent from older Managers. */
+  failed_start_superseded?: boolean;
   /** The main conversation supervises it (#3124): what done means and where its review stands (lib/supervision.ts). */
   supervision?: Supervision;
   /** Compact collaboration-role stage state while the Labs switch is on; absent off, for older hubs and when none runs. */
@@ -343,9 +346,9 @@ export function isCancelled(todo: Pick<Todo, "cancelled_at" | "done_at" | "done_
   return Boolean(todo.cancelled_at) || todo.done_by === "cancelled" || (todo.done_by === "review" && reviewState(todo) === "cancelled");
 }
 
-/** Whether the hub's view marks this failed start as superseded by another to-do (#21809). */
-export function isSupersededFailedStart(todo: Pick<Todo, "view">): boolean {
-  return todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
+/** Whether this failed start was superseded by another to-do, from the authoritative Core scalar or legacy view. */
+export function isSupersededFailedStart(todo: Pick<Todo, "view" | "failed_start_superseded">): boolean {
+  return todo.failed_start_superseded === true || todo.view?.reason === "superseded" || todo.view?.line?.key === "superseded";
 }
 
 /** Match the hub's closed cursor window, where a failed start is still open for retry unless superseded. */
@@ -1439,6 +1442,8 @@ export async function updateTodoReply(id: string, patch: TodoPatch, manager?: st
   const r = normalizeTaskWriteReply(raw, known, corePatch.done === undefined ? undefined : { done: corePatch.done });
   // A successful PATCH always commits a row: the scalar receipt folds one and the legacy reply carries `todo`.
   const todo = confirmedTodoWrite(r, owner, manager);
+  // The write may change projections that do not move `updated_at`; drop the enriched detail before the next read.
+  invalidateDomainDetailCache(id);
   return { todo: todo as Todo, stillRunning: r?.still_running };
 }
 
@@ -1447,7 +1452,9 @@ export async function unseeTodo(id: string, manager?: string): Promise<Todo | un
   const owner = credentialOwner();
   const raw = await taskWriteTwin<unknown>(id, manager, "/seen", "DELETE");
   const r = normalizeTaskWriteReply(raw, currentTodoForAck(id, manager));
-  return confirmedTodoWrite(r, owner, manager);
+  const todo = confirmedTodoWrite(r, owner, manager);
+  invalidateDomainDetailCache(id);
+  return todo;
 }
 
 export async function deleteTodo(id: string, manager?: string): Promise<void> {
@@ -1455,6 +1462,7 @@ export async function deleteTodo(id: string, manager?: string): Promise<void> {
   const reply = await taskWriteTwin<TodoWriteDelta & { ok: boolean }>(id, manager, "", "DELETE");
   if (owner !== credentialOwner()) return;
   if (reply) acceptTodoWrite(reply, manager);
+  invalidateDomainDetailCache(id);
   noteItemManager(`/todos/${encodeURIComponent(id)}`, undefined);
 }
 

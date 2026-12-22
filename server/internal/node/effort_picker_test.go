@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"os"
 	"slices"
 	"strings"

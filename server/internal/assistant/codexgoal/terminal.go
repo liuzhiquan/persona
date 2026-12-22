@@ -295,7 +295,7 @@ func FailureCode(reply assistantwire.GoalSyncReply, callErr error) assistantwire
 func errorTextCode(msg string) assistantwire.GoalSyncErrorCode {
 	lower := strings.ToLower(msg)
 	switch {
-	case strings.Contains(lower, "terminal finished"), strings.Contains(msg, "终端已经结束"), strings.Contains(msg, "终端已结束"): // i18n-ignore: the runtime's own error text, matched as it arrives
+	case strings.Contains(lower, "no agent runs in "), strings.Contains(lower, "terminal finished"), strings.Contains(msg, "终端已经结束"), strings.Contains(msg, "终端已结束"): // i18n-ignore: the runtime's own error text, matched as it arrives
 		return assistantwire.GoalSyncErrorTerminalFinished
 	case strings.Contains(lower, "no goal exists"):
 		return assistantwire.GoalSyncErrorNoGoal

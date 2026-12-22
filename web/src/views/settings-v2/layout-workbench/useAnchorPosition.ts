@@ -1,5 +1,5 @@
 // Viewport-safe portal anchoring hooks for the Control FloatBar and Region Quick-Edit Popover.
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { FloatBarState, RegionPopoverState } from "./useWorkbenchNavigation";
 
 export interface OverlayCoords {
@@ -11,7 +11,7 @@ function escapeAttrValue(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-function resolveLiveFloatAnchor(
+function resolveLiveItemAnchor(
   floatBar: FloatBarState,
   workbenchRoot: HTMLElement | null | undefined,
 ): HTMLElement | null {
@@ -20,11 +20,31 @@ function resolveLiveFloatAnchor(
   const byItem = workbenchRoot.querySelector<HTMLElement>(
     `[data-ui-placement="${escapeAttrValue(floatBar.itemId)}"]`,
   );
-  if (byItem?.isConnected) return byItem;
+  return byItem?.isConnected ? byItem : null;
+}
+
+function resolveLiveRegionAnchor(
+  floatBar: FloatBarState,
+  workbenchRoot: HTMLElement | null | undefined,
+): HTMLElement | null {
+  if (!workbenchRoot) return null;
   const byRegion = workbenchRoot.querySelector<HTMLElement>(
     `[data-uil-slot="${escapeAttrValue(floatBar.regionId)}"]`,
   );
   return byRegion?.isConnected ? byRegion : null;
+}
+
+function clampOverlayCoords(
+  coords: OverlayCoords,
+  vw: number,
+  vh: number,
+  barW: number,
+  barH: number,
+  margin: number,
+): OverlayCoords {
+  const left = Math.max(margin, Math.min(coords.left, vw - barW - margin));
+  const top = Math.max(margin, Math.min(coords.top, vh - barH - margin));
+  return { left, top };
 }
 
 export function useFloatBarPosition({
@@ -47,19 +67,16 @@ export function useFloatBarPosition({
   inspectorOpen: boolean;
 }): OverlayCoords | null {
   const [coords, setCoords] = useState<OverlayCoords | null>(null);
+  const lastPositionedRef = useRef<{ targetKey: string; coords: OverlayCoords } | null>(null);
 
   useLayoutEffect(() => {
     if (!floatBar) {
+      lastPositionedRef.current = null;
       setCoords(null);
       return;
     }
+    const targetKey = `${floatBar.regionId}\0${floatBar.itemId}`;
     const compute = () => {
-      const anchor = resolveLiveFloatAnchor(floatBar, workbenchRef?.current);
-      if (!anchor) {
-        onDismiss();
-        return;
-      }
-      const rect = anchor.getBoundingClientRect();
       const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
       const vh = typeof window !== "undefined" ? window.innerHeight : 800;
       const barBox = floatBarRef.current?.getBoundingClientRect();
@@ -68,6 +85,41 @@ export function useFloatBarPosition({
       const margin = 12;
       const gap = 8;
 
+      const itemAnchor = resolveLiveItemAnchor(floatBar, workbenchRef?.current);
+      if (!itemAnchor) {
+        // Same control disappeared from the canvas after an in-place edit (e.g., Hidden / In More):
+        // lock the micro-bar at its last valid coordinates (clamped to viewport) instead of jumping
+        // to the region container or auto-dismissing so the user can adjust or undo in place.
+        if (lastPositionedRef.current?.targetKey === targetKey) {
+          const locked = clampOverlayCoords(lastPositionedRef.current.coords, vw, vh, barW, barH, margin);
+          setCoords((prev) =>
+            prev && prev.left === locked.left && prev.top === locked.top ? prev : locked,
+          );
+          return;
+        }
+        const regionAnchor = resolveLiveRegionAnchor(floatBar, workbenchRef?.current);
+        if (!regionAnchor) {
+          onDismiss();
+          return;
+        }
+        const rect = regionAnchor.getBoundingClientRect();
+        const centeredLeft = Math.round(rect.left + rect.width / 2 - barW / 2);
+        const left = Math.max(margin, Math.min(centeredLeft, vw - barW - margin));
+        const belowTop = Math.round(rect.bottom + gap);
+        const fitsBelow = belowTop + barH <= vh - margin;
+        const aboveTop = Math.round(rect.top - barH - gap);
+        const top = fitsBelow
+          ? Math.max(margin, belowTop)
+          : aboveTop >= margin
+            ? aboveTop
+            : Math.max(margin, Math.min(belowTop, vh - barH - margin));
+        const next = { left, top };
+        lastPositionedRef.current = { targetKey, coords: next };
+        setCoords((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+        return;
+      }
+
+      const rect = itemAnchor.getBoundingClientRect();
       const centeredLeft = Math.round(rect.left + rect.width / 2 - barW / 2);
       const left = Math.max(margin, Math.min(centeredLeft, vw - barW - margin));
       const belowTop = Math.round(rect.bottom + gap);
@@ -79,7 +131,9 @@ export function useFloatBarPosition({
           ? aboveTop
           : Math.max(margin, Math.min(belowTop, vh - barH - margin));
 
-      setCoords((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+      const next = { left, top };
+      lastPositionedRef.current = { targetKey, coords: next };
+      setCoords((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
     };
 
     compute();

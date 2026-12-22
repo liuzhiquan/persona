@@ -296,6 +296,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		if !recovering {
 			p.busy = false
 		}
+		p.supervisionDecisions.Finish(ev.Turn.Status == "completed" && failure == "" && !recovering && !p.turnInterrupted)
 		p.turnError = failure
 		p.turnErrorKind = failureKind
 		p.turnInterrupted = false

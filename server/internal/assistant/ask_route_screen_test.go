@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -131,29 +130,6 @@ func TestSupervisorScreenAllowAndTheUsersDialogs(t *testing.T) {
 	}
 	answerOf(t, rmAnswered)
 	e.settle()
-}
-
-func TestSupervisedScreenAndUserScreen(t *testing.T) {
-	ix := commandScreen("id", "s")
-	if !supervisedScreen(ix) || !routable(ix) || userScreen(ix) != "" || ownercard.TerminalQuestion(ix) {
-		t.Fatal("a command approval is its supervisor's, not an ordinary terminal question")
-	}
-	for name, change := range map[string]func(*proto.Interaction){
-		"raw":     func(v *proto.Interaction) { v.Dialog = nil },
-		"secret":  func(v *proto.Interaction) { v.Secret = true },
-		"private": func(v *proto.Interaction) { v.Private = true },
-		"form":    func(v *proto.Interaction) { v.Fields = []proto.Field{{}} },
-		"no options": func(v *proto.Interaction) {
-			v.Dialog.Options = []screen.Option{{Key: "1", Label: "Other", Kind: screen.KindTypeSomething}}
-		},
-	} {
-		v, d := ix, *ix.Dialog
-		v.Dialog = &d
-		change(&v)
-		if routable(v) {
-			t.Errorf("%s dialog went to a supervisor", name)
-		}
-	}
 }
 
 // An out-of-order sequenced snapshot from a concurrent publish must not revert fleet.rep

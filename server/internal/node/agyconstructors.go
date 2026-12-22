@@ -1,6 +1,6 @@
 package node
 
-import agytranscript "github.com/nwverse/persona/server/internal/agentexec/agy/transcript"
+import agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 
 // Constructors for the aliased AGY transcript read-model types. The model
 // structs keep exported type names but unexported fields, so composite literals

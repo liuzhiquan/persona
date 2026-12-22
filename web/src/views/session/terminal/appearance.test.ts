@@ -9,6 +9,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onUIPlacementMessage: () => () => {},
   onAppSocket: () => () => {},
   isOpen: () => true,
   appSocketReady: () => true,

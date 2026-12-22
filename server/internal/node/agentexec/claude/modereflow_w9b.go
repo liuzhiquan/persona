@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	termherdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"

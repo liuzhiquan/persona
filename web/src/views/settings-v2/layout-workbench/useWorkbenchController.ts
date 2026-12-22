@@ -502,23 +502,23 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     overallAdoptionPlan.recommendationDigest,
   );
   const canShowOverallAdoptionBanner =
-    publicWritable && overallAdoptionPlan.totalChanges > 0 && !overallAdoptionDismissed;
+    publicWritable && overallAdoptionPlan.safeCount > 0 && !overallAdoptionDismissed;
 
   useEffect(() => {
-    if (overallAdoptOpen && (!publicWritable || overallAdoptionPlan.totalChanges === 0)) {
+    if (overallAdoptOpen && (!publicWritable || overallAdoptionPlan.safeCount === 0)) {
       setOverallAdoptOpen(false);
       setOverallAdoptConflictNotice(null);
     }
-  }, [overallAdoptOpen, overallAdoptionPlan.totalChanges, publicWritable]);
+  }, [overallAdoptOpen, overallAdoptionPlan.safeCount, publicWritable]);
 
   const activeAdoptionPlan = pendingAdoptionRegionId ? adoptionPlansByRegion.get(pendingAdoptionRegionId) ?? null : null;
   const activeAdoptionResolved = pendingAdoptionRegionId ? regionsById.get(pendingAdoptionRegionId) ?? null : null;
 
   useEffect(() => {
-    if (pendingAdoptionRegionId && !activeAdoptionPlan) {
+    if (pendingAdoptionRegionId && (!publicWritable || !activeAdoptionPlan || activeAdoptionPlan.safeCount === 0)) {
       setPendingAdoptionRegionId(null);
     }
-  }, [activeAdoptionPlan, pendingAdoptionRegionId]);
+  }, [activeAdoptionPlan, pendingAdoptionRegionId, publicWritable]);
 
   const handleOpenAdoptPreview = useCallback(
     (regionId: string) => {
@@ -553,12 +553,12 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   );
 
   const handleOpenOverallAdoptPreview = useCallback(() => {
-    if (!publicWritable || overallAdoptionPlan.totalChanges === 0) return;
+    if (!publicWritable || overallAdoptionPlan.safeCount === 0) return;
     navigation.setFloatBar(null);
     navigation.setRegionPopover(null);
     setOverallAdoptConflictNotice(null);
     setOverallAdoptOpen(true);
-  }, [navigation, overallAdoptionPlan.totalChanges, publicWritable]);
+  }, [navigation, overallAdoptionPlan.safeCount, publicWritable]);
 
   const handleCloseOverallAdoptPreview = useCallback(() => {
     setOverallAdoptOpen(false);
@@ -574,6 +574,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     );
     setOverallAdoptOpen(false);
     setOverallAdoptConflictNotice(null);
+    setPendingAdoptionRegionId(null);
   }, [effectiveScope, overallAdoptionPlan.recommendationDigest, snapshot]);
 
   const handleConfirmOverallAdopt = useCallback(
@@ -828,7 +829,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     },
     adoption: {
       plansByRegion: adoptionPlansByRegion,
-      activePlan: activeAdoptionPlan,
+      activePlan: publicWritable && activeAdoptionPlan && activeAdoptionPlan.safeCount > 0 ? activeAdoptionPlan : null,
       activeResolved: activeAdoptionResolved,
       expand: handleOpenAdoptPreview,
       closePreview: handleCloseAdoptPreview,
@@ -838,7 +839,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       plan: overallAdoptionPlan,
       dismissed: overallAdoptionDismissed,
       canShowBanner: canShowOverallAdoptionBanner,
-      open: overallAdoptOpen && publicWritable && overallAdoptionPlan.totalChanges > 0,
+      open: overallAdoptOpen && publicWritable && overallAdoptionPlan.safeCount > 0,
       conflictNotice: overallAdoptConflictNotice,
       expand: handleOpenOverallAdoptPreview,
       closePreview: handleCloseOverallAdoptPreview,

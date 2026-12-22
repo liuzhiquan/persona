@@ -136,6 +136,9 @@ func (r *todoReplies) answer(method string, params json.RawMessage) (any, error)
 	if err := json.Unmarshal(params, &req); err != nil {
 		return nil, err
 	}
+	if req.Path == assistantwire.TaskWorkspacePath+"/places" {
+		req.Path = "/api/v1/todos/places"
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	json200 := func(body string) assistantwire.HTTPResponse {
@@ -509,7 +512,7 @@ func TestTodoPlacesJoined(t *testing.T) {
 		_ = json.Unmarshal(body, &out)
 		return resp.StatusCode, out, body
 	}
-	code, got, body := read("/api/v1/todos/places")
+	code, got, body := read(assistantwire.TaskWorkspacePath + "/places")
 	want := append(fixed(3),
 		assistantwire.TodoPlace{ID: "project:garden", Kind: "project", Title: "Garden", Project: "garden", NeedsYou: 1, Manager: assistantwire.AssistantID},
 		assistantwire.TodoPlace{ID: "project:garden", Kind: "project", Title: "Garden", Project: "garden", NeedsYou: 2, Manager: "m-0c0c0c"},
@@ -521,7 +524,7 @@ func TestTodoPlacesJoined(t *testing.T) {
 	}
 
 	// Naming a manager: its places alone, its projects still stamped.
-	if code, got, body := read("/api/v1/todos/places?manager=m-0c0c0c"); code != http.StatusOK || len(got.Places) != 5 ||
+	if code, got, body := read(assistantwire.TaskWorkspacePath + "/places?manager=m-0c0c0c"); code != http.StatusOK || len(got.Places) != 5 ||
 		got.Places[0].NeedsYou != 2 || got.Places[0].Manager != "" || got.Places[4].Manager != "m-0c0c0c" || got.Counts.Open != 3 {
 		t.Fatalf("one manager's places: %d %s", code, body)
 	}

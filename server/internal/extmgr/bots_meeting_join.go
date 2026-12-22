@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ const larkMeetingJoinFeature = "lark_meeting_join"
 const (
 	codeLarkMeetingJoinOff        = "lark_meeting_join_off"
 	codeInvalidMeetingNo          = "invalid_meeting_no"
+	codeLarkMeetingInvalidRequest = "invalid_request"
 	codeLarkCalendarFailed        = "lark_calendar_failed"
 	codeLarkCalendarGrantOff      = "lark_calendar_grant_unavailable"
 	codeLarkMeetingJoinNotFound   = "join_not_found"
@@ -213,16 +215,36 @@ func (h *Manager) getLarkMeetingsUpcoming(w http.ResponseWriter, r *http.Request
 	writeJSON(w, out)
 }
 
+// validLarkOAuthRedirect reports whether raw is an absolute http(s) URL pointing at the web app's /lark-oauth page.
+func validLarkOAuthRedirect(raw string) bool {
+	if !validGrantRedirectURL(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Path == "/lark-oauth" || strings.HasSuffix(u.Path, "/lark-oauth"))
+}
+
 // postLarkCalendarGrant is POST /api/v1/meetings/lark/calendar-grant.
 func (h *Manager) postLarkCalendarGrant(w http.ResponseWriter, r *http.Request) {
 	if !larkMeetingCaller(w, r) {
+		return
+	}
+	var req larkmeetingwire.LarkCalendarGrantRequest
+	body, err := io.ReadAll(io.LimitReader(r.Body, larkMeetingJoinBodyLimit+1))
+	if err != nil || len(body) > larkMeetingJoinBodyLimit || (len(strings.TrimSpace(string(body))) > 0 && json.Unmarshal(body, &req) != nil) {
+		writeErrCode(w, http.StatusBadRequest, codeLarkMeetingInvalidRequest, i18n.Err("hub-meeting_join.err_invalid_request"))
+		return
+	}
+	req.RedirectUri = strings.TrimSpace(req.RedirectUri)
+	if req.RedirectUri != "" && !validLarkOAuthRedirect(req.RedirectUri) {
+		writeErrCode(w, http.StatusBadRequest, codeLarkMeetingInvalidRequest, i18n.Err("hub-meeting_join.err_invalid_request"))
 		return
 	}
 	if !h.larkMeetingJoinOn() {
 		writeLarkMeetingJoinErr(w, larkmeetingwire.ErrJoinOff)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), larkMeetingJoinRequestTimeout)
+	ctx, cancel := context.WithTimeout(meetingwire.WithCalendarGrantRedirect(r.Context(), req.RedirectUri), larkMeetingJoinRequestTimeout)
 	defer cancel()
 	out, err := h.larkMeeting().AskCalendarGrant(ctx)
 	if err != nil {

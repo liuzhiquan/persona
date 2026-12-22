@@ -206,7 +206,9 @@ import PersonaWire
 
     @Test(arguments: [nil, false, true] as [Bool?])
     func routineRelayRepliesFoldWithUnifiedBackgroundBoundary(relayPreference: Bool?) throws {
-        let answer = item(2, text: "The delegated check finished"), items = [relayed(), answer]
+        let answer = item(2, text: "The delegated check finished"), items = [relayed(), narration(2)]
+        // The formal reply stays on the timeline whatever the preference; only the unfinished round folds (#38608).
+        #expect(folded(build([relayed(), answer], relayPreference: relayPreference)) == nil)
         let lines = build(items, relayPreference: relayPreference)
         let fold = try #require(folded(lines))
         #expect(roundMember(fold.line)?.holds(answer.id) == true)
@@ -257,7 +259,7 @@ import PersonaWire
     }
 
     @Test func mainRelayReplyStaysFoldedAndInspectable() throws {
-        let items = [relayed(), item(2, text: "The delegated check finished")]
+        let items = [relayed(), narration(2)]
         let lines = build(items, relayPreference: true)
         let fold = try #require(folded(lines))
         let round = try #require(roundMember(fold.line))
@@ -278,13 +280,12 @@ import PersonaWire
         #expect(!opened.contains { if case .supervisionInput = $0.content { true } else { false } })
         let input = try #require(opened.first { if case .row(.user) = $0.content { true } else { false } })
         #expect(input.hidesPrompt)
-        // Plan A: the final result folds with the round and the scheduled prompt stays hidden when opened.
+        // The final result stays on the timeline (#38608) and the scheduled prompt stays hidden beside it.
         let reply = item(2, text: "The examples are ready.")
         let completed = build([scheduled(state: state), reply])
-        let completedFold = try #require(folded(completed))
-        #expect(roundMember(completedFold.line)?.holds(reply.id) == true)
-        let openedCompleted = build([scheduled(state: state), reply], open: [completedFold.line.id])
-        #expect(openedCompleted.first { if case .row(.user) = $0.content { true } else { false } }?.hidesPrompt == true)
+        #expect(folded(completed) == nil)
+        #expect(completed.contains { $0.holds(reply.id) })
+        #expect(completed.first { if case .row(.user) = $0.content { true } else { false } }?.hidesPrompt == true)
         // Explicit notification keeps the prompt hidden too.
         var notify = item(3, kind: .toolUse)
         notify.toolName = "mcp__persona__notify_user"
@@ -441,27 +442,23 @@ import PersonaWire
         return input
     }
 
-    /// The main conversation's supervision round ends with a reply and no finish receipt: it stays folded, its digest
-    /// unshown, since only an explicit promotion shows such a round there, as on the web (#22931).
-    @Test func mainSupervisionRoundWithAReplyButNoReceiptStaysFolded() throws {
-        let items = [supervisionDigest(), item(2)]
-        let fold = try #require(folded(build(items)))
+    /// A supervision round that ends with a formal reply stays shown without a finish receipt, in the main and in a
+    /// leader conversation alike, matching the hub and the web (#38608); progress text alone stays folded.
+    @Test(arguments: [true, false])
+    func aSupervisionRoundsFormalReplyStays(main: Bool) throws {
+        let reply = build([supervisionDigest(), item(2)], main: main)
+        #expect(folded(reply) == nil)
+        #expect(reply.contains { $0.holds("synthetic-2#0") })
+        let progress = build([supervisionDigest(), narration(2)], main: main)
+        let fold = try #require(folded(progress))
         #expect(fold.source == nil)
-        #expect(!build(items).contains { if case .supervisionInput = $0.content { true } else { false } })
+        #expect(!progress.contains { if case .supervisionInput = $0.content { true } else { false } })
     }
 
-    /// Plan A (#36137): every non-user round without an active owner demand folds, in a leader conversation too;
-    /// a substantive final reply no longer splits or keeps the round visible.
-    @Test func aLeaderConversationFoldsASupervisionRoundsFinalReply() throws {
-        let fold = try #require(folded(build([supervisionDigest(), item(2)], main: false)))
-        #expect(roundMember(fold.line)?.holds("synthetic-2#0") == true)
-    }
-
-    /// Plan A (#36137): a sourced background round ending with a substantive reply folds in the main conversation as
-    /// well; the reply stays inside the expandable round instead of opening it.
-    @Test func aSourcedBackgroundRoundsFinalReplyFoldsUnderTheUnifiedBoundary() throws {
-        let fold = try #require(folded(build([relayed(1), item(2)])))
-        #expect(roundMember(fold.line)?.holds("synthetic-2#0") == true)
+    @Test func aSourcedBackgroundRoundsFormalReplyStays() {
+        let lines = build([relayed(1), item(2)])
+        #expect(folded(lines) == nil)
+        #expect(lines.contains { $0.holds("synthetic-2#0") })
     }
 
     /// A folded round sits at its own time among the hub's cards: a card from before the round above it, one from after
@@ -475,7 +472,7 @@ import PersonaWire
         answer.ts = t0.addingTimeInterval(10)
         var digest = supervisionDigest(3)
         digest.ts = t0.addingTimeInterval(600)
-        var reply = item(4)
+        var reply = narration(4)
         reply.ts = t0.addingTimeInterval(610)
         let earlier = FeedItem(id: "earlier-task", conversation: "c1", at: t0.addingTimeInterval(300), kind: .task, ref: "t1", body: nil)
         let later = FeedItem(id: "later-task", conversation: "c1", at: t0.addingTimeInterval(900), kind: .task, ref: "t2", body: nil)
@@ -521,14 +518,18 @@ import PersonaWire
     }
 
     @Test func aFailedOrBlockedReplyShowsOnlyTheAffectedExchange() {
-        let first = item(2, text: "First result"), second = item(4, text: "Second result")
-        let lines = build([relayed(1), first, relayed(3), second, relayed(5)], relayPreference: true, latestNeedsAttention: true)
+        func silentRound(_ seq: Int) -> [Item] {
+            let finish = toolUse(seq + 2, "mcp__persona__supervision_finish", id: "finish-\(seq)")
+            return [relayed(seq), item(seq + 1, text: "Synthetic result"), finish,
+                    toolResult(seq + 3, of: finish, text: #"{"visibility":"silent"}"#)]
+        }
+        let lines = build(silentRound(1) + silentRound(5) + [relayed(9)], relayPreference: true, latestNeedsAttention: true)
         let visible = lines.compactMap { line -> String? in
             if case .row(.assistant(let item)) = line.content { return item.id }
             return nil
         }
-        #expect(visible == [second.id])
-        #expect(folded(lines)?.line.holds(first.id) == true)
+        #expect(visible == ["synthetic-6#0"])
+        #expect(folded(lines)?.line.holds("synthetic-2#0") == true)
     }
 
     @Test func aCutOffRelayShowsItsUsualErrorCard() {
@@ -604,19 +605,19 @@ import PersonaWire
     // MARK: Unified Plan A boundary (#36137)
 
     @Test func settledNonUserRoundsMergeIntoOneContiguousBackgroundGroup() throws {
-        let patrolAnswer = item(11, text: "patrol checked things")
+        let patrolAnswer = narration(11)
         let reviewUse = toolUse(21, "mcp__persona__task_review", id: "review-close-10",
                                 input: .object(["verdict": .string("accepted"), "summary": .string("all checks pass")]))
         let reviewResult = toolResult(22, of: reviewUse, text: "验收通过，任务已自主关单。")
-        let reviewAnswer = item(23, text: "已完成验收并关闭任务，无需你操作。")
+        let reviewAnswer = narration(23)
         let planUse = toolUse(31, "mcp__persona__task_plan", id: "plan-dispatch",
                               input: .object(["plan_id": .string("plan-done-1")]))
         let planResult = toolResult(32, of: planUse, text: #"{"plan_id":"plan-done-1","state":"completed","dispatched":3}"#)
-        let planAnswer = item(33, text: "Dispatched 3 tasks — 3 completed.")
+        let planAnswer = narration(33)
         let followUp = scheduled(40, state: "once")
-        let followUpAnswer = item(41, text: "The follow-up report is ready.")
+        let followUpAnswer = narration(41)
         let relay = relayed(50)
-        let relayAnswer = item(51, text: "The other conversation finished its research.")
+        let relayAnswer = narration(51)
         var owner = item(60, role: "user", text: "A real owner follow-up")
         owner.clientMsgID = "synthetic-owner-60"
         let items: [Item] = [
@@ -636,8 +637,7 @@ import PersonaWire
         #expect(summary.total == 5)
         let counts = Dictionary(uniqueKeysWithValues: summary.parts.map { ($0.category, $0.count) })
         #expect(counts[.patrol] == 2 && counts[.settledApproval] == 2 && counts[.conversation] == 1)
-        // Neither the acceptance closeout, the dispatch summary, the follow-up report nor the relay answer opens
-        // the group; each stays inside the single expandable background round.
+        // No round's progress text opens the group; each stays inside the single expandable background round.
         let rows = lines.compactMap { line -> Item? in
             if case .row(.assistant(let item)) = line.content { return item }
             return nil
@@ -656,12 +656,12 @@ import PersonaWire
                               input: .object(["plan_id": .string("plan-done-1")]))
         let planResult = toolResult(32, of: planUse, text: #"{"plan_id":"plan-done-1","state":"completed","dispatched":3}"#)
         let items: [Item] = [
-            scheduled(10, state: "daily"), item(11, text: "patrol report"),
+            scheduled(10, state: "daily"), narration(11),
             supervised(20, text: "Supervise acceptance"), reviewUse,
             toolResult(22, of: reviewUse, text: "验收通过"),
             planOpening, planUse, planResult, item(33, text: "Dispatched 3 tasks — 3 completed."),
-            scheduled(40, state: "once"), item(41, text: "follow-up report"),
-            relayed(50), item(51, text: "relay answer"),
+            scheduled(40, state: "once"), narration(41),
+            relayed(50), narration(51),
         ]
         let lines = build(items, pending: BackgroundFoldPending(planIDs: ["plan-done-1"]))
         let groups = lines.filter { if case .backgroundGroup = $0.content { true } else { false } }
@@ -709,7 +709,7 @@ import PersonaWire
         }
         // Autonomous acceptance folds even without a background marker, prose conclusion or user_check.
         let accepted = review("accepted")
-        let acceptedLines = build([supervised(20), accepted.use, accepted.result, item(23, text: "Done automatically.")])
+        let acceptedLines = build([supervised(20), accepted.use, accepted.result, narration(23)])
         let acceptedFold = try #require(folded(acceptedLines))
         #expect(try #require(roundMember(acceptedFold.line)).backgroundCategory == .settledApproval)
         // Clipped or non-object arguments fail closed.
@@ -755,7 +755,7 @@ import PersonaWire
         #expect(MessageSource.of(item(1, role: "user", text: quoted))?.kind == "conversation")
         #expect(folded(build([item(1, role: "user", text: quoted), item(2, text: "Relayed answer")])) == nil)
         #expect(!MessageSource.hasOwnerRequestContext(relayBody))
-        #expect(folded(build([item(1, role: "user", text: relayBody), item(2, text: "Relayed answer")])) != nil)
+        #expect(folded(build([item(1, role: "user", text: relayBody), narration(2)])) != nil)
     }
 
     @Test func backgroundFoldConsumesPlacementLeafAndFallsBackToLegacySetting() {

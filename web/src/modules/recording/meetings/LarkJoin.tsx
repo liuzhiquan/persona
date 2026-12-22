@@ -22,10 +22,8 @@ import {
   PASSWORD_MAX, pollLark, readUpcoming, retryLark, setPick, subscribeLark, WAITING_POLL_MS, type LarkJoinView, type LarkPick,
   type LarkState, type Upcoming,
 } from "./lark-join";
+import { startGrantPoll } from "./meeting-parts";
 
-/** While the owner allows the calendar in Feishu, the page reads the meetings again this often, for this long. */
-const GRANT_POLL_MS = 5_000;
-const GRANT_WAIT_MS = 10 * 60_000;
 /** Joined from the page: the card says so for a moment, then the recording's page opens. Later than this (the owner
  *  came back to the page), Open stays for them to press. */
 const OPEN_AFTER_MS = 1_500;
@@ -107,18 +105,7 @@ function useGrant(loaded: Loaded, read: (quiet: boolean) => Promise<void>, readi
       setAsking(false);
     }
   }, [reading]);
-  useEffect(() => {
-    if (!pending) return;
-    const until = Date.now() + GRANT_WAIT_MS;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      if (Date.now() > until) return;
-      if (document.visibilityState === "visible") void read(true);
-      timer = setTimeout(tick, GRANT_POLL_MS);
-    };
-    timer = setTimeout(tick, GRANT_POLL_MS);
-    return () => clearTimeout(timer);
-  }, [pending, opened, read]);
+  useEffect(() => (pending ? startGrantPoll(() => void read(true)) : undefined), [pending, opened, read]);
   return {
     pending, link, asking, opened: opened > 0,
     allow: () => void allow(),

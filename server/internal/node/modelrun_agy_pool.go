@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
-	"github.com/nwverse/persona/server/internal/agentexec/agy/agygeminidir"
-	"github.com/nwverse/persona/server/internal/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -49,7 +49,7 @@ import (
 //     after the request cap; Node.Serve closes the pool on exit.
 //
 // The scheduling state machine and the worker process/turn engine live in
-// server/internal/agentexec/modelpool; this file owns only the Node-coupled key construction, launcher/channel
+// server/internal/node/agentexec/modelpool; this file owns only the Node-coupled key construction, launcher/channel
 // resolution, isolated-directory preparation and command building, and supplies node text redaction through a
 // narrow Port.
 //

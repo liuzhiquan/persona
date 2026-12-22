@@ -12,5 +12,5 @@ type updateSnapshotSource interface {
 }
 
 // SnapshotForUpdate on the classic host is provided by the moved
-// agentexec/termhost/herdr/classic.Host (the herdrHost alias inherits it).
+// node/agentexec/termhost/herdr/classic.Host (the herdrHost alias inherits it).
 // (*herdrCoreHost).SnapshotForUpdate is provided by herdr.CoreHost likewise.

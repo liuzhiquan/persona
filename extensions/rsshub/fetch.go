@@ -25,8 +25,9 @@ const (
 )
 
 // newClient is the HTTP client feeds are read with: the environment's proxy (the hub's egress proxy in a sandbox),
-// and a dialer that never connects to a link-local or metadata address, whatever a name resolves to.
-func newClient() *http.Client {
+// a direct dial for loopback addresses outside the sandbox, and a dialer that never connects to a link-local or
+// metadata address, whatever a name resolves to.
+func newClient(getenv func(string) (string, bool)) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
@@ -39,7 +40,7 @@ func newClient() *http.Client {
 			return nil
 		}}
 	tr := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 proxyFor(getenv),
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          16,

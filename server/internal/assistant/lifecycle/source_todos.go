@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +23,11 @@ type sourceTodoStore interface {
 	SettingsReader
 	CreateSourceTodo(context.Context, string, string, string, db.TodoRow) (db.TodoRow, bool, error)
 }
+
+var (
+	ErrSourceTodoInvalid          = errors.New("invalid source to-do")
+	ErrSourceTodoStoreUnavailable = errors.New("source to-do store unavailable")
+)
 
 // SourceTodoScope uses only the role and extension identity authenticated by the hub, not a body-supplied owner.
 func SourceTodoScope(r *http.Request) (string, error) {
@@ -60,6 +66,25 @@ func PlannedTodo(id, title, notes string, plan db.TodoEdit, now time.Time) db.To
 	return row
 }
 
+// StoreSourceTodo validates and performs the authenticated-scope source-key insert. A deleted original returns
+// db.ErrTodoNotFound so every HTTP or module caller can preserve the same Gone response.
+func StoreSourceTodo(ctx context.Context, store SettingsReader, scope string, in assistantwire.SourceTodoRequest) (db.TodoRow, bool, error) {
+	if err := ValidateSourceTodo(&in); err != nil {
+		return db.TodoRow{}, false, fmt.Errorf("%w: %v", ErrSourceTodoInvalid, err)
+	}
+	st, ok := store.(sourceTodoStore)
+	if !ok {
+		return db.TodoRow{}, false, ErrSourceTodoStoreUnavailable
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return db.TodoRow{}, false, err
+	}
+	row := PlannedTodo("todo_"+hex.EncodeToString(id[:]), in.Title, in.Notes, db.TodoEdit{}, time.Now().UTC())
+	row = CreationDefaults(ctx, st, row, false)
+	return st.CreateSourceTodo(ctx, scope, in.Source, in.SourceKey, row)
+}
+
 // SourceTodoHandler creates or returns the first to-do in the authenticated source scope.
 func SourceTodoHandler(store func() SettingsReader, publish func(context.Context, db.TodoRow) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -75,29 +100,19 @@ func SourceTodoHandler(store func() SettingsReader, publish func(context.Context
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := ValidateSourceTodo(&in); err != nil {
+		row, created, err := StoreSourceTodo(r.Context(), store(), scope, in)
+		switch {
+		case errors.Is(err, ErrSourceTodoInvalid):
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
-		}
-		st, ok := store().(sourceTodoStore)
-		if !ok {
-			apierr.Write(w, http.StatusServiceUnavailable, errors.New("source to-do store unavailable"))
-			return
-		}
-		var id [16]byte
-		if _, err := rand.Read(id[:]); err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		row := PlannedTodo("todo_"+hex.EncodeToString(id[:]), in.Title, in.Notes, db.TodoEdit{}, time.Now().UTC())
-		row = CreationDefaults(r.Context(), st, row, false)
-		row, created, err := st.CreateSourceTodo(r.Context(), scope, in.Source, in.SourceKey, row)
-		if errors.Is(err, db.ErrTodoNotFound) {
+		case errors.Is(err, db.ErrTodoNotFound):
 			apierr.Write(w, http.StatusGone, errors.New("the source to-do was deleted"))
 			return
-		}
-		if err != nil {
+		case errors.Is(err, ErrSourceTodoStoreUnavailable):
 			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		case err != nil:
+			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
 		if err := publish(r.Context(), row); err != nil {

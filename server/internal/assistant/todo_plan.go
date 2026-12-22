@@ -2,9 +2,7 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -123,106 +121,9 @@ func (t Todo) dueText(loc *time.Location) string {
 	return ""
 }
 
-// todoPlanIn is the plan in a POST or PATCH body: due_at (RFC 3339) or due_date (YYYY-MM-DD), remind_at (RFC 3339),
-// priority. A field left out is kept, null (or "") clears it.
-type todoPlanIn struct {
-	DueAt          json.RawMessage `json:"due_at"`
-	DueDate        json.RawMessage `json:"due_date"`
-	RemindAt       json.RawMessage `json:"remind_at"`
-	Priority       *string         `json:"priority"`
-	Audience       *string         `json:"audience"`
-	DirectionID    *string         `json:"direction_id"`
-	ConversationID *string         `json:"conversation_id"`
-	WaitingKind    *string         `json:"waiting_kind"`
-	WaitingOn      *string         `json:"waiting_on"`
-	ItemType       *string         `json:"item_type"`
-}
-
-// edit puts the plan into e; an error says which field could not be read.
-func (p todoPlanIn) edit(e *db.TodoEdit) error {
-	if p.DueAt != nil || p.DueDate != nil {
-		at, err := optionalField(p.DueAt, "due_at", func(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) })
-		if err != nil {
-			return err
-		}
-		day, err := optionalField(p.DueDate, "due_date", func(s string) (time.Time, error) { return time.Parse(dayLayout, s) })
-		if err != nil {
-			return err
-		}
-		if at != nil && day != nil {
-			return errors.New("give due_at or due_date, not both")
-		}
-		e.SetDue, e.DueAt, e.DueDate = true, utcPtr(at), day
-	}
-	if p.RemindAt != nil {
-		at, err := optionalField(p.RemindAt, "remind_at", func(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) })
-		if err != nil {
-			return err
-		}
-		e.SetRemind, e.RemindAt = true, utcPtr(at)
-	}
-	if p.Priority != nil {
-		pr, err := todoPriority(*p.Priority)
-		if err != nil {
-			return err
-		}
-		e.Priority = &pr
-	}
-	if p.Audience != nil {
-		aud, err := todoAudience(*p.Audience)
-		if err != nil {
-			return err
-		}
-		e.Audience = &aud
-	}
-	if p.DirectionID != nil {
-		dir := strings.TrimSpace(*p.DirectionID)
-		e.DirectionID = &dir
-	}
-	if p.ConversationID != nil {
-		conv := strings.TrimSpace(*p.ConversationID)
-		e.ConversationID = &conv
-	}
-	if p.WaitingKind != nil {
-		wk, err := tododir.WaitingKind(*p.WaitingKind)
-		if err != nil {
-			return err
-		}
-		e.WaitingKind = &wk
-	}
-	if p.WaitingOn != nil {
-		won := strings.TrimSpace(*p.WaitingOn)
-		e.WaitingOn = &won
-	}
-	return nil
-}
-
-// optionalField reads a JSON string field with parse: nil for null or "".
-func optionalField(raw json.RawMessage, name string, parse func(string) (time.Time, error)) (*time.Time, error) {
-	if raw == nil || string(raw) == "null" {
-		return nil, nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("%s must be a string or null", name)
-	}
-	if strings.TrimSpace(s) == "" {
-		return nil, nil
-	}
-	t, err := parse(strings.TrimSpace(s))
-	if err != nil {
-		return nil, fmt.Errorf("can't read %s %q", name, s)
-	}
-	return &t, nil
-}
-
-func utcPtr(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	u := t.UTC()
-	return &u
-}
+// todoPlanIn is the wire shape of a POST or PATCH plan; parsing and the Core Task write-boundary checks live in
+// tododir so the root package keeps shrinking.
+type todoPlanIn = assistantwire.TodoPlanInput
 
 func todoPriority(p string) (string, error) { return tododir.Priority(p) }
 
@@ -736,8 +637,8 @@ func (s *Service) remind(ctx context.Context, id string, at, now time.Time) {
 // todoReminderPrivate is whether a reminder of t saying text leaves as only a notice (exitPolicy: the text's own
 // categories and its origin track's), whether its origin could be told, and its track.
 func (s *Service) todoReminderPrivate(ctx context.Context, t Todo, text string) (private, known bool, space string) {
-	space, known = s.selfSpace(ctx, t.Origin)
-	return s.exitPolicy(ctx, text, t.Origin, space).Redact, known, space
+	space, known = s.todoSourceSpace(ctx, t)
+	return s.todoPolicy(ctx, t).Redact || s.exitPolicy(ctx, text, t.Origin, space).Redact, known, space
 }
 
 // reminderChannelText applies the outbound rule to the phone and channel copies of t's reminder saying title and

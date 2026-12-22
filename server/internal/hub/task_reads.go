@@ -18,7 +18,8 @@ type taskConnection struct {
 	inbox         bool
 	decisionLater bool
 	// search: the manager's Task list takes `q` (offersTaskSearch), read under the bus lock with the rest.
-	search bool
+	search             bool
+	conversationFilter bool
 }
 
 // taskConnections pins each eligible connection so a replacement must advertise its own support.
@@ -46,7 +47,7 @@ func (h *Hub) taskConnections(ids []string, writes bool) ([]taskConnection, int)
 		targets = append(targets, taskConnection{
 			managerHTTPConnection: managerHTTPConnection{conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream)},
 			inbox:                 writes && c.presence.offersTaskInbox(), decisionLater: writes && c.presence.offersTaskDecisionLater(),
-			search: c.presence.offersTaskSearch(),
+			search: c.presence.offersTaskSearch(), conversationFilter: c.presence.offersTaskConversationFilter(),
 		})
 	}
 	if len(targets) == 0 {
@@ -99,6 +100,11 @@ func (h *Hub) taskReaders(w http.ResponseWriter, r *http.Request) []federation.R
 	// searched page. The roster said so when the client sent it, but a manager may have connected since (#24893).
 	if strings.TrimSpace(r.URL.Query().Get("q")) != "" && slices.ContainsFunc(targets, func(t taskConnection) bool { return !t.search }) {
 		writeErrCode(w, http.StatusConflict, assistantwire.CodeTaskSearchUnavailable, i18n.Err("assistant-task_reads.search_unavailable"))
+		return nil
+	}
+	if conversation := r.URL.Query().Get("related_conversation_id"); strings.TrimSpace(conversation) != "" &&
+		slices.ContainsFunc(targets, func(t taskConnection) bool { return !t.conversationFilter }) {
+		writeErrCode(w, http.StatusConflict, assistantwire.CodeTaskConversationUnavailable, i18n.Err("assistant-task_reads.conversation_filter_unavailable"))
 		return nil
 	}
 	if len(ids) == 1 {

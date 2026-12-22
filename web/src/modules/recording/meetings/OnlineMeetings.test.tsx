@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
+import { oauthRedirectURI } from "../../../lib/lark-sync";
 import { getState } from "../../../lib/store";
 import type { MeetingBooking, MeetingOccurrence, MeetingsUpcoming } from "../../../lib/meetings-wire";
 
@@ -336,7 +337,7 @@ describe("the calendar grant", () => {
     expect(q('[data-testid="meetings-empty"]')).toBeNull();
     await click('[data-testid="meetings-grant-allow"]');
     await flush();
-    expect(calls("POST", "/meetings/calendar-grant")[0].body).toEqual({ provider: "feishu" });
+    expect(calls("POST", "/meetings/calendar-grant")[0].body).toEqual({ provider: "feishu", redirect_uri: oauthRedirectURI() });
     const link = q<HTMLAnchorElement>('a[data-testid="meetings-grant-open"]')!;
     expect(link.href).toBe("https://accounts.example.com/verify?code=1");
     expect(q('[data-testid="meetings-grant"]')?.getAttribute("data-pending")).toBe("true");
@@ -348,6 +349,15 @@ describe("the calendar grant", () => {
     answer("GET /meetings/upcoming", { providers: [{ provider: "feishu", calendar: "unavailable" }], events: [], until: at(14 * DAY) });
     await open();
     expect(q('[data-testid="meetings-calendar-unavailable"]')?.textContent).toBe(t("recording.meetings_calendar_unavailable", { provider: t("recording.meetings_provider_feishu") }));
+  });
+
+  it("does not send Feishu's /lark-oauth redirect_uri for non-Feishu providers", async () => {
+    answer("GET /meetings/upcoming", { providers: [{ provider: "zoom", calendar: "needs_grant" }], events: [], until: at(14 * DAY) });
+    answer("POST /meetings/calendar-grant", { link: "https://zoom.example.com/verify?code=1" });
+    await open();
+    await click('[data-testid="meetings-grant-allow"]');
+    await flush();
+    expect(calls("POST", "/meetings/calendar-grant")[0].body).toEqual({ provider: "zoom" });
   });
 });
 

@@ -256,6 +256,9 @@ func (s *Service) transcriptionReadyAwait() bool {
 }
 
 func (s *Service) refreshTranscriptionReady(ctx context.Context) {
+	if !s.recordingOn() {
+		return
+	}
 	c := &s.transcriptionReady
 	if !c.probe.TryLock() {
 		return

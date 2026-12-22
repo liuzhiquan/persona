@@ -142,14 +142,37 @@ func TestLaunchEnvUnsandboxedLoopbackNoProxy(t *testing.T) {
 			},
 		},
 		{
-			name: "uppercase wildcard is left exactly as it was",
+			name: "uppercase standalone wildcard aligns lowercase spelling",
 			base: []string{"HTTPS_PROXY=http://proxy.example:3128", "NO_PROXY=*", "no_proxy=example.com"},
-			want: map[string]string{"NO_PROXY": "*", "no_proxy": "example.com"},
+			want: map[string]string{"NO_PROXY": "*", "no_proxy": "*"},
 		},
 		{
-			name: "lowercase wildcard is left exactly as it was",
+			name: "lowercase standalone wildcard aligns uppercase spelling",
 			base: []string{"HTTP_PROXY=http://proxy.example:3128", "NO_PROXY=example.com", "no_proxy=*"},
-			want: map[string]string{"NO_PROXY": "example.com", "no_proxy": "*"},
+			want: map[string]string{"NO_PROXY": "*", "no_proxy": "*"},
+		},
+		{
+			name: "standalone wildcard among other entries aligns both spellings",
+			base: []string{"HTTP_PROXY=http://proxy.example:3128", "NO_PROXY=*,corp.example", "no_proxy=example.com"},
+			want: map[string]string{"NO_PROXY": "*", "no_proxy": "*"},
+		},
+		{
+			name: "standalone wildcard with surrounding whitespace is still global",
+			base: []string{"HTTP_PROXY=http://proxy.example:3128", "NO_PROXY= *, corp.example "},
+			want: map[string]string{"NO_PROXY": "*", "no_proxy": "*"},
+		},
+		{
+			name: "both spellings with a standalone wildcard are left as they were",
+			base: []string{"HTTP_PROXY=http://proxy.example:3128", "NO_PROXY=*,corp.example", "no_proxy=*"},
+			want: map[string]string{"NO_PROXY": "*,corp.example", "no_proxy": "*"},
+		},
+		{
+			name: "suffix wildcard is preserved and still gets loopback entries",
+			base: []string{"HTTPS_PROXY=http://proxy.example:3128", "NO_PROXY=*.corp.example"},
+			want: map[string]string{
+				"NO_PROXY": "*.corp.example,127.0.0.1,localhost,::1",
+				"no_proxy": "*.corp.example,127.0.0.1,localhost,::1",
+			},
 		},
 		{
 			name: "deduplication ignores hostname case",

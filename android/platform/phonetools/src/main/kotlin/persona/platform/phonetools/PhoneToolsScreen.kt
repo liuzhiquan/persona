@@ -38,6 +38,10 @@ import kotlinx.serialization.Serializable
 @Composable
 fun PhoneToolsScreen(runtime: PhoneToolsRuntime, navigator: Navigator) {
     val enabled by runtime.settings.enabled.collectAsStateWithLifecycle()
+    val healthActive by runtime.healthModuleActive.collectAsStateWithLifecycle()
+    val visibleSources = remember(healthActive) {
+        if (healthActive) PhoneSource.entries else PhoneSource.entries.filter { it != PhoneSource.Health }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
@@ -96,7 +100,7 @@ fun PhoneToolsScreen(runtime: PhoneToolsRuntime, navigator: Navigator) {
             )
         }
         item(key = "data_section") { JSectionHeader(stringResource(R.string.phonetools_data_section), sub = true) }
-        items(PhoneSource.entries, key = { it.name }) { source ->
+        items(visibleSources, key = { it.name }) { source ->
             val status = remember(revision, source, healthGranted) {
                 if (source == PhoneSource.Health) runtime.permissions.status(source, healthGranted)
                 else runtime.permissions.status(source)

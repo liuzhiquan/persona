@@ -37,13 +37,13 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
-TLA_PATH = ROOT / "server/internal/agentexec/agy/turnfsm/tla/AgyTurnRecon.tla"
-TRACE_GO_PATH = ROOT / "server/internal/agentexec/agy/turnfsm/trace.go"
+TLA_PATH = ROOT / "server/internal/node/agentexec/agy/turnfsm/tla/AgyTurnRecon.tla"
+TRACE_GO_PATH = ROOT / "server/internal/node/agentexec/agy/turnfsm/trace.go"
 
 # Paths that own the cross-process turn lifecycle. A change to any of them must
 # re-run the edge/trace cross-check (issue #35511, REPORT.md 7.4).
 TRIGGER_PATTERNS: Tuple[str, ...] = (
-    "server/internal/agentexec/agy/turnfsm/**",
+    "server/internal/node/agentexec/agy/turnfsm/**",
     "server/internal/node/agy*.go",
     "server/internal/node/steerrest/agy_stop*.go",
     "integrations/antigravity/src/turn-*.ts",
@@ -75,7 +75,7 @@ class Violation:
         if self.seed:
             hint = (
                 f"\n    reproduce: RAPID_SEED={self.seed} go test "
-                "-C server ./internal/agentexec/agy/turnfsm/... -run Rapid"
+                "-C server ./internal/node/agentexec/agy/turnfsm/... -run Rapid"
             )
         return f"[{location}] edge={self.edge} {self.rule}: {self.detail}{hint}"
 

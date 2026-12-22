@@ -74,7 +74,7 @@ type app struct {
 	client     *http.Client
 	now        func() time.Time
 	zone       func() *time.Location
-	getenv     func(string) string
+	lookupEnv  func(string) (string, bool)
 	catalogURL string
 
 	mu       sync.Mutex
@@ -104,8 +104,9 @@ func newApp(logf func(string, ...any)) *app {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &app{logf: logf, client: newClient(), now: time.Now, zone: func() *time.Location { return time.Local },
-		getenv: os.Getenv, catalogURL: defaultCatalog, every: defaultRefresh * time.Minute, names: true,
+	lookupEnv := os.LookupEnv
+	return &app{logf: logf, client: newClient(lookupEnv), now: time.Now, zone: func() *time.Location { return time.Local },
+		lookupEnv: lookupEnv, catalogURL: defaultCatalog, every: defaultRefresh * time.Minute, names: true,
 		cfgErr: errNoServer, done: map[string]writeReceipt{}}
 }
 

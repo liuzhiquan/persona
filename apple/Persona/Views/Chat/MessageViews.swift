@@ -1670,7 +1670,7 @@ struct RecapDrawer: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.l) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.l) {
                     ForEach(Array(items.reversed().enumerated()), id: \.element.id) { n, item in
                         if n > 0 { Divider() }
                         VStack(alignment: .leading, spacing: Theme.Space.m) {

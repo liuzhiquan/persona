@@ -1080,10 +1080,13 @@ struct ResultBlock: View {
 struct FullOutputSheet: View {
     var itemID: String
     var load: ((String) async throws -> String)?
+    /// Oversized chat diffs opened in two-axis `MonoTextView` instead of an inline `VStack` (#38733).
+    var diffLines: [DiffText.Line]? = nil
     /// The bar's title: Tool Output, or what the text is (a card's command: its tool's name).
     var title: String = String(localized: "Tool Output")
     @Environment(\.dismiss) private var dismiss
     @State private var text: String?
+    @State private var attributed: NSAttributedString?
     @State private var error: String?
 
     init(itemID: String, load: ((String) async throws -> String)?) {
@@ -1099,10 +1102,20 @@ struct FullOutputSheet: View {
         _text = State(initialValue: text)
     }
 
+    /// Oversized diff rendered with GitPane's `DiffText.attributed` inside two-axis `MonoTextView` (#38733).
+    init(diffLines: [DiffText.Line], title: String = String(localized: "What changed")) {
+        itemID = ""
+        load = nil
+        self.diffLines = diffLines
+        self.title = title
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if let text {
+                if let attributed {
+                    MonoTextView(text: attributed, inset: UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 12))
+                } else if let text {
                     // Every line read whole: long ones wrap (#6605); cut at the edge they did not say they scrolled.
                     MonoTextView(text: MonoText.plain(text, color: .label, size: 12), wraps: true)
                 } else if let error {
@@ -1125,6 +1138,20 @@ struct FullOutputSheet: View {
             }
         }
         .task {
+            if let diffLines {
+                if attributed == nil {
+                    attributed = DiffText.attributed(diffLines)
+                    text = diffLines.map { line in
+                        switch line.kind {
+                        case .add: "+" + line.text
+                        case .del: "-" + line.text
+                        case .context: " " + line.text
+                        case .hunk, .info: line.text
+                        }
+                    }.joined(separator: "\n")
+                }
+                return
+            }
             guard text == nil, let load else { return }
             do { text = try await load(itemID) } catch { if let msg = error.shown { self.error = msg } }
             #if DEBUG
@@ -1290,6 +1317,10 @@ nonisolated enum ToolDiffMemo {
 }
 
 struct DiffView: View {
+    /// Maximum lines expanded inline inside a chat row; larger diffs open in a two-axis `MonoTextView` sheet
+    /// so tapping Show All never lays out thousands of eager SwiftUI rows on the main thread (#38733).
+    static let inlineExpandLimit = 200
+
     var lines: [DiffText.Line]
     /// Until Show All (`ToolDiffMemo.Content.short`), at most `maxLines` of it.
     var short: [DiffText.Line]
@@ -1301,6 +1332,7 @@ struct DiffView: View {
     var pinKey: String
     @Environment(\.chatPin) private var pin
     @State private var full = false
+    @State private var showFullSheet = false
     @State private var moreRight = false
 
     /// Old and new text compared (`LineDiff`): unchanged lines as context, a stretch of more than a few of them folded
@@ -1325,7 +1357,8 @@ struct DiffView: View {
     }
 
     var body: some View {
-        let shown = full ? lines : Array(short.prefix(maxLines))
+        let usesSheet = lines.count > Self.inlineExpandLimit
+        let shown = (full && !usesSheet) ? lines : Array(short.prefix(maxLines))
         // Something is left out: lines past the cap, or a folded stretch (folding always takes away a row).
         let clipped = shown.count < lines.count
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -1348,16 +1381,23 @@ struct DiffView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.codeBackground)
             .clipShape(.rect(cornerRadius: Theme.Radius.control, style: .continuous))
-            if clipped || full {
+            if clipped || (full && !usesSheet) {
                 // Held in place: the rows it adds would push the diff's top, and the call's head above it, up under the
                 // top bar of the upside-down chat (docs/lessons/ios.md, "Every expander inside a chat row needs the pin").
                 // Show All N Lines / Show Less (3.10.1 `.all`, #23900).
-                DisclosureButton(kind: .all(lines.count, unit: .lines), open: full, identifier: "diff-block.fold") {
-                    toggleInPlace(pin, pinKey, animation: Theme.Motion.standard, closing: full) { full.toggle() }
+                DisclosureButton(kind: .all(lines.count, unit: .lines), open: usesSheet ? false : full, identifier: "diff-block.fold") {
+                    if usesSheet {
+                        showFullSheet = true
+                    } else {
+                        toggleInPlace(pin, pinKey, animation: Theme.Motion.standard, closing: full) { full.toggle() }
+                    }
                 }
             }
         }
         .chatPinned(pinKey)
+        .sheet(isPresented: $showFullSheet) {
+            FullOutputSheet(diffLines: lines)
+        }
     }
 
     private func line(_ l: DiffText.Line) -> some View {

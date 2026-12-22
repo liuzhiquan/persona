@@ -201,6 +201,20 @@ func TestPersonaSettingsDiscoveredOptInPhoneApprovalLifecycle(t *testing.T) {
 		t.Fatalf("custom-wrap not enabled in GET /api/v1/execution/discovered: %+v", afterEnable.Tools)
 	}
 
+	repeatEnable := callSettingsTool(ctx, s, "c1", map[string]any{
+		"action": "set",
+		"key":    settings.DiscoveredOptInKey,
+		"value":  map[string]any{"machine": "server", "launcher": "custom-wrap", "enabled": true},
+	})
+	if repeatEnable.IsError || !strings.Contains(toolResultText(repeatEnable), "already enabled") {
+		t.Fatalf("repeated enable should return its no-op summary: isErr=%v text=%q", repeatEnable.IsError, toolResultText(repeatEnable))
+	}
+	select {
+	case unexpected := <-hub.cards:
+		t.Fatalf("repeated enable must not emit a card: %+v", unexpected)
+	default:
+	}
+
 	// 6. Disabling via phone confirmation card turns it back off.
 	disableDone := make(chan proto.ToolResult, 1)
 	go func() {

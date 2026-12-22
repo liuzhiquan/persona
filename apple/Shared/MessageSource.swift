@@ -10,6 +10,10 @@ nonisolated struct MessageSource: Hashable, Sendable {
     var ownerSubscribed = false
     var ownerQuoted = false
 
+    /// Sources that are not the owner typing: a supervising conversation's message, a follow-up, a scheduled run, a
+    /// scheduled task, an extension report or an automated notice.
+    static let automatedKinds: Set<String> = ["supervision", "conversation", "followup", "patrol", "scheduled_task", "extension", "notice"]
+
     var ownerVisible: Bool { ownerSubscribed || ownerQuoted }
     var isCollaborationRole: Bool { kind == "supervision" }
 

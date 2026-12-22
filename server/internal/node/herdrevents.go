@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	termherdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 )
 
 // Watcher signals, pacing and subscription/backoff loops moved to
-// agentexec/termhost/herdr (signals.go, events_run.go). This file keeps the
+// node/agentexec/termhost/herdr (signals.go, events_run.go). This file keeps the
 // Node-bound snapshot/registry methods, the engine lock and historical aliases.
 
 const slowSnapshot = termherdr.SlowSnapshot

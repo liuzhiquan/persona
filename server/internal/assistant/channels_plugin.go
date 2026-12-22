@@ -258,6 +258,9 @@ func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingR
 // sendOnce sends a message to a conversation under the hub's once-only guard (session.send_once): a message id the
 // chat app delivers again is not sent twice.
 func (s *Service) sendOnce(ctx context.Context, machine string, params map[string]any) error {
+	if sid, _ := params["session_id"].(string); s.healthWriteDisabled(ctx, machine, sid) {
+		return badRequest(errHealthDisabled)
+	}
 	return s.call(ctx, machine, DeviceSessionSendOnce, params, nil)
 }
 
@@ -345,10 +348,6 @@ func (s *Service) textChannels(ctx context.Context) []channel.View {
 	return out
 }
 
-// featureOn delegates to the shared channelpace rule; the root name stays so
-// the revision and fan-out tests keep their spelling.
-var featureOn = channelpace.FeatureOn
-
 // channelDrives: channel id drives this conversation — its target, or a run of it is on it.
 func (s *Service) channelDrives(ctx context.Context, id, machine, session string) bool {
 	for _, r := range s.channelRuns(id) {
@@ -369,41 +368,15 @@ func (s *Service) channelInteraction(ix proto.Interaction) {
 	channelpace.InteractionFanout(context.Background(), channelPorts{s}, ix)
 }
 
-// channelSendTimeout is how long one channel has for what is sent to it, the hub's retries included
-// (extmgr/channels_extension.go). The fan-out helper lives in channelpace and uses the same value.
-const channelSendTimeout = channelpace.ChannelSendTimeout
-
 func (s *Service) askInChannel(ctx context.Context, id string, ix proto.Interaction) {
 	channelpace.AskInChannel(ctx, channelPorts{s}, id, ix)
 }
 
-// channelInteractionDone: a card is over (answered anywhere, withdrawn, expired). What was sent as text cannot be
-// taken back: it only stops waiting, and a reply is then an ordinary message.
-func (s *Service) channelInteractionDone(ix proto.Interaction) { s.channelInteractionEnded(ix, false) }
-
-// channelInteractionEnded is channelInteractionDone; inChat: the card was taken back because the user wrote in the
-// conversation, so their next words are no late answer to it.
+// channelInteractionEnded handles a card being over (answered anywhere, withdrawn, expired). What was sent as text
+// cannot be taken back: it only stops waiting, and a reply is then an ordinary message. inChat means the card was
+// taken back because the user wrote in the conversation, so their next words are no late answer to it.
 func (s *Service) channelInteractionEnded(ix proto.Interaction, inChat bool) {
 	channelpace.InteractionEnded(context.Background(), channelPorts{s}, ix, inChat)
-}
-
-// endedAskFor is how long a reply to a text ask that ended elsewhere is still read as a late answer to it.
-const endedAskFor = channelpace.EndedAskFor
-
-type endedAsk struct {
-	ask *channel.Ask
-	at  time.Time
-}
-
-// noteEndedLocked remembers a as its channel's latest ask that ended without being answered there.
-func (c *channelsBook) noteEndedLocked(a *channel.Ask) {
-	if c.lastEnded == nil {
-		c.lastEnded = map[string]endedAsk{}
-	}
-	if previous, ok := c.lastEnded[a.Channel]; ok && channelpace.EndedAskStale(previous.ask, a) {
-		return // a delayed terminal event must not replace a newer occurrence's late-answer marker
-	}
-	c.lastEnded[a.Channel] = endedAsk{ask: a, at: c.clock()}
 }
 
 // resolveInteraction answers a card as the user did in channel ch (interactions.resolve), with the owner's action the
@@ -441,10 +414,6 @@ func (s *Service) clarifyInteractionAt(ctx context.Context, ch, id, text, client
 	err := s.appCall(ctx, AppInteractions, assistantwire.InteractionsClarify, params, &res)
 	return res.OK, err
 }
-
-// rewindLastAnswer delegates to the shared channelpace rule; the root name is
-// kept because channels_plugin_test calls it directly.
-var rewindLastAnswer = channelpace.RewindLastAnswer
 
 // --- pushes and the sync mirror ---
 // channelPush sends what notify_user pushed to the phone to the plugin channels with pushes on too.
@@ -490,8 +459,8 @@ func (s *Service) extensionMirrorChecked(ctx context.Context, machine, session s
 	channelpace.MirrorChecked(ctx, channelPorts{s}, machine, session, quietCleared)
 }
 
-// channelLastTurnOf is channelLastTurn with what tells this turn from another with the same words: its last item's ID
-// (else its time), so two runs that asked and answered alike are still two turns.
+// channelLastTurnOf returns the shared mirror identity used for delivery and retries.
+// It distinguishes separate inputs even when their answers use the same words.
 func (s *Service) channelLastTurnOf(ctx context.Context, machine, session string) (string, string, string, bool) {
 	return channelpace.LastTurnOf(ctx, channelPorts{s}, machine, session)
 }
@@ -647,21 +616,19 @@ func (p channelPorts) GenerationLocked(id string) uint64 { return p.s.chans.bind
 func (p channelPorts) EndedForLocked(ix proto.Interaction) bool {
 	return p.s.interactionEndedForLocked(ix)
 }
-func (p channelPorts) Asks() []*channel.Ask                      { return p.s.chans.st.Asks }
-func (p channelPorts) SetAsks(a []*channel.Ask)                  { p.s.chans.st.Asks = a }
-func (p channelPorts) NoteEndedLocked(a *channel.Ask)            { p.s.chans.noteEndedLocked(a) }
+func (p channelPorts) Asks() []*channel.Ask     { return p.s.chans.st.Asks }
+func (p channelPorts) SetAsks(a []*channel.Ask) { p.s.chans.st.Asks = a }
+func (p channelPorts) NoteEndedLocked(a *channel.Ask) {
+	p.s.chans.mem.NoteEnded(a, p.s.chans.clock())
+}
 func (p channelPorts) SaveStateLocked(ctx context.Context) error { return p.s.saveChannelStateLocked() }
 func (p channelPorts) BindingCurrent(b channelpace.Binding) bool {
 	return p.s.chans.bindingCurrent(bindingFromChannelpace(b))
 }
 func (p channelPorts) LastEnded(id string) (*channel.Ask, time.Time, bool) {
-	e, ok := p.s.chans.lastEnded[id]
-	if !ok {
-		return nil, time.Time{}, false
-	}
-	return e.ask, e.at, true
+	return p.s.chans.mem.LastEnded(id)
 }
-func (p channelPorts) DeleteLastEnded(id string) { delete(p.s.chans.lastEnded, id) }
+func (p channelPorts) DeleteLastEnded(id string) { p.s.chans.mem.DeleteLastEnded(id) }
 func (p channelPorts) Now() time.Time            { return p.s.chans.clock() }
 func (p channelPorts) PendingIDs(ctx context.Context) map[string]time.Time {
 	return p.s.pendingIDs(ctx)

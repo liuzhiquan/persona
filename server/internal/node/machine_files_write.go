@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

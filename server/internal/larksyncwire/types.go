@@ -475,6 +475,8 @@ type UserAuth interface {
 	// DeviceBegin and DevicePoll are the device flow, for an app whose redirect URL could not be set.
 	DeviceBegin(ctx context.Context, app App, scopes []string) (DeviceChallenge, error)
 	DevicePoll(ctx context.Context, app App, deviceCode string) (DevicePoll, error)
+	// GrantedUserScopes lists the app's granted user permissions under a short deadline.
+	GrantedUserScopes(ctx context.Context, app App) ([]string, error)
 	// ConfigureRedirect adds redirectURI and the user scopes to the app and publishes a version.
 	ConfigureRedirect(ctx context.Context, app App, redirectURI string, scopes []string) RedirectReport
 }

@@ -744,7 +744,7 @@ func (s *Service) askTick(now time.Time) {
 		// A rung whose conversation takes no message is passed at once; with none left to go to, the owner decides (#38697).
 		if dead.Has(r.at()) && !cardpolicy.RungLeft(r.step, len(r.ladder), r.onChain, r.parked, func(i int) bool { return dead.Has(r.ladder[i]) }) {
 			p.ix.Delegate = cardpolicy.WithOwnerReason(p.ix.Delegate, why)
-			toOwner[r.todo] = append(toOwner[r.todo], id)
+			toOwner[cmp.Or(r.todo, r.work)] = append(toOwner[cmp.Or(r.todo, r.work)], id) // a chain card's task, as routedTo has it
 			continue
 		}
 		if !r.standaloneUntil.IsZero() {

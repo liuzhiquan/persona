@@ -274,7 +274,8 @@
               "phase": "idle",
               "updated_at": "2026-01-12T08:00:00Z",
               "idle": {"reason": "stopped"},
-              "priority": "low"
+              "priority": "low",
+              "failed_start_superseded": false
             },
             {
               "id": "task-p4",

@@ -163,6 +163,9 @@ func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession s
 }
 
 func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
+	if gate, ok := c.host.(conversationDisabledHost); ok && gate.ConversationDisabled(ctx, t.Machine, t.Session) {
+		return
+	}
 	ledger := c.ledger()
 	if ledger == nil {
 		return

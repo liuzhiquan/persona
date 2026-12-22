@@ -15,10 +15,10 @@ import (
 )
 
 // TestModelCommand (the pure /model line builder) moved to
-// agentexec/modelswitch/model_command_rules_test.go (W10-1b3).
+// node/agentexec/modelswitch/model_command_rules_test.go (W10-1b3).
 
 // TestModelOutcome and TestModelPicker (pure screen parsing) moved to
-// agentexec/modelswitch/model_screen_rules_test.go (W10-1b3).
+// node/agentexec/modelswitch/model_screen_rules_test.go (W10-1b3).
 
 func TestShownModelHoldsThePickUntilTheTranscriptMovesOn(t *testing.T) {
 	n := &Node{modes: map[string]sessionModes{}}

@@ -5,10 +5,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 )
 
-// Project-directory resolution moved to agentexec/usageledger. The root keeps
+// Project-directory resolution moved to node/agentexec/usageledger. The root keeps
 // the *Node key/session wrappers and the connection-scoped handle; the pure
 // remote/config/temp rules are leaf functions aliased below.
 

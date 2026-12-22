@@ -32,6 +32,21 @@ func TestPlantedExecutionImports(t *testing.T) {
 	}
 }
 
+func TestPlantedMachineopsKeepsTypedPayloadScope(t *testing.T) {
+	// Plane recognition and the authoritative home-isolation graph cover machineops,
+	// but the typed-payload ratchet keeps its pre-move scope: its CLI/MCP root was not
+	// a strict execution domain, while machineops/local was a local executor.
+	if !executionDomain("internal/node/machineops") {
+		t.Fatal("executionDomain must retain W10 dual-path plane recognition for machineops")
+	}
+	if strictExecutionDomain("internal/node/machineops") {
+		t.Fatal("machineops root must not enter the strict typed-payload scope just by moving under internal/node")
+	}
+	if !strictExecutionDomain("internal/node/agentexec/codex") {
+		t.Fatal("agentexec must remain in the strict typed-payload scope in its node home")
+	}
+}
+
 func TestPlantedExecutionPayloads(t *testing.T) {
 	const src = `package adapter
 type payload = map[string](any)

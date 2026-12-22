@@ -30,6 +30,9 @@ const (
 	// (#34745, Wave 2 strict domain separation). The hub lists tasks_summary_v2 only while every manager whose tasks it
 	// merges names it; absent fields stay omitted, so older managers keep their narrower summaries.
 	CapabilityTaskSummaryV2 = "tasks_summary_v2"
+	// CapabilityTaskConversationFilter: the manager filters GET /api/v1/tasks by related_conversation_id before
+	// pagination and counts. The hub publishes it only when every manager asked supports the query.
+	CapabilityTaskConversationFilter = "tasks_conversation_filter_v1"
 
 	RouteTaskList     = "GET /api/v1/tasks"
 	RouteTaskRevision = "GET /api/v1/tasks/revision"
@@ -53,6 +56,8 @@ const (
 	// CodeTaskSearchUnavailable: the hub refused a list read with `q` because a manager it would ask does not search
 	// (#24893); its rows would come back unfiltered. The client searches the rows it has loaded instead.
 	CodeTaskSearchUnavailable = "task_search_unavailable"
+	// CodeTaskConversationUnavailable reports a mixed fleet whose manager cannot scope a conversation read.
+	CodeTaskConversationUnavailable = "task_conversation_filter_unavailable"
 )
 
 func init() {
@@ -126,6 +131,8 @@ type TaskPage struct {
 	filter TaskListFilter
 	// words is the search, trimmed and lowercased; "" is none.
 	words string
+	// conversation restricts the list to tasks related to this conversation; "" is no restriction.
+	conversation string
 	// ownerRows is the include=owner_rows opt-in for standalone concern/ask rows.
 	ownerRows bool
 }
@@ -133,12 +140,19 @@ type TaskPage struct {
 // OwnerRows reports whether the page explicitly opts into owner-only interaction rows.
 func (p TaskPage) OwnerRows() bool { return p.ownerRows }
 
-// CacheKey separates cached snapshots of the default and owner-row projections.
+// RelatedConversationID reports the requested related-conversation scope.
+func (p TaskPage) RelatedConversationID() string { return p.conversation }
+
+// CacheKey separates cached snapshots of conversation scopes and projections.
 func (p TaskPage) CacheKey() string {
-	if p.ownerRows {
-		return TaskIncludeOwnerRows
+	keys := make([]string, 0, 2)
+	if p.conversation != "" {
+		keys = append(keys, "conversation:"+taskSearchKey(p.conversation))
 	}
-	return ""
+	if p.ownerRows {
+		keys = append(keys, TaskIncludeOwnerRows)
+	}
+	return strings.Join(keys, "/")
 }
 
 // ownerKey is the cursor discriminator for the owner-row opt-in.
@@ -176,7 +190,9 @@ type taskPageKey struct {
 	// Search names the words of the read that made the cursor (taskSearchKey); absent without a search. A cursor goes
 	// on only with the same words, so pages of one search never mix with another's.
 	Search string `json:"q,omitempty"`
-	// OwnerRows records the include=owner_rows projection the cursor was made from; pages never mix the two sets.
+	// RelatedConversation binds the cursor to the same related-conversation scope.
+	RelatedConversation string `json:"related_conversation,omitempty"`
+	// OwnerRows records the include=owner_rows projection the cursor was made from; pages never mix the two set.
 	OwnerRows string `json:"owner,omitempty"`
 }
 
@@ -224,6 +240,7 @@ func ReadTaskPage(q url.Values) (TaskPage, error) {
 		}
 	}
 	page.words = strings.ToLower(strings.TrimSpace(q.Get("q")))
+	page.conversation = strings.TrimSpace(q.Get("related_conversation_id"))
 	if utf8.RuneCountInString(page.words) > taskSearchMax {
 		return TaskPage{}, errTaskSearch
 	}
@@ -242,7 +259,8 @@ func ReadTaskPage(q url.Values) (TaskPage, error) {
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
 		var key taskPageKey
 		if err != nil || json.Unmarshal(raw, &key) != nil || key.ID == "" || key.Manager == "" || key.UpdatedAt.IsZero() ||
-			key.Search != taskSearchKey(page.words) || key.OwnerRows != page.ownerKey() {
+			key.Search != taskSearchKey(page.words) || key.RelatedConversation != taskSearchKey(page.conversation) ||
+			key.OwnerRows != page.ownerKey() {
 			return TaskPage{}, errTaskCursor
 		}
 		page.after = &key
@@ -289,6 +307,7 @@ func (p TaskPage) Slice(rows []TaskSummary, more bool) ([]TaskSummary, TaskPageC
 	if more && len(rows) != 0 {
 		last := taskKey(rows[len(rows)-1])
 		last.Search = taskSearchKey(p.words)
+		last.RelatedConversation = taskSearchKey(p.conversation)
 		last.OwnerRows = p.ownerKey()
 		key, _ := json.Marshal(last)
 		return rows, TaskPageCursor(base64.RawURLEncoding.EncodeToString(key))

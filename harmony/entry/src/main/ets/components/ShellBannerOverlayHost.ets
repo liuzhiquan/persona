@@ -35,11 +35,20 @@ export struct ShellBannerOverlayHost {
             .backgroundColor(this.workstation.focusedPane === 'chat' ? Colors.link : Color.Transparent)
         }
         .width('100%')
+        .hitTestBehavior(HitTestMode.None)
         .accessibilityText(tr(this.workstation.focusedPane === 'master' ? 'workstation_pane_master' : 'workstation_pane_chat'))
         .id('workstation.pane.focus_ring')
       }
-      this.demo()
-      this.activeRecording()
+      // The recording slot already reserves the measured call pill and gap.
+      // Keep both strips at intrinsic height, with independent accessible actions.
+      Column() {
+        this.demo()
+        this.activeRecording()
+      }
+      .width('100%')
+      .flexShrink(0)
+      .accessibilityGroup(false)
+      .backgroundColor(Colors.canvas)
     }.width('100%')
   }
 }

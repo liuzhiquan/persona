@@ -69,10 +69,10 @@ type notifier interface {
 
 // app is the running extension.
 type app struct {
-	logf   func(string, ...any)
-	client *http.Client
-	now    func() time.Time
-	getenv func(string) string
+	logf      func(string, ...any)
+	client    *http.Client
+	now       func() time.Time
+	lookupEnv func(string) (string, bool)
 
 	mu         sync.Mutex
 	inst       instance
@@ -97,7 +97,8 @@ func newApp(logf func(string, ...any)) *app {
 		logf = func(string, ...any) {}
 	}
 	base, _ := parseInstance("")
-	return &app{logf: logf, client: newClient(), now: time.Now, getenv: os.Getenv,
+	lookupEnv := os.LookupEnv
+	return &app{logf: logf, client: newClient(lookupEnv), now: time.Now, lookupEnv: lookupEnv,
 		inst: instance{base: base}, every: defaultRefresh * time.Minute, store: openStore("", logf),
 		done: map[string]*actionReceipt{}}
 }
@@ -261,7 +262,7 @@ func (a *app) read(ctx context.Context, inst instance, src source, etag, lastMod
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	res, err := fetch(ctx, a.client, dialURL(u, a.getenv), etag, lastModified, about.Version)
+	res, err := fetch(ctx, a.client, dialURL(u, a.lookupEnv), etag, lastModified, about.Version)
 	if src.Route != "" {
 		a.instanceAnswered(err)
 	}

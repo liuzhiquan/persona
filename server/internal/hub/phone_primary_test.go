@@ -102,6 +102,7 @@ func (s *primaryQueueStore) DeviceTokens(ctx context.Context) ([]db.DeviceToken,
 func primaryPhoneHub(t *testing.T, tools ...string) (*Hub, *primaryQueueStore, *fleetPushSink) {
 	t.Helper()
 	h := newTestHub(t)
+	setDefaultManagerFeatures(h, []string{"modules", "module.health"})
 	store := &primaryQueueStore{meshStore: newMeshStore()}
 	h.store = store
 	sink := &fleetPushSink{}

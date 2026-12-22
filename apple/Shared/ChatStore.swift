@@ -41,6 +41,19 @@ nonisolated extension ChatRow {
     }
 
     var isUserInput: Bool { userInput != nil }
+
+    /// The transcript items the row was built from.
+    var items: [Item] {
+        switch self {
+        case .user(let i), .assistant(let i), .thinking(let i), .notice(let i), .image(let i), .recap(let i), .backgroundFold(let i): [i]
+        case .tools(let steps): steps.flatMap { step in
+            switch step {
+            case .call(let call): [call.use] + [call.result].compactMap { $0 }
+            case .thought(let i), .folded(let i), .planResult(let i): [i]
+            }
+        }
+        }
+    }
 }
 
 nonisolated enum ChatRow: Identifiable, Hashable, Sendable {
@@ -144,6 +157,8 @@ nonisolated struct Turn: Identifiable, Hashable, Sendable {
     /// The background task that woke the idle agent for this exchange (its notice, or a subagent's report): the row it
     /// opens with. Empty when a message opened it.
     var wakes: [Item] = []
+    /// Automated inputs this turn took in while the owner's request was unanswered (#38608): they open no round.
+    var continued: Set<String> = []
     /// Everything the agent did in arrival order, answer included.
     var steps: [ChatRow] = []
     /// Messages and steps in arrival order (how the running turn is shown: input sent mid-turn stays where it was sent).
@@ -290,11 +305,71 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
         }
     }
 
-    static func build(_ rows: [ChatRow]) -> [ChatBlock] {
+    /// An input Persona or another conversation wrote, or a wake, rather than the owner's own words (the hub's
+    /// `isAutomatedRoundInput`). An owner quote, a subscription or a user-level supervision counts as the owner's.
+    static func isAutomatedInput(_ item: Item) -> Bool {
+        if item.wake == true { return true }
+        guard item.role == "user", item.kind == .text else { return false }
+        if MessageSource.hasOwnerRequestContext(item.text ?? "") { return false }
+        let injected = Injected.of(item)
+        if injected?.level == "user" { return false }
+        let source = MessageSource.of(item)
+        if source?.ownerVisible == true { return false }
+        if injected != nil { return true }
+        return source.map { MessageSource.automatedKinds.contains($0.kind) } ?? false
+    }
+
+    /// Inputs and wakes written after the runtime recorded that the turn was over. The record itself is never a row.
+    static func inputsAfterTurnEnd(_ items: [Item]) -> Set<String> {
+        var out: Set<String> = []
+        var ended = false
+        for item in items {
+            if item.kind == .turnDuration {
+                ended = true
+            } else if ended, item.isUserInput || item.wake == true {
+                out.insert(item.id)
+                ended = false
+            }
+        }
+        return out
+    }
+
+    /// Whether the automated input opening `rest` arrived while the owner's turn (`own`, since the owner's input) was
+    /// still working: tools called, no closing record and no final answer yet (#38608). The turn then goes on and the
+    /// answer that follows is the owner's. A stretch that closes quietly and writes nothing after it stands alone.
+    private static func continuesOwnerTurn(_ own: ArraySlice<ChatRow>, trailing: [ChatRow], rest: ArraySlice<ChatRow>) -> Bool {
+        guard trailing.isEmpty, let opening = rest.first else { return false }
+        var items: [Item] = []
+        for row in own {
+            if case .notice(let item) = row, item.compact != nil { return false }
+            items += row.items
+        }
+        guard items.contains(where: { $0.kind == .toolUse || $0.kind == .fold }),
+              Supervision.lastFormalReply(items) == nil else { return false }
+        let entry = opening.userInput?.entry
+        let stretch = [opening] + rest.dropFirst().prefix { row in
+            if case .notice(let item) = row { return item.wake != true }
+            guard let input = row.userInput, input.entry != entry else { return true }
+            return input.queued == true && isAutomatedInput(input)
+        }
+        let after = stretch.flatMap(\.items)
+        let results = after.reduce(into: [String: Item]()) { out, item in
+            if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
+        }
+        guard let closed = Supervision.quietClose(after, results: results) else { return true }
+        guard let reply = Supervision.lastFormalReply(after) else { return false }
+        return (reply.seq, reply.part) > (closed.seq, closed.part)
+    }
+
+    /// `ended`: the inputs written after a turn's closing record (`inputsAfterTurnEnd`).
+    static func build(_ rows: [ChatRow], ended: Set<String> = []) -> [ChatBlock] {
         var blocks: [ChatBlock] = []
         var current: Turn?
+        // Where the owner's latest input opened in `current.ordered`; nil when the exchange is not the owner's.
+        var ownerStart: Int?
 
         func close() {
+            ownerStart = nil
             guard var t = current else { return }
             // The answer is the last thing the assistant said; everything before it is process.
             // (Steps after the final words, rare trailing tool calls, stay in the process.)
@@ -309,16 +384,27 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
         var messageEntry: String?
         // Persists across recap/continuation blocks until the next actual input, not merely until `close`.
         var supervisionRound = false
-        for row in rows {
+        for (n, row) in rows.enumerated() {
             if let item = row.userInput {
                 let sameMessage = current?.ordered.last?.isUserInput == true && item.entry == messageEntry
                 let supervision = Injected.of(item)?.isSupervision == true
+                let automated = isAutomatedInput(item)
+                if automated, !sameMessage, !ended.contains(item.id), let turn = current, let start = ownerStart,
+                   continuesOwnerTurn(turn.ordered[start...], trailing: turn.trailing, rest: rows[n...]) {
+                    current!.users.append(row)
+                    current!.ordered.append(row)
+                    current!.continued.insert(item.id)
+                    messageEntry = item.entry
+                    continue
+                }
                 if current != nil, sameMessage || (item.queued == true && !supervision && !supervisionRound) {
+                    if !sameMessage, !automated { ownerStart = current!.ordered.count }
                     current!.users.append(row)
                     current!.ordered.append(row)
                 } else {
                     close()
                     current = Turn(id: row.id, users: [row], ordered: [row])
+                    ownerStart = automated ? nil : 0
                 }
                 if !sameMessage { supervisionRound = supervision }
                 messageEntry = item.entry
@@ -346,9 +432,16 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
                     // turn stay its answer. The work it woke is an exchange of its own that opens with the notice,
                     // where a message would be (#9140: kept in the exchange before it, each woken turn's last words
                     // took the answer's place and the real answer folded into the work). After a recap it follows
-                    // the recap.
-                    close()
-                    current = Turn(id: row.id, process: [row], wakes: [item], ordered: [row])
+                    // the recap. A wake inside the owner's still unanswered turn stays in it (#38608).
+                    if !ended.contains(item.id), let turn = current, let start = ownerStart,
+                       continuesOwnerTurn(turn.ordered[start...], trailing: turn.trailing, rest: rows[n...]) {
+                        current!.process.append(row)
+                        current!.ordered.append(row)
+                        current!.wakes.append(item)
+                    } else {
+                        close()
+                        current = Turn(id: row.id, process: [row], wakes: [item], ordered: [row])
+                    }
                 } else if current == nil {
                     // e.g. a background command finishing after a recap: part of the (next) work, never its own line.
                     current = Turn(id: row.id)
@@ -970,13 +1063,29 @@ final class ChatStore {
         return PendingMessage.same(priorText, item.text ?? "")
     }
 
-    private func hasCrossWatermarkVisibleFoldUncoveredBy(from: Int, committedFloor: Int) -> Bool {
-        items.contains { item in
+    /// The visible folds crossing the committed watermark that a read of `(from, to]` cannot cover, when every one of
+    /// them can stay: a background placeholder whose rounds the read only brings again in raw form (pushes send them
+    /// raw, a `fold_background=1` page compresses them). Nil when one cannot, and the page is needed again. Reading it
+    /// again for a placeholder that still stood brought it back for the next push to cross, replacing the whole chat
+    /// each time (#38608).
+    private func standingFolds(from: Int, to: Int, committedFloor: Int, incoming: [Item]) -> [Item]? {
+        let crossing = items.filter { item in
             guard item.fold != nil else { return false }
             let itemStart = min(item.seq, item.foldStartSeq)
             let itemEnd = max(item.seq, item.fold?.throughSeq ?? item.seq)
             return itemStart <= from && itemEnd > committedFloor
         }
+        let stand = crossing.allSatisfy { fold in
+            guard let range = fold.fold, range.isBackground, range.supervisionUser != true,
+                  fold.supervisionUser != true else { return false }
+            let inside = incoming.filter { fold.folds($0) }
+            // Nothing of a range the read went through: what the placeholder stood for is gone.
+            if inside.isEmpty { return from >= min(range.throughSeq, to) }
+            return inside.count <= range.items && !inside.contains {
+                $0.kind == .fold || $0.supervisionUser == true || ($0.isUserInput && !ChatBlock.isAutomatedInput($0))
+            }
+        }
+        return stand ? crossing : nil
     }
 
     private struct DroppedUncommitted {
@@ -985,9 +1094,10 @@ final class ChatStore {
     }
 
     @discardableResult
-    private func dropUncommittedTail(above committedFloor: Int, through upperInclusive: Int?) -> DroppedUncommitted {
+    private func dropUncommittedTail(above committedFloor: Int, through upperInclusive: Int?,
+                                     keeping: [Item] = []) -> DroppedUncommitted {
         var removed: [String: Item] = [:]
-        for item in items {
+        for item in items where !keeping.contains(where: { $0.id == item.id }) {
             let itemStart = min(item.seq, item.foldStartSeq)
             let itemEnd = max(item.seq, item.fold?.throughSeq ?? item.seq)
             if itemEnd > committedFloor && (upperInclusive.map { itemStart <= $0 } ?? true) {
@@ -1179,10 +1289,15 @@ final class ChatStore {
             let reread: Int? = (inRereadWindow && (!incoming.isEmpty || (trimmedPrefixReplay && !new.isEmpty)))
                 ? committedToSeq
                 : nil
-            if let prevCommitted = reread, hasCrossWatermarkVisibleFoldUncoveredBy(from: effectiveFrom, committedFloor: prevCommitted) {
-                return .reload
+            var standing: [Item] = []
+            if let prevCommitted = reread {
+                guard let folds = standingFolds(from: effectiveFrom, to: to, committedFloor: prevCommitted,
+                                                incoming: incoming) else { return .reload }
+                standing = folds
+                incoming.removeAll { item in standing.contains { $0.folds(item) } }
             }
-            let dropped = reread.map { dropUncommittedTail(above: max($0, from), through: to) } ?? DroppedUncommitted()
+            let dropped = reread.map { dropUncommittedTail(above: max($0, from), through: to, keeping: standing) }
+                ?? DroppedUncommitted()
             // A continuation from line 0 with endOfStream covers the entire transcript; any mid-stream push (`from > 0`)
             // while unanchored is strictly incremental and must neither clear `pageError` nor jump `covered`.
             let authoritativeSpan = !fallback && (
@@ -1226,12 +1341,12 @@ final class ChatStore {
         // synthetic tail above the prior committed watermark before merging (or replace when the page no longer
         // overlaps the committed prefix or cannot cover an existing cross-watermark visible fold).
         if authoritativeTail, !fallback, let prevCommitted = committedToSeq {
-            let uncoveredFold = new.first.map {
-                hasCrossWatermarkVisibleFoldUncoveredBy(from: $0.seq - 1, committedFloor: prevCommitted)
-            } ?? false
+            let standing = new.first.map {
+                standingFolds(from: $0.seq - 1, to: to, committedFloor: prevCommitted, incoming: new)
+            } ?? []
             let disjoint = to < prevCommitted
                 || (new.first.map { $0.seq > prevCommitted + 1 } ?? false)
-                || uncoveredFold
+                || standing == nil
             if disjoint {
                 replaceNative(with: new, hasMore: hasMore ?? true, span: span, fallback: fallback)
                 if backlog && !fallback { loadedOnce = true }
@@ -1239,9 +1354,10 @@ final class ChatStore {
             }
             let shrank = to < covered
             let dropped = (!new.isEmpty || to <= prevCommitted)
-                ? dropUncommittedTail(above: prevCommitted, through: shrank ? nil : to)
+                ? dropUncommittedTail(above: prevCommitted, through: shrank ? nil : to, keeping: standing ?? [])
                 : DroppedUncommitted()
-            mergeNative(new, backlog: backlog, hasMore: hasMore, fallback: fallback,
+            let unfolded = new.filter { item in !(standing ?? []).contains { $0.folds(item) } }
+            mergeNative(unfolded, backlog: backlog, hasMore: hasMore, fallback: fallback,
                         authoritative: true, replacedByID: dropped.itemsByID,
                         replacedOpenedFolds: dropped.openedFolds)
             covered = shrank ? to : max(covered, to)
@@ -1635,9 +1751,12 @@ final class ChatStore {
         let items = picturesAfterTheirText(items)
         func full() -> (rows: [ChatRow], blocks: [ChatBlock], settled: SettledRows?) {
             let rows = buildRows(items)
-            return (rows, ChatBlock.build(rows), nil)
+            return (rows, ChatBlock.build(rows, ended: ChatBlock.inputsAfterTurnEnd(items)), nil)
         }
-        guard var cut = items.lastIndex(where: { $0.role == "user" && $0.kind == .text && $0.queued != true }) else { return full() }
+        // Only the owner's own prompt surely opens a block: an automated input may continue the turn before it (#38608).
+        guard var cut = items.lastIndex(where: {
+            $0.role == "user" && $0.kind == .text && $0.queued != true && !ChatBlock.isAutomatedInput($0)
+        }) else { return full() }
         // Several text blocks and images from one input must stay on the same side of the incremental cut.
         while cut > 0, items[cut - 1].isUserInput, items[cut - 1].entry == items[cut].entry { cut -= 1 }
         guard cut > 0, standsAlone(items[cut...]) else { return full() }
@@ -1650,13 +1769,15 @@ final class ChatStore {
         var blocks = base?.blocks ?? []
         let start = base?.count ?? 0
         if start < cut {
-            let more = buildRows(Array(items[start..<cut]))
+            let slice = Array(items[start..<cut])
+            let more = buildRows(slice)
             rows += more
-            blocks += ChatBlock.build(more)
+            blocks += ChatBlock.build(more, ended: ChatBlock.inputsAfterTurnEnd(slice))
         }
         let next = SettledRows(count: cut, firstID: items[0].id, lastID: items[cut - 1].id, rows: rows, blocks: blocks)
-        let tail = buildRows(Array(items[cut...]))
-        return (rows + tail, blocks + ChatBlock.build(tail), next)
+        let slice = Array(items[cut...])
+        let tail = buildRows(slice)
+        return (rows + tail, blocks + ChatBlock.build(tail, ended: ChatBlock.inputsAfterTurnEnd(slice)), next)
     }
 
     /// Every tool result and tool image in the slice belongs to a call in it.

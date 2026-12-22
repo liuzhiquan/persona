@@ -1386,6 +1386,219 @@ public nonisolated enum UIPlacementOp: Codable, Hashable, Sendable {
         (try? UIPlacementUndoGroupedAdoption(from: decoder)).map { .undoGroupedAdoption($0) } ?? .unknown(op: tag)
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .unknown(let a) = lhs {
+            if case .unknown(let b) = rhs { return a == b }
+            return false
+        }
+        if case .unknown = rhs { return false }
+        let tag = lhs.op
+        guard tag == rhs.op else { return false }
+        let equal: (Self, Self) -> Bool
+        switch tag {
+        case "set_visibility": equal = Self.equalSetVisibility
+        case "move_before": equal = Self.equalMoveBefore
+        case "set_limit": equal = Self.equalSetLimit
+        case "set_variant": equal = Self.equalSetVariant
+        case "set_slot": equal = Self.equalSetSlot
+        case "set_entry_variant": equal = Self.equalSetEntryVariant
+        case "set_indent": equal = Self.equalSetIndent
+        case "clear_override": equal = Self.equalClearOverride
+        case "adopt_recommendation": equal = Self.equalAdoptRecommendation
+        case "adopt_timeline_baseline": equal = Self.equalAdoptTimelineBaseline
+        case "set_timeline_position": equal = Self.equalSetTimelinePosition
+        case "set_timeline_scene": equal = Self.equalSetTimelineScene
+        case "clear_timeline_override": equal = Self.equalClearTimelineOverride
+        case "undo_grouped_adoption": equal = Self.equalUndoGroupedAdoption
+        default: return false
+        }
+        return equal(lhs, rhs)
+    }
+
+    @inline(never)
+    private static func equalSetVisibility(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setVisibility(let a) = lhs, case .setVisibility(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalMoveBefore(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .moveBefore(let a) = lhs, case .moveBefore(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetLimit(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setLimit(let a) = lhs, case .setLimit(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetVariant(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setVariant(let a) = lhs, case .setVariant(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetSlot(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setSlot(let a) = lhs, case .setSlot(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetEntryVariant(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setEntryVariant(let a) = lhs, case .setEntryVariant(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetIndent(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setIndent(let a) = lhs, case .setIndent(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalClearOverride(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .clearOverride(let a) = lhs, case .clearOverride(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalAdoptRecommendation(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .adoptRecommendation(let a) = lhs, case .adoptRecommendation(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalAdoptTimelineBaseline(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .adoptTimelineBaseline(let a) = lhs, case .adoptTimelineBaseline(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetTimelinePosition(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setTimelinePosition(let a) = lhs, case .setTimelinePosition(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalSetTimelineScene(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .setTimelineScene(let a) = lhs, case .setTimelineScene(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalClearTimelineOverride(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .clearTimelineOverride(let a) = lhs, case .clearTimelineOverride(let b) = rhs else { return false }
+        return a == b
+    }
+
+    @inline(never)
+    private static func equalUndoGroupedAdoption(_ lhs: Self, _ rhs: Self) -> Bool {
+        guard case .undoGroupedAdoption(let a) = lhs, case .undoGroupedAdoption(let b) = rhs else { return false }
+        return a == b
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        if case .unknown(let raw) = self {
+            hasher.combine(0)
+            hasher.combine(raw)
+            return
+        }
+        let tag = self.op
+        hasher.combine(1)
+        hasher.combine(tag)
+        let hashPayload: (Self, inout Hasher) -> Void
+        switch tag {
+        case "set_visibility": hashPayload = Self.hashSetVisibility
+        case "move_before": hashPayload = Self.hashMoveBefore
+        case "set_limit": hashPayload = Self.hashSetLimit
+        case "set_variant": hashPayload = Self.hashSetVariant
+        case "set_slot": hashPayload = Self.hashSetSlot
+        case "set_entry_variant": hashPayload = Self.hashSetEntryVariant
+        case "set_indent": hashPayload = Self.hashSetIndent
+        case "clear_override": hashPayload = Self.hashClearOverride
+        case "adopt_recommendation": hashPayload = Self.hashAdoptRecommendation
+        case "adopt_timeline_baseline": hashPayload = Self.hashAdoptTimelineBaseline
+        case "set_timeline_position": hashPayload = Self.hashSetTimelinePosition
+        case "set_timeline_scene": hashPayload = Self.hashSetTimelineScene
+        case "clear_timeline_override": hashPayload = Self.hashClearTimelineOverride
+        case "undo_grouped_adoption": hashPayload = Self.hashUndoGroupedAdoption
+        default: return
+        }
+        hashPayload(self, &hasher)
+    }
+
+    @inline(never)
+    private static func hashSetVisibility(_ value: Self, into hasher: inout Hasher) {
+        if case .setVisibility(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashMoveBefore(_ value: Self, into hasher: inout Hasher) {
+        if case .moveBefore(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetLimit(_ value: Self, into hasher: inout Hasher) {
+        if case .setLimit(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetVariant(_ value: Self, into hasher: inout Hasher) {
+        if case .setVariant(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetSlot(_ value: Self, into hasher: inout Hasher) {
+        if case .setSlot(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetEntryVariant(_ value: Self, into hasher: inout Hasher) {
+        if case .setEntryVariant(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetIndent(_ value: Self, into hasher: inout Hasher) {
+        if case .setIndent(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashClearOverride(_ value: Self, into hasher: inout Hasher) {
+        if case .clearOverride(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashAdoptRecommendation(_ value: Self, into hasher: inout Hasher) {
+        if case .adoptRecommendation(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashAdoptTimelineBaseline(_ value: Self, into hasher: inout Hasher) {
+        if case .adoptTimelineBaseline(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetTimelinePosition(_ value: Self, into hasher: inout Hasher) {
+        if case .setTimelinePosition(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashSetTimelineScene(_ value: Self, into hasher: inout Hasher) {
+        if case .setTimelineScene(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashClearTimelineOverride(_ value: Self, into hasher: inout Hasher) {
+        if case .clearTimelineOverride(let v) = value { hasher.combine(v) }
+    }
+
+    @inline(never)
+    private static func hashUndoGroupedAdoption(_ value: Self, into hasher: inout Hasher) {
+        if case .undoGroupedAdoption(let v) = value { hasher.combine(v) }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .setVisibility(let v): try v.encode(to: encoder)

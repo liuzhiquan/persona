@@ -1284,16 +1284,12 @@ func (s *Service) logSearchOutcome(key string, moved map[string]string, errs []l
 			s.host.Logf("lark sync: %s: %s failed (%s): %s", key, e.Resource, e.Kind, e.Detail)
 		}
 	}
-	if raw := strings.TrimSpace(moved[larksyncwire.ResDocSearch]); raw != "" {
-		var prog docSearchProgress
-		if err := json.Unmarshal([]byte(raw), &prog); err == nil && prog.Done && prog.LastHits == 0 {
-			s.host.Logf("lark sync: %s: %s completed with 0 hits (windows=%d, zero_runs=%d)", key, larksyncwire.ResDocSearch, prog.WindowsChecked, prog.ZeroRuns)
-		}
-	}
-	if raw := strings.TrimSpace(moved[larksyncwire.ResMinuteSearch]); raw != "" {
-		var prog minuteSearchProgress
-		if err := json.Unmarshal([]byte(raw), &prog); err == nil && prog.Done && prog.LastHits == 0 {
-			s.host.Logf("lark sync: %s: %s completed with 0 hits (windows=%d, zero_runs=%d)", key, larksyncwire.ResMinuteSearch, prog.WindowsChecked, prog.ZeroRuns)
+	for _, res := range []string{larksyncwire.ResDocSearch, larksyncwire.ResMinuteSearch} {
+		if raw := strings.TrimSpace(moved[res]); raw != "" {
+			var prog docSearchProgress
+			if err := json.Unmarshal([]byte(raw), &prog); err == nil && prog.Done && prog.LastHits == 0 {
+				s.host.Logf("lark sync: %s: %s completed with 0 hits (windows=%d, zero_runs=%d)", key, res, prog.WindowsChecked, prog.ZeroRuns)
+			}
 		}
 	}
 }

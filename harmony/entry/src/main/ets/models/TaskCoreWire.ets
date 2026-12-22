@@ -269,6 +269,12 @@ export interface TaskSummary {
    * through.
    */
   priority?: CoreTaskPriority;
+  /**
+   * Authoritative superseded state for an uncancelled failed-start row, including a cold row with both done_at and
+   * start_error. Present only when start_error is present; absent from older managers, whose clients must retain the
+   * legacy detail fallback.
+   */
+  failed_start_superseded?: boolean;
 }
 
 /**

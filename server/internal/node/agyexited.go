@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"io/fs"
 	"os"
 	"path/filepath"

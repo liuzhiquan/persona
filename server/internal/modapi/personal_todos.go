@@ -182,5 +182,6 @@ var (
 	ErrPersonalTodoInvalid     = errors.New("invalid personal to-do input")
 	ErrPersonalTodoConflict    = errors.New("personal to-do operation conflicts with its current state")
 	ErrPersonalTodoUnavailable = errors.New("personal to-do ledger unavailable")
+	ErrPersonalTodoSourceGone  = errors.New("the source to-do was deleted")
 	ErrPersonalTodoDelivery    = errors.New("personal to-do hand-off delivery")
 )

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -106,6 +107,7 @@ func answerMark(w http.ResponseWriter, t Todo, err error) {
 }
 
 func (s *Service) todoMarkRoutes() {
+	s.handleTask(assistantwire.RouteTaskRestored, s.restoreTask)
 	// PUT /api/v1/todos/{id}/restored: Restore on an inactive to-do.
 	s.handle("PUT /api/v1/todos/{id}/restored", func(w http.ResponseWriter, r *http.Request) {
 		if !s.markAllowed(w, r) {

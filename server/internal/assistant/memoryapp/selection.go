@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -216,4 +217,37 @@ func Sources(ledger []proto.AssistantEntry, ext []Entry, scene Scene, lang strin
 		}
 		return ledgerUse(e)
 	}
+}
+
+// ClassifyEntry applies the source track and category facts read by the manager.
+func ClassifyEntry(e proto.AssistantEntry, toldSpace string, toldKnown, tagging, readOK, waiting bool, rows []db.InfoCategory, floorOf func(string) ([]string, bool), normalCategories func([]string) ([]string, bool)) sceneuse.InfoUse {
+	sid := e.Source.Session
+	track, trackKnown := e.OriginSpace, true
+	if sid != "" {
+		switch {
+		case toldKnown && toldSpace != track:
+			track, trackKnown = toldSpace, track == ""
+		case !toldKnown && track == "":
+			track, trackKnown = UnknownTrack, false
+		}
+	}
+	cats, ok := normalCategories(e.Category)
+	floor, floorOK := floorOf(track)
+	known := ok && floorOK && trackKnown
+	if len(cats) == 0 {
+		tagged := false
+		for _, r := range rows {
+			tagged = true
+			if !r.RemovedByUser {
+				cats = append(cats, r.Category)
+			}
+		}
+		if tagging {
+			known = known && readOK && tagged && !waiting
+		} else {
+			known = known && (sid == "" || readOK)
+		}
+	}
+	cats, _ = normalCategories(append(cats, floor...))
+	return sceneuse.InfoUse{Categories: cats, Known: known, SourceTrack: track}
 }

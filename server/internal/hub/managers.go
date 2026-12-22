@@ -133,6 +133,8 @@ type managerInfo struct {
 	TasksSearchV1 bool `json:"tasks_search_v1,omitempty"`
 	// TasksSummaryV2: this manager's TaskSummary carries the quiet and priority scalars (assistantwire.CapabilityTaskSummaryV2).
 	TasksSummaryV2 bool `json:"tasks_summary_v2,omitempty"`
+	// TasksConversationFilter: this manager scopes Task lists and counts by related_conversation_id.
+	TasksConversationFilter bool `json:"tasks_conversation_filter_v1,omitempty"`
 	// TasksRoundsV1: this manager serves GET /api/v1/tasks/{id}/rounds (assistantwire.CapabilityTaskRounds).
 	TasksRoundsV1 bool `json:"tasks_rounds_v1,omitempty"`
 	// TasksWriteAckV2: this manager's TaskWritten receipt carries the v2 scalars due_at/priority/project/cancelled_at
@@ -228,6 +230,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.TasksDecisionLaterV1 = p.offersTaskDecisionLater()
 			m.TasksSearchV1 = p.offersTaskSearch()
 			m.TasksSummaryV2 = p.offersTaskSummaryV2()
+			m.TasksConversationFilter = p.offersTaskConversationFilter()
 			m.TasksRoundsV1 = p.offersTaskRounds()
 			m.TasksWriteAckV2 = p.offersTaskWriteAckV2()
 			m.ExtensionInfoAccessScoped = slices.Contains(p.Capabilities, assistantwire.CapabilityExtensionInfoAccessScoped)

@@ -124,8 +124,14 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
   }, [main, chats, query, originFilters, filter, effectiveBackground, resolvedTaskChats, assistant, orthogonal, directionsOnly, leaderIds, leaderSet]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useLayoutEffect(() => {
     if (!open || !anchor) return;
+    if (!anchor.isConnected) {
+      onCloseRef.current();
+      return;
+    }
     const side = anchor.closest("[data-sidebar-root]")?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
     const row = anchor.getBoundingClientRect();
     // its top stays below the macOS titlebar strip, where clicks would drag the window

@@ -210,10 +210,22 @@ func (c *Component) saveUndeliveredLocked() error {
 // KeepUndelivered is assistant.keep_undelivered: the hub could not deliver the owner's message p (nothing was typed),
 // or SendParams kept it behind older ones. It is kept and sent again later; the same message kept twice (the app
 // retried the same id) is kept once.
+type conversationDisabledHost interface {
+	ConversationDisabled(ctx context.Context, machine, session string) bool
+}
+
+func conversationDisabled(ctx context.Context, host any, machine, session string) bool {
+	gate, ok := host.(conversationDisabledHost)
+	return ok && gate.ConversationDisabled(ctx, machine, session)
+}
+
 func (c *Component) KeepUndelivered(ctx context.Context, p assistantwire.KeepUndeliveredParams) (proto.UndeliveredMessage, error) {
 	id, _ := p.Params["client_msg_id"].(string)
 	if id == "" || p.SessionID == "" || p.MachineID == "" {
 		return proto.UndeliveredMessage{}, &rpc.Error{Code: assistantwire.CodeBadRequest, Message: "client_msg_id, machine_id and session_id are required"}
+	}
+	if conversationDisabled(ctx, c.host, p.MachineID, p.SessionID) {
+		return proto.UndeliveredMessage{}, &rpc.Error{Code: assistantwire.CodeBadRequest, Message: "health module is disabled"}
 	}
 	if err := c.host.ConversationAvailable(ctx, p.MachineID, p.SessionID); err != nil {
 		return proto.UndeliveredMessage{}, err
@@ -607,7 +619,9 @@ func (c *Component) undeliveredPass(ctx context.Context, now time.Time) {
 				continue
 			}
 			if !k.NextAt.After(now) {
-				due = append(due, id)
+				if !conversationDisabled(ctx, c.host, k.Machine, id) {
+					due = append(due, id)
+				}
 			}
 			break // in order: the oldest waiting one decides
 		}

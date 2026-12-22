@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/publicpage"
 )
@@ -32,13 +33,14 @@ import (
 // write's Origin must be the publishing origin, so another site cannot send a request with the owner's cookie.
 
 const (
-	artifactOwnerSessionTTL = 30 * 24 * time.Hour
-	artifactOwnerRenewAfter = time.Hour
-	artifactOwnerClaimTTL   = 60 * time.Second
-	hdrArtifactServedOrigin = "X-Persona-Artifact-Origin"     // the publishing origin an entry hub received a request on
-	hdrArtifactAppOrigin    = "X-Persona-Artifact-App-Origin" // the entry hub's web app origin, for the sign-in redirect
-	artifactStateMaxBody    = artifactrules.StateMaxBody
-	artifactStateBatchMax   = artifactrules.StateBatchMax
+	artifactOwnerSessionTTL        = 30 * 24 * time.Hour
+	artifactOwnerRenewAfter        = time.Hour
+	artifactOwnerClaimTTL          = 60 * time.Second
+	hdrArtifactServedOrigin        = "X-Persona-Artifact-Origin"     // the publishing origin an entry hub received a request on
+	hdrArtifactAppOrigin           = "X-Persona-Artifact-App-Origin" // the entry hub's web app origin, for the sign-in redirect
+	artifactStateMaxBody           = artifactrules.StateMaxBody
+	artifactStateBatchMax          = artifactrules.StateBatchMax
+	artifactStateAgentMaxReadBytes = artifactrules.StateAgentMaxReadBytes
 
 	// The guest-append scope's own caps (#27556; docs/server/web-publishing.md "Guest entries"): an entry's compacted
 	// JSON, an append's request body, and a page's entries and their bytes. Guest bytes also count toward the owner's
@@ -300,11 +302,7 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 		}
 		var page db.ArtifactStateListPage
 		var err error
-		if caller.Mode() == artifactrules.ModePreview {
-			page, err = s.ListArtifactPreviewState(ctx, caller.PreviewHash(), scope, opts, now)
-		} else {
-			page, err = s.ListArtifactState(ctx, caller.Art().Issuer, caller.Art().OwnerSubject, caller.Art().ArtifactID, scope, opts)
-		}
+		page, err = artifactapp.NewPage(s).List(ctx, caller, scope, opts, now)
 		if err != nil {
 			h.writeArtifactStateErr(w, r, err, true)
 			return
@@ -320,11 +318,7 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 		}
 		var items map[string]db.ArtifactStateItem
 		var err error
-		if caller.Mode() == artifactrules.ModePreview {
-			items, err = s.GetArtifactPreviewStateMany(ctx, caller.PreviewHash(), scope, in.Keys, now)
-		} else {
-			items, err = s.GetArtifactStateMany(ctx, caller.Art().Issuer, caller.Art().OwnerSubject, caller.Art().ArtifactID, scope, in.Keys)
-		}
+		items, err = artifactapp.NewPage(s).Many(ctx, caller, scope, in.Keys, now)
 		if err != nil {
 			h.writeArtifactStateErr(w, r, err, true)
 			return
@@ -345,14 +339,10 @@ func (h *Hub) serveArtifactStateQuota(ctx context.Context, w http.ResponseWriter
 		return
 	}
 	limits := h.artifactStateLimits()
-	var usage db.ArtifactStateUsage
-	var err error
 	if caller.Mode() == artifactrules.ModePreview {
 		limits = h.artifactPreviewStateLimits()
-		usage, err = s.ArtifactPreviewStateUsage(ctx, caller.PreviewHash(), now)
-	} else {
-		usage, err = s.ArtifactStateUsageFor(ctx, caller.Art().Issuer, caller.Art().OwnerSubject, caller.Art().ArtifactID)
 	}
+	usage, err := artifactapp.NewPage(s).Usage(ctx, caller, now)
 	if err != nil {
 		h.writeArtifactStateErr(w, r, err, true)
 		return
@@ -376,17 +366,10 @@ func (h *Hub) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 	preview := caller.Mode() == artifactrules.ModePreview
-	a := caller.Art()
+	page := artifactapp.NewPage(s)
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		var it db.ArtifactStateItem
-		var found bool
-		var err error
-		if preview {
-			it, found, err = s.GetArtifactPreviewState(ctx, caller.PreviewHash(), scope, key, now)
-		} else {
-			it, found, err = s.GetArtifactState(ctx, a.Issuer, a.OwnerSubject, a.ArtifactID, scope, key)
-		}
+		it, found, err := page.Get(ctx, caller, scope, key, now)
 		if err != nil {
 			h.writeArtifactStateErr(w, r, err, true)
 			return
@@ -419,15 +402,11 @@ func (h *Hub) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter,
 			h.artifactStateErr(w, r, http.StatusBadRequest, "INVALID_VALUE", nil)
 			return
 		}
-		write := db.ArtifactStateWrite{Scope: scope, Key: key, Value: in.Value, IfMatch: ifMatch, By: db.ArtifactStateByOwnerPage, Now: now}
-		var it db.ArtifactStateItem
+		limits := h.artifactStateLimits()
 		if preview {
-			write.Limits = h.artifactPreviewStateLimits()
-			it, err = s.SetArtifactPreviewState(ctx, caller.PreviewHash(), write)
-		} else {
-			write.Limits = h.artifactStateLimits()
-			it, err = s.SetArtifactState(ctx, a.Issuer, a.OwnerSubject, a.ArtifactID, write)
+			limits = h.artifactPreviewStateLimits()
 		}
+		it, err := page.Put(ctx, caller, scope, key, in.Value, ifMatch, limits, now)
 		if err != nil {
 			h.writeArtifactStateErr(w, r, err, true)
 			return
@@ -435,14 +414,7 @@ func (h *Hub) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter,
 		w.Header().Set("ETag", `"`+strconv.FormatInt(it.Revision, 10)+`"`)
 		artifactrules.WriteStateJSON(w, r, http.StatusOK, artifactrules.StateItemOf(it, false))
 	case http.MethodDelete:
-		del := db.ArtifactStateDelete{Scope: scope, Key: key, IfMatch: ifMatch, By: db.ArtifactStateByOwnerPage, Now: now}
-		var deleted bool
-		var err error
-		if preview {
-			deleted, err = s.DeleteArtifactPreviewState(ctx, caller.PreviewHash(), del)
-		} else {
-			deleted, err = s.DeleteArtifactState(ctx, a.Issuer, a.OwnerSubject, a.ArtifactID, del)
-		}
+		deleted, err := page.Delete(ctx, caller, scope, key, ifMatch, now)
 		if err != nil {
 			h.writeArtifactStateErr(w, r, err, true)
 			return

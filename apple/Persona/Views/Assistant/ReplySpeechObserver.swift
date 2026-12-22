@@ -76,7 +76,7 @@ import SwiftUI
     }
 
     func take(from store: ChatStore, foldBackground: Bool, foldRelay: Bool, needsAttention: Bool,
-              confirmed: String? = nil) -> Item? {
+              confirmed: String? = nil, detachBackground: Bool = false) -> Item? {
         guard let item = pending(in: store), confirmed == item.id || matchesPreview(item) else { return nil }
         let candidate = item.id
         self.candidate = nil
@@ -87,7 +87,8 @@ import SwiftUI
             return false
         } ?? store.blocks.startIndex
         let builder = ChatLines(openWork: [], foldSupervision: true, foldBackground: foldBackground, main: true,
-                                foldRoutineRelayReplies: foldRelay, latestReplyNeedsAttention: needsAttention)
+                                foldRoutineRelayReplies: foldRelay, detachBackground: detachBackground,
+                                latestReplyNeedsAttention: needsAttention)
         let visible = builder.build(Array(store.blocks[first...]), live: nil).contains { line in
             if case .row(.assistant(let body)) = line.content { return body.id == candidate }
             return false
@@ -169,7 +170,8 @@ private struct ReplySpeechTurnObserver: View {
                 guard let item = turns.take(from: store, foldBackground: model.backgroundFolded(for: key.group),
                                             foldRelay: model.assistantConfig?.foldRoutineRelayReplies == true,
                                             needsAttention: ChatLines.needsReplyAttention(model.session(key)),
-                                            confirmed: confirmed) else { return }
+                                            confirmed: confirmed,
+                                            detachBackground: model.assistantConfig?.mainBackgroundToNotifications == true) else { return }
                 read(item)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in leave() }

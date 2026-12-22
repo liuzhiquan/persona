@@ -2,7 +2,7 @@
 
 package node
 
-import "github.com/nwverse/persona/server/internal/machineops/local/portscan"
+import "github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 
 // winProcs is the process table from a Toolhelp snapshot. The implementation lives in the
 // standalone portscan package; this wrapper keeps the node scan and tests on the node proc type.

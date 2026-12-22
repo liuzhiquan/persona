@@ -4,17 +4,16 @@ import (
 	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
@@ -30,30 +29,10 @@ type artifactsRuntimeState struct {
 	// state rate-limits the page storage and owner sign-in routes, separately from page opens (artifacts_state.go).
 	state artifactrules.StateLimiter
 
-	viewsMu sync.Mutex
-	views   map[string]*db.ArtifactViewDelta
-
-	// memBlobs is used only when hub.cfg.dir == "" (in-memory tests without a data dir).
-	memMu    sync.RWMutex
-	memBlobs map[string][]byte
-
-	// uploads tracks in-progress chunked bus blob uploads keyed by manager + sha256.
-	uploadsMu sync.Mutex
-	uploads   map[string]*artifactChunkUpload
-
-	// statePending tracks unconfirmed public-read state writes/deletes awaiting owner confirmation.
-	statePendingMu            sync.Mutex
-	statePending              map[string]*pendingArtifactStateOp
-	statePendingByInteraction map[string]string
-}
-
-type artifactChunkUpload struct {
-	sha256     string
-	totalBytes int64
-	received   int64
-	tmpPath    string
-	buf        []byte
-	updatedAt  time.Time
+	blobs   artifactapp.Blobs
+	uploads artifactapp.Uploads
+	views   artifactapp.Views
+	pending artifactapp.Pending
 }
 
 func (h *Hub) artifactStore() (*db.DB, bool) {
@@ -61,6 +40,47 @@ func (h *Hub) artifactStore() (*db.DB, bool) {
 		return s, true
 	}
 	return nil, false
+}
+
+func (h *Hub) artifactDataDir() string {
+	if h.cfg == nil {
+		return ""
+	}
+	return h.cfg.dir
+}
+
+func (h *Hub) artifactBlobQuota() artifactapp.BlobQuota {
+	if s, ok := h.artifactStore(); ok {
+		return s
+	}
+	return nil
+}
+
+func (h *Hub) artifactDraftOptions() artifactapp.DraftOptions {
+	limits := h.artifactLimits()
+	var cfg *ArtifactsConfig
+	if h.cfg != nil {
+		cfg = h.cfg.Artifacts
+	}
+	return artifactapp.DraftOptions{
+		DataDir:                  h.artifactDataDir(),
+		BundleLimits:             artifactBundleLimits(limits),
+		MaxTotalHubBytes:         limits.MaxTotalHubBytes,
+		MaxPendingDraftsPerOwner: limits.MaxPendingDraftsPerOwner,
+		MaxVersionsPerSite:       limits.MaxVersionsPerSite,
+		MaxActivePerOwner:        limits.MaxActivePerOwner,
+		DefaultNetwork:           cfg.effectiveDefaultNetwork(),
+		DefaultAllowDownloads:    cfg != nil && cfg.DefaultAllowDownloads,
+		Mode:                     cfg.effectiveMode(),
+		SecretScan:               cfg.secretScanEnabled(),
+		Paused:                   h.artifacts.paused.Load,
+		OriginConfigured:         h.artifactsOrigin() != "",
+		ResolveOrigin:            h.resolveArtifactOriginDisplay,
+		OpenLink:                 h.openArtifactLinkToken,
+		SealLink:                 h.sealArtifactLinkToken,
+		PublicURL:                h.artifactPublicURL,
+		PreviewURL:               h.artifactPreviewURL,
+	}
 }
 
 func deriveArtifactLinkKey(rawKey []byte) ([]byte, error) {
@@ -118,211 +138,13 @@ func (h *Hub) openArtifactLinkToken(sealed string) (string, error) {
 	}
 	derived, err := deriveArtifactLinkKey(rawKey)
 	if err != nil {
-		return "", errArtifactLinkKeyUnavailable
+		return "", err
 	}
 	plain, err := secretkey.OpenWith(derived, sealed)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errArtifactLinkKeyUnavailable, err)
 	}
 	return plain, nil
-}
-
-func isValidArtifactSHA256(s string) bool {
-	return artifactrules.ValidSHA256Hex(s)
-}
-
-func (h *Hub) artifactBlobPath(sha256Hex string) (string, error) {
-	if !isValidArtifactSHA256(sha256Hex) {
-		return "", errors.New("invalid blob sha256")
-	}
-	if h.cfg == nil || h.cfg.dir == "" {
-		return "", nil
-	}
-	return filepath.Join(h.cfg.dir, "artifacts", "blobs", sha256Hex[:2], sha256Hex), nil
-}
-
-func (h *Hub) artifactBlobExistsOnDisk(sha256Hex string) bool {
-	if !isValidArtifactSHA256(sha256Hex) {
-		return false
-	}
-	if h.cfg == nil || h.cfg.dir == "" {
-		h.artifacts.memMu.RLock()
-		_, ok := h.artifacts.memBlobs[sha256Hex]
-		h.artifacts.memMu.RUnlock()
-		return ok
-	}
-	p, err := h.artifactBlobPath(sha256Hex)
-	if err != nil || p == "" {
-		return false
-	}
-	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func (h *Hub) putArtifactBlobBytes(ctx context.Context, data []byte, maxTotalHubBytes int64, now time.Time) (string, error) {
-	sum := sha256.Sum256(data)
-	shaHex := hex.EncodeToString(sum[:])
-
-	if s, ok := h.artifactStore(); ok {
-		if err := s.UpsertArtifactBlobWithQuota(ctx, shaHex, int64(len(data)), maxTotalHubBytes, now); err != nil {
-			return "", err
-		}
-	}
-
-	if h.cfg == nil || h.cfg.dir == "" {
-		h.artifacts.memMu.Lock()
-		if h.artifacts.memBlobs == nil {
-			h.artifacts.memBlobs = map[string][]byte{}
-		}
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		h.artifacts.memBlobs[shaHex] = cp
-		h.artifacts.memMu.Unlock()
-		return shaHex, nil
-	}
-
-	dst, err := h.artifactBlobPath(shaHex)
-	if err != nil {
-		return "", err
-	}
-	if st, err := os.Stat(dst); err == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) {
-		return shaHex, nil
-	}
-	tmpDir := filepath.Join(h.cfg.dir, "artifacts", "tmp")
-	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", err
-	}
-	f, err := os.CreateTemp(tmpDir, "blob-*")
-	if err != nil {
-		return "", err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		return "", err
-	}
-	return shaHex, nil
-}
-
-func (h *Hub) readArtifactBlob(sha256Hex string) ([]byte, error) {
-	if !isValidArtifactSHA256(sha256Hex) {
-		return nil, os.ErrNotExist
-	}
-	if h.cfg == nil || h.cfg.dir == "" {
-		h.artifacts.memMu.RLock()
-		b, ok := h.artifacts.memBlobs[sha256Hex]
-		h.artifacts.memMu.RUnlock()
-		if !ok {
-			return nil, os.ErrNotExist
-		}
-		return b, nil
-	}
-	p, err := h.artifactBlobPath(sha256Hex)
-	if err != nil {
-		return nil, err
-	}
-	return os.ReadFile(p)
-}
-
-func (h *Hub) removeArtifactBlob(sha256Hex string) {
-	if !isValidArtifactSHA256(sha256Hex) {
-		return
-	}
-	if h.cfg == nil || h.cfg.dir == "" {
-		h.artifacts.memMu.Lock()
-		delete(h.artifacts.memBlobs, sha256Hex)
-		h.artifacts.memMu.Unlock()
-		return
-	}
-	if p, err := h.artifactBlobPath(sha256Hex); err == nil && p != "" {
-		_ = os.Remove(p)
-	}
-}
-
-func (h *Hub) clearArtifactViews(artifactID string) {
-	if artifactID == "" {
-		return
-	}
-	h.artifacts.viewsMu.Lock()
-	delete(h.artifacts.views, artifactID)
-	h.artifacts.viewsMu.Unlock()
-}
-
-func (h *Hub) recordArtifactView(artifactID string, now time.Time) {
-	if artifactID == "" {
-		return
-	}
-	h.artifacts.viewsMu.Lock()
-	if h.artifacts.views == nil {
-		h.artifacts.views = map[string]*db.ArtifactViewDelta{}
-	}
-	d := h.artifacts.views[artifactID]
-	if d == nil {
-		d = &db.ArtifactViewDelta{ArtifactID: artifactID}
-		h.artifacts.views[artifactID] = d
-	}
-	d.Count++
-	if now.After(d.LastAt) {
-		d.LastAt = now
-	}
-	h.artifacts.viewsMu.Unlock()
-}
-
-func (h *Hub) flushArtifactViews(ctx context.Context) {
-	h.artifacts.viewsMu.Lock()
-	if len(h.artifacts.views) == 0 {
-		h.artifacts.viewsMu.Unlock()
-		return
-	}
-	batch := make([]db.ArtifactViewDelta, 0, len(h.artifacts.views))
-	for _, v := range h.artifacts.views {
-		batch = append(batch, *v)
-	}
-	h.artifacts.views = map[string]*db.ArtifactViewDelta{}
-	h.artifacts.viewsMu.Unlock()
-
-	s, ok := h.artifactStore()
-	if !ok {
-		return
-	}
-	if err := s.FlushArtifactViewCounts(ctx, batch); err != nil {
-		// Put back on failure so counts aren't lost silently.
-		h.artifacts.viewsMu.Lock()
-		if h.artifacts.views == nil {
-			h.artifacts.views = map[string]*db.ArtifactViewDelta{}
-		}
-		for _, item := range batch {
-			d := h.artifacts.views[item.ArtifactID]
-			if d == nil {
-				cp := item
-				h.artifacts.views[item.ArtifactID] = &cp
-			} else {
-				d.Count += item.Count
-				if item.LastAt.After(d.LastAt) {
-					d.LastAt = item.LastAt
-				}
-			}
-		}
-		h.artifacts.viewsMu.Unlock()
-	}
 }
 
 const artifactGlobalPauseSetting = "artifacts.global_pause"
@@ -370,23 +192,18 @@ func (h *Hub) artifactsMaintenanceLoop(ctx context.Context) {
 			cancel()
 			if err == nil {
 				for _, sha := range deleted {
-					h.removeArtifactBlob(sha)
+					h.artifacts.blobs.Remove(h.artifactDataDir(), sha)
 				}
 			}
-			h.pruneStaleArtifactUploads(now)
+			h.artifacts.uploads.Prune(now)
 		}
 	}
 }
 
-func (h *Hub) pruneStaleArtifactUploads(now time.Time) {
-	h.artifacts.uploadsMu.Lock()
-	defer h.artifacts.uploadsMu.Unlock()
-	for k, u := range h.artifacts.uploads {
-		if now.Sub(u.updatedAt) > 15*time.Minute {
-			if u.tmpPath != "" {
-				_ = os.Remove(u.tmpPath)
-			}
-			delete(h.artifacts.uploads, k)
-		}
+func (h *Hub) flushArtifactViews(ctx context.Context) {
+	var store artifactapp.ViewStore
+	if s, ok := h.artifactStore(); ok {
+		store = s
 	}
+	h.artifacts.views.Flush(ctx, store)
 }

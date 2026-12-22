@@ -440,29 +440,33 @@ function DefaultCanDeleteBridge({
 
 function DefaultMainCapabilitiesBridge({
   s,
+  active = true,
   render,
 }: {
   s: Session;
+  active?: boolean;
   render: (caps: MainCapabilities) => ReactNode;
 }) {
-  const canCompact = useStore((st) => hubHas(st.features, COMPACT_FEATURE));
-  const canClearMain = useStore((st) => hubHas(st.features, CLEAR_MAIN_FEATURE));
-  const canNewMain = useStore((st) => hubHas(st.features, NEW_MAIN_FEATURE));
+  const canCompact = useStore((st) => active && hubHas(st.features, COMPACT_FEATURE));
+  const canClearMain = useStore((st) => active && hubHas(st.features, CLEAR_MAIN_FEATURE));
+  const canNewMain = useStore((st) => active && hubHas(st.features, NEW_MAIN_FEATURE));
   const clearingMain = useMainClearing(s.session_id);
-  return <>{render({ canCompact, canClearMain, canNewMain, clearingMain })}</>;
+  return <>{render(active ? { canCompact, canClearMain, canNewMain, clearingMain } : NO_MAIN_CAPABILITIES)}</>;
 }
 
 function DefaultMoveDirectionBridge({
   s,
+  active = true,
   render,
 }: {
   s: Session;
+  active?: boolean;
   render: (canMove: boolean) => ReactNode;
 }) {
   const enabled = useDirectionSessionsOn();
-  const tree = useDirectionTree();
+  const tree = useDirectionTree(active);
   const assistant = useStore((st) => st.assistant);
-  const canMove = enabled && canFileSessionToDirection(s, { tree, assistant });
+  const canMove = active && enabled && canFileSessionToDirection(s, { tree, assistant });
   return <>{render(canMove)}</>;
 }
 
@@ -475,6 +479,7 @@ interface ConversationRowMenuBodyProps {
   canConvertToPin: boolean;
   orthogonalPins: boolean;
   builtIn?: boolean;
+  anchor: HTMLElement;
   at: MenuAt;
   canDelete: boolean;
   canMoveToDirection: boolean;
@@ -518,6 +523,7 @@ function ConversationRowMenuBody({
   canConvertToPin,
   orthogonalPins,
   builtIn,
+  anchor,
   at,
   canDelete,
   canMoveToDirection,
@@ -633,6 +639,17 @@ function ConversationRowMenuBody({
   const assistantMenu = useAssistantMenu(sideChat ? s : undefined, {
     scope: effectiveEpoch,
     onClose: () => { if (isMenuCurrent()) onCloseRef.current(); },
+  });
+  const hostingDialog = deleting || startingNewMain || movingToDirection || managingDirection || assistantMenu.dialogOpen;
+  const closedDetachedAnchorRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (anchor.isConnected) {
+      closedDetachedAnchorRef.current = null;
+      return;
+    }
+    if (hostingDialog || !isMenuCurrent() || closedDetachedAnchorRef.current === anchor) return;
+    closedDetachedAnchorRef.current = anchor;
+    onCloseRef.current();
   });
   const baseItems: MenuItem[] = hasCustomItems
     ? [...(controlledItems ?? [])]
@@ -1044,6 +1061,7 @@ export function ConversationRowMenu({ s, main, leader, pinned, builtIn, anchor, 
       canConvertToPin={canConvertToPin}
       orthogonalPins={orthogonalPins}
       builtIn={builtIn}
+      anchor={anchor}
       at={p}
       canDelete={canDelete}
       canMoveToDirection={canMoveToDirection}
@@ -1080,15 +1098,28 @@ export function ConversationRowMenu({ s, main, leader, pinned, builtIn, anchor, 
   );
 
   const withMoveDirection = (canDelete: boolean, mainCaps: MainCapabilities) => {
-    if (!orthogonalPins && !main && !builtIn && !leader && !hasCustomItems && deps?.canMoveToDirection === undefined) {
-      return <DefaultMoveDirectionBridge s={s} render={(canMove) => renderBody(canDelete, mainCaps, canMove)} />;
+    // Keep the bridge mounted across `leader` / `orthogonalPins` flips so ConversationRowMenuBody and <Menu> never remount.
+    if (!main && !builtIn && !hasCustomItems && deps?.canMoveToDirection === undefined) {
+      return (
+        <DefaultMoveDirectionBridge
+          s={s}
+          active={!orthogonalPins && !leader}
+          render={(canMove) => renderBody(canDelete, mainCaps, canMove)}
+        />
+      );
     }
     return renderBody(canDelete, mainCaps, Boolean(deps?.canMoveToDirection));
   };
 
   const withMainCaps = (canDelete: boolean) => {
-    if ((main || s.assistant) && !builtIn && !hasCustomItems && mainCapsDep === undefined) {
-      return <DefaultMainCapabilitiesBridge s={s} render={(caps) => withMoveDirection(canDelete, caps)} />;
+    if (!builtIn && !hasCustomItems && mainCapsDep === undefined) {
+      return (
+        <DefaultMainCapabilitiesBridge
+          s={s}
+          active={Boolean(main || s.assistant)}
+          render={(caps) => withMoveDirection(canDelete, caps)}
+        />
+      );
     }
     return withMoveDirection(canDelete, controlledMainCaps ?? NO_MAIN_CAPABILITIES);
   };

@@ -131,12 +131,15 @@ export interface MeetingsUpcoming {
 }
 
 /**
- * POST /api/v1/meetings/calendar-grant: start (or join) the one-tap authorization that lets the hub read the owner's
- * calendar at provider. Send it only when the owner taps Allow while that provider's calendar is needs_grant without
- * grant_pending.
+ * POST /api/v1/meetings/calendar-grant: start (or join) the authorization that lets the hub read the owner's calendar
+ * at provider (device flow, or browser OAuth when tokens come from an extension). Send it only when the owner taps
+ * Allow while that provider's calendar is needs_grant without grant_pending. redirect_uri is optional: the web
+ * client's OAuth return URL when browser authorization runs (omitted by native clients; the hub derives public_url +
+ * return path).
  */
 export interface MeetingCalendarGrantRequest {
   provider: MeetingProviderID;
+  redirect_uri?: string;
 }
 
 /**

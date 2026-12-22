@@ -32,6 +32,21 @@
       }
     },
     {
+      "region": "core/agents.launch-bar",
+      "tier": "core-high-density",
+      "pinned_budget": {
+        "web:compact": 4,
+        "web:regular": 4,
+        "ios:compact": 0,
+        "ios:regular": 0,
+        "android:compact": 0,
+        "android:regular": 0,
+        "harmony:compact": 0,
+        "harmony:regular": 0,
+        "macos:regular": 0
+      }
+    },
+    {
       "region": "core/agents.row-menu",
       "tier": "core-high-density",
       "pinned_budget": {

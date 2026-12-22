@@ -1,4 +1,6 @@
 import { audio } from '@kit.AudioKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
+import { VoiceRendererClock } from '../../core/VoicePlayoutReport';
 import { computePcm16RawRms } from '../../core/VoiceBargeIn';
 import { AudioInterruptionGuard, AudioRouteCoordinator, VoiceBargeInController } from '../../core/VoiceAudioResilience';
 import type { AudioFocusSource, AudioInterruptHint, AudioRouteKind, AudioRoutePlan } from '../../core/VoiceAudioResilience';
@@ -64,6 +66,7 @@ export class VoiceAudioBridge {
   private playback: Uint8Array[] = [];
   private playbackOffset: number = 0;
   private playbackBytes: number = 0;
+  private rendererClock: VoiceRendererClock = new VoiceRendererClock();
   private maxPlaybackBytes: number = DEFAULT_OUTPUT_RATE * 2 * PLAYBACK_BUFFER_SECONDS;
 
   setHoldListener(listener: ((held: boolean, stopped: boolean) => void) | undefined): void {
@@ -108,7 +111,7 @@ export class VoiceAudioBridge {
         this.outputLevel = 0;
         if (this.focus.stopped) this.clear();
       }
-      this.holdListener?.(!this.focus.playing, this.focus.stopped);
+      this.notifyHold(!this.focus.playing, this.focus.stopped);
       this.reconcile();
     };
     const outputInterrupt = (event: audio.InterruptEvent): void => interrupt(event, 'output');
@@ -176,7 +179,7 @@ export class VoiceAudioBridge {
       if (this.focus.canStartCapture && input.state !== audio.AudioState.STATE_RUNNING) {
         await input.start();
       }
-      if (current() && this.focus.streamsStarted()) this.holdListener?.(false, false);
+      if (current() && this.focus.streamsStarted()) this.notifyHold(false, false);
       if (current() && plan && this.routes.complete(plan.generation)) {
         this.barge.setRoute(this.routes.output, this.echoCancelled);
       }
@@ -184,7 +187,7 @@ export class VoiceAudioBridge {
       if (!current()) return;
       this.focus.handle('stop', 'share');
       this.clear();
-      this.holdListener?.(true, true);
+      this.notifyHold(true, true);
       if (current()) {
         try { await input.stop(); } catch (_) { }
         try { await output.stop(); } catch (_) { }
@@ -234,6 +237,53 @@ export class VoiceAudioBridge {
     return this.playbackBytes > 0;
   }
 
+  private notifyHold(held: boolean, stopped: boolean): void {
+    if (held !== this.rendererClock.held) {
+      this.advanceRenderer();
+      this.rendererClock.held = held;
+    }
+    this.holdListener?.(held, stopped);
+  }
+
+  private lastTimestampPollMs: number = 0;
+  private lastTimestampPollUptime: boolean = false;
+
+  private resetRendererClock(): void {
+    this.rendererClock = new VoiceRendererClock();
+    this.rendererClock.held = this.focus.interrupted;
+    this.lastTimestampPollMs = 0;
+    this.lastTimestampPollUptime = false;
+  }
+
+  private advanceRenderer(throttle: boolean = false): void {
+    let uptime: number | undefined = undefined;
+    try { uptime = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE); } catch (_) { }
+    const hasUptime = uptime !== undefined && Number.isFinite(uptime);
+    const nowMs = hasUptime && uptime !== undefined ? uptime : Date.now();
+    const elapsed = nowMs - this.lastTimestampPollMs;
+    if (throttle && this.lastTimestampPollMs !== 0 && this.lastTimestampPollUptime === hasUptime &&
+      elapsed >= 0 && elapsed < 200) {
+      return;
+    }
+    this.lastTimestampPollMs = nowMs;
+    this.lastTimestampPollUptime = hasUptime;
+    let head: number | undefined = undefined;
+    try { head = this.renderer?.getAudioTimestampInfoSync()?.framePos; } catch (_) { }
+    this.rendererClock.advance(uptime, head, this.outputRate);
+  }
+
+  queuedPlaybackSeconds(): number {
+    return this.playbackBytes / (this.outputRate * 2);
+  }
+
+  /** PCM16 mono not heard yet, including the renderer's unplayed frames and paused audio. */
+  pendingPlaybackSeconds(): number {
+    if (this.focus.stopped || this.outputRate <= 0) return 0;
+    this.advanceRenderer();
+    const seconds = this.queuedPlaybackSeconds() + this.rendererClock.pendingFrames() / this.outputRate;
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  }
+
   private emitLevels(): void {
     const listener = this.levelListener;
     if (!listener) return;
@@ -247,6 +297,7 @@ export class VoiceAudioBridge {
   setPlaybackRate(outputRate: number): void {
     if (!Number.isInteger(outputRate) || outputRate < 8000 || outputRate > 96000) return;
     this.outputRate = outputRate;
+    this.resetRendererClock();
     this.maxPlaybackBytes = outputRate * 2 * PLAYBACK_BUFFER_SECONDS;
     this.trimPlayback();
   }
@@ -263,7 +314,7 @@ export class VoiceAudioBridge {
     if (generation !== this.generation) return;
     if (this.focus.stopped) throw new Error('voice_audio_unavailable');
     this.sender = send;
-    this.holdListener?.(this.focus.interrupted, false);
+    this.notifyHold(this.focus.interrupted, false);
     try {
       const output = await audio.createAudioRenderer({
         streamInfo: {
@@ -348,7 +399,7 @@ export class VoiceAudioBridge {
     this.barge.setMuted(muted);
     const held = this.focus.interrupted;
     this.focus.setMuted(muted);
-    if (held && !this.focus.interrupted) this.holdListener?.(false, false);
+    if (held && !this.focus.interrupted) this.notifyHold(false, false);
     if (held || unmuting) this.reconcile();
   }
 
@@ -369,6 +420,7 @@ export class VoiceAudioBridge {
     this.playback = [];
     this.playbackOffset = 0;
     this.playbackBytes = 0;
+    this.resetRendererClock();
     this.outputLevel = 0;
     this.emitLevels();
     this.renderer?.flush().catch(() => undefined);
@@ -399,6 +451,7 @@ export class VoiceAudioBridge {
     this.playback = [];
     this.playbackOffset = 0;
     this.playbackBytes = 0;
+    this.resetRendererClock();
     const input = this.capturer;
     const output = this.renderer;
     const read = this.readListener, write = this.writeListener;
@@ -461,6 +514,8 @@ export class VoiceAudioBridge {
         this.playbackOffset = 0;
       }
     }
+    this.advanceRenderer(true);
+    this.rendererClock.write(written / 2, Math.floor(buffer.byteLength / 2), this.outputRate);
     this.renderRms = written > 0 ? computePcm16RawRms(output.subarray(0, written)) : 0;
     this.barge.recordPlayback(this.renderRms, buffer.byteLength * 500 / this.outputRate);
     const target = Math.min(this.focus.gain, this.barge.targetGain);

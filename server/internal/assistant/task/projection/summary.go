@@ -29,6 +29,12 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		Quiet:                  facts.Quiet,
 		Priority:               priorityOf(facts.Priority),
 	}
+	if facts.StartError != "" {
+		task.FailedStartSuperseded = assistantwire.FailedStartSupersededFalse
+		if facts.Superseded {
+			task.FailedStartSuperseded = assistantwire.FailedStartSupersededTrue
+		}
+	}
 	switch task.Phase {
 	case assistantwire.CoreTaskPhaseWaiting:
 		task.Wait = waitOf(wait, gate)

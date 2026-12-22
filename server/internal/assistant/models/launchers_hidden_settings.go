@@ -94,6 +94,13 @@ func (c *Component) PrepareLaunchersHiddenSetting(ctx context.Context, action st
 	}
 	c.models.Mu.Lock()
 	hidden, err := c.readHiddenLaunchers(ctx)
+	if err == nil && action == "add" {
+		var managed []StoredLauncher
+		managed, err = c.ReadStoredLaunchers(ctx)
+		if err == nil && slices.ContainsFunc(managed, func(l StoredLauncher) bool { return l.Name == name }) {
+			err = i18n.Err("assistant-models_launchers.err_hidden_managed", i18n.Args{"name": name})
+		}
+	}
 	c.models.Mu.Unlock()
 	if err != nil {
 		return nil, err

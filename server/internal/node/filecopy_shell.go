@@ -4,7 +4,7 @@ import (
 	"context"
 	"log"
 
-	filelocal "github.com/nwverse/persona/server/internal/machineops/local"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 // copyHost adapts the Node to the machineops/local CopyHost seam. The copy

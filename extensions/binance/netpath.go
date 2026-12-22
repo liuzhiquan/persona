@@ -2,9 +2,10 @@ package main
 
 // The way out to Binance. Without proxy_url, requests go through the environment's proxy (the hub's egress proxy in
 // the sandbox), which lets only the manifest's Binance hosts through. With proxy_url (an HTTP proxy on the hub
-// machine, http://host.persona.internal:<port>), each connection is a chain: an HTTP CONNECT tunnel through the egress
-// proxy to that proxy, then a second CONNECT inside the tunnel to the Binance host. Outside a sandbox (no environment
-// proxy), host.persona.internal is this machine's loopback.
+// machine, http://host.persona.internal:<port>), in the sandbox each connection is a chain: an HTTP CONNECT tunnel
+// through the egress proxy to that proxy, then a second CONNECT inside the tunnel to the Binance host. Outside a
+// sandbox, host.persona.internal is this machine's loopback: the proxy_url proxy is dialled directly at
+// 127.0.0.1:<port> and a proxy variable inherited from the host is never used as the egress proxy.
 
 import (
 	"bufio"
@@ -16,12 +17,21 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
 
 // hostAlias is the egress proxy's name for the hub machine (docs: "Local services on the hub machine").
-const hostAlias = "host.persona.internal"
+const (
+	hostAlias  = "host.persona.internal"
+	sandboxEnv = "PERSONA_EXTENSION_SANDBOXED"
+)
+
+var (
+	proxyEnvVariables   = []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"}
+	noProxyEnvVariables = []string{"NO_PROXY", "no_proxy"}
+)
 
 // parseProxyURL reads proxy_url: http://host.persona.internal:<port>, no user info, path or query. Only the hub
 // machine's alias is accepted: the manifest grants host.persona.internal and nothing else for a proxy.
@@ -55,9 +65,78 @@ func parseProxyURL(raw string) (*url.URL, error) {
 // upstreamFunc names the HTTP proxy the program must go through (the hub's egress proxy), nil for none.
 type upstreamFunc func() (*url.URL, error)
 
+// isLoopbackHost reports whether h names this machine's loopback: 127.0.0.1 (any 127/8), localhost or ::1.
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(h), "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// sandboxed reports whether the process runs in the hub's extension sandbox. The hub sets
+// PERSONA_EXTENSION_SANDBOXED=1 in every sandboxed extension. Older hubs did not set it and pointed every proxy
+// variable at the sandbox's own loopback with NO_PROXY set empty (sandbox.ProxyEnv); only that narrow shape stays
+// recognized. A proxy set on the host, corporate or a local 127.0.0.1 one, is never taken for the sandbox.
+func sandboxed(getenv func(string) (string, bool)) bool {
+	if v, ok := getenv(sandboxEnv); ok {
+		return v == "1"
+	}
+	proxies := 0
+	for _, k := range proxyEnvVariables {
+		v, _ := getenv(k)
+		if v == "" {
+			continue
+		}
+		u, err := url.Parse(v)
+		if err != nil || !isLoopbackHost(u.Hostname()) {
+			return false
+		}
+		proxies++
+	}
+	if proxies == 0 {
+		return false
+	}
+	explicitEmptyNoProxy := false
+	for _, k := range noProxyEnvVariables {
+		v, ok := getenv(k)
+		if !ok {
+			continue
+		}
+		if v != "" {
+			return false
+		}
+		explicitEmptyNoProxy = true
+	}
+	return explicitEmptyNoProxy
+}
+
+// envUpstream reads the environment's proxy only in the sandbox, where it is the hub's egress proxy. Outside it a
+// proxy variable inherited from the host must not be used as the egress proxy for a proxy_url tunnel.
 func envUpstream() (*url.URL, error) {
-	req := &http.Request{URL: &url.URL{Scheme: "https", Host: "api.binance.com"}}
-	return http.ProxyFromEnvironment(req)
+	return envUpstreamFrom(os.LookupEnv)
+}
+
+func envUpstreamFrom(getenv func(string) (string, bool)) (*url.URL, error) {
+	if !sandboxed(getenv) {
+		return nil, nil
+	}
+	raw := ""
+	for _, k := range proxyEnvVariables {
+		if v, _ := getenv(k); v != "" {
+			raw = v
+			break
+		}
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil, errors.New("invalid environment proxy")
+	}
+	return u, nil
 }
 
 // dialer opens tunnels to Binance hosts through proxy (via upstream when it names one).

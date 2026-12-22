@@ -15,7 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// The pure Codex source-rule suites now live in agentexec/modelswitch
+// The pure Codex source-rule suites now live in node/agentexec/modelswitch
 // (source_codex_rules_test.go). This file retains the node-coupled suites:
 // the test-binary launch guard, the real zsh shell path, the codex-start
 // re-exec helper, and the managed-launcher provider naming that needs the

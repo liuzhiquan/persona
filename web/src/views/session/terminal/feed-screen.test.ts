@@ -15,6 +15,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/store", () => ({
+  onUIPlacementMessage: () => () => {},
   onAppSocket: () => () => {},
   getState: () => ({ features: hub.features, conn: hub.conn, machines: hub.machines }),
   getSession: () => undefined,

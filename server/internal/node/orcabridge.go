@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orca"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost/orcawire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcawire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

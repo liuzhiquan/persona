@@ -17,12 +17,18 @@ import type { ReconnectEpochFence } from '../core/ReconnectEpochFence';
 import { DirectionReadingCoordinator, DirectionReadingMemory, measuredReadingBoundary, readingAnchorIndex, readingSizeClassChanges } from '../core/ConversationReading';
 import type { ReadingAnchor, ReadingBoundary, RelatedReadingPosition } from '../core/ConversationReading';
 import { Motion } from '../design/Motion';
+import { BottomAnchorState, KeyboardDockFilter, PullRefreshController } from '../core/GestureKeyboardPhysics';
 import type { ConversationRecapItem } from './Wire';
 
 export class ConversationFrame extends FrameCallback {
   private action: () => void;
   constructor(action: () => void) { super(); this.action = action; }
   onFrame(_time: number): void { this.action(); }
+}
+
+interface ReadingFollow {
+  epoch: number;
+  keyboard: boolean;
 }
 
 interface ReadingTailPosition {
@@ -179,14 +185,45 @@ export class ConversationTranscriptReading {
   @Trace earlierFailed: boolean = false;
   private earlierFailedAt: number = 0;
   userScrolling: boolean = false;
-  private followEpoch: number = -1;
+  private pendingFollow?: ReadingFollow;
   private tailMarker: string = '';
   @Trace unseenLatest: boolean = false;
   private readingGuard: DirectionReadingCoordinator = new DirectionReadingCoordinator();
   @Trace atEnd: boolean = true;
   @Trace jumpAvailable: boolean = false;
   @Trace transcriptHeight: number = 0;
-  private lastKeyboardHeightPx: number = 0;
+  private bottomAnchor?: BottomAnchorState;
+  private keyboardDock?: KeyboardDockFilter;
+  private keyboardTimer: number = -1;
+  private historyPull?: PullRefreshController;
+  private pullingHistory: boolean = false;
+  private stayedAtEnd: boolean = false;
+
+  // A reader may outlive its native List. Never carry a finger or a pending IME
+  // deadline into the next mount; atEnd retains the actual reading preference.
+  attachViewport(): void {
+    this.pendingFollow = undefined;
+    this.bottomAnchor = new BottomAnchorState();
+    this.historyPull = new PullRefreshController();
+    this.keyboardDock = new KeyboardDockFilter();
+    this.keyboardHeightChanged();
+    if (this.active && this.timelinePending) this.syncTimeline();
+    this.dockHeightChanged();
+  }
+  detachViewport(): void {
+    this.pendingFollow = undefined;
+    this.stayedAtEnd = false;
+    this.userScrolling = false;
+    this.scrollingByHand = false;
+    this.lastDragSample = 0;
+    if (this.resumeHistory) this.releaseHistoryRendering();
+    if (this.keyboardTimer !== -1) clearTimeout(this.keyboardTimer);
+    this.keyboardTimer = -1;
+    this.keyboardDock = undefined;
+    this.bottomAnchor = undefined;
+    this.historyPull = undefined;
+    this.pullingHistory = false;
+  }
 
   private get model(): ClientModel { return this.host.model(); }
   private get feed(): AssistantFeedModel { return this.host.feed(); }
@@ -280,6 +317,7 @@ export class ConversationTranscriptReading {
       this.searchedHit = key;
       if (source !== undefined) {
         this.lastManualAnchor = undefined; this.readingFailed = false;
+        this.bottomAnchor?.reset();
         this.scroller.scrollEdge(Edge.Bottom); this.atEnd = true; this.readingRestoring = false;
       } else if (this.readingRestoring) this.scheduleReading();
     } catch (_) {
@@ -316,6 +354,7 @@ export class ConversationTranscriptReading {
         if (floor && !anchor.atEnd && anchor.clearFloorSeq !== floor) return true;
         // Invalidate the in-flight local lease read. A user drag can still cancel this restore.
         this.readingEpoch++;
+        this.bottomAnchor?.reset(); this.historyPull?.settle(); this.pullingHistory = false;
         this.autoPageCursor = -1; this.autoEarlierBudget?.reset();
         this.readingFetching = false; this.readingFailed = false; this.readingCursors.clear();
         this.readingLoading = false; this.revealOlder = false; this.seekingHit = '';
@@ -345,9 +384,10 @@ export class ConversationTranscriptReading {
     this.manuallyReading = false; this.selectedReadingLine = ''; this.lastManualAnchor = undefined;
     if (this.resumeHistory) this.releaseHistoryRendering();
     const epoch = ++this.readingEpoch;
+    this.bottomAnchor?.reset(); this.historyPull?.settle(); this.pullingHistory = false;
     this.readingKey = key; this.failedHit = '';
     this.inspectionRevision++; this.inspectingWork = false; this.readingPlan = ''; this.beforePlan = '';
-    this.followEpoch = -1; this.userScrolling = false; this.scrollingByHand = false; this.unseenLatest = false; this.tailMarker = '';
+    this.pendingFollow = undefined; this.userScrolling = false; this.scrollingByHand = false; this.unseenLatest = false; this.tailMarker = '';
     const position = this.takeReturnAnchor();
     this.relationAnchor = position;
     this.relationLoading = false;
@@ -584,7 +624,12 @@ export class ConversationTranscriptReading {
           this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset:LengthMetrics.vp(-focus.offset) });
         }));
       }
-    } finally { if (epoch === this.readingEpoch) { this.readingLoading = false; this.revealOlder = false; } }
+    } finally {
+      if (epoch === this.readingEpoch) {
+        this.readingLoading = false; this.revealOlder = false;
+        this.historyPull?.settle();
+      }
+    }
   }
   private recordReading(start: number): void {
     if (!this.active || this.readingRestoring) return;
@@ -622,6 +667,7 @@ export class ConversationTranscriptReading {
   }
   sampleDragAnchor(): void {
     if (!this.scrollingByHand) return;
+    if (this.stayedAtEnd && !this.scroller.isAtEnd()) this.stayedAtEnd = false;
     const now = Date.now();
     if (now - this.lastDragSample < 100) return;
     this.lastDragSample = now;
@@ -633,7 +679,8 @@ export class ConversationTranscriptReading {
     this.scrollingByHand = false;
     if (!this.active || this.readingRestoring) return;
     // The disappearing composer can resize the list during navigation. Persist the last position the reader chose.
-    this.lastManualAnchor = this.scroller.isAtEnd() ? undefined : this.visibleReadingAnchor();
+    const pinned = this.bottomAnchor ? this.atEnd : this.scroller.isAtEnd();
+    this.lastManualAnchor = pinned ? undefined : this.visibleReadingAnchor();
     this.manuallyReading = this.lastManualAnchor !== undefined;
     if (this.readingHeader && this.headerOwner && this.admission()) {
       let near=this.scroller.isAtEnd();
@@ -906,17 +953,42 @@ export class ConversationTranscriptReading {
     };
     observer.on('didLayout', afterLayout);
   }
+  // A drag already parked at the top is a pull. Ordinary approach paging and
+  // the explicit Load more button retain their existing cursor and retry gates.
+  trackHistoryPull(offset: number, source: ScrollSource): void {
+    const pull = this.historyPull;
+    if (!pull || source !== ScrollSource.DRAG || !this.active || this.readingLoading || !this.userScrolling) return;
+    let atTop = false;
+    if (this.firstVisibleIndex < this.readingPrefix()) {
+      try { atTop = this.scroller.currentOffset().yOffset <= 0; } catch (_) { /* List detached. */ }
+    }
+    if (atTop && offset < 0) this.pullingHistory = true;
+    if (this.pullingHistory) {
+      pull.pull(-offset, atTop);
+      if (!atTop) this.pullingHistory = false;
+    }
+  }
+  releaseHistoryPull(cancelled: boolean): void {
+    const pull = this.historyPull;
+    if (!pull || !this.pullingHistory) return;
+    if (cancelled || !this.active || this.readingLoading || !this.userScrolling || this.firstVisibleIndex >= this.readingPrefix()) {
+      pull.cancel();
+      return;
+    }
+    const distance = pull.distanceVp;
+    if (!pull.release()) return;
+    this.pullHistory(-distance);
+    if (!this.readingLoading) pull.settle(); // Retry cooldown or no next page.
+  }
   private approachHistory(start: number): void {
-    if (start < this.firstVisibleIndex) this.pageHistory(start);
+    if (start < this.firstVisibleIndex && !this.pullingHistory) this.pageHistory(start);
   }
   /** At the top, a pull reads the next page even when the list did not move; a failed page is read again. */
   pullHistory(offset: number): void {
-    // onWillScroll also calls this for anchor restoration. Only userScroll has
-    // the native source, so this callback can request a page but never re-arm.
     if (offset < 0 && this.firstVisibleIndex < this.readingPrefix()) this.pageHistory(this.firstVisibleIndex, true);
   }
   reachedEarliest(): void {
-    if (this.userScrolling) this.pageHistory(this.firstVisibleIndex, true);
+    if (this.userScrolling && !this.pullingHistory) this.pageHistory(this.firstVisibleIndex, true);
   }
   /** Read the next older page as the reader nears the top. Each page is read once, unless its read failed. */
   private pageHistory(start: number, atTop: boolean = false): void {
@@ -934,30 +1006,34 @@ export class ConversationTranscriptReading {
     this.autoPageCursor = cursor;
     void this.loadEarlier(false);
   }
-  keyboardHeightChanged(): void {
-    const next = this.environment.keyboardHeightPx;
-    const prev = this.lastKeyboardHeightPx;
-    this.lastKeyboardHeightPx = next;
-    if (next === prev || !this.active || this.readingRestoring || this.showWelcome()) return;
-    if (next > 0 && this.atEnd) {
-      this.atEnd = true;
-      this.anchor.atEnd = true;
-      const epoch = this.readingEpoch, motion = this.readingMotion;
-      this.getUIContext().postFrameCallback(new ConversationFrame((): void => {
-        if (!this.active || this.readingEpoch !== epoch || this.readingRestoring || this.showWelcome()) return;
-        if (this.atEnd && this.readingMotion === motion) {
-          Motion.run(this.getUIContext(), Motion.keyboard(this.environment), (): void => {
-            this.scroller.scrollEdge(Edge.Bottom);
-          });
-        }
-      }));
+  keyboardHeightChanged(reset: boolean = false): void {
+    const dock = this.keyboardDock;
+    if (!dock) return;
+    if (this.keyboardTimer !== -1) clearTimeout(this.keyboardTimer);
+    this.keyboardTimer = -1;
+    const prev = dock.heightPx, now = Date.now(), env = this.environment;
+    if (!env.foreground) {
+      dock.reset();
+      this.pendingFollow = undefined;
+      return;
     }
+    if (reset) dock.reset();
+    const next = dock.observe(env.keyboardHeightPx, now, env.activeTextInputCount > 0);
+    if (dock.pending) {
+      this.keyboardTimer = setTimeout((): void => this.keyboardHeightChanged(), dock.remainingMs(now));
+      return;
+    }
+    if ((next === prev && (!reset || next === 0)) || this.relationAnchor || this.readingRestoring ||
+      !this.bottomAnchor || !this.active || this.showWelcome()) return;
+    this.followReading(true);
   }
   dockHeightChanged(): void {
     if (!this.readingRestoring && this.atEnd && this.active && !this.showWelcome()) this.followReading();
   }
   transcriptViewportChanged(height:number):void {
-    if (!Number.isFinite(height) || height <= 0 || Math.abs(height-this.transcriptHeight) < 0.1) return;
+    const delta = Math.abs(height - this.transcriptHeight);
+    if (!Number.isFinite(height) || height <= 0 || delta < 0.1) return;
+    if (this.keyboardDock?.heightPx && this.transcriptHeight > 0 && this.getUIContext().vp2px(delta) < 2) return;
     this.transcriptHeight = height;
     if (this.active && !this.readingRestoring) this.timelinePositionChanged();
   }
@@ -987,12 +1063,17 @@ export class ConversationTranscriptReading {
     if (!this.scrollingByHand) { this.recordReading(start); this.rememberTailPosition(); }
   }
   userScroll(offset: number, source: ScrollSource): void {
-    if (!offset || ![ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.OTHER_USER_INPUT,
+    if (!Number.isFinite(offset) || !offset || ![ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.OTHER_USER_INPUT,
       ScrollSource.SCROLL_BAR, ScrollSource.SCROLL_BAR_FLING].includes(source)) return;
     const newGesture = !this.scrollingByHand;
     this.trackScrollMotion(offset, source);
     this.userScrolling = true;
     this.relationAnchor = undefined;
+    if (newGesture && this.bottomAnchor) {
+      this.stayedAtEnd = this.atEnd && this.scroller.isAtEnd();
+      this.pendingFollow = undefined;
+    }
+    this.bottomAnchor?.scroll(offset, true);
     if (offset < 0) this.atEnd = false;
     const direct = source === ScrollSource.DRAG || source === ScrollSource.SCROLL_BAR || source === ScrollSource.OTHER_USER_INPUT;
     if (direct && newGesture && !this.readingLoading) {
@@ -1001,11 +1082,22 @@ export class ConversationTranscriptReading {
     }
     if (!this.atEnd && !this.resumeHistory) this.trackHistoryRendering(this.lastVisibleIndex);
   }
-  reachedLatest(): void {
-    if (!this.active || this.relationAnchor || this.photoOpen || !this.scroller.isAtEnd()) return;
+  reachedLatest(settling: boolean = false): void {
+    if (!this.active || this.relationAnchor || this.photoOpen || this.readingRestoring) return;
+    if (this.bottomAnchor && !this.atEnd) {
+      // onReachEnd also fires for IME resize, history restore and short lists.
+      // Only sample the measured tail after a real scroll back toward it.
+      if (!settling || !this.userScrolling) return;
+      const visible = this.lines.length > 0 && this.lastVisibleIndex >= this.readingPrefix() + this.lines.length - 1;
+      const atEdge = this.scroller.isAtEnd();
+      const distance = atEdge ? 0 : visible ? this.distanceFromTranscriptEnd(this.environment.fontScale) : -1;
+      if (atEdge && this.stayedAtEnd) this.bottomAnchor.reset();
+      else if (!this.bottomAnchor.settle(distance)) return;
+    } else if (!this.scroller.isAtEnd()) return;
     this.atEnd = true; this.unseenLatest = false; this.jumpAvailable = false;
   }
   jumpToLatest(): void {
+    this.bottomAnchor?.reset(); this.historyPull?.cancel(); this.pullingHistory = false;
     this.cancelReadingRestore();
     this.relationAnchor = undefined;
     if (this.readingHeader && this.headerOwner) this.readingHeader.overlay(this.headerOwner,'jump',false);
@@ -1013,7 +1105,7 @@ export class ConversationTranscriptReading {
     this.readingMotion++; this.inspectionRevision++; this.inspectingWork = false; this.userScrolling = false;
     this.tailPosition = undefined; this.scrollingByHand = false; this.lastManualAnchor = undefined; this.jumpAvailable = false;
     if (this.anchor) this.anchor.atEnd = true;
-    this.followEpoch = -1;
+    this.pendingFollow = undefined;
     this.atEnd = true; this.unseenLatest = false;
     if (this.resumeHistory) this.releaseHistoryRendering();
     if (this.timelinePending) this.syncTimeline();
@@ -1033,7 +1125,8 @@ export class ConversationTranscriptReading {
     else if (!hold && this.resumeHistory) this.releaseHistoryRendering();
   }
   finishScroll(): void {
-    if (this.userScrolling) this.reachedLatest();
+    this.historyPull?.cancel(); this.pullingHistory = false;
+    if (this.userScrolling) this.reachedLatest(true);
     if (this.scrollingByHand) {
       this.recordReading(this.firstVisibleIndex);
       this.rememberTailPosition();
@@ -1051,6 +1144,7 @@ export class ConversationTranscriptReading {
   timelinePositionChanged(): void {
     if (this.readingRestoring || this.searchHitId && this.searchedHit !== this.hitScope()) { this.scheduleReading(); return; }
     if (!this.active || this.showWelcome()) return;
+    if (this.bottomAnchor && this.atEnd) { this.followReading(); return; }
     const epoch = this.readingEpoch, motion = this.readingMotion, follow = this.atEnd;
     this.getUIContext().postFrameCallback(new ConversationFrame((): void => {
       if (!this.active || this.readingEpoch !== epoch || this.readingRestoring || this.showWelcome()) return;
@@ -1081,14 +1175,30 @@ export class ConversationTranscriptReading {
       } catch (_) { /* The destination can disappear between measuring the row and the layout callback. */ }
     }));
   }
-  followReading(): void {
-    if (this.relationAnchor || !this.active || !this.atEnd || this.userScrolling || this.inspectingWork || this.photoOpen || this.followEpoch === this.readingEpoch) return;
-    const epoch = this.readingEpoch, inspection = this.inspectionRevision, motion = this.readingMotion;
-    this.followEpoch = epoch;
+  followReading(keyboard: boolean = false): void {
+    if (this.bottomAnchor?.userDetached || this.relationAnchor || !this.active || !this.atEnd ||
+      this.userScrolling || this.inspectingWork || this.photoOpen) {
+      this.pendingFollow = undefined;
+      return;
+    }
+    // Keyboard motion belongs to one accepted frame, never to a later stream update.
+    const epoch = this.readingEpoch, queued = this.pendingFollow;
+    if (queued && queued.epoch === epoch) {
+      if (keyboard) queued.keyboard = true;
+      return;
+    }
+    const follow: ReadingFollow = { epoch: epoch, keyboard: keyboard };
+    const inspection = this.inspectionRevision, motion = this.readingMotion, viewport = this.bottomAnchor;
+    this.pendingFollow = follow;
     this.getUIContext().postFrameCallback(new ConversationFrame((): void => {
-      if (this.followEpoch === epoch) this.followEpoch = -1;
-      if (epoch === this.readingEpoch && motion === this.readingMotion && !this.relationAnchor &&
-        inspection === this.inspectionRevision && !this.inspectingWork && !this.userScrolling && !this.photoOpen && this.active && this.atEnd) this.scroller.scrollEdge(Edge.Bottom);
+      if (follow !== this.pendingFollow) return;
+      this.pendingFollow = undefined;
+      if (epoch !== this.readingEpoch || viewport !== this.bottomAnchor) return;
+      if (motion !== this.readingMotion || this.relationAnchor || inspection !== this.inspectionRevision || this.inspectingWork ||
+        this.userScrolling || this.photoOpen || !this.active || !this.atEnd || viewport?.userDetached ||
+        viewport && (this.readingRestoring || this.showWelcome())) return;
+      if (follow.keyboard) Motion.run(this.getUIContext(), Motion.keyboard(this.environment), (): void => this.scroller.scrollEdge(Edge.Bottom));
+      else this.scroller.scrollEdge(Edge.Bottom);
     }));
   }
   /** The row the reader is on, unless the view follows the latest. Work disclosure and a linked-chat return keep their own anchors. */

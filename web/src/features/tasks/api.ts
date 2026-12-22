@@ -7,6 +7,7 @@ import { api, apiBlob, ApiError, credentialOwner, enc } from "../../lib/api";
 import { uuid } from "../../lib/format";
 import { currentHeaders, MANAGER_HEADER } from "../../lib/manager-choice";
 import { apiOp, isTransient } from "../../lib/ops";
+import { invalidateDomainDetailCache } from "../../lib/domain-detail-cache";
 import type { Manager, ManagerList } from "../../lib/managers";
 import type { AssistantInfo } from "../../lib/types";
 import type {
@@ -439,11 +440,15 @@ export async function dismissTaskDecision(
   reviewAt: string,
   manager?: string,
 ): Promise<TaskDecisionDismissalReply> {
-  return api<TaskDecisionDismissalReply>(`/tasks/${enc(id)}/decision-dismiss`, {
+  const reply = await api<TaskDecisionDismissalReply>(`/tasks/${enc(id)}/decision-dismiss`, {
     method: "POST",
     headers: managerHeaders(manager),
     json: { review_at: reviewAt },
   });
+  // Dismissal lives outside the task row and does not move updated_at; drop the enriched detail cache so the
+  // following backbone refresh reads the new decision_review instead of the cached pre-write detail (#38691 P2).
+  invalidateDomainDetailCache(id);
+  return reply;
 }
 
 export async function undoDismissTaskDecision(
@@ -452,11 +457,13 @@ export async function undoDismissTaskDecision(
   dismissalId: string,
   manager?: string,
 ): Promise<TaskDecisionDismissalReply> {
-  return api<TaskDecisionDismissalReply>(`/tasks/${enc(id)}/decision-undo-dismiss`, {
+  const reply = await api<TaskDecisionDismissalReply>(`/tasks/${enc(id)}/decision-undo-dismiss`, {
     method: "POST",
     headers: managerHeaders(manager),
     json: { review_at: reviewAt, dismissal_id: dismissalId },
   });
+  invalidateDomainDetailCache(id);
+  return reply;
 }
 
 export async function doneCheckTask(id: string, apply = true, manager?: string): Promise<TaskDoneCheckReply> {

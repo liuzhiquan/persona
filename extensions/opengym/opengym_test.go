@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,24 +60,79 @@ func TestParseServer(t *testing.T) {
 	}
 }
 
-func TestDialRewritesLoopbackOnlyBehindAProxy(t *testing.T) {
-	u, _ := parseServer("http://127.0.0.1:8080/gym")
-	none := func(string) string { return "" }
-	proxy := func(k string) string {
-		if k == "HTTPS_PROXY" {
-			return "http://proxy.example:3128"
+func lookupFrom(env map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}
+}
+
+func TestSandboxedMarkerAndHostProxies(t *testing.T) {
+	if !sandboxed(lookupFrom(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1"})) {
+		t.Fatal("sandbox marker not recognized")
+	}
+	if !sandboxed(lookupFrom(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1", "HTTP_PROXY": "http://proxy.example:3128"})) {
+		t.Fatal("sandbox marker must be authoritative")
+	}
+	// Older hubs: every proxy variable on loopback and NO_PROXY explicitly empty.
+	oldHub := map[string]string{"HTTPS_PROXY": "http://127.0.0.1:3128", "HTTP_PROXY": "http://127.0.0.1:3128",
+		"https_proxy": "http://127.0.0.1:3128", "http_proxy": "http://127.0.0.1:3128",
+		"ALL_PROXY": "http://127.0.0.1:3128", "all_proxy": "http://127.0.0.1:3128", "NO_PROXY": "", "no_proxy": ""}
+	if !sandboxed(lookupFrom(oldHub)) {
+		t.Fatal("old hub sandbox shape not recognized")
+	}
+	for name, env := range map[string]map[string]string{
+		"corporate":            {"HTTP_PROXY": "http://proxy.example:3128", "HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": ""},
+		"local 127.0.0.1:7890": {"HTTP_PROXY": "http://127.0.0.1:7890"},
+		"local with NO_PROXY":  {"HTTP_PROXY": "http://127.0.0.1:7890", "NO_PROXY": "localhost,127.0.0.1"},
+		"mixed":                {"HTTP_PROXY": "http://127.0.0.1:3128", "HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": ""},
+		"empty":                {},
+	} {
+		if sandboxed(lookupFrom(env)) {
+			t.Errorf("%s environment taken for the sandbox", name)
 		}
-		return ""
 	}
-	if got := dialURL(u, none).Host; got != "127.0.0.1:8080" {
-		t.Fatalf("without a proxy %s", got)
+}
+
+func TestDialRewritesLoopbackOnlyInTheSandbox(t *testing.T) {
+	u, _ := parseServer("http://127.0.0.1:8080/gym")
+	for name, env := range map[string]map[string]string{
+		"none":      {},
+		"corporate": {"HTTPS_PROXY": "http://proxy.example:3128"},
+		"local":     {"HTTP_PROXY": "http://127.0.0.1:7890", "HTTPS_PROXY": "http://127.0.0.1:7890"},
+	} {
+		if got := dialURL(u, lookupFrom(env)).Host; got != "127.0.0.1:8080" {
+			t.Fatalf("%s: loopback rewritten to %s", name, got)
+		}
 	}
-	if got := dialURL(u, proxy).Host; got != "host.persona.internal:8080" {
-		t.Fatalf("behind a proxy %s", got)
+	for name, env := range map[string]map[string]string{
+		"marked":  {"PERSONA_EXTENSION_SANDBOXED": "1"},
+		"old hub": {"HTTPS_PROXY": "http://127.0.0.1:3128", "NO_PROXY": ""},
+	} {
+		if got := dialURL(u, lookupFrom(env)).Host; got != "host.persona.internal:8080" {
+			t.Fatalf("%s: %s", name, got)
+		}
+	}
+	https, _ := parseServer("https://localhost:8443/gym")
+	if got := dialURL(https, lookupFrom(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1"})).Host; got != "localhost:8443" {
+		t.Fatalf("https rewritten to %s", got)
 	}
 	lan, _ := parseServer("http://192.168.1.20:8080")
-	if got := dialURL(lan, proxy).Host; got != "192.168.1.20:8080" {
-		t.Fatalf("lan behind a proxy %s", got)
+	if got := dialURL(lan, lookupFrom(map[string]string{"PERSONA_EXTENSION_SANDBOXED": "1"})).Host; got != "192.168.1.20:8080" {
+		t.Fatalf("lan rewritten to %s", got)
+	}
+}
+
+func TestLoopbackBypassesHostProxyOutsideTheSandbox(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:18741/api", nil)
+	for name, env := range map[string]map[string]string{
+		"corporate": {"HTTP_PROXY": "http://proxy.example:3128", "HTTPS_PROXY": "http://proxy.example:3128"},
+		"local":     {"HTTP_PROXY": "http://127.0.0.1:7890"},
+	} {
+		u, err := proxyFor(lookupFrom(env))(req)
+		if u != nil || err != nil {
+			t.Fatalf("%s: loopback request went through %v (%v)", name, u, err)
+		}
 	}
 }
 

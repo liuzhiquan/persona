@@ -121,11 +121,12 @@ func (p feishuProvider) Calendar(ctx context.Context, account string, from, to t
 	}
 	meetings, err := p.s.readOwnerCalendar(ctx, &acc, from, to)
 	if errors.Is(err, errCalendarScope) {
-		return calendarState(p.s.needsGrant(ctx, acc.grants)), nil
+		return calendarState(p.s.needsGrant(ctx, acc.grants, "scope denied")), nil
 	}
 	if err != nil {
 		return meetingwire.CalendarRead{}, err
 	}
+	p.s.logCalendarState("ready", "")
 	out := meetingwire.CalendarRead{Access: meetingwire.MeetingCalendarAccessReady, Occurrences: occurrences(meetings)}
 	// A pick of the legacy route (JoinByNumber's event_id) finds these too.
 	events := make(map[larkmeetingwire.LarkCalendarEventID]larkmeetingwire.CalendarMeeting, len(meetings))

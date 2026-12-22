@@ -85,6 +85,9 @@ func (p *assistantProc) commandLifecycle(id, state string) bool {
 	p.lifecycle = true
 	was := false
 	if i := slices.IndexFunc(p.written, func(w assistantInput) bool { return w.id == id }); i >= 0 {
+		if p.written[i].supervision && state == "cancelled" {
+			p.supervisionDecisions.Reset()
+		}
 		if state == "queued" {
 			changed := !p.written[i].queued
 			p.written[i].queued = true

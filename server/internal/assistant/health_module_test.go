@@ -62,6 +62,8 @@ var healthRouteRequests = []struct{ method, path, body string }{
 	{"POST", "/api/v1/assistant/health/intake/ui", `{"state":"{\"kind\":\"water\",\"days\":7}"}`},
 	{"POST", "/api/v1/assistant/health/intake/import", ""},
 	{"POST", "/api/v1/assistant/health/water/reminder", `{"reminder":"r","action":"snooze"}`},
+	{"POST", "/api/v1/assistant/health/tell", `{"client_id":"module-tell-client","text":"note"}`},
+	{"POST", "/api/v1/assistant/health/workouts", `{}`},
 	{"POST", "/api/v1/assistant/health/archive/batches", ""},
 	{"GET", "/api/v1/assistant/health/archive/batches/" + archiveTestID, ""},
 	{"GET", "/api/v1/assistant/health/archive/changes", ""},
@@ -86,27 +88,22 @@ func TestHealthFollowsItsModule(t *testing.T) {
 			}
 			f, st := healthHub(), &healthTellModuleTestStore{intakeTestStore: &intakeTestStore{}, TellStore: &healthTellMemStore{}}
 			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), ModulesOff: modulesOff}))
-			if !slices.Contains(s.Routes(), "POST /api/v1/assistant/health/tell") {
-				t.Fatal("core Tell Health route absent")
-			}
-			if w := intakeHTTP(s, "POST", "/api/v1/assistant/health/tell", `{"client_id":"module-tell-client","text":"note"}`, "answer"); w.Code != http.StatusAccepted {
-				t.Fatalf("Tell Health with module off=%v: %d %s", off, w.Code, w.Body)
-			}
 			if s.healthOn() == absent {
 				t.Fatalf("Health layer loaded = %v with the module off = %v", s.healthOn(), off)
 			}
-			for _, pattern := range []string{
-				"GET /api/v1/assistant",
-				"GET /api/v1/assistant/memory",
-				"POST /api/v1/assistant/health/tell",
-			} {
+			for _, pattern := range []string{"GET /api/v1/assistant", "GET /api/v1/assistant/memory"} {
 				if !slices.Contains(s.Routes(), pattern) {
-					t.Fatalf("Core Health route %s disappeared with the data module off=%v", pattern, off)
+					t.Fatalf("Core Health read route %s disappeared with the module off=%v", pattern, off)
 				}
 			}
 			if w := intakeHTTP(s, "GET", "/api/v1/assistant?space=health", "", "full"); w.Code != http.StatusOK ||
 				!strings.Contains(w.Body.String(), `"sleep-000-0000"`) || !strings.Contains(w.Body.String(), `"steps-000-0000"`) {
-				t.Fatalf("Core Health conversation list with data module off=%v: %d %s", off, w.Code, w.Body)
+				t.Fatalf("Core Health conversation list with module off=%v: %d %s", off, w.Code, w.Body)
+			}
+			if !absent {
+				if w := intakeHTTP(s, "POST", "/api/v1/assistant/health/tell", `{"client_id":"module-tell-client","text":"note"}`, "answer"); w.Code != http.StatusAccepted {
+					t.Fatalf("Tell Health with module on: %d %s", w.Code, w.Body)
+				}
 			}
 			for _, rq := range healthRouteRequests {
 				w := intakeHTTP(s, rq.method, rq.path, rq.body, "full")
@@ -136,8 +133,8 @@ func TestHealthFollowsItsModule(t *testing.T) {
 				}
 			}
 			caps := withHealth([]string{assistantwire.CapabilityConfigOwn, assistantwire.CapabilityHealthTell, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems}, s)
-			if !slices.Contains(caps, assistantwire.CapabilityHealthTell) {
-				t.Fatal("core Tell Health capability absent")
+			if slices.Contains(caps, assistantwire.CapabilityHealthTell) == absent {
+				t.Errorf("health_tell capabilities %v with the module off = %v", caps, off)
 			}
 			if slices.Contains(caps, assistantwire.CapabilityHealthIntake) == absent {
 				t.Errorf("hello capabilities %v with the module off = %v", caps, off)
@@ -146,6 +143,9 @@ func TestHealthFollowsItsModule(t *testing.T) {
 				t.Errorf("health_items capabilities %v with module off = %v", caps, off)
 			}
 			if absent {
+				if _, err := s.Start(context.Background(), StartParams{Space: SpaceHealth, Text: "how did I sleep?"}); err == nil {
+					t.Error("starting a new Health conversation succeeded with the module off")
+				}
 				if got := s.healthPrompt(context.Background(), "server").Render(); strings.Contains(got, "`health_intake`") {
 					t.Error("intake instructions remained without the module")
 				}

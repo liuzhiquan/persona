@@ -325,23 +325,29 @@ public nonisolated struct MeetingsUpcoming: Codable, Hashable, Sendable {
     }
 }
 
-/// POST /api/v1/meetings/calendar-grant: start (or join) the one-tap authorization that lets the hub read the owner's
-/// calendar at provider. Send it only when the owner taps Allow while that provider's calendar is needs_grant without
-/// grant_pending.
+/// POST /api/v1/meetings/calendar-grant: start (or join) the authorization that lets the hub read the owner's
+/// calendar at provider (device flow, or browser OAuth when tokens come from an extension). Send it only when the
+/// owner taps Allow while that provider's calendar is needs_grant without grant_pending. redirect_uri is optional:
+/// the web client's OAuth return URL when browser authorization runs (omitted by native clients; the hub derives
+/// public_url + return path).
 public nonisolated struct MeetingCalendarGrantRequest: Codable, Hashable, Sendable {
     public var provider: MeetingProviderID
+    public var redirectUri: String?
 
-    public init(provider: MeetingProviderID = MeetingProviderID("")) {
+    public init(provider: MeetingProviderID = MeetingProviderID(""), redirectUri: String? = nil) {
         self.provider = provider
+        self.redirectUri = redirectUri
     }
 
     enum CodingKeys: String, CodingKey {
         case provider
+        case redirectUri = "redirect_uri"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.provider = (try? c.decodeIfPresent(MeetingProviderID.self, forKey: .provider)) ?? MeetingProviderID("")
+        self.redirectUri = try? c.decodeIfPresent(String.self, forKey: .redirectUri)
     }
 }
 

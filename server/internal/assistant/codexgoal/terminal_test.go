@@ -3,6 +3,7 @@ package codexgoal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ func TestClassifyCodexGoalFailureCode(t *testing.T) {
 		{"node code wins", assistantwire.GoalSyncReply{Code: assistantwire.GoalSyncErrorThreadMissing}, nil, assistantwire.GoalSyncErrorThreadMissing},
 		{"chinese finished", assistantwire.GoalSyncReply{Error: "电脑上这个 Agent 的终端已经结束，这次什么都没输入"}, nil, assistantwire.GoalSyncErrorTerminalFinished},
 		{"english finished", assistantwire.GoalSyncReply{Error: "terminal finished"}, nil, assistantwire.GoalSyncErrorTerminalFinished},
+		{"shell only", assistantwire.GoalSyncReply{Error: `no agent runs in pane-1, only ["/bin/bash"]`}, nil, assistantwire.GoalSyncErrorTerminalFinished},
+		{"wrapped call error", assistantwire.GoalSyncReply{}, errors.New("wake: no agent runs in pane-1 any more"), assistantwire.GoalSyncErrorTerminalFinished},
 		{"thread missing text", assistantwire.GoalSyncReply{Error: "thread 01a24183 not found"}, nil, assistantwire.GoalSyncErrorThreadMissing},
 		{"no goal text", assistantwire.GoalSyncReply{Error: "no goal exists"}, nil, assistantwire.GoalSyncErrorNoGoal},
 		{"manager timeout transient", assistantwire.GoalSyncReply{}, context.DeadlineExceeded, ""},
