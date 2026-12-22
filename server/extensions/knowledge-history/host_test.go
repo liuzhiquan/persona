@@ -51,9 +51,9 @@ func (h testHost) EditHistory(_ context.Context, source string, edit history.KBH
 	h.ht.selection(func(s *testSelection) { v := s.History[source]; v.BackDays = edit.BackDays; s.History[source] = v })
 	return nil
 }
-func (h testHost) PressureSnapshot(ctx context.Context) PressureSnapshot {
+func (h testHost) pressureSnapshot(ctx context.Context) pressureSnapshot {
 	if h.ht != nil && h.ht.pressureFn != nil {
 		return h.ht.pressureFn(ctx)
 	}
-	return PressureSnapshot{}
+	return pressureSnapshot{}
 }

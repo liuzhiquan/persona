@@ -216,17 +216,17 @@ func historyConv(chat string, n int, start time.Time, step time.Duration, mine .
 }
 
 type historyTest struct {
-	t       *testing.T
-	d       *historyDriver
-	driver  *Driver
-	e       *testAssets
-	src     *fakeHistory
-	clock   *historyClock
-	cfg     *history.KBHistory
-	data    string
+	t          *testing.T
+	d          *historyDriver
+	driver     *Driver
+	e          *testAssets
+	src        *fakeHistory
+	clock      *historyClock
+	cfg        *history.KBHistory
+	data       string
 	notices    []string
 	sel        atomic.Pointer[testSelection] // the engine's selection (the defaults to begin with)
-	pressureFn func(context.Context) PressureSnapshot
+	pressureFn func(context.Context) pressureSnapshot
 }
 
 // selection changes the engine's selection (a new copy, as the manager does).

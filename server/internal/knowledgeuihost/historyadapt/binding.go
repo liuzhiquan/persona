@@ -22,7 +22,6 @@ func New(h knowledgeuihost.Host) knowledgeuihost.Layer {
 	return binding{kbhistory.NewDriver(source{
 		Host:     h,
 		pressure: &pressureTracker{},
-		sysProbe: kbhistory.ProbeSystemPressure,
 	}, rand.Text())}
 }
 
@@ -78,29 +77,19 @@ func (p *pressureTracker) deltas(saturatedTotal, lockNotAvailTotal int64) (satDe
 type source struct {
 	knowledgeuihost.Host
 	pressure *pressureTracker
-	sysProbe func(context.Context) kbhistory.PressureSnapshot
 }
 
-func (s source) PressureSnapshot(ctx context.Context) kbhistory.PressureSnapshot {
-	if pp, ok := s.Host.(kbhistory.PressureProvider); ok {
-		return pp.PressureSnapshot(ctx)
+func (s source) HostPressureReadings(ctx context.Context) (fgWaiting int64, fgUtil int, saturatedDelta int64, lockContentionDelta int64, fgActive int64, active bool) {
+	if pp, ok := s.Host.(kbhistory.HostPressureProvider); ok {
+		return pp.HostPressureReadings(ctx)
 	}
 	hp, ok := s.Host.(hostPressureSource)
 	if !ok {
-		return kbhistory.PressureSnapshot{}
-	}
-	var snap kbhistory.PressureSnapshot
-	if s.sysProbe != nil {
-		snap = s.sysProbe(ctx)
+		return 0, 0, 0, 0, 0, false
 	}
 	fgWaiting, fgUtil, satTotal, lockTotal, fgActive := hp.HostPressure(ctx)
 	satDelta, lockDelta := s.pressure.deltas(satTotal, lockTotal)
-	snap.DBForegroundWaiting = fgWaiting
-	snap.DBForegroundUtilization = fgUtil
-	snap.DBPoolSaturatedDelta = satDelta
-	snap.DBLockContentionDelta = lockDelta
-	snap.ForegroundActive = fgActive
-	return snap
+	return fgWaiting, fgUtil, satDelta, lockDelta, fgActive, true
 }
 
 func (s source) Assets(ctx context.Context) (kbhistory.Assets, error) {

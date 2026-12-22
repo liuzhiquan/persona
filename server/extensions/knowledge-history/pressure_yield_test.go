@@ -20,54 +20,54 @@ func TestPressureControllerDebounceHysteresisAndRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 
 	// Single isolated gradual spike must not enter L1 or L2.
-	if lvl, _, changed := ctrl.Observe(now, PressureSnapshot{IOFullAvg10: 8.0}); lvl != PressureL0 || changed {
+	if lvl, _, changed := ctrl.Observe(now, pressureSnapshot{IOFullAvg10: 8.0}); lvl != pressureL0 || changed {
 		t.Fatalf("single IO spike escalated: level=%v changed=%v", lvl, changed)
 	}
 	// Back to normal clears streak.
-	if lvl, _, changed := ctrl.Observe(now.Add(time.Second), PressureSnapshot{}); lvl != PressureL0 || changed {
+	if lvl, _, changed := ctrl.Observe(now.Add(time.Second), pressureSnapshot{}); lvl != pressureL0 || changed {
 		t.Fatalf("recovery after single spike: level=%v changed=%v", lvl, changed)
 	}
-	if lvl, _, changed := ctrl.Observe(now.Add(2*time.Second), PressureSnapshot{IOFullAvg10: 8.0}); lvl != PressureL0 || changed {
+	if lvl, _, changed := ctrl.Observe(now.Add(2*time.Second), pressureSnapshot{IOFullAvg10: 8.0}); lvl != pressureL0 || changed {
 		t.Fatalf("non-consecutive spike escalated: level=%v changed=%v", lvl, changed)
 	}
 
 	// Second consecutive elevated sample enters L1.
-	if lvl, metric, changed := ctrl.Observe(now.Add(3*time.Second), PressureSnapshot{IOFullAvg10: 8.0}); lvl != PressureL1 || metric != "io_psi" || !changed {
+	if lvl, metric, changed := ctrl.Observe(now.Add(3*time.Second), pressureSnapshot{IOFullAvg10: 8.0}); lvl != pressureL1 || metric != "io_psi" || !changed {
 		t.Fatalf("two consecutive L1 samples: level=%v metric=%q changed=%v", lvl, metric, changed)
 	}
 
 	// Hysteresis band keeps L1 while hovering at 4.0 (below enter=5.0, above clear=3.0).
-	if lvl, _, changed := ctrl.Observe(now.Add(20*time.Second), PressureSnapshot{IOFullAvg10: 4.0}); lvl != PressureL1 || changed {
+	if lvl, _, changed := ctrl.Observe(now.Add(20*time.Second), pressureSnapshot{IOFullAvg10: 4.0}); lvl != pressureL1 || changed {
 		t.Fatalf("hysteresis band dropped L1 early: level=%v changed=%v", lvl, changed)
 	}
 
 	// Minimum dwell time holds L1 even when signal drops to zero.
 	ctrl2 := newPressureController(pol)
-	ctrl2.Observe(now, PressureSnapshot{LoadPerCPU: 1.0})
-	ctrl2.Observe(now.Add(time.Second), PressureSnapshot{LoadPerCPU: 1.0})
-	if ctrl2.level != PressureL1 {
+	ctrl2.Observe(now, pressureSnapshot{LoadPerCPU: 1.0})
+	ctrl2.Observe(now.Add(time.Second), pressureSnapshot{LoadPerCPU: 1.0})
+	if ctrl2.level != pressureL1 {
 		t.Fatalf("expected L1, got %v", ctrl2.level)
 	}
-	if lvl, _, _ := ctrl2.Observe(now.Add(5*time.Second), PressureSnapshot{}); lvl != PressureL1 {
+	if lvl, _, _ := ctrl2.Observe(now.Add(5*time.Second), pressureSnapshot{}); lvl != pressureL1 {
 		t.Fatalf("dropped L1 during minHold: level=%v", lvl)
 	}
 	// After minHold, two consecutive cool samples recover to L0.
-	if lvl, _, changed := ctrl2.Observe(now.Add(12*time.Second), PressureSnapshot{}); lvl != PressureL1 || changed {
+	if lvl, _, changed := ctrl2.Observe(now.Add(12*time.Second), pressureSnapshot{}); lvl != pressureL1 || changed {
 		t.Fatalf("first cool sample should not drop yet: level=%v changed=%v", lvl, changed)
 	}
-	if lvl, _, changed := ctrl2.Observe(now.Add(14*time.Second), PressureSnapshot{}); lvl != PressureL0 || !changed {
+	if lvl, _, changed := ctrl2.Observe(now.Add(14*time.Second), pressureSnapshot{}); lvl != pressureL0 || !changed {
 		t.Fatalf("second cool sample did not recover to L0: level=%v changed=%v", lvl, changed)
 	}
 
 	// Immediate hard foreground DB contention enters L2 on the first sample.
-	if lvl, metric, changed := ctrl2.Observe(now.Add(15*time.Second), PressureSnapshot{DBForegroundWaiting: 2}); lvl != PressureL2 || metric != "db_fg_wait" || !changed {
+	if lvl, metric, changed := ctrl2.Observe(now.Add(15*time.Second), pressureSnapshot{DBForegroundWaiting: 2}); lvl != pressureL2 || metric != "db_fg_wait" || !changed {
 		t.Fatalf("db_fg_wait did not immediately enter L2: level=%v metric=%q changed=%v", lvl, metric, changed)
 	}
 	// After minHoldL2 and two consecutive cool samples, L2 recovers cleanly to L0.
-	if lvl, _, _ := ctrl2.Observe(now.Add(21*time.Second), PressureSnapshot{}); lvl != PressureL2 {
+	if lvl, _, _ := ctrl2.Observe(now.Add(21*time.Second), pressureSnapshot{}); lvl != pressureL2 {
 		t.Fatalf("first cool sample from L2 dropped too early: %v", lvl)
 	}
-	if lvl, _, changed := ctrl2.Observe(now.Add(23*time.Second), PressureSnapshot{}); lvl != PressureL0 || !changed {
+	if lvl, _, changed := ctrl2.Observe(now.Add(23*time.Second), pressureSnapshot{}); lvl != pressureL0 || !changed {
 		t.Fatalf("second cool sample from L2 did not recover: level=%v changed=%v", lvl, changed)
 	}
 }
@@ -95,7 +95,7 @@ func TestProbeSystemPressureParsersAndDegradation(t *testing.T) {
 
 	// Missing or malformed files degrade safely to zero (L0).
 	missing := probeSystemPressureFiles(filepath.Join(dir, "missing-io"), filepath.Join(dir, "missing-cpu"), filepath.Join(dir, "missing-load"), 4)
-	if missing != (PressureSnapshot{}) {
+	if missing != (pressureSnapshot{}) {
 		t.Fatalf("missing procfs did not degrade to zero: %+v", missing)
 	}
 	if err := os.WriteFile(loadPath, []byte("not-a-number\n"), 0600); err != nil {
@@ -120,7 +120,7 @@ func TestPressureSingleSlowRequestNeverTriggersInfrastructureYield(t *testing.T)
 	ht.plan(true, map[string]string{"c1": "full"})
 	ht.run()
 
-	if ht.d.pressureCtrl().level != PressureL0 {
+	if ht.d.pressureCtrl().level != pressureL0 {
 		t.Fatalf("slow request alone changed pressure level to %v", ht.d.pressureCtrl().level)
 	}
 	st := ht.d.status(testSource)
@@ -144,20 +144,20 @@ func TestPressureL1StretchesIntervalAndRecovers(t *testing.T) {
 		pageCap: 10,
 	}
 
-	runWithPressure := func(snap PressureSnapshot) (time.Duration, sourceStatus) {
+	runWithPressure := func(snap pressureSnapshot) (time.Duration, sourceStatus) {
 		s := *src
 		s.calls, s.queries, s.pages = nil, nil, 0
 		ht := newHistoryTest(t, &s)
 		ht.cfg.Sources[0].Profile = historyProfileLocal
-		ht.pressureFn = func(context.Context) PressureSnapshot { return snap }
+		ht.pressureFn = func(context.Context) pressureSnapshot { return snap }
 		ht.plan(true, map[string]string{"c1": "full"})
 		start := ht.clock.Now()
 		ht.run()
 		return ht.clock.Now().Sub(start), ht.d.status(testSource)
 	}
 
-	baseDur, baseSt := runWithPressure(PressureSnapshot{})
-	l1Dur, l1St := runWithPressure(PressureSnapshot{DBForegroundUtilization: 70})
+	baseDur, baseSt := runWithPressure(pressureSnapshot{})
+	l1Dur, l1St := runWithPressure(pressureSnapshot{DBForegroundUtilization: 70})
 
 	if l1Dur <= baseDur+time.Second {
 		t.Fatalf("L1 pressure did not stretch pacing: base=%v l1=%v", baseDur, l1Dur)
@@ -191,17 +191,17 @@ func TestPressureL2YieldsInBoundedStepsNeverStopsAndAutoResumes(t *testing.T) {
 	var probes atomic.Int64
 	start := ht.clock.Now()
 	highUntil := start.Add(historyPauseMost + 10*time.Minute)
-	ht.pressureFn = func(context.Context) PressureSnapshot {
+	ht.pressureFn = func(context.Context) pressureSnapshot {
 		probes.Add(1)
 		if ht.clock.Now().Before(highUntil) {
-			return PressureSnapshot{DBForegroundWaiting: 3}
+			return pressureSnapshot{DBForegroundWaiting: 3}
 		}
-		return PressureSnapshot{}
+		return pressureSnapshot{}
 	}
 
 	var maxYieldStep time.Duration
 	ht.d.sleep = func(ctx context.Context, d time.Duration) error {
-		if ht.d.pressureCtrl().level == PressureL2 && d > maxYieldStep {
+		if ht.d.pressureCtrl().level == pressureL2 && d > maxYieldStep {
 			maxYieldStep = d
 		}
 		return ht.clock.Sleep(ctx, d)
@@ -240,8 +240,8 @@ func TestPressureL2YieldCancelsPromptlyOnContextCancelAndStop(t *testing.T) {
 		ht.plan(true, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		var steps atomic.Int32
-		ht.pressureFn = func(context.Context) PressureSnapshot {
-			return PressureSnapshot{ForegroundActive: 2}
+		ht.pressureFn = func(context.Context) pressureSnapshot {
+			return pressureSnapshot{ForegroundActive: 2}
 		}
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if steps.Add(1) == 2 {
@@ -266,8 +266,8 @@ func TestPressureL2YieldCancelsPromptlyOnContextCancelAndStop(t *testing.T) {
 		ht := newHistoryTest(t, src)
 		ht.plan(true, nil)
 		var steps atomic.Int32
-		ht.pressureFn = func(context.Context) PressureSnapshot {
-			return PressureSnapshot{DBPoolSaturatedDelta: 1}
+		ht.pressureFn = func(context.Context) pressureSnapshot {
+			return pressureSnapshot{DBPoolSaturatedDelta: 1}
 		}
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if steps.Add(1) == 2 {
@@ -300,8 +300,8 @@ func TestPressureYieldPreservesRateLimitAndResumeReset(t *testing.T) {
 		}
 		return history.HistoryPage{}, nil, false
 	}
-	ht.pressureFn = func(context.Context) PressureSnapshot {
-		return PressureSnapshot{IOFullAvg10: 6.0} // L1 mild pressure
+	ht.pressureFn = func(context.Context) pressureSnapshot {
+		return pressureSnapshot{IOFullAvg10: 6.0} // L1 mild pressure
 	}
 	start := ht.clock.Now()
 	ht.run()

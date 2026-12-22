@@ -9,34 +9,31 @@ import (
 	"time"
 )
 
-// PressureLevel is the graded infrastructure backpressure tier for cooperative
-// background yielding. Infrastructure pressure never stops the import
-// permanently; it only stretches pacing (L1) or yields in bounded cancellable
-// steps until host pressure recovers (L2).
-type PressureLevel int
-
+// Graded infrastructure backpressure tiers for cooperative background yielding.
+// Infrastructure pressure never stops the import permanently; it only stretches
+// pacing (L1) or yields in bounded cancellable steps until host pressure recovers (L2).
 const (
-	PressureL0 PressureLevel = 0 // Normal / low pressure: proceed at profile pace.
-	PressureL1 PressureLevel = 1 // Mild-to-moderate pressure: stretch request and batch gaps gently.
-	PressureL2 PressureLevel = 2 // High pressure or busy foreground: bounded cancellable yield window.
+	pressureL0 = 0 // Normal / low pressure: proceed at profile pace.
+	pressureL1 = 1 // Mild-to-moderate pressure: stretch request and batch gaps gently.
+	pressureL2 = 2 // High pressure or busy foreground: bounded cancellable yield window.
 )
 
-func (l PressureLevel) String() string {
+func pressureLevelName(l int) string {
 	switch l {
-	case PressureL1:
+	case pressureL1:
 		return "L1"
-	case PressureL2:
+	case pressureL2:
 		return "L2"
 	default:
 		return "L0"
 	}
 }
 
-// PressureSnapshot carries real infrastructure pressure indicators from the host
+// pressureSnapshot carries real infrastructure pressure indicators from the host
 // (database foreground pool contention, interactive foreground request count)
 // and/or local OS probes (Linux PSI IO/CPU stall averages and load average).
 // Request latency from a single slow route is intentionally never included.
-type PressureSnapshot struct {
+type pressureSnapshot struct {
 	DBForegroundWaiting     int64   // acquires currently waiting on the foreground DB pool
 	DBForegroundUtilization int     // 0-100 percentage of foreground DB pool acquired
 	DBPoolSaturatedDelta    int64   // newly observed pool saturation events since previous sample
@@ -48,22 +45,28 @@ type PressureSnapshot struct {
 	LoadPerCPU              float64 // 1-minute load average divided by CPU count
 }
 
-// PressureProvider is an optional Host capability returning live infrastructure
-// pressure indicators. Hosts that do not implement it degrade safely to local
+// HostPressureProvider is an optional Host capability reporting live host-level
+// pressure indicators (database foreground pool contention and active foreground
+// interactive requests). Hosts that do not implement it degrade safely to local
 // OS probing when available, or L0 when unavailable.
-type PressureProvider interface {
-	PressureSnapshot(ctx context.Context) PressureSnapshot
+type HostPressureProvider interface {
+	HostPressureReadings(ctx context.Context) (fgWaiting int64, fgUtil int, saturatedDelta int64, lockContentionDelta int64, fgActive int64, active bool)
 }
 
-// ProbeSystemPressure reads lightweight local OS pressure indicators from Linux
+// pressureSnapshotProvider is an internal test seam returning a complete snapshot directly.
+type pressureSnapshotProvider interface {
+	pressureSnapshot(ctx context.Context) pressureSnapshot
+}
+
+// probeSystemPressure reads lightweight local OS pressure indicators from Linux
 // procfs (/proc/pressure/io, /proc/pressure/cpu, /proc/loadavg). Missing or
 // unreadable files degrade cleanly to zero (L0) on non-Linux or restricted hosts.
-func ProbeSystemPressure(_ context.Context) PressureSnapshot {
+func probeSystemPressure(_ context.Context) pressureSnapshot {
 	return probeSystemPressureFiles("/proc/pressure/io", "/proc/pressure/cpu", "/proc/loadavg", max(runtime.NumCPU(), 1))
 }
 
-func probeSystemPressureFiles(ioPath, cpuPath, loadPath string, numCPU int) PressureSnapshot {
-	var snap PressureSnapshot
+func probeSystemPressureFiles(ioPath, cpuPath, loadPath string, numCPU int) pressureSnapshot {
+	var snap pressureSnapshot
 	if raw, err := os.ReadFile(ioPath); err == nil {
 		snap.IOSomeAvg10, snap.IOFullAvg10 = parsePSIAvg10(raw)
 	}
@@ -152,7 +155,7 @@ func defaultPressurePolicy() pressurePolicy {
 
 type pressureController struct {
 	policy     pressurePolicy
-	level      PressureLevel
+	level      int
 	metric     string
 	upStreak   int
 	downStreak int
@@ -175,96 +178,96 @@ func newPressureController(p pressurePolicy) *pressureController {
 	return &pressureController{policy: p}
 }
 
-func (c *pressureController) holdFor(level PressureLevel) time.Duration {
+func (c *pressureController) holdFor(level int) time.Duration {
 	switch level {
-	case PressureL2:
+	case pressureL2:
 		return c.policy.minHoldL2
-	case PressureL1:
+	case pressureL1:
 		return c.policy.minHoldL1
 	default:
 		return 0
 	}
 }
 
-// classifyPressure maps a PressureSnapshot to a raw PressureLevel using a
+// classifyPressure maps a pressureSnapshot to a raw int using a
 // hysteresis hold band relative to current so metrics hovering near a boundary
 // do not oscillate. Hard active contention (foreground DB waiters, saturation,
 // lock contention, concurrent foreground burst) sets immediate=true.
-func classifyPressure(s PressureSnapshot, current PressureLevel) (PressureLevel, bool, string) {
+func classifyPressure(s pressureSnapshot, current int) (int, bool, string) {
 	// Immediate hard foreground contention signals: yield without debounce delay.
 	switch {
 	case s.DBForegroundWaiting > 0:
-		return PressureL2, true, "db_fg_wait"
+		return pressureL2, true, "db_fg_wait"
 	case s.DBPoolSaturatedDelta > 0:
-		return PressureL2, true, "db_pool_saturated"
+		return pressureL2, true, "db_pool_saturated"
 	case s.DBLockContentionDelta > 0:
-		return PressureL2, true, "db_lock_contention"
+		return pressureL2, true, "db_lock_contention"
 	case s.ForegroundActive >= 2:
-		return PressureL2, true, "fg_active"
+		return pressureL2, true, "fg_active"
 	}
 
 	// Gradual L2 signals (entry thresholds).
 	switch {
 	case s.DBForegroundUtilization >= 85:
-		return PressureL2, false, "db_fg_util"
+		return pressureL2, false, "db_fg_util"
 	case s.ForegroundActive >= 1 && (s.DBForegroundUtilization >= 50 || s.IOSomeAvg10 >= 10 || s.LoadPerCPU >= 0.7):
-		return PressureL2, false, "fg_busy_load"
+		return pressureL2, false, "fg_busy_load"
 	case s.IOFullAvg10 >= 15 || s.IOSomeAvg10 >= 40:
-		return PressureL2, false, "io_psi"
+		return pressureL2, false, "io_psi"
 	case s.CPUSomeAvg10 >= 50:
-		return PressureL2, false, "cpu_psi"
+		return pressureL2, false, "cpu_psi"
 	case s.LoadPerCPU >= 1.5:
-		return PressureL2, false, "load"
+		return pressureL2, false, "load"
 	}
 
 	// L2 hysteresis hold band (only applies when already in L2).
-	if current == PressureL2 {
+	if current == pressureL2 {
 		switch {
 		case s.DBForegroundUtilization >= 75:
-			return PressureL2, false, "db_fg_util"
+			return pressureL2, false, "db_fg_util"
 		case s.IOFullAvg10 >= 10 || s.IOSomeAvg10 >= 30:
-			return PressureL2, false, "io_psi"
+			return pressureL2, false, "io_psi"
 		case s.CPUSomeAvg10 >= 40:
-			return PressureL2, false, "cpu_psi"
+			return pressureL2, false, "cpu_psi"
 		case s.LoadPerCPU >= 1.25:
-			return PressureL2, false, "load"
+			return pressureL2, false, "load"
 		}
 	}
 
 	// Gradual L1 signals (entry thresholds).
 	switch {
 	case s.DBForegroundUtilization >= 60:
-		return PressureL1, false, "db_fg_util"
+		return pressureL1, false, "db_fg_util"
 	case s.ForegroundActive >= 1:
-		return PressureL1, false, "fg_active"
+		return pressureL1, false, "fg_active"
 	case s.IOFullAvg10 >= 5 || s.IOSomeAvg10 >= 15:
-		return PressureL1, false, "io_psi"
+		return pressureL1, false, "io_psi"
 	case s.CPUSomeAvg10 >= 20:
-		return PressureL1, false, "cpu_psi"
+		return pressureL1, false, "cpu_psi"
 	case s.LoadPerCPU >= 0.85:
-		return PressureL1, false, "load"
+		return pressureL1, false, "load"
 	}
 
 	// L1 hysteresis hold band (only applies when already in L1 or L2).
-	if current >= PressureL1 {
+	if current >= pressureL1 {
 		switch {
 		case s.DBForegroundUtilization >= 45:
-			return PressureL1, false, "db_fg_util"
+			return pressureL1, false, "db_fg_util"
 		case s.IOFullAvg10 >= 3 || s.IOSomeAvg10 >= 10:
-			return PressureL1, false, "io_psi"
+			return pressureL1, false, "io_psi"
 		case s.CPUSomeAvg10 >= 12:
-			return PressureL1, false, "cpu_psi"
+			return pressureL1, false, "cpu_psi"
 		case s.LoadPerCPU >= 0.65:
-			return PressureL1, false, "load"
+			return pressureL1, false, "load"
 		}
 	}
 
-	return PressureL0, false, ""
+	return pressureL0, false, ""
 }
 
 // Observe applies debounce and hysteresis to a new infrastructure snapshot and
 // returns the effective level, triggering metric family, and whether the level changed.
-func (c *pressureController) Observe(now time.Time, snap PressureSnapshot) (PressureLevel, string, bool) {
+func (c *pressureController) Observe(now time.Time, snap pressureSnapshot) (int, string, bool) {
 	raw, immediate, metric := classifyPressure(snap, c.level)
 	switch {
 	case raw > c.level:
@@ -296,7 +299,7 @@ func (c *pressureController) Observe(now time.Time, snap PressureSnapshot) (Pres
 		c.downStreak++
 		if c.downStreak >= c.policy.recoverSamples {
 			c.level, c.metric, c.downStreak = raw, metric, 0
-			if c.level > PressureL0 {
+			if c.level > pressureL0 {
 				c.holdUntil = now.Add(c.holdFor(c.level))
 			} else {
 				c.holdUntil = time.Time{}
@@ -316,41 +319,41 @@ func (d *historyDriver) pressureCtrl() *pressureController {
 
 // samplePressure probes the host/system pressure source, updates the graded
 // controller, and records transitions in status.json and the event log.
-func (d *historyDriver) samplePressure(ctx context.Context) (PressureLevel, string) {
+func (d *historyDriver) samplePressure(ctx context.Context) (int, string) {
 	if d.pressureProbe == nil {
-		return PressureL0, ""
+		return pressureL0, ""
 	}
 	ctrl := d.pressureCtrl()
 	snap := d.pressureProbe(ctx)
 	level, metric, changed := ctrl.Observe(d.now(), snap)
 	if changed {
 		d.recordPressureState(level, metric)
-		if level == PressureL0 {
-			d.log(logLine{Event: "pressure", historyReason: NewReason("pressure_recovered", "level", level.String())})
+		if level == pressureL0 {
+			d.log(logLine{Event: "pressure", historyReason: NewReason("pressure_recovered", "level", pressureLevelName(level))})
 		} else {
-			d.log(logLine{Event: "pressure", historyReason: NewReason("pressure_yield", "level", level.String(), "metric", metric)})
+			d.log(logLine{Event: "pressure", historyReason: NewReason("pressure_yield", "level", pressureLevelName(level), "metric", metric)})
 		}
 	}
 	return level, metric
 }
 
-func (d *historyDriver) recordPressureState(level PressureLevel, metric string) {
+func (d *historyDriver) recordPressureState(level int, metric string) {
 	if d.source == "" {
 		return
 	}
 	d.setStatus(d.source, func(st *sourceStatus) {
-		if level == PressureL0 {
+		if level == pressureL0 {
 			st.PressureLevel, st.PressureReason = "", ""
 		} else {
-			st.PressureLevel, st.PressureReason = level.String(), metric
+			st.PressureLevel, st.PressureReason = pressureLevelName(level), metric
 		}
 	})
 }
 
 // pressureExtraDelay computes the additional gentle inter-call delay under L1
 // pressure without mutating pacer.mult or exceeding the pacer's interval cap.
-func (d *historyDriver) pressureExtraDelay(pc *historyPacer, base time.Duration, level PressureLevel) time.Duration {
-	if level != PressureL1 || pc == nil {
+func (d *historyDriver) pressureExtraDelay(pc *historyPacer, base time.Duration, level int) time.Duration {
+	if level != pressureL1 || pc == nil {
 		return 0
 	}
 	pol := d.pressureCtrl().policy
@@ -375,8 +378,8 @@ func (d *historyDriver) pressureExtraDelay(pc *historyPacer, base time.Duration,
 }
 
 // pressureBatchGap returns the gentle inter-batch yield breather under L1 pressure.
-func (d *historyDriver) pressureBatchGap(level PressureLevel) time.Duration {
-	if level != PressureL1 {
+func (d *historyDriver) pressureBatchGap(level int) time.Duration {
+	if level != pressureL1 {
 		return 0
 	}
 	return d.pressureCtrl().policy.l1BatchGap
@@ -390,7 +393,7 @@ func (d *historyDriver) yieldUnderPressure(ctx context.Context) (yielded bool, s
 		return false, false, nil
 	}
 	level, _ := d.samplePressure(ctx)
-	if level < PressureL2 {
+	if level < pressureL2 {
 		return false, false, nil
 	}
 	pol := d.pressureCtrl().policy
@@ -402,14 +405,14 @@ func (d *historyDriver) yieldUnderPressure(ctx context.Context) (yielded bool, s
 		left := windowEnd.Sub(d.now())
 		if left <= 0 {
 			level, _ = d.samplePressure(ctx)
-			return true, level >= PressureL2, nil
+			return true, level >= pressureL2, nil
 		}
 		step := min(left, pol.l2Step)
 		if err := d.sleep(ctx, step); err != nil {
 			return true, true, err
 		}
 		level, _ = d.samplePressure(ctx)
-		if level < PressureL2 {
+		if level < pressureL2 {
 			return true, false, nil
 		}
 	}

@@ -353,7 +353,7 @@ type historyWork struct {
 func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) (retErr error) {
 	d.source, d.info, d.halted, d.pausedSince, d.lastOK = src.Name, info, nil, time.Time{}, false
 	d.sourceCfg = src
-	d.pageOverride = src.PageLimit            // The first window can be planned before the first gate.
+	d.pageOverride = src.PageLimit // The first window can be planned before the first gate.
 	d.cursorBatchLimit = cursorBatchLimit(src)
 	d.runLast = normalizeRunLast(src.RunLast) // so is the first pick, and nothing carries over from another source
 	d.deferChats = normalizeChatList(src.DeferChats)
@@ -523,7 +523,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			hadPersistedAnchor = true
 			d.setStatus(src.Name, func(st *sourceStatus) { st.CursorBatchAnchor = anchor })
 		}
-		if level, _ := d.samplePressure(ctx); level == PressureL1 {
+		if level, _ := d.samplePressure(ctx); level == pressureL1 {
 			if gap := d.pressureBatchGap(level); gap > 0 {
 				if err := d.wait(ctx, nil, gap, "", historyReason{}); err != nil {
 					return err

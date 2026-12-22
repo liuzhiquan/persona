@@ -98,8 +98,8 @@ type kbState struct {
 	history          kbHistoryShared   // the history import's loop (kbhistory_service.go; the import is the knowledge-history module's)
 	foregroundActive atomic.Int64      // active foreground KB HTTP/RPC requests for cooperative background yielding
 	selection        kbSelectionState  // what is brought in and kept (kb_selection.go)
-	organizing kbOrganizingState // the organizing switch and its limits (kb_organizing_settings.go)
-	pacing     kbPacingState     // the rewrite pacing (kb_pacing.go)
+	organizing       kbOrganizingState // the organizing switch and its limits (kb_organizing_settings.go)
+	pacing           kbPacingState     // the rewrite pacing (kb_pacing.go)
 }
 
 // Opened is the open knowledge base and the hub's settings it was opened with.

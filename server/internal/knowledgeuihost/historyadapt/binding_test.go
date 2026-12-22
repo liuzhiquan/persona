@@ -196,33 +196,28 @@ func (p *pressureHostStub) HostPressure(context.Context) (int64, int, int64, int
 	return p.fgWaiting, p.fgUtil, p.satTotal, p.lockTotal, p.fgActive
 }
 
-func TestSourcePressureSnapshotTracksDeltasAndSystemProbe(t *testing.T) {
-	// Without HostPressure, the adapter degrades cleanly to L0/zero.
-	if got := (source{Host: fakeHost{}}).PressureSnapshot(t.Context()); got != (kbhistory.PressureSnapshot{}) {
-		t.Fatalf("without hostPressureSource got %+v, want zero", got)
+func TestSourceHostPressureReadingsTracksDeltas(t *testing.T) {
+	// Without HostPressure, the adapter degrades cleanly to inactive/zero.
+	if w, u, s, l, a, active := (source{Host: fakeHost{}}).HostPressureReadings(t.Context()); active || w != 0 || u != 0 || s != 0 || l != 0 || a != 0 {
+		t.Fatalf("without hostPressureSource got (%d,%d,%d,%d,%d,%v), want all zero/false", w, u, s, l, a, active)
 	}
 
 	h := &pressureHostStub{fgWaiting: 0, fgUtil: 65, satTotal: 10, lockTotal: 4, fgActive: 1}
 	s := source{
 		Host:     h,
 		pressure: &pressureTracker{},
-		sysProbe: func(context.Context) kbhistory.PressureSnapshot {
-			return kbhistory.PressureSnapshot{IOFullAvg10: 7.5, IOSomeAvg10: 18.0, LoadPerCPU: 0.9}
-		},
 	}
-	first := s.PressureSnapshot(t.Context())
-	if first.DBPoolSaturatedDelta != 0 || first.DBLockContentionDelta != 0 ||
-		first.DBForegroundUtilization != 65 || first.ForegroundActive != 1 ||
-		first.IOFullAvg10 != 7.5 || first.IOSomeAvg10 != 18.0 || first.LoadPerCPU != 0.9 {
-		t.Fatalf("first snapshot = %+v", first)
+	w, u, satDelta, lockDelta, activeFg, ok := s.HostPressureReadings(t.Context())
+	if !ok || w != 0 || u != 65 || satDelta != 0 || lockDelta != 0 || activeFg != 1 {
+		t.Fatalf("first readings = (%d,%d,%d,%d,%d,%v)", w, u, satDelta, lockDelta, activeFg, ok)
 	}
 
 	h.fgWaiting = 2
 	h.satTotal = 13
 	h.lockTotal = 5
 	h.fgActive = 3
-	second := s.PressureSnapshot(t.Context())
-	if second.DBForegroundWaiting != 2 || second.DBPoolSaturatedDelta != 3 || second.DBLockContentionDelta != 1 || second.ForegroundActive != 3 {
-		t.Fatalf("second snapshot = %+v", second)
+	w, u, satDelta, lockDelta, activeFg, ok = s.HostPressureReadings(t.Context())
+	if !ok || w != 2 || u != 65 || satDelta != 3 || lockDelta != 1 || activeFg != 3 {
+		t.Fatalf("second readings = (%d,%d,%d,%d,%d,%v)", w, u, satDelta, lockDelta, activeFg, ok)
 	}
 }
