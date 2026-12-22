@@ -155,23 +155,37 @@ func KeepInFlight[S any](b *Book, fresh, live S, merge func(base, target, cur S)
 //
 // Because live is untouched until the compare-and-set write and writer lease fence
 // succeed, concurrent drainers cannot observe an uncommitted message, and definite
-// failures leave live unchanged. On an uncertain write error, onUncertain runs under
-// mu before releasing the stripe lock so the caller forces a reload from the store.
+// failures leave live unchanged. On an uncertain write error (when durable is true),
+// *loaded is cleared under mu before releasing the stripe lock so the caller forces
+// a reload from the store. If rows are not ready and fallback is non-nil, fallback
+// runs under mu and applies the same uncertain-write rule.
 func AdmitUnlocked[S any](
 	ctx context.Context,
 	b *Book,
 	mu sync.Locker,
 	live, persisted *S,
+	loaded *bool,
 	conv string,
-	loaded func() bool,
-	onUncertain func(),
-	stage func(S) (base, cand S),
+	durable bool,
+	clone func(S) S,
+	apply func(*S),
 	merge func(base, target, cur S) S,
+	fallback func(context.Context) error,
 ) error {
-	if !b.Ready() {
-		return ErrNotReady
+	runFallback := func() error {
+		if fallback == nil {
+			return ErrNotReady
+		}
+		err := fallback(ctx)
+		if err != nil && durable && IsUncertainWriteError(err) {
+			*loaded = false
+		}
+		return err
 	}
-	if !loaded() {
+	if !b.Ready() {
+		return runFallback()
+	}
+	if !*loaded {
 		return ErrReloaded
 	}
 	b.mu.Lock()
@@ -194,10 +208,11 @@ func AdmitUnlocked[S any](
 	for range attempts {
 		mu.Lock()
 		muHeld = true
-		if !loaded() || b.epochNow() != epoch {
+		if !*loaded || b.epochNow() != epoch {
 			return ErrReloaded
 		}
-		stageBase, cand := stage(*live)
+		stageBase, cand := clone(*live), clone(*live)
+		apply(&cand)
 		candRaw, serr := section(&cand, conv)
 		if serr != nil {
 			return serr
@@ -210,7 +225,9 @@ func AdmitUnlocked[S any](
 		ioEpoch, ioInvGen := b.epoch, b.invalidateGen
 		b.mu.Unlock()
 		if !ready {
-			return ErrNotReady
+			lock.Unlock()
+			lockHeld = false
+			return runFallback()
 		}
 		if ioEpoch != epoch {
 			return ErrReloaded
@@ -220,12 +237,10 @@ func AdmitUnlocked[S any](
 
 		nextRev, saved, err := s.CompareSettingRevision(ctx, key, old.rev, json.RawMessage(candVal))
 		if err != nil {
-			if IsUncertainWriteError(err) {
+			if durable && IsUncertainWriteError(err) {
 				mu.Lock()
 				muHeld = true
-				if onUncertain != nil {
-					onUncertain()
-				}
+				*loaded = false
 			}
 			return err
 		}
@@ -254,7 +269,7 @@ func AdmitUnlocked[S any](
 				}
 			}
 			b.mu.Unlock()
-			if nowEpoch != epoch || !loaded() {
+			if nowEpoch != epoch || !*loaded {
 				return ErrReloaded
 			}
 			if freshRev > prevRev {
@@ -281,8 +296,8 @@ func AdmitUnlocked[S any](
 		}
 		b.mu.Unlock()
 		if nowEpoch != epoch {
-			if existing.rev < nextRev && onUncertain != nil {
-				onUncertain()
+			if existing.rev < nextRev {
+				*loaded = false
 			}
 			return nil
 		}
@@ -297,7 +312,7 @@ func AdmitUnlocked[S any](
 			ferr := b.flushLocked(ctx, key, func() (json.RawMessage, bool) {
 				mu.Lock()
 				defer mu.Unlock()
-				if !loaded() || b.epochNow() != epoch {
+				if !*loaded || b.epochNow() != epoch {
 					return nil, false
 				}
 				raw, rerr := section(live, conv)
@@ -306,12 +321,10 @@ func AdmitUnlocked[S any](
 				}
 				return raw, rerr == nil
 			})
-			if ferr != nil && IsUncertainWriteError(ferr) {
+			if ferr != nil && durable && IsUncertainWriteError(ferr) {
 				mu.Lock()
 				muHeld = true
-				if onUncertain != nil {
-					onUncertain()
-				}
+				*loaded = false
 			}
 			return ferr
 		}

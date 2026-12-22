@@ -297,20 +297,16 @@ func TestAdmitUnlockedDoesNotExposeBeforeCommitAndHandlesWriterLeaseLost(t *test
 
 	var mu sync.Mutex
 	loaded := true
-	uncertainCalled := false
 	done := make(chan error, 1)
 	go func() {
 		mu.Lock()
 		defer mu.Unlock()
-		done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, "conv-a",
-			func() bool { return loaded },
-			func() { uncertainCalled = true; loaded = false },
-			func(cur testDoc) (testDoc, testDoc) {
-				base, cand := cloneTestDoc(cur), cloneTestDoc(cur)
+		done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
 				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "uncommitted"})
-				return base, cand
 			},
-			mergeTestDocDelta)
+			mergeTestDocDelta, nil)
 	}()
 
 	<-entered
@@ -327,8 +323,8 @@ func TestAdmitUnlockedDoesNotExposeBeforeCommitAndHandlesWriterLeaseLost(t *test
 	if !errors.Is(err, db.ErrWriterLeaseLost) {
 		t.Fatalf("err = %v, want ErrWriterLeaseLost", err)
 	}
-	if uncertainCalled || !loaded {
-		t.Fatalf("ErrWriterLeaseLost should not mark state uncertain: uncertainCalled=%v loaded=%v", uncertainCalled, loaded)
+	if !loaded {
+		t.Fatalf("ErrWriterLeaseLost should not mark state uncertain: loaded=%v", loaded)
 	}
 	if len(live.Queue["conv-a"]) != 1 || live.Queue["conv-a"][0].OnceID != "m0" {
 		t.Fatalf("failed lease write mutated live: %+v", live.Queue["conv-a"])
@@ -346,13 +342,11 @@ func TestAdmitUnlockedDistinguishesRollbackFromUncertainTimeoutAndConflict(t *te
 		var mu sync.Mutex
 		loaded := true
 		mu.Lock()
-		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, "conv-a",
-			func() bool { return loaded }, func() { loaded = false },
-			func(cur testDoc) (testDoc, testDoc) {
-				base, cand := cloneTestDoc(cur), cloneTestDoc(cur)
+		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
 				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "rolled-back"})
-				return base, cand
-			}, mergeTestDocDelta)
+			}, mergeTestDocDelta, nil)
 		mu.Unlock()
 		if !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("err = %v, want io.ErrUnexpectedEOF", err)
@@ -377,13 +371,11 @@ func TestAdmitUnlockedDistinguishesRollbackFromUncertainTimeoutAndConflict(t *te
 		var mu sync.Mutex
 		loaded := true
 		mu.Lock()
-		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, "conv-a",
-			func() bool { return loaded }, func() { loaded = false },
-			func(cur testDoc) (testDoc, testDoc) {
-				base, cand := cloneTestDoc(cur), cloneTestDoc(cur)
+		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
 				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "committed-on-db"})
-				return base, cand
-			}, mergeTestDocDelta)
+			}, mergeTestDocDelta, nil)
 		mu.Unlock()
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
@@ -411,13 +403,11 @@ func TestAdmitUnlockedDistinguishesRollbackFromUncertainTimeoutAndConflict(t *te
 		var mu sync.Mutex
 		loaded := true
 		mu.Lock()
-		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, "conv-a",
-			func() bool { return loaded }, func() { loaded = false },
-			func(cur testDoc) (testDoc, testDoc) {
-				base, cand := cloneTestDoc(cur), cloneTestDoc(cur)
+		err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
 				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "conflict"})
-				return base, cand
-			}, mergeTestDocDelta)
+			}, mergeTestDocDelta, nil)
 		mu.Unlock()
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("err = %v, want ErrConflict", err)
@@ -444,14 +434,13 @@ func TestAdmitUnlockedMergesExternalDBWriteOnConflict(t *testing.T) {
 	})
 
 	var mu sync.Mutex
+	loaded := true
 	mu.Lock()
-	err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, "conv-a",
-		func() bool { return true }, func() {},
-		func(cur testDoc) (testDoc, testDoc) {
-			base, cand := cloneTestDoc(cur), cloneTestDoc(cur)
+	err := AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+		cloneTestDoc,
+		func(cand *testDoc) {
 			cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "local"})
-			return base, cand
-		}, mergeTestDocDelta)
+		}, mergeTestDocDelta, nil)
 	mu.Unlock()
 	if err != nil {
 		t.Fatalf("AdmitUnlocked: %v", err)

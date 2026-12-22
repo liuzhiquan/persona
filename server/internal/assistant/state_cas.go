@@ -157,9 +157,7 @@ func (s *Service) commitRelayWithLocked(ctx context.Context, savedLater map[stri
 	}
 	saved, newRev, err := reconcile.RunSettingCAS(ctx, cas, relayKey, maxSettingCASAttempts, b.rev, initial, s.observeStoreWriteErr, func(fresh relayState) (relayState, error) {
 		normalizeRelayStateMaps(&fresh)
-		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, func(base, target, cur relayState) relayState {
-			return mergeRelayStateDelta(base, target, cur, b.draining)
-		})
+		fresh = relayrows.KeepInFlight(&b.rows, fresh, b.st, b.mergeDelta)
 		if ls != nil {
 			if len(fresh.Later) > 0 || len(fresh.LaterSends) > 0 {
 				var err error
@@ -207,32 +205,25 @@ func (s *Service) saveRelayRowsLocked(ids ...string) {
 	}
 }
 
+func (b *relayBook) mergeDelta(base, target, cur relayState) relayState {
+	return mergeRelayStateDelta(base, target, cur, b.draining)
+}
+
 // admitRelayRowsLocked queues a conversation_send and persists it without holding up other conversations.
 func (s *Service) admitRelayRowsLocked(to, from string, durable bool, apply func(*relayState)) (int, error) {
 	b, bound := &s.relays, s.boundWriterLease()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.runCtx()), relayWriteTimeout)
 	defer cancel()
 	staged := 0
-	err := relayrows.AdmitUnlocked(ctx, &b.rows, &b.mu, &b.st, &b.persisted, to,
-		func() bool { return b.loaded }, func() { b.loaded = false },
-		func(cur relayState) (relayState, relayState) {
-			base, next := cloneRelayState(cur), cloneRelayState(cur)
-			apply(&next)
-			staged = len(next.Queue[to])
-			return base, next
-		},
-		func(base, target, cur relayState) relayState {
-			return mergeRelayStateDelta(base, target, cur, b.draining)
+	err := relayrows.AdmitUnlocked(ctx, &b.rows, &b.mu, &b.st, &b.persisted, &b.loaded, to, durable,
+		cloneRelayState, func(rs *relayState) { apply(rs); staged = len(rs.Queue[to]) }, b.mergeDelta,
+		func(ctx context.Context) error {
+			_, err := s.commitRelayUpdateLocked(ctx, apply)
+			if err == nil {
+				b.retry.Clear()
+			}
+			return err
 		})
-	if errors.Is(err, relayrows.ErrNotReady) {
-		if _, err = s.commitRelayUpdateLocked(ctx, apply); err == nil {
-			b.retry.Clear()
-			return len(b.st.Queue[to]), nil
-		}
-		if durable && relayrows.IsUncertainWriteError(err) {
-			b.loaded = false
-		}
-	}
 	if err == nil {
 		if from != "" && from != to {
 			s.saveRelayRowsLocked(from) // the message is stored: the sender's wake time can follow
