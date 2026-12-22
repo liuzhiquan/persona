@@ -1157,19 +1157,6 @@ func (s *writeFailRelayStore) PutSetting(ctx context.Context, key string, v any)
 	}
 	return s.Store.PutSetting(ctx, key, v)
 }
-func TestRelocateSaveFailureRollsBack(t *testing.T) {
-	st := &writeFailRelayStore{Store: newFleetMem()}
-	e := newRouteEnv(t, st, true)
-	msg := relayMsg{Card: "ix_relocate_save", Tool: cardAgentPermission, From: cardAgentPermission, At: time.Now().UTC()}
-	if _, err := e.s.queueRelayDurable("a", msg); err != nil {
-		t.Fatal(err)
-	}
-	st.fail.Store(true)
-	ok := e.s.relocateQueuedRelay("a", "b", msg)
-	failIf(t, ok, "relocate reported success despite save failure")
-	failIf(t, !queueHasCard(e.s, "a", "ix_relocate_save"), "source queue lost the msg: %+v", queuedRelays(e.s, "a"))
-	failIf(t, len(queuedRelays(e.s, "b")) != 0, "target queue got a rolled-back msg: %+v", queuedRelays(e.s, "b"))
-}
 func TestSweepWindowMigratesLiveWake(t *testing.T) {
 	e, ix, head, now := quietMigrationEnv(t, false)
 	queueRelayTo(e, "bg1", head)

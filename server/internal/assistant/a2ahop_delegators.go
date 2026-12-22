@@ -57,9 +57,6 @@ func (s *Service) a2aSave(ctx context.Context, st a2aStore, t *a2aTask) error {
 func (s *Service) a2aValidateSendOpts(ctx context.Context, c a2aCaller, opts a2aSendOpts) (a2aSendOpts, error) {
 	return s.a2aHop.A2AValidateSendOpts(ctx, c, opts)
 }
-func (s *Service) ensureSpaceWorkdir(ctx context.Context, dev Device, space string, cwd string) error {
-	return s.a2aHop.EnsureSpaceWorkdir(ctx, dev, space, cwd)
-}
 func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id string, contextID string, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {
 	return s.a2aHop.A2AStart(ctx, st, cfg, c, to, id, contextID, text, wake, launch, sendOpts...)
 }
@@ -89,9 +86,6 @@ func (s *Service) a2aRecipientIdle(ctx context.Context, ref a2aRef) {
 func (s *Service) a2aProcess(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, t *a2aTask) error {
 	return s.a2aHop.A2AProcess(ctx, st, cfg, t)
 }
-func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, t *a2aTask, i int, to a2aRef, from a2aRef) (bool, error) {
-	return s.a2aHop.A2ADeliver(ctx, st, cfg, t, i, to, from)
-}
 func (s *Service) budgetA2AReceipt(ctx context.Context, t *a2aTask, e *a2aEvent, to a2aRef, from a2aRef) (string, error) {
 	return s.a2aHop.BudgetA2AReceipt(ctx, t, e, to, from)
 }
@@ -118,9 +112,6 @@ func (s *Service) a2aOwnerTurnActive(sessionID string, now time.Time) bool {
 }
 func (s *Service) a2aCheckHop(ctx context.Context, from a2aRef, to a2aRef) (int, bool, error) {
 	return s.a2aHop.A2ACheckHop(ctx, from, to)
-}
-func (s *Service) a2aAssistantWakeModel(ctx context.Context, machine string, sid string, params map[string]any) error {
-	return s.a2aHop.A2AAssistantWakeModel(ctx, machine, sid, params)
 }
 func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to a2aRef, from a2aRef, sess proto.Session) {
 	s.a2aHop.A2AHoldInTurn(ctx, t, i, to, from, sess)

@@ -647,52 +647,6 @@ func (s *Service) goneCardDestinations(ctx context.Context, fallback, exclude st
 	return out
 }
 
-// relocateQueuedRelay moves exactly msg (by relayMsgID) from from's queue to to's after a late repoint; false if a concurrent migration already moved it (no duplicate append) or the durable save failed (in-memory mutation rolled back).
-func (s *Service) relocateQueuedRelay(from, to string, msg relayMsg) bool {
-	if from == "" || to == "" || from == to {
-		return false
-	}
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	id := relayMsgID(from, msg)
-	q := b.st.Queue[from]
-	idx := slices.IndexFunc(q, func(m relayMsg) bool { return relayMsgID(from, m) == id })
-	if idx < 0 {
-		return false
-	}
-	moved := q[idx]
-	b.st.Queue[from] = append(q[:idx], q[idx+1:]...)
-	if len(b.st.Queue[from]) == 0 {
-		delete(b.st.Queue, from)
-	}
-	toID := relayMsgID(to, moved)
-	appended := false
-	if !slices.ContainsFunc(b.st.Queue[to], func(m relayMsg) bool { return relayMsgID(to, m) == toID }) {
-		b.st.Queue[to] = append(b.st.Queue[to], moved)
-		appended = true
-	}
-	if err := s.saveRelayLocked(); err != nil {
-		// Durable write failed: undo both in-memory moves so the caller keeps the wake on the live rung.
-		if appended {
-			tq := b.st.Queue[to]
-			if ti := slices.IndexFunc(tq, func(m relayMsg) bool { return relayMsgID(to, m) == toID }); ti >= 0 {
-				b.st.Queue[to] = append(tq[:ti], tq[ti+1:]...)
-				if len(b.st.Queue[to]) == 0 {
-					delete(b.st.Queue, to)
-				}
-			}
-		}
-		sq := b.st.Queue[from]
-		restored := append(sq, relayMsg{})
-		copy(restored[idx+1:], restored[idx:])
-		restored[idx] = moved
-		b.st.Queue[from] = restored
-		return false
-	}
-	return true
-}
-
 // syncGoneBackgroundCardRoutes repoints routes naming gone old to to (usually Main) with migration; only standalone Inbox cards move; except is the exact deferred occurrence.
 func (s *Service) syncGoneBackgroundCardRoutes(old, to string, except ...goneCardOccurrence) int {
 	if old == "" || to == "" || old == to {

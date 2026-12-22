@@ -47,9 +47,6 @@ func acquireManagerWriterLease(ctx context.Context, store managerWriterLeaseStor
 func startWriterLeaseRenewal(ctx context.Context, store managerWriterLeaseStore, lease *db.ManagerWriterLease, ttl time.Duration, onLost func(), logf func(string, ...any)) (func(), *dbpools.WriterLeaseFence) {
 	return dbpools.RenewWriterLease(ctx, store.RenewManagerWriterLease, store.ReclaimManagerWriterLease, lease, cmp.Or(ttl, defaultWriterLeaseTTL), onLost, logf)
 }
-func releaseManagerWriterLease(store managerWriterLeaseStore, lease *db.ManagerWriterLease, logf func(string, ...any)) {
-	dbpools.ReleaseWriterLease(store, lease, defaultWriterLeaseReleaseTimeout, logf)
-}
 func (s *Service) setWriterLeaseLostHandler(fn func()) { s.writerLease.SetOnLost(fn) }
 func (s *Service) boundWriterLease() *db.ManagerWriterLease {
 	if store, ok := s.store().(managerWriterLeaseStore); ok {

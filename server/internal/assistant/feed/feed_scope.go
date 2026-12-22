@@ -101,9 +101,9 @@ type ExtBriefBody struct {
 // shown, and which of the task cards worked out from them. One read (TodosHidden) decides every to-do the items, their
 // message cards, the plans and the digest rows name; a plan is judged as it is now and as its item keeps it. P is a
 // plan as the caller keeps it, which a plan card's body decodes into, and tasks reads a plan's tasks: their to-dos and
-// directories, false for no plan. withParents is a plan whose tasks name only the parents shown tells, which it is asked
+// directories, false for no plan. naming is a plan whose tasks name only the to-dos shown tells, which it is asked
 // of each.
-func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwire.FeedItem, plans map[string]P, tasks func(P) (todos, dirs []string, ok bool), withParents func(p P, shown func(todo string) bool) P) ([]assistantwire.FeedItem, map[string]P, func(assistantwire.TaskCard) bool) {
+func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwire.FeedItem, plans map[string]P, tasks func(P) (todos, dirs []string, ok bool), naming func(p P, shown func(todo string) bool) P) ([]assistantwire.FeedItem, map[string]P, func(assistantwire.TaskCard) bool) {
 	aboutTodo := func(it assistantwire.FeedItem) bool {
 		return slices.Contains(todoFeedKinds, it.Kind) || it.Kind == feedNotice && it.Ref != ""
 	}
@@ -123,7 +123,7 @@ func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwi
 	planTodos := func(p P) {
 		todos, _, _ := tasks(p)
 		ids = append(ids, todos...)
-		withParents(p, func(parent string) bool { ids = append(ids, parent); return true }) // judged with the rest
+		naming(p, func(id string) bool { ids = append(ids, id); return true }) // judged with the rest
 	}
 
 	var f *extFeedDigestFilter
@@ -210,7 +210,7 @@ func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwi
 	shownPlans := make(map[string]P, len(plans))
 	for id, p := range plans {
 		if planShown(p) {
-			shownPlans[id] = withParents(p, todoShown)
+			shownPlans[id] = naming(p, todoShown)
 		}
 	}
 	planItems := map[string]bool{} // the plans whose items it is shown
@@ -233,7 +233,7 @@ func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwi
 			shown = planShown(kept) && (!ok || planShown(now))
 			planItems[it.Ref] = planItems[it.Ref] || shown
 			if shown {
-				it.Body, _ = json.Marshal(map[string]P{"plan": withParents(kept, todoShown)})
+				it.Body, _ = json.Marshal(map[string]P{"plan": naming(kept, todoShown)})
 			}
 		case it.Kind == feedNotice, it.Kind == feedInboxSuggestion:
 			shown = true // the conversation's own: a line the manager writes, an Inbox item handed to it

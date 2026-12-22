@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -712,7 +713,7 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 		}
 		acquired3 <- l
 	}()
-	releaseManagerWriterLease(c2, l2, nil)
+	dbpools.ReleaseWriterLease(c2, l2, defaultWriterLeaseReleaseTimeout, nil)
 	select {
 	case l3 := <-acquired3:
 		if l3 == nil || l3.Epoch != 3 {

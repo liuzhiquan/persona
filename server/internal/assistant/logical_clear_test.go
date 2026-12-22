@@ -1037,7 +1037,7 @@ func TestRelaysKeepTheManagedProfile(t *testing.T) {
 				r.devices.setSessions("server", nil)
 			}
 			for _, sid := range []string{"main-chat", "bg-sup"} {
-				if wake := map[string]any{"text": "wake"}; r.s.a2aAssistantWakeModel(ctx, "server", sid, wake) != nil || wake["launcher"] != nil && wake["launcher"] != "gw-key" {
+				if wake := map[string]any{"text": "wake"}; r.s.a2aHop.A2AAssistantWakeModel(ctx, "server", sid, wake) != nil || wake["launcher"] != nil && wake["launcher"] != "gw-key" {
 					t.Errorf("%s's wake runs on %v, want what it ran", sid, wake["launcher"])
 				}
 				if _, _, err := r.s.sendRelay(ctx, "server", sid, relayMsg{Tool: noticeTool, Text: "Task completed", At: time.Now()}); err != nil {

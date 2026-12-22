@@ -199,9 +199,6 @@ func (s *Service) conversationExecutionView(machine, id string, row proto.Sessio
 func (s *Service) conversationSwitchBusy(machine, id string, row proto.Session) bool {
 	return s.conversationExecutionView(machine, id, row, false).BusyForSwitch()
 }
-func (s *Service) conversationSwitchBlocked(machine, id string, row proto.Session) bool {
-	return s.conversationExecutionView(machine, id, row, false).SwitchBlocked()
-}
 
 // logicalSwitches is the session side of the book. Mutations use the same epoch
 // and lease fences as direct switches, including a replay after a lost settings write.

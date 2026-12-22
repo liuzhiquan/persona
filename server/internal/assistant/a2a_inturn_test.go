@@ -259,7 +259,7 @@ func TestA2ADeliverySequenceGate(t *testing.T) {
 		t.Fatal("earlier-pending gate wrong")
 	}
 	s, _ := newQuietService(t)
-	changed, err := s.a2aDeliver(t.Context(), nil, assistantwire.A2AConfig{}, task, 2, a2aRef{Machine: "mac", Session: "parent"}, a2aRef{Machine: "box", Session: "child"})
+	changed, err := s.a2aHop.A2ADeliver(t.Context(), nil, assistantwire.A2AConfig{}, task, 2, a2aRef{Machine: "mac", Session: "parent"}, a2aRef{Machine: "box", Session: "child"})
 	if err != nil || changed {
 		t.Fatalf("gate must defer: changed=%v err=%v", changed, err)
 	}

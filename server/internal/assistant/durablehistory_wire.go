@@ -68,10 +68,7 @@ const (
 	historyProbeInterval   = durablehistory.ProbeInterval
 )
 
-var (
-	errHistoryGenerationUnavailable = durablehistory.ErrGenerationUnavailable
-	isConversationDeletedErr        = durablehistory.IsConversationDeleted
-)
+var isConversationDeletedErr = durablehistory.IsConversationDeleted
 
 func (s *Service) historyCall(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
 	if !searchindex.IsBackgroundCall(ctx) {

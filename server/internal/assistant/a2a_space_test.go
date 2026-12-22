@@ -198,7 +198,7 @@ func TestA2AOmittedCwdReusesOneSpaceWorkDir(t *testing.T) {
 	track, _ := s.spaceTrack(t.Context(), "qa-notes")
 	cwd := spacework.SpaceDir(dev.DataDir, dev.Home, track.DirName) + "/work"
 	for range 2 {
-		if err := s.ensureSpaceWorkdir(t.Context(), dev, "qa-notes", cwd); err != nil {
+		if err := s.a2aHop.EnsureSpaceWorkdir(t.Context(), dev, "qa-notes", cwd); err != nil {
 			t.Fatal(err)
 		}
 	}
