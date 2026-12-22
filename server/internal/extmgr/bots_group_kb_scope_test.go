@@ -76,10 +76,20 @@ func TestGroupAccessKBScopePolicyAndTurn(t *testing.T) {
 		}
 	}
 
-	// 4. Valid kb_scope normalizes & deduplicates, grants kb_search/kb_list/kb_get + scope hash, and rotates hash on change.
+	// 4. Valid kb_scope normalizes & deduplicates, records kb_scopes in audit, grants kb_search/kb_list/kb_get + scope hash, and rotates hash on change.
+	st := w.h.store.(*botStore)
+	st.takeAudit()
 	code, out = w.groupPut(t, fmt.Sprintf(`{"revision":%d,"policy":{"mode":"everyone_in_allowed_chats","allowed_chats":[{"chat_id":%q,"name":"Oncall","kb_scope":{"enabled":true,"projects":[" alpha ","alpha"],"topics":[" release-faq "],"tags":[" oncall-public ","oncall-public"]}}]}}`, rev, topicChat))
 	if code != 200 {
 		t.Fatalf("put valid scope: %d %v", code, out)
+	}
+	auditRows := rowsWith(st.takeAudit(), auditBotGroupPolicy)
+	if len(auditRows) != 1 {
+		t.Fatalf("expected 1 audit row, got %d", len(auditRows))
+	}
+	auditJSON, _ := json.Marshal(auditRows[0].Detail)
+	if !strings.Contains(string(auditJSON), `"kb_scopes"`) || !strings.Contains(string(auditJSON), `"alpha"`) || !strings.Contains(string(auditJSON), `"release-faq"`) {
+		t.Fatalf("audit record missing kb_scopes detail: %s", auditJSON)
 	}
 	rev = int(out["revision"].(float64))
 	raw, err = w.h.feishuCall(context.Background(), assistantwire.FeishuGroupKBScopeGet, []byte(fmt.Sprintf(`{"chat_id":%q}`, topicChat)))

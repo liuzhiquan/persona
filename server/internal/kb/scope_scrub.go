@@ -2,6 +2,8 @@ package kb
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -87,8 +89,9 @@ func ScrubGuestJSON(entityKind string, raw []byte, allow func(kind, id string) b
 }
 
 // ScrubGuestLogLine parses one project timeline line ("- YYYY-MM-DD HH:MM · <source> · <text>"),
-// drops Moments lines and any line that does not parse, and strips the source column so group
-// guests only see "- YYYY-MM-DD HH:MM · <text>".
+// determines the source column count from the writer's format (1 ordinary, 2 for 录音/待办, 3 for Agent),
+// drops Moments lines, Persona merge/split audit lines, and any line whose column count does not match
+// (for example legacy names containing " · "), and returns "- YYYY-MM-DD HH:MM · <text>".
 func ScrubGuestLogLine(raw string) (string, bool) {
 	line := strings.TrimSpace(withoutReplayLogMarker(raw))
 	rest, ok := strings.CutPrefix(line, "- ")
@@ -102,23 +105,29 @@ func ScrubGuestLogLine(raw string) (string, bool) {
 	if _, err := time.Parse("2006-01-02 15:04", ts); err != nil {
 		return "", false
 	}
-	src, body, ok := strings.Cut(afterTS, logSep)
-	if !ok {
+	// How many columns the source takes is fixed by its writer. A line with more separators than that has one in a name
+	// or in the text, and which cannot be told: it is dropped.
+	columns := strings.Split(afterTS, logSep)
+	first := strings.TrimSpace(columns[0])
+	if first == "" || strings.HasPrefix(first, "公司圈") || strings.EqualFold(first, "moments") {
 		return "", false
 	}
-	srcTrim := strings.TrimSpace(src)
-	if srcTrim == "" || srcTrim == "公司圈" || strings.HasPrefix(srcTrim, "公司圈") || strings.EqualFold(srcTrim, "moments") {
+	sourceColumns := 1
+	switch first {
+	case "录音", "待办":
+		sourceColumns = 2
+	case "Agent": // knowledge/kb_bus.go: "Agent · <title> · <machine id>"
+		sourceColumns = 3
+	}
+	if len(columns) != sourceColumns+1 {
 		return "", false
 	}
-	// System sources "录音 · <name>" and "待办 · <title>" carry a second separator inside the source.
-	if srcTrim == "录音" || srcTrim == "待办" {
-		_, body, ok = strings.Cut(body, logSep)
-		if !ok {
-			return "", false
-		}
-	}
-	body = strings.TrimSpace(body)
+	body := strings.TrimSpace(columns[sourceColumns])
 	if body == "" {
+		return "", false
+	}
+	// Drop Persona merge/split audit lines because their text names another project that may be out of scope.
+	if first == "Persona" && (strings.HasPrefix(body, "合并了项目「") || strings.HasPrefix(body, "拆开了项目「")) {
 		return "", false
 	}
 	return "- " + ts + logSep + body, true
@@ -171,7 +180,19 @@ func ScrubDetailForScope(d *Detail, allow func(kind, id string) bool) {
 	d.Segments = nil
 	d.Speakers = nil
 	d.Recent = ""
-	d.Log = ScrubGuestLogLines(d.Log)
+	if d.Kind == KindProject && d.Path != "" {
+		if raw, err := os.ReadFile(filepath.Join(d.Path, "log.md")); err == nil {
+			lines := ScrubGuestLogLines(strings.Split(strings.TrimRight(string(raw), "\n"), "\n"))
+			if len(lines) > 30 {
+				lines = lines[len(lines)-30:]
+			}
+			d.Log = lines
+		} else {
+			d.Log = ScrubGuestLogLines(d.Log)
+		}
+	} else {
+		d.Log = ScrubGuestLogLines(d.Log)
+	}
 	if len(d.Points) > 0 {
 		points := make([]TopicPoint, len(d.Points))
 		for i, pt := range d.Points {

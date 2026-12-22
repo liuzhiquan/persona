@@ -1,14 +1,18 @@
 package knowledge
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -96,5 +100,45 @@ func TestKBTags(t *testing.T) {
 	// Unknown kind fails with 400.
 	if code, _ := get("/api/v1/kb/tags?kinds=projects,bogus"); code != http.StatusBadRequest {
 		t.Fatalf("unknown kind status = %d, want 400", code)
+	}
+}
+
+func TestScopedKBGetScrubsAgentWriterAndTakesVisibleTail(t *testing.T) {
+	s := newKBService(t, newFakeHub())
+	e := kbEng(t, s)
+	if _, err := e.Apply(kb.KindProject, "Alpha", kb.Update{Dirs: []string{"owner-mac:/code/alpha"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Real Agent writer (kb_bus.go:313) including separator " · " in the session title.
+	raw, _ := json.Marshal(assistantwire.KBAgentTurn{
+		MachineID: "owner-mac",
+		SessionID: "s1",
+		Cwd:       "/code/alpha",
+		Title:     "SECRET_AGENT_TITLE · SECRET_PART2",
+		Line:      "VISIBLE_AGENT_PROGRESS",
+	})
+	if ok, err := s.Event(context.Background(), assistantwire.EventKBAgentTurn, raw); !ok || err != nil {
+		t.Fatalf("EventKBAgentTurn: ok=%v err=%v", ok, err)
+	}
+	// Append 35 hidden Moments lines after the visible Agent line so default/compact views must scrub BEFORE slicing last 30.
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	for i := range 35 {
+		_ = e.Store.AppendLog("alpha", at.Add(time.Duration(i+1)*time.Minute), "公司圈 · SECRET_AUTHOR", "SECRET_MOMENT_LINE")
+	}
+
+	allow := func(kind, id string) bool { return kind == kb.KindProject && id == "alpha" }
+	for _, sec := range []string{"", "all", "compact", "log"} {
+		out, err := RenderScopedKBGetTool(e, kb.KindProject, "alpha", sec, 0, 0, 0, allow, time.UTC, i18n.En)
+		if err != nil {
+			t.Fatalf("section=%q: %v", sec, err)
+		}
+		if !strings.Contains(out, "VISIBLE_AGENT_PROGRESS") {
+			t.Fatalf("section=%q missing visible Agent line behind 35 hidden lines:\n%s", sec, out)
+		}
+		for _, secret := range []string{"SECRET_AGENT_TITLE", "SECRET_PART2", "owner-mac", "SECRET_AUTHOR", "SECRET_MOMENT_LINE"} {
+			if strings.Contains(out, secret) {
+				t.Fatalf("section=%q leaked %q:\n%s", sec, secret, out)
+			}
+		}
 	}
 }

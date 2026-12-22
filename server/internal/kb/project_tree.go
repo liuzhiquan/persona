@@ -511,7 +511,7 @@ func (e *Engine) ProjectTreeOfFiltered(slug string, hidden func(kind, id string)
 	for at, seen := parents[slug], map[string]bool{slug: true}; at != "" && !seen[at]; at = parents[at] {
 		seen[at] = true
 		if hidden != nil && hidden(KindProject, at) {
-			continue
+			break
 		}
 		t.Ancestors = append([]ProjectRef{ref(by[at])}, t.Ancestors...)
 	}

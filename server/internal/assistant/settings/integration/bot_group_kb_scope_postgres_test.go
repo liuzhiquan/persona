@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,21 +30,24 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
+	sessionexecassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
-	sessionexecassistant "github.com/nwverse/persona/server/internal/sessionexec/assistant"
 )
 
 type groupGuestTestHub struct {
 	*trustSettingsTestHub
 	ext        *extmgr.Manager
 	extraDirs  []string
+	closed     atomic.Bool
 	mu         sync.Mutex
 	guestCalls []map[string]any
 }
 
 func (h *groupGuestTestHub) Hello(ctx context.Context) (assistant.Hello, error) {
 	hello, err := h.trustSettingsTestHub.Hello(ctx)
-	hello.KB = &assistant.KBSettings{ExtraDirs: h.extraDirs}
+	if !h.closed.Load() {
+		hello.KB = &assistant.KBSettings{ExtraDirs: h.extraDirs}
+	}
 	hello.PublicURL = "https://hub.private.example:18660"
 	return hello, err
 }
@@ -191,6 +195,11 @@ func newGroupGuestEnv(t *testing.T, connectors []string) *groupGuestEnv {
 		Store:   func() assistant.Store { return store },
 		KB:      &knowledge.Options{Dir: kbDir},
 		Logf:    safeBatchLogf(t),
+	})
+	t.Cleanup(func() {
+		hub.closed.Store(true)
+		svc.Close()
+		svc.Close() // stop any directions timer armed while the first Close drained in-flight publishes
 	})
 	if len(connectors) > 0 {
 		svc.SetExtensions(stubGuestConnectors{ExtensionTools: extHost, names: connectors})
@@ -727,11 +736,18 @@ func TestGroupGuestKBScopeAdversarial_ProvenanceTimelineAndOmittedPreserve(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Timeline entries with private chat source, recording source, and Moments post.
+	// Timeline entries: private chat, chat with separator, recording, recording with separator, Agent 3-part source, Moments, merge/split.
 	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	_ = st.AppendLog("alpha", at, "SECRET_LOG_CHAT_NAME", "VISIBLE_SHIPPED_UPDATE")
 	_ = st.AppendLog("alpha", at.Add(time.Minute), "录音 · SECRET_LOG_REC_NAME", "VISIBLE_REC_UPDATE")
-	_ = st.AppendLog("alpha", at.Add(2*time.Minute), "公司圈 · SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY")
+	_ = st.AppendLog("alpha", at.Add(2*time.Minute), "Agent · SECRET_AGENT_TITLE · secret-mac-host", "VISIBLE_AGENT_UPDATE")
+	_ = st.AppendLog("alpha", at.Add(3*time.Minute), "Alice · SECRET_SEP_CHAT", "DROPPED_CHAT_BODY")
+	_ = st.AppendLog("alpha", at.Add(4*time.Minute), "录音 · 1:1 · SECRET_SEP_REC", "DROPPED_REC_BODY")
+	_ = st.AppendLog("alpha", at.Add(5*time.Minute), "Persona", "合并了项目「SECRET_MERGED_PROJ」（手动合并）")
+	_ = st.AppendLog("alpha", at.Add(6*time.Minute), "Persona", "拆开了项目「SECRET_SPLIT_PROJ」")
+	for i := range 35 {
+		_ = st.AppendLog("alpha", at.Add(time.Duration(10+i)*time.Minute), "公司圈 · SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY")
+	}
 
 	env.putPolicy(assistantwire.FeishuGroupAccessPolicy{
 		Mode: assistantwire.FeishuGroupEveryoneInAllowedChats,
@@ -759,20 +775,28 @@ func TestGroupGuestKBScopeAdversarial_ProvenanceTimelineAndOmittedPreserve(t *te
 		txt := groupToolText(res)
 		for _, secret := range []string{
 			"oc-private-dm", "SECRET_PROV_DM_EXCERPT", "provenance",
-			"SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME", "SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY",
+			"SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME",
+			"SECRET_AGENT_TITLE", "secret-mac-host",
+			"SECRET_SEP_CHAT", "SECRET_SEP_REC",
+			"SECRET_MERGED_PROJ", "SECRET_SPLIT_PROJ",
+			"SECRET_LOG_MOMENT_AUTHOR", "SECRET_LOG_MOMENT_BODY",
 			env.kbDir,
 		} {
 			if strings.Contains(txt, secret) {
 				t.Fatalf("kb_get(alpha, section=%q) leaked %q:\n%s", sec, secret, txt)
 			}
 		}
-		if sec == "" || sec == "all" || sec == "log" {
-			if !strings.Contains(txt, "VISIBLE_SHIPPED_UPDATE") || !strings.Contains(txt, "VISIBLE_REC_UPDATE") {
-				t.Fatalf("kb_get(alpha, section=%q) missing scrubbed timeline content:\n%s", sec, txt)
+		if sec == "" || sec == "all" || sec == "compact" || sec == "log" {
+			if !strings.Contains(txt, "VISIBLE_SHIPPED_UPDATE") || !strings.Contains(txt, "VISIBLE_REC_UPDATE") || !strings.Contains(txt, "VISIBLE_AGENT_UPDATE") {
+				t.Fatalf("kb_get(alpha, section=%q) missing scrubbed timeline content behind 35 hidden lines:\n%s", sec, txt)
 			}
 		}
 	}
-	for _, secret := range []string{"SECRET_PROV_DM_EXCERPT", "oc-private-dm", "SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME", "SECRET_LOG_MOMENT_BODY"} {
+	for _, secret := range []string{
+		"SECRET_PROV_DM_EXCERPT", "oc-private-dm", "SECRET_LOG_CHAT_NAME", "SECRET_LOG_REC_NAME",
+		"SECRET_AGENT_TITLE", "secret-mac-host", "SECRET_SEP_CHAT", "SECRET_SEP_REC",
+		"SECRET_MERGED_PROJ", "SECRET_SPLIT_PROJ", "SECRET_LOG_MOMENT_BODY",
+	} {
 		res := env.callTool(machine, session, "kb_search", map[string]any{"query": secret})
 		if res.IsError || !strings.Contains(groupToolText(res), `"total_candidates":0`) {
 			t.Fatalf("kb_search(%s) leaked:\n%s", secret, groupToolText(res))

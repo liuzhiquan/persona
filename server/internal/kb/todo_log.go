@@ -18,14 +18,20 @@ const TodoOutcomePrefix = "结论："
 // logSep separates a timeline line's time, source and text (AppendLog).
 const logSep = " · "
 
-// TodoLogTitle is a todo's title as it goes in a timeline line's source: one line, without the separator, so the
-// line's source and text can be told apart again.
-func TodoLogTitle(title string) string {
-	t := strings.Join(strings.Fields(title), " ")
+// LogSourcePart normalizes a name written into a project timeline's source column so it cannot
+// contain the column separator (" · ") or newlines and be mistaken for timeline text when parsed.
+func LogSourcePart(s string) string {
+	t := strings.Join(strings.Fields(s), " ")
 	for strings.Contains(t, logSep) {
 		t = strings.ReplaceAll(t, logSep, " ")
 	}
-	return clip(t, 60)
+	return strings.Join(strings.Fields(t), " ")
+}
+
+// TodoLogTitle is a todo's title as it goes in a timeline line's source: one line, without the separator, so the
+// line's source and text can be told apart again.
+func TodoLogTitle(title string) string {
+	return clip(LogSourcePart(title), 60)
 }
 
 // ProjectsForWork are the projects an agent working in dir on machine works for: those whose code directories contain

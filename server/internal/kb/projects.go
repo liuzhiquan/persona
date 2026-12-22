@@ -459,7 +459,7 @@ func (e *Engine) evolveProject(name, kind string, aliases []string, myRole strin
 		p.People = addUnique(p.People, people...)
 	}
 	if strings.TrimSpace(update) != "" {
-		if err := e.Store.AppendLog(p.Slug, at, c.Name, update); err != nil {
+		if err := e.Store.AppendLog(p.Slug, at, LogSourcePart(c.Name), update); err != nil {
 			e.logf("project %s: %v", p.Slug, err)
 		} else {
 			p.markDirty()

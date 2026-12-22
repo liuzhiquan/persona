@@ -211,7 +211,7 @@ func (e *Engine) summarizeRecording(ctx context.Context, r *Recording) (called b
 		cur.Projects = addUnique(cur.Projects, pr.Slug)
 		pr.Items = addUnique(pr.Items, KindRecording+"/"+string(cur.ID))
 		if u := oneLine(p.Update); u != "" {
-			if err := st.AppendLog(pr.Slug, now, "录音 · "+cur.Name, u); err != nil {
+			if err := st.AppendLog(pr.Slug, now, "录音 · "+LogSourcePart(cur.Name), u); err != nil {
 				e.logf("project %s: %v", pr.Slug, err)
 			} else {
 				pr.markDirty()

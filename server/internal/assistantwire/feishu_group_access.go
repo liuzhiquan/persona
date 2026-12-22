@@ -54,6 +54,9 @@ func (s *FeishuGroupKBScope) Active() bool {
 }
 
 // FeishuGroupChat is a group on one of the policy's lists.
+// On PUT /api/v1/bots/feishu/group-access, omitting KBScope or sending "kb_scope": null preserves the
+// chat's stored scope (so older clients that do not know the field never wipe it); only an explicit
+// empty object ("kb_scope": {}, or enabled=false with empty lists) clears it.
 type FeishuGroupChat struct {
 	ChatID  FeishuChatID        `json:"chat_id"`
 	Name    string              `json:"name,omitempty"`

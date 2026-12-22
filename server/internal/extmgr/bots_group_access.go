@@ -254,8 +254,9 @@ func checkGroupKBScope(in *assistantwire.FeishuGroupKBScope, field string) (*ass
 }
 
 // keptGroupKBScopes gives each allowed chat the kb_scope it was sent with, or, for one sent
-// without the field (e.g. an older client that does not know about kb_scope), preserves the
-// stored scope from before. An explicit empty value clears it.
+// without the field or with "kb_scope": null (both decode to nil, e.g. an older client that does
+// not know about kb_scope), preserves the stored scope from before. Only an explicit empty object
+// ("kb_scope": {}) clears the stored scope.
 func keptGroupKBScopes(chats []botGroupMember, in []assistantwire.FeishuGroupChat, before *botGroupAccess) {
 	if before == nil {
 		return
@@ -265,6 +266,19 @@ func keptGroupKBScopes(chats []botGroupMember, in []assistantwire.FeishuGroupCha
 			chats[i].KBScope = before.kbScope(chats[i].ID)
 		}
 	}
+}
+
+func (g *botGroupAccess) kbScopes() map[string]assistantwire.FeishuGroupKBScope {
+	out := make(map[string]assistantwire.FeishuGroupKBScope)
+	if g == nil {
+		return out
+	}
+	for _, c := range g.AllowedChats {
+		if c.KBScope != nil {
+			out[c.ID] = *cloneGroupKBScope(c.KBScope)
+		}
+	}
+	return out
 }
 
 func (g *botGroupAccess) kbScope(chatID string) *assistantwire.FeishuGroupKBScope {
@@ -390,7 +404,7 @@ func (h *Manager) setGroupAccess(ctx context.Context, in assistantwire.FeishuGro
 	h.auditBot(ctx, botRecord{auditBotGroupPolicy, map[string]any{
 		"mode": string(next.Mode), "allowed_users": memberIDs(next.AllowedUsers), "allowed_chats": memberIDs(next.AllowedChats),
 		"blocked_users": memberIDs(next.BlockedUsers), "blocked_chats": memberIDs(next.BlockedChats),
-		"guest_tools": next.GuestTools, "per_chat_hourly": next.PerChatHourly,
+		"guest_tools": next.GuestTools, "per_chat_hourly": next.PerChatHourly, "kb_scopes": next.kbScopes(),
 	}})
 	return next, nil
 }

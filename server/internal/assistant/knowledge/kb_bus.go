@@ -310,7 +310,7 @@ func (c *Component) kbFileTurn(e *kb.Engine, t assistantwire.KBAgentTurn) {
 	}
 	line := textfmt.Clip(strings.Join(strings.Fields(t.Line), " "), 160)
 	for _, p := range projects {
-		if _, err := e.Apply(kb.KindProject, p.Slug, kb.Update{Log: line, Source: "Agent · " + title + " · " + t.MachineID}); err != nil {
+		if _, err := e.Apply(kb.KindProject, p.Slug, kb.Update{Log: line, Source: "Agent · " + kb.LogSourcePart(title) + " · " + kb.LogSourcePart(t.MachineID)}); err != nil {
 			c.host.Logf("kb: agent log %s: %v", p.Slug, err)
 		}
 	}
