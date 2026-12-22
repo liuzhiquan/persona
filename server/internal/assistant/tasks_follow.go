@@ -805,7 +805,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		}
 	} else if uKey, hasUnconf := unconfirmedStart(ctx, s, t.ID, "", false, false); hasUnconf {
 		_, settling := s.turnStartHeard(t.ID)
-		res, got, ok := roundbind.SettleUnconfirmedEnd(uKey, settling, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
+		res, got, ok := roundbind.SettleUnconfirmedEnd(uKey, settling, last.Status == proto.StatusDone || strings.TrimSpace(last.LastText) != "", func() (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 			return readUnconfirmedTurn(ctx, s, t.ID, last)
 		}, func() { unconfirmedStart(ctx, s, t.ID, "", true, false) })
 		if items, read = got, ok; res != roundbind.UnconfirmedMissedStart {

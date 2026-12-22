@@ -1556,14 +1556,14 @@ func deferUnconfirmedListStart(ctx context.Context, s *Service, t Todo, mid, sid
 func sessionBlocksResumed(ctx context.Context, s *Service, c proto.Session, now time.Time) bool {
 	return taskapp.SessionBlocksResumedRecovery(c, logicalrow.HasPendingInput(&c) || s.queuedFor(c.SessionID) > 0, limitTakenUp(c, now), transientRateLimited(c), s.endHeld(ctx, c.MachineID, c.SessionID))
 }
-func readUnconfirmedTurn(ctx context.Context, s *Service, id string, c proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-	items, read := s.lastTurnItems(ctx, c.MachineID, c.SessionID)
-	if !read {
-		return "", false, false, false, false, false, nil
+func readUnconfirmedTurn(ctx context.Context, s *Service, id string, c proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+	_, items, err := fetchLastTurns(ctx, s, c.MachineID, c.SessionID, 1)
+	if err != nil {
+		return "", false, false, false, false, false, sessionNotFound(err), nil
 	}
 	end, closed := turnEndForSession(c, items)
 	e, known := s.turnOf(ctx, id)
-	return end.Key, closed, taskTurnAwaitingAnswer(items), known && e.State != turnBefore && (e.of(c, end) || e.sameUnnamed(c, items, end)), taskapp.TurnEndInterrupted(items) && taskapp.IsLateNativeAbortAfterTurnEnd(items), true, items
+	return end.Key, closed, taskTurnAwaitingAnswer(items), known && e.State != turnBefore && (e.of(c, end) || e.sameUnnamed(c, items, end)), taskapp.TurnEndInterrupted(items) && taskapp.IsLateNativeAbortAfterTurnEnd(items), true, false, items
 }
 func unconfirmedStart(ctx context.Context, s *Service, id, key string, write, on bool) (string, bool) {
 	s.tasks.turns.mu.Lock()
@@ -1578,7 +1578,7 @@ func confirmUnconfirmedIdle(ctx context.Context, s *Service, tp *Todo, suppresse
 	unlisted := roundbind.UnlistedIndices(len(active), func(i int) (string, string) { return active[i].MachineID, active[i].SessionID }, listed)
 	return roundbind.ConfirmUnconfirmedIdleTracked(suppressedKey, reached, len(active), s.tasks.turns.settling(t.ID), &s.tasks.turns.recover, &s.tasks.turns.judging, ctx,
 		listed, func(c proto.Session) bool { return sessionBlocksResumed(ctx, s, c, now) },
-		func(c proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
+		func(c proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
 			return readUnconfirmedTurn(ctx, s, t.ID, c)
 		},
 		func(gctx context.Context, c proto.Session) { _ = s.settleTurn(gctx, c.MachineID, c.SessionID, t.ID) },

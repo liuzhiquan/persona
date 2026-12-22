@@ -166,24 +166,24 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	offlineRO := proto.Session{SessionID: "s1", Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: now, Capabilities: &proto.SessionCapabilities{Read: true}}
 	cleared, promoted = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "", false, false, false, false, false, nil
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, false, false, nil
 		},
 		nil, nil, func() { promoted = true }, func() { cleared = true }) || promoted || cleared {
 		t.Fatalf("unreadable live idle agent must keep marker without promoting: promoted=%v cleared=%v", promoted, cleared)
 	}
 	cleared, promoted = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{offlineRO}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "", false, false, false, false, false, nil
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, false, false, nil
 		},
 		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
 		t.Fatalf("unreadable offline read-only history agent: promoted=%v cleared=%v", promoted, cleared)
 	}
 	cleared, promoted = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "", false, true, false, false, true, nil
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, true, false, false, true, false, nil
 		},
 		nil, nil, func() { promoted = true }, func() { cleared = true }) || !promoted || cleared {
 		t.Fatalf("open listed stopped agent: promoted=%v cleared=%v", promoted, cleared)
@@ -191,8 +191,8 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	// New closed turn invokes onNewTurn and fails closed.
 	settledNew := false
 	if ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "turn-3", true, false, false, false, true, nil
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "turn-3", true, false, false, false, true, false, nil
 		},
 		func(proto.Session) { settledNew = true }, nil, nil, func() { cleared = true }) || !settledNew || cleared {
 		t.Fatalf("new closed turn: settledNew=%v cleared=%v", settledNew, cleared)
@@ -200,27 +200,38 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	// Empty readable transcript cannot confirm idle compaction: invokes onNewTurn and does not clear.
 	settledEmpty := false
 	if ConfirmUnconfirmedIdle("", true, 1, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "", false, false, false, false, true, nil
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "", false, false, false, false, true, false, nil
 		},
 		func(proto.Session) { settledEmpty = true }, nil, nil, func() { cleared = true }) || !settledEmpty || cleared {
 		t.Fatalf("empty transcript confirm: settledEmpty=%v cleared=%v", settledEmpty, cleared)
 	}
-	// SettleUnconfirmedEnd on empty readable transcript or unreadable transcript falls back to UnconfirmedMissedStart.
-	if res, _, ok := SettleUnconfirmedEnd("", false, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
-		return "", false, false, false, false, true, nil
+	// SettleUnconfirmedEnd: empty readable transcript, unreadable transcript with row evidence, or
+	// explicit not_found falls back to UnconfirmedMissedStart; transient read error on empty idle row defers.
+	if res, _, ok := SettleUnconfirmedEnd("", false, false, func() (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, true, false, nil
 	}, func() { cleared = true }); !ok || res != UnconfirmedMissedStart || cleared {
 		t.Fatalf("empty transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
 	}
-	if res, _, ok := SettleUnconfirmedEnd("", false, func() (string, bool, bool, bool, bool, bool, []proto.Item) {
-		return "", false, false, false, false, false, nil
+	if res, _, ok := SettleUnconfirmedEnd("", false, false, func() (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, false, false, nil
+	}, func() { cleared = true }); ok || res != UnconfirmedSettleLater || cleared {
+		t.Fatalf("transient unreadable empty-row settle must defer: res=%d ok=%v cleared=%v", res, ok, cleared)
+	}
+	if res, _, ok := SettleUnconfirmedEnd("", false, true, func() (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, false, false, nil
 	}, func() { cleared = true }); ok || res != UnconfirmedMissedStart || cleared {
-		t.Fatalf("unreadable transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
+		t.Fatalf("unreadable transcript with row evidence settle: res=%d ok=%v cleared=%v", res, ok, cleared)
+	}
+	if res, _, ok := SettleUnconfirmedEnd("", false, false, func() (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+		return "", false, false, false, false, false, true, nil
+	}, func() { cleared = true }); ok || res != UnconfirmedMissedStart || cleared {
+		t.Fatalf("explicit not_found transcript settle: res=%d ok=%v cleared=%v", res, ok, cleared)
 	}
 	// Same closed turn with positive compaction notice confirms idle and clears mark.
 	if !ConfirmUnconfirmedIdle("turn-2", true, 1, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "turn-2", true, false, true, false, true, compactItems
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "turn-2", true, false, true, false, true, false, compactItems
 		},
 		nil, nil, nil, func() { cleared = true }) || !cleared {
 		t.Fatalf("genuine idle compaction: cleared=%v", cleared)
@@ -228,8 +239,8 @@ func TestClassifyAndConfirmUnconfirmedIdle(t *testing.T) {
 	// Mixed 2-agent case (1 listed idle compaction + 1 missing unlisted with new turn): must judge and not clear.
 	cleared, unlistedJudged = false, false
 	if ConfirmUnconfirmedIdle("turn-2", true, 2, []proto.Session{idleRow}, nil,
-		func(proto.Session) (string, bool, bool, bool, bool, bool, []proto.Item) {
-			return "turn-2", true, false, true, false, true, compactItems
+		func(proto.Session) (string, bool, bool, bool, bool, bool, bool, []proto.Item) {
+			return "turn-2", true, false, true, false, true, false, compactItems
 		},
 		nil, func() (bool, func()) { return false, func() { unlistedJudged = true } }, nil, func() { cleared = true }) || !unlistedJudged || cleared {
 		t.Fatalf("mixed listed+unlisted must not confirm idle: unlistedJudged=%v cleared=%v", unlistedJudged, cleared)

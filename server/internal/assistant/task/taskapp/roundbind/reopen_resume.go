@@ -153,7 +153,7 @@ func ConfirmUnconfirmedIdle(
 	activeCount int,
 	sessions []proto.Session,
 	sessionBlocked func(proto.Session) bool,
-	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
+	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read, notFound bool, items []proto.Item),
 	onNewTurn func(proto.Session),
 	inspectUnlisted func() (refuse bool, judge func()),
 	promoteStart func(),
@@ -173,7 +173,7 @@ func ConfirmUnconfirmedIdle(
 		if sessionBlocked != nil && sessionBlocked(c) {
 			return false
 		}
-		endKey, closed, awaitingAnswer, matchesLedger, _, read, items := readTurn(c)
+		endKey, closed, awaitingAnswer, matchesLedger, _, read, _, items := readTurn(c)
 		if !read {
 			if promoteStart != nil && c.Status == proto.StatusOffline && (c.Capabilities == nil || !c.Capabilities.Send) {
 				promoteStart()
@@ -225,7 +225,7 @@ func ConfirmUnconfirmedIdleTracked(
 	ctx context.Context,
 	sessions []proto.Session,
 	sessionBlocked func(proto.Session) bool,
-	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item),
+	readTurn func(proto.Session) (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read, notFound bool, items []proto.Item),
 	settleNewTurn func(context.Context, proto.Session),
 	inspectUnlisted func() (refuse bool, judge func(context.Context)),
 	promoteStart func(),
@@ -669,15 +669,20 @@ const (
 
 // SettleUnconfirmedEnd decides how settleTurnReporting handles a Working->Idle edge for a task
 // with an unconfirmed compaction start mark, returning the outcome along with the transcript read.
-// When the round has already ended and the transcript is still unreadable, it falls back to
-// UnconfirmedMissedStart so the marker becomes a real start and existing row-based settlement runs.
-func SettleUnconfirmedEnd(uKey string, settling bool, readTurn func() (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read bool, items []proto.Item), clearUnconfirmed func()) (int, []proto.Item, bool) {
+// When the round has already ended and the transcript is unreadable, it falls back to
+// UnconfirmedMissedStart when the node explicitly answered not_found or the stopped row carries
+// finished-turn evidence (StatusDone or non-empty LastText); transient read failures on an empty
+// idle row defer (UnconfirmedSettleLater) so genuine idle compaction is not spuriously judged.
+func SettleUnconfirmedEnd(uKey string, settling, hasRowEvidence bool, readTurn func() (endKey string, closed, awaitingAnswer, matchesLedger, lateAbort, read, notFound bool, items []proto.Item), clearUnconfirmed func()) (int, []proto.Item, bool) {
 	if settling {
 		return UnconfirmedSettleLater, nil, false
 	}
-	endKey, closed, awaitingAnswer, matchesLedger, lateAbort, read, items := readTurn()
+	endKey, closed, awaitingAnswer, matchesLedger, lateAbort, read, notFound, items := readTurn()
 	if !read {
-		return UnconfirmedMissedStart, nil, false
+		if notFound || hasRowEvidence {
+			return UnconfirmedMissedStart, nil, false
+		}
+		return UnconfirmedSettleLater, nil, false
 	}
 	switch ClassifyUnconfirmedEnd(uKey, endKey, closed, awaitingAnswer, matchesLedger, items) {
 	case UnconfirmedStillOpen:
