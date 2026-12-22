@@ -423,7 +423,8 @@ func (t listedTodo) forExtension(n taskview.Names) listedTodo {
 
 // naming is t naming the other to-dos n lets it name.
 func (t Todo) naming(n taskview.Names) Todo {
-	n.Keep(&t.PartOf, &t.SplitFrom, &t.MergedInto, &t.CoveredBy)
+	n.Keep(&t.PartOf, &t.SplitFrom, &t.CoveredBy)
+	n.Merged(&t.MergedInto, &t.DoneReason)
 	t.After, t.WaitState, t.Brief = n.List(t.After), n.RuntimeWait(t.WaitState), t.Brief.naming(n)
 	if t.Supervision == nil {
 		return t

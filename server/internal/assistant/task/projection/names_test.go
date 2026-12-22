@@ -20,6 +20,17 @@ func TestNamesKeepIDsAndTitlesTheReaderIsShown(t *testing.T) {
 	if shown != "todo_shown" || none != "" || other != "" || title != "Related to-do" {
 		t.Fatalf("shown %q, none %q, other %q, title %q", shown, none, other, title)
 	}
+	for _, tc := range []struct{ into, reason, wantInto, wantReason string }{
+		{"todo_shown", "merged into todo_shown", "todo_shown", "merged into todo_shown"},
+		{"todo_other", "merged into todo_other", "", ""},
+		{"todo_other", "The owner's own words", "", "The owner's own words"},
+		{"", "Done by hand", "", "Done by hand"},
+	} {
+		into, reason := tc.into, tc.reason
+		if n.Merged(&into, &reason); into != tc.wantInto || reason != tc.wantReason {
+			t.Errorf("merged into %q (%q) = %q (%q)", tc.into, tc.reason, into, reason)
+		}
+	}
 	passed := []string{}
 	if got := n.List(passed); got == nil {
 		t.Error("an empty list, which says a gate was passed, became none")

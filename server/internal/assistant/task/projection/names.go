@@ -3,6 +3,7 @@ package projection
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -36,6 +37,16 @@ func (n Names) Keep(ids ...*string) {
 func (n Names) Titled(id, title *string) {
 	if n.Hides(*id) {
 		*id, *title = "", n.other
+	}
+}
+
+// Merged is Keep of the to-do a row was merged into, with the reason the merge closed the row for, which repeats the id.
+func (n Names) Merged(into, reason *string) {
+	if n.Hides(*into) {
+		if strings.Contains(*reason, *into) {
+			*reason = ""
+		}
+		*into = ""
 	}
 }
 
