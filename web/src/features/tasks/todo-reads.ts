@@ -276,6 +276,7 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
     notes: full.notes,
     brief: full.brief ?? row.brief,
     lineage: full.lineage ?? row.lineage,
+    planned_run: full.planned_run,
     supervision: rowIsNewer ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision,
   };
 }

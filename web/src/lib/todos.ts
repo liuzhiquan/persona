@@ -265,6 +265,8 @@ export interface Todo {
   working?: import("./task-core-wire").CoreTaskWorking;
   idle?: import("./task-core-wire").CoreTaskIdle;
   needs?: import("./task-core-wire").CoreTaskNeeds;
+  /** Who its plan names while no Agent has worked on it, on a Core task's detail (TaskPlannedRun). */
+  planned_run?: import("./task-core-wire").TaskPlannedRun;
   ask_pending?: boolean;
   /** How far the work got (`plan` / `develop` / `review` / `merge` / `deploy` / `verify`, #2776); unset on hubs that
    * don't send it, and unknown values draw nothing (lib/todo-stage.ts). */

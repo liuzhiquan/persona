@@ -129,6 +129,19 @@ describe("what the card leaves out rather than guess", () => {
   ])("names the folder of %s", (cwd, folder) => {
     expect(page({ phase: "working", agents: [{ ...agent, cwd }] }).who?.folder).toBe(folder);
   });
+  it("names who will do it from the task itself, the same on both pages", () => {
+    const detail = { phase: "idle", idle: { reason: "not_started" }, planned_run: { machine_id: "m2", runtime: "claude", model: "claude-sonnet-4-5" } } as Partial<TaskDetailRow>;
+    const who = page(detail).who;
+    expect(who).toMatchObject({ runtime: "Claude Code", machine: "Office Linux", offline: true, planned: "will" });
+    expect(who?.model).toBeTruthy();
+    const row = coreDetailRow({ id: "t1", manager: "assistant", title: "Refund API", updated_at: iso(5), created_at: iso(600), notes: "", quiet: false, agents: [], done_at: null, ...detail } as TaskDetailRow)!;
+    expect(rowGlance(row, { now: NOW, machines, session: () => undefined, status: "not_started" }).who).toEqual(who);
+    // no model named: none written; the start failed: who was to do it; an Agent works on it: that Agent; an older manager: nobody
+    expect(page({ planned_run: { machine_id: "m1" as never, runtime: "codex" as never } }).who).toMatchObject({ runtime: "Codex", model: undefined });
+    expect(page({ ...detail, phase: "needs_you", needs: { kind: "retry" }, start_error: "refused" }).who?.planned).toBe("was");
+    expect(page({ ...detail, agents: [agent] }).who?.planned).toBeUndefined();
+    expect(page({ phase: "idle", idle: { reason: "not_started" }, plan_id: "p1" }).who).toBeUndefined();
+  });
   it("names nobody to come on a closed task, though its plan did", () => {
     expect(panel({ done_at: iso(5) }, { planned }).who).toBeUndefined();
     expect(panel({ cancelled_at: iso(5) }, { planned }).who).toBeUndefined();

@@ -19,7 +19,7 @@ export interface CoreGlanceFacts extends GlanceContext {
   failure?: string;
 }
 
-type CoreGlanceTask = Partial<Pick<TaskDetailRow, "phase" | "idle" | "working" | "needs" | "done_at" | "cancelled_at" | "start_error" | "agents" | "supervision" | "plan_id">> & {
+type CoreGlanceTask = Partial<Pick<TaskDetailRow, "phase" | "idle" | "working" | "needs" | "done_at" | "cancelled_at" | "start_error" | "agents" | "supervision" | "plan_id" | "planned_run">> & {
   due_at?: string | null;
   /** As the task sends it, or in a To-dos wait's words (lib/todo-domain-wire.ts coreWaitToTodoWait). */
   wait?: CoreTaskWait | (TodoWait & Pick<CoreTaskWait, "blocked_by">) | null;
@@ -83,7 +83,7 @@ export function coreGlanceState(task: CoreGlanceTask, facts: CoreGlanceFacts): G
       return off ? { kind: "offline", machine: off.name, since: off.last_seen ?? task.idle?.since } : { kind: "stopped" };
     }
   }
-  return begun ? { kind: "stopped" } : { kind: "not_started", handed: !!task.plan_id };
+  return begun ? { kind: "stopped" } : { kind: "not_started", handed: !!task.plan_id || !!task.planned_run };
 }
 
 /** The card of a Core task's detail. */
@@ -92,7 +92,7 @@ export function coreTaskGlance(task: CoreGlanceTask, criteria: readonly BriefCri
   const counted = criteria.filter((c) => c.state !== "dropped");
   const by = task.due_at ? Date.parse(task.due_at) : NaN;
   return taskGlance(state, {
-    progress: glanceProgress(task.supervision ?? undefined, facts.lead), who: glanceWho(task.agents ?? [], facts.lead, undefined, state, facts),
+    progress: glanceProgress(task.supervision ?? undefined, facts.lead), who: glanceWho(task.agents ?? [], facts.lead, undefined, state, facts, task.planned_run),
     met: counted.filter((c) => c.state === "met").length, total: counted.length, dueBy: Number.isFinite(by) ? by : undefined,
   }, facts.now);
 }
